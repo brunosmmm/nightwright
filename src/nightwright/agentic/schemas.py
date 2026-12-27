@@ -96,6 +96,7 @@ EVENT_KEYS: dict[str, tuple[str, ...]] = {
     "commit": ("sha", "message"),
     "gate": ("gate_seq", "ok", "started_at", "duration_s", "results"),
     "wait": ("cause", "detail"),                                    # SPEC-0664
+    "forecast": ("moment", "low", "high", "no_time", "reasons", "facts"),   # SPEC-0740
     "gate_waiting": ("slots", "held", "waited_s"),                # SPEC-0309
     "gate.skipped": ("gate", "patterns", "changed_count"),        # SPEC-0350
     # SPEC-0359: a close gate reused the green loop result, or declined to (+ optional

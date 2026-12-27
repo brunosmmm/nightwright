@@ -437,6 +437,16 @@ class _Builder:
 
     # --- quiet bookkeeping events ----------------------------------------------------------
 
+    def _ev_forecast(self, ev):                                     # SPEC-0740
+        no_time = _dict(ev.get("no_time"))
+        ends = [_ts(ev.get(k)) for k in ("low", "high")]
+        if all(ends) and not no_time:
+            when = "lands " + " – ".join(e.astimezone().strftime("%m-%d %H:%M") for e in ends)
+        else:
+            when = f"no estimate ({no_time.get('text')})"
+        why = "; ".join(str(r.get("text")) for r in _list(ev.get("reasons")) if isinstance(r, dict))
+        self._quiet(ev, f"Forecast ({ev.get('moment')}): {when}" + (f" — {why}" if why else ""))
+
     def _quiet(self, ev, text):
         self._line(text, "notes", [ev["seq"]], kind="bookkeeping", quiet=True)
 

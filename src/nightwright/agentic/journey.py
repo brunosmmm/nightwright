@@ -432,7 +432,7 @@ def event_sentence(ev: dict) -> str:
     return f"{hhmm(ev.get('ts'))} {_clip(_event_text(ev), 100)}"
 
 
-QUIET_EVENT_TYPES = frozenset({"cost", "backlog", "priority"})
+QUIET_EVENT_TYPES = frozenset({"cost", "backlog", "priority", "forecast"})
 
 
 def recent_lines(ledger: list, n: int = 3) -> list:

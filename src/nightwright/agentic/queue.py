@@ -6696,6 +6696,7 @@ class StepPool:
         self.deferred_noted: set = set()           # SPEC-0311: exclusive re-gates already journaled
         self.local_blocked: dict = {}              # SPEC-0667: step kind -> blocking re-gates
         self.runner_since: str | None = None       # SPEC-0664: the runner's `start`; None one-shot
+        self.forecast = None                       # SPEC-0740: the runner's forecast recorder
         self.sentinel = None                       # SPEC-0359: (project, future) in flight
         self.sentinel_cut = None                   # SPEC-0633: that run's cut Event
         self.sentinel_held = None                  # SPEC-0633: the future journaled `reexec_held`
@@ -7814,6 +7815,19 @@ def _match_wait(found: dict, st: dict, cause: str, detail=None) -> None:
         found[st["id"]] = (st.get("state"), cause, detail)
 
 
+def _record_forecasts(cfg, pool: StepPool) -> None:
+    """SPEC-0740: only the runner loop records forecasts."""
+    if pool.runner_since is None:
+        return
+    try:
+        from . import forecast_log as FL          # late: it imports this module
+        if pool.forecast is None:
+            pool.forecast = FL.Recorder()
+        pool.forecast.tick(cfg)
+    except Exception as e:                           # noqa: BLE001 - observing never costs the tick
+        journal(cfg, "forecast_record_failed", error=f"{type(e).__name__}: {e}")
+
+
 def _record_waits(cfg, pool: StepPool, report: TickReport, found: dict) -> None:
     """SPEC-0664, at the end of a tick: write the matched rows' `wait` events, and `between_steps`
     for a campaign whose recorded cause stopped applying with nothing in flight."""
@@ -8627,6 +8641,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             st = store.read_state(cfg, st["id"])
     if not ctx.stop.is_set():                    # SPEC-0664; a stopping tick plans nothing
         _record_waits(cfg, pool, report, found)
+        _record_forecasts(cfg, pool)
     _record_auto_waits(cfg)          # SPEC-0302: parks written this tick, outside any item lock
     # SPEC-0318: after the step results (the deferred-park branch included), so a deferred park
     # gets its record in the tick that applies it
@@ -11682,7 +11697,8 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
                        "phase_index": phases.index(state) if state in phases else None,
                        "activity": _activity(st, ledger, now), "reviews": reviews,
                        "last_gate": _gate_summary(st), "last_verdict": _verdict_summary(st),
-                       "recent_events": ledger[-3:],
+                       "recent_events": [e for e in ledger
+                                         if e.get("type") != "forecast"][-3:],   # SPEC-0740
                        # SPEC-0326: the journey, the why sentence and what it waits on
                        "track": visits, "track_elided": elided, "waiting_for": wf,
                        "why": JY.why(st, ledger, wf, loops=it["loops"]),

@@ -358,7 +358,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0708](./specs/0708-a-red-base-holds-merges-until-it-is-green.md) A red base holds merges until it is green, whatever else lands on it — done
   - [x] [SPEC-0714](./specs/0714-all-test-suites-in-parallel-at-every-close.md) Every close that changes code runs the fast, tui and integration suites in parallel, and reruns only failing tests once — done
   - [x] [SPEC-0718](./specs/0718-a-question-to-a-steward-nobody-is-running-for-is.md) A park question a steward does not answer goes to the human — done
-  - [ ] [SPEC-0740](./specs/0740-record-forecasts-explain-changes-check-accuracy.md) Record forecasts, explain changes, check accuracy and serve both in the web API — accepted
+  - [ ] [SPEC-0740](./specs/0740-record-forecasts-explain-changes-check-accuracy.md) Record forecasts, explain changes, check accuracy and serve both in the web API — in-progress
   - [x] [SPEC-0741](./specs/0741-queue-order-suggestions-from-known-facts-in-the.md) Queue order suggestions from known facts, in the CLI — done
   - [x] [SPEC-0742](./specs/0742-repeated-test-failures-and-doubled-stage-times.md) Repeated test failures and doubled stage times file bugs — done
   - [x] [SPEC-0743](./specs/0743-a-merge-request-waits-for-what-it-was-told-to.md) A merge request waits for what it was told to wait for — done
@@ -428,7 +428,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0740](./specs/0740-record-forecasts-explain-changes-check-accuracy.md) | Record forecasts, explain changes, check accuracy and serve both in the web API | feature | accepted | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0740](./specs/0740-record-forecasts-explain-changes-check-accuracy.md) | Record forecasts, explain changes, check accuracy and serve both in the web API | feature | in-progress | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 

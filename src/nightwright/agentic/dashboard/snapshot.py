@@ -136,6 +136,7 @@ def watermark(cfg) -> tuple:
     liveness of every process those name. A live runner's heartbeat moves the lease mtime, so
     the cache then rebuilds once per `refresh_s`; `rev` ignores the runner's clock stamps
     (`LEASE_CLOCK_KEYS`), so it stays stable when nothing else changed."""
+    from .. import forecast_log as FLOG
     from .. import herdr_autowatch as AW
     from .. import mailbox as M
     from .. import redmain as RM
@@ -148,7 +149,7 @@ def watermark(cfg) -> tuple:
              liveness_signature(cfg)),
             tuple((p.parent.name, _stat(p)) for p in
                   sorted((store.agentic_dir(cfg) / "projects").glob(f"*/{RM.FILE}"))),
-            _stat(SR.journal_path(cfg)))
+            _stat(SR.journal_path(cfg)), _stat(FLOG.latest_path(cfg)))
 
 
 # ---- rev ---------------------------------------------------------------------------------
@@ -177,6 +178,8 @@ def compute_rev(doc: dict) -> str:
     if isinstance(lease, dict):
         body["health"]["runner"]["lease"] = {k: v for k, v in lease.items()
                                              if k not in LEASE_CLOCK_KEYS}
+    if isinstance(body.get("forecast"), dict):      # SPEC-0740: moves with each computation
+        body["forecast"] = {k: v for k, v in body["forecast"].items() if k != "generated_at"}
     runner = (body.get("health") or {}).get("runner")
     if isinstance(runner, dict):                    # SPEC-0661: moves on every heartbeat
         runner.pop("last_heartbeat_at", None)
@@ -334,6 +337,7 @@ def build(cfg, now=None) -> dict:
 
 def _build(cfg, now) -> dict:
     from .. import flow as FL
+    from .. import forecast_log as FLOG
     from .. import queue as Q
     from . import flowcards as FC
     from . import identity_doc as ID
@@ -350,8 +354,14 @@ def _build(cfg, now) -> dict:
                 "draining": (lease or {}).get("draining"),
                 "last_heartbeat_at": (L.read_lease(cfg) or {}).get("heartbeat_at")}
 
+    forecast = FLOG.latest(cfg, now)        # SPEC-0740: read only, computes nothing
+
+    def with_forecast(rows_):
+        return [{**row, "forecast": forecast["campaigns"].get(row.get("campaign"))}
+                for row in rows_]
+
     def backlog(dp):
-        rows_ = dp.get("backlog") or []
+        rows_ = with_forecast(dp.get("backlog") or [])
         return {"count": len(rows_), "top": with_waits(rows_[:BACKLOG_TOP]), "rows": rows_}
 
     # SPEC-0610: the card sections' rows with their flow overlay; the inbox keeps `dp`'s rows
@@ -362,7 +372,7 @@ def _build(cfg, now) -> dict:
 
     def with_waits(rows_):
         out = []
-        for row in rows_:
+        for row in with_forecast(rows_):
             empty = {"wait_now": None, "wait_totals": None}
             out.append({**row, **(empty if _failed(evidence)
                                   else WT.row_fields(cfg, row.get("campaign"), evidence, now))})
@@ -391,6 +401,7 @@ def _build(cfg, now) -> dict:
         "gate_slots": _dp_section(dp, lambda d: d.get("gate_slots")),
         "spec_reviews": _dp_section(dp, _spec_reviews),
         "main": _safe(_main_red, cfg),
+        "forecast": {k: forecast[k] for k in ("generated_at", "stale", "accuracy")},
     }
     doc = ID.annotate(cfg, doc)                     # SPEC-0692
     doc["rev"] = compute_rev(doc)

@@ -2,7 +2,7 @@
 id: SPEC-0740
 title: "Record forecasts, explain changes, check accuracy and serve both in the web API"
 short_title: "Forecast records and accuracy"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -187,27 +187,27 @@ unknown project exits non-zero, as without `--accuracy`.
 
 ## Acceptance criteria
 
-- [ ] The runner loop records `queued` for a queued campaign and `start` once it has left the queue,
+- [x] The runner loop records `queued` for a queued campaign and `start` once it has left the queue,
       each at most once, also across a runner restart; a one-shot tick records nothing.
-- [ ] A campaign first seen more than 900 s after it left the queue gets `seen`, never `start`, and
+- [x] A campaign first seen more than 900 s after it left the queue gets `seen`, never `start`, and
       has no accuracy row; one parked while queued gets `start` only when it later starts.
-- [ ] A computation starts on the conditions of section 1 only, one at a time, and a slow or raising
+- [x] A computation starts on the conditions of section 1 only, one at a time, and a slow or raising
       computation neither delays nor fails a tick.
-- [ ] A `forecast` entry changes no watchdog silence age, produces no queue event, is not among the
+- [x] A `forecast` entry changes no watchdog silence age, produces no queue event, is not among the
       status payload's `recent_events`, is not among `recent_lines` and leaves `state.json`
       unchanged.
-- [ ] A midpoint move within the tolerance records nothing, also across a stage change; a larger one
+- [x] A midpoint move within the tolerance records nothing, also across a stage change; a larger one
       records `change` with the reason codes of section 3.
-- [ ] A time that disappears or appears, and a changed no-time reason, record `change` with
+- [x] A time that disappears or appears, and a changed no-time reason, record `change` with
       `estimate_lost`, `estimate_appeared` or `no_time_changed`.
-- [ ] Nothing is recorded for a campaign whose state moved since the computation, for a closed one,
+- [x] Nothing is recorded for a campaign whose state moved since the computation, for a closed one,
       or for `runner_not_running`.
-- [ ] `nw queue forecast --accuracy` prints the figures of section 5 in text and JSON, says so when
+- [x] `nw queue forecast --accuracy` prints the figures of section 5 in text and JSON, says so when
       there is nothing to compare, and writes no ledger event.
-- [ ] The accuracy rows come from the samples cache: a second run reads no closed campaign's ledger,
+- [x] The accuracy rows come from the samples cache: a second run reads no closed campaign's ledger,
       and a `v1` cache is rebuilt.
-- [ ] `nw queue forecast` shows the last change and its reasons.
-- [ ] `/api/snapshot` and the roadmap document carry the keys of section 6 from `latest.json`, with
+- [x] `nw queue forecast` shows the last change and its reasons.
+- [x] `/api/snapshot` and the roadmap document carry the keys of section 6 from `latest.json`, with
       `stale` and null forecasts when it is old, missing or unreadable, and their builds compute no
       forecast and write no forecast file.
 - [ ] (post-merge) The live runner records forecasts. Check: after the runner restarted on the merged
@@ -248,6 +248,40 @@ unknown project exits non-zero, as without `--accuracy`.
   run, which rebuilds the cache, under "As shipped".
 - **Regression guard:** the queue's close gate (fast, tui and integration suites) and `spec_lint`.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_forecast_log.py tests/test_forecast_log_integration.py`: all pass
+  (29 fast, 3 integration).
+- Also passing, with the changed and neighbouring files: `test_forecast.py`, `test_roadmap_view.py`,
+  `test_roadmap_map.py`, `test_dashboard_roadmap*.py`, `test_dashboard_snapshot.py`,
+  `test_dashboard_server.py`, `test_agentic_events.py`, `test_events_incremental.py`,
+  `test_campaign_timeline.py`, `test_agentic_dashboard_journey.py`, `test_waits*.py`,
+  `test_agentic_logs.py`, `test_agentic_queue*.py` (`queue`, `cli`, `visibility`),
+  `test_docs_product_reference.py`, the guard tests.
+- `python3 tools/test_tiers.py --check` exits 0.
+- The affected-test selection and the full suites were left to gating.
+- Manual, on the real data directory: `nw queue forecast` took 8.0 s on its first run (cache rebuilt
+  as `v2`) and printed 27 lines; `nw queue forecast --accuracy` took 0.9 s and printed
+  `no delivered campaign has a start forecast yet`; `nw queue roadmap --json` took 4.4 s, had
+  `forecast` on 15 live rows and top-level `{generated_at: null, stale: true, accuracy: null}`
+  (no runner on this code has written `latest.json` yet).
+
+### As shipped (2026-12-27)
+
+- The `start` rule, the `seen` moment, `recent_lines`, `latest.json`'s keys and the accuracy kinds
+  are as in Design.
+- `forecast.load_accuracy` returns the rows beside `load_samples`; both go through one cache fill.
+  The `start` record is read with a second, type-filtered ledger read of each uncached closed
+  campaign, because the kept evidence of `waits._read` drops the forecast fields.
+- The summary and the JSON `campaigns` list of `--accuracy` cover the same rows, the newest 30 of
+  each project.
+- `resumed` follows the text of section 3; from `PARKED` it cannot occur, since leaving `PARKED`
+  records `estimate_appeared`. `waiting` is named whenever a moved campaign is `WAITING`.
+- The roadmap's rev is a hash of the body, so `dashboard/roadmap.py` hashes it without
+  `forecast.generated_at`.
+- Two existing assertions gained the new keys (`test_dashboard_snapshot.py` watermark,
+  `test_waits.py` delivered row), and `test_forecast.py` the `changed` row key.
+
 ## Rollout / migration
 
 No data migration. Records start when the runner restarts on the merged code. The samples cache is
@@ -261,10 +295,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

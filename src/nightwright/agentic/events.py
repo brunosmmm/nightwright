@@ -839,7 +839,7 @@ def _fold(facts: dict, recs) -> dict:
     """Fold ledger entries in file order. Folding an entry twice changes nothing."""
     for ev in recs:
         t = ev.get("type")
-        if t != "wait":                             # SPEC-0664: a `wait` entry is not activity
+        if t not in ("wait", "forecast"):           # SPEC-0664 / SPEC-0740: not activity
             facts["active"] = {"ts": ev.get("ts")}
         if t == "run.start":
             if ev.get("run_id") not in facts["ended"]:

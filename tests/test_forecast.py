@@ -637,7 +637,7 @@ def test_cli_forecast(cfg, runner, monkeypatch):
     doc = json.loads(run_cli(cfg, monkeypatch, ["queue", "forecast", "--json"]).output)
     assert doc["schema"] == "nw.forecast.v1" and doc["project"] is None and doc["generated_at"]
     assert set(doc["campaigns"][0]) == {"campaign", "project", "spec_id", "state", "current",
-                                        "forecast"}
+                                        "forecast", "changed"}
     assert set(doc["campaigns"][0]["forecast"]) == {"low", "high", "no_time", "samples",
                                                     "main_red"}
     assert doc["campaigns"][1]["forecast"]["low"] is None

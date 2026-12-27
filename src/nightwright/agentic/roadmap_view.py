@@ -5,6 +5,8 @@ rules. Each row's `action` (SPEC-0637) says what the
 dashboard may offer on it. Queue side: never imports the dashboard."""
 from __future__ import annotations
 
+import datetime as dt
+
 import logging
 import os
 import re
@@ -21,6 +23,7 @@ from ..spec_scope import is_internal_idea
 from ..specmeta import DECIDED_CHILD, epic_tally, open_remainders, sections, split_frontmatter
 from . import followups as FU
 from . import forecast as FC
+from . import forecast_log as FLOG
 from . import mailbox as MB
 from . import queue as Q
 from . import store
@@ -664,6 +667,10 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
     for key in sorted(top, key=order):
         found.setdefault(rows[key]["section"], []).append(rows[key])
 
+    forecast = FLOG.latest(cfg, dt.datetime.now().astimezone())   # SPEC-0740: read only
+    for key, row in rows.items():                       # nested rows too
+        if key in live:
+            row["forecast"] = forecast["campaigns"].get(row["campaign"])
     states = [s.get("state") for s in campaigns]
     doc = {
         "schema": SCHEMA,
@@ -676,6 +683,7 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
             "ideas": _open_ideas(cfg),
         },
         "sections": [{"key": k, "title": t, "rows": found[k]} for k, t in SECTIONS if k in found],
+        "forecast": {k: forecast[k] for k in ("generated_at", "stale", "accuracy")},
     }
     if with_map:
         from . import roadmap_map                       # it imports this module

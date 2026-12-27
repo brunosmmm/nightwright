@@ -32,6 +32,7 @@ from ..console import console, stdout_is_tty
 from ..report import _dump_json
 from . import flaky as FL
 from . import forecast as FC
+from . import forecast_log as FLOG
 from . import gate_progress as GPG
 from . import gates as G
 from . import journey as JY
@@ -2119,15 +2120,26 @@ def attach(queue_group):
     @queue_group.command("forecast")
     @click.option("--project", shell_complete=C.complete_project,
                   help="show only this project's campaigns")
-    @click.option("--json", "as_json", is_flag=True, help="emit nw.forecast.v1 JSON")
+    @click.option("--accuracy", is_flag=True,
+                  help="compare the start forecasts with the landing times")
+    @click.option("--json", "as_json", is_flag=True,
+                  help="emit nw.forecast.v1 (with --accuracy, nw.forecast.accuracy.v1) JSON")
     @click.pass_obj
-    def queue_forecast(cfg, project, as_json):
+    def queue_forecast(cfg, project, accuracy, as_json):
         """When each queued and running campaign is expected to land (SPEC-0671). Read-only."""
         if project and not store.list_campaigns(cfg, include_terminal=True, project=project):
             try:                    # a configured project with no campaigns is not unknown
                 P.project_config(cfg, project)
             except ValueError as e:
                 raise click.ClickException(f"unknown project {project!r}: {e}")
+        if accuracy:                                    # SPEC-0740: no simulation
+            doc = FLOG.accuracy(cfg, project=project)
+            if as_json:
+                _dump_json(doc)
+                return
+            for line in FLOG.accuracy_lines(doc):
+                console.print(Text(line), soft_wrap=True)
+            return
         doc = FC.report(cfg, project=project)
         if as_json:
             _dump_json(doc)

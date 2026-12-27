@@ -25,7 +25,11 @@ class Roadmap(NamedTuple):
 def build(cfg) -> Roadmap:
     doc = RV.build(cfg, save_colors=False)
     body = json.dumps(doc).encode("utf-8")
-    return Roadmap(doc, body, hashlib.sha256(body).hexdigest()[:16])
+    keyed = body
+    if isinstance(doc.get("forecast"), dict):       # SPEC-0740: `generated_at` keeps the rev
+        keyed = json.dumps({**doc, "forecast": {
+            k: v for k, v in doc["forecast"].items() if k != "generated_at"}}).encode("utf-8")
+    return Roadmap(doc, body, hashlib.sha256(keyed).hexdigest()[:16])
 
 
 class _RoadmapCache(SnapshotCache):

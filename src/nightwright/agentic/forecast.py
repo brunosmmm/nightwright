@@ -3,12 +3,14 @@
 Each campaign's remaining time is taken from the stage times of past delivered campaigns;
 `simulate` then plays the queue forward with the real slot order, dependencies and slot count,
 once with low and once with high durations, which gives the range. Nothing in the queue is
-written; the only file written is the cache of past stage times."""
+written; the only file written is the cache of past stage times and accuracy rows.
+`forecast_log` records the results (SPEC-0740)."""
 from __future__ import annotations
 
 import datetime as dt
 import json
 import math
+from collections import Counter
 from pathlib import Path
 
 from ..export import _atomic_write
@@ -20,7 +22,7 @@ from . import store
 from . import waits as WT
 
 SCHEMA = "nw.forecast.v1"
-SAMPLES_SCHEMA = "nw.forecast.samples.v1"
+SAMPLES_SCHEMA = "nw.forecast.samples.v2"
 
 STAGE_STATES = {
     "spec": ("OPENING", "SPEC_WRITING", "SPEC_REVIEW"),
@@ -93,47 +95,69 @@ def campaign_stages(state, ledger, runs, evidence, now) -> tuple[list, bool]:
     return stage_visits(visits, segs), any(v.state == "SPEC_WRITING" for v in visits)
 
 
-def _sample(cfg, cid, evidence, now) -> tuple[bool, dict | None]:
-    """`(read, sample)` of one closed campaign; `read` is False when its ledger cannot be."""
+def _sample(cfg, st, evidence, now) -> tuple[bool, dict | None, dict | None]:
+    """`(read, sample, accuracy row)` of one closed campaign; `read` is False when its ledger
+    cannot be. A red-base fix has a row but no sample (SPEC-0740)."""
+    cid, kind = st["id"], st.get("kind")
+    if st.get("state") not in ("MERGED", "HANDED_OFF") \
+            or (kind not in SPEC_KINDS and kind not in RM.RED_KINDS):
+        return True, None, None
     try:
         state, ledger, runs, gaps = WT._read(cfg, cid, now)
         if "ledger: missing" in gaps:
-            return False, None
-        own, wrote = campaign_stages(state, ledger, runs, evidence, now)
+            return False, None, None
         _, finished = H.visit_bounds(state, ledger, now)
+        row = _accuracy_row(state, store.read_ledger(cfg, cid, types=("forecast",)), finished)
+        if kind not in SPEC_KINDS:
+            return True, None, row
+        own, wrote = campaign_stages(state, ledger, runs, evidence, now)
     except Exception:                                   # noqa: BLE001 - one campaign
-        return False, None
+        return False, None, None
     stages: dict = {}
     for v in own:
-        row = stages.setdefault(v["stage"], {"s": 0.0, "visits": 0})
-        row["s"] += v["s"]
-        row["visits"] += 1
+        total = stages.setdefault(v["stage"], {"s": 0.0, "visits": 0})
+        total["s"] += v["s"]
+        total["visits"] += 1
         if v["stage"] == "spec":
-            row["writing_s"] = row.get("writing_s", 0.0) + v["writing_s"]
+            total["writing_s"] = total.get("writing_s", 0.0) + v["writing_s"]
     return True, {"project": _project(state), "finished_at": WT._iso(finished),
-                  "had_spec": wrote, "stages": stages}
+                  "had_spec": wrote, "stages": stages}, row
+
+
+def _accuracy_row(state, records, finished) -> dict | None:
+    """The `start` forecast beside the landing time; None without a `start` record."""
+    start = next((e for e in records if e.get("moment") == "start"), None)
+    if start is None or not finished:
+        return None
+    return {"project": _project(state), "finished_at": WT._iso(finished),
+            "recorded_at": start.get("ts"), "low": start.get("low"), "high": start.get("high"),
+            "no_time": (start.get("no_time") or {}).get("reason")}
 
 
 def samples_path(cfg) -> Path:
     return Path(cfg["data_dir"]) / "forecast" / "samples.json"
 
 
-def _load_cache(path: Path) -> dict:
-    """The cached `{campaign: sample or None}`; empty when missing or not usable."""
+def _load_cache(path: Path) -> tuple[dict, dict]:
+    """The cached `({campaign: sample or None}, {campaign: accuracy row or None})`; empty when
+    missing or not usable."""
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
         if doc["schema"] != SAMPLES_SCHEMA:
-            return {}
-        entries = dict(doc["campaigns"])
+            return {}, {}
+        entries, accuracy = dict(doc["campaigns"]), dict(doc["accuracy"])
         for s in entries.values():
             if s is None:
                 continue
             s["project"], s["finished_at"], s["had_spec"]
             for row in s["stages"].values():
                 float(row["s"]), int(row["visits"])
+        for r in accuracy.values():
+            if r is not None:
+                r["project"], r["finished_at"], r["recorded_at"], r["low"], r["high"], r["no_time"]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}
-    return entries
+        return {}, {}
+    return entries, accuracy
 
 
 def _journals_read(cfg, evidence) -> bool:
@@ -146,24 +170,33 @@ def _journals_read(cfg, evidence) -> bool:
 
 def load_samples(cfg, closed, evidence, now) -> list[dict]:
     """The samples of the `closed` campaigns, from the cache where it has them."""
+    return _load(cfg, closed, evidence, now)[0]
+
+
+def load_accuracy(cfg, closed, evidence, now) -> dict:
+    """`{campaign: row}` of the `closed` campaigns with a `start` record (SPEC-0740)."""
+    return _load(cfg, closed, evidence, now)[1]
+
+
+def _load(cfg, closed, evidence, now) -> tuple[list, dict]:
     path = samples_path(cfg)
-    cache = _load_cache(path)
+    cache, accuracy = _load_cache(path)
     added = False
     for st in closed:
         cid = st["id"]
         if cid in cache:
             continue
-        read, sample = True, None
-        if st.get("state") in ("MERGED", "HANDED_OFF") and st.get("kind") in SPEC_KINDS:
-            read, sample = _sample(cfg, cid, evidence, now)
+        read, sample, row = _sample(cfg, st, evidence, now)
         if read:
-            cache[cid], added = sample, True
+            cache[cid], accuracy[cid], added = sample, row, True
     if added and _journals_read(cfg, evidence):      # never keep samples from partial evidence
         try:
-            _atomic_write(path, json.dumps({"schema": SAMPLES_SCHEMA, "campaigns": cache}) + "\n")
+            _atomic_write(path, json.dumps({"schema": SAMPLES_SCHEMA, "campaigns": cache,
+                                            "accuracy": accuracy}) + "\n")
         except OSError:
             pass                                        # computed again next time
-    return [cache[st["id"]] for st in closed if cache.get(st["id"])]
+    return ([cache[st["id"]] for st in closed if cache.get(st["id"])],
+            {st["id"]: accuracy[st["id"]] for st in closed if accuracy.get(st["id"])})
 
 
 def select(samples, project, writes) -> list[dict]:
@@ -370,7 +403,8 @@ def _job(cfg, st, live, samples, evidence, now) -> dict:
     """One campaign's simulation input, its `no_time` of its own and its `samples` count."""
     state, kind = st.get("state"), st.get("kind")
     job = {"st": st, "after": set(), "take": None, "took": None, "floor": None,
-           "close": None, "no_time": None, "samples": 0}
+           "close": None, "no_time": None, "samples": 0,
+           "stage": None, "visits": {}, "history": None}
     if state == "PARKED":
         job["no_time"] = _no("parked", "parked")
         return job
@@ -385,6 +419,9 @@ def _job(cfg, st, live, samples, evidence, now) -> dict:
     except Exception:                                   # noqa: BLE001 - one campaign
         own, wrote, broken = [], False, True
     pos = position(st, own, wrote, _proposed(st))
+    rows = select(samples, _project(st), pos["writes"])
+    job["stage"], job["visits"] = pos["stage"], dict(Counter(x["stage"] for x in own))
+    job["history"] = rows[0]["finished_at"] if rows else None
     unknown = None
     if state == "QUEUED":
         job["after"], unknown = blockers(cfg, st, live)
@@ -420,8 +457,9 @@ def _rounded(now, offset, up) -> str:
     return WT._iso(dt.datetime.fromtimestamp(at, dt.timezone.utc))
 
 
-def build(cfg, now=None) -> dict:
-    """`{campaign: {low, high, no_time, samples, main_red}}` of all non-terminal campaigns."""
+def build(cfg, now=None, facts=False) -> dict:
+    """`{campaign: {low, high, no_time, samples, main_red}}` of all non-terminal campaigns. With
+    `facts` each also has the `facts` it rested on (SPEC-0740)."""
     now = H._aware(now or dt.datetime.now().astimezone())
     states = store.list_campaigns(cfg, include_terminal=True)
     live = [s for s in states if s.get("state") not in store.TERMINAL_STATES]
@@ -475,7 +513,27 @@ def build(cfg, now=None) -> dict:
         out[cid] = {"low": None if no_time else _rounded(now, min(ends), False),
                     "high": None if no_time else _rounded(now, max(ends), True),
                     "no_time": no_time, "samples": job["samples"], "main_red": job["main_red"]}
+    if facts:
+        _add_facts(out, jobs, Q.slots_for(cfg))
     return out
+
+
+def _add_facts(out: dict, jobs: list, slots) -> None:
+    order = [st["id"] for st in Q.slot_order([j["st"] for j in jobs if j["take"] == "waiting"],
+                                             [j["st"] for j in jobs if j["take"] == "queued"])]
+    for job in jobs:
+        cid = job["st"]["id"]
+        out[cid]["facts"] = {
+            "state": job["st"].get("state"), "stage": job["stage"], "visits": job["visits"],
+            "waits_for": {c: out[c]["high"] for c in sorted(job["after"])},
+            "ahead": order[:order.index(cid)] if cid in order else [],
+            "slots": slots, "main_red": job["main_red"], "history": job["history"]}
+
+
+def last_change(records: list) -> dict | None:
+    """`{at, reasons}` of the newest `change` among a campaign's `forecast` records."""
+    ev = next((e for e in reversed(records) if e.get("moment") == "change"), None)
+    return {"at": ev.get("ts"), "reasons": ev.get("reasons") or []} if ev else None
 
 
 # ---- reports --------------------------------------------------------------------------------
@@ -495,7 +553,9 @@ def report(cfg, project=None, now=None) -> dict:
             current = None
         rows.append({"campaign": st["id"], "project": _project(st), "spec_id": st.get("spec_id"),
                      "state": st.get("state"), "current": current,
-                     "forecast": forecasts[st["id"]]})
+                     "forecast": forecasts[st["id"]],
+                     "changed": last_change(
+                         store.read_ledger(cfg, st["id"], types=("forecast",)))})
     rows.sort(key=lambda r: (r["forecast"]["low"] is None,
                              H._time_key(r["forecast"]["low"]), r["campaign"]))
     return {"schema": SCHEMA, "project": project, "generated_at": WT._iso(now),
@@ -523,5 +583,9 @@ def text_lines(doc: dict) -> list[str]:
             bits.append(f"waiting: {WT.CAUSES[current['cause']]}")
         if row["forecast"]["main_red"]:
             bits.append("main branch red")
+        if row.get("changed"):
+            at = dt.datetime.fromisoformat(row["changed"]["at"]).astimezone()
+            why = "; ".join(r["text"] for r in row["changed"]["reasons"])
+            bits.append(f"changed {at.strftime('%H:%M')}: {why}")
         out.append("  ".join(" ".join(str(b).split()) for b in bits))
     return out or ["no queued or running campaign"]

@@ -385,7 +385,7 @@ def test_snapshot_rows(tmp_path, monkeypatch):
                                          "idea_id": "not recorded", "spec_id": "SPEC-0648",
                                          "epic": "not recorded", "epic_project": "not recorded",
                                          "waits": "not recorded", "conflicts": []}    # SPEC-0729
-    assert delivered == {"campaign": HELD, "keep": "delivered", "wait_now": None,
+    assert delivered == {"campaign": HELD, "keep": "delivered", "wait_now": None, "forecast": None,
                          "wait_totals": whole}
     assert whole["work_s"] + whole["wait_s"] > 0
     assert SN._strip(one) == SN._strip(two) and one != two
