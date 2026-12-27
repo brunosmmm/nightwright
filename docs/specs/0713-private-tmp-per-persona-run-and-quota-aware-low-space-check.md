@@ -2,7 +2,7 @@
 id: SPEC-0713
 title: "Queue runs get their own /tmp, and the low-space check sees the user's quota"
 short_title: "Private /tmp per run, quota check"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 milestone: "M9: agentic workflow"
@@ -121,9 +121,12 @@ live run process, older than one day).
 
 ### What is not covered
 
-- **Gate runs.** They have a private `TMPDIR` (SPEC-0253). No confirmed leftover came from a gate, no
-  project's gate command names `/tmp`, and nw's own tests do not write there. Gates run a project's
-  own programs, and the namespace's side effects (file owners, no setuid) could turn a good gate red,
+- **Gate runs.** They have a private `TMPDIR` (SPEC-0253). No confirmed large leftover came from a gate, and
+  no project's gate command names `/tmp`. nw's own tests did leave something small: with a long
+  `TMPDIR` and no `XDG_RUNTIME_DIR` they put empty `nw-ssh-<uid>-<hash>` folders in `/tmp` (100 in one
+  partial run of three test files). A fixture in `tests/conftest.py` now removes the ones a test
+  created. Other checkouts keep leaving them until they have this commit. Gates run a project's own
+  programs, and the namespace's side effects (file owners, no setuid) could turn a good gate red,
   which costs more than the leak. Revisit if a gate is shown to leak.
 - **Remote worker boxes.** Not changed. The field is not sent to workers. Those runs have their own
   `TMPDIR` and no leftover was reported there.
@@ -165,21 +168,21 @@ because of it.
 
 ## Acceptance criteria
 
-- [ ] A local persona run that writes to a literal `/tmp` path creates the file in its
+- [x] A local persona run that writes to a literal `/tmp` path creates the file in its
       `<campaign_dir>/tmp/run-<id>`, not in the host's `/tmp`, and the file is gone after `run.end`.
-- [ ] TERM reaches the agent, which keeps its grace period; TERM and KILL leave no process behind.
-- [ ] Exit codes, the prompt on stdin and the stream file are the same as in an unwrapped run.
-- [ ] `ssh -G localhost` gives the same result inside a wrapped run as outside.
-- [ ] With bwrap missing or failing its probe, the run starts unwrapped and exactly one
+- [x] TERM reaches the agent, which keeps its grace period; TERM and KILL leave no process behind.
+- [x] Exit codes, the prompt on stdin and the stream file are the same as in an unwrapped run.
+- [x] `ssh -G localhost` gives the same result inside a wrapped run as outside.
+- [x] With bwrap missing or failing its probe, the run starts unwrapped and exactly one
       `private_tmp_off` event is appended while that lasts.
-- [ ] `agentic.private_tmp.enabled: false` starts runs exactly as before and emits no event.
-- [ ] A run whose worktree, data or run folder is under the mount target is not wrapped.
-- [ ] `temp_pressure` fires when the quota is nearly used up although `statvfs` shows space, for
+- [x] `agentic.private_tmp.enabled: false` starts runs exactly as before and emits no event.
+- [x] A run whose worktree, data or run folder is under the mount target is not wrapped.
+- [x] `temp_pressure` fires when the quota is nearly used up although `statvfs` shows space, for
       space and inodes; without a readable quota its result is as before.
-- [ ] A new `temp_pressure` event for a temp folder names the largest entries with an owner, within
+- [x] A new `temp_pressure` event for a temp folder names the largest entries with an owner, within
       the time limit.
-- [ ] A spec review's `tmp` is removed when it ends, and the sweep removes that of a killed one.
-- [ ] No code path deletes an entry of the shared `/tmp`.
+- [x] A spec review's `tmp` is removed when it ends, and the sweep removes that of a killed one.
+- [x] No code path deletes an entry of the shared `/tmp`.
 
 ## Test plan
 
@@ -198,6 +201,12 @@ because of it.
   run through `build_request` and `ClaudeRunner` that writes `/tmp/<unique name>`; show the file in the
   private folder and not in the host's `/tmp`, then gone after `run.end`; start a second run, terminate
   it, and show that no process of its group is left. Read the real quota and compare it with `quota`.
+  - Done 2026-12-26, `claude` with haiku, bwrap 0.13.1. Run 1 wrote `/tmp/nw0713-8e836785`: found in
+    `tmp/run-001-implementer/` with its content, absent from the host's `/tmp`, folder gone after
+    `run.end`. Run 2 was stopped by `terminate_run` during `sleep 200`: exit 143, killed by signal 15,
+    none of bwrap, claude, bash and sleep left, campaign `tmp` gone after the terminal cleanup.
+  - Quota: `user_quota('/tmp')` gave a limit of 6283.35 MB; `quota` printed 6434150 KB, the same.
+  - The cursor and Pi backends use the same launch code but had no real run.
 - **Regression guard:** the existing files above, and the queue's close gate.
 
 ## Clock Log
@@ -215,11 +224,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
