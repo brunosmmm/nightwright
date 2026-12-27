@@ -156,7 +156,10 @@ setTimeout(function () {
   }).map(function (n) { return n.textContent.slice(0, 20); });
   var out = document.body.appendChild(document.createElement("pre"));
   out.id = "layout";
+  var queue = all(".dock .cols:first-child .q, .dock .panel:first-child .q");
   out.textContent = JSON.stringify({ tall: d.scrollHeight - window.innerHeight, wide: d.scrollWidth - window.innerWidth,
+    landing: queue.filter(function (n) { return n.textContent.indexOf("lands ") >= 0; }).length,
+    over: queue.filter(function (n) { return n.scrollHeight > n.clientHeight + 1; }).length,
     inner: main.scrollHeight - main.clientHeight, cut: cut, small: small, cards: all(".it").length,
     more: all(".more").length });
   if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
@@ -181,12 +184,28 @@ def crowded(base, n, needs, queued):
     return snap
 
 
+def forecasted(snap):
+    """A landing time on every campaign and queued row, the queued rows with `identity`, so that
+    the two-line form draws it too (SPEC-0777)."""
+    forecast = {"low": "2026-12-27T13:05:00Z", "high": "2026-12-27T14:40:00Z", "no_time": None}
+    for row in snap["active"]:
+        row["forecast"] = forecast
+    for i, row in enumerate(snap["backlog"]["rows"]):
+        row.update(forecast=forecast, project="comfort-assistant",
+                   identity={"project": "comfort-assistant", "kind": "work",
+                             "idea_id": f"IDEA-{1600 + i}", "spec_id": f"SPEC-{i:04d}"})
+    return snap
+
+
+@pytest.mark.parametrize("timed", [False, True], ids=["untimed", "forecast"])
 @pytest.mark.parametrize("width,height", [(1280, 680), (1440, 900), (1920, 1080), (390, 844)])
-def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, width, height):
-    """SPEC-0661 AC1 / AC3."""
+def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, width, height, timed):
+    """SPEC-0661 AC1 / AC3; with forecasts, SPEC-0777."""
     for n, needs, queued, trouble in ((0, 0, 0, False), (1, 0, 0, False), (4, 2, 15, False),
                                       (8, 1, 0, True), (12, 3, 15, True), (20, 3, 15, False)):
         snap = crowded(header_snapshot, n, needs, queued)
+        if timed:
+            forecasted(snap)
         if trouble:                                             # a dead runner and a red main
             snap["health"]["runner"] = {"lease": {"held": False}, "last_heartbeat_at": None}
             snap["main"] = {"red": [{"project": "P", "opened_at": snap["generated_at"]}]}
@@ -202,6 +221,8 @@ def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, w
         got = measure(frame, max(width, 800))
         what = (n, needs, queued, got)
         assert got["wide"] <= 0 and not got["cut"], what
+        if timed and queued:                        # the times are drawn, and no row overlaps
+            assert got["landing"] and not got["over"], what
         if width > 820:
             assert got["tall"] <= 0 and got["inner"] <= 0, what
             assert got["cards"] + got["more"] >= min(n, 1), what

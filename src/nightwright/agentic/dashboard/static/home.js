@@ -187,7 +187,7 @@ function cardModel(row, kind, ctx) {
 
   return {
     key: "item:" + row.campaign, campaign: row.campaign, kind: kind, id: shortId(row), title: titleOf(row),
-    identity: row.identity || null,
+    identity: row.identity || null, forecast: row.forecast || null,
     project: row.project || "", size: row.size || null, state: row.state, age: num(row.age_s),
     stateAge: stateAge, say: short, sayLong: long, why: why, held: held, frozen: !!ctx.dead && live,
     hold: kind === "conductor" ? null : row.hold || null,
@@ -257,7 +257,7 @@ function queueWaits(snap, dead) {
     }
     var out = { key: "q:" + row.campaign, campaign: row.campaign, pos: row.position, id: shortId(row),
                 title: titleOf(row), project: row.project, ageS: num(row.age_s), on: null, why: row.why,
-                identity: row.identity || null, target: null };
+                identity: row.identity || null, forecast: row.forecast || null, target: null };
     var you = yours.filter(named)[0], run = running.filter(named)[0];
     var other = rows.filter(function (q) { return q !== row && named(q); })[0];
     var hit = you || run || other;
@@ -749,6 +749,12 @@ function createHome(h) {
       return el("div", "r sm hd", who(q.identity, q.id).concat([el("span", "el", q.title)]));
     }));
   }
+  /* SPEC-0777: the hover's section; nothing when the forecast says neither */
+  function landNodes(forecast) {
+    var time = N.landsText(forecast), why = time ? null : N.noTimeText(forecast);
+    if (!time && !why) return [];
+    return [h4("Expected to land"), time ? el("div", "", el("b", "", time)) : el("div", "mu", "No time yet: " + why)];
+  }
   function costRow(c) {
     return el("div", "r", [el("b", "", usd(c.cost)), el("span", "g", costGauge(c, "wide")),
       el("span", "sm mu nw1", capText(c) + ", " + counted(c.runs, "run"))]);
@@ -802,6 +808,7 @@ function createHome(h) {
                                  nowText(m.now, "sm nw1")]));
         if (m.model) out.push(el("div", "sm mu", m.model));
       } else out.push(h4(c.kind === "waiting" ? "Waiting for" : "Parked"), el("div", "", m.wait));
+      out = out.concat(landNodes(c.forecast));
       out.push(h4("Cost"), costRow(c), h4("Last moves"));
       m.moves.forEach(function (x) {
         out.push(el("div", "r sm", [aged("mu ago", x.age, "", " ago"),
@@ -852,7 +859,7 @@ function createHome(h) {
       var place_ = el("span", "pips");
       for (var i = 1; i <= m.total; i++) place_.appendChild(el("i", i === q.pos ? "me" : ""));
       return [headRow(q.identity, q.id, q.identity ? "" : q.project || "", q.ageS === null ? null : aged("", q.ageS, "queued ")), h3(q.title),
-              h4("Waits for")].concat(waits, h4("Place in the queue"),
+              h4("Waits for")].concat(waits, landNodes(q.forecast), h4("Place in the queue"),
               el("div", "r", [place_, el("span", "sm", q.pos + " of " + m.total)]),
               foot(btn("btn", "Open on the roadmap", goto("#/roadmap"))));
     },
@@ -1164,6 +1171,7 @@ function createHome(h) {
     var sent = c.backs ? el("span", "rp nw1", "\u21a9 " + c.backs) : null;
     var tag = c.hold ? el("span", "wt nw1", "\u2016 parks " + (d === "L" ? "after this step" : "next")) : null;
     var third = c.why;
+    var time = d === "S" ? null : N.landsText(c.forecast);
     if (d === "L") {
       var words = c.sentWords ? el("span", "el sm", [el("span", c.backs ? "rp" : "mu", c.sentWords + (c.backs ? " " : c.rounds ? ", " : "")),
                                                      el("span", "mu", c.rounds)]) : null;
@@ -1172,20 +1180,22 @@ function createHome(h) {
         el("span", "r hd", who(c.identity, c.id).concat([plainProject(c, "mu sm nw1"), el("span", "el", c.title),
                          aged("sp mu sm nw1", c.stateAge, "", " in this state")])),
         el("span", "r", [el("span", "st", c.sayLong), words]),
-        el("span", "el sm mu", c.hold ? tag : third),
+        time ? el("span", "r sm", [el("span", "el mu", c.hold ? tag : third), el("span", "sp mu nw1", "lands " + time)]) :
+          el("span", "el sm mu", c.hold ? tag : third),
         el("span", "trk", [c.backs ? bars(ended, c.pass, { h: 26, w: 18, lab: true, max: width() < 1400 && view.cards.length > 1 ? 3 : 4 }) : null,
                            el("span", "box", steps(c, true))]),
         el("span", "r sm", [el("b", "el", c.now.who), nowGauge(c.now, "t"), nowText(c.now, "mu nw1"),
           el("span", "sp mu nw1", c.behind.length ? c.behind.length + " queued behind it" : ""),
           el("b", "", usd(c.cost)), costGauge(c), el("span", "mu", capText(c))])]);
     }
+    var line = d === "M" ? [third, c.behind.length ? c.behind.length + " queued behind it" : ""].filter(Boolean).join(", ") : null;
     return trig(cls, c.key, [
       el("span", "r sm hd", who(c.identity, c.id).concat([plainProject(c, "mu el"), aged("sp mu nw1", c.stateAge)])),
       el("span", "el full", c.title),
       el("span", "r", [el("span", "st el", c.say), el("span", "sp sm nw1", [sent, " ", c.hold ? tag :
         c.left === null ? null : el("span", "mu", counted(c.left, "fix", "fixes") + " left")])]),
-      d === "M" ? el("span", "el sm mu full", [third, c.behind.length ? c.behind.length + " queued behind it" : ""]
-        .filter(Boolean).join(", ")) : null,
+      d !== "M" ? null : time ? el("span", "r sm mu full", [el("span", "el", line), el("span", "sp nw1", "lands " + time)]) :
+        el("span", "el sm mu full", line),
       el("span", "r sm", [el("span", "el", c.now.who), el("span", "sp"), nowGauge(c.now, "t"), nowText(c.now, "mu nw1")]),
       el("span", "r sm", [steps(c), el("span", "sp"), el("b", "", usd(c.cost)), el("span", "mu nw1", capText(c))])]);
   }
@@ -1193,12 +1203,15 @@ function createHome(h) {
   function qRow(q, two) {
     var tone = q.kind === "you" ? "wt" : q.kind === "next" ? "gd" : "mu";
     var named = q.identity ? who(q.identity, q.id, "") : [];
+    var time = N.landsText(q.forecast);
     return trig("q", q.key, [el("span", "n", q.pos), two ?
       el("span", "tx", [el("span", "el", q.title), q.identity ?
-        el("span", "sm meta", named.concat(el("span", "wl " + tone, waitNodes(q, true)))) :
+        el("span", "sm meta", named.concat(el("span", "wl " + tone, waitNodes(q, true)),
+          time ? el("span", "mu nw1 land", "lands " + time) : null)) :
         el("span", "el sm " + tone, waitNodes(q, true))]) : null].concat(two ? [] :
       named.concat(el("span", "el t", q.title), el("span", "sm w " + (q.identity ? "wl " : "el ") + tone,
-                                                  waitNodes(q, false)))));
+                                                  waitNodes(q, false)),
+                   time ? el("span", "sm mu nw1", "lands " + time) : null)));
   }
   function dRow(d, two) {
     var age = num(d.finished_age_s), cost = d.cost_usd ? ", " + usd(d.cost_usd) : "";
@@ -1226,7 +1239,7 @@ function createHome(h) {
     else if (!view.queue.length) queue = muted("Nothing is queued.");
     else {
       queue = el("div", "cols", view.queue.slice(0, L.queueShown).map(function (q) { return qRow(q, L.two); }));
-      css(queue, "grid-template-rows", rowTracks(L.rows, L.rowH));
+      css(queue, "grid-template-rows", rowTracks(queue, L.rows, L.rowH, L.two));
       css(queue, "grid-auto-columns", "minmax(0,1fr)");
     }
     if (isErr(snap.delivered)) done = muted("unavailable");
@@ -1240,7 +1253,14 @@ function createHome(h) {
     return el("div", "dock", view.dock.panels);
   }
 
-  function rowTracks(rows, height) {
+  function rowTracks(box, rows, height, two) {
+    /* SPEC-0777: a time can wrap a two-line row. Rows with times take their content's height (at
+       least `height`), so none overlaps the next and fitDock counts those that no longer fit */
+    if (two && !phone() && view.queue.some(function (q) { return N.landsText(q.forecast); })) {
+      box.classList.add("timed");
+      css(box, "--row-h", height + "px");
+      return "repeat(" + rows + ",min-content)";
+    }
     var size = view.snap.project_slots ? "minmax(" + height + "px,max-content)" : height + "px";
     return "repeat(" + rows + "," + size + ")";
   }
@@ -1283,7 +1303,7 @@ function createHome(h) {
       var rowH = Math.max(40, d.L.rowH);
       if (!isErr(view.snap.backlog) && view.queue.length) {
         redraw(queue, view.queue.slice(0, d.L.queueShown), function (q) { return qRow(q, true); });
-        css(queue, "grid-template-rows", rowTracks(d.L.rows, rowH));
+        css(queue, "grid-template-rows", rowTracks(queue, d.L.rows, rowH, true));
       }
       if (!isErr(view.snap.delivered)) {
         redraw(done, view.delivered.slice(0, d.L.doneShown), function (x) { return dRow(x, true); });
@@ -1296,7 +1316,7 @@ function createHome(h) {
         rows -= 1;
         shown = Math.min(shown, rows * d.L.cols);
         while (queue.children.length > shown) dropLast(queue);
-        css(queue, "grid-template-rows", rowTracks(rows, two ? Math.max(40, d.L.rowH) : d.L.rowH));
+        css(queue, "grid-template-rows", rowTracks(queue, rows, two ? Math.max(40, d.L.rowH) : d.L.rowH, two));
       }
       sayMore(d.panels[0], "list:q", view.queue.length - shown);
     }

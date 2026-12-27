@@ -40,7 +40,38 @@ function tagNode(doc, project, slots) {
   return out;
 }
 
-var api = { has: has, workName: workName, nameNode: nameNode, tagNode: tagNode };
+/* SPEC-0777: the words of a row's `forecast` */
+function hm(ts) {
+  var d = new Date(typeof ts === "string" ? ts : NaN);
+  if (isNaN(d.getTime())) return null;
+  return [d.getHours(), d.getMinutes()].map(function (n) { return (n < 10 ? "0" : "") + n; }).join(":");
+}
+/* `HH:MM to HH:MM` in the viewer's time; null without both bounds */
+function landsText(forecast) {
+  var low = forecast ? hm(forecast.low) : null, high = forecast ? hm(forecast.high) : null;
+  return low && high ? low + " to " + high : null;
+}
+var NO_TIME = {
+  parked: "it is parked",
+  held: "it is held",
+  blocker_not_scheduled: "it waits for work that is not queued",
+  no_slot: "no campaign slot frees up for it",
+  too_little_history: "too few past campaigns to judge by",
+  main_red_beyond_history: "main has been red longer than usual",
+  runner_not_running: "no runner is running"
+};
+/* why there is no time; null when the forecast does not say */
+function noTimeText(forecast) {
+  var why = forecast ? forecast.no_time : null;
+  if (!why) return null;
+  if (why.reason === "blocker_no_time") {
+    return why.parked === true ? "something ahead of it is parked" : "something ahead of it has no time yet";
+  }
+  return Object.prototype.hasOwnProperty.call(NO_TIME, why.reason) ? NO_TIME[why.reason] : why.text || null;
+}
+
+var api = { has: has, workName: workName, nameNode: nameNode, tagNode: tagNode,
+            landsText: landsText, noTimeText: noTimeText };
 if (typeof window !== "undefined") window.nwNames = api;
 if (typeof module !== "undefined" && module.exports) module.exports = api;
 })();

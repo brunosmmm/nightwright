@@ -1319,3 +1319,5 @@ body.is-run .ident-label.ident-name { margin-right: 0; }
 .need .head .pj { align-self: center; }
 .hd > .nm > .np:first-child, .meta > .nm > .np:first-child { margin-right: -3px; }
 .wl > .pj { margin-right: 4px; }
+body.home .meta .land { margin-left: auto; padding-left: 8px; }
+body.home .cols.timed > .q { min-height: var(--row-h); }

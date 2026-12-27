@@ -1566,7 +1566,8 @@ function createApp(env) {
     var m = plan.model, b = e.block, button = e.buttons.get("block");
     var parts = [["road-id", numbers(b)], ["road-title", b.short_title]];
     var words = blockState(b);
-    if (words) parts.push(["road-state", words]);
+    var time = b.row ? namesLib.landsText(b.row.forecast) : null;     /* SPEC-0777 */
+    if (words) parts.push(["road-state", words + (time ? ", lands " + time : "")]);
     if (b.row) marks(b.row, true, blockNames(m, b)).forEach(function (x) { parts.push(["road-mark", x]); });
     if (b.holds && !hasWaits(b)) parts.push(["road-holds", "Holds up " + b.holds]);
     if (extra) parts.push(["road-epic muted", extra]);

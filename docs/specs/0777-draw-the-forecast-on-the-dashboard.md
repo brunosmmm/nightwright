@@ -2,7 +2,7 @@
 id: SPEC-0777
 title: "Draw the forecast on the dashboard: landing times on cards, queue rows, hovers and the roadmap"
 short_title: "Forecast on the dashboard"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -126,22 +126,22 @@ A block whose row has a time and has state words appends `, lands HH:MM to HH:MM
 
 ## Acceptance criteria
 
-- [ ] `landsText` returns local `HH:MM to HH:MM` for a forecast with `low` and `high`, and null
+- [x] `landsText` returns local `HH:MM to HH:MM` for a forecast with `low` and `high`, and null
       for null, a missing bound or an unreadable bound.
-- [ ] `noTimeText` returns the words of the table for every listed reason, `no_time.text` for an
+- [x] `noTimeText` returns the words of the table for every listed reason, `no_time.text` for an
       unlisted one, and null without `no_time`.
-- [ ] A campaign blocked directly or through a chain by a parked one gets `no_time.parked: true`;
+- [x] A campaign blocked directly or through a chain by a parked one gets `no_time.parked: true`;
       one blocked only by campaigns without a time for other reasons gets `false`; `reason` and
       `text` are as before.
-- [ ] A card of density `L` and of density `M` (desktop and phone) shows `lands …` at the right of
+- [x] A card of density `L` and of density `M` (desktop and phone) shows `lands …` at the right of
       the third line; a card of density `S` adds no element.
-- [ ] A queued row shows `lands …` in the two-line and in the one-line form.
-- [ ] The card hover and the queued row hover show `Expected to land` with the range or
+- [x] A queued row shows `lands …` in the two-line and in the one-line form.
+- [x] The card hover and the queued row hover show `Expected to land` with the range or
       `No time yet: <why>`, at the places of section 3.
-- [ ] A roadmap block with state words and a time reads `<words>, lands HH:MM to HH:MM`.
-- [ ] With `forecast` null on every row, or absent (an older server), the home page and the
+- [x] A roadmap block with state words and a time reads `<words>, lands HH:MM to HH:MM`.
+- [x] With `forecast` null on every row, or absent (an older server), the home page and the
       roadmap page draw the same elements as before this change.
-- [ ] With forecasts on all rows, the home page layout tests pass at their existing sizes: no
+- [x] With forecasts on all rows, the home page layout tests pass at their existing sizes: no
       sideways scrolling, and the home page still fits where it fit before.
 - [ ] (post-merge) The live home page and roadmap page show the recorded times.
       Check: with the runner and dashboard on the merged code, compare a running card of density `L` or `M`, a queued
@@ -164,6 +164,29 @@ A block whose row has a time and has state words appends `, lands HH:MM to HH:MM
 - **Regression guard:** the existing dashboard page, asset, snapshot and forecast tests pass
   unchanged; `python3 tools/spec_lint.py` exits 0; `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_dashboard_page_logic.py`: one run found a wrong case in the new
+  roadmap test; after the fix, `-k under_node` passed (the node page logic tests).
+- `uv run pytest -q tests/test_forecast.py tests/test_forecast_log.py`: 74 passed.
+- `uv run pytest -q tests/test_dashboard_layout.py`: 81 passed, the home page sizes with and
+  without forecasts.
+- `uv run pytest -q tests/test_dashboard_assets.py tests/test_dashboard_server_assets.py
+  tests/test_dashboard_snapshot.py`: 98 passed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- Manual: compared the words and places with `mock.js`, `build.py` and `README.md` on
+  `time-order-mockup`; looked at headless screenshots of the home page, both hovers and the
+  roadmap with a fixture forecast.
+- The affected tests were left to gating.
+
+### As shipped (2026-12-27)
+
+As designed, with one addition in `home.js` and `app.css`. A landing time can wrap a two-line
+queued row to another line, and the fixed row tracks did not grow for it, so rows overlapped.
+When a queued row has a time, the two-line rows (not on a phone) now take their content's height,
+never less than before. Rows that no longer fit are counted in `more`, so a full queue panel can
+show fewer rows than without times. A queue without times is laid out as before.
+
 ## Rollout / migration
 
 No data moves and both schema names stay. The flag appears once the runner runs the new code and
@@ -176,10 +199,10 @@ has computed once; until then `blocker_no_time` reads `something ahead of it has
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

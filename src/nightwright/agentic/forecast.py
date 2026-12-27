@@ -533,12 +533,26 @@ def build(cfg, now=None, facts=False) -> dict:
             stuck = sorted(c for c in job["after"] if math.isinf(low.get(c, math.inf)))
             no_time = (_no("blocker_no_time", f"blocked by {stuck[0]}, which has no estimate")
                        if stuck else _no("no_slot", "no campaign slot frees for it"))
+        if no_time and no_time["reason"] == "blocker_no_time":     # SPEC-0777
+            no_time = {**no_time, "parked": _behind_parked(by_id, cid)}
         out[cid] = {"low": None if no_time else _rounded(now, min(ends), False),
                     "high": None if no_time else _rounded(now, max(ends), True),
                     "no_time": no_time, "samples": job["samples"], "main_red": job["main_red"]}
     if facts:
         _add_facts(out, built, Q.slots_for(cfg))
     return out
+
+
+def _behind_parked(by_id: dict, cid: str) -> bool:
+    """Whether a parked campaign is reachable from `cid` through the jobs' `after` sets."""
+    seen, todo = {cid}, [cid]
+    while todo:
+        for blocker in by_id[todo.pop()]["after"] - seen:
+            if (by_id[blocker]["no_time"] or {}).get("reason") == "parked":
+                return True
+            seen.add(blocker)
+            todo.append(blocker)
+    return False
 
 
 def _add_facts(out: dict, jobs: list, slots) -> None:

@@ -442,6 +442,23 @@ def test_cycles_and_dependents_of_stuck_blockers_name_the_blocker(cfg, runner):
     assert "first" in got["second"]["no_time"]["text"]
 
 
+def test_blocker_no_time_says_whether_a_parked_campaign_is_behind_it(cfg, runner):
+    history(cfg)
+    camp(cfg, "park", "PARKED")
+    queued(cfg, "direct", "park")
+    queued(cfg, "chain", "direct")
+    queued(cfg, "hold", park_requested={"by": "me", "reason": "human"})
+    queued(cfg, "other", "hold")
+    queued(cfg, "other2", "other")
+    got = build(cfg)
+    flags = {c: f["no_time"].get("parked") for c, f in got.items()}
+    assert flags == {"park": None, "direct": True, "chain": True,
+                     "hold": None, "other": False, "other2": False}
+    assert reason(got["chain"]) == "blocker_no_time"
+    assert got["direct"]["no_time"]["text"] == "blocked by park, which has no estimate"
+    assert got["chain"]["no_time"]["text"] == "blocked by direct, which has no estimate"
+
+
 def test_runner_not_running(cfg):
     history(cfg)
     running(cfg, "run")

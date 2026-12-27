@@ -4153,10 +4153,10 @@ test("home troubleModel: each state", () => {
   assert.equal(HOME.troubleModel(null, "none").msg, "loading");
 });
 
-async function homePage(body, width = 1280) {
+async function homePage(body, width = 1280, height = 800) {
   const t = setup();
   t.env.innerWidth = () => width;
-  t.env.innerHeight = () => 800;
+  t.env.innerHeight = () => height;
   t.script.push(ok(body, GEN + 5000));
   t.app.start();
   await settle();
@@ -5777,4 +5777,128 @@ test("free slots: a spec row's add preview, and not a close preview", ROAD_SKIP,
   await press(t, "B", "Ask the conductor to check and close");
   assert.ok(actText(t, "B").includes(PLAN.summary));
   assert.equal(freeWords(t), "1 free slot.");
+});
+
+// ---- SPEC-0777: the forecast on the home page and the roadmap ------------------------------
+
+const hmOf = (ts) => { const d = new Date(ts); return [d.getHours(), d.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":"); };
+const LOW = "2026-12-27T13:05:00Z", HIGH = "2026-12-27T14:40:00Z";
+const SPAN = `${hmOf(LOW)} to ${hmOf(HIGH)}`;
+const TIMED = { low: LOW, high: HIGH, no_time: null };
+const untimed = (reason, more = {}) => ({ low: null, high: null, no_time: { reason, text: `text of ${reason}`, ...more } });
+const PARKED_AHEAD = untimed("blocker_no_time", { parked: true });
+
+test("SPEC-0777 words: the range in local time, or null", () => {
+  assert.equal(NAMES.landsText(TIMED), SPAN);
+  for (const f of [null, undefined, {}, { low: LOW }, { high: HIGH }, { low: "soon", high: HIGH }, { low: LOW, high: "" },
+                   untimed("held")]) assert.equal(NAMES.landsText(f), null, JSON.stringify(f));
+});
+
+test("SPEC-0777 words: why there is no time, every row of the table", () => {
+  const table = [["parked", {}, "it is parked"], ["held", {}, "it is held"],
+    ["blocker_no_time", { parked: true }, "something ahead of it is parked"],
+    ["blocker_no_time", { parked: false }, "something ahead of it has no time yet"],
+    ["blocker_no_time", {}, "something ahead of it has no time yet"],
+    ["blocker_not_scheduled", {}, "it waits for work that is not queued"],
+    ["no_slot", {}, "no campaign slot frees up for it"],
+    ["too_little_history", {}, "too few past campaigns to judge by"],
+    ["main_red_beyond_history", {}, "main has been red longer than usual"],
+    ["runner_not_running", {}, "no runner is running"],
+    ["beyond_history", {}, "text of beyond_history"], ["toString", {}, "text of toString"]];
+  for (const [reason, more, want] of table) assert.equal(NAMES.noTimeText(untimed(reason, more)), want, reason);
+  for (const f of [null, undefined, {}, TIMED]) assert.equal(NAMES.noTimeText(f), null, JSON.stringify(f));
+});
+
+/* holds text only */
+const leaf = (e) => e.children.every((c) => c.nodeType !== 1);
+/* one running, one waiting and one parked card, and two queued rows with `identity` */
+const forecastBody = (forecast, cards = 1) => {
+  const own = forecast === undefined ? {} : { forecast };
+  const queued = (campaign, position) => ({ campaign, position, label: `S-${campaign}`, spec_id: `S-${campaign}`,
+    spec_title: `Title ${campaign}`, project: "P", blocked_by: [], ready: true,
+    identity: ident("P", `IDEA-${position}`, "none"), ...own });
+  return hsnap({ active: Array.from({ length: cards }, (_, i) => item(i ? `A${i}` : "A", own)),
+    backlog: { count: 2, rows: [queued("Q", 1), queued("R", 2)] } });
+};
+/* every element of the home page: its tag, classes and own text */
+const drawn = (t) => t.doc.getElementById("h-body").all().map((e) => `${e.tagName || e.tag}.${e.classList}:${leaf(e) ? e.textContent : ""}`);
+/* the first card still in the grid: many cards fold some out of it */
+const cardOf = (t) => t.find("h-body", (e) => e.classList.contains("it"))[0];
+
+test("SPEC-0777 cards: L, M on desktop and phone show the time on the third line, S none", async () => {
+  for (const [density, width, height, n] of [["L", 1280, 800, 1], ["M", 1440, 900, 8], ["M", 390, 800, 1], ["S", 1280, 680, 20]]) {
+    if (width > 820) assert.equal(HOME.gridLayout(n, width, height, false, false).density, density, `${width}x${height} n=${n}`);
+    const t = await homePage(forecastBody(TIMED, n), width, height);
+    const plain = await homePage(forecastBody(null, n), width, height);
+    const found = cardOf(t).find((e) => e.textContent === `lands ${SPAN}` && leaf(e));
+    assert.equal(found.length, density === "S" ? 0 : 1, `${density} ${width}`);
+    if (density === "S") {
+      assert.deepEqual(cardOf(t).all().map((e) => e.textContent), cardOf(plain).all().map((e) => e.textContent));
+      continue;
+    }
+    const third = byClass(cardOf(t), "r").find((r) => r.children.includes(found[0]));
+    assert.equal(third.children[1], found[0], "at the right");
+    assert.ok(found[0].classList.contains("sp"));
+    assert.ok(third.children[0].textContent.startsWith("The spec"), third.textContent);
+    assert.equal(cardOf(t).classList.contains("L"), density === "L");
+  }
+});
+
+test("SPEC-0777 queued rows: the two-line and the one-line form show the time", async () => {
+  for (const [width, two] of [[390, true], [1280, false]]) {
+    const body = forecastBody(TIMED);
+    if (!two) body.backlog = { count: 30, rows: Array.from({ length: 30 }, (_, i) => ({ ...body.backlog.rows[0], campaign: i ? `Q${i}` : "Q", position: i + 1 })) };
+    const t = await homePage(body, width, two ? 800 : 500);
+    const q = t.trigger("q:Q");
+    assert.equal(byClass(q, "tx").length, two ? 1 : 0, `${width}`);
+    const found = q.find((e) => e.textContent === `lands ${SPAN}` && leaf(e));
+    assert.equal(found.length, 1, `${width}`);
+    assert.ok(found[0].classList.contains("mu"));
+    assert.equal(found[0].classList.contains("land"), two);
+    const line = two ? byClass(q, "meta")[0] : q;
+    assert.equal(line.children[line.children.length - 1], found[0], "after the wait words");
+  }
+});
+
+test("SPEC-0777 hovers: Expected to land with the range or why there is none, or no heading", async () => {
+  for (const [forecast, want] of [[TIMED, SPAN], [PARKED_AHEAD, "No time yet: something ahead of it is parked"],
+                                  [null, null], [undefined, null], [{ low: null, high: null, no_time: null }, null]]) {
+    for (const [key, before, after] of [["item:A", "Now", "Cost"], ["q:Q", "Waits for", "Place in the queue"]]) {
+      const t = await homePage(forecastBody(forecast));
+      t.trigger(key).click();
+      const pv = t.doc.getElementById("h-pv");
+      const heads = pv.find((e) => (e.tagName || e.tag).toLowerCase() === "h4").map((e) => e.textContent);
+      const at_ = heads.indexOf("Expected to land");
+      assert.equal(at_ >= 0, want !== null, `${key} ${want}: ${heads}`);
+      if (want === null) continue;
+      assert.equal(heads[at_ + 1], after, `${key}: ${heads}`);
+      assert.ok(heads.indexOf(before) >= 0 && heads.indexOf(before) < at_, `${key}: ${heads}`);
+      const said = pv.find((e) => e.textContent === want && leaf(e));
+      assert.equal(said.length, 1, `${key} ${want}: ${pv.textContent}`);
+      assert.equal((said[0].tagName || said[0].tag).toLowerCase() === "b", want === SPAN);
+      assert.equal(said[0].classList.contains("mu"), want !== SPAN);
+    }
+  }
+});
+
+test("SPEC-0777 home: a null or absent forecast draws what an older server's page draws", async () => {
+  for (const width of [390, 1280]) {
+    const absent = await homePage(forecastBody(undefined), width);
+    for (const forecast of [null, untimed("held")]) {
+      const t = await homePage(forecastBody(forecast), width);
+      assert.deepEqual(drawn(t), drawn(absent), `${width} ${JSON.stringify(forecast)}`);
+    }
+    assert.doesNotMatch(absent.text("h-body"), /lands/);
+  }
+});
+
+test("SPEC-0777 roadmap: a block with state words and a time says when it lands", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const over = { section: "running", state: "IMPLEMENTING", started: true };
+  const rows = [["T", { ...over, forecast: TIMED }], ["N", { ...over, forecast: PARKED_AHEAD }],
+    ["Z", { ...over, forecast: null }], ["A", over]];
+  await redraw(t, mkDoc(t, ["can_start", rows.map(([id, o]) => mkRow(t, id, o))]));
+  const plain = ["Running: implementing"];
+  assert.deepEqual(words(roadRow(t, "T"), "road-state"), [`Running: implementing, lands ${SPAN}`]);
+  for (const id of ["N", "Z", "A"]) assert.deepEqual(words(roadRow(t, id), "road-state"), plain, id);
 });
