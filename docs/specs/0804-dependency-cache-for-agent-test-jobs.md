@@ -2,7 +2,7 @@
 id: SPEC-0804
 title: Dependency cache for agent test jobs
 short_title: "Dependency cache for agent tests"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -298,6 +298,10 @@ as before.
 
 - Turn on the dependency cache for boardwright — add `agent_tests.cache` for its `npm ci` to boardwright's `.nw/project.yaml`, once the queue runner and workers run the new code (project: boardwright) (needs: this; IDEA-1934)
 - Dependency cache for Python virtual environments — reuse an installed virtual environment between agent test jobs although each job's checkout has a different path (project: Meta-Tools) (needs: this)
+
+## Post-merge checks
+
+- AC13 — pending — IDEA-1936-20261227-f42f — in a scratch npm project with a `cache` block, run `nw gate test --cmd 'npm test'` twice; the second run passes and prints `dependencies: reused`.
 
 ## Definition of done
 
