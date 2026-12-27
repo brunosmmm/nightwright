@@ -2,9 +2,10 @@
 id: SPEC-0769
 title: "A steward's reply that waits on the user reaches the dashboard"
 short_title: "Steward waits on you: on the dashboard"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 parent: SPEC-0651
 source_idea: IDEA-1846
