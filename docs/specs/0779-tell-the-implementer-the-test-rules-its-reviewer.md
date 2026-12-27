@@ -2,7 +2,7 @@
 id: SPEC-0779
 title: "Tell the implementer the test rules its reviewer applies, and have it check its diff against them before reporting done"
 short_title: "Implementer gets the test rules"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -140,20 +140,20 @@ your whole diff against them again.` The reviewer continuation is unchanged.
 
 ## Acceptance criteria
 
-- [ ] `personas/test_rules.md` exists with the four rules of Design, including their severities,
+- [x] `personas/test_rules.md` exists with the four rules of Design, including their severities,
       and has no `{{` in it.
-- [ ] The rendered prompts of `implementer` and `test_reviewer` both contain the file's text
+- [x] The rendered prompts of `implementer` and `test_reviewer` both contain the file's text
       verbatim, neither contains `{{test_rules}}` or renders it as `(none)`, and neither template
       file repeats a rule sentence of the shared file.
-- [ ] The test reviewer's prompt still requires the per-criterion list of tests and keeps its
+- [x] The test reviewer's prompt still requires the per-criterion list of tests and keeps its
       `minor`, gates, truncated-diff, security-category and post-merge rules.
-- [ ] The implementer prompt tells it to check its diff against the rules before reporting
+- [x] The implementer prompt tells it to check its diff against the rules before reporting
       `done`, to write the missing tests, to name the test per criterion in the Test record, and
       how the check applies to `(post-merge)` criteria and to a red-base fix.
-- [ ] The implementer prompt's SPEC-0645 text about which tests to run is unchanged.
-- [ ] A resumed implementer's continuation prompt contains the shared text and the instruction to
+- [x] The implementer prompt's SPEC-0645 text about which tests to run is unchanged.
+- [x] A resumed implementer's continuation prompt contains the shared text and the instruction to
       check the diff again.
-- [ ] A declared implementer or reviewer persona whose template uses `{{test_rules}}` is valid.
+- [x] A declared implementer or reviewer persona whose template uses `{{test_rules}}` is valid.
 - [ ] (post-merge) The share of first reviews sent back only for untested cases is recorded in
       As shipped for at least 20 campaigns before and 20 after the merge. Check: run the script
       in Rollout / migration with the merge time.
@@ -183,6 +183,44 @@ your whole diff against them again.` The reviewer continuation is unchanged.
 - **Regression guard:** `tests/test_agentic_persona_registry.py` and
   `tests/test_agentic_persona_run_settings.py` pass unchanged; `python3 tools/spec_lint.py`
   exits 0.
+
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_agentic_personas.py tests/test_agentic_sessions.py
+  tests/test_agentic_persona_defs.py tests/test_agentic_persona_registry.py
+  tests/test_agentic_persona_run_settings.py`: 279 passed. The registry and run-settings modules
+  are unchanged.
+- AC1: `tests/test_agentic_personas.py::test_rules_file_holds_the_four_rules`
+- AC2: `tests/test_agentic_personas.py::test_both_prompts_include_the_rules_once`
+- AC3: `tests/test_agentic_personas.py::test_test_reviewer_prompt_keeps_its_own_procedure`
+- AC4: `tests/test_agentic_personas.py::test_implementer_prompt_checks_its_diff_against_the_test_rules`
+- AC5: `tests/test_agentic_personas.py::test_implementer_prompt_targeted_tests` (unchanged)
+- AC6: `tests/test_agentic_sessions.py::test_loop_two_implementer_and_reviewers_resume_their_sessions`
+- AC7: `tests/test_agentic_persona_defs.py::test_declared_implementer_and_reviewer_may_use_test_rules`
+- AC8 is post-merge and needs no test.
+- Manual: `uv run nw campaign prompt IDEA-1870-20261227-d3fb implementer` and `… test_reviewer`
+  both exit 0 and show the same rules.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- The affected tests were left to gating.
+
+### As shipped
+
+The spec review (857db1ef9417) was admitted after one revision; its findings that the text above
+does not carry are applied as follows.
+
+- `test_rules.md`, first bullet, also says: a `(post-merge)` criterion cannot be observed before
+  merge and needs no test; the code it depends on is still covered by the other rules. The
+  implementer paragraph does not repeat it, so both roles read the same exemption.
+- `test_reviewer.md` keeps one line of its own: a test listed under `removed` in *Tests touched*
+  is a removed test under the Regression rule.
+- The implementer checks `git diff --merge-base {{base}}` plus untracked files, so changes that
+  landed on the base after the branch point are not taken for its own.
+- The continuation sentence reads: `Before you report done, check your whole diff against these
+  rules, write the missing tests, and name the test for each criterion in the ### Test record
+  (AC<n>: path::name).`, with `### Test record` and `AC<n>: path::name` as code.
+- Measurement (AC8): a campaign open at `MERGE_TIME` may have run either prompt and is dropped.
+  Add this to the script, before the `n = …` line:
+  `if c["created_at"] < sys.argv[1] <= (c["ended_at"] or "9999"): continue`
 
 ## Rollout / migration
 
@@ -230,10 +268,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; affected tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

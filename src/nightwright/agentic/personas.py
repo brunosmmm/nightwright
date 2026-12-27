@@ -355,7 +355,7 @@ PLACEHOLDERS = ("campaign", "spec_id", "spec_rel_path", "spec_text", "worktree",
                 "write_problems", "write_rules", "epic_text", "human_overrides", "flaky_history",
                 "packet_path", "review_mode", "marshal_input", "prior_findings",
                 "packet_loop", "collator_input", "packet_view",
-                "park_judge_input")
+                "park_judge_input", "test_rules")
 
 # What the registry validator needs from this module (it cannot import it).
 KNOWN = {"output_schemas": frozenset(SCHEMAS), "invariants": frozenset(INVARIANTS),
@@ -406,11 +406,13 @@ def __getattr__(name):
 _COMMON_PLACEHOLDERS = frozenset((
     "campaign", "spec_id", "spec_rel_path", "spec_text", "worktree", "base", "loop", "loop_max",
     "context_files", "schema_text", "human_overrides"))
+# SPEC-0779: `test_rules` is the one text the implementer and the test reviewer share
 ROLE_PLACEHOLDERS = {
-    "implementer": _COMMON_PLACEHOLDERS | {"gate_results", "pending_brief", "previous_verdicts"},
+    "implementer": _COMMON_PLACEHOLDERS | {
+        "gate_results", "pending_brief", "previous_verdicts", "test_rules"},
     "reviewer": _COMMON_PLACEHOLDERS | {
         "diff", "gate_results", "pending_brief", "previous_verdicts", "test_files",
-        "tests_touched", "changed_files", "campaign_diff"},
+        "tests_touched", "changed_files", "campaign_diff", "test_rules"},
     "triager": _COMMON_PLACEHOLDERS | {
         "gate_results", "pending_brief", "previous_verdicts", "triage_input", "flaky_history"},
 }
@@ -1044,6 +1046,7 @@ def build_context(cfg, state, project_cfg=None, *, loop_max=None, previous=None,
         "test_files": test_files,
         "tests_touched": touched,
         "changed_files": changed_files,
+        "test_rules": (_TEMPLATES_DIR / "test_rules.md").read_text(encoding="utf-8").rstrip("\n"),
     }
     ctx.update(extra or {})
     return ctx

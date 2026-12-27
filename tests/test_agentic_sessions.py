@@ -228,6 +228,13 @@ def test_loop_two_implementer_and_reviewers_resume_their_sessions(tmp_path, monk
     assert "feature text is wrong" in i2.prompt and "## Procedure" not in i2.prompt
     assert "## Procedure" in i2.fresh_prompt and "## Findings history" in i2.fresh_prompt
     assert "findings-loop-1.json" in i2.prompt
+    # SPEC-0779: a session opened before the change still gets the rules and what to do
+    rules = (Path(S.__file__).resolve().parent / "personas" / "test_rules.md").read_text(
+        encoding="utf-8").rstrip("\n")
+    assert rules in i2.prompt
+    assert ("Before you report done, check your whole diff against these rules, write the "
+            "missing tests, and name the test for each criterion in the `### Test record` "
+            "(`AC<n>: path::name`).") in " ".join(i2.prompt.split())
     for r in _by(runner, ADV)[1:]:
         for prompt in (r.prompt, r.fresh_prompt):       # SPEC-0626: no campaign-dir file
             assert "packet-loop-" not in prompt and "findings-loop-" not in prompt

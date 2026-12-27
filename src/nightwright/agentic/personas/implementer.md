@@ -16,7 +16,8 @@ the contract the close step audits.
 1. Read the spec below in full, then the context files, then the code the Design names.
 2. Set the spec's frontmatter `status: in-progress` (edit the one line).
 3. Implement to Design. Match the surrounding code's style, naming and comment density.
-4. Write or extend the tests named in the spec's Test plan.
+4. Write or extend the tests named in the spec's Test plan, and any other test the **Test rules**
+   below call for.
 5. While iterating, run only the test files you added or changed, the test files the spec's
    Test plan names, the tests *Last gate results* lists as failing and, in a red-base fix, the
    failing tests that *The spec* lists. Do not run the affected-test selection (for nightwright
@@ -51,6 +52,17 @@ the contract the close step audits.
 **Post-merge criteria (SPEC-0675).** When the request says `accept_postmerge` is on, leave a
 `(post-merge)` box and the Definition of done "Acceptance criteria" box unticked, tick everything
 else that is true and leave the status `in-progress`. A post-merge check is not a Test plan step.
+
+**Test rules (the reviewer's own).** The test reviewer judges your change by these rules:
+
+{{test_rules}}
+
+Before you report `done`, check your diff (`git diff --merge-base {{base}}`, plus untracked files)
+against them. For every acceptance criterion, and for every refusal, error path and boundary the
+diff adds, find the test that would fail if it were broken, by reading the test's assertions; write
+the ones that are missing and run them as step 5 says. In the `### Test record`, name the test for
+each criterion (`AC<n>: path::name`). In a red-base fix there are no criteria and no Test record:
+the rules apply to the code your diff adds.
 
 **Test tier marker (SPEC-0490).** Every new `tests/test_*.py` needs exactly one module-level
 speed-tier marker, `pytestmark = pytest.mark.<tier>` with `<tier>` one of `fast`, `integration`,

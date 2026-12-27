@@ -499,9 +499,96 @@ def test_test_reviewer_registered_and_template():
     assert "test_reviewer" in PS.REVIEWER_PERSONAS and "tests_touched" in PS.PLACEHOLDERS
     t = p.template
     assert "{{tests_touched}}" in t and "{{diff}}" in t
-    assert "must_fix" in t and "removed" in t and "weakened" in t     # regression rule
-    assert "`major`" in t and "`minor`" in t                          # severity mapping
     assert set(PS._PLACEHOLDER_RE.findall(t)) <= set(PS.PLACEHOLDERS)
+    r = PS.render(t, {"test_rules": _rules_text()})       # SPEC-0779: the rules are included
+    assert "must_fix" in r and "removed" in r and "weakened" in r     # regression rule
+    assert "`major`" in r and "`minor`" in r                          # severity mapping
+
+
+# ---- SPEC-0779: shared test rules --------------------------------------------------------
+
+def _rules_text():
+    path = Path(PS.__file__).resolve().parent / "personas" / "test_rules.md"
+    return path.read_text(encoding="utf-8").rstrip("\n")
+
+
+def _flat_prompt(tmp_path, persona):
+    ctx = PS.build_context(_cfg(tmp_path), _state(tmp_path), _project_cfg())
+    return " ".join(PS.build_prompt(persona, ctx).split())
+
+
+def test_rules_file_holds_the_four_rules():
+    text = _rules_text()
+    assert "{{" not in text
+    bullets = [" ".join(b.split()) for b in text.removeprefix("- ").split("\n- ")]
+    assert len(bullets) == 4
+    missing, hollow, edges, regression = bullets
+    assert "fails if the criterion is broken" in missing and "is `must_fix`" in missing
+    assert ("A `(post-merge)` criterion cannot be observed before merge and needs no test; the "
+            "code it depends on is still covered by the other rules.") in missing
+    assert "still pass with the behavior removed" in hollow and "is `major`" in hollow
+    for needle in ("empty input", "boundaries", "error paths", "every refusal",
+                   "permission and idempotency", "concurrency",
+                   "`major` when it is behavior-bearing, `minor` when cosmetic"):
+        assert needle in edges, needle
+    for needle in ("removed test", "weakened assertion", "without a justification in the spec",
+                   "`must_fix`"):
+        assert needle in regression, needle
+
+
+@pytest.mark.parametrize("persona", ["implementer", "test_reviewer"])
+def test_both_prompts_include_the_rules_once(tmp_path, persona):
+    ctx = PS.build_context(_cfg(tmp_path), _state(tmp_path), _project_cfg())
+    assert ctx["test_rules"] == _rules_text()
+    prompt = PS.build_prompt(persona, ctx)
+    assert prompt.count(_rules_text()) == 1
+    assert "{{test_rules}}" not in prompt
+    template = PS.PERSONAS[persona].template
+    assert template.count("{{test_rules}}") == 1
+    # not rendered as `(none)`
+    assert "(none)" not in PS.render("{{test_rules}}", ctx)
+    # neither template restates a rule of the shared file
+    flat = " ".join(template.split())
+    for line in _rules_text().splitlines():
+        assert line.strip() not in template, line
+    for sentence in ("fails if the criterion is broken", "still pass with the behavior removed",
+                     "Every edge and failure case", "untested material one",
+                     "visibly weakened assertion", "criterion cannot be observed before merge"):
+        assert sentence not in flat, sentence
+
+
+def test_implementer_prompt_checks_its_diff_against_the_test_rules(tmp_path):
+    p = _flat_prompt(tmp_path, "implementer")
+    assert ("4. Write or extend the tests named in the spec's Test plan, and any other test the "
+            "**Test rules** below call for. 5. ") in p
+    assert ("Before you report `done`, check your diff (`git diff --merge-base main`, plus "
+            "untracked files) against them.") in p
+    assert ("For every acceptance criterion, and for every refusal, error path and boundary the "
+            "diff adds, find the test that would fail if it were broken, by reading the test's "
+            "assertions; write the ones that are missing and run them as step 5 says.") in p
+    assert ("In the `### Test record`, name the test for each criterion "
+            "(`AC<n>: path::name`).") in p
+    assert "A `(post-merge)` criterion cannot be observed before merge and needs no test" in p
+    assert ("In a red-base fix there are no criteria and no Test record: the rules apply to the "
+            "code your diff adds.") in p
+
+
+def test_test_reviewer_prompt_keeps_its_own_procedure(tmp_path):
+    p = _flat_prompt(tmp_path, "test_reviewer")
+    for needle in (
+            "Judge the tests by these test rules (the implementer was given the same text):",
+            "For **every** acceptance criterion list the test(s) that would fail if the "
+            "criterion were broken: name, file, and what is asserted.",
+            "give in `ac` the AC it belongs to, or `file:function` when it is outside any AC.",
+            "A test listed under `removed` in *Tests touched* is a removed test under the "
+            "Regression rule.",
+            "Tests unrelated to the spec, and flakiness risks (sleep, wall-clock, network), "
+            "are `minor`.",
+            "Do not re-review what the gates already prove",
+            "If the diff was truncated, read the rest from the worktree files before judging.",
+            "A finding that is a security flaw sets `category` to one of `security`",
+            "**Post-merge criteria (SPEC-0675).**"):
+        assert needle in p, needle
 
 
 def test_test_reviewer_schema_keys_and_conformance():

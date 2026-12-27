@@ -218,6 +218,18 @@ def test_placeholder_rules_name_placeholder_line_and_role(dirs):
                "for role 'implementer'" in m for m in msgs), msgs
 
 
+def test_declared_implementer_and_reviewer_may_use_test_rules(dirs):
+    user, root, pdir = dirs
+    _put(pdir, "rules_rev", template="{{spec_id}}\n{{test_rules}}\n")
+    _put(pdir, "rules_impl", role="implementer", template="{{test_rules}}\n")
+    assert PD.validate_persona_defs(root, user_dir=user) == []
+    assert {"rules_rev", "rules_impl"} <= set(PD.load_registry(root, user_dir=user))
+    _put(pdir, "rules_tri", role="triager", template="{{test_rules}}\n")
+    msgs = PD.validate_persona_defs(root, user_dir=user)
+    assert any("placeholder {{test_rules}} is out of role for role 'triager'" in m
+               for m in msgs), msgs
+
+
 def test_all_problems_in_one_call_and_good_sibling_loads(dirs):
     user, root, pdir = dirs
     _put(pdir, "good_rev", extra="category: [crypto]\n")

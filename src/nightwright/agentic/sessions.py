@@ -209,6 +209,13 @@ Review packet: {{packet_path}}. Collated findings of the last review: {{findings
 
 {{human_overrides}}
 
+## Test rules
+
+{{test_rules}}
+
+Before you report done, check your whole diff against these rules, write the missing tests, and
+name the test for each criterion in the `### Test record` (`AC<n>: path::name`).
+
 Fix what the brief and the gates ask for, then finish with ONE JSON object matching your
 output schema, as before."""
 
