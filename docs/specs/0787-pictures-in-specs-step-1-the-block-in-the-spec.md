@@ -115,7 +115,7 @@ Further rules:
   `## As shipped` or `### As shipped`, up to the next heading of level 2 or 3). The one under As shipped, when present, is
   the effective block: it is how an implementer corrects a picture. A second block in either place is a problem.
 - **Idea:** in the `** Summary` section of the entry, as `#+begin_src nw-picture` (what `nw idea explore --summary` stores
-  for a fenced block). At most one.
+  for a block fenced with exactly three backticks). At most one.
 - A fence is found as in CommonMark: three or more backticks or tildes, indented at most three spaces, closed by the same
   character at least as long. A `nw-picture` fence inside another fence is an example and is ignored. A block that is never
   closed is a problem.
@@ -129,6 +129,8 @@ raises on bad input.
   `{"part": …, "pictures": [...]}` with an empty list for `picture: none`; it is `None` when there is no block or the
   effective block has a problem. A broken As shipped block does not fall back to the older one.
 - `strip(text)` returns the text without its `nw-picture` blocks, leaving examples inside other fences.
+- `sketch_problems(text)` returns a problem for each `nw-picture` fence in Markdown that the org conversion cannot store as
+  written: one not opened and closed by exactly three backticks, or one inside another fence.
 
 Each problem is one sentence that names the block's line, the field and the limit or rule broken. Author text is returned
 unchanged and is never turned into HTML here.
@@ -142,8 +144,17 @@ unchanged and is never turned into HTML here.
 - `tools/spec_lint.py` reports the problems for every internal spec, at any status. A tree without the module is not
   checked, as with `_load_postmerge`.
 - `outbox_lint.lint_file` reports each as an error with code `picture`.
-- `explore.set_summary` refuses a summary whose block has problems with a `ValueError` that lists them, and writes nothing.
-  A block typed into the org file by hand is not refused; while it is broken it yields no picture.
+- `explore.set_summary` refuses, with a `ValueError` that lists the reasons, and writes nothing: a summary whose block has
+  problems; an `nw-picture` fence that is not opened and closed by exactly three backticks; and an `nw-picture` fence inside
+  another fence (the last two from `sketch_problems`). A block typed into the org file by hand is not refused; while it is
+  broken it yields no picture.
+
+  The reason for the fence rules: `set_summary` stores text through `to_org_body` (`org_markup.py`), which recognizes only
+  three-backtick fences. It would store another form as ordinary text, rewriting emphasis and backticks, and would turn a
+  three-backtick example inside a longer or tilde fence into a real block. The block's problems are therefore those of
+  `read(from_org_body(…))` of the text about to be stored, which also covers an `#+begin_src nw-picture` block passed in as
+  is. A summary whose valid block would not read back from that text with the same content (for example, swallowed by an
+  earlier unpaired three-backtick line) is refused too. A summary with no `nw-picture` fence or block is stored as before.
 
 ### The sketch is not copied into a spec
 
@@ -158,7 +169,8 @@ An idea's detail document gains an optional key:
 
 - The linked spec (internal or outbound) with a block wins: `source: spec`, `stage: built` when its status is `done`, else
   `planned`. `SpecInfo` (`ideas_board.py`) gains the spec file's `path` for this.
-- With no linked spec, or one without a block, the idea's sketch is used: `source: sketch`, `stage: sketch`.
+- With no linked spec, or one without a block, the idea's sketch is used: `source: sketch`, `stage: sketch`. The sketch is
+  `read(from_org_body(summary))` of the idea's Summary.
 - With no valid effective block the key is absent. A linked spec whose block is broken does not fall back to the sketch.
 
 The list rows, the `summary` text and the schema names do not change. The build already re-runs when a spec or org file
@@ -191,7 +203,8 @@ inside an outer fence.
 - [ ] `tools/spec_lint.py` fails on an internal spec with a broken block, `nw spec lint` reports error `picture` for an
       outbound one, and specs without a block lint as before.
 - [ ] `nw idea explore --summary` stores a valid sketch so that it reads back with the same content, and refuses a broken
-      one without changing the org file.
+      one without changing the org file. It also refuses a tilde, four-backtick or nested `nw-picture` fence, one closed by a
+      longer fence, and a block that would not read back from the stored text.
 - [ ] The Context prefilled from an idea or a request holds no `nw-picture` block.
 - [ ] An idea's detail has `picture` from its spec's block (`planned` or `built`), else from its sketch (`sketch`), and no
       such key with neither or with a broken spec block.
@@ -206,7 +219,8 @@ inside an outer fence.
   - `tests/test_agentic_spec_writer.py`: the writer validation with a broken and a valid block.
   - `tests/test_agentic_spec_review_loop.py`: an approved review of a spec with a broken block does not accept it.
   - `tests/test_spec_lint_validator.py` and `tests/test_outbox_lint.py`: a broken block fails; a spec without one passes.
-  - `tests/test_explore.py`: the sketch round trip and the refusal.
+  - `tests/test_explore.py`: the sketch round trip; the refusal of a broken block and of a tilde, four-backtick,
+    longer-closed, nested and swallowed one, each leaving the org file unchanged.
   - `tests/test_dashboard_ideas_integration.py`: the `picture` key for a spec block, a `done` spec, a sketch only, neither,
     and a broken spec block beside a sketch.
   - `python3 tools/test_tiers.py --check` exits 0.
