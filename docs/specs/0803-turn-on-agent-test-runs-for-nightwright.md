@@ -96,7 +96,7 @@ agent_tests:
 - [x] With the committed file and gate jobs enabled, the implementer and conflict_resolver prompt
       sections hold both `heavy` entries word for word.
 - [x] The committed gates, cadence jobs, merge, worktree and agent settings are unchanged.
-- [ ] (post-merge) The dashboard browser test runs on a worker through the block, and is not
+- [x] (post-merge) The dashboard browser test runs on a worker through the block, and is not
       skipped. Check: in the Meta-Tools checkout run
       `nw gate test --cmd 'uv run pytest -q -rs tests/test_dashboard_layout.py'`; it exits 0, and
       the test step's log under `<data_dir>/agentic/gatejobs/GATEJOB-N/gates/` reports passed
@@ -146,11 +146,11 @@ None.
 
 ## Post-merge checks
 
-- AC5 — pending — IDEA-1935-20261227-ef59 — in the Meta-Tools checkout run `nw gate test --cmd 'uv run pytest -q -rs tests/test_dashboard_layout.py'`; it exits 0, and the test step's log under `<data_dir>/agentic/gatejobs/GATEJOB-N/gates/` reports passed tests and no skip for a missing Chromium.
+- AC5 — passed 2026-12-27 — IDEA-1935-20261227-ef59 — in the Meta-Tools checkout run `nw gate test --cmd 'uv run pytest -q -rs tests/test_dashboard_layout.py'`; it exits 0, and the test step's log under `<data_dir>/agentic/gatejobs/GATEJOB-N/gates/` reports passed tests and no skip for a missing Chromium. — evidence: GATEJOB-5250 on morais-server, 2026-12-27, main at 99ec141c: exit 0, tests/test_dashboard_layout.py 94 passed, 0 skipped (72.8 s)
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
