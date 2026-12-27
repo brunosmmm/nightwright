@@ -1107,6 +1107,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0753](./specs/0753-an-unmerged-spec-shows-as-no-spec-yet-next-to-its.md) | Name an idea's unmerged spec in questions, messages and campaign rows instead of 'no spec yet' | feature | done | — | 2026-12-27 |
 | [SPEC-0754](./specs/0754-ideas-page-ideas-tab-and-roadmap-name-an-idea-s.md) | Ideas page, ideas tab and roadmap name an idea's unmerged spec | feature | done | — | 2026-12-27 |
 | [SPEC-0756](./specs/0756-pause-on-claudes-limit-until-its-reset.md) | The queue pauses on Claude's 5-hour limit until the reset it names, and no step spends a retry on it | feature | done | — | 2026-12-27 |
+| [SPEC-0758](./specs/0758-a-hung-test-ends-and-fails.md) | A hung test ends after five minutes and fails by name | feature | done | — | 2026-12-27 |
 
 ## Superseded / rejected
 

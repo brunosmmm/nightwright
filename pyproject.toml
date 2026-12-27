@@ -63,8 +63,11 @@ addopts = ["--strict-markers"]
 # SPEC-0524: a passing test leaves no tmp dir; only the last failing session is kept for debugging.
 tmp_path_retention_policy = "failed"
 tmp_path_retention_count = 1
-# A test stuck for 5 min dumps every thread's stack into the (gate) log; it does not fail it.
+# A test stuck for 5 min dumps every thread's stack into the (gate) log.
 faulthandler_timeout = 300
+# SPEC-0758: and then end the process: xdist reports the stuck test as failed, instead of the gate
+# waiting for its own limit and running it all again
+faulthandler_exit_on_timeout = true
 markers = [
   "fast: default unit tests (SPEC-0490)",
   "integration: slow, e2e, or wide tests (SPEC-0490)",
