@@ -367,7 +367,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) Roadmap ideas: bounded group, folded idea chains, hover card — done
   - [x] [SPEC-0707](./specs/0707-require-idea-and-epic-links-in-specs.md) Require idea and epic links in specs — done
   - [x] [SPEC-0709](./specs/0709-roadmap-selector-headings-epic-labels-as.md) Roadmap: project buttons, headings and epic labels as approved — done
-  - [ ] [SPEC-0725](./specs/0725-roadmap-show-an-open-idea-inside-the-epic-it.md) Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open — proposed
+  - [ ] [SPEC-0725](./specs/0725-roadmap-show-an-open-idea-inside-the-epic-it.md) Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open — accepted
 - **[SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) — Speed the nw CLI on large data** · in-progress · (4/6 done · 2 breakdown open · 1 remainders open)
   - [x] [SPEC-0695](./specs/0695-event-log-reads-bounded-by-what-is-new.md) Event log: append, idle poll and followers read only what is new — done
   - [ ] [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) Ideas and specs commands read each spec and org file once — in-progress
@@ -410,7 +410,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0725](./specs/0725-roadmap-show-an-open-idea-inside-the-epic-it.md) | Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open | feature | proposed | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0725](./specs/0725-roadmap-show-an-open-idea-inside-the-epic-it.md) | Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 

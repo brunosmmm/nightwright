@@ -2,9 +2,10 @@
 id: SPEC-0725
 title: "Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open"
 short_title: "Roadmap ideas inside their epic"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 parent: SPEC-0676
 source_idea: IDEA-1763
