@@ -14,6 +14,8 @@ import sys
 import threading
 import time
 
+from .snapshot import Loading
+
 HEARTBEAT_S = 15.0              # a `: hb` comment this often (tests inject a shorter one)
 SEND_TIMEOUT_S = 10.0           # a client whose socket stays unwritable this long is dropped
 RETRY_MS = 3000
@@ -207,6 +209,7 @@ class Hub:
         failing_since = None
         while not stop.wait(self.refresh_s):
             try:
+                self._offer_held(stop)
                 # SPEC-0434: this tick is the stream's refresh; without the expiry a cache whose
                 # own check clock runs a hair behind skips it, doubling the latency to 2 x refresh_s
                 expire = getattr(self.cache, "expire", None)
@@ -230,13 +233,37 @@ class Hub:
             with self._lock:
                 if stop.is_set():
                     return
-                if snap["rev"] != self._last_rev:
+                # a marked copy (`get()` while another thread builds) is not a build
+                if snap["rev"] != self._last_rev and not snap.get("held"):
                     if self._last_rev is not None:
                         self.builds_published += 1
                     self._last_rev = snap["rev"]
                 subs = list(self._subs)
             for s in subs:
                 s.offer(snap)
+
+    def _offer_held(self, stop: threading.Event) -> None:
+        """SPEC-0716: before `get()` rebuilds it, tell the open streams that what they hold is
+        old, so heartbeats do not pass it off as current. One over a day old ends them: the page
+        falls back to polling, which greys what it holds while the server says "loading"."""
+        held = getattr(self.cache, "held", None)
+        if held is None:
+            return
+        try:
+            snap, too_old = held(), None
+        except Loading as e:
+            snap, too_old = None, str(e)
+        if snap is None and too_old is None:
+            return
+        with self._lock:
+            if stop.is_set():
+                return
+            subs = list(self._subs)
+        for s in subs:
+            if too_old is None:
+                s.offer(snap)
+            else:
+                s.fail(too_old)
 
     def _log_error(self, msg: str) -> None:
         """To stderr; a repeat of the same message is held back for `ERROR_LOG_EVERY_S`."""

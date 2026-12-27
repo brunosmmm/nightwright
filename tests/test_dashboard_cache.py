@@ -1,6 +1,7 @@
 """SPEC-0401: the lazy shared `SnapshotCache` — no work without callers, one build for many
 concurrent callers, the `refresh_s` / `max_stale_s` rules, and a ledger-only change reaching
 a new `rev` without any `events.jsonl` line."""
+import json
 import threading
 
 import pytest
@@ -11,6 +12,7 @@ from nightwright.agentic import events as E
 from nightwright.agentic import queue as Q
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
+from nightwright.agentic.dashboard import roadmap as RM
 from nightwright.agentic.dashboard import snapshot as SN
 from waits import join, until
 
@@ -479,3 +481,39 @@ def test_a_warning_that_cannot_be_written_does_not_end_the_warm_up(monkeypatch):
     c.warm()
     assert until(lambda: road.builds == 1 and not road._warming)
     assert order == ["roadmap"] and not c._warming
+
+
+def test_the_roadmap_cache_marks_an_old_document_and_drops_one_over_a_day_old():
+    """SPEC-0716: the body is encoded again, with the mark; the held one is left alone."""
+    clock, wall = Clock(), Clock(5000.0)
+    release, built = threading.Event(), []
+    release.set()
+
+    def builder(cfg):
+        assert release.wait(30)
+        built.append(1)
+        doc = {"n": len(built)}
+        return RM.Roadmap(doc, json.dumps(doc).encode(), "same")
+    road = RM._RoadmapCache(CFG, clock=clock, wall=wall, builder=builder, watermark_fn=Mark())
+
+    def pass_time(s):
+        clock.t += s
+        wall.t += s
+    first = road.peek()
+    release.clear()
+    pass_time(3600)
+    old = road.peek(wait_s=0)
+    assert old.rev == "held-5000-same"
+    assert old.doc == {"n": 1, "held": True, "saved_at": 5000.0} == json.loads(old.body)
+    assert road.peek(wait_s=0) is old and road.held() is old        # encoded once
+    assert first.doc == {"n": 1} and road._cached is first
+    release.set()
+    join(road._refresh.thread)
+    new = road.peek()
+    assert (new.rev, new.doc) == ("same", {"n": 2}) and road.held() is None
+    release.clear()
+    pass_time(SN.MAX_AGE_S + 1)
+    with pytest.raises(SN.Loading):
+        road.peek(wait_s=0)
+    release.set()
+    join(road._refresh.thread)

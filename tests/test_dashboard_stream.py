@@ -14,6 +14,7 @@ from test_dashboard_readonly import tree
 from test_dashboard_snapshot import check_schema, ledger_run_end
 from waits import join, until
 from nightwright.agentic import queue as Q
+from nightwright.agentic.dashboard import roadmap as RM
 from nightwright.agentic.dashboard import server as DS
 from nightwright.agentic.dashboard import snapshot as SN
 from nightwright.agentic.dashboard import stream as ST
@@ -367,6 +368,99 @@ def test_a_builder_that_stays_down_ends_the_streams_with_an_error_event(mk):
     assert s.stream().status == 503
     down[0] = False                                 # and it recovers
     assert s.stream().status == 200
+
+
+# ---- an old document (SPEC-0716) ---------------------------------------------------------
+
+OLD_S = 10 * 3600           # over the hold limit of `Srv` (2 * 3600), under a day
+
+
+class Quiet:
+    """A server whose documents age by the wall clock only, as over a suspend, and whose
+    builds can be blocked. Neither `rev` changes between builds."""
+
+    def __init__(self, mk, *, refresh_s=0.05):
+        self.offset, self.built = 0.0, []
+        self.release = threading.Event()
+        self.release.set()
+        self.s = mk(refresh_s=refresh_s, builder=self.snapshot)
+        road = self.s.srv.roadmap
+        road.builder = self.roadmap
+        for cache in (self.s.cache, road):
+            cache.wall = lambda: time.time() + self.offset
+
+    def snapshot(self, cfg):
+        assert self.release.wait(30)
+        self.built.append(1)
+        return {"schema": "nw.dashboard.v1", "rev": "a", "n": len(self.built)}
+
+    def roadmap(self, cfg):
+        assert self.release.wait(30)
+        return RM.Roadmap({"n": 1}, b'{"n":1}', "r")
+
+    def body(self, path):
+        status, _headers, raw = self.s.get(path)
+        return status, json.loads(raw)
+
+
+def test_an_old_document_is_marked_on_every_route_until_the_new_one(mk):
+    q = Quiet(mk)
+    assert q.body("/api/snapshot")[0] == 200 and q.body("/api/roadmap")[0] == 200
+    q.release.clear()
+    q.offset = OLD_S
+    try:
+        for path in ("/api/snapshot", "/api/roadmap"):
+            status, doc = q.body(path)
+            assert status == 200 and doc["held"] is True and doc["saved_at"] > 0, path
+        c = q.s.stream()
+        first = c.event()
+        assert first["id"].startswith("held-") and first["id"].endswith("-a")
+        assert json.loads(first["data"])["held"] is True
+        assert c.block(0.5) is None                 # ticks pass, nothing unmarked is sent
+    finally:
+        q.release.set()
+    new = c.event()
+    assert new["id"] == "a" and "held" not in json.loads(new["data"])
+    assert "held" not in q.body("/api/snapshot")[1]
+    assert until(lambda: "held" not in q.body("/api/roadmap")[1])
+
+
+def test_a_stream_open_across_a_suspend_gets_the_marked_document_then_the_new_one(mk):
+    q = Quiet(mk)
+    c = q.s.stream()
+    assert c.event()["id"] == "a"
+    published = q.s.hub.builds_published
+    q.release.clear()
+    try:
+        q.offset = OLD_S                            # no other request
+        old = c.event()
+        assert old["id"].startswith("held-") and json.loads(old["data"])["n"] == 1
+    finally:
+        q.release.set()
+    new = c.event()
+    assert new["id"] == "a" and json.loads(new["data"])["n"] == 2
+    assert q.s.hub.builds_published == published    # the mark is not a build
+
+
+def test_a_stream_open_across_more_than_a_day_is_ended_without_the_old_document(mk):
+    q = Quiet(mk)
+    c = q.s.stream()
+    assert c.event()["id"] == "a"
+    q.release.clear()
+    try:
+        q.offset = SN.MAX_AGE_S + 60
+        seen = []
+        try:
+            while (b := c.block(10)) is not None:
+                seen.append(b)
+        except (EOFError, OSError):
+            pass
+        else:
+            pytest.fail("the stream was not ended")
+        assert [b["event"] for b in seen if "event" in b] == ["error"]
+        assert until(lambda: q.s.hub.pool.used == 0)
+    finally:
+        q.release.set()
 
 
 # ---- the cap -----------------------------------------------------------------------------

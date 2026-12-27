@@ -3779,6 +3779,87 @@ test("SPEC-0705: a restored roadmap says when it is from until the new one arriv
   assert.equal(roadMsg(t), "");
 });
 
+// ---- SPEC-0716: after a quiet spell ------------------------------------------------------
+
+const heldSnap = (over = {}) => ({ ...snap(), rev: "held-1-r1", held: true, saved_at: GEN / 1000, ...over });
+
+test("SPEC-0716: a held snapshot says from when, never that the dashboard restarted", async () => {
+  const t = setup();
+  t.script.push(ok(heldSnap(), GEN + 9000), () => resp(304, null, { date: httpDate(GEN + 11000) }),
+                ok(snap(), GEN + 13000));
+  t.app.start();
+  await t.app.idle();
+  const words = `Data from ${HHMM(Date.parse(heldSnap().generated_at))}, updating.`;
+  for (let i = 0; i < 2; i += 1) {                          // also after a 304
+    assert.equal(t.text("h-alarm"), words);                 // the main page
+    assert.equal(banner(t), words);                         // elsewhere
+    assert.equal(chip(t), "updating");
+    assert.ok(t.doc.getElementById("main").classList.contains("greyed"));
+    await t.clock.advance(2000, settle);
+  }
+  assert.equal(t.text("h-alarm"), "");
+  assert.equal(banner(t), "");
+  assert.notEqual(chip(t), "updating");
+  assert.ok(!t.doc.getElementById("main").classList.contains("greyed"));
+});
+
+for (const mark of ["held", "restored"]) {
+  test(`SPEC-0716: a ${mark} snapshot then an error: the data's time stays its build's`, async () => {
+    const built = GEN - 5 * 3600000;
+    const body = { ...snap(), rev: "m-r1", [mark]: true, saved_at: built / 1000,
+                   generated_at: new Date(built).toISOString() };
+    const t = setup();
+    t.script.push(ok(body, GEN + 5000), () => resp(500, null));
+    t.app.start();
+    await t.app.idle();
+    await t.clock.advance(2000, settle);
+    assert.equal(chip(t), "offline");
+    assert.match(t.text("h-alarm"), /No new data for 5h/);
+    assert.ok(t.text("h-alarm").includes(`data as of ${hms(built)}.`), t.text("h-alarm"));
+    assert.ok(t.text("updated").startsWith(`data as of ${hms(built)} \u00b7`), t.text("updated"));
+    assert.equal(banner(t), `Can't reach the dashboard. Data from ${HHMM(built)}.`);
+    for (const id of ["h-alarm", "updated", "banner"]) {
+      assert.ok(!t.text(id).includes(HHMM(GEN)), `${id}: ${t.text(id)}`);
+    }
+  });
+
+  test(`SPEC-0716: a ${mark} snapshot gone stale gives its build's time`, async () => {
+    const built = GEN - 5 * 3600000;
+    const body = { ...snap(), rev: "m-r1", [mark]: true, saved_at: built / 1000,
+                   generated_at: new Date(built).toISOString() };
+    const t = setup();
+    t.script.push(ok(body, GEN + 5000));
+    for (let i = 0; i < 80; i += 1) t.script.push(() => resp(503, { loading: true }));
+    t.app.start();
+    await t.app.idle();
+    await t.clock.advance(90000, settle);
+    assert.match(banner(t), new RegExp(`^No update for \\d+ s: data as of ${hms(built)}\\.$`));
+    assert.ok(t.text("h-alarm").includes(`Data from ${HHMM(built)}`), t.text("h-alarm"));
+    assert.ok(!t.text("h-alarm").includes(HHMM(GEN)), t.text("h-alarm"));
+  });
+}
+
+test("SPEC-0716: a held roadmap says from when, also next to an error or loading", ROAD_SKIP, async () => {
+  const t = await openRoad("#/roadmap", loading);
+  const built = GEN - 5 * 3600000;
+  const old = () => resp(200, { ...t.body, held: true, saved_at: built / 1000 }, { etag: '"held-1-a"' });
+  t.road = old;
+  await t.wait(2000);
+  assert.equal(roadMsg(t), `Data from ${HHMM(built)}, updating\u2026`);
+  const shown = roadBlocks(t).length;
+  assert.ok(shown > 0);
+  t.road = () => resp(500, null);
+  await t.wait(2000);                                       // asked again after 2 s
+  assert.equal(roadMsg(t), `Can't load the roadmap (500).Data from ${HHMM(built)}`);
+  assert.equal(roadBlocks(t).length, shown);
+  t.road = loading;
+  await t.bump("r2");
+  assert.equal(roadMsg(t), `Loading the roadmap\u2026Data from ${HHMM(built)}`);
+  t.road = t.serve;
+  await t.wait(2000);
+  assert.equal(roadMsg(t), "");
+});
+
 test("SPEC-0663: any other 503 is offline, as before", async () => {
   const t = setup();
   t.script.push(() => resp(503, { error: "ValueError: boom" }));

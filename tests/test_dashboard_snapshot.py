@@ -22,7 +22,7 @@ from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import settings
 from nightwright.agentic.dashboard import snapshot as SN
-from waits import WAIT_S
+from waits import WAIT_S, join
 
 pytestmark = pytest.mark.fast
 
@@ -517,23 +517,89 @@ class Held:
         self.cache._refresh.thread.join(WAIT_S)
 
 
+def age(h, s, suspended):
+    """`s` seconds pass; `suspended`, only the wall clock sees them."""
+    if suspended:
+        h.w += s
+    else:
+        h.pass_time(s)
+
+
 @pytest.mark.parametrize("suspended", [False, True])
-def test_peek_never_serves_a_document_over_the_hold_limit(suspended):
+def test_peek_serves_a_document_over_the_hold_limit_only_marked(suspended):
     h = Held()
-    assert h.cache.peek()["rev"] == "1"
+    first = h.cache.peek()
+    built_at = h.w
     h.open.clear()
     h.pass_time(80)                                          # the limit: max(60, 2 * 40)
-    assert h.cache.peek(wait_s=0)["rev"] == "1"
-    if suspended:
-        h.w += 3600                                          # the monotonic clock stood still
-    else:
-        h.pass_time(1)
-    for _ in range(2):
-        with pytest.raises(SN.Loading):
-            h.cache.peek(wait_s=0)
+    assert h.cache.peek(wait_s=0) is first
+    assert h.cache.held() is None
+    age(h, 3600 if suspended else 1, suspended)
+    for doc in (h.cache.peek(wait_s=0), h.cache.peek(wait_s=0), h.cache.held()):
+        assert doc == {"rev": f"held-{int(built_at)}-1", "held": True, "saved_at": built_at}
+    assert first == {"rev": "1"} and h.cache._cached is first       # the held one is untouched
     h.open.set()
     h.settle()
-    assert h.cache.peek()["rev"] == "2"
+    assert h.cache.peek() == {"rev": "2"} and h.cache.held() is None
+
+
+@pytest.mark.parametrize("suspended", [False, True])
+def test_a_document_over_a_day_old_is_never_served(suspended):
+    h = Held()
+    h.cache.peek()
+    h.open.clear()
+    age(h, SN.MAX_AGE_S, suspended)
+    assert h.cache.peek(wait_s=0)["held"] is True            # a day old is still served
+    age(h, 1, suspended)
+    with pytest.raises(SN.Loading):
+        h.cache.peek(wait_s=0)
+    with pytest.raises(SN.Loading):
+        h.cache.held()
+    got = []
+    waiter = threading.Thread(target=lambda: got.append(h.cache.get()), daemon=True)
+    waiter.start()
+    waiter.join(0.2)
+    assert waiter.is_alive() and not got                     # it waits for the running build
+    h.open.set()
+    join(waiter)
+    h.settle()
+    assert got == [{"rev": "2"}]
+
+
+def test_a_refresh_that_fails_slowly_gives_the_marked_document_once_then_its_error():
+    h = Held()
+    h.cache.peek()
+    h.fail = RuntimeError("broken")
+    h.open.clear()
+    h.pass_time(100)
+    assert h.cache.peek(wait_s=0)["held"] is True
+    h.open.set()
+    h.settle()
+    h.open.clear()
+    h.pass_time(10)
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            h.cache.peek(wait_s=0)
+    h.fail = None
+    h.open.set()
+    h.settle()
+    assert h.cache.peek() == {"rev": "2"}
+
+
+def test_one_failure_hours_old_does_not_hide_the_last_document():
+    h = Held()
+    h.cache.peek()
+    h.fail = RuntimeError("broken")
+    h.pass_time(50)
+    with pytest.raises(RuntimeError):
+        h.cache.peek(wait_s=WAIT_S)
+    h.fail = None
+    h.open.clear()
+    h.pass_time(3600)                                        # nobody looked
+    assert h.cache.peek(wait_s=0)["held"] is True
+    h.open.set()
+    h.settle()
+    assert h.cache.peek() == {"rev": "2"}
 
 
 def test_peek_rebuilds_a_document_only_the_wall_clock_calls_old():
@@ -560,12 +626,21 @@ def test_peek_over_the_hold_limit_raises_the_builders_error():
     assert h.cache.peek()["rev"] == "2"
 
 
-def test_get_returns_an_old_document_while_another_thread_builds():
+def test_get_returns_an_old_document_only_marked_while_another_thread_builds():
     h = Held()
     h.cache.get()
-    h.pass_time(3600)
+    h.pass_time(80)
     with h.cache._lock:
-        assert h.cache.get()["rev"] == "1"
+        assert h.cache.get() == {"rev": "1"}
+        h.pass_time(3600)
+        assert h.cache.get()["held"] is True
+
+
+def test_get_rebuilds_a_document_only_the_wall_clock_calls_old():
+    h = Held()
+    h.cache.get()
+    h.w += 3600
+    assert h.cache.get() == {"rev": "2"}
 
 
 def test_the_hold_limit_is_never_under_a_minute():
@@ -575,8 +650,7 @@ def test_the_hold_limit_is_never_under_a_minute():
     h.pass_time(60)                                          # far over 2 * max_stale_s
     assert h.cache.peek(wait_s=0)["rev"] == "1"
     h.pass_time(1)
-    with pytest.raises(SN.Loading):
-        h.cache.peek(wait_s=0)
+    assert h.cache.peek(wait_s=0)["held"] is True
     h.open.set()
     h.settle()
 
@@ -593,8 +667,7 @@ def test_an_error_before_a_successful_build_is_not_raised_again():
     h.pass_time(100)
     h.open.clear()
     for _ in range(2):
-        with pytest.raises(SN.Loading):
-            h.cache.peek(wait_s=0)
+        assert h.cache.peek(wait_s=0)["rev"].startswith("held-")
     h.open.set()
     h.settle()
 

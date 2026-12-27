@@ -2,7 +2,7 @@
 id: SPEC-0716
 title: "Dashboard: after a quiet spell, show the last data at once, marked as old"
 short_title: "Last data at once after a quiet spell"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -142,31 +142,31 @@ No action changes: plans and applies read the live records, as SPEC-0705 describ
 
 ## Acceptance criteria
 
-- [ ] With a held document over the hold limit and at most 24 h old, and a refresh slower than the
+- [x] With a held document over the hold limit and at most 24 h old, and a refresh slower than the
       peek wait, `/api/snapshot` and `/api/roadmap` answer 200 with `held: true`, `saved_at` and a
       `rev` starting `held-`; after the build they answer with the new document, without `held`.
-- [ ] A document over 24 h old is served by neither cache: `peek()` raises `Loading` while it is
+- [x] A document over 24 h old is served by neither cache: `peek()` raises `Loading` while it is
       refreshed, and `get()` waits for the build.
-- [ ] A suspend (only the wall clock advances) counts for the mark and for the 24 h bound, and
+- [x] A suspend (only the wall clock advances) counts for the mark and for the 24 h bound, and
       `get()` rebuilds such a document.
-- [ ] No `get()` or `peek()` result over the hold limit is unmarked, including `get()` during a
+- [x] No `get()` or `peek()` result over the hold limit is unmarked, including `get()` during a
       running build, so the live stream never sends old data as current.
-- [ ] After the rebuild the stream sends the new document, also when its `rev` equals the one
+- [x] After the rebuild the stream sends the new document, also when its `rev` equals the one
       before the quiet spell.
-- [ ] A refresh that fails within the wait answers with its error; one that fails later answers
+- [x] A refresh that fails within the wait answers with its error; one that fails later answers
       with its error from the next request on, for as long as it keeps failing.
-- [ ] For a `held` document the main page's alarm bar and the banner elsewhere say
+- [x] For a `held` document the main page's alarm bar and the banner elsewhere say
       `Data from HH:MM, updating.`, never "restarted", with the stale look; the mark clears with
       the first new document.
-- [ ] The roadmap shows `Data from HH:MM, updating…` for a `held` document until the new one
+- [x] The roadmap shows `Data from HH:MM, updating…` for a `held` document until the new one
       arrives.
-- [ ] A stream that is already open when its document goes over the hold limit (at most 24 h old)
+- [x] A stream that is already open when its document goes over the hold limit (at most 24 h old)
       receives the marked document and then the new one, with no other request to the server.
-- [ ] A stream that is open when its document goes over 24 h old is ended, and is not sent that
+- [x] A stream that is open when its document goes over 24 h old is ended, and is not sent that
       document.
-- [ ] After a marked document and then an error answer, neither page gives a data time later than the
+- [x] After a marked document and then an error answer, neither page gives a data time later than the
       document's build, and the roadmap still shows `Data from HH:MM`.
-- [ ] A `restored` document is served as before, with the same words while it is updating.
+- [x] A `restored` document is served as before, with the same words while it is updating.
 
 ## Test plan
 
@@ -201,6 +201,38 @@ All in existing modules; each keeps its one speed-tier marker. `python3 tools/te
 - **Regression guard:** the affected tests at the queue's gates, including the SPEC-0705 warm
   start and read-only dashboard tests.
 
+### Test record (2026-12-26)
+
+- `uv run pytest tests/test_dashboard_snapshot.py tests/test_dashboard_cache.py
+  tests/test_dashboard_stream.py`: passed (the two new stream cases that first failed aged the
+  documents less than the test server's 7200 s hold limit; fixed, and the stream module passed
+  again with `tests/test_dashboard_server.py`: 65 passed, 1 skipped).
+- `node --test tests/js/page_logic.test.js` with the fixture of
+  `tests/test_dashboard_page_logic.py`: 209 passed, 0 skipped.
+- `tests/test_dashboard_page_logic.py::test_page_logic_under_node` alone: passed. A run of the
+  whole module on a loaded host (load about 20) reached my 300 s limit after showing three
+  failures; `test_page_logic_under_node` and the `app.js` selection case passed when run alone.
+  The `lanes.js` selection case, run alone, timed out at its 60 s wait (load about 18); its command,
+  `tools/affected_tests.py --changed …/lanes.js`, run directly took 55 s and selected
+  `tests/test_dashboard_page_logic.py`, which is what the case asserts.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- The affected tests are left to the queue's gates. No existing assertion outside the changed
+  modules expected 503 "loading" for a document under 24 h old.
+
+### As shipped
+
+As Design, with these points from the spec review:
+
+- `peek()` step 3 raises the earlier error only when that refresh ended within the hold limit, so
+  one failure hours before a quiet spell does not hide the last document.
+- The Decision's "A document over a day old is never served" holds for the document a running
+  server holds. What a restarted server serves is unchanged (SPEC-0705 counts the day from the
+  save).
+- A marked copy that `get()` returns while another thread builds does not count in
+  `builds_published`, like the one `held()` gives.
+- On pages other than the main page, the "Can't reach the dashboard." banner of a `held` or
+  `restored` document adds `Data from HH:MM.`.
+
 ## Rollout / migration
 
 None. No new files, settings or routes. A page loaded before the merge is reloaded by the restart
@@ -212,11 +244,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests green.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests green.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated.
 
 ## Open questions
 

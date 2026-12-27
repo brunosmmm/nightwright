@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 from .. import roadmap_view as RV
 from .lastdoc import LastDoc
-from .snapshot import SnapshotCache
+from .snapshot import HELD_PREFIX, SnapshotCache
 
 
 class Roadmap(NamedTuple):
@@ -33,6 +33,12 @@ class _RoadmapCache(SnapshotCache):
         """SPEC-0705: the document itself carries no `rev`."""
         rev = doc.pop("rev")
         return Roadmap(doc, json.dumps(doc).encode("utf-8"), rev)
+
+    def _mark(self, value: Roadmap, saved_at: float) -> Roadmap:
+        """SPEC-0716: as the snapshot's, with the body encoded again."""
+        doc = {**value.doc, "held": True, "saved_at": saved_at}
+        return Roadmap(doc, json.dumps(doc).encode("utf-8"),
+                       f"{HELD_PREFIX}{int(saved_at)}-{value.rev}")
 
 
 def beside(cfg, cache) -> SnapshotCache:

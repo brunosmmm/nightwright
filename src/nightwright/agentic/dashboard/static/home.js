@@ -1071,8 +1071,9 @@ function createHome(h) {
       var bar = el("div", "alarm lost");
       bar.setAttribute("role", "alert");
       if (last.updating) {
-        return add(bar, [el("b", "", "The dashboard restarted."),
-          el("span", "", "Data from " + last.updating + ", updating.")]);
+        var when = "Data from " + last.updating + ", updating.";
+        return add(bar, last.held ? [el("b", "", when)]     /* SPEC-0716: no restart */
+          : [el("b", "", "The dashboard restarted."), el("span", "", when)]);
       }
       if (last.lost === "denied") add(bar, el("b", "", "This device may not see the dashboard."));
       else {
@@ -1399,7 +1400,8 @@ function createHome(h) {
   }
 
   return {
-    /* opts: {conn, gone: {id: true}, sinceMs, asOf: the last check's clock time or null} */
+    /* opts: {conn, gone: {id: true}, sinceMs, asOf: the data's clock time or null,
+       updating: a marked document's build time or null, held: it is `held`, not `restored`} */
     update: function (snap, opts) {
       last = opts;
       last.lost = opts.conn === "stale" ? "stale" : opts.conn === "error" ? "offline" : opts.conn === "denied" ? "denied" : null;

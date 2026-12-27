@@ -353,8 +353,10 @@ function createApp(env) {
     return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
   }
 
-  /* the server-clock time of the last confirmation (a 200 / 304 or any stream byte) */
+  /* the server-clock time of the last confirmation (a 200 / 304 or any stream byte); for a
+     document marked as old, of its build: confirming it says nothing about the data (SPEC-0716) */
   function asOfMs() {
+    if (marked()) return Date.parse(st.snap.generated_at);
     if (st.lastOk === null) return NaN;
     return st.anchor ? st.anchor.server + (st.lastOk - st.anchor.local) : st.lastOk;
   }
@@ -780,9 +782,13 @@ function createApp(env) {
     var hidden_ = {};
     Object.keys(gone).filter(isGone).forEach(function (id) { hidden_[id] = true; });
     st.shown.lost = lostConn();
+    var since = st.lastOk === null ? st.startedAt : st.lastOk;
+    /* SPEC-0716: a marked document's age counts from its build, on the browser's clock */
+    if (marked() && st.anchor) since = st.anchor.local + (asOfMs() - st.anchor.server);
     home.update(st.snap, { conn: st.shown.lost === "none" ? "ok" : st.shown.lost, gone: hidden_,
-                           sinceMs: st.lastOk === null ? st.startedAt : st.lastOk,
+                           sinceMs: since,
                            updating: updating() ? builtAt() : null,
+                           held: !!st.snap && st.snap.held === true,
                            asOf: st.lastOk === null ? null : clockS(asOfMs()) });
   }
 
@@ -800,10 +806,11 @@ function createApp(env) {
     return updating() || ((st.conn === "ok" || st.conn === "loading") && isStale()) ? "stale" : st.conn;
   }
 
-  /* SPEC-0705: a restarted server sends its last saved document, marked `restored`, while it
-     builds the first new one */
+  /* A document the server marked as old while it builds a new one: `restored` after a restart
+     (SPEC-0705), `held` after a quiet spell (SPEC-0716) */
+  function marked() { return !!st.snap && (st.snap.restored === true || st.snap.held === true); }
   function updating() {
-    return !!st.snap && st.snap.restored === true && (st.conn === "ok" || st.conn === "loading") && !isStale();
+    return marked() && (st.conn === "ok" || st.conn === "loading") && !isStale();
   }
   function builtAt() { return clock(st.snap.generated_at); }
 
@@ -827,9 +834,10 @@ function createApp(env) {
     $("reason").title = a.reason;      /* SPEC-0647: a long reason is ellipsized */
     var msg = "";
     if (updating()) {
-      msg = "The dashboard restarted. Data from " + builtAt() + ", updating.";
+      msg = (st.snap.held === true ? "" : "The dashboard restarted. ") +
+        "Data from " + builtAt() + ", updating.";
     } else if (cs === "denied") msg = st.code === 403 ? MSG_403 : MSG_401;
-    else if (cs === "error") msg = MSG_ERR;
+    else if (cs === "error") msg = MSG_ERR + (marked() ? " Data from " + builtAt() + "." : "");
     else if (cs === "stale") {
       var since = st.lastOk === null ? st.startedAt : st.lastOk;
       msg = "No update for " + Math.max(0, Math.floor((env.now() - since) / 1000)) + " s" +
@@ -1168,23 +1176,30 @@ function createApp(env) {
         doc200 = body;
       }
       if (ok) {
-        /* SPEC-0705: the last server's document, until the first new one is built */
-        if (doc200) rd.from = doc200.restored === true ? clock(doc200.saved_at * 1000) : null;
+        /* SPEC-0705, SPEC-0716: an old document, until a new one is built */
+        if (doc200) {
+          rd.from = doc200.restored === true || doc200.held === true ? clock(doc200.saved_at * 1000) : null;
+        }
         showRoad(doc200, rd.from ? [el("p", "muted", "Data from " + rd.from + ", updating\u2026")] : []);
         if (rd.from) wait = LOADING_MS;
         else if (why === "rev") wait = ROAD_RETRY_MS;  /* the server may not have looked again yet */
       } else if (res.status === 503 && body && body.loading === true) {
         wait = LOADING_MS;                        /* SPEC-0663: a list on screen stays */
-        showRoad(null, [el("p", "muted", "Loading the roadmap\u2026")]);
+        showRoad(null, [el("p", "muted", "Loading the roadmap\u2026")].concat(roadFrom()));
       } else {
         showRoad(null, [el("p", "msg err", "Can't load the roadmap (" + (res.status || "unreachable") +
-                                           (body && body.error ? ": " + body.error : "") + ").")]);
+                                           (body && body.error ? ": " + body.error : "") + ").")]
+                         .concat(roadFrom()));
       }
       if (rd.again) { rd.again = false; return loadRoad("rev"); }
       if (!hidden()) rd.timer = env.setTimeout(function () { rd.timer = null; loadRoad(); }, wait);
     })();
     rd.inflight = p;
     return p;
+  }
+  /* SPEC-0716: the list on screen is an old one: its time stays next to any other message */
+  function roadFrom() {
+    return rd.doc && rd.from ? [el("p", "muted", "Data from " + rd.from)] : [];
   }
   /* SPEC-0636: one response's writes (a new document, the message) with the reading position
      kept: the selected element, else the first block or head that stays in its lane and column,
