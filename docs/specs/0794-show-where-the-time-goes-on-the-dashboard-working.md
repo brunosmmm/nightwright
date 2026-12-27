@@ -2,9 +2,10 @@
 id: SPEC-0794
 title: "Show where the time goes on the dashboard: working against waiting, by cause"
 short_title: "Waiting time on the dashboard"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1799
 parent: SPEC-0651
 kind: feature
