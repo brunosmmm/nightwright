@@ -2,9 +2,10 @@
 id: SPEC-0762
 title: "An order follows a folded idea to the idea it went into and leaves out a dropped one"
 short_title: "Orders follow folded ideas"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 parent: SPEC-0651
 source_idea: IDEA-1833
