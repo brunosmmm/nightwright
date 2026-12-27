@@ -164,6 +164,20 @@ def test_org_edit_add_and_remove_are_seen_next_time(world, monkeypatch):
     assert _outputs() == _from_files(monkeypatch)
 
 
+def test_indexed_extensions_follow_the_org_file(world, parsed):
+    org = world["org"]
+    drawer = "** Ext Nw\n:PROPERTIES:\n:KEY: {}\n:END:\n** Summary\nwords C++"
+    text = org.read_text(encoding="utf-8").replace("** Summary\nwords C++", drawer.format("one"))
+    argv = ("idea", "show", "IDEA-001", "--json")
+    _write(org, text)
+    assert _run(*argv)["extensions"] == {"Nw": {"KEY": "one"}}
+    parsed.clear()
+    assert _run(*argv)["extensions"] == {"Nw": {"KEY": "one"}}
+    assert not parsed["org text"]                   # the drawer came from the index
+    _write(org, text.replace(":KEY: one", ":KEY: three"))
+    assert _run(*argv)["extensions"] == {"Nw": {"KEY": "three"}}
+
+
 def test_a_file_changed_within_the_racy_window_is_not_stored(world):
     _outputs()
     path = world["specs"] / "0003-s.md"

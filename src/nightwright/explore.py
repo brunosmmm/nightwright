@@ -269,22 +269,33 @@ def idea_summary_text(cfg, task, *, strict: bool = False) -> str:
         return ""
 
 
-_ENRICHED: dict = {}         # path -> (index signature, {idea key: texts}) (SPEC-0700)
+_ENRICHED: dict = {}         # (kind, path) -> (index signature, {idea key: value}) (SPEC-0700)
 
 
-def _enriched(path) -> tuple:
-    """`(signature, texts by idea)` of an org file: what the index holds, plus what this process
-    adds. Texts are found by line, state, id and heading, so an idea read before the file changed
-    is looked up in the file, which reports the drift."""
+def _per_idea(kind, task, read):
+    """`read(lines)` of one idea, from the index while its org file is unchanged. Values are found
+    by line, state, id and heading, so an idea read before the file changed is looked up in the
+    file, which reports the drift. The value is the index's own: copy it before changing it."""
+    path = task.file
     started = time.time_ns()
     st = os.stat(path)
     sig = fileindex.signature(st)
-    hit = _ENRICHED.get(path)
+    hit = _ENRICHED.get((kind, path))
     if hit is None or hit[0] != sig:
-        hit = (sig, fileindex.get("enrichment", path, "", sig) or {})
+        hit = (sig, fileindex.get(kind, path, "", sig) or {})
         if fileindex.settled(st, started):
-            _ENRICHED[path] = hit
-    return hit
+            _ENRICHED[(kind, path)] = hit
+    values = hit[1]
+    key = json.dumps([task.line, task.level, task.state, (task.properties or {}).get("ID"),
+                      task.heading])
+    if key not in values:
+        out = read(_file_lines(path))
+        if fileindex.signature(os.stat(path)) != sig:
+            return out
+        values[key] = out
+        if _ENRICHED.get((kind, path), (None,))[0] == sig:
+            fileindex.put(kind, path, "", sig, values)
+    return values[key]
 
 
 def read_idea_enrichment(cfg, task, *, lines=None) -> dict:
@@ -293,17 +304,13 @@ def read_idea_enrichment(cfg, task, *, lines=None) -> dict:
     `lines` (SPEC-0495): the file's `splitlines(keepends=True)` already in hand, so a caller
     walking many ideas of one file reads it once instead of once per idea."""
     if lines is None and fileindex.db_path() is not None:
-        sig, texts = _enriched(task.file)
-        key = json.dumps([task.line, task.level, task.state, (task.properties or {}).get("ID"),
-                          task.heading])
-        if key not in texts:
-            out = read_idea_enrichment(cfg, task, lines=_file_lines(task.file))
-            if fileindex.signature(os.stat(task.file)) != sig:
-                return out
-            texts[key] = [out["summary"], out["questions"], out["log"]]
-            if _ENRICHED.get(task.file, (None,))[0] == sig:
-                fileindex.put("enrichment", task.file, "", sig, texts)
-        return dict(zip(("summary", "questions", "log"), texts[key]))
+        names = ("summary", "questions", "log")
+
+        def read(found):
+            out = read_idea_enrichment(cfg, task, lines=found)
+            return [out[name] for name in names]
+
+        return dict(zip(names, _per_idea("enrichment", task, read)))
     if lines is None:
         lines = _file_lines(task.file)
     _, body_start, body_end = _idea_span(lines, task)

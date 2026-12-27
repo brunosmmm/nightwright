@@ -32,7 +32,7 @@ _KEEP_DB_DAYS = 3
 MIN_AGE_NS = 100_000_000
 _CORRUPT = {1, 11, 26}      # SQLITE_ERROR (not our tables), SQLITE_CORRUPT, SQLITE_NOTADB
 _SOURCES = ("fileindex.py", "specmeta.py", "yamlio.py", "org.py", "topics.py", "explore.py",
-            "identity.py")
+            "identity.py", "idea_ext.py", "org_write.py")
 
 
 def _source_hash():

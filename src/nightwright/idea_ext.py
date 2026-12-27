@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 
+from . import fileindex
 from .explore import _idea_span, _skip_meta
 from .extension_schema import validate_extension_map
 from .org import filter_tasks, load_tasks
@@ -57,16 +58,21 @@ def _idea_content_start(lines, task) -> tuple[int, int, int]:
 
 def read_idea_extensions(cfg, task) -> dict[str, dict[str, str]]:
     """All Ext namespaces on an idea: `{project: {KEY: value}}`."""
-    from .explore import _file_lines
+    from .explore import _file_lines, _per_idea
 
-    lines = _file_lines(task.file)      # SPEC-0715: a walk over many ideas reads a file once
-    _, content_start, body_end = _idea_content_start(lines, task)
-    out: dict[str, dict[str, str]] = {}
-    for idx, project in _iter_ext_headlines(lines, content_start, body_end):
-        drawer = _read_drawer(lines, idx)
-        if drawer:
-            out[project] = drawer
-    return out
+    def read(lines):
+        _, content_start, body_end = _idea_content_start(lines, task)
+        out: dict[str, dict[str, str]] = {}
+        for idx, project in _iter_ext_headlines(lines, content_start, body_end):
+            drawer = _read_drawer(lines, idx)
+            if drawer:
+                out[project] = drawer
+        return out
+
+    if fileindex.db_path() is None:
+        return read(_file_lines(task.file))     # SPEC-0715: a walk over many ideas reads a file once
+    found = _per_idea("extensions", task, read)                        # SPEC-0700
+    return {project: dict(drawer) for project, drawer in found.items()}
 
 
 def read_idea_extension(cfg, task, project: str) -> dict[str, str]:
