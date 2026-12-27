@@ -129,16 +129,36 @@ mode is applied after a switch to `auto` if it still passes the check.
 The once-per-choice rule bounds a campaign to at most three automatic applies. Apply never raises
 a cost cap or resets a loop counter.
 
+### Conductor wake rule
+
+The conductor acts only on events, and `park_judged` is held today. In `agentic/quiet.py`,
+`park_judged` becomes conditional (`cond`). `classify` answers `wake` when the campaign's
+effective `mode` is `auto`, the campaign is still `PARKED` `spec_status`, and
+`apply_blockers(cfg, state, latest, "queue")` is non-empty: the queue will not apply it.
+Otherwise it holds the event, as today: in `off` or `suggest`, for a suggestion the queue will
+apply, and for one it has already applied (the campaign has left the park). A state or check that
+cannot be read wakes.
+
+A tick that is draining or not admitting, or an apply error, does not wake: a later tick applies.
+
 ### Conductor skill
 
 `skills/nw-conduct/SKILL.md`:
 
 - The `parked.spec_status` row keeps today's handling for `off` and `suggest`, and adds for
-  `auto` (shown by `nw queue auto-decisions`): while this park's judgement is missing or
-  `running`, do not resume; read it again, and after 30 minutes without one use today's handling.
-  The queue applies a listed suggestion by itself; the conductor may also run
-  `nw queue apply-judgement <id> --by conductor --yes`. On `auto_stopped` the human decides; do
-  not resume. On any other block use today's handling. Never pass `--by human`.
+  `auto` (shown by `nw queue auto-decisions`):
+  - On `parked`, while this park's judgement (one made since the park) is missing or `running`,
+    do not resume and record no decision. `park_judged` now wakes you in `auto` mode when the
+    queue will not apply it. At `park_undecided`, if the park still has no judgement record, use
+    today's handling; if the record is `running`, wait for `park_judged`.
+  - Once the judgement is no longer `running`, run `nw queue apply-judgement <id> --by conductor`
+    (a preview) and read the blockers. None: add `--yes`, or leave it to the queue; do not
+    resume. `auto_stopped`, `human_choice` or `escalation_open`: the human decides; do not
+    resume. Any other block: today's handling. Never pass `--by human`.
+- A new `park_judged` row (it arrives only in `auto` mode, when the queue will not apply the
+  judgement): follow the preview step of the `parked.spec_status` row.
+- The *Quiet stream* paragraph moves `park_judged` from **Always held** to **Held while a fact
+  says so**, with the fact above.
 - The `parked.judgement_undone` row no longer says the conductor never applies: it says
   `undo-judgement` is the human's command and `apply-judgement` is allowed only as in the
   `parked.spec_status` row.
@@ -175,7 +195,8 @@ undo stops automatic applying on that campaign, and that undo stays a person's. 
       defaults to `[]`, and a non-list or a list with any other item reads as `[]` with a config
       problem, per project too.
 - [ ] With no config, `off` or `suggest`, or `auto` with an empty `apply`, a tick applies nothing,
-      and in `off` or `suggest` a `conductor` apply is blocked with `not_human` and `mode`.
+      and in `off` or `suggest` a `conductor` apply is blocked with at least `not_human` and
+      `mode` (also `not_listed` when the choice is not in `apply`).
 - [ ] In `auto` mode one tick applies a current, announced, listed `defer`, `implement` or
       `rework` suggestion as `queue`, with the entry, event and decision record.
 - [ ] `queue` and `conductor` are blocked by `not_listed` for an unlisted choice and by
@@ -191,8 +212,9 @@ undo stops automatic applying on that campaign, and that undo stays a person's. 
 - [ ] `nw queue auto-decisions` and `nw campaign show` show the `apply` list in `auto` mode.
 - [ ] The campaign document and page list every applied judgement with its reason and undo, a
       `defer` with the assertion words, on live and finished campaigns.
-- [ ] The conductor skill's `parked.spec_status` and `parked.judgement_undone` rows and
-      `operate.md` describe the mode as in *Design*.
+- [ ] `park_judged` wakes the conductor only as in *Conductor wake rule*; the skill's
+      `parked.spec_status`, `park_judged` and `parked.judgement_undone` rows, its *Quiet stream*
+      paragraph and `operate.md` describe the mode as in *Design*.
 
 ## Test plan
 
@@ -207,7 +229,11 @@ undo stops automatic applying on that campaign, and that undo stays a person's. 
   - `tests/test_park_apply.py`: update the cases that assert the exact codes for `conductor`.
   - `tests/test_dashboard_campaign.py`: the `applied_judgements` section for a live and a
     finished campaign, its absence with no entry, and that `app.js` draws it.
-  - Extend the existing conductor-skill test (`tests/test_thrash_brakes.py`) for the two rows.
+  - `tests/test_agentic_quiet.py`: `quiet.classify` of `park_judged` wakes in `auto` for an
+    unlisted, a `refused`, a `failed` and an escalated judgement and for an unreadable state;
+    holds in `off` and `suggest`, for a suggestion the queue will apply and for one already
+    applied. Its existing skill-mirror test covers the *Quiet stream* paragraph.
+  - Extend the existing conductor-skill test (`tests/test_thrash_brakes.py`) for the three rows.
   - `python3 tools/test_tiers.py --check` exits 0 (when `tools/test_tiers.py` exists).
   - `python3 tools/spec_lint.py` exits 0.
 - **Manual verification:** on a scratch config, data dir and repo with `mode: auto` and
