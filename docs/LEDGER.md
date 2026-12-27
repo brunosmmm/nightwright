@@ -1043,7 +1043,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0712](./specs/0712-roadmap-add-an-idea-to-the-queue-from-the-web.md) | Queue an idea from the dashboard: action mark and preview/confirm route | feature | done | — | 2026-12-26 |
 | [SPEC-0715](./specs/0715-ideas-page-data-list-full-detail-and-search.md) | Ideas page, data: list, full detail and search documents shared with the terminal desk | feature | done | — | 2026-12-26 |
 | [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) | Dashboard: after a quiet spell, show the last data at once, marked as old | feature | done | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0717](./specs/0717-roadmap-page-add-to-queue-on-idea-blocks-and.md) | Roadmap page: Add to queue on idea blocks and group ideas | feature | done | — | 2026-12-26 |
+| [SPEC-0717](./specs/0717-roadmap-page-add-to-queue-on-idea-blocks-and.md) | Roadmap page: Add to queue on idea blocks and group ideas | feature | done | — | 2026-12-27 |
 
 ## Superseded / rejected
 

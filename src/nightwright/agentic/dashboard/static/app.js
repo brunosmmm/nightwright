@@ -1102,7 +1102,8 @@ function createApp(env) {
   var ROAD_MS = 60000, ROAD_RETRY_MS = 6000;     /* the retry: past the server's default refresh_s */
   var UNMAPPED = "Some projects, waits and counts are missing: the project map could not be built.";
   var rd = { open: false, gen: 0, etag: null, inflight: null, again: false, timer: null, view: null,
-             plans: 0, framed: false, doc: null, hash: "", pick: null, from: null, want: null };
+             plans: 0, framed: false, doc: null, hash: "", pick: null, from: null, want: null,
+             pending: new Set() };          /* SPEC-0717: the ideas whose apply is in flight */
   var SVG_NS = "http://www.w3.org/2000/svg";
   /* #/roadmap/<name> shows one project (SPEC-0690); an unknown name shows all */
   function routeProject() {
@@ -1579,7 +1580,7 @@ function createApp(env) {
   function crossLink(wait) {
     return button("", "road-cross", function () {
       rd.pick = wait.key;
-      rd.want = null;                             /* SPEC-0717: the reader chose another block */
+      unwant(function () { return true; });       /* SPEC-0717: the reader chose another block */
       env.location.hash = roadHash(wait.project);
     });
   }
@@ -1923,7 +1924,8 @@ function createApp(env) {
   }
   function openCard(g, i) {
     if (g.card) {                             /* another idea's card: the reader closed that one */
-      if (rd.want === g.card.id) rd.want = null;
+      var old = g.card.id;
+      unwant(function (x) { return x === old; });
       dropCard(g);
     }
     var c = roadIdea(i.id), box = el("section", "road-idea-card");
@@ -1946,7 +1948,7 @@ function createApp(env) {
   /* by the reader */
   function closeCard(g) {
     var id = g.card.id;
-    if (rd.want === id) rd.want = null;
+    unwant(function (x) { return x === id; });
     dropCard(g);
     (entryOf(g, id) || g.find).focus();
   }
@@ -1978,12 +1980,13 @@ function createApp(env) {
   /* the roadmap's holder of an idea's control */
   function roadIdea(id) {
     function applied(added, gen) {
+      var kept = rd.pending.delete(id);          /* else the reader chose otherwise in flight */
       loadRoad("rev");
-      if (!added || gen !== rd.gen) return;      /* else the roadmap was left since Confirm */
+      if (!added || !kept || gen !== rd.gen) return;   /* gen: the roadmap was left since Confirm */
       rd.want = id;                              /* one at a time: the later add wins */
       seekIdea(nearIdea(id));                    /* the add may already be painted */
     }
-    applied.at = function () { return rd.gen; };
+    applied.at = function () { rd.pending.add(id); return rd.gen; };      /* at Confirm */
     return ideaQueueControl(id, applied);
   }
   /* the focus is in the idea's card or panel, on its entry or block, or nowhere */
@@ -1998,11 +2001,17 @@ function createApp(env) {
       return g.card && g.card.id === id && g.card.box.contains(a);
     });
   }
-  /* the reader activates a block: closing the wanted idea's panel, or choosing another, ends it */
+  /* the reader's choice ends what `ended(id)` names: the wanted idea, and one still in flight */
+  function unwant(ended) {
+    if (rd.want && ended(rd.want)) rd.want = null;
+    rd.pending.forEach(function (id) { if (ended(id)) rd.pending.delete(id); });
+  }
+  /* the reader activates a block: closing an idea's panel, or choosing another, ends it */
   function choseBlock(e) {
     var view = rd.view;
-    if (!rd.want) return;
-    if (view.selected === e ? view.panel.idea === rd.want : !e.block || blockIdea(e.block) !== rd.want) rd.want = null;
+    unwant(function (id) {
+      return view.selected === e ? view.panel.idea === id : !e.block || blockIdea(e.block) !== id;
+    });
   }
   /* by idea id, in every block: a key changes with the project or a spec id */
   function seekIdea(near) {
@@ -2252,7 +2261,8 @@ function createApp(env) {
   function closePanel() {
     var was = rd.view && rd.view.selected;
     if (!was) return;
-    if (rd.view.panel.idea === rd.want) rd.want = null;
+    var idea = rd.view.panel.idea;
+    unwant(function (x) { return x === idea; });
     select(null);
     rd.view.patching = true;                    /* a closing, not a visit: no card (SPEC-0706) */
     backTo(was).focus({ preventScroll: true });

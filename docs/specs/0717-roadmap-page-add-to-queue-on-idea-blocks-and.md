@@ -5,7 +5,7 @@ short_title: "Add to queue on roadmap ideas"
 status: done
 owner: user
 created: 2026-12-26
-updated: 2026-12-26
+updated: 2026-12-27
 source_idea: IDEA-1747
 parent: none
 kind: feature
@@ -229,11 +229,25 @@ horizontal scrolling at 760 px and below. Nothing depends on hover.
   also with the page and the JS tests of the base commit; the last run above passed it.
 - The affected-test selection and the full suite are left to gating.
 
+### Test record (2026-12-27)
+
+- Added cases: the reader's choices (card closed or replaced, panel closed, block toggled off,
+  another block, cross-project wait link) after the answer and while `apply` is in flight, with the
+  add painted before and after the choice; the hover line from a row's action; focus from the
+  entry, the body and nowhere; a card whose group empties before the block appears.
+- The same four test files as above: 116 passed, 1 failed
+  (`test_an_app_js_edit_selects_the_node_driving_tests[flow.js-drivers1]`); that test's 8 cases
+  passed on a rerun. `python3 tools/test_tiers.py --check`: exit 0.
+- `node --test tests/js/page_logic.test.js` on a kept fixture: 222 passed.
+
 ### As shipped (2026-12-26)
 
 - The control reads `onApplied.at()`, when the holder gives it, as `Confirm` is activated and passes
   the value back as `onApplied`'s second argument. The roadmap uses it for `rd.gen`, so an answer
   that arrives after the roadmap was left records nothing.
+- `onApplied.at()` also marks the idea as pending. The reader's choices that end a wanted id
+  (closing or replacing its card, closing its panel, selecting another block) end a pending one too,
+  so a choice made while `apply` is in flight is kept.
 - A group with an open card is still drawn when its list has become empty, so the card and its
   message stay until the idea's block appears.
 - A plan answer that is discarded can leave an open card with no button until the next document.

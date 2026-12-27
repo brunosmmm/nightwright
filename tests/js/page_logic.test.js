@@ -5440,3 +5440,90 @@ test("idea queue: the hover card says an idea can be added, and has no control",
   blockOf(t, `${MT}/IDEA-4001`).fire("mouseenter");
   assert.ok(!tipLines(t).includes("Select to add to the queue"));
 });
+
+/* each of the reader's choices that ends the wish: how the add starts, the choice, what stays chosen */
+const inCardAdd = async (t) => { await openCardOf(t, "IDEA-3017"); await use(t, btn(qcard(t), "Add to queue")); };
+const inPanelAdd = async (t) => {
+  await use(t, blockOf(t, `${MT}/IDEA-4000`));
+  await use(t, btn(panelOf(t), "Add to queue"));
+};
+const CHOICES = [
+  ["the card is closed", inCardAdd, "IDEA-3017", (t) => use(t, btn(qcard(t), "Close")), []],
+  ["another idea's card replaces it", inCardAdd, "IDEA-3017", (t) => use(t, entry(t, MT, "IDEA-3016")), []],
+  ["the panel is closed", inPanelAdd, "IDEA-4000", (t) => use(t, btn(panelOf(t), "Close")), []],
+  ["the block is toggled off", inPanelAdd, "IDEA-4000", (t) => use(t, blockOf(t, `${MT}/IDEA-4000`)), []],
+  ["another block is selected", inPanelAdd, "IDEA-4000", (t) => use(t, blockOf(t, `${MT}/IDEA-4001`)),
+    [`${MT}/IDEA-4001`]],
+  ["a cross-project wait link is followed", inPanelAdd, "IDEA-4000", async (t) => {
+    await use(t, byClass(roadList(t), "road-cross")[0]);
+    await t.go(t.location.hash);
+  }, ["unknown/SPEC-0700"]],
+];
+const choicesDoc = () => queueDoc({ items: [ideaBlock("IDEA-4000", addOf("IDEA-4000")), ideaBlock("IDEA-4001"),
+  elsewhereBlock(), mapItem("SPEC-0800", { remote_waits: [{ project: "unknown", ref: "SPEC-0700",
+    key: "unknown/SPEC-0700" }] })] });
+
+for (const when of ["after the answer", "in flight, the add painted later", "in flight, the add already painted"]) {
+  test(`idea queue: the reader's choice ${when} wins`, ROAD_SKIP, async () => {
+    for (const [what, start, id, choose, kept] of CHOICES) {
+      const doc = choicesDoc(), t = await openQueue(`#/roadmap/${MT}`, doc);
+      await start(t);
+      let release = () => {};
+      if (when !== "after the answer") t.reply = () => new Promise((r) => { release = r; });
+      const where = () => (id === "IDEA-4000" ? panelOf(t) : qcard(t));
+      await use(t, btn(where(), "Confirm"));
+      if (when.endsWith("already painted")) await t.refresh(addedDoc(doc, id));
+      await choose(t);
+      const hash = t.location.hash;
+      release(resp(200, { campaign: QDONE }));
+      await settled(t);
+      await t.refresh(addedDoc(doc, id));
+      assert.deepEqual(chosen(t), kept, what);
+      assert.equal(t.location.hash, hash, what);
+    }
+  });
+}
+
+test("idea queue: the hover card line comes from a row's add action, not its close action", ROAD_SKIP, async () => {
+  const withRow = (kind) => {
+    const d = queueDoc();
+    flatRows(d.sections.flatMap((s) => s.rows)).find((r) => r.key === `${MT}/SPEC-0130`).action =
+      { kind, requested_at: null, answer: null };
+    return d;
+  };
+  const t = await openQueue(`#/roadmap/${MT}`, withRow("add"));
+  blockOf(t, `${MT}/SPEC-0130`).fire("mouseenter");
+  assert.equal(tipLines(t).at(-1), "Select to add to the queue");
+  await t.refresh(withRow("close"));
+  assert.ok(roadTip(t) && !tipLines(t).includes("Select to add to the queue"));
+});
+
+test("idea queue: the new block takes the focus from the idea's entry, and from nowhere", ROAD_SKIP, async () => {
+  for (const [what, leave] of [["the entry", (t) => entry(t, MT, "IDEA-3017").focus()],
+    ["the body", (t) => t.doc.body.focus()], ["nothing", (t) => { t.doc.activeElement = null; }]]) {
+    const doc = queueDoc(), t = await openQueue(`#/roadmap/${MT}`, doc);
+    await openCardOf(t, "IDEA-3017");
+    await addIn(t, () => qcard(t));
+    leave(t);
+    await t.refresh(addedDoc(doc, "IDEA-3017"));
+    assert.deepEqual(chosen(t), [`${MT}/IDEA-3017`], what);
+    assert.ok(t.doc.activeElement === blockOf(t, `${MT}/IDEA-3017`), what);   /* no DOM diff */
+  }
+});
+
+test("idea queue: the card stays when its group empties before the block appears", ROAD_SKIP, async () => {
+  const doc = queueDoc();
+  doc.ideas = doc.ideas.filter((i) => i.project !== MT || i.id === "IDEA-3017");
+  const t = await openQueue(`#/roadmap/${MT}`, doc);
+  await openCardOf(t, "IDEA-3017");
+  await addIn(t, () => qcard(t));
+  const gone = copy(doc);
+  gone.ideas = gone.ideas.filter((i) => i.id !== "IDEA-3017");
+  await t.refresh(gone);
+  assert.equal(ideaItems(groupOf(t, MT)).length, 0);
+  assert.ok(qcard(t).textContent.includes(QMSG));
+  assert.deepEqual(chosen(t), []);
+  await t.refresh(addedDoc(doc, "IDEA-3017"));
+  assert.deepEqual(chosen(t), [`${MT}/IDEA-3017`]);
+  assert.equal(cardsIn(t).length, 0);
+});
