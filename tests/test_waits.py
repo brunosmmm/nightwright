@@ -106,6 +106,35 @@ def test_derived_gate_wait_then_live_hold_and_merge_of_pieces():
                           (30, "work", None, None)]
 
 
+def gate(m, end, waited_s):
+    """A gate run from minute `m` to `end` that had waited `waited_s` for its slot (SPEC-0745)."""
+    return ev(end, "gate", started_at=ts(m), duration_s=(end - m) * 60, slot_wait_s=waited_s)
+
+
+def test_a_gate_records_its_own_slot_wait():
+    """A Slurm job that waited leaves no `gate_waiting` entry; its gate record says how long."""
+    ledger = [move(0, "QUEUED", "CLOSING"), ev(2, "close_held", episode=7),
+              ev(5, "wait", cause="merge_held", detail="red_base"), gate(20, 25, 600)]
+    want = [(0, "wait", "merge_held", "red_base"), (10, "wait", "gate_slot", None),
+            (20, "work", None, None), (25, "wait", "other", "between_steps")]
+    # neither a drain nor a red base explains the time a gate was already waiting to start
+    got = segs(state("CLOSING"), ledger, drains=[(at(8), at(19), "draining")],
+               red={"P": [(at(0), at(22), 7)]})
+    assert brief(got) == want
+    assert WT.totals(got)["causes"]["gate_slot"] == 600
+
+
+@pytest.mark.parametrize("before,start", [
+    (move(15, "GATING", "GATING"), 15),                 # no earlier than the campaign's last step
+    (gate(4, 14, 0), 14),                               # work stays work
+    (ev(12, "gate_waiting", slots=1, waited_s=120), 10),    # the same wait is counted once
+])
+def test_a_slot_wait_does_not_overlap_what_came_before(before, start):
+    got = segs(state("GATING"), [move(0, "QUEUED", "GATING"), before, gate(20, 25, 600)])
+    assert (start, "wait", "gate_slot", None) in brief(got)
+    assert WT.totals(got)["causes"]["gate_slot"] == (20 - start) * 60
+
+
 def test_derived_drain_in_two_parts():
     got = segs(state("IMPLEMENTING"), [move(0, "QUEUED", "IMPLEMENTING")],
                drains=[(at(10), at(20), "draining"), (at(20), at(25), "restarting")])

@@ -159,7 +159,7 @@ def test_the_journal_is_read_once_and_appends_add_to_it(cached, monkeypatch):
     for lines in (life(-100)[:5], life(-300)):              # truncated, then replaced
         journal(cached, lines)
         assert evidence(cached) == whole(cached)
-    (cache,) = reads(cached).glob("runner-v1-*.json")
+    (cache,) = reads(cached).glob(f"runner-v{WT._EVIDENCE_VERSION}-*.json")
     cache.write_text("{")
     assert evidence(cached) == whole(cached)
 
@@ -207,12 +207,12 @@ def test_the_forecast_is_the_same_with_the_caches_and_drops_gone_campaigns(cache
     for _ in range(2):
         fresh()
         assert FC.report(cached, now=NOW) == plain
-    before = len(list(reads(cached).glob("campaign-v1-*.json")))
+    before = len(list(reads(cached).glob(f"campaign-v{WT._EVIDENCE_VERSION}-*.json")))
     assert before
     for name in ("state.json", "ledger.jsonl"):
         (S.campaign_dir(cached, "live") / name).unlink()
     FC.build(cached, NOW)
-    assert len(list(reads(cached).glob("campaign-v1-*.json"))) == before - 1
+    assert len(list(reads(cached).glob(f"campaign-v{WT._EVIDENCE_VERSION}-*.json"))) == before - 1
 
 
 # ---- gate stats -----------------------------------------------------------------------------

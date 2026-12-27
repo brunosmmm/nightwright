@@ -117,6 +117,23 @@ def _gates(ledger):
             yield began, took
 
 
+def _slot_waits(ledger):
+    """`(start, end)` of the slot wait of each recorded gate run (SPEC-0745): the seconds before it
+    started that it waited for a gate slot or, on the worker, for Slurm to start its job."""
+    ran = [e for e in ledger if e.get("type") == "gate"
+           and isinstance(e.get("duration_s"), (int, float))]
+    for event in ran:
+        waited = event.get("slot_wait_s")
+        if not isinstance(waited, (int, float)) or waited <= 0:
+            continue
+        for began, _ in _gates([event]):
+            start = began - dt.timedelta(seconds=waited)
+            # the wait began after the campaign's last step before this gate
+            earlier = [t for e in ledger if e.get("type") in ("transition", "run.start")
+                       and (t := H._parse_ts(e.get("ts"))) and start < t <= began]
+            yield max([start, *earlier]), began
+
+
 # ---- evidence -------------------------------------------------------------------------------
 
 @dataclass
@@ -131,10 +148,10 @@ class Evidence:
 
 _PARSED: dict = {}      # path -> ((size, mtime_ns, inode), parsed)
 _PARSED_LOCK = threading.Lock()                 # the dashboard builds on several threads
-_EVIDENCE_VERSION = 1   # SPEC-0697: bump when an extract below changes
+_EVIDENCE_VERSION = 2   # SPEC-0697: bump when an extract below changes
 _JOURNAL_KINDS = ("draining", "start", "stop", "crash", "restart", "admission_blocked")
 _JOURNAL_FIELDS = ("ts", "kind", "pid", "reason", "phase", "old_pid", "ready")
-_EVENT_KEYS = ("ts", "type", "from", "to", "reason", "waited_s", "cause", "detail", "episode",
+_EVENT_KEYS = ("ts", "type", "from", "to", "reason", "waited_s", "slot_wait_s", "cause", "detail", "episode",
                "duration_s", "started_at", "run_id", "persona", "model", "effort", "cost_usd",
                "max_budget_usd", "verdict", "exit_code", "timed_out", "interrupted", "is_error")
 _RUN_KEYS = ("persona", "started_at", "duration_s", "status")     # what `work_spans` reads
@@ -323,6 +340,7 @@ def segments(state, ledger, runs, evidence, now) -> list:
     run_starts = [t for _, e, t in moves if t and e.get("type") == "run.start"]
     ends = gate_starts + run_starts + [t for _, e, t in moves
                                        if t and e.get("type") == "transition"]
+    slot_waits = [(a, b) for a, b in _slot_waits(ledger) if b > a]
     covers = []                                             # gate_waiting: (start, end)
     for _, e, t in moves:
         waited = e.get("waited_s")
@@ -345,7 +363,7 @@ def segments(state, ledger, runs, evidence, now) -> list:
             if at and later.get("type") in ("wait", "transition", "run.start"):
                 stop = min(stop, at)
                 break
-        stop = min([stop] + [x for x in gate_starts + halts + [a for a, _ in covers] if x >= t])
+        stop = min([stop] + [x for x in gate_starts + halts + [a for a, _ in covers + slot_waits] if x >= t])
         waits.append((t, stop, e.get("cause"), e.get("detail")))
 
     episodes = {e.get("episode") for e in ledger if e.get("type") == "close_held"}
@@ -360,7 +378,8 @@ def segments(state, ledger, runs, evidence, now) -> list:
                                if cid in ready and v.start <= t < v.end), default=None)
 
     cuts = {start, end}
-    for group in ([(v.start, v.end) for v in visits], covered, covers, waits, red, drains, stops):
+    for group in ([(v.start, v.end) for v in visits], covered, slot_waits, covers, waits, red,
+                  drains, stops):
         for item in group:
             cuts.update((item[0], item[1]))
     cuts.update(t for t in admitted.values() if t)
@@ -374,6 +393,8 @@ def segments(state, ledger, runs, evidence, now) -> list:
             entry = next((e for _, e, t in reversed(moves) if t and t <= at
                           and e.get("type") == "transition" and e.get("to") == "PARKED"), {})
             return "parked", entry.get("reason") or (state.get("park") or {}).get("reason")
+        if inside(slot_waits, at):          # a gate was already waiting to start
+            return "gate_slot", None
         w = inside(waits, at)
         if w:
             return w[2], w[3]
