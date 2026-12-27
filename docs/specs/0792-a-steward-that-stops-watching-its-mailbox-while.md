@@ -231,6 +231,12 @@ passed (two opt-in tests that need a real herdr are skipped). `python3 tools/tes
 and `python3 tools/spec_lint.py` exit 0. The affected tests were left to gating. No manual step
 before merge; the post-merge criterion is not run.
 
+After the first gate run, `_reexec`'s raw write of the follower line was listed in
+`tests/test_rich_output_guard.py` (3 passed). The gate's affected selection was then run to the end:
+8580 passed, 7 skipped, 3 failed. The three (two in `tests/test_dashboard_server.py`, one in
+`tests/test_dashboard_roadmap.py`, each a 304 where a 200 was expected) passed when run again alone
+on a less loaded machine.
+
 - AC1: `tests/test_steward_watch.py::test_wake_runs_at_300s_and_not_before`
 - AC2: `tests/test_steward_watch.py::test_no_lapse_is_recorded`
 - AC3: `tests/test_steward_watch.py::test_failed_wake_retries_after_60s_and_success_is_final`
@@ -261,6 +267,19 @@ As designed, with these additions from the spec review:
 - An entry also holds `seen_at`. One not seen for more than `steward_unfollowed_s` is treated as
   ended: `since`, `tried_at` and `woken_at` start again and the open record is kept. A runner tick
   held longer than that (a long close gate) therefore delays the wake.
+
+```nw-picture
+part: Questions
+pictures:
+  - type: order of events
+    title: While work is open, a steward that stops watching is woken
+    actors: [Queue, Steward session, You]
+    steps:
+      - {at: Steward session, says: stops watching its mailbox}
+      - {from: Queue, to: Steward session, says: "if 5 minutes pass, types a line in its herdr pane", mark: new}
+      - {from: Queue, to: You, says: "if 15 minutes pass, asks one question", mark: new}
+      - {at: Queue, says: "if watched again, withdraws the question", mark: new}
+```
 
 ## Rollout / migration
 
