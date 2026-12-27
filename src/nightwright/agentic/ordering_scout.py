@@ -360,10 +360,19 @@ def _reserve(cfg, settings: dict, today: str) -> bool:
     return True
 
 
-def _record(cfg, settings, today, work, cost, files, needs) -> None:
-    """Replace the reservation with the run's cost (it stays when unknown), store the answers and
-    drop those of texts no live campaign has."""
+def _current(cfg) -> dict:
+    """The cache after any write in progress: what a caller holding the call lock asks from."""
     with _flock(cfg, LOCK):
+        return load(cfg)
+
+
+def _record(cfg, settings, today, work, cost, files, needs, release=None) -> None:
+    """Replace the reservation with the run's cost (it stays when unknown), store the answers and
+    drop those of texts no live campaign has. `release` frees the call lock before the answers
+    show, so the tick that refreshes on them can start the next call."""
+    with _flock(cfg, LOCK):
+        if release:
+            release()
         doc = load(cfg)
         if cost is not None and doc["spend"].get("date") == today:
             doc["spend"]["usd"] = round(
@@ -392,10 +401,11 @@ def request(cfg, settings: dict, run_dir: Path, prompt: str) -> R.RunRequest:
         run_dir=run_dir)
 
 
-def call(cfg, settings: dict, kind: str, work: dict, *, today: str | None = None) -> dict:
+def call(cfg, settings: dict, kind: str, work: dict, *, today: str | None = None,
+         release=None) -> dict:
     """One call for the prepared `work`, its answers stored and the run journaled. `status` is
     `ok`, `failed` (nothing stored) or `limit` (no call: it would pass `daily_usd`). The caller
-    holds the call lock."""
+    holds the call lock; `release`, when given, frees it as the result is stored."""
     today = today or _today()
     out = {"project": work["project"], "asked": len(work["estimate"]) + len(work["pairs"]),
            "files": 0, "needs": 0, "cost_usd": None, "status": "limit", "error": None}
@@ -414,7 +424,7 @@ def call(cfg, settings: dict, kind: str, work: dict, *, today: str | None = None
         files, needs = filtered(result.verdict, work)
     except Exception as e:                      # noqa: BLE001 — a failed call stores nothing
         out["error"] = f"{type(e).__name__}: {e}"
-    _record(cfg, settings, today, work, cost, files, needs)
+    _record(cfg, settings, today, work, cost, files, needs, release)
     out.update(files=len(files), needs=len(needs), cost_usd=cost,
                status="failed" if out["error"] else "ok")
     Q.journal(cfg, "ordering_scout", **out)
@@ -436,7 +446,7 @@ def run(cfg, gather, *, project=None) -> dict:
     out = {"calls": [], "files": 0, "needs": 0, "cost_usd": 0.0, "stopped": None}
 
     def todo():
-        return {p: v for p, v in missing(facts, load(cfg)).items() if p in projects}
+        return {p: v for p, v in missing(facts, _current(cfg)).items() if p in projects}
 
     with _flock(cfg, CALL_LOCK, wait=False) as held:
         if not held:
@@ -445,7 +455,7 @@ def run(cfg, gather, *, project=None) -> dict:
             out["stopped"] = "the scout is off"
         else:
             for name, kind in kinds.items():
-                if out["stopped"] == "daily limit":
+                if out["stopped"]:
                     break
                 if name not in (facts.get("repo_files") or {}):
                     problems.append(f"{name}: no file list on the base; nothing asked")
@@ -471,12 +481,18 @@ def run(cfg, gather, *, project=None) -> dict:
 # ---- the runner's tick ------------------------------------------------------------------------
 
 def _background(cfg, settings, kind, work, lock: int) -> None:
+    held = [lock]
+
+    def release():
+        if held:                                        # once: a closed fd number is reused
+            os.close(held.pop())
+
     try:
-        call(cfg, settings, kind, work)
+        call(cfg, settings, kind, work, release=release)
     except Exception as e:                      # noqa: BLE001 — never let it cost the runner
         Q.journal(cfg, "ordering_scout_failed", error=f"{type(e).__name__}: {e}")
     finally:
-        os.close(lock)
+        release()
 
 
 def start(cfg, facts: dict) -> threading.Thread | None:
@@ -491,7 +507,7 @@ def start(cfg, facts: dict) -> threading.Thread | None:
         lock = _acquire(cfg, CALL_LOCK, wait=False)
         if lock is None:
             return None
-        cache = load(cfg)
+        cache = _current(cfg)
         if _spent(cache, _today()) + settings["call_usd"] > settings["daily_usd"]:
             return None
         todo = missing(facts, cache)

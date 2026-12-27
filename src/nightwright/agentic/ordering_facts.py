@@ -211,7 +211,8 @@ def _add_files(cfg, entries: dict, states: dict, merge: dict, progress) -> dict:
                                 if p in files or p in others)
     repo_files: dict = {}
     for cid, files in existing.items():
-        repo_files.setdefault(entries[cid]["project"], set()).update(files)
+        if files:            # none: the base cannot be listed, and the scout does not ask
+            repo_files.setdefault(entries[cid]["project"], set()).update(files)
     return repo_files
 
 

@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import pytest
 from click.testing import CliRunner
 
+from nightwright import explore as EX
+from nightwright import org_write as OW
 from nightwright.agentic import ordering_facts as F
 from nightwright.agentic import ordering_scout as SC
 from nightwright.agentic import queue as Q
@@ -108,6 +110,77 @@ def test_a_failed_call_stops_the_command(env):
     assert out["missing"] == {"files": 2, "needs": 1} and SC.answers(env.cfg) == [{}, {}]
 
 
+def partial(env):
+    """A first answer that leaves out the files of `b` and the pair."""
+    return answer(env, verdict={"campaigns": [{"id": env.a, "files": ["gates/test.sh"]}],
+                                "pairs": []})
+
+
+def test_scout_calls_until_nothing_is_missing(env):
+    rescript(env, partial(env), answer(env, cost_usd=0.03))
+    code, out = scout()
+    assert code == 0 and out["stopped"] is None
+    assert (len(out["calls"]), out["files"], out["needs"], out["cost_usd"]) == (2, 2, 1, 0.05)
+    assert out["missing"] == {"files": 0, "needs": 0}
+    assert [c["asked"] for c in out["calls"]] == [3, 2]
+
+
+def test_the_daily_limit_stops_the_command_between_two_calls(env):
+    env.cfg["agentic"]["ordering"] = {"scout": {"daily_usd": 0.25}}
+    rescript(env, partial(env), answer(env))
+    code, out = scout()
+    assert (code, len(out["calls"]), out["stopped"]) == (0, 1, "daily limit")
+    assert out["missing"] == {"files": 1, "needs": 1}
+
+
+def test_an_answer_that_stores_nothing_stops_the_command(env):
+    rescript(env, answer(env, verdict={"campaigns": [], "pairs": []}), answer(env))
+    code, out = scout()
+    assert (code, len(out["calls"]), out["stopped"]) == (0, 1, "a call stored nothing")
+    assert out["missing"] == {"files": 2, "needs": 1}
+
+
+def test_scout_makes_no_call_while_another_holds_the_call_lock(env):
+    rescript(env, answer(env))
+    with SC._flock(env.cfg, SC.CALL_LOCK):
+        code, out = scout()
+    assert (code, out["calls"], out["stopped"]) == (0, [], "another scout call is running")
+    assert calls(env) == []
+
+
+def test_a_base_that_cannot_be_listed_asks_nothing(env, pool):
+    env.cfg["agentic"]["ordering"] = {"scout": {"auto": True}}
+    yaml = env.repo / ".nw" / "project.yaml"
+    text = yaml.read_text()
+    assert "  base: main\n  remote" in text
+    yaml.write_text(text.replace("  base: main\n  remote", "  base: gone\n  remote"))
+    rescript(env, answer(env))
+    assert F.collect(env.cfg)["repo_files"] == {}
+    code, out = scout()
+    assert (code, out["calls"]) == (0, [])
+    assert any("no file list on the base" in p for p in out["problems"])
+    tick(env, pool)
+    assert not scout_threads()
+    assert calls(env) == [] and SC.answers(env.cfg) == [{}, {}]
+
+
+def test_facts_carry_the_idea_heading_and_summary_that_key_the_answers(env):
+    idea = OW.add_idea(env.cfg, "slow path")[2]
+    EX.set_summary(env.cfg, idea, "Make it fast.")
+    S.write_state(env.cfg, env.b, {**S.read_state(env.cfg, env.b), "idea": {"id": idea}})
+    campaigns = F.collect(env.cfg)["campaigns"]
+    assert (campaigns[env.a]["title"], campaigns[env.a]["summary"]) == ("Trivial feature", "")
+    assert (campaigns[env.b]["title"], campaigns[env.b]["summary"]) == ("slow path",
+                                                                        "Make it fast.")
+    assert "The second one." in campaigns[env.b]["body"]
+    assert "status:" not in campaigns[env.b]["body"]
+
+    rescript(env, answer(env))
+    assert scout()[1]["missing"] == {"files": 0, "needs": 0}
+    EX.set_summary(env.cfg, idea, "Make it faster.")
+    assert listing()["scout_missing"] == {"files": 1, "needs": 1}
+
+
 def test_nothing_calls_when_off_and_project_yaml_changes_nothing(env):
     rescript(env)
     yaml = env.repo / ".nw" / "project.yaml"
@@ -204,6 +277,28 @@ def test_tick_calls_off_its_thread_and_refreshes_on_the_answer(env, monkeypatch,
     tick(env, pool)
     assert len(gathered) > before                        # the answer moved the change key
     assert not scout_threads() and held.started == 1
+
+
+def test_tick_chains_a_partial_answer_to_a_second_call(env, monkeypatch, pool):
+    env.cfg["agentic"]["ordering"] = {"scout": {"auto": True}}
+    rescript(env, partial(env), answer(env))
+    free = []                        # the call lock, as each stored answer becomes visible
+    save = SC._save
+
+    def saving(cfg, doc):
+        if doc["files"]:
+            with SC._flock(cfg, SC.CALL_LOCK, wait=False) as held:
+                free.append(held)
+        save(cfg, doc)
+
+    monkeypatch.setattr(SC, "_save", saving)
+    for _ in range(2):
+        tick(env, pool)
+        for thread in scout_threads():
+            waits.join(thread)
+    assert [c["status"] for c in calls(env)] == ["ok", "ok"]
+    assert len(SC.answers(env.cfg)[0]) == 2 and len(SC.answers(env.cfg)[1]) == 1
+    assert free and free[0]          # a tick refreshing on the first answer can call at once
 
 
 def test_tick_does_not_retry_a_failed_call_on_unchanged_facts(env, monkeypatch, pool):

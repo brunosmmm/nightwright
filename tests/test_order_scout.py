@@ -206,6 +206,16 @@ def test_storing_drops_entries_of_texts_no_live_campaign_has(tmp_path):
     assert SC.answers(cfg) == [{SC.text_key(f["campaigns"]["c001"]): []}, {}]
 
 
+@pytest.mark.parametrize("first", [{"exit_code": 1}, {"verdict": answer()}])
+def test_run_makes_no_call_for_another_project_after_a_failed_or_empty_one(tmp_path, first):
+    f = facts(campaign(1), campaign(2, project="Q"), modes={"P": "suggest", "Q": "suggest"})
+    f["repo_files"]["Q"] = {"src/a.py"}
+    ok = {"verdict": answer(files=[("c002", ["src/a.py"])])}
+    out = SC.run(scripted(tmp_path, {**ok, **first}, ok), lambda: f)
+    assert [c["project"] for c in out["calls"]] == ["P"] and out["stopped"]
+    assert out["missing"] == {"files": 2, "needs": 0}
+
+
 def test_an_unreadable_cache_is_named_and_not_overwritten(tmp_path):
     cfg = {"data_dir": str(tmp_path)}
     SC.cache_path(cfg).write_text("{")

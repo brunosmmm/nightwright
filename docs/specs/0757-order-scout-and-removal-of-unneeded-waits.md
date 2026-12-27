@@ -213,6 +213,11 @@ Each call is journaled as `ordering_scout` with the counts and the cost.
   tests/test_order_priority.py tests/test_order_provenance.py tests/test_agentic_runner.py
   tests/test_test_waits.py`: 262 passed. The affected tests were left to gating.
 - `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` passes.
+- After review: tests added for a second project after a failed or empty call, several calls, the
+  daily limit between two calls, an empty answer, a held call lock, a base that cannot be listed,
+  an idea heading and summary in real facts, and a partial answer chaining two tick calls. The two
+  scout test files: 32 passed. The live runs were not repeated; the request and the prompt are
+  unchanged.
 - Live runs, real model (`claude` 2.1.358, `haiku` → `claude-haiku-5-5`), temporary data and config
   dirs over a throwaway clone of this repo. The stored spec reviews `queue add` asks for were
   written into the temporary data dir by hand.
@@ -230,13 +235,16 @@ Each call is journaled as `ordering_scout` with the counts and the cost.
 - The tick starts a call only in the runner (`runner_since` set), not in a one-shot tick, whose
   process would end with the call running.
 - The tick thread takes the call lock and hands it to the call's thread, so a later tick sees it
-  held at once.
+  held at once. That thread frees it under the cache lock just before it stores the result, and
+  whoever holds the call lock reads the cache under the cache lock. So a tick that refreshes on an
+  answer can start the next call at once.
 - Entries of texts no live campaign has are dropped only when answers are stored. A spend-only
   write leaves the maps alone, so a failed call does not move the change key.
 - A call of the tick goes to the first project (by name) with missing entries. A project whose
   call keeps failing delays the others' tick calls; `nw queue order scout --project` still asks
   them.
-- A project with no file list on the base is not asked; `scout` names it.
+- A project with no file list on the base (none, empty, or `git ls-tree` fails) is not asked;
+  `scout` names it.
 - `list` shows the missing count (`scout_missing` in its JSON) only when it is above zero.
   `scout --json` is `nw.queue.order.scout.v1`; `scout` exits 1 when a call failed.
 - The facts keep `title`, `summary` and `body` per campaign and add `repo_files` per project.
