@@ -25,3 +25,15 @@ separate fact check (`checked.json` beside the output file).
 
     python3 agent_pictures.py AGENTS.js DATA.json NNNN.yaml ...
     python3 build.py DATA.json SCREEN.jpg built.html AGENTS.js
+
+### What the test of 2026-12-27 showed
+
+Sixteen specs by agents that had not seen this folder: nine got a picture (13 pictures), seven got none. A separate agent
+agreed with six of the seven and called one debatable. Of 195 facts, 173 were right, 15 gave a wrong idea and 7 were wrong;
+none of the nine specs came through without a correction, and two pictures were not needed. Common errors: titles that claim too
+much, missing marks, wrong files, and leaving out "off by default" or "not used yet". `writer-rules.md` has the rules with
+those lessons in them. The improved rules have not been tested.
+
+A replay of the map check on 60 days of queue work (397 items): listing files one by one would have failed 101 items, patterns
+52. Failing only on an unmatched new file of 400 or more lines would have failed 24 of 317 campaigns and caught 10 of 13
+merges judged to be real design changes. No file check sees a job that moves inside existing files.

@@ -419,6 +419,8 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0700](./specs/0700-derived-sqlite-index-for-ideas-and-specs.md) Derived SQLite index for ideas and specs, org and markdown stay the source — done
 - **[SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) — Ideas page in the web dashboard: every idea in full detail** · accepted · (1/1 done · 3 breakdown open)
   - [x] [SPEC-0715](./specs/0715-ideas-page-data-list-full-detail-and-search.md) Ideas page, data: list, full detail and search documents shared with the terminal desk — done
+- **[SPEC-0785](./specs/0785-architecture-and-design-pictures.md) — Architecture and design pictures in specs and ideas** · accepted · (0/0 done · 5 breakdown open)
+  - _(no child specs yet)_
 
 ## Active & planned
 
@@ -450,6 +452,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
+| [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 
