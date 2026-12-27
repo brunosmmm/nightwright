@@ -13,6 +13,7 @@ import click
 from rich.table import Table
 
 from . import cli_constants as K
+from .. import completion as C
 from .. import render as R
 from .. import worknames as WN
 from ..console import console
@@ -22,6 +23,7 @@ from . import conductor_cost as CC
 from . import decisions as D
 from . import events as E
 from . import mvp_report as MVP
+from . import steward_questions as SQ
 from . import store as S
 
 
@@ -247,8 +249,15 @@ def attach(queue_group):
     @click.option("--waits-on", "waits_on", type=click.Choice(D.WAITS_ON), default=None,
                   help="whom a --kind wait is for; required while the conductor owns the park "
                        "(SPEC-0704)")
+    @click.option("--same-cause-as", "same_cause_as", metavar="CAMPAIGN", default=None,
+                  shell_complete=C.complete_campaign_id,
+                  help="this other parked campaign's park has the same cause as CAMPAIGN's")
+    @click.option("--answered-by", "answered_by", metavar="MSG_ID", default=None,
+                  shell_complete=C.complete_steward_message_id,
+                  help="this steward message answers CAMPAIGN's park, however old it is")
     @click.pass_obj
-    def queue_decision(cfg, words, kind, rule, event_id, action, by, no_campaign, waits_on):
+    def queue_decision(cfg, words, kind, rule, event_id, action, by, no_campaign, waits_on,
+                       same_cause_as, answered_by):
         """Record a conductor or queue decision (applies at once, like `nw campaign note`).
         With CAMPAIGN it also lands as a ledger note; without it, the campaign of --event, or
         the one campaign the text names (SPEC-0431), else a queue-level decision."""
@@ -260,6 +269,10 @@ def attach(queue_group):
             raise click.UsageError("--no-campaign conflicts with an explicit CAMPAIGN")
         if waits_on and kind != "wait":
             raise click.UsageError("--waits-on belongs to --kind wait")
+        linking = same_cause_as is not None or answered_by is not None
+        if linking and not campaign:            # never inferred for a link (SPEC-0783)
+            raise click.ClickException(
+                "--same-cause-as and --answered-by need an explicit CAMPAIGN argument")
         if campaign is None:
             try:
                 S.read_state(cfg, rationale)
@@ -289,14 +302,17 @@ def attach(queue_group):
             if refusal:
                 raise click.ClickException(refusal)
         try:
-            rec = D.record(cfg, kind=kind, rule=rule, rationale=rationale, campaign=campaign,
+            link = SQ.link_of(cfg, campaign, kind, same_cause_as=same_cause_as,
+                              answered_by=answered_by) if linking else None
+            rec = D.record(cfg, link=link, kind=kind, rule=rule, rationale=rationale, campaign=campaign,
                            event_id=event_id, action=action, by=by, campaign_from=campaign_from,
                            waits_on=waits_on, **({} if event_id is None else {"event": event}))
         except ValueError as e:
             raise click.ClickException(str(e))
         console.print(f"decision #{rec['seq']} {kind} ({rule})"
                       + (f" on {WN.campaign_ref(cfg, campaign)}" if campaign else "")
-                      + (f" (campaign inferred from {campaign_from})" if campaign_from else ""),
+                      + (f" (campaign inferred from {campaign_from})" if campaign_from else "")
+                      + (f": {D.link_text(link)}" if link else ""),
                       highlight=False, markup=False)
 
     @queue_group.command("decisions")

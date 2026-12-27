@@ -83,6 +83,35 @@ def read(cfg, *, campaign=None, since=None) -> list[dict]:
     return out
 
 
+_LINKS: dict = {}
+
+
+def links(cfg) -> list[dict]:
+    """The records that carry a `link` (SPEC-0783), in file order. Read again only when the log's
+    size or modification time changed."""
+    path = log_path(cfg)
+    try:
+        st = path.stat()
+    except OSError:
+        return []
+    sig = (st.st_size, st.st_mtime_ns)
+    hit = _LINKS.get(str(path))
+    if not hit or hit[0] != sig:
+        hit = _LINKS[str(path)] = (sig, [r for r in _read_all(cfg)
+                                         if isinstance(r.get("link"), dict)])
+    return hit[1]
+
+
+def link_text(link: dict) -> str:
+    """What a `link` says, for the ledger note and the command's output."""
+    parts = []
+    if other := link.get("same_cause_as"):
+        parts.append(f"same cause as {other['campaign']} (park #{other['park_seq']})")
+    if link.get("answered_by"):
+        parts.append(f"answered by {link['answered_by']}")
+    return "; ".join(parts)
+
+
 def needs_decision(by) -> bool:
     """SPEC-0318: a park, resume or abandon by anyone but a human carries a decision record."""
     return by != "human"
@@ -117,7 +146,7 @@ def covering(cfg, campaign, park_ts) -> dict | None:
 
 
 def record(cfg, *, kind, rule, rationale, campaign=None, event_id=None, action=None,
-           by="conductor", campaign_from=None, event=_UNSET, waits_on=None) -> dict:
+           by="conductor", campaign_from=None, event=_UNSET, waits_on=None, link=None) -> dict:
     """Validate, then append one decision. With a campaign the ledger note is appended first;
     the `decisions.jsonl` line follows only if that succeeded, so a failure leaves at most a plain
     note. The next `seq` is reserved under the log's flock before the note is written (the note
@@ -125,7 +154,8 @@ def record(cfg, *, kind, rule, rationale, campaign=None, event_id=None, action=N
     (SPEC-0431) marks an inferred stamp: `"text"` or `"event"`, only with a campaign.
     `event`, when passed, is the queue event already loaded for `event_id` (inference and
     validation share that one lookup). `waits_on` (SPEC-0704, one of `WAITS_ON`) says whom a
-    `wait` is for; the command demands it on a conductor-owned park, this function does not."""
+    `wait` is for; the command demands it on a conductor-owned park, this function does not.
+    `link` (SPEC-0783) is what `steward_questions.link_of` checked."""
     validate_request(kind, rule, rationale, by)
     if campaign_from is not None and (campaign is None or campaign_from not in ("text", "event")):
         raise ValueError(f"campaign_from {campaign_from!r} needs a campaign and must be "
@@ -149,7 +179,8 @@ def record(cfg, *, kind, rule, rationale, campaign=None, event_id=None, action=N
         seq = max((r["seq"] for r in _read_all(cfg)), default=0) + 1
         if campaign is not None:
             store.append_event(cfg, campaign, "note", {
-                "text": f"decision {kind} ({rule}): {rationale}", "author": by,
+                "text": f"decision {kind} ({rule}): {rationale}"
+                        + (f" [{link_text(link)}]" if link else ""), "author": by,
                 "decision": {"seq": seq, "kind": kind, "rule": rule,
                              **({"waits_on": waits_on} if waits_on else {})}}, by=f"agent:{by}")
         rec = {"schema": SCHEMA, "seq": seq, "ts": store.now_iso(), "by": by,
@@ -159,6 +190,8 @@ def record(cfg, *, kind, rule, rationale, campaign=None, event_id=None, action=N
             rec["campaign_from"] = campaign_from
         if waits_on:
             rec["waits_on"] = waits_on
+        if link:
+            rec["link"] = link
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     finally:

@@ -539,6 +539,16 @@ def complete_campaign_id(ctx, param, incomplete):
 
 
 @_soft
+def complete_steward_message_id(ctx, param, incomplete):
+    """Ids of the stewards' messages to the conductor, newest first (SPEC-0783)."""
+    from .agentic import mailbox
+    helps = {m["id"]: str(m.get("text") or "")
+             for m in reversed(mailbox.read_inbox(_cfg_from_ctx(ctx), "conductor"))
+             if str(m.get("from")).startswith("steward:")}
+    return _items(list(helps), incomplete, helps=helps)
+
+
+@_soft
 def complete_order_result_id(ctx, param, incomplete):
     """Ids of the open queue order results in the record (SPEC-0751)."""
     from .agentic import ordering_store

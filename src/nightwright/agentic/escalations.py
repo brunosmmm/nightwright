@@ -1550,11 +1550,11 @@ def _claim_timeout(cfg, esc_id, now) -> bool:
 
 # ---- withdrawal ------------------------------------------------------------------------------
 
-def withdraw(cfg, esc_id, reason, by, *, clear_request=True) -> dict:
+def withdraw(cfg, esc_id, reason, by, *, clear_request=True, notify=True) -> dict:
     """Close an `open` record as `withdrawn`: ledger note, `escalation_withdrawn` event and a
     `human` info mail. A deferred `human_decision` park request that has not parked yet is
-    dropped (`clear_request`; callers that own the campaign state pass False). Never resumes
-    the campaign. ValueError when the record is not open."""
+    dropped (`clear_request`; callers that own the campaign state pass False). `notify=False`
+    skips the `human` info mail (SPEC-0783: a merged record). Never resumes the campaign. ValueError when the record is not open."""
     rec = read(cfg, esc_id)
     cid = rec.get("campaign")
     known = bool(cid) and _campaign_state(cfg, cid) is not None   # item_lock would mkdir
@@ -1608,10 +1608,11 @@ def withdraw(cfg, esc_id, reason, by, *, clear_request=True) -> dict:
         E.append(cfg, "escalation_withdrawn", campaign=cid, spec_id=rec.get("spec_id"),
                  project=rec.get("project"), by=by,
                  data={"escalation_id": esc_id, "reason": reason})
-    with contextlib.suppress(ValueError, OSError):
-        M.send(cfg, to="human", frm=frm, kind="info", campaign=cid,
-               text=f"{esc_id} withdrawn by {by}: {reason}"
-                    + (f"\n{subject(cfg, rec)}" if _has_work(rec) else ""))
+    if notify:
+        with contextlib.suppress(ValueError, OSError):
+            M.send(cfg, to="human", frm=frm, kind="info", campaign=cid,
+                   text=f"{esc_id} withdrawn by {by}: {reason}"
+                        + (f"\n{subject(cfg, rec)}" if _has_work(rec) else ""))
     mail_err = _mail_askers(cfg, rec, by, f"withdrawn by {by}: {reason}", "Nothing to apply.")
     return {**rec, "mail_error": mail_err} if mail_err else rec
 

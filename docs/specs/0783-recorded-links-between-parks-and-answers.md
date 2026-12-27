@@ -2,7 +2,7 @@
 id: SPEC-0783
 title: The conductor records links between parks, and between a steward answer and a park
 short_title: "Recorded links between parks and answers"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -153,34 +153,34 @@ an older answer to a newer park, which needs `--answered-by`.
 
 ## Acceptance criteria
 
-- [ ] Each refusal of the §1 table exits non-zero, names its reason, and leaves the decision log and
+- [x] Each refusal of the §1 table exits non-zero, names its reason, and leaves the decision log and
       the campaign ledger unchanged.
-- [ ] A successful `--same-cause-as` or `--answered-by` writes `link` with the `park_seq` of each
+- [x] A successful `--same-cause-as` or `--answered-by` writes `link` with the `park_seq` of each
       park, and names the link in the ledger note and the output.
-- [ ] Two parks with different base keys and a link between them get one cause and one record; a
+- [x] Two parks with different base keys and a link between them get one cause and one record; a
       `--cause` slug in the class is the cause.
-- [ ] A park with the same base key as a linked park stays in one class with it.
-- [ ] An answer about one park of a class covers the others that are not newer than it, also after
+- [x] A park with the same base key as a linked park stays in one class with it.
+- [x] An answer about one park of a class covers the others that are not newer than it, also after
       the named campaign has left its park.
-- [ ] With only `--same-cause-as`, a park newer than the answer is not covered.
-- [ ] A campaign that resumes and parks again is not linked by the earlier link.
-- [ ] `--answered-by` covers the named park with an older answer, drops it from a `steward_silent`
+- [x] With only `--same-cause-as`, a park newer than the answer is not covered.
+- [x] A campaign that resumes and parks again is not linked by the earlier link.
+- [x] `--answered-by` covers the named park with an older answer, drops it from a `steward_silent`
       record and covers no other park of its class; a later question starts a new clock.
-- [ ] `--answered-by` withdraws no `steward_asks` record. A `--needs-user no` reply about a park
+- [x] `--answered-by` withdraws no `steward_asks` record. A `--needs-user no` reply about a park
       linked to a listed one ends the record when no listed park is newer than the reply; a reply
       older than a park the record lists does not end the record through a link.
-- [ ] Two open `steward_silent` records connected by a link become one on the next tick: the oldest
+- [x] Two open `steward_silent` records connected by a link become one on the next tick: the oldest
       lists all campaigns, the other is withdrawn as `merged into ESC-N`, no record is filed and no
       mail goes to `human`.
-- [ ] A linked `steward_silent` record merges into a `steward_asks` record; two linked
+- [x] A linked `steward_silent` record merges into a `steward_asks` record; two linked
       `steward_asks` records both stay.
-- [ ] A park linked to a park of an open record, with a different base key, joins that record on
+- [x] A park linked to a park of an open record, with a different base key, joins that record on
       the next tick (a `steward_asks` record before a `steward_silent` one), and no new record or
       `human` mail is made; a `--needs-user yes` reply about two linked parks files one
       `steward_asks` record.
-- [ ] `skills/nw-conduct/SKILL.md` states the two flags and that a link alone does not apply an
+- [x] `skills/nw-conduct/SKILL.md` states the two flags and that a link alone does not apply an
       older answer to a newer park.
-- [ ] The replay of the 2026-12-26 parks (Test plan) gives the stated records.
+- [x] The replay of the 2026-12-26 parks (Test plan) gives the stated records.
 
 ## Test plan
 
@@ -217,6 +217,49 @@ an older answer to a newer park, which needs `--answered-by`.
 - **Manual verification:** none needed; every behavior is observable in the tests.
 - **Regression guard:** the existing tests of the two extended modules pass unchanged.
 
+### Test record (2026-12-27)
+
+`uv run pytest -q tests/test_agentic_decisions.py tests/test_steward_questions.py
+tests/test_skills.py` passed. `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`
+exit 0. The affected tests and the close-gate suites are left to the queue's gates. No manual step.
+
+Tests are in `tests/test_steward_questions.py` unless named:
+
+- AC1: `tests/test_agentic_decisions.py::test_a_refused_link_writes_nothing`
+- AC2: `tests/test_agentic_decisions.py::test_a_link_is_bound_to_each_current_park`
+- AC3: `test_linked_parks_are_one_cause_and_one_record`,
+  `test_a_cause_slug_in_the_class_is_the_cause`, `test_without_a_slug_the_oldest_parks_key_is_the_cause`
+- AC4: `test_an_equal_base_key_joins_the_linked_class`
+- AC5: `test_an_answer_covers_the_linked_parks_not_newer_than_it`
+- AC6: `test_a_same_cause_link_alone_does_not_cover_a_newer_park`
+- AC7: `test_a_later_park_of_the_campaign_is_not_linked`
+- AC8: `test_answered_by_covers_only_the_named_park_with_an_older_answer`,
+  `test_the_time_of_the_link_answers_what_was_asked_before_it`
+- AC9: `test_answered_by_ends_no_steward_asks_record`,
+  `test_a_no_reply_about_a_linked_park_ends_the_record`,
+  `test_a_reply_older_than_a_listed_park_ends_nothing_through_a_link`
+- AC10: `test_two_linked_silent_records_become_the_oldest`
+- AC11: `test_a_linked_silent_record_merges_into_the_asks_record`,
+  `test_two_linked_asks_records_both_stay`
+- AC12: `test_a_linked_park_joins_the_open_silent_record`,
+  `test_a_linked_park_joins_the_asks_record_before_the_silent_one`,
+  `test_a_yes_reply_about_two_linked_parks_files_one_record`,
+  `test_a_yes_reply_takes_the_pending_linked_park_and_joins_its_record`
+- AC13: `test_the_skills_say_how_park_questions_work`
+- AC14: `test_replay_of_the_2026_12_26_parks`, `test_replay_of_the_2026_12_26_parks_unanswered`
+
+A link alone starting no clock: `test_a_link_alone_starts_no_clock`.
+
+### As shipped
+
+- A class and its cause are computed from the parks being judged and the parks a link record names;
+  no other ledger is read. A park whose class holds no link has the cause and grouping of SPEC-0778.
+- The merge takes open records whose listed parks are in one cause class that holds a link, also
+  when the connection runs through a departed park or an equal base key.
+- Both new options complete in the shell, as SPEC-0582 requires: `--same-cause-as` with campaign
+  ids, `--answered-by` with the ids of steward messages (`completion.complete_steward_message_id`).
+- The existing tests of the two extended modules keep every assertion; the skill test gained phrases.
+
 ## Rollout / migration
 
 No data moves. Decision records without `link` read as before. Open records keep their stored text
@@ -228,11 +271,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

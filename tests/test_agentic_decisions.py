@@ -2,12 +2,15 @@
 import datetime as dt
 import json
 import os
+from pathlib import Path
 
+import click
 import pytest
 from click.testing import CliRunner
 
 from nightwright.agentic import decisions as D
 from nightwright.agentic import events as E
+from nightwright.agentic import mailbox as M
 from nightwright.agentic import queue as Q
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
@@ -602,3 +605,143 @@ def test_inferred_write_is_append_only(cfg, run):
     before = D.log_path(cfg).read_bytes()
     assert _dec(run, f"second {CA}").exit_code == 0
     assert D.log_path(cfg).read_bytes().startswith(before)
+
+
+# ---- links (SPEC-0783) ------------------------------------------------------------------------
+
+@pytest.fixture
+def linked_cfg(cfg):
+    """`cfg` with the steward mailboxes of projects P and Q."""
+    conf = Path(cfg["config_dir"])
+    conf.mkdir()
+    (conf / "mappings.yaml").write_text("{}\n")
+    cfg.update(outbox_targets={p: {"repo_path": str(conf)} for p in ("P", "Q")},
+               project_axis="bucket")
+    return cfg
+
+
+def parked_campaign(cfg, cid, **extra):
+    mk(cfg, cid, **extra)
+    park(cfg, cid)
+    return cid
+
+
+def mail(cfg, frm="steward:P", kind="answer", **kw):
+    return M.send(cfg, to="conductor", frm=frm, kind=kind, text="leave it", **kw)["id"]
+
+
+def link_args(cid, *flags, kind="no_action"):
+    return ["decision", *([cid] if cid else []), "--kind", kind, "--rule",
+            "parked.implementer_blocked", *flags, "one host fault"]
+
+
+def state_of(cfg):
+    """The decision log and every campaign ledger, byte for byte."""
+    files = [D.log_path(cfg), *sorted(Path(cfg["data_dir"]).rglob("ledger.jsonl"))]
+    return {str(p): p.read_bytes() for p in files if p.is_file()}
+
+
+def refusal_setup(cfg):
+    parked_campaign(cfg, "C1")
+    parked_campaign(cfg, "C2")
+    parked_campaign(cfg, "OTHERPROJ", project="Q")
+    mk(cfg, "RUNNING")
+    mk(cfg, "NOENTRY", state="PARKED")                  # parked by hand: no `park` ledger entry
+    decide(cfg, "C1", kind="no_action")                 # the log exists before any refusal
+    asked = M.send(cfg, to="steward:P", frm="conductor", kind="question", text="which?")["id"]
+    return {"good": mail(cfg), "foreign": mail(cfg, frm="steward:Q"),
+            "info": mail(cfg, kind="info"), "waits": mail(cfg, re=asked, needs_user="yes")}
+
+
+@pytest.mark.parametrize("cid, flags, kind, reason", [
+    (None, ["--same-cause-as", "C2"], "no_action", "explicit CAMPAIGN"),
+    (None, ["--answered-by", "{good}"], "no_action", "explicit CAMPAIGN"),
+    ("RUNNING", ["--same-cause-as", "C2"], "no_action", "RUNNING is IMPLEMENTING, not PARKED"),
+    ("RUNNING", ["--answered-by", "{good}"], "no_action", "not PARKED"),
+    ("ghost", ["--same-cause-as", "C2"], "no_action", "no campaign 'ghost'"),
+    ("NOENTRY", ["--same-cause-as", "C2"], "no_action", "no park entry"),
+    ("NOENTRY", ["--answered-by", "{good}"], "no_action", "no park entry"),
+    ("C1", ["--same-cause-as", "ghost"], "no_action", "no campaign 'ghost'"),
+    ("C1", ["--same-cause-as", ""], "no_action", "no campaign ''"),
+    ("C1", ["--same-cause-as", "C1"], "no_action", "the campaign itself"),
+    ("C1", ["--same-cause-as", "RUNNING"], "no_action", "not PARKED"),
+    ("C1", ["--same-cause-as", "NOENTRY"], "no_action", "no park entry"),
+    ("C1", ["--same-cause-as", "OTHERPROJ"], "no_action", "of project Q, not P"),
+    ("C1", ["--answered-by", "conductor:999"], "no_action", "no message 'conductor:999'"),
+    ("C1", ["--answered-by", "{foreign}"], "no_action", "from steward:Q, not steward:P"),
+    ("C1", ["--answered-by", "{info}"], "no_action", "no answer"),
+    ("C1", ["--answered-by", "{waits}"], "no_action", "waits on the user"),
+    ("C1", ["--answered-by", "{good}"], "ask_steward", "records no answer"),
+    ("C1", ["--same-cause-as", "C2", "--answered-by", "conductor:999"], "no_action",
+     "no message"),
+])
+def test_a_refused_link_writes_nothing(linked_cfg, run, cid, flags, kind, reason):
+    ids = refusal_setup(linked_cfg)
+    before = state_of(linked_cfg)
+    r = run(*link_args(cid, *(f.format(**ids) for f in flags), kind=kind))
+    assert r.exit_code != 0, r.output
+    assert reason in " ".join(r.output.split()), r.output
+    assert state_of(linked_cfg) == before
+    assert D.links(linked_cfg) == []
+
+
+@pytest.mark.parametrize("same, answered", [(True, False), (False, True), (True, True)])
+def test_a_link_is_bound_to_each_current_park(linked_cfg, run, clock, same, answered):
+    cfg = linked_cfg
+    parked_campaign(cfg, "C1")
+    resume(cfg, "C1")
+    mine, other = park(cfg, "C1"), None             # the second park is the one in force
+    parked_campaign(cfg, "C2")
+    other, = [e for e in S.read_ledger(cfg, "C2") if e["type"] == "park"]
+    msg = mail(cfg)
+    flags = [*(["--same-cause-as", "C2"] if same else []),
+             *(["--answered-by", msg] if answered else [])]
+    r = run(*link_args("C1", *flags))
+    assert r.exit_code == 0, r.output
+
+    want = {"park": {"campaign": "C1", "park_seq": mine["seq"], "parked_at": mine["ts"]}}
+    words = []
+    if same:
+        want["same_cause_as"] = {"campaign": "C2", "park_seq": other["seq"],
+                                 "parked_at": other["ts"]}
+        words.append(f"same cause as C2 (park #{other['seq']})")
+    if answered:
+        want["answered_by"] = msg
+        words.append(f"answered by {msg}")
+    rec, = D.read(cfg)
+    assert rec["link"] == want and D.links(cfg) == [rec]
+    text = "; ".join(words)
+    note = [e for e in S.read_ledger(cfg, "C1") if e["type"] == "note"][-1]
+    assert note["text"] == ("decision no_action (parked.implementer_blocked): one host fault "
+                            f"[{text}]")
+    assert text in " ".join(r.output.split())
+
+
+def test_a_reply_to_a_question_of_any_kind_may_be_recorded(linked_cfg, run):
+    parked_campaign(linked_cfg, "C1")
+    asked = M.send(linked_cfg, to="steward:P", frm="conductor", kind="question", text="which?")
+    msg = mail(linked_cfg, kind="info", re=asked["id"])
+    r = run(*link_args("C1", "--answered-by", msg))
+    assert r.exit_code == 0, r.output
+
+
+def test_the_link_options_complete_campaigns_and_steward_messages(linked_cfg):
+    parked_campaign(linked_cfg, "C1")
+    msg = mail(linked_cfg)
+    mail(linked_cfg, frm="human")
+    params = {p.name: p for p in cli.commands["queue"].commands["decision"].params}
+    ctx = click.Context(cli, obj=linked_cfg)
+    got = {name: [i.value for i in params[name].shell_complete(ctx, "")]
+           for name in ("same_cause_as", "answered_by")}
+    assert got == {"same_cause_as": ["C1"], "answered_by": [msg]}
+
+
+def test_a_decision_without_a_flag_has_no_link_and_the_reader_follows_the_log(linked_cfg, run):
+    cfg = linked_cfg
+    assert D.links(cfg) == []                                   # no log yet
+    parked_campaign(cfg, "C1")
+    parked_campaign(cfg, "C2")
+    decide(cfg, "C1", kind="no_action")
+    assert "link" not in D.read(cfg)[0] and D.links(cfg) == []
+    assert run(*link_args("C1", "--same-cause-as", "C2")).exit_code == 0
+    assert [r["seq"] for r in D.links(cfg)] == [2]              # the cached empty list is dropped

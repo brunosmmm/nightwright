@@ -23,6 +23,7 @@ from nightwright.agentic.cli_escalations import escalations_group
 from nightwright.agentic.cli_mailbox import mailbox_group
 from nightwright.agentic.dashboard import inbox as IB
 from nightwright.agentic.dashboard import parked as PK
+from nightwright.cli import cli
 
 pytestmark = pytest.mark.fast
 
@@ -549,7 +550,10 @@ def test_registration_never_stops_the_follower_and_keeps_the_pid(cfg, monkeypatc
                     '[--option "…" --option "…" --recommend N]', "naming every affected campaign",
                     "do not file a second one",
                     "apply the answer to each of those campaigns that is still parked",
-                    "`data.campaigns`", "armed or not"]),
+                    "`data.campaigns`", "armed or not",
+                    "nw queue decision <id> --same-cause-as <other-id>",
+                    "nw queue decision <id> --answered-by <msg_id>",
+                    "A link alone does not apply an older answer to a newer park"]),
     ("nw-steward", ["Always pass `--re`", "--kind answer --re <msg_id>",
                     "--campaign <id> --needs-user no", "--campaign <id> --needs-user yes"])])
 def test_the_skills_say_how_park_questions_work(skill, phrases):
@@ -1331,3 +1335,457 @@ def test_the_text_quotes_the_oldest_mail_before_any_decision(cfg):
     assert rec["question"].endswith("The conductor asked: about three?")
     assert SQ._text({**rec, "parks": {x: {**p, "asked": None} for x, p in rec["parks"].items()}}
                     ).endswith("The conductor asked: (no question was mailed)")
+
+
+# ---- recorded links (SPEC-0783) ---------------------------------------------------------------
+
+def link(cfg, cid, same=None, answered=None):
+    """What `nw queue decision CID [--same-cause-as SAME] [--answered-by ANSWERED]` records."""
+    DEC.record(cfg, kind="no_action", rule="parked.x", rationale="one fault", campaign=cid,
+               link=SQ.link_of(cfg, cid, "no_action", same_cause_as=same, answered_by=answered))
+
+
+def apart(cfg, *names):
+    """One park per name, each of its own base key."""
+    return [park(cfg, f"BW-{i:04d}", f"the {name} is broken") for i, name in
+            enumerate(names, 1)]
+
+
+def repark(cfg, cid, detail):
+    resume(cfg, cid)
+    Q._park(cfg, S.read_state(cfg, cid), "implementer_blocked", detail, "IMPLEMENTING")
+
+
+def mails(cfg):
+    return len(M.read_inbox(cfg, "human"))
+
+
+def records(cfg):
+    return [r for r in ESC.list_all(cfg) if r.get("kind") in SQ.KINDS]
+
+
+def test_linked_parks_are_one_cause_and_one_record(cfg):
+    a, b = apart(cfg, "pcb", "router")
+    ask(cfg, a)
+    ask(cfg, b)
+    assert len(set(causes(cfg).values())) == 2
+    link(cfg, b, same=a)
+    got = causes(cfg)
+    assert got[a] == got[b]
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    assert sorted(rec["campaigns"]) == [a, b] and rec["cause_key"] == got[a]
+
+
+def test_a_cause_slug_in_the_class_is_the_cause(cfg, monkeypatch):
+    a, = apart(cfg, "pcb")
+    ask(cfg, a)
+    clock_ahead(monkeypatch, 5)                                 # the slug park is the newer one
+    b = park(cfg, "BW-0002", "the router is broken")
+    ask(cfg, b, cause="pcb-tool")
+    link(cfg, b, same=a)
+    assert causes(cfg) == {a: "pcb-tool", b: "pcb-tool"}
+
+
+def test_without_a_slug_the_oldest_parks_key_is_the_cause(cfg, monkeypatch):
+    a, = apart(cfg, "pcb")
+    mine = causes(cfg)[a]
+    clock_ahead(monkeypatch, 5)
+    b = park(cfg, "BW-0000", "the router is broken")            # a lower id, a later park
+    link(cfg, a, same=b)
+    assert causes(cfg) == {a: mine, b: mine}
+
+
+def test_an_equal_base_key_joins_the_linked_class(cfg):
+    a, b = apart(cfg, "pcb", "router")
+    c = park(cfg, "BW-0003", "the router is broken")            # b's key, no link of its own
+    d = park(cfg, "BW-0004", "the fan is broken")
+    link(cfg, b, same=a)
+    got = causes(cfg)
+    assert got[a] == got[b] == got[c] != got[d]
+
+
+def test_a_later_park_of_the_campaign_is_not_linked(cfg):
+    a, b = apart(cfg, "pcb", "router")
+    link(cfg, b, same=a)
+    repark(cfg, b, "the fan is broken")
+    got = causes(cfg)
+    assert got[a] != got[b]
+
+
+def test_a_link_reaches_through_a_departed_park(cfg):
+    a, b, c = apart(cfg, "pcb", "router", "fan")
+    link(cfg, b, same=a)
+    link(cfg, c, same=a)
+    resume(cfg, a)
+    got = causes(cfg)
+    assert got[b] == got[c]
+
+
+def test_a_link_alone_starts_no_clock(cfg):
+    a, b = apart(cfg, "pcb", "router")
+    link(cfg, b, same=a)
+    SQ.tick(cfg, later(10_000))
+    assert not ESC.list_all(cfg)
+    assert SQ.deadlines(cfg, S.list_campaigns(cfg), SQ.parks(cfg, S.list_campaigns(cfg))) == {}
+    ask(cfg, a)                                     # the linked park without an ask stays out
+    SQ.tick(cfg, later(10_000))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [a]
+
+
+@pytest.mark.parametrize("departed", [False, True])
+def test_an_answer_covers_the_linked_parks_not_newer_than_it(cfg, departed):
+    a, b = apart(cfg, "pcb", "router")
+    ask(cfg, a)
+    ask(cfg, b)
+    link(cfg, b, same=a)
+    answer(cfg, campaign=a)
+    if departed:
+        resume(cfg, a)
+    SQ.tick(cfg, later(601))
+    assert not ESC.list_all(cfg)
+
+
+def test_a_same_cause_link_alone_does_not_cover_a_newer_park(cfg, monkeypatch):
+    a, = apart(cfg, "pcb")
+    answer(cfg, campaign=a)
+    clock_ahead(monkeypatch, 5)
+    b = park(cfg, "BW-0002", "the router is broken")
+    link(cfg, b, same=a)
+    wait_on_steward(cfg, b)
+    SQ.tick(cfg, later(700))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [b]
+
+
+def test_answered_by_covers_only_the_named_park_with_an_older_answer(cfg, monkeypatch):
+    with monkeypatch.context() as m:
+        a, = apart(cfg, "pcb")
+        msg = answer(cfg, campaign=a)
+        clock_ahead(m, 5)
+        b, c = (park(cfg, f"BW-000{i}", f"the {n} is broken") for i, n in
+                ((2, "router"), (3, "fan")))
+        link(cfg, b, same=a)
+        link(cfg, c, same=a)
+        ask(cfg, b)
+        ask(cfg, c)
+    SQ.tick(cfg, later(700))
+    rec, = silent(cfg)
+    assert sorted(rec["campaigns"]) == [b, c]
+    clock_ahead(monkeypatch, 10)
+    link(cfg, b, answered=msg["id"])
+    SQ.tick(cfg, later(701))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [c]
+    rows = SQ.parks(cfg, S.list_campaigns(cfg))
+    assert rows[b]["answer"] == msg["id"] and rows[b]["asked_at"] is None
+    assert rows[c]["answer"] is None and rows[c]["asked_at"]
+    link(cfg, c, answered=msg["id"])
+    SQ.tick(cfg, later(702))
+    assert not silent(cfg) and silent(cfg, "withdrawn")
+    clock_ahead(monkeypatch, 20)                                # a later question: a new clock
+    ask(cfg, b, text="and now?")
+    assert SQ.parks(cfg, S.list_campaigns(cfg))[b]["asked_at"]
+    SQ.tick(cfg, later(1500))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [b]
+
+
+def test_the_time_of_the_link_answers_what_was_asked_before_it(cfg, monkeypatch):
+    a, = apart(cfg, "pcb")
+    msg = answer(cfg, campaign=a)
+    b = park(cfg, "BW-0002", "the router is broken")
+    with monkeypatch.context() as m:
+        clock_ahead(m, 5)                                       # asked after the message
+        ask(cfg, b)
+        DEC.record(cfg, kind="ask_steward", rule="parked.x", rationale="asked", campaign=b)
+    clock_ahead(monkeypatch, 10)                                # linked after both
+    link(cfg, b, answered=msg["id"])
+    row = SQ.parks(cfg, S.list_campaigns(cfg))[b]
+    assert row["answer"] == msg["id"] and row["asked_at"] is None and row["questions"] == []
+
+
+def test_answered_by_ends_no_steward_asks_record(cfg):
+    a, = apart(cfg, "pcb")
+    reply(cfg, "--campaign", a)
+    msg = answer(cfg, campaign=a)
+    link(cfg, a, answered=msg["id"])
+    SQ.tick(cfg, later(700))
+    rec, = asks_records(cfg)
+    assert rec["campaigns"] == [a]
+
+
+def test_a_no_reply_about_a_linked_park_ends_the_record(cfg, monkeypatch):
+    a, b = apart(cfg, "pcb", "router")
+    reply(cfg, "--campaign", b)
+    clock_ahead(monkeypatch, 5)
+    reply(cfg, "--campaign", a, needs="no", text="leave it")
+    SQ.tick(cfg, later(10))
+    assert asks_records(cfg)                                    # not linked: nothing to do with b
+    link(cfg, a, same=b)
+    SQ.tick(cfg, later(11))
+    assert not asks_records(cfg) and len(asks_records(cfg, "withdrawn")) == 1
+
+
+def test_a_reply_older_than_a_listed_park_ends_nothing_through_a_link(cfg, monkeypatch):
+    a, b = apart(cfg, "pcb", "router")
+    reply(cfg, "--campaign", b)
+    with monkeypatch.context() as m:
+        clock_ahead(m, 5)
+        reply(cfg, "--campaign", a, needs="no", text="leave it")
+    with monkeypatch.context() as m:
+        clock_ahead(m, 10)                                      # c parks after the reply
+        c = park(cfg, "BW-0003", "the fan is broken")
+        link(cfg, c, same=b)
+        ask(cfg, c)
+    SQ.tick(cfg, later(20))                                     # c joins through the link
+    assert sorted(asks_records(cfg)[0]["campaigns"]) == [b, c]
+    link(cfg, c, same=a)                                        # now the old reply matches
+    SQ.tick(cfg, later(21))
+    rec, = asks_records(cfg)
+    assert sorted(rec["campaigns"]) == [b, c]
+    clock_ahead(monkeypatch, 30)                                # a reply newer than every park
+    reply(cfg, "--campaign", a, needs="no", text="leave it")
+    SQ.tick(cfg, later(31))
+    assert not asks_records(cfg)
+
+
+# join
+
+def test_a_linked_park_joins_the_open_silent_record(cfg):
+    a, = apart(cfg, "pcb")
+    ask(cfg, a)
+    SQ.tick(cfg, later(601))
+    sent = mails(cfg)
+    b = park(cfg, "BW-0002", "the router is broken")
+    link(cfg, b, same=a)
+    ask(cfg, b)
+    SQ.tick(cfg, later(602))
+    rec, = records(cfg)
+    assert rec["campaigns"] == [a, b] and mails(cfg) == sent
+
+
+def test_a_linked_park_joins_the_asks_record_before_the_silent_one(cfg, monkeypatch):
+    monkeypatch.setattr(SQ, "_merge", lambda cfg: None)         # the order of the join alone
+    a, b = apart(cfg, "pcb", "router")
+    ask(cfg, a)
+    SQ.tick(cfg, later(601))
+    reply(cfg, "--campaign", b)
+    sent = mails(cfg)
+    c = park(cfg, "BW-0003", "the fan is broken")
+    link(cfg, c, same=a)
+    link(cfg, c, same=b)
+    ask(cfg, c)
+    SQ.tick(cfg, later(602))
+    rec, = asks_records(cfg)
+    assert rec["campaigns"] == [b, c] and silent(cfg)[0]["campaigns"] == [a]
+    assert len(records(cfg)) == 2 and mails(cfg) == sent
+
+
+def test_a_yes_reply_about_two_linked_parks_files_one_record(cfg):
+    a, b = apart(cfg, "pcb", "router")
+    link(cfg, b, same=a)
+    reply(cfg, "--campaign", a, "--campaign", b)
+    rec, = asks_records(cfg)
+    assert sorted(rec["campaigns"]) == [a, b]
+
+
+def test_a_yes_reply_takes_the_pending_linked_park_and_joins_its_record(cfg):
+    a, b = apart(cfg, "pcb", "router")
+    ask(cfg, b)
+    link(cfg, b, same=a)
+    first, = reply(cfg, "--campaign", a)["escalations"]
+    assert sorted(ESC.read(cfg, first)["campaigns"]) == [a, b]
+    sent = mails(cfg)
+    c = park(cfg, "BW-0003", "the fan is broken")
+    link(cfg, c, same=a)
+    assert reply(cfg, "--campaign", c)["escalations"] == [first]
+    rec, = asks_records(cfg)
+    assert sorted(rec["campaigns"]) == [a, b, c] and mails(cfg) == sent
+
+
+# merge
+
+def two_silent(cfg):
+    a, b = apart(cfg, "pcb", "router")
+    ask(cfg, a, text="about the pcb?", options=["pin it", "wait"], recommendation=1)
+    SQ.tick(cfg, later(601))
+    ask(cfg, b, text="about the router?")
+    SQ.tick(cfg, later(602))
+    second, first = silent(cfg)
+    assert first["campaigns"] == [a] and second["campaigns"] == [b]
+    return a, b, first, second
+
+
+@pytest.mark.parametrize("how", ["direct", "departed park", "equal key"])
+def test_two_linked_silent_records_become_the_oldest(cfg, how):
+    a, b, first, second = two_silent(cfg)
+    sent = mails(cfg)
+    if how == "direct":
+        link(cfg, b, same=a)
+    elif how == "departed park":
+        c = park(cfg, "BW-0003", "the fan is broken")
+        link(cfg, a, same=c)
+        link(cfg, b, same=c)
+        resume(cfg, c)
+    else:                                       # c has b's key and is linked to a
+        c = park(cfg, "BW-0003", "the router is broken")
+        link(cfg, c, same=a)
+    SQ.tick(cfg, later(603))
+    rec, = silent(cfg)
+    assert rec["id"] == first["id"] and rec["campaigns"] == [a, b]
+    assert rec["questions"] == first["questions"] + second["questions"]
+    assert f"- {b}:" in rec["question"] and "about the pcb?" in rec["question"]
+    assert (rec["options"], rec["recommendation"], rec["intro"], rec["cause_key"]) == (
+        first["options"], 1, first["intro"], first["cause_key"])
+    gone, = silent(cfg, "withdrawn")
+    assert gone["id"] == second["id"]
+    assert gone["withdrawn"]["reason"] == f"merged into {first['id']}"
+    assert len(records(cfg)) == 2 and mails(cfg) == sent
+    assert [e for e in E.read_since(cfg, 0) if e["type"] == "escalation_withdrawn"]
+    SQ.tick(cfg, later(604))
+    assert records(cfg) == [gone, rec] and mails(cfg) == sent
+
+
+def test_a_merge_interrupted_before_the_withdrawal_finishes_on_the_next_tick(cfg, monkeypatch):
+    a, b, first, second = two_silent(cfg)
+    link(cfg, b, same=a)
+    with monkeypatch.context() as m:
+        def broken(*args, **kw):
+            raise OSError("disk")
+        m.setattr(ESC, "withdraw", broken)
+        SQ.tick(cfg, later(603))
+    assert len(silent(cfg)) == 2 and ESC.read(cfg, first["id"])["campaigns"] == [a, b]
+    SQ.tick(cfg, later(604))
+    rec, = silent(cfg)
+    assert rec["id"] == first["id"] and rec["campaigns"] == [a, b]
+
+
+def test_a_linked_silent_record_merges_into_the_asks_record(cfg):
+    a, b = apart(cfg, "pcb", "router")
+    ask(cfg, a)
+    SQ.tick(cfg, later(601))
+    old, = silent(cfg)                                          # older than the asks record
+    reply(cfg, "--campaign", b)
+    asks, = asks_records(cfg)
+    sent = mails(cfg)
+    link(cfg, b, same=a)
+    SQ.tick(cfg, later(602))
+    rec, = asks_records(cfg)
+    assert rec["id"] == asks["id"] and rec["campaigns"] == [b, a]
+    assert set(old["questions"]) <= set(rec["questions"]) and TEXT in rec["question"]
+    assert f"- {a}:" in rec["question"] and rec["cause_key"] == asks["cause_key"]
+    gone, = silent(cfg, "withdrawn")
+    assert gone["id"] == old["id"] and gone["withdrawn"]["reason"] == f"merged into {rec['id']}"
+    assert len(records(cfg)) == 2 and mails(cfg) == sent
+
+
+def test_two_linked_asks_records_both_stay(cfg):
+    a, b = apart(cfg, "pcb", "router")
+    reply(cfg, "--campaign", a)
+    reply(cfg, "--campaign", b)
+    before, sent = asks_records(cfg), mails(cfg)
+    link(cfg, b, same=a)
+    SQ.tick(cfg, later(601))
+    assert asks_records(cfg) == before and len(before) == 2 and mails(cfg) == sent
+
+
+def test_unlinked_records_are_not_merged(cfg):
+    a, b, first, second = two_silent(cfg)
+    c = park(cfg, "BW-0003", "the fan is broken")
+    d = park(cfg, "BW-0004", "the hub is broken")
+    link(cfg, c, same=d)                                        # a link elsewhere
+    SQ.tick(cfg, later(603))
+    assert [r["id"] for r in silent(cfg)] == [second["id"], first["id"]]
+
+
+# the replay of 2026-12-26
+
+def test_replay_of_the_2026_12_26_parks(cfg, monkeypatch):
+    _replay(cfg, monkeypatch, answered=True)
+
+
+def test_replay_of_the_2026_12_26_parks_unanswered(cfg, monkeypatch):
+    _replay(cfg, monkeypatch, answered=False)
+
+
+def _replay(cfg, monkeypatch, answered):
+    def at(hour, minute, day=26):
+        return dt.datetime(2026, 12, day, hour, minute).astimezone()
+
+    now, real = [at(23, 6)], S.now_iso
+    monkeypatch.setattr(S, "now_iso", lambda when=None: real(when or now[0]))
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+
+    def stopped(number, detail, when):
+        now[0] = when
+        return park(cfg, f"BOARDWRIGHT-{number}", detail, gate=[red()])    # names no tests
+
+    def decision(cid, kind, *flags):
+        res = CliRunner().invoke(cli, ["queue", "decision", cid, "--kind", kind, "--rule",
+                                       "parked.implementer_blocked", *flags, "host fault"])
+        assert res.exit_code == 0, res.output
+
+    a = stopped("0007", "pcb tool differs from the pin", at(23, 6))
+    q = ask(cfg, a)
+    b = stopped("0008", "the build refuses this host", at(23, 7))
+    ask(cfg, b)
+    c = stopped("0018", "cannot run the board checks", at(23, 23))
+    decision(c, "ask_steward")
+    assert len(set(causes(cfg).values())) == 3                       # 1: no links yet
+    decision(b, "no_action", "--same-cause-as", a)
+    decision(c, "no_action", "--same-cause-as", a)
+    now[0] = at(23, 31)
+    if not answered:                                                 # 2
+        SQ.tick(cfg, at(23, 34))
+        rec, = records(cfg)
+        assert sorted(rec["campaigns"]) == [a, b, c]
+        return
+    msg = answer(cfg, re=q["id"], campaign=a)
+    SQ.tick(cfg, at(23, 34))
+    assert not records(cfg)                                          # 3
+    d = stopped("0019", "host tool too new", at(0, 5, 27))           # 4
+    decision(d, "wait", "--waits-on", "steward", "--same-cause-as", a)
+    SQ.tick(cfg, at(0, 20, 27))
+    rec, = records(cfg)
+    assert rec["campaigns"] == [d] and rec["status"] == "open"
+    now[0] = at(0, 21, 27)
+    decision(d, "no_action", "--answered-by", msg["id"])             # 5
+    SQ.tick(cfg, at(0, 22, 27))
+    rec, = records(cfg)
+    assert rec["status"] == "withdrawn"
+
+
+def test_a_link_record_that_names_no_usable_park_is_ignored(cfg):
+    a, b = apart(cfg, "pcb", "router")
+    other = park(cfg, "BW-0003", "the router is broken", project="Else")    # b's key
+
+    def seq(cid):
+        return S.read_ledger(cfg, cid, types=["park"])[-1]["seq"]
+
+    base = causes(cfg)
+    good = {"campaign": a, "park_seq": seq(a)}
+    bad = [None, "BW-0002", {"campaign": b}, {"campaign": "ghost", "park_seq": 1},
+           {"campaign": b, "park_seq": 999}, {"campaign": other, "park_seq": seq(other)}]
+    DEC.log_path(cfg).parent.mkdir(parents=True)
+    with open(DEC.log_path(cfg), "w", encoding="utf-8") as f:
+        for n, named in enumerate(bad, 1):
+            f.write(json.dumps({"seq": n, "ts": S.now_iso(),
+                                "link": {"park": good, "same_cause_as": named}}) + "\n")
+        f.write(json.dumps({"seq": 99, "link": {"park": "nothing"}}) + "\n")
+    assert causes(cfg) == base
+    link(cfg, b, same=a)                                        # a good one still counts
+    got = causes(cfg)
+    assert got[a] == got[b]
+
+
+def test_a_merge_moves_nothing_from_or_into_a_closed_record(cfg):
+    a, b, first, second = two_silent(cfg)
+    ESC.withdraw(cfg, second["id"], "by hand", "human")
+    SQ._move(cfg, first["id"], second["id"])                    # the source closed meanwhile
+    assert ESC.read(cfg, first["id"])["campaigns"] == [a]
+    with pytest.raises(ValueError, match="not open"):
+        SQ._move(cfg, second["id"], first["id"])                # the target closed meanwhile
+    assert ESC.read(cfg, first["id"])["status"] == "open"
+    assert ESC.read(cfg, second["id"])["campaigns"] == [b]

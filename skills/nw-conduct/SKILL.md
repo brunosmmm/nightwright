@@ -42,6 +42,10 @@ send --to steward:<P> --kind question --cause <short-slug> --campaign <id> [--ca
 [--option "…" --option "…" --recommend N] "…"`, naming every affected campaign (SPEC-0718). The
 queue hands an unanswered park question to the human (`kind: steward_silent`, after
 `agentic.events.steward_answer_s`, sooner when work waits behind it): do not file a second one.
+When a park has the cause of another park that is still parked, record it with `nw queue decision
+<id> --same-cause-as <other-id>` (with its `--kind` and `--rule`); when a steward answer covers a
+park that it does not name, record it with `nw queue decision <id> --answered-by <msg_id>`. A link
+alone does not apply an older answer to a newer park, which needs `--answered-by` (SPEC-0783).
 Move on to the next event.
 
 **Everything else is dispatched, never run inline.** Dispatch work to fresh sub-agents (general-purpose, or Explore for read-only search) with a self-contained brief and a model chosen per task (sonnet for routine work, opus only for hard design or review). Never use forks — they inherit the whole conversation and cost an order of magnitude more; write any needed context into the brief. The brief names the

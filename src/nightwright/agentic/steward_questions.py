@@ -12,7 +12,11 @@ else a hash of its text. A message covers only the parks that were in force when
 
 SPEC-0769: a steward's reply that waits on the user (`--needs-user yes`) files a `steward_asks`
 record at once, one per project and cause. It lives like a `steward_silent` record, but only a
-later `--needs-user no` reply withdraws it."""
+later `--needs-user no` reply withdraws it.
+
+SPEC-0783: the conductor records links (`nw queue decision --same-cause-as` / `--answered-by`),
+each bound to one park (campaign and ledger `seq`). Parks joined by links or equal keys are one
+cause class; the tick merges open records that a link connects."""
 from __future__ import annotations
 
 import contextlib
@@ -125,13 +129,29 @@ def _key(events, i, questions, reason, detail) -> str:
             or _gate_key(events, i, reason) or cause_of(reason, detail))
 
 
-def _park_cause(cfg, cid, at, questions) -> str | None:
-    """The cause of the park of `cid` in force at `at`, read from its ledger, so it is still
-    known after the campaign left that park. None when it was not parked then."""
+def _history(cfg, cid) -> list[dict]:
     try:
-        events = store.read_ledger(cfg, cid, types=["park", "gate", "transition"])
+        return store.read_ledger(cfg, cid, types=["park", "gate", "transition"])
     except (ValueError, OSError):
-        return None
+        return []
+
+
+def _node(cid, events, i, questions) -> dict:
+    """The park `events[i]` of `cid` as the cause classes read it: its base key, and whether a
+    question's `--cause` gave it."""
+    park = events[i]
+    after = next((_ts(e.get("ts")) for e in events[i + 1:] if e.get("type") == "park"), None)
+    mine = [q for q in questions if cid in _campaigns_of(q) and _since(q.get("ts"), park.get("ts"))
+            and (after is None or _ts(q.get("ts")) < after)]
+    return {"cid": cid, "seq": park.get("seq"), "parked_at": park.get("ts"),
+            "key": _key(events, i, mine, park.get("reason"), park.get("detail")),
+            "slug": any(q.get("cause_key") for q in mine)}
+
+
+def _park_node(cfg, cid, at, questions) -> dict | None:
+    """The park of `cid` in force at `at`, read from its ledger, so it is still known after the
+    campaign left that park. None when it was not parked then."""
+    events = _history(cfg, cid)
     when = _ts(at)
     past = [i for i, e in enumerate(events)
             if e.get("type") == "park" and when and (t := _ts(e.get("ts"))) and t <= when]
@@ -142,11 +162,131 @@ def _park_cause(cfg, cid, at, questions) -> str | None:
     if any(e.get("type") == "transition" and e.get("to") != "PARKED"
            and (t := _ts(e.get("ts"))) and t < when for e in events[i + 1:]):
         return None
-    park = events[i]
-    after = next((_ts(e.get("ts")) for e in events[i + 1:] if e.get("type") == "park"), None)
-    mine = [q for q in questions if cid in _campaigns_of(q) and _since(q.get("ts"), park.get("ts"))
-            and (after is None or _ts(q.get("ts")) < after)]
-    return _key(events, i, mine, park.get("reason"), park.get("detail"))
+    return _node(cid, events, i, questions)
+
+
+# ---- links and cause classes (SPEC-0783) -------------------------------------------------------
+
+def _ref(park) -> tuple | None:
+    """`(campaign, park_seq)` of a park a link record names; None for a malformed one."""
+    if not isinstance(park, dict):
+        return None
+    cid, seq = park.get("campaign"), park.get("park_seq")
+    return (cid, seq) if isinstance(cid, str) and isinstance(seq, int) else None
+
+
+def _graph(cfg, project, questions) -> dict:
+    """The links of `project`: `edges` (pairs of parks of one cause), `nodes` (every park a link
+    record names, departed ones too; no other ledger is read) and `answers` (`{park: (time of
+    the link, message id)}`)."""
+    from . import queue as Q
+    edges, answers, named = [], {}, set()
+    for rec in DEC.links(cfg):
+        link = rec["link"]
+        park, other = _ref(link.get("park")), _ref(link.get("same_cause_as"))
+        if not park:
+            continue
+        named.add(park)
+        if other:
+            named.add(other)
+            edges.append((park, other))
+        if mid := link.get("answered_by"):
+            answers[park] = (rec.get("ts"), mid)
+    nodes = {}
+    for cid, seq in named:
+        st = store.campaign_state(cfg, cid)
+        if st is None or (st.get("project") or Q.INTERNAL_PROJECT) != project:
+            continue
+        events = _history(cfg, cid)
+        i = next((i for i, e in enumerate(events)
+                  if e.get("type") == "park" and e.get("seq") == seq), None)
+        if i is not None:
+            nodes[(cid, seq)] = _node(cid, events, i, questions)
+    return {"edges": edges, "nodes": nodes, "answers": answers}
+
+
+def _classes(graph, parks) -> dict:
+    """`{(cid, seq): (cause, keys, linked)}` of `parks` and the linked parks. Two parks are in one
+    class when a link connects them or their base keys are equal, transitively. `keys` are all the
+    base keys of the class, `cause` the oldest `--cause` park's key, else the oldest park's, and
+    `linked` says that the class holds a link."""
+    nodes = {**graph["nodes"], **{(p["cid"], p["seq"]): p for p in parks}}
+    root: dict = {}
+
+    def find(x):
+        while root.setdefault(x, x) != x:
+            root[x] = root[root[x]]
+            x = root[x]
+        return x
+
+    for ref, n in nodes.items():
+        root[find(ref)] = find(n["key"])
+    edges = [(a, b) for a, b in graph["edges"] if a in nodes and b in nodes]
+    for a, b in edges:
+        root[find(a)] = find(b)
+    linked = {find(a) for a, _ in edges}
+    members: dict = {}
+    for ref, n in nodes.items():
+        members.setdefault(find(ref), []).append(ref)
+    latest = dt.datetime.max.replace(tzinfo=dt.timezone.utc)
+    out = {}
+    for top, refs in members.items():
+        first = min((nodes[r] for r in refs),
+                    key=lambda n: (not n["slug"], _ts(n["parked_at"]) or latest, n["cid"]))
+        keys = frozenset(nodes[r]["key"] for r in refs)
+        out.update({r: (first["key"], keys, top in linked) for r in refs})
+    return out
+
+
+def _park_cause(cfg, cid, at, questions, graph) -> tuple | None:
+    """`(cause, keys, linked)` of the park of `cid` in force at `at`; None when it was not parked
+    then."""
+    node = _park_node(cfg, cid, at, questions)
+    return _classes(graph, [node])[(cid, node["seq"])] if node else None
+
+
+def link_of(cfg, campaign, kind, *, same_cause_as=None, answered_by=None) -> dict:
+    """The `link` of a decision about `campaign`, bound to the current park of each campaign it
+    names. ValueError, naming the reason, when it may not be recorded; writes nothing."""
+    from . import queue as Q
+
+    def current(cid):
+        st = store.campaign_state(cfg, cid)
+        if st is None:
+            raise ValueError(f"no campaign {cid!r}")
+        if st.get("state") != "PARKED":
+            raise ValueError(f"{cid} is {st.get('state')}, not PARKED")
+        park = next((e for e in reversed(store.read_ledger(cfg, cid, types=["park"]))), None)
+        if park is None:
+            raise ValueError(f"the ledger of {cid} has no park entry")
+        return (st.get("project") or Q.INTERNAL_PROJECT,
+                {"campaign": cid, "park_seq": park.get("seq"), "parked_at": park.get("ts")})
+
+    project, mine = current(campaign)
+    link = {"park": mine}
+    if same_cause_as is not None:
+        if same_cause_as == campaign:
+            raise ValueError(f"--same-cause-as {campaign} names the campaign itself")
+        other_project, link["same_cause_as"] = current(same_cause_as)
+        if other_project != project:
+            raise ValueError(f"{same_cause_as} is of project {other_project}, not {project}")
+    if answered_by is not None:
+        if kind == "ask_steward":
+            raise ValueError("--kind ask_steward asks the steward; it records no answer")
+        steward = f"{M._STEWARD}{project}"
+        msg = next((m for m in M.read_inbox(cfg, "conductor") if m.get("id") == answered_by), None)
+        if msg is None:
+            raise ValueError(f"no message {answered_by!r} in the conductor's inbox")
+        if msg.get("from") != steward:
+            raise ValueError(f"{answered_by} is from {msg.get('from')}, not {steward}")
+        if msg.get("kind") != "answer" and msg.get("re") not in {
+                q["id"] for q in _conductor_questions(cfg, project)}:
+            raise ValueError(f"{answered_by} is no answer: it is of kind {msg.get('kind')} and "
+                             "replies to no conductor question")
+        if msg.get("needs_user") == "yes":
+            raise ValueError(f"{answered_by} waits on the user (needs_user: yes)")
+        link["answered_by"] = answered_by
+    return link
 
 
 def _conductor_questions(cfg, project) -> list[dict]:
@@ -154,31 +294,31 @@ def _conductor_questions(cfg, project) -> list[dict]:
             if m.get("from") == "conductor" and m.get("kind") == "question"]
 
 
-def _about(cfg, m, q, questions) -> tuple[set, set]:
+def _about(cfg, m, q, questions, graph) -> tuple[set, set]:
     """`(causes, campaigns)` of a steward message replying to the question `q` (or None): the causes
     it is about, and the campaigns it names itself that were parked when it was sent. A campaign the
     question or the message names counts only if it was parked at that time. A question's `--cause`
-    is a cause the conductor stated, so it counts whether or not its campaigns are still parked."""
+    is a cause the conductor stated, so it counts whether or not its campaigns are still parked.
+    A named park brings all the keys of its class (SPEC-0783)."""
     causes = {q["cause_key"]} if q and q.get("cause_key") else set()
     for c in _campaigns_of(q) if q else []:
-        if k := _park_cause(cfg, c, q.get("ts"), questions):
-            causes.add(k)
+        if got := _park_cause(cfg, c, q.get("ts"), questions, graph):
+            causes |= got[1]
     own = set()
     if not (q and m.get("campaign_from")):      # an inferred stamp adds nothing to the question
         for c in _campaigns_of(m):
-            if k := _park_cause(cfg, c, m.get("ts"), questions):
+            if got := _park_cause(cfg, c, m.get("ts"), questions, graph):
                 own.add(c)
-                causes.add(k)
+                causes |= got[1]
     return causes, own
 
 
-def _answers(cfg, project, since) -> list[tuple]:
+def _answers(cfg, project, since, questions, graph) -> list[tuple]:
     """`(time, message, causes)` of each message of the project's steward since `since` that
     answers something: it replies to a conductor question, or is of kind `answer`. A steward who
     answered about one campaign has answered for that campaign's cause. A reply that waits on the
     user (SPEC-0769) answers nothing."""
     steward = f"{M._STEWARD}{project}"
-    questions = _conductor_questions(cfg, project)
     by_id = {q["id"]: q for q in questions}
     out = []
     for m in M.read_inbox(cfg, "conductor"):
@@ -189,7 +329,7 @@ def _answers(cfg, project, since) -> list[tuple]:
         q = by_id.get(m.get("re"))
         if not q and m.get("kind") != "answer":
             continue
-        out.append((at, m, _about(cfg, m, q, questions)[0]))
+        out.append((at, m, _about(cfg, m, q, questions, graph)[0]))
     return out
 
 
@@ -283,21 +423,34 @@ def _judge(cfg, project, members) -> None:
     message that covers it (`answer`, else None) and what is still pending."""
     if not members:
         return
-    mail = M.read_inbox(cfg, f"{M._STEWARD}{project}")
+    questions = _conductor_questions(cfg, project)
+    graph = _graph(cfg, project, questions)
     for p in members:
-        p["all_questions"] = [m for m in mail if m.get("from") == "conductor"
-                              and m.get("kind") == "question" and p["cid"] in _campaigns_of(m)
+        p["all_questions"] = [m for m in questions if p["cid"] in _campaigns_of(m)
                               and _since(m.get("ts"), p["parked_at"])]
-        p["cause"] = _key(p["events"], p["park_index"], p["all_questions"], p["reason"],
-                          p["detail"])
-    starts = [_ts(p["parked_at"]) for p in members]     # older answers cover none of these
-    answers = _answers(cfg, project, None if None in starts else min(starts))
-    replied = {m.get("re") for _, m, _ in answers}
+        at = p["park_index"]
+        p["seq"] = None if at is None else p["events"][at].get("seq")
+        p["key"] = _key(p["events"], at, p["all_questions"], p["reason"], p["detail"])
+        p["slug"] = any(q.get("cause_key") for q in p["all_questions"])
+    classes = _classes(graph, members)
     for p in members:
-        last, by = max(((at, m["id"]) for at, m, causes in answers if p["cause"] in causes),
+        p["cause"], p["keys"], _ = classes[(p["cid"], p["seq"])]
+    starts = [_ts(p["parked_at"]) for p in members]     # older answers cover none of these
+    answers = _answers(cfg, project, None if None in starts else min(starts), questions, graph)
+    replied = {m.get("re") for _, m, _ in answers}
+    sent = {m.get("id"): m.get("ts") for m in M.read_inbox(cfg, "conductor")} \
+        if graph["answers"] else {}
+    for p in members:
+        last, by = max(((at, m["id"]) for at, m, causes in answers if p["keys"] & causes),
                        key=lambda a: a[0], default=(None, None))
         parked = _ts(p["parked_at"])
         covered = last is not None and (parked is None or last >= parked)
+        # SPEC-0783 §3: a recorded answer covers this park whatever the message's age, up to the
+        # later of the message and the link
+        if linked := graph["answers"].get((p["cid"], p["seq"])):
+            upto = max(filter(None, (_ts(linked[0]), _ts(sent.get(linked[1])))), default=None)
+            if upto and (not covered or upto > last):
+                last, by, covered = upto, linked[1], True
         p["answer"] = by if covered else None
 
         def newer(value):
@@ -421,13 +574,94 @@ def _answered_by(cfg, rec: dict) -> str | None:
     asked = set(rec.get("questions") or [])
     questions = _conductor_questions(cfg, rec.get("project"))
     by_id = {q["id"]: q for q in questions}
+    graph = _graph(cfg, rec.get("project"), questions)
+    classes = _listed(cfg, rec, questions, graph)
+    # SPEC-0783 §3: once a listed park is linked, a match by cause takes the listed parks' keys
+    # too, and never ends a record that lists a park newer than the reply
+    linked = any(holds for _, _, holds in classes)
+    keys = {rec.get("cause_key")}
+    if linked:
+        keys = keys.union(*(k for _, k, _ in classes))
     for m in M.read_inbox(cfg, "conductor", after_seq=rec.get("after_seq") or 0):
         if m.get("from") != steward or m.get("needs_user") != "no":
             continue
-        causes, own = _about(cfg, m, by_id.get(m.get("re")), questions)
-        if m.get("re") in asked or listed & own or rec.get("cause_key") in causes:
+        causes, own = _about(cfg, m, by_id.get(m.get("re")), questions, graph)
+        if m.get("re") in asked or listed & own or (keys & causes and not (linked and any(
+                not _since(m.get("ts"), p.get("at")) for p in _listed_parks(rec)))):
             return m["id"]
     return None
+
+
+def _listed_parks(rec: dict) -> list[dict]:
+    return [(rec.get("parks") or {}).get(c, {}) for c in rec.get("campaigns") or []]
+
+
+def _listed(cfg, rec: dict, questions, graph) -> list[tuple]:
+    """`(cause, keys, linked)` of each park the record lists."""
+    return [got for cid, park in zip(rec.get("campaigns") or [], _listed_parks(rec))
+            if (got := _park_cause(cfg, cid, park.get("at"), questions, graph))]
+
+
+def _move(cfg, target, source) -> None:
+    """Move the campaigns and question ids of the open record `source` into the open record
+    `target`, then withdraw `source` without a mail (SPEC-0783 §4). The target is written first,
+    so a tick that stops in between finishes on the next one."""
+    moved = ESC.read(cfg, source)
+    if moved.get("status") != "open":
+        return
+
+    def add(r):
+        if r.get("status") != "open":
+            raise ValueError(f"{target} is {r.get('status')}, not open")
+        for cid in moved["campaigns"]:
+            new = moved["parks"][cid]
+            if cid not in r["campaigns"]:
+                r["campaigns"].append(cid)
+                r["parks"][cid] = new
+            else:                                   # a mail replaces a decision's text
+                entry = r["parks"][cid]
+                if "asked" in entry and "seq" not in (entry["asked"] or {}) and new.get("asked"):
+                    entry["asked"] = new["asked"]
+        r["questions"] += [q for q in moved["questions"] if q not in r["questions"]]
+        r["question"] = _text(r)
+    ESC._mutate(cfg, target, add)
+    ESC.withdraw(cfg, source, f"merged into {target}", BY, notify=False)
+
+
+def _merge(cfg) -> None:
+    """Make one record of each set of open records whose listed parks are in one cause class that
+    holds a link: into the oldest `steward_asks`, else the oldest `steward_silent`. A
+    `steward_asks` record is never merged away."""
+    projects: dict = {}
+    for rec in reversed(ESC.list_all(cfg, "open")):             # oldest first
+        if rec.get("kind") in KINDS:
+            projects.setdefault(rec.get("project"), []).append(rec)
+    for project, recs in projects.items():
+        if len(recs) < 2:
+            continue
+        try:
+            questions = _conductor_questions(cfg, project)
+            graph = _graph(cfg, project, questions)
+            if not graph["edges"]:
+                continue
+            sets: list = []                             # (class keys, positions in `recs`)
+            for n, rec in enumerate(recs):
+                keys = set().union(*(k for _, k, holds in _listed(cfg, rec, questions, graph)
+                                     if holds))
+                if not keys:
+                    continue
+                hit = [s for s in sets if s[0] & keys]
+                sets = [s for s in sets if not s[0] & keys]
+                sets.append((keys.union(*(k for k, _ in hit)),
+                             sorted([n, *(i for _, at in hit for i in at)])))
+            for _, at in sets:
+                found = [recs[i] for i in at]
+                target = next((r for r in found if r.get("kind") == ASKS), found[0])
+                for rec in found:
+                    if rec is not target and rec.get("kind") == KIND:
+                        _move(cfg, target["id"], rec["id"])
+        except Exception as e:                                  # noqa: BLE001
+            _failed(cfg, f"{project}/merge", e)
 
 
 def _answered_parks(cfg, project, cids) -> dict:
@@ -584,20 +818,32 @@ def _asks(cfg, project, cids, text, re_, options, recommend) -> dict:
         mine = [q for q in questions
                 if cid in _campaigns_of(q) and _since(q.get("ts"), parked_at)]
         pending = (rows.get(cid) or {}).get("questions") or []
-        cause = _park_cause(cfg, cid, now, mine) \
-            or cause_of(park.get("reason"), park.get("detail"))
-        return {"cid": cid, "cause": cause, "parked_at": parked_at, "reason": park.get("reason"),
+        node = _park_node(cfg, cid, now, mine) or {
+            "seq": None, "key": cause_of(park.get("reason"), park.get("detail")), "slug": False}
+        return {**node, "cid": cid, "parked_at": parked_at, "reason": park.get("reason"),
                 "detail": park.get("detail"), "questions": pending}
+
+    # one set of classes for the named parks and the project's waiting ones (SPEC-0783 §2)
+    pool = {**{c: member(c) for c in cids},
+            **{c: p for c, p in rows.items() if p["project"] == project}}
+    classes = _classes(_graph(cfg, project, questions), pool.values())
+
+    def cause_in(p):
+        return classes[(p["cid"], p["seq"])][0]
+
+    def classed(cid):
+        cause, keys, _ = classes[(cid, pool[cid]["seq"])]
+        return {**member(cid), "cause": cause, "keys": keys}
 
     groups: dict = {}
     for cid in cids:
         if not ESC.open_for(cfg, cid):
-            p = member(cid)
+            p = classed(cid)
             groups.setdefault(p["cause"], []).append(p)
     for cause, members in groups.items():
         have = {p["cid"] for p in members}
-        members += [member(p["cid"]) for p in rows.values()
-                    if p["project"] == project and p["cause"] == cause and p["asked_at"]
+        members += [classed(p["cid"]) for p in rows.values()
+                    if p["project"] == project and p["asked_at"] and cause_in(p) == cause
                     and p["cid"] not in have and not ESC.open_for(cfg, p["cid"])]
     out = {"escalations": [], "covered_by": None, "covered_campaigns": []}
     if groups and (named := _named_record(cfg, text)):
@@ -606,12 +852,13 @@ def _asks(cfg, project, cids, text, re_, options, recommend) -> dict:
         return out
     replied = next((q for q in questions if q["id"] == re_), None)
     said = f"{steward} says: {text}"
-    # SPEC-0778 §3: a group joins the oldest record that lists one of its parks or has its key; a
-    # listed park stays in its record, which a reply that names it still reaches
+    # SPEC-0778 §3: a group joins the oldest record that lists a park of its class or has one of
+    # its keys; a listed park stays in its record, which a reply that names it still reaches
     targets: dict = {}                  # record id or new cause -> (record, cause, {cid: park})
     for cause, members in groups.items():
-        same = next((r for r in open_asks if r.get("cause_key") == cause
-                     or any(_lists(r, p) for p in members)), None)
+        of_class = [p for p in pool.values() if cause_in(p) == cause]
+        same = next((r for r in open_asks if r.get("cause_key") in members[0]["keys"]
+                     or any(_lists(r, p) for p in of_class)), None)
         for p in members:
             listing = home(p)
             if listing and listing is not same and p["cid"] not in cids:
@@ -693,6 +940,7 @@ def tick(cfg, now=None) -> None:
                     _settle(cfg, rec)
                 except Exception as e:                      # noqa: BLE001
                     _failed(cfg, rec["id"], e)
+        _merge(cfg)                                             # SPEC-0783 §4
         listed = store.list_campaigns(cfg)
         if not any(st.get("state") == "PARKED" for st in listed):
             return
@@ -714,8 +962,10 @@ def tick(cfg, now=None) -> None:
         try:
             covered = {c for r in open_recs for c in r.get("campaigns") or []}
             mine = [r for r in open_recs if r.get("project") == project]
-            same = next((r for r in mine if r.get("cause_key") == cause
-                         or any(_lists(r, p) for p in members)), None)
+            of_class = [p for p in rows.values()
+                        if p["project"] == project and p["cause"] == cause]
+            same = next((r for r in mine if r.get("cause_key") in members[0]["keys"]
+                         or any(_lists(r, p) for p in of_class)), None)
             for r in mine:          # a park already listed stays in its record
                 news = [p for p in members if (r is same and p["cid"] not in covered)
                         or (_lists(r, p)
