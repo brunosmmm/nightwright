@@ -2,9 +2,10 @@
 id: SPEC-0718
 title: A park question a steward does not answer goes to the human
 short_title: "Unanswered steward questions"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 kind: feature
 source_idea: IDEA-1748
 parent: SPEC-0651
