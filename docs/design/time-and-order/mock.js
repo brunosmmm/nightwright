@@ -39,9 +39,26 @@
     return Object.keys(c).filter(function (k) { return c[k] >= 30 && WORDS[k]; })
       .sort(function (a, b) { return c[b] - c[a]; }).map(function (k) { return [WORDS[k], c[k]]; });
   }
-  var q = new URLSearchParams(location.search);
+  /* order suggestions, and an order set by hand: only in this page's memory */
+  var said = {}, order = null, moves = [];
+  function suggestions() { return D.order.suggestions.filter(function (s) { return !said[s.id]; }); }
+  function answer(s, what) { said[s.id] = what; }
+  function sorted(rows) {
+    if (order) rows.sort(function (a, b) { return order.indexOf(a.campaign) - order.indexOf(b.campaign); });
+    rows.forEach(function (r, i) { r.pos = i + 1; });
+    return rows;
+  }
+  function move(rows, cid, pos) {
+    var now_ = rows.map(function (r) { return r.campaign; }), from = now_.indexOf(cid);
+    if (from < 0 || from === pos - 1) return;
+    moves = moves.concat([{ campaign: cid, from: from + 1, before: order }]);
+    order = now_.slice();
+    order.splice(from, 1);
+    order.splice(pos - 1, 0, cid);
+  }
   window.TOM = { lands: lands, noTime: noTime, waits: D.waits, today: today, causes: causes, dur: dur,
-                 sug: { state: q.get("order") === "none" ? "gone" : "open" } };
+                 suggestions: suggestions, answer: answer, sorted: sorted, move: move, moves: function () { return moves; },
+                 undo: function () { var m = moves.pop(); order = m ? m.before : null; }, reset: function () { moves = []; order = null; } };
   /* the page's own requests, answered from the captured data */
   window.fetch = function (u) {
     var body = /^\/api\/snapshot/.test(u) ? D.snapshot : /^\/api\/roadmap$/.test(u) ? D.roadmap :
