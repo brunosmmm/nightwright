@@ -13,7 +13,7 @@ from nightwright.agentic import history as H
 from nightwright.agentic import store
 import history_scale as HS
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.perf     # wall-clock budgets: alone, not beside other suites
 
 UTC = dt.timezone.utc
 NOW = dt.datetime(2026, 11, 7, 12, 0, tzinfo=UTC)

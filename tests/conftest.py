@@ -4,6 +4,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 
 import pytest
 
@@ -84,6 +85,15 @@ def _project_colors_dir(monkeypatch, tmp_path_factory):
     from nightwright import worknames
     colors = str(tmp_path_factory.mktemp("project-colors"))
     monkeypatch.setattr(worknames, "_data_dir", lambda: colors)
+
+
+@pytest.fixture(autouse=True)
+def _gates_not_stopping():
+    """IDEA-1727: `gates.terminate_all()` stops every later gate of the process until `reset()`. A
+    test that leaves it set would fail each later test on its xdist worker that runs a gate."""
+    gates = sys.modules.get("nightwright.agentic.gates")
+    if gates is not None:
+        gates.reset()
 
 
 @pytest.fixture(autouse=True)
