@@ -20,6 +20,7 @@ from nightwright.agentic import federation_host as FH
 from nightwright.agentic import hosts as H
 from nightwright.agentic import lease as L
 from nightwright.agentic import mailbox as M
+from nightwright.agentic import personas as PS
 from nightwright.agentic import queue as Q
 from nightwright.agentic import quiet as QT
 from nightwright.agentic import store
@@ -634,6 +635,24 @@ def test_reason_is_passed_through(tmp_path, monkeypatch):
     _pending(cfg, _uid(2), {"verb": "resume", "campaign": "C-1", "reason": "back"})
     FA.drain_actions(cfg)
     assert resume.calls[0][1]["note"] == "back" and resume.calls[0][1]["by"] == "human"
+
+
+@pytest.mark.parametrize("reason", ["get the mockup approved before it goes live", ""])
+def test_a_remote_resume_reason_is_kept_as_the_conductors(tmp_path, monkeypatch, reason):
+    """SPEC-0795: the sender of a remote resume is the conductor, never marked as the human."""
+    cfg = _mk(tmp_path)
+    _campaign(cfg)
+    _pending(cfg, UID, ACT)
+    _pending(cfg, _uid(2), {"verb": "resume", "campaign": "C-1", "reason": reason})
+    FA.drain_actions(cfg)
+    st = store.read_state(cfg, "C-1")
+    assert st["state"] != "PARKED"
+    assert st.get("human_notes", []) == ([{"by": "conductor", "text": reason}] if reason else [])
+    assert store.read_ledger(cfg, "C-1", types=["resume"])[-1]["by"] == "human"   # SPEC-0533
+    for persona in ("spec_writer", "spec_reviewer"):
+        prompt = PS.build_prompt(persona, PS.build_context(cfg, st))
+        shown = f"- (conductor) {reason}" if reason else "(none)"
+        assert f"## Human notes of this campaign\n\n{shown}\n" in prompt and "- (human)" not in prompt
 
 
 def test_drain_robustness(tmp_path, monkeypatch):

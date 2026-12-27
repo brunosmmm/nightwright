@@ -196,6 +196,11 @@ Loop 1: the loop gate found one stale assertion, the key set of `review_context`
 `uv run pytest -q tests/test_spec_review_store.py` — 23 passed. That gate stopped at its first
 failure; the affected tests it did not reach are left to gating.
 
+Loop 2: review found that a remote resume's reason was kept as `(human)`.
+`uv run pytest -q tests/test_federation_actions.py tests/test_approval_rules.py
+tests/test_agentic_spec_sessions.py` — 78 passed. AC4 is also covered by
+`tests/test_federation_actions.py::test_a_remote_resume_reason_is_kept_as_the_conductors`.
+
 - AC1: `tests/test_approval_rules.py::test_rules_file_states_the_rule`
 - AC2: `tests/test_approval_rules.py::test_a_campaign_prompt_holds_the_rules_exactly_once[spec_writer]`
 - AC3: `tests/test_approval_rules.py::test_a_campaign_prompt_holds_the_rules_exactly_once[spec_reviewer]`,
@@ -218,6 +223,11 @@ failure; the affected tests it did not reach are left to gating.
   the park judge's apply (`None`, the judge wrote the note) and the dashboard's resume (only the
   typed note, without the "What the campaign parked on" text nightwright adds).
   `pending_brief['human_notes']` is unchanged for both.
+- A third caller, the remote resume (`federation_actions._resume`, SPEC-0533), plans with `by`
+  `human`, but its `--reason` is written by the remote sender, normally the conductor. It sets
+  `plan['human_note_by']` to `conductor`, which `apply_resume` takes in place of `by` for the list
+  entry. `plan['by']` is unchanged, so SPEC-0533's decision exemption holds. The action line does
+  not carry the sender, so a reason the human sends this way is marked `(conductor)` too.
 - So `tests/test_dashboard_parked.py::test_an_action_leaves_what_the_cli_leaves` now compares the
   states without `human_notes` and asserts the dashboard's list itself: a CLI `--note` is the
   person's as a whole, the dashboard's is only the typed part.

@@ -169,6 +169,7 @@ def _resume(cfg, uid: str, item: dict) -> None:
     _journal(cfg, uid, "started")
     try:
         plan = Q.plan_resume(cfg, campaign, note=reason or None, by="human")
+        plan["human_note_by"] = "conductor"     # SPEC-0795: the remote sender wrote the reason
         Q.apply_resume(cfg, plan)
     except Exception as e:                                   # noqa: BLE001
         _finish(cfg, uid, item, _failed(e))
