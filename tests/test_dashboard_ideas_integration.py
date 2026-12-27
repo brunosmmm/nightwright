@@ -238,7 +238,21 @@ def test_terminal_and_detail_agree_for_every_bucket(tmp_path):
         else:
             assert (got["spec"]["id"], got["spec"]["status"]) == (item.link.id, item.link.status)
             assert got["spec"]["title"] == f"title of {item.link.via or item.link.id}"
-        assert [r["id"] for r in got["runs"]] == [r.id for r in board.campaigns_for(iid)]
+        assert [(r["id"], r["state"], r["day"]) for r in got["runs"]] == [
+            (r.id, r.state, r.day) for r in board.campaigns_for(iid)]
+        # SPEC-0790: the reader's Built date, spec rows and roll-up
+        assert got["built_at"] == (item.built_at.isoformat() if item.built_at else "none")
+        assert got["rollup"] == ({"built": item.rollup[0], "total": item.rollup[1]}
+                                 if item.rollup else "none")
+        if item.link is not None:
+            info = item.link.info
+            assert (got["spec"]["outbound"], got["spec"]["exported"]) == (
+                bool(info.outbound), bool(info.exported))
+    built, still_open = doc["details"]["IDEA-002"], doc["details"]["IDEA-003"]
+    assert built["bucket"] == "built" and built["built_at"].startswith("2026-11-21")
+    assert dt.datetime.fromisoformat(built["built_at"])
+    assert still_open["bucket"] != "built" and still_open["built_at"] == "none"
+    assert "built_at" not in doc["list"]["ideas"][0]
     assert doc["details"]["IDEA-001"]["runs"] == [
         {"id": "IDEA-001-20261105-aaaa", "state": "MERGED", "day": "2026-11-05",
          "reason": "none", "resume_to": "none"}]

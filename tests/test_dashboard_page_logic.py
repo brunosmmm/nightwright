@@ -34,6 +34,7 @@ FLOW_SOURCE = "flow.js"                                     # SPEC-0610, beside 
 LANES_SOURCE = "lanes.js"                                   # SPEC-0638
 NAMES_SOURCE = "worknames.js"                               # SPEC-0692
 IDEAS_SOURCE = "ideas.js"                                   # SPEC-0780
+READER_SOURCE = "ideas_reader.js"                           # SPEC-0790
 NODE_DRIVERS = ("tests/test_dashboard_page_logic.py", "tests/test_dashboard_page.py")
 
 
@@ -156,6 +157,15 @@ def test_ideas_under_node():
     r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / "ideas.test.js")], cwd=ROOT,
                        capture_output=True, text=True, timeout=WAIT_S)
     assert r.returncode == 0, f"node --test ideas.test.js failed:\n{r.stdout}\n{r.stderr}"
+
+
+def test_ideas_reader_under_node():
+    """SPEC-0790: one idea in full (static/ideas_reader.js, tests/js/ideas_reader.test.js)."""
+    node = shutil.which("node")
+    assert node, "node is required to run tests/js/ideas_reader.test.js"
+    r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / "ideas_reader.test.js")], cwd=ROOT,
+                       capture_output=True, text=True, timeout=WAIT_S)
+    assert r.returncode == 0, f"node --test ideas_reader.test.js failed:\n{r.stdout}\n{r.stderr}"
 
 
 def test_runpanels_under_node():

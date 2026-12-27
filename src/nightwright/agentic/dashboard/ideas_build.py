@@ -179,6 +179,7 @@ def _detail(row, item, facts, records, waited_on_by) -> dict:
         doc["spec"] = {**row["spec"], "title": (info.title if info else "") or UNKNOWN,
                        "outbound": bool(info and info.outbound),
                        "exported": bool(info and info.exported)}
+    doc["built_at"] = item.built_at.isoformat() if item.built_at is not None else NONE
     doc.update({key: facts.get(key) or NONE for key in _EXPLICIT})
     doc.update({
         "summary": facts.get("summary") or NONE,

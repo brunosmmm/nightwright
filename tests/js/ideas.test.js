@@ -113,6 +113,12 @@ function listDoc(more) {
            activity: [{ when: "2026-12-27T09:30:00", kind: "specced", id: "IDEA-002" }], ...more };
 }
 
+/* SPEC-0790: the reader has its own tests (ideas_reader.test.js) */
+function detail(id) {
+  const found = listDoc().ideas.find((r) => r.id === id);
+  return found ? answer(200, { ...found, log: [] }) : answer(404, { error: "not found" });
+}
+
 function page(hash, respond) {
   const doc = new Document(["ideas"]);
   const clock = new Clock(NOW);
@@ -121,7 +127,8 @@ function page(hash, respond) {
   const env = { location: { hash }, now: () => clock.now(), visibility: () => visibility,
                 setTimeout: (f, ms) => clock.setTimeout(f, ms), clearTimeout: (id) => clock.clearTimeout(id) };
   const reply = respond || ((p) => p.startsWith("/api/ideas/search")
-    ? answer(200, { ids: ["IDEA-002"] }) : answer(200, listDoc(), { ETag: '"a"' }));
+    ? answer(200, { ids: ["IDEA-002"] }) : p.startsWith("/api/ideas/") ? detail(p.slice("/api/ideas/".length))
+    : answer(200, listDoc(), { ETag: '"a"' }));
   const ctl = IDEAS.createIdeas({ doc, env, request: async (p, h) => { asked.push([p, h]); return reply(p, h); } });
   const host = doc.byId.ideas;
   const by = (cls) => host.find((e) => e.classList.contains(cls));
@@ -132,7 +139,7 @@ function page(hash, respond) {
   return { doc, clock, asked, env, ctl, host, by, one, press, go, rows, show: (v) => { visibility = v; } };
 }
 
-test("the list, the overview and the minimal view of one idea", async () => {
+test("the list, the overview and the header of one idea", async () => {
   const p = page("#/ideas");
   await p.go("#/ideas");
   assert.deepEqual(p.rows(), ["IDEA-001", "IDEA-002"]);
@@ -152,8 +159,8 @@ test("the list, the overview and the minimal view of one idea", async () => {
   assert.equal(p.by("row")[0].attrs["aria-current"], "true");
 
   await p.go("#/ideas/IDEA-999");
-  assert.equal(p.one("idea"), undefined);
-  assert.ok(p.one("over"));
+  assert.equal(p.one("idea").textContent, "IDEA-999 was not found");
+  assert.equal(p.one("over"), undefined);
   assert.equal(p.doc.title, "nightwright");
 });
 
@@ -455,12 +462,13 @@ test("a fresh load scrolls the list to the row of the address", () => scrolled(a
 
 test("an address of an idea the cached list lacks is shown when a later list has it", () => scrolled(async (calls) => {
   let n = 1;
-  const p = page("#/ideas", () => answer(200, n === 1 ? rowsDoc(1) : listDoc({ ideas: [row(1, {}), row(5, { bucket: "built" })] }),
-                                        { ETag: `"${n}"` }));
+  const p = page("#/ideas", (path) => path.startsWith("/api/ideas/")
+    ? (n === 1 ? answer(404, { error: "not found" }) : answer(200, { ...row(5, { bucket: "built" }), log: [] }))
+    : answer(200, n === 1 ? rowsDoc(1) : listDoc({ ideas: [row(1, {}), row(5, { bucket: "built" })] }), { ETag: `"${n}"` }));
   await p.go("#/ideas");
   layOut(p, false);
   await p.go("#/ideas/IDEA-005");
-  assert.equal(p.one("idea"), undefined);
+  assert.equal(p.one("idea").textContent, "IDEA-005 was not found");
   assert.equal(p.doc.title, "nightwright");
   n = 2;
   await p.clock.advance(15000, flush);
@@ -621,36 +629,42 @@ function ideaDoc() {
       row(8, { epic: "SPEC-0009", after: "none" })] });
 }
 const anchors = (host) => host.find((e) => e.tag === "a").map((a) => [a.textContent, a.href]);
-const facts = (p) => {
-  const dl = p.one("facts"), out = {};
-  for (let i = 0; i < dl.children.length; i += 2) out[dl.children[i].textContent] = dl.children[i + 1];
-  return out;
-};
+/* the detail document of a list row, as GET /api/ideas/<id> gives it */
+function detailOf(r) {
+  const waits = Array.isArray(r.after) && !r.after.length ? "none" : Array.isArray(r.after)
+    ? r.after.map((ref) => ({ ref, ref_kind: ref.startsWith("IDEA") ? "idea" : "spec", project: "Meta-Tools" })) : r.after;
+  return { ...r, built_at: "none", summary: "none", open_questions: [], resolved_questions: [], log: [],
+           prerequisites: waits, waited_on_by: [] };
+}
+const detailFor = (rows, path_) => detailOf(rows.find((r) => path_ === "/api/ideas/" + r.id));
+/* the side column of the reader: a section by its heading, and a Details row by its name */
+const section = (p, name) => p.host.find((e) => e.tag === "section" && e.children[0].textContent === name)[0];
+const lines = (p, name) => (section(p, name) ? section(p, name).find((e) => e.tag === "li").map((li) => li.textContent) : null);
+const fact = (p, name) => (lines(p, "Details").find((l) => l.startsWith(name + " ")) || "").slice(name.length + 1);
+const roads = (p) => anchors(p.one("idea")).filter((a) => a[1].startsWith("#/roadmap"));
 
 test("the idea view links its runs, its epic and the prerequisites that name an idea", async () => {
-  const p = page("#/ideas/IDEA-001", () => answer(200, ideaDoc()));
+  const p = page("#/ideas/IDEA-001", (path_) => answer(200, path_ === "/api/ideas" ? ideaDoc() : detailFor(ideaDoc().ideas, path_)));
   await p.go("#/ideas/IDEA-001");
-  let f = facts(p);
-  assert.deepEqual(anchors(f["Queue runs"]), [["Dec 27", "#/c/c-2"], ["Dec 1", "#/c/c-1"]]);
-  assert.equal(f["Queue runs"].textContent, "Dec 27 gatingDec 1 merged");
-  assert.deepEqual(anchors(f.Epic), [["SPEC-0001", "#/roadmap/Meta%20Tools/SPEC-0001"]]);
-  assert.deepEqual(anchors(f["Waits for"]), [["IDEA-2", "#/ideas/IDEA-002"], ["SPEC-0005", "#/ideas/IDEA-003"],
-                                             ["SPEC-0006", "#/ideas/IDEA-004"]]);   // id and via; two rows: text
-  assert.equal(f["Waits for"].textContent, "IDEA-2, SPEC-0005, SPEC-0006, SPEC-0007, SPEC-0008, IDEA-999");
+  assert.deepEqual(anchors(section(p, "Queue runs")), [["Dec 27", "#/c/c-2"], ["Dec 1", "#/c/c-1"]]);
+  assert.deepEqual(lines(p, "Queue runs"), ["Dec 27 gating, c-2", "Dec 1 merged, c-1"]);
+  assert.deepEqual(roads(p), [["SPEC-0001", "#/roadmap/Meta%20Tools/SPEC-0001"]]);
+  assert.deepEqual(anchors(section(p, "Waits for")).map((a) => a[1]),            // by id and by via
+                   ["#/ideas/IDEA-002", "#/ideas/IDEA-003", "#/ideas/IDEA-004"]);
+  assert.deepEqual(lines(p, "Waits for").slice(3), ["SPEC-0007 not found", "SPEC-0008 not found", "IDEA-999 not found"]);
 
   await p.go("#/ideas/IDEA-002");
-  f = facts(p);
-  assert.deepEqual([f["Queue runs"].textContent, f.Epic.textContent, f["Waits for"].textContent],
-                   ["none", "conflict", "unknown"]);
-  assert.equal(anchors(p.one("facts")).length, 0);
+  assert.deepEqual([fact(p, "Queue runs"), fact(p, "Epic"), fact(p, "Waits for")], ["none", "conflicting", "not recorded"]);
+  assert.equal(anchors(p.one("side")).length, 0);
 
   await p.go("#/ideas/IDEA-007");                       // the idea's own spec is an epic
-  assert.deepEqual(anchors(facts(p).Epic), [["SPEC-0001", "#/roadmap/Meta-Tools/SPEC-0001"]]);
-  await p.go("#/ideas/IDEA-008");                       // a build without `epic_project`; no epic
-  assert.deepEqual([facts(p).Epic.textContent, facts(p)["Waits for"].textContent], ["SPEC-0009", "none"]);
-  assert.equal(anchors(facts(p).Epic).length, 0);
+  assert.deepEqual(roads(p), [["SPEC-0001", "#/roadmap/Meta-Tools/SPEC-0001"]]);
+  await p.go("#/ideas/IDEA-008");                       // a build without `epic_project`; no prerequisite
+  assert.deepEqual(lines(p, "Epic"), ["SPEC-0009 not found"]);
+  assert.equal(fact(p, "Waits for"), "nothing");
+  assert.equal(roads(p).length, 0);
   await p.go("#/ideas/IDEA-003");
-  assert.equal(facts(p).Epic.textContent, "none");
+  assert.equal(fact(p, "Epic"), "not recorded");       // the row names none
 });
 
 test("a live run gives `Open its run`, and `Add to queue` is offered only where the table says", async () => {
@@ -694,9 +708,9 @@ function queueApp(applyReply) {
                   asked.push([u, o && o.body]);
                   if (u.endsWith("/plan")) return t.plan || reply(200, { summary: "Add the idea", effects: ["A slot is free."], plan_token: "7.tok" });
                   if (u.endsWith("/apply")) { t.added = true; return applyReply ? applyReply() : reply(200, { campaign: "c-new" }); }
-                  if (u !== "/api/ideas") return reply(404, {});
-                  return reply(200, listDoc({ ideas: [row(1, t.added ? { bucket: "in-flight", runs: [run("QUEUED", { id: "c-new" })] } : {}),
-                                                      row(2, {})] }));
+                  const rows = [row(1, t.added ? { bucket: "in-flight", runs: [run("QUEUED", { id: "c-new" })] } : {}), row(2, {})];
+                  if (u === "/api/ideas") return reply(200, listDoc({ ideas: rows }));
+                  return reply(200, detailFor(rows, u));
                 } };
   const app = createApp(env);
   Object.assign(t, { env, app, reply });
@@ -755,7 +769,12 @@ test("an add that lands while the list is being read asks for it once more", asy
   const env = { location: { hash: "#/ideas/IDEA-001" }, now: () => NOW, visibility: () => "visible",
                 setTimeout: () => 1, clearTimeout() {} };
   const list = () => answer(200, listDoc({ ideas: [row(1, { after: [], runs: [run("MERGED", { id: "c-old", day: "unknown" })] })] }));
-  const ctl = IDEAS.createIdeas({ doc, env, request: () => { asked += 1; return new Promise((r) => pending.push(r)); },
+  const ctl = IDEAS.createIdeas({ doc, env,
+    request: (path_) => {
+      if (path_ !== "/api/ideas") return Promise.resolve(answer(200, detailFor(list().val.ideas, path_)));
+      asked += 1;
+      return new Promise((r) => pending.push(r));
+    },
     queueControl: (id, on) => { applied = on; return { node, offer() {}, shows: () => true }; } });
   ctl.route(env.location.hash);
   pending.shift()(list());
@@ -763,7 +782,7 @@ test("an add that lands while the list is being read asks for it once more", asy
   const host = doc.byId.ideas;
   /* a run with no day is named by its campaign; an empty `after` reads "none" */
   assert.deepEqual(host.find((e) => e.tag === "a" && e.href === "#/c/c-old").map((a) => a.textContent), ["c-old"]);
-  assert.match(host.textContent, /Waits fornone/);
+  assert.match(host.textContent, /Waits for nothing/);
 
   ctl.visibility(false);                              // a read is in flight
   assert.equal(asked, 2);

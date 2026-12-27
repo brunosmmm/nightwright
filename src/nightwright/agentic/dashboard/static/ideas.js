@@ -3,6 +3,8 @@
    rules, pure: the documents of GET /api/ideas and its search in, pills and rows out. createIdeas
    draws them. Idea text is only ever written as text nodes.
 
+   One idea in full is ideas_reader.js (SPEC-0790).
+
    model(doc): the ideas in the terminal's order, each with its pill, the tab it is listed under
    (`place`: an open idea with a live run is in flight) and its title.
    listing(model, view): the tab counts and rows for {p, b, q, fu, g, ids}; `ids` are what the
@@ -58,17 +60,6 @@
   /* SPEC-0789: the rows `Add to queue` is offered for; the server checks the rest */
   function offered(row) {
     return (row.bucket === "open" || row.bucket === "in-flight") && row.spec === "no spec yet" && !liveRun(row);
-  }
-
-  /* SPEC-0789: the idea a prerequisite ref stands for: an idea the list holds, or the one idea
-     whose spec `id` or `via` is the ref; else null */
-  function waitIdea(m, ref) {
-    if (/^IDEA-\d+$/.test(ref)) return m.find(ref);
-    var found = m.items.filter(function (i) {
-      var s = i.row.spec;
-      return !!s && typeof s === "object" && (s.id === ref || s.via === ref);
-    });
-    return found.length === 1 ? found[0] : null;
   }
 
   /* SPEC-0789: {text, project} of the epic entry; `project` is null when it is not a link */
@@ -177,8 +168,9 @@
       ? ": the last build failed (" + doc.error + ")" : ": saved before the server restarted");
   }
 
-  /* opts: doc, env (location, now, setTimeout, clearTimeout, visibility), request(path, headers) ->
-     Promise<{res, val}>, queueControl(ideaId, onApplied) -> the page's `Add to queue` for an idea */
+  /* opts: doc, env (location, now, setTimeout, clearTimeout, visibility; for the reader also
+     innerWidth, innerHeight, copy), request(path, headers) -> Promise<{res, val}>,
+     queueControl(ideaId, onApplied) -> the page's `Add to queue` for an idea */
   function createIdeas(opts) {
     var doc = opts.doc, env = opts.env;
     var view = { p: null, b: "open", q: "", fu: false, g: null, n: PAGE, ids: null };
@@ -187,6 +179,10 @@
     var gen = 0, timer = null, searchTimer = null, busy = false;
     var ui = null, keyed = new Map(), shown = [], groupKeys = [], listTop = 0, currentRow = null;
     var sheet = null, stale = false;    /* SPEC-0789: the open idea's view; an add wants the list again */
+    var listRev = null;
+    var readers = typeof window !== "undefined" ? window.nwIdeaReader : require("./ideas_reader.js");
+    var reader = readers.createReader({ doc: doc, env: env, request: opts.request,
+                                        open: function () { return open; }, repaint: function () { paint(); } });
 
     function el(tag, cls, text) {
       var e = doc.createElement(tag);
@@ -232,7 +228,8 @@
       var list = el("section", "list");
       list.setAttribute("aria-label", "Ideas");
       add(list, ui.stale, add(el("div", "tools"), ui.find, ui.tabs, ui.sub), ui.rows);
-      put(host, [ui.projects, add(el("div", "desk"), list, ui.reader)]);
+      put(host, [ui.projects, add(el("div", "desk"), list, ui.reader), reader.card()]);
+      ui.reader.addEventListener("scroll", function () { reader.hide(); });
       ui.find.addEventListener("input", onSearch);
       ui.rows.addEventListener("scroll", function () {
         var r = ui.rows;
@@ -328,82 +325,43 @@
       return add(el("div", "bar"), add(back, arrow, to));
     }
 
-    function entry(name, nodes) {
-      var dd = el("dd");
-      put(dd, nodes);
-      return [el("dt", "", name), dd];
-    }
-
-    function runNodes(row) {
-      var runs = Array.isArray(row.runs) ? row.runs : [];     /* newest first, from the server */
-      if (!runs.length) return [el("span", "", "none")];
-      var list = el("ul");
-      runs.forEach(function (r) {
-        var a = link("ref", "#/c/" + encodeURIComponent(r.id), "run:" + r.id);
-        a.textContent = day(r.day, env.now()) || r.id;
-        add(list, add(el("li"), a, el("span", "st", " " + words(r.state))));
-      });
-      return [list];
-    }
-
-    function roadLink(project, spec) {
-      var a = link("ref", "#/roadmap/" + encodeURIComponent(project) + "/" + encodeURIComponent(spec), "epic");
-      a.textContent = spec;
-      return a;
-    }
-
-    function waitNodes(row) {
-      var after = row.after;
-      if (!Array.isArray(after)) return [el("span", "", has(after) ? after : "none")];
-      if (!after.length) return [el("span", "", "none")];
-      var out = [];
-      after.forEach(function (ref, n) {
-        if (n) out.push(el("span", "", ", "));
-        var i = waitIdea(m, ref);
-        if (!i) { out.push(el("span", "", ref)); return; }
-        var a = link("ref", "#/ideas/" + i.id, "wait:" + ref);
-        a.textContent = ref;
-        out.push(a);
-      });
-      return out;
-    }
-
-    /* the parts of one idea's view. They stay while that idea is open, and nothing placed is
-       moved again: an open preview, a message and the focus survive a redraw */
-    function ideaParts(id) {
+    /* SPEC-0789: one idea's view. It stays while that idea is open, and the control placed in it
+       is never moved: an open preview, a message and the focus survive a redraw */
+    function ideaSheet(id) {
       if (sheet && sheet.id === id) return sheet;
-      sheet = { id: id, bar: null, box: el("div", "idea"), head: el("div"), run: el("div"), add: el("div", "add"), open: el("a", "act-run") };
+      sheet = { id: id, bar: null, box: el("div", "idea"), acts: el("div", "acts"), open: el("a", "act-run") };
       sheet.open.textContent = "Open its run";
-      add(sheet.box, sheet.head, add(el("div", "acts"), sheet.run, sheet.add));
       return sheet;
     }
 
-    /* holds `node`, or nothing */
-    function slot(host, node) {
-      var had = host.children[0];
-      if (had === node) return;
-      if (had) host.removeChild(had);
-      if (node) host.appendChild(node);
+    /* `host` holds `before`, `stay`, `after`; a `stay` already there is not taken out */
+    function around(host, stay, before, after) {
+      Array.prototype.slice.call(host.children).forEach(function (c) { if (c !== stay) host.removeChild(c); });
+      if (stay && stay.parentNode !== host) host.appendChild(stay);
+      before.forEach(function (n) { if (!n) return; if (stay) host.insertBefore(n, stay); else host.appendChild(n); });
+      after.forEach(function (n) { if (n) host.appendChild(n); });
     }
 
+    /* `i` is the list's row, or null when the list has none for the address */
     function ideaView(i) {
-      var row = i.row, parts = ideaParts(i.id), epic = epicEntry(m, row), run = liveRun(row);
-      var names = add(el("div", "names"), tag(i.project), el("b", "", pair(row)), pillNode(i));
-      var facts = el("dl", "facts");
-      [entry("Queue runs", runNodes(row)),
-       entry("Epic", [epic.project ? roadLink(epic.project, epic.text) : el("span", "", epic.text)]),
-       entry("Waits for", waitNodes(row))].forEach(function (e) { add(facts, e[0], e[1]); });
-      put(parts.head, [names, el("h1", "", i.title), facts]);
-      if (run) parts.open.href = "#/c/" + encodeURIComponent(run.id);
-      slot(parts.run, run ? keep(parts.open, "open-run") : null);
-      var node = null;
-      if (opts.queueControl) {
-        /* asked on each paint: the roadmap may have taken `onApplied` in between */
-        var on = offered(row), control = opts.queueControl(i.id, added);
-        control.offer(on);
-        if (on || control.shows()) node = control.node;
+      var parts = ideaSheet(i ? i.id : wanted);
+      var names = i && add(el("div", "names"), tag(i.project), el("b", "", pair(i.row)), pillNode(i));
+      var read = reader.nodes(i, m, names, keep), run = null, node = null;
+      if (i && !read.gone) {
+        var live = liveRun(i.row);
+        if (live) {
+          parts.open.href = "#/c/" + encodeURIComponent(live.id);
+          run = keep(parts.open, "open-run");
+        }
+        if (opts.queueControl) {
+          /* asked on each paint: the roadmap may have taken `onApplied` in between */
+          var on = offered(i.row), control = opts.queueControl(i.id, added);
+          control.offer(on);
+          if (on || control.shows()) node = control.node;
+        }
       }
-      slot(parts.add, node);
+      around(parts.acts, node, [read.why, run].concat(read.copy), []);
+      around(parts.box, parts.acts.children.length ? parts.acts : null, read.before, read.after);
       return parts.box;
     }
 
@@ -415,7 +373,7 @@
 
     /* the reader's content. An idea view already there is not taken out and put back */
     function paintReader() {
-      if (!current) {
+      if (!wanted) {
         sheet = null;
         put(ui.reader, overview());
         return;
@@ -466,7 +424,7 @@
       var line = m ? oldData(m.doc, env.now()) || retrying : "";
       ui.stale.textContent = line;
       ui.stale.classList.toggle("hidden", !line);
-      if (doc.body) doc.body.classList.toggle("reading", !!current);
+      if (doc.body) doc.body.classList.toggle("reading", !!(m && wanted));   /* a phone shows the list's words until then */
       if (!m) {
         shown = [];
         sheet = null;
@@ -476,12 +434,16 @@
       }
       paintProjects();
       paintList();
+      reader.select(current ? current.id : wanted);
+      reader.hide();
       paintReader();
+      if (wanted) reader.after();
       ui.rows.scrollTop = listTop;
       ui.reader.scrollTop = readerTop;
       ui.projects.scrollLeft = across;
       var node = key && keyed.get(key);
       if (node) node.focus({ preventScroll: true });
+      if (wanted) reader.settle();
     }
 
     /* what the address asks for is made visible: project, tab, follow-ups, search, state filter */
@@ -531,6 +493,8 @@
       var changed = false, revealed = false;
       if (res.status === 200 && body && Array.isArray(body.ideas)) {
         etag = res.headers ? res.headers.get("ETag") : null;
+        var fresh = body.rev === undefined || body.rev !== listRev;
+        listRev = body.rev;
         m = model(body);
         if (view.p !== null && m.projects.indexOf(view.p) < 0) view.p = null;
         changed = true;
@@ -538,10 +502,12 @@
         if (view.q.trim()) search();
         if (reveal) { reveal = false; revealed = true; show(); }
         else current = wanted ? m.find(wanted) : null;
+        reader.listed(fresh);
       } else if (res.status === 304) {
         changed = retrying !== "";
         retrying = "";
         if (view.q.trim() && !view.ids) search();   /* an answer lost by leaving the view */
+        reader.listed(false);
       } else {
         var after = res.status === 503 && res.headers ? Number(res.headers.get("Retry-After")) : 0;
         if (after > 0) wait = after * 1000;
@@ -593,6 +559,7 @@
           if (searchTimer !== null) { env.clearTimeout(searchTimer); searchTimer = null; }
           gen += 1;
           busy = false;
+          reader.close();
           if (doc.body) doc.body.classList.remove("reading");
           doc.title = "nightwright";
         }
@@ -611,14 +578,20 @@
 
     function visibility(hidden) {
       if (!open) return;
-      if (hidden) clear(); else load();
+      if (hidden) { clear(); reader.pause(); } else load();
     }
 
     function onKey(ev) {
       if (!open || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       var from = ev.target && (ev.target.tagName || ev.target.tag);
-      var typing = from && /^(input|textarea|select)$/i.test(from);
-      if (typing && !(ev.target.getAttribute && ev.target.getAttribute("type") === "checkbox")) return;
+      var typing = from && /^(input|textarea|select)$/i.test(from) &&
+        !(ev.target.getAttribute && ev.target.getAttribute("type") === "checkbox");
+      if (ev.key === "Escape") {
+        if (typing) ev.target.blur();
+        else if (wanted) { env.location.hash = "#/ideas"; route(env.location.hash); }
+        return;
+      }
+      if (typing) return;
       if (ev.key === "/") {
         if (ev.preventDefault) ev.preventDefault();
         ui.find.focus();
@@ -642,8 +615,9 @@
     return { route: route, visibility: visibility };
   }
 
-  var api = { createIdeas: createIdeas, offered: offered, model: model, listing: listing, pill: pill, pair: pair,
-              liveRun: liveRun, matches: matches, oldData: oldData, BUCKETS: BUCKETS, GROUPS: GROUPS };
+  var api = { createIdeas: createIdeas, offered: offered, epicEntry: epicEntry, model: model, listing: listing,
+              pill: pill, pair: pair, liveRun: liveRun, day: day, matches: matches, oldData: oldData,
+              BUCKETS: BUCKETS, GROUPS: GROUPS };
   if (typeof window !== "undefined") window.nwIdeas = api;
   else module.exports = api;
 })();

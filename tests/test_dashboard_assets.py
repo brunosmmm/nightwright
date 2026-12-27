@@ -21,7 +21,8 @@ FILES = {"index.html": "text/html; charset=utf-8", "app.js": "application/javasc
          "runitems.js": "application/javascript; charset=utf-8",
          "theme.js": "application/javascript; charset=utf-8",
          "worknames.js": "application/javascript; charset=utf-8",
-         "ideas.js": "application/javascript; charset=utf-8"}
+         "ideas.js": "application/javascript; charset=utf-8",
+         "ideas_reader.js": "application/javascript; charset=utf-8"}
 SVG_NS = "http://www.w3.org/2000/svg"                        # SPEC-0610: createElementNS only
 
 
@@ -33,12 +34,13 @@ def test_read_asset_allow_table():
     for path, name in (("/", "index.html"), ("/app.js", "app.js"), ("/app.css", "app.css"),
                        ("/flow.js", "flow.js"), ("/lanes.js", "lanes.js"), ("/runpage.js", "runpage.js"), ("/runpanels.js", "runpanels.js"),
                        ("/runitems.js", "runitems.js"), ("/ideas.js", "ideas.js"),
+                       ("/ideas_reader.js", "ideas_reader.js"),
                        ("/theme.js", "theme.js"), ("/worknames.js", "worknames.js")):
         data, ctype = assets.read_asset(path)
         assert data == shipped(name).encode("utf-8") and data
         assert ctype == FILES[name]
     assert set(assets.ROUTES) == {"/", "/app.js", "/home.js", "/app.css", "/flow.js", "/lanes.js", "/runpage.js", "/runpanels.js", "/runitems.js",
-                                  "/theme.js", "/worknames.js", "/ideas.js"}
+                                  "/theme.js", "/worknames.js", "/ideas.js", "/ideas_reader.js"}
 
 
 @pytest.mark.parametrize("path", ["/index.html", "/../x", "/app.js?x=1", "/static/app.js", "",
@@ -56,7 +58,7 @@ FORBIDDEN_JS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"
                 'setAttribute("style"', "setAttribute('style'"]
 
 
-@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "theme.js", "worknames.js", "ideas.js"])
+@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "theme.js", "worknames.js", "ideas.js", "ideas_reader.js"])
 def test_app_js_forbidden_tokens(name):
     js = shipped(name)
     assert [t for t in FORBIDDEN_JS if t in js] == []
@@ -372,6 +374,18 @@ def test_the_ideas_page_follows_the_theme_and_is_one_column_on_a_phone():
         assert rule in phone
     assert declared("body.ideas #legend") == {"display": "none"}
     assert "#ideas .projects { flex: none; display: flex; gap: 6px; padding: 10px .75rem; overflow-x: auto; }" in css
+
+
+def test_the_ideas_reader_styles_are_with_the_ideas_styles():
+    """SPEC-0790: under the scope check above, with media queries in em."""
+    css = ideas_css()
+    reader = css[css.index("/* SPEC-0790:"):]
+    assert "#ideas .bar { position: sticky; top: 0;" in css      # the back bar stays while scrolling
+    for rule in ("#ideas .path ", "#ideas .side ", "#ideas .pop ", "#ideas .clip ", "#ideas .prose "):
+        assert rule in reader
+    assert "#ideas .text, #ideas .talk, #ideas .side { grid-column: 1; grid-row: auto; }" in reader
+    assert all(q.endswith("em") for q in re.findall(r"@media \((?:min|max)-width: ([^)]+)\)", reader))
+    assert not re.search(r"""\bstyle\s*=|["'`]style["'`]""", shipped("ideas_reader.js"))
 
 
 def test_no_ideas_data_or_built_mockup_is_committed():

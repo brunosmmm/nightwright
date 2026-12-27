@@ -58,6 +58,12 @@ class Element {
   // SPEC-0636: as in a browser, a node has one parent, never goes inside itself, and a subtree
   // that is detached or re-inserted loses the focus
   appendChild(n) { this.blur([n]); this.adopt(n); this.children.push(n); return n; }
+  insertBefore(n, ref) {
+    this.blur([n]);
+    this.adopt(n);
+    this.children.splice(this.children.indexOf(ref), 0, n);
+    return n;
+  }
   removeChild(n) {
     this.blur([n]);
     this.children = this.children.filter((c) => c !== n);

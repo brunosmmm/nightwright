@@ -2,7 +2,7 @@
 id: SPEC-0790
 title: "Ideas page: read one idea in full"
 short_title: "Ideas page: read one idea"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -190,33 +190,33 @@ scroll, on leaving and on a route change.
 
 ## Acceptance criteria
 
-- [ ] The detail document has `built_at`: the board's time in ISO form for a built idea that has one,
+- [x] The detail document has `built_at`: the board's time in ISO form for a built idea that has one,
       else `"none"`.
-- [ ] Opening an idea asks its detail once, a new list `rev` asks again, a late answer for another
+- [x] Opening an idea asks its detail once, a new list `rev` asks again, a late answer for another
       idea is dropped, a redraw keeps the scroll position and opened folds, and no detail is asked
       while the view is closed or hidden.
-- [ ] Loading and failed details are said in words.
-- [ ] The reader shows the parts of *Reader* in order, with a back bar that stays while scrolling,
+- [x] Loading and failed details are said in words.
+- [x] The reader shows the parts of *Reader* in order, with a back bar that stays while scrolling,
       open questions with priority and rationale before answered ones, all Log entries newest first
       and long ones folded.
-- [ ] For an idea of each bucket, every fact of the terminal's detail pane is on the page with the
+- [x] For an idea of each bucket, every fact of the terminal's detail pane is on the page with the
       same value, and an absent one reads `none` or `not recorded`.
-- [ ] The side column has the sections and Details rows of *Side column*, including the superseded-spec
+- [x] The side column has the sections and Details rows of *Side column*, including the superseded-spec
       row when `via` is set, and queue runs are text with campaign id, day and state.
-- [ ] Details shows the linked spec's status in a Spec status row, also for a dropped idea and an
+- [x] Details shows the linked spec's status in a Spec status row, also for a dropped idea and an
       idea with a live run.
-- [ ] The Spec step follows the table of *Progress line*, including `resume_to` of parked and waiting
+- [x] The Spec step follows the table of *Progress line*, including `resume_to` of parked and waiting
       runs and the fallbacks.
-- [ ] Org text is formatted as described; HTML in it shows as characters; only `http(s)` targets
+- [x] Org text is formatted as described; HTML in it shows as characters; only `http(s)` targets
       become anchors, with `_blank` and `noopener noreferrer`; `javascript:` targets are text.
-- [ ] Known idea and spec ids are references with the hover card, on pointer and keyboard focus;
+- [x] Known idea and spec ids are references with the hover card, on pointer and keyboard focus;
       unknown ids are plain text.
-- [ ] Copy link and the action sentences work as described, with and without a clipboard, and there
+- [x] Copy link and the action sentences work as described, with and without a clipboard, and there
       is no "Add to queue" or "Open its run" button.
-- [ ] Escape and Back return from an idea, and an unknown id says "IDEA-n was not found".
-- [ ] The reader matches the approved mockup in light and dark at desktop and phone width, with no
+- [x] Escape and Back return from an idea, and an unknown id says "IDEA-n was not found".
+- [x] The reader matches the approved mockup in light and dark at desktop and phone width, with no
       horizontal scrolling on the phone and no CSP errors.
-- [ ] The ideas scripts use neither `innerHTML` nor `insertAdjacentHTML` and set no `style`
+- [x] The ideas scripts use neither `innerHTML` nor `insertAdjacentHTML` and set no `style`
       attribute, the new styles reach no other view, and no idea data is committed.
 
 ## Test plan
@@ -250,6 +250,73 @@ scroll, on leaving and on a route change.
   3. Use Escape, browser Back, Copy link, the hover card and an unknown id.
 - **Regression guard:** the dashboard test files named above pass, and the project's gates pass.
 
+### Test record (2026-12-27)
+
+Passed: `node --test tests/js/ideas_reader.test.js` (28), `node --test tests/js/ideas.test.js` (27),
+`uv run pytest -q` on `tests/test_dashboard_page_logic.py`, `tests/test_dashboard_assets.py`,
+`tests/test_dashboard_server_assets.py` and `tests/test_dashboard_ideas_integration.py` (127 in one
+run; the first three again after the last edits, 89), `python3 tools/test_tiers.py --check`. The
+affected tests were left to gating.
+
+`R` is `tests/js/ideas_reader.test.js`.
+
+- AC1: `tests/test_dashboard_ideas_integration.py::test_terminal_and_detail_agree_for_every_bucket`
+- AC2: `R::the detail is asked on open and on a new rev, with the last tag of that idea`,
+  `R::a late answer for another idea is dropped`, `R::a new rev while an answer is pending asks once more`,
+  `R::long Log entries fold, and a redraw keeps the folds, the scroll and the focus`,
+  `R::a 304 detail after a new rev still shows another idea's new title and state`,
+  `R::nothing is asked while the view is closed or the page hidden`
+- AC3: `R::503 is retried after Retry-After; a failure is said and asked again with the next list`,
+  `R::a request that throws is said, and a retry waiting when the page hides is asked later`,
+  `R::a late answer for another idea is dropped` (loading),
+  `R::a phone keeps the list's words until the list is there`
+- AC4: `R::the reader's parts in order: names, progress, actions, summary, questions, Log, side`,
+  `R::long Log entries fold, …`, `R::an empty Summary, Log and question list are said in words; findings are rows`;
+  the sticky back bar: `tests/test_dashboard_assets.py::test_the_ideas_reader_styles_are_with_the_ideas_styles`
+- AC5: `R::an idea of each bucket shows every fact of the terminal's detail pane`,
+  `R::Details: every row, with present, none and unknown values`, and the two `…agree…` tests of
+  `tests/test_dashboard_ideas_integration.py`
+- AC6: `R::the side column: every section, the runs as text, and none left empty`,
+  `R::Details: every row, …`, `R::an epic that no idea holds is its spec id and title`
+- AC7: `R::the spec's status is in Details for a dropped idea and during a live run`
+- AC8: `R::the progress line: the Spec step follows the live run, then the merged spec`,
+  `R::the progress line: the other steps and the current one are the mockup's`
+- AC9: `R::org text: blocks, inline parts and which targets become links`,
+  `R::org text on the page: markup is characters, only http(s) is an anchor`
+- AC10: `R::known ids are references with a card on pointer and focus; unknown ids are text`,
+  `R::a foreign link is never matched by spec id`, `R::the card goes above a reference near the bottom; …`
+- AC11: `R::Copy link: the clipboard, a refused write, and no clipboard`, `R::the action sentence, first match`,
+  `R::an idea of each bucket …`; the only buttons: `R::the reader's parts in order: …`
+- AC12: `R::Escape leaves a field, else it goes back to the list`,
+  `R::a detail the list does not have yet is drawn without names, and Back returns to the overview`,
+  `R::404 and an address that is no idea id say not found, under the back bar`
+- AC13: manual, below.
+- AC14: `tests/test_dashboard_assets.py::test_app_js_forbidden_tokens[ideas.js, ideas_reader.js]`,
+  `::test_the_ideas_styles_reach_no_other_view`, `::test_the_ideas_reader_styles_are_with_the_ideas_styles`,
+  `::test_no_ideas_data_or_built_mockup_is_committed`
+
+Manual (read only, headless Chromium; see *As shipped* for the server used):
+
+1. Over the local ideas, an open idea with questions, a built epic, a follow-up and a dropped idea at
+   1800, 1300 and 390 px, light and dark: no horizontal overflow of the page or the reader, no CSP or
+   script errors. Screenshots looked at (the open one beside the mockup at 1300 px) matched.
+2. IDEA-1409, IDEA-792 and IDEA-672: the detail document agrees with the terminal's view model
+   (title, state, summary, Log, question counts, time, open clock, next step, spec, runs);
+   `nw idea show` headers agree.
+3. Escape, browser Back, Copy link (headless refused the clipboard, so the field showed), the card
+   from keyboard focus and an unknown id behaved as described.
+
+### As shipped
+
+As designed, with these points:
+
+- The manual checks ran against a throwaway read-only server on a spare port (the real build,
+  assets and CSP header), not `nw dashboard` over a scratch data directory. It had no snapshot
+  route, so the header said "offline".
+- A finding row of a ticked line starts its second part with "Done.".
+- Details values are shown as they are, with ids as references; only the close reason is formatted.
+- A phone switches to the reader once the list is there, so its loading and failure words stay visible.
+
 ## Rollout / migration
 
 One change, no data moves. The dashboard server is restarted to serve the new script and key; until
@@ -261,11 +328,11 @@ the next ideas build `built_at` reads as `none`.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
