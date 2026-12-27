@@ -2,10 +2,11 @@
 id: SPEC-0746
 title: "Queue writers declare split remainders"
 short_title: "Spec writers declare left-out scope"
-status: proposed
+status: accepted
 source_idea: IDEA-1789
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 tags: [agentic, queue, specs]
 parent: SPEC-0651

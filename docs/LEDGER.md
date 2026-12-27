@@ -364,7 +364,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0743](./specs/0743-a-merge-request-waits-for-what-it-was-told-to.md) A merge request waits for what it was told to wait for — done
   - [x] [SPEC-0744](./specs/0744-a-wait-on-an-idea-includes-its-split-off-parts.md) A wait on an idea includes the parts split off its spec — done
   - [x] [SPEC-0745](./specs/0745-the-wait-report-counts-slurm-waits-as-gate-slot-waits.md) The wait report counts Slurm waits as gate slot waits — done
-  - [ ] [SPEC-0746](./specs/0746-queue-writers-declare-split-remainders.md) Queue writers declare split remainders — proposed
+  - [ ] [SPEC-0746](./specs/0746-queue-writers-declare-split-remainders.md) Queue writers declare split remainders — accepted
   - [x] [SPEC-0748](./specs/0748-repeat-bugs-only-new-unexplained-failures.md) Repeated failures: only new ones that the campaign did not cause count — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
@@ -429,7 +429,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0746](./specs/0746-queue-writers-declare-split-remainders.md) | Queue writers declare split remainders | feature | proposed | — | 2026-12-27 |
+| [SPEC-0746](./specs/0746-queue-writers-declare-split-remainders.md) | Queue writers declare split remainders | feature | accepted | — | 2026-12-27 |
 
 ## Done
 
