@@ -61,9 +61,9 @@ the campaign's `project`; a campaign with no project or an unreadable ledger is 
 
 ### Failing tests
 
-A campaign failed test `T` at time `ts` when a `gate` event of that ledger, not `interrupted`,
-names `T` in a result's `summary.failing`, `attempts[].failing` or `flaky`. Ids are compared as
-recorded. A result with more than 20 distinct ids is a broken tree, not a repeating test, and is
+A campaign failed test `T` at time `ts` when a result of a `gate` event of that ledger, other than
+a result with `interrupted: true` (recorded per result, not on the event), names `T` in
+`summary.failing`, `attempts[].failing` or `flaky`. Ids are compared as recorded. A result with more than 20 distinct ids is a broken tree, not a repeating test, and is
 not counted. Sentinel and cadence runs on the base are not campaigns and do not count.
 
 `T` qualifies when 2 distinct campaigns of one project failed it within `(now - 7 days, now]`.
@@ -79,8 +79,8 @@ has its own marker, all pointing at that idea.
 
 ### Doubled stage times
 
-A stage is a flow node, as SPEC-0622 defines it (`spec_write`, `implement`, `gate_run`, each
-reviewer, and so on). `flow.py` gets `node_samples(ledger, runs, leaf_of_persona) ->
+A stage is a flow leaf node, as SPEC-0622 defines it (`spec_write`, `implement`, `gate_run`,
+`reviewers` for all reviewer personas together, and so on). `flow.py` gets `node_samples(ledger, runs, leaf_of_persona) ->
 {leaf: [(ended_at, seconds)]}`: one sample per ended agent run and per ended GATING visit.
 `node_durations` becomes its seconds-only projection, so there is one definition of a stage time.
 
@@ -97,8 +97,11 @@ A marker is `nwrep:` plus the first 12 hex characters of the SHA-1 of `project`,
 and the test id or stage name, joined with newlines.
 
 `<agentic_dir>/repeats.json` (schema `nw.repeats.v1`, written atomically under `repeats.lock`):
-`{"checked_at": ..., "markers": {marker: {"project", "idea_id", "filed_at", "campaign", "cutoff"}}}`.
-An unreadable file is moved aside, as `flaky.py` does.
+`{"checked_at": ..., "markers": {marker: {"project", "idea_id", "filed_at", "campaign", "cutoff"}},
+"filed": [{"project", "idea_id", "date"}]}`. An unreadable file is moved aside, as `flaky.py` does.
+
+One `filed` entry is appended for each idea the pass adds. Closing an idea never removes it;
+entries older than the current local date may be pruned.
 
 - A marker whose idea is open is never filed again, and its idea's text is not rewritten.
 - When a pass first finds that idea closed or gone from the ideas file, it sets `cutoff` to now and
@@ -111,9 +114,9 @@ An unreadable file is moved aside, as `flaky.py` does.
 ### Filing and queuing
 
 Candidates of one pass are taken in this order: tests (most campaigns, then latest failure, then
-id), then stages (largest ratio, then name). A project gets no new idea once 3 distinct ideas in
-the state have a `filed_at` on the current local date. What is left over is found again by a later
-pass if it still qualifies.
+id), then stages (largest ratio, then name). A project gets no new idea once `filed` has 3 entries
+for it on the current local date. What is left over is found again by a later pass if it still
+qualifies.
 
 Each bug is added with `org_write.add_idea(..., project=<project>, epic=<none>, kind="bug")`, with
 the headline:
@@ -152,7 +155,7 @@ spec and no campaign.
       whose Summary has the test id and both campaigns, and one `QUEUED` campaign at default
       priority.
 - [ ] One campaign failing a test twice, 2 campaigns more than 7 days apart, 2 campaigns of
-      different projects, an interrupted gate, and a result with more than 20 ids file nothing.
+      different projects, an interrupted gate result, and a result with more than 20 ids file nothing.
 - [ ] A test of an open red episode is not filed, and after the episode closes only later failures
       count, also once the episode record is replaced by the next one.
 - [ ] Tests of one file that failed in the same campaigns yield one idea; none of them is filed
@@ -164,8 +167,8 @@ spec and no campaign.
 - [ ] A second pass files nothing new; so does a pass after `repeats.json` is deleted while the
       ideas are open.
 - [ ] After the idea is closed, old samples file nothing and new ones file a new idea.
-- [ ] No project gets more than 3 new ideas on one local date; the rest is filed on a later date if
-      it still qualifies.
+- [ ] No project gets more than 3 new ideas on one local date, also when one of those 3 is closed
+      the same day; the rest is filed on a later date if it still qualifies.
 - [ ] With `agentic.orders.file_repeats: false` nothing is filed; with it unset or with
       `agentic.orders.enabled: false` filing works.
 - [ ] A queue failure leaves one idea, which a later pass queues.
