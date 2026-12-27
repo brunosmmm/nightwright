@@ -2,7 +2,7 @@
 id: SPEC-0749
 title: "Queue order priority rules and time estimate"
 short_title: "Priority rules and time estimate"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -162,24 +162,24 @@ written.
 
 ## Acceptance criteria
 
-- [ ] `inherit_priority` suggests a person's priority 1 or 2 for a `QUEUED` prerequisite of a direct
+- [x] `inherit_priority` suggests a person's priority 1 or 2 for a `QUEUED` prerequisite of a direct
       and of an indirect dependent, and nothing for priority 3, an unlocked priority, or a
       prerequisite already as good.
-- [ ] `chain_first` suggests at, and not below, each of: slot items at free slots plus 1, a chain of
+- [x] `chain_first` suggests at, and not below, each of: slot items at free slots plus 1, a chain of
       2700 s, a saving of 600 s; and at, and not above, a passed chain of half B's total.
-- [ ] `chain_first` passes no for_human chain and no related campaign, and suggests nothing when a
+- [x] `chain_first` passes no for_human chain and no related campaign, and suggests nothing when a
       needed duration is unknown.
-- [ ] `for_human_first` moves a ready for_human campaign, and a ready campaign whose dependent is
+- [x] `for_human_first` moves a ready for_human campaign, and a ready campaign whose dependent is
       for_human, ahead of unrelated work without it, and makes a notice when no priority can.
-- [ ] A target gets at most one priority suggestion, and only when `QUEUED` with mode `suggest`.
-- [ ] A priority suggestion that changes a person's priority, or passes a campaign that has one, is
+- [x] A target gets at most one priority suggestion, and only when `QUEUED` with mode `suggest`.
+- [x] A priority suggestion that changes a person's priority, or passes a campaign that has one, is
       marked `locked`.
-- [ ] Every suggestion has `estimate`, with numbers when all needed durations are known and null
+- [x] Every suggestion has `estimate`, with numbers when all needed durations are known and null
       otherwise.
-- [ ] `forecast.build` returns what it did before the job construction was extracted.
-- [ ] `ordering.py` still does no file, git, config or clock access, and `list` writes nothing
+- [x] `forecast.build` returns what it did before the job construction was extracted.
+- [x] `ordering.py` still does no file, git, config or clock access, and `list` writes nothing
       outside the cache directory.
-- [ ] `nw queue order list` shows the estimate, the locked mark and the `prioritize` command, and
+- [x] `nw queue order list` shows the estimate, the locked mark and the `prioritize` command, and
       `--json` carries `estimate`, `locked` and the edit.
 
 ## Test plan
@@ -210,6 +210,30 @@ written.
 - **Regression guard:** the existing forecast, slot order and order suggestion tests pass with no
   changed expectation other than the new result fields.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_order_priority.py tests/test_forecast.py
+  tests/test_order_suggestions.py tests/test_order_suggestions_integration.py
+  tests/test_order_provenance.py`: 206 passed.
+- `python3 tools/test_tiers.py --check` exits 0; `spec_lint` passes.
+- The other affected tests and the suites are left to the queue's gates.
+- Manual, live queue, read only: `nw queue order list` and `--json` showed one wait suggestion and
+  no priority suggestion, so there was no priority suggestion to compare. The facts agree with
+  that: every queued campaign has priority 3 and none is for_human; the one slot item has nothing
+  ahead of it. The wait's `estimate: none` matches `nw queue forecast`: its chain root is parked.
+  The sample cache's modification time did not change.
+
+### As shipped (2026-12-27)
+
+- `ordering_facts.gather(cfg)` returns `(facts, schedule)`; `collect` still returns the facts.
+- `forecast.jobs` also takes `states`, so `build` reads the campaigns once, for its prune and the
+  jobs.
+- `ordering.py` reads the facts' `for_human` through `provenance.any_for_human`, because the
+  SPEC-0669 guard test lets only `provenance.py` read that key.
+- `nw queue order apply` did not exist when this was built, so nothing applies a `prioritize` edit.
+- The estimate takes a job's `took` as it is, so a campaign that has run longer than past ones
+  (no time in `nw queue forecast`) still has a duration, from its slot occupancy.
+
 ## Rollout / migration
 
 No migration and no new stored data. The rules follow `agentic.ordering.mode` and only report.
@@ -220,11 +244,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

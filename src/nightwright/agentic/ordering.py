@@ -1,11 +1,17 @@
 """SPEC-0741: queue order suggestions from known facts. Pure: the facts of `ordering_facts` in,
-suggestions and notices out. No file, git, config or clock access.
+suggestions and notices out. No file, git, config or clock access; the schedule the estimates and
+`chain_first` read (SPEC-0749) is passed in.
 
 Facts: `{"campaigns": {id: entry}, "modes": {project: "suggest"|"off"}, "generated": {project:
 [path]}}`. An entry holds `id`, `state`, `kind`, `project`, `order` (the queue's admission key),
 `spec_id`, `idea` (`{"id"}`), `after`, `after_removed`, `depends_on`, `diff`, `added`, `named`,
 `text`, `remainders` (`{title, ref, spec_id, campaign, built}`) and `aliases` (the other idea ids
-whose `:SPEC:` names its spec)."""
+whose `:SPEC:` names its spec).
+
+For the priority rules a live entry also holds `duration` (seconds, None unknown), `slot_item`,
+`slot` (`queue.slot_key` without the priority), `priority_locked` and `for_human`, and the facts
+hold `free_slots`. `schedule(priorities, waits)` gives `{campaign: seconds until it ends}` with
+those priorities and added waits, without the campaigns that never end; None when unknown."""
 from __future__ import annotations
 
 import hashlib
@@ -17,6 +23,10 @@ from . import provenance as PV
 QUEUED, PARKED, MERGED = "QUEUED", "PARKED", "MERGED"
 #: admission does not read `after` for these, so a suggested wait would hold nothing
 NO_WAIT_KINDS = ("merge", "fixforward", "revert")
+GONE = (MERGED, "ABANDONED")    # not live: in no chain
+#: `chain_first` (SPEC-0749): the shortest chain it moves ahead, and the least it must gain
+CHAIN_MIN_S = 45 * 60
+SAVING_MIN_S = 10 * 60
 HUB_OVER = 3                    # a hub file is in the diff or named of more campaigns than this
 FILES_SHOWN = 5
 _SPEC_LIKE_RE = re.compile(r"^(?!IDEA-)[A-Z][A-Z0-9]*-\d+$")
@@ -244,19 +254,167 @@ def _incomplete_prereq(facts, entry, graph):
                 + ", ".join(f'"{title}"' for title, _ref in listed)), None
 
 
-def compute(facts: dict) -> dict:
-    """`{"suggestions": [...], "notices": [...]}`. Suggestions are kept needed waits first, then in
-    slot order of the target; one that would close a cycle with `after`, `depends_on` and those
-    already kept is left out, and so is a wait a person removed."""
+# ---- the priority rules (SPEC-0749) -----------------------------------------------------------
+
+def _chains(campaigns: dict, graph: dict) -> dict:
+    """`{id: the campaign and every live one that waits for it, directly or indirectly}`."""
+    out = {cid: {cid} for cid in campaigns}
+    for cid, e in campaigns.items():
+        if e.get("state") not in GONE:
+            for node in _reach(graph, cid):
+                if node in out:
+                    out[node].add(cid)
+    return out
+
+
+def _slot_key(entry: dict, priority=None) -> tuple:
+    order = tuple(entry["order"])
+    return (order[0] if priority is None else priority,
+            *(entry.get("slot") or (1, *order[1:])))
+
+
+def _passed(campaigns: dict, target: dict, priority: int) -> list:
+    """The slot items that sort before the target now and after it with `priority`, in slot
+    order."""
+    now, then = _slot_key(target), _slot_key(target, priority)
+    return sorted((e for e in campaigns.values()
+                   if e.get("slot_item") and then < _slot_key(e) < now), key=_slot_key)
+
+
+def _total(campaigns: dict, chain: set):
+    durations = [campaigns[c].get("duration") for c in chain]
+    return None if None in durations else sum(durations)
+
+
+def _for_human_chain(campaigns: dict, chain: set) -> bool:
+    return PV.any_for_human(campaigns[c] for c in chain)
+
+
+def _unrelated(chains: dict, a: str, b: str) -> bool:
+    return b not in chains[a] and a not in chains[b]
+
+
+def _ends(schedule, chain: set, priorities=None, waits=None):
+    """`(now, with the edit)`: seconds until the last campaign of `chain` ends; None when there
+    is no schedule or one of them never ends."""
+    if schedule is None:
+        return None
+    runs = (schedule({}, {}), schedule(priorities or {}, waits or {}))
+    if any(run is None or not chain <= set(run) for run in runs):
+        return None
+    return tuple(max(run[c] for c in chain) for run in runs)
+
+
+def _estimate(ends):
+    return None if ends is None else {"before_s": round(ends[0]), "after_s": round(ends[1])}
+
+
+def _prioritize(rule, campaigns, entry, other, priority, deciding, reason) -> dict:
+    result = _result(rule, entry, other, [priority, sorted(deciding)], reason)
+    result["edit"] = {"prioritize": {"campaign": entry["id"], "priority": priority}}
+    result["locked"] = any(e.get("priority_locked")
+                           for e in [entry, *_passed(campaigns, entry, priority)])
+    return result
+
+
+def _inherit_priority(campaigns, chains, entry):
+    cid = entry["id"]
+    better = sorted((e for e in (campaigns[c] for c in chains[cid] - {cid})
+                     if e.get("priority_locked") and e["order"][0] in (1, 2)
+                     and e["order"][0] < entry["order"][0]), key=_slot_key)
+    if not better:
+        return None
+    priority = better[0]["order"][0]
+    carry = [e["id"] for e in better if e["order"][0] == priority]
+    return _prioritize(
+        "inherit_priority", campaigns, entry, better[0]["id"], priority, carry,
+        f"{_listed(sorted(carry))} waits for {cid} and a person gave it priority {priority}")
+
+
+def _for_human_first(campaigns, chains, entry):
+    """The suggestion, or the notice (`edit` None), or None."""
+    cid = entry["id"]
+    if not entry.get("slot_item") or not _for_human_chain(campaigns, chains[cid]):
+        return None
+    ahead = sorted((e for e in campaigns.values()
+                    if e.get("slot_item") and _slot_key(e) < _slot_key(entry)
+                    and _unrelated(chains, cid, e["id"])
+                    and not _for_human_chain(campaigns, chains[e["id"]])), key=_slot_key)
+    if not ahead:
+        return None
+    best, most = None, []
+    for priority in range(entry["order"][0] - 1, 0, -1):
+        passed = _passed(campaigns, entry, priority)
+        if len(passed) > len(most) and not any(
+                _for_human_chain(campaigns, chains[e["id"]]) for e in passed):
+            best, most = priority, passed
+    if best is None:
+        return _result("for_human_first", entry, ahead[0]["id"], [],
+                       f"a person ordered {cid} or work waiting for it, and {ahead[0]['id']} is "
+                       f"ahead of it; no priority can move {cid} ahead")
+    ids = [e["id"] for e in most]
+    return _prioritize(
+        "for_human_first", campaigns, entry, ids[0], best, ids,
+        f"a person ordered {cid} or work waiting for it; at priority {best} it goes ahead of "
+        f"{_listed(ids)}")
+
+
+def _chain_first(campaigns, chains, entry, free_slots, schedule):
+    cid = entry["id"]
+    if not entry.get("slot_item") or schedule is None:
+        return None
+    if sum(bool(e.get("slot_item")) for e in campaigns.values()) <= free_slots:
+        return None
+    total = _total(campaigns, chains[cid])
+    if total is None or total < CHAIN_MIN_S:
+        return None
+
+    def qualifies(other):
+        chain = chains[other["id"]]
+        theirs = _total(campaigns, chain)
+        return (_unrelated(chains, cid, other["id"]) and theirs is not None
+                and theirs <= total / 2 and not _for_human_chain(campaigns, chain))
+
+    for priority in range(entry["order"][0] - 1, 0, -1):
+        passed = _passed(campaigns, entry, priority)
+        if not all(qualifies(e) for e in passed):
+            return None                             # a larger raise passes that one too
+        if not passed:
+            continue
+        ends = _ends(schedule, chains[cid], {cid: priority})
+        if ends is not None and ends[0] - ends[1] >= SAVING_MIN_S:
+            ids = [e["id"] for e in passed]
+            return _prioritize(
+                "chain_first", campaigns, entry, ids[0], priority, ids,
+                f"{cid} and the work waiting for it take {round(total / 60)}m; at priority "
+                f"{priority} it goes ahead of the shorter {_listed(ids)}")
+    return None
+
+
+def _priority_rules(facts, chains, entry, schedule):
+    """The first of `inherit_priority`, `for_human_first` and `chain_first` that has a result."""
+    campaigns = facts["campaigns"]
+    return (_inherit_priority(campaigns, chains, entry)
+            or _for_human_first(campaigns, chains, entry)
+            or _chain_first(campaigns, chains, entry, facts.get("free_slots", 0), schedule))
+
+
+def compute(facts: dict, schedule=None) -> dict:
+    """`{"suggestions": [...], "notices": [...]}`. Wait suggestions come first, needed waits
+    before shared files, then in slot order of the target; one that would close a cycle with
+    `after`, `depends_on` and those already kept is left out, and so is a wait a person removed.
+    The priority suggestions follow, in slot order of the target. Each suggestion has `estimate`
+    (None when unknown) and `locked`."""
     campaigns = facts["campaigns"]
     graph = _graph(campaigns)
     files = _files(facts)
+    chains = _chains(campaigns, graph)
     targets = sorted((e for e in campaigns.values()
-                      if e.get("state") == QUEUED and e.get("kind") not in NO_WAIT_KINDS
+                      if e.get("state") == QUEUED
                       and (facts.get("modes") or {}).get(e.get("project"), "suggest") == "suggest"),
                      key=lambda e: tuple(e["order"]))
     found = []
-    for entry in targets:
+    for entry in (e for e in targets if e.get("kind") not in NO_WAIT_KINDS):
         found += _add_wait(facts, entry, graph, files)
         found += _incomplete_prereq(facts, entry, graph)
     found.sort(key=lambda row: (not row[0], tuple(campaigns[row[1]["target"]]["order"]),
@@ -276,5 +434,24 @@ def compute(facts: dict) -> dict:
             continue
         added.add((entry["id"], node))
         kept[entry["id"]].add(node)
+        # the wait on the campaign the ref means; none when that one is merged
+        ref = result["edit"]["add_wait"]["ref"]
+        other = resolve(campaigns, ref, entry.get("project"), entry["id"])
+        ends = None
+        if other:
+            waits = {} if campaigns[other].get("state") == MERGED else {entry["id"]: [other]}
+            ends = _ends(schedule, chains[entry["id"]], waits=waits)
+        result["estimate"], result["locked"] = _estimate(ends), False
+        suggestions.append(result)
+    for entry in targets:
+        result = _priority_rules(facts, chains, entry, schedule)
+        if result is None:
+            continue
+        if result["edit"] is None:
+            notices.setdefault(result["id"], result)
+            continue
+        priority = result["edit"]["prioritize"]["priority"]
+        result["estimate"] = _estimate(
+            _ends(schedule, chains[entry["id"]], {entry["id"]: priority}))
         suggestions.append(result)
     return {"suggestions": suggestions, "notices": list(notices.values())}

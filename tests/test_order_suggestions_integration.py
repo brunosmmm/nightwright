@@ -9,6 +9,7 @@ from click.testing import CliRunner
 from nightwright import config as CFG
 from nightwright import explore as EX
 from nightwright import org_write as OW
+from nightwright.agentic import forecast as FC
 from nightwright.agentic import ordering as O
 from nightwright.agentic import ordering_facts as F
 from nightwright.agentic import queue as Q
@@ -17,6 +18,7 @@ from nightwright.agentic import store as S
 from nightwright.cli import cli
 
 from test_agentic_e2e import SPEC_ACCEPTED, _git, _write, make_cfg, make_repo, script, write_review
+from test_forecast import history
 
 pytestmark = pytest.mark.integration
 
@@ -326,3 +328,69 @@ def test_idea_campaign_without_a_spec_is_matched_by_its_summary(env):
     nw("after", st["id"], "--add", "SPEC-0001", "--yes")
     (note,) = listing()["notices"]
     assert note["target"] == st["id"] and "not filed" in note["reason"]
+
+
+# ---- priority rules and estimates (SPEC-0749) -------------------------------------------------
+
+def one_slot(cfg):
+    cfg["agentic"]["profiles"]["balanced"]["slots"] = 1
+
+
+def test_priority_suggestion_with_an_estimate_until_prioritized(env):
+    cfg, repo = env
+    one_slot(cfg)
+    history(cfg, project="Meta-Tools")                  # 100 minutes each, none cached yet
+    first, second = cid(cfg, "SPEC-0001"), cid(cfg, "SPEC-0002")
+    nw("prioritize", second, "3", "--for-human", "--yes")
+    assert campaign(cfg, "SPEC-0002")["ordered"]
+
+    facts = F.collect(cfg)
+    entry = facts["campaigns"][second]
+    assert facts["free_slots"] == 1
+    assert (entry["duration"], entry["slot_item"], entry["for_human"],
+            entry["priority_locked"]) == (6000, True, True, True)
+
+    before, tree = snapshot(cfg), _git(repo, "status", "--porcelain")
+    out = listing()
+    text = nw("order", "list")
+    assert snapshot(cfg) == before and _git(repo, "status", "--porcelain") == tree
+    assert not FC.samples_path(cfg).exists()
+
+    (r,) = out["suggestions"]
+    assert (r["rule"], r["target"], r["other"]) == ("for_human_first", second, first)
+    assert r["edit"] == {"prioritize": {"campaign": second, "priority": 2}}
+    assert r["estimate"] == {"before_s": 12000, "after_s": 6000} and r["locked"] is True
+    command = f"nw queue prioritize {second} 2"
+    assert command in text and "estimate: 3h20m -> 1h40m" in text and "(locked)" in text
+
+    nw(*command.split()[2:], "--yes")
+    assert listing()["suggestions"] == []
+
+
+def test_no_estimate_with_too_little_history(env):
+    cfg, _repo = env
+    nw("prioritize", cid(cfg, "SPEC-0002"), "3", "--for-human", "--yes")
+    (r,) = listing()["suggestions"]
+    assert r["rule"] == "for_human_first" and r["estimate"] is None
+    assert "estimate: none" in nw("order")
+
+
+def test_no_estimate_with_a_parked_chain_member(env):
+    cfg, repo = env
+    history(cfg, project="Meta-Tools")
+    second = cid(cfg, "SPEC-0002")
+    path = _write(repo, "docs/specs/0003-third.md",
+                  SPEC_ACCEPTED.format(id="SPEC-0003", extra=""))
+    write_review(cfg, path, "SPEC-0003")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "third spec")
+    nw("add", "SPEC-0003", "--yes")
+    nw("after", cid(cfg, "SPEC-0003"), "--add", "SPEC-0002", "--yes")
+    nw("prioritize", second, "3", "--for-human", "--yes")
+    (r,) = [r for r in listing()["suggestions"] if r["target"] == second]
+    assert r["estimate"] is not None
+    set_state(cfg, "SPEC-0003", "PARKED")
+    facts = F.collect(cfg)["campaigns"][cid(cfg, "SPEC-0003")]
+    assert facts["duration"] is None and facts["slot_item"] is False
+    (r,) = [r for r in listing()["suggestions"] if r["target"] == second]
+    assert r["estimate"] is None

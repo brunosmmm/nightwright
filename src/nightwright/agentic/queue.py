@@ -1302,16 +1302,19 @@ def pick_admissions(backlog, busy: int, slots: int, readiness) -> list:
     return picks
 
 
+def slot_key(state: dict, backlog: bool) -> tuple:
+    """Pure: where `slot_order` puts one campaign. `backlog`: a `QUEUED` one, not `WAITING`."""
+    priority, created, cid = admission_key(state)
+    since = None if backlog else (state.get("waiting") or {}).get("since")
+    return (priority, int(backlog), since or created, cid)
+
+
 def slot_order(waiting, queued) -> list:
     """Pure (SPEC-0666): the order the tick hands free slots out in, over `WAITING` campaigns and
     ready `QUEUED` ones: highest priority first; among equals `WAITING` first, longest waiting
     first, then `QUEUED`, oldest first."""
-    def key(st, backlog: int) -> tuple:
-        priority, created, cid = admission_key(st)
-        since = None if backlog else (st.get("waiting") or {}).get("since")
-        return (priority, backlog, since or created, cid)
-
-    rows = [(key(st, 0), st) for st in waiting] + [(key(st, 1), st) for st in queued]
+    rows = ([(slot_key(st, False), st) for st in waiting]
+            + [(slot_key(st, True), st) for st in queued])
     return [st for _key, st in sorted(rows, key=lambda row: row[0])]
 
 

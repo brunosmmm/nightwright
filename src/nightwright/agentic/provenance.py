@@ -33,6 +33,19 @@ def locked(rec) -> bool:
             or rec.get("source") == SOURCE_IDEA_AFTER)
 
 
+def for_human(state: dict) -> bool:
+    """SPEC-0749: whether a person ordered this campaign: it has the `ordered` record, or its
+    priority or one of its waits was set on a person's behalf (records from before SPEC-0701)."""
+    records = [state.get("priority_set"), *(state.get("after") or [])]
+    return bool(state.get("ordered")) or any(
+        isinstance(r, dict) and r.get("for_human") for r in records)
+
+
+def any_for_human(entries) -> bool:
+    """Whether one of the queue order facts' campaign entries is `for_human`."""
+    return any(e.get("for_human") for e in entries)
+
+
 def priority_locked(state: dict) -> bool:
     if "priority_set" in state:
         rec = state["priority_set"]

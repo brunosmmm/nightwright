@@ -1,5 +1,5 @@
-"""SPEC-0741: `nw queue order` — the suggested queue order changes. Computes and shows; writes
-nothing."""
+"""SPEC-0741: `nw queue order` — the suggested queue order changes, with a time estimate
+(SPEC-0749). Computes and shows; writes nothing."""
 from __future__ import annotations
 
 import json
@@ -16,8 +16,8 @@ SCHEMA = "nw.queue.order.v1"
 
 
 def _view(cfg, project) -> dict:
-    facts = F.collect(cfg)
-    found = O.compute(facts)
+    facts, schedule = F.gather(cfg)
+    found = O.compute(facts, schedule)
     problems = list(facts["problems"])
     if project:                                     # a project with no campaign has settings too
         problems += [p for p in F.mode_for(cfg, project)[1] if p not in problems]
@@ -27,6 +27,8 @@ def _view(cfg, project) -> dict:
 
 
 def _command(result: dict) -> str:
+    if move := result["edit"].get("prioritize"):
+        return f"nw queue prioritize {shlex.quote(move['campaign'])} {move['priority']}"
     wait = result["edit"]["add_wait"]
     return f"nw queue after {shlex.quote(wait['campaign'])} --add {shlex.quote(wait['ref'])}"
 
@@ -35,8 +37,20 @@ def _print(text: str) -> None:
     console.print(text, markup=False, highlight=False, soft_wrap=True)
 
 
+def _minutes(seconds) -> str:
+    hours, minutes = divmod(round(seconds / 60), 60)
+    return f"{hours}h{minutes:02d}m" if hours else f"{minutes}m"
+
+
+def _estimate_text(estimate) -> str:
+    if estimate is None:
+        return "estimate: none"
+    return f"estimate: {_minutes(estimate['before_s'])} -> {_minutes(estimate['after_s'])}"
+
+
 def _echo(result: dict) -> None:
     mark = " (never automatic)" if result["never_automatic"] else ""
+    mark += " (locked)" if result.get("locked") else ""
     _print(f"{result['id']}  {result['rule']}  {result['target']} <- {result['other']}{mark}")
     _print(f"    {result['reason']}")
 
@@ -56,6 +70,7 @@ def _show(cfg, project, as_json) -> None:
         _print("no suggestions")
     for result in view["suggestions"]:
         _echo(result)
+        _print(f"    {_estimate_text(result['estimate'])}")
         _print(f"    {_command(result)}")
     if view["notices"]:
         _print("\nnotices:")
@@ -76,7 +91,8 @@ def attach(queue_group):
     @_options
     @click.pass_context
     def queue_order(ctx, project, as_json):
-        """Suggested queue order changes (SPEC-0741), from known facts. Writes nothing.
+        """Suggested waits and priority changes (SPEC-0741, SPEC-0749), from known facts.
+        Writes nothing.
 
         \b
         nw queue order [list] [--project P] [--json]"""

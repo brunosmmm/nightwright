@@ -625,6 +625,24 @@ def seeded(cfg):
     camp(cfg, "park", "PARKED", project="O", created=clock() - 60)
 
 
+def test_jobs_can_leave_the_sample_cache_unwritten(cfg):
+    history(cfg)
+    queued(cfg, "q1")
+    (job,) = FC.jobs(cfg, at(0), keep_samples=False)
+    assert job["took"] and not FC.samples_path(cfg).exists()
+    FC.jobs(cfg, at(0))
+    assert FC.samples_path(cfg).exists()
+
+
+def test_slot_key_places_waiting_before_queued():
+    base = {"priority": 3, "created_at": ts(0), "waiting": {"since": ts(5)}}
+    waiting = {**base, "id": "w", "state": "WAITING"}
+    queued_ = {**base, "id": "q", "state": "QUEUED"}
+    assert Q.slot_key(waiting, False) == (3, 0, ts(5), "w")
+    assert Q.slot_key(queued_, True) == (3, 1, ts(0), "q")
+    assert Q.slot_order([waiting], [queued_]) == [waiting, queued_]
+
+
 def test_cli_forecast(cfg, runner, monkeypatch):
     seeded(cfg)
     before = tree(cfg)

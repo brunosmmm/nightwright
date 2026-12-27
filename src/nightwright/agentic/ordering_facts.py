@@ -1,7 +1,8 @@
 """SPEC-0741: the facts `ordering` reads, from the campaigns, their branches and specs, and the
-ideas. Reads only."""
+ideas, and the schedule it estimates with (SPEC-0749). Reads only."""
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -9,9 +10,11 @@ import yaml
 
 from .. import explore as EX
 from .. import specmeta as SM
+from . import forecast as FC
 from . import gitops as git
 from . import ordering as O
 from . import project as P
+from . import provenance as PV
 from . import queue as Q
 from . import remainders as RM
 from . import store
@@ -204,12 +207,54 @@ def _add_files(cfg, entries: dict, states: dict, merge: dict) -> None:
                                 if p in files or p in others)
 
 
+# ---- the schedule (SPEC-0749) -----------------------------------------------------------------
+
+def _add_schedule_facts(entry: dict, state: dict, job: dict | None) -> None:
+    """`job` is the campaign's forecast job; a `HANDED_OFF` one has none."""
+    waiting = state.get("state") == "WAITING"
+    took = job and job["took"]
+    entry["duration"] = sum(took) / 2 if took else None
+    entry["slot_item"] = bool(
+        job and job["take"] in ("waiting", "queued") and not job["after"]
+        and not (waiting and (state.get("waiting") or {}).get("resume_to") == "GATING"))
+    entry["slot"] = list(Q.slot_key(state, not waiting)[1:])
+    entry["priority_locked"] = PV.priority_locked(state)
+    entry["for_human"] = PV.for_human(state)
+
+
+def _schedule(jobs: list, slots: int):
+    """`schedule(priorities, waits)` of `ordering.compute` over the forecast jobs, with the
+    midpoint of each range. The runner lease is not read."""
+    def middle(pair):
+        return None if pair is None else (sum(pair) / 2,) * 2
+
+    def schedule(priorities: dict, waits: dict):
+        if any(job["take"] and job["took"] is None for job in jobs):
+            return None
+        run = []
+        for job in jobs:
+            st = job["st"]
+            if st["id"] in priorities:
+                st = {**st, "priority": priorities[st["id"]]}
+            run.append({**job, "st": st, "after": job["after"] | set(waits.get(st["id"], ())),
+                        "took": middle(job["took"]), "floor": middle(job["floor"])})
+        ends = FC.simulate(run, slots, 0)
+        return {cid: end for cid, end in ends.items() if not math.isinf(end)}
+
+    return schedule
+
+
 # ---- all of them ------------------------------------------------------------------------------
 
-@Q.read_once()                                 # one org load for the whole computation
 def collect(cfg) -> dict:
     """The facts of every campaign that is not merged or abandoned, and of their merged
     prerequisites, with each project's mode and the settings problems."""
+    return gather(cfg)[0]
+
+
+@Q.read_once()                                 # one org load for the whole computation
+def gather(cfg) -> tuple:
+    """`(facts, schedule)`; the schedule is None when every project's mode is off."""
     states = {s["id"]: s for s in store.list_campaigns(cfg, include_terminal=True)
               if s.get("state") != "ABANDONED"}
     live = [s for s in states.values() if s.get("state") != "MERGED"]
@@ -218,7 +263,7 @@ def collect(cfg) -> dict:
         modes[project], found = mode_for(cfg, project)
         problems += [p for p in found if p not in problems]
     if "suggest" not in modes.values():
-        return {"campaigns": {}, "modes": modes, "generated": {}, "problems": problems}
+        return {"campaigns": {}, "modes": modes, "generated": {}, "problems": problems}, None
 
     spec_ideas = _spec_ideas(cfg)
     ids = {cid: {"id": cid, "state": s.get("state"), "project": _project_of(s),
@@ -242,10 +287,19 @@ def collect(cfg) -> dict:
             if found and found not in entries:
                 entries[found] = entry_of(states[found])
 
+    # the sample cache is in the data dir, which a listing does not write
+    jobs = FC.jobs(cfg, keep_samples=False)
+    by_id = {job["st"]["id"]: job for job in jobs}
+    for state in live:
+        _add_schedule_facts(entries[state["id"]], state, by_id.get(state["id"]))
+    slots = Q.slots_for(cfg)
+    busy = sum(job["take"] == "running" and job["st"].get("state") in Q.SLOT_STATES for job in jobs)
+
     merge = {p: _merge_settings(cfg, p) for p in {e["project"] for e in entries.values()}}
     _add_files(cfg, entries, states, merge)
     for entry in entries.values():
         del entry["body"]
-    return {"campaigns": entries, "modes": modes,
-            "generated": {p: generated for p, (_base, generated) in merge.items()},
-            "problems": problems}
+    facts = {"campaigns": entries, "modes": modes,
+             "generated": {p: generated for p, (_base, generated) in merge.items()},
+             "problems": problems, "free_slots": max(0, slots - busy)}
+    return facts, _schedule(jobs, slots)

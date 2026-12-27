@@ -168,9 +168,10 @@ def _journals_read(cfg, evidence) -> bool:
                    for name in ("runner.jsonl", "events.jsonl") for gap in evidence.gaps)
 
 
-def load_samples(cfg, closed, evidence, now) -> list[dict]:
-    """The samples of the `closed` campaigns, from the cache where it has them."""
-    return _load(cfg, closed, evidence, now)[0]
+def load_samples(cfg, closed, evidence, now, keep=True) -> list[dict]:
+    """The samples of the `closed` campaigns, from the cache where it has them. `keep` writes the
+    ones computed here into the cache."""
+    return _load(cfg, closed, evidence, now, keep)[0]
 
 
 def load_accuracy(cfg, closed, evidence, now) -> dict:
@@ -178,7 +179,7 @@ def load_accuracy(cfg, closed, evidence, now) -> dict:
     return _load(cfg, closed, evidence, now)[1]
 
 
-def _load(cfg, closed, evidence, now) -> tuple[list, dict]:
+def _load(cfg, closed, evidence, now, keep=True) -> tuple[list, dict]:
     path = samples_path(cfg)
     cache, accuracy = _load_cache(path)
     added = False
@@ -189,7 +190,7 @@ def _load(cfg, closed, evidence, now) -> tuple[list, dict]:
         read, sample, row = _sample(cfg, st, evidence, now)
         if read:
             cache[cid], accuracy[cid], added = sample, row, True
-    if added and _journals_read(cfg, evidence):      # never keep samples from partial evidence
+    if keep and added and _journals_read(cfg, evidence):   # never keep partial evidence
         try:
             _atomic_write(path, json.dumps({"schema": SAMPLES_SCHEMA, "campaigns": cache,
                                             "accuracy": accuracy}) + "\n")
@@ -457,22 +458,23 @@ def _rounded(now, offset, up) -> str:
     return WT._iso(dt.datetime.fromtimestamp(at, dt.timezone.utc))
 
 
-def build(cfg, now=None, facts=False) -> dict:
-    """`{campaign: {low, high, no_time, samples, main_red}}` of all non-terminal campaigns. With
-    `facts` each also has the `facts` it rested on (SPEC-0740)."""
+def jobs(cfg, now=None, keep_samples=True, *, states=None) -> list[dict]:
+    """The simulation jobs (see `simulate`) of all live campaigns, with their `no_time`, `samples`
+    and `main_red`. Without `keep_samples` the sample cache is read and not written (SPEC-0749).
+    `states`: all campaigns, when the caller has read them."""
     now = H._aware(now or dt.datetime.now().astimezone())
-    states = store.list_campaigns(cfg, include_terminal=True)
+    if states is None:
+        states = store.list_campaigns(cfg, include_terminal=True)
     live = [s for s in states if s.get("state") not in store.TERMINAL_STATES]
     closed = [s for s in states if s.get("state") in store.TERMINAL_STATES]
-    WT.prune(cfg, [s["id"] for s in states if s.get("id")])
     evidence = WT.load_evidence(cfg, live)
-    samples = load_samples(cfg, closed, evidence, now)
+    samples = load_samples(cfg, closed, evidence, now, keep=keep_samples)
     with Q.read_once():
-        jobs = [_job(cfg, st, live, samples, evidence, now) for st in live]
+        out = [_job(cfg, st, live, samples, evidence, now) for st in live]
 
     red = {p: red_wait(evidence.red, p, red_since(cfg, p, now), now)
            for p in {_project(s) for s in live}}
-    for job in jobs:
+    for job in out:
         wait = red[_project(job["st"])]
         job["main_red"] = wait is not None and not Q._fixes_red_base(job["st"])
         if not job["main_red"]:
@@ -482,19 +484,29 @@ def build(cfg, now=None, facts=False) -> dict:
                 "main_red_beyond_history", "main is red longer than past episodes")
         elif job["close"] is not None:
             job["floor"] = tuple(w + c for w, c in zip(wait, job["close"]))
+    return out
+
+
+def build(cfg, now=None, facts=False) -> dict:
+    """`{campaign: {low, high, no_time, samples, main_red}}` of all non-terminal campaigns. With
+    `facts` each also has the `facts` it rested on (SPEC-0740)."""
+    now = H._aware(now or dt.datetime.now().astimezone())
+    states = store.list_campaigns(cfg, include_terminal=True)
+    WT.prune(cfg, [s["id"] for s in states if s.get("id")])
+    built = jobs(cfg, now, states=states)
 
     lease = L.lease_status(cfg)
     if not lease["held"] or lease["stale"]:
-        for job in jobs:
+        for job in built:
             if (job["no_time"] or {}).get("reason") not in ("parked", "held"):
                 job["no_time"] = _no("runner_not_running", "no runner is running")
 
-    low, high = (simulate(jobs, Q.slots_for(cfg), side) for side in (0, 1))
-    by_id = {j["st"]["id"]: j for j in jobs}
+    low, high = (simulate(built, Q.slots_for(cfg), side) for side in (0, 1))
+    by_id = {j["st"]["id"]: j for j in built}
     changed = True
     while changed:                                  # a blocker without a time gives none
         changed = False
-        for job in jobs:
+        for job in built:
             stuck = sorted(c for c in job["after"] if by_id[c]["no_time"])
             if stuck and not job["no_time"]:
                 job["no_time"] = _no("blocker_no_time",
@@ -502,7 +514,7 @@ def build(cfg, now=None, facts=False) -> dict:
                 changed = True
 
     out = {}
-    for job in jobs:
+    for job in built:
         cid, no_time = job["st"]["id"], job["no_time"]
         ends = [run.get(cid, math.inf) for run in (low, high)]
         if not no_time and any(math.isinf(e) for e in ends):
@@ -514,7 +526,7 @@ def build(cfg, now=None, facts=False) -> dict:
                     "high": None if no_time else _rounded(now, max(ends), True),
                     "no_time": no_time, "samples": job["samples"], "main_red": job["main_red"]}
     if facts:
-        _add_facts(out, jobs, Q.slots_for(cfg))
+        _add_facts(out, built, Q.slots_for(cfg))
     return out
 
 

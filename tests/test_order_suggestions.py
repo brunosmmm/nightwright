@@ -244,6 +244,47 @@ def test_part_suggestion_makes_no_cycle():
     assert not out["suggestions"]
 
 
+# ---- estimate (SPEC-0749) ---------------------------------------------------------------------
+
+def schedule_of(seen):
+    """C2 ends at 500 now, at 800 once it waits; C1 is running."""
+    def schedule(priorities, waits):
+        seen.append(waits)
+        return {"C1": 300, "C2": 800 if waits else 500}
+    return schedule
+
+
+def computed(schedule, *camps):
+    return O.compute({"campaigns": {c["id"]: c for c in camps}, "modes": {"P": "suggest"},
+                      "generated": {}}, schedule)
+
+
+def test_a_wait_has_an_estimate_and_is_not_locked():
+    camps = (adder(), camp(2, named=["src/new.py"]))
+    seen = []
+    (r,) = computed(schedule_of(seen), *camps)["suggestions"]
+    assert r["estimate"] == {"before_s": 500, "after_s": 800} and r["locked"] is False
+    assert seen == [{}, {"C2": ["C1"]}]
+    (r,) = computed(None, *camps)["suggestions"]
+    assert r["estimate"] is None and r["locked"] is False
+
+
+def test_no_estimate_for_a_ref_without_a_campaign():
+    camps = (prereq(part()), camp(2, after=["IDEA-1"], text="IDEA-50"))
+    (r,) = computed(schedule_of([]), *camps)["suggestions"]
+    assert r["estimate"] is None
+
+
+def test_no_wait_is_added_for_a_merged_campaign():
+    camps = (prereq(part(campaign="C3")), camp(3, "MERGED"),
+             camp(2, after=["IDEA-1"], text="IDEA-50", remainders=[]))
+    camps[0]["remainders"][0]["ref"] = "IDEA-3"
+    camps[2]["text"] = "IDEA-3"
+    seen = []
+    (r,) = computed(schedule_of(seen), *camps)["suggestions"]
+    assert seen == [{}, {}] and r["estimate"] == {"before_s": 500, "after_s": 500}
+
+
 # ---- purity -----------------------------------------------------------------------------------
 
 def test_ordering_does_no_io():
