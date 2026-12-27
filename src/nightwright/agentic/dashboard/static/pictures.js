@@ -179,9 +179,20 @@
       var chain = new Set(names.map(function (n) { return at.get(n)[1]; })).size === 1;
       var g = el("div", "g" + (marked ? " chg" : "") + (chain ? " chain" : ""));
       g.style.setProperty("--n", placed.cols);
+      /* SPEC-0801: a narrow screen uses only the occupied columns (app.css) */
+      var starts = names.map(function (n) { return at.get(n)[0]; }), first = Math.min.apply(null, starts);
+      var across = (Math.max.apply(null, starts) + 2 - first) / 2;
+      g.style.setProperty("--u", across);
+      if (across <= 2) g.classList.add("few");
+      if (across === 1) g.classList.add("one");
+      if (links.some(function (l) {                           /* an arrow that passes rows needs a lane */
+        var rows = at.get(l[1])[1] - at.get(l[0])[1];
+        return rows < 0 || rows > 1;
+      })) g.classList.add("lane");
       var nodes = new Map();
       names.forEach(function (n, i) {
         var e = boxAt(i, at.get(n));
+        e.style.setProperty("--c", at.get(n)[0] - first + 1);
         nodes.set(n, e);
         add(g, e);
       });
@@ -224,14 +235,15 @@
       function tip(x, y, dx, dy, hot) {
         path("tp", dx ? "M" + x + " " + y + "l" + (-7 * dx) + " -4v8z" : "M" + x + " " + y + "l-4 " + (-7 * dy) + "h8z", hot);
       }
-      function label(text, x, y, way, hot, reach) {      /* reach: the line's run above and below y */
+      /* reach: the line's run above and below y; under: the label may hang under its line */
+      function label(text, x, y, way, hot, reach, under) {
         if (!text) return;
         var e = el("span", "lb " + way + (hot || !marked ? "" : " dimw"), text);
         e.style.left = x + "px";
         e.style.top = y + "px";
         add(g, e);
         drawn.push(e);
-        labels.push({ e: e, x: x, y: y, vt: way === "vt", reach: reach || 0 });
+        labels.push({ e: e, x: x, y: y, vt: way !== "hz", reach: reach || 0, under: under });
       }
       function free(x, y1, y2) {
         return all.every(function (b) { return b.x > x + 6 || b.x + b.w < x - 6 || b.y > y2 - 4 || b.y + b.h < y1 + 4; });
@@ -254,7 +266,7 @@
         put("M" + x1 + " " + (P.y + P.h + (up ? 5 : 0)) + "V" + y1 + "H" + x + "V" + y2 + "H" + x2 + "V" + (Q.y - (up ? 0 : 5)), hot);
         if (up) tip(x1, P.y + P.h, 0, -1, hot);
         else tip(x2, Q.y, 0, 1, hot);
-        label(text, x, (y1 + y2) / 2, "vt", hot, Math.abs(y2 - y1) / 2);
+        label(text, x, (y1 + y2) / 2, "vt far", hot, Math.abs(y2 - y1) / 2);
       }
       var down = links.filter(function (l) { return B.get(l[1]).r > B.get(l[0]).r; });
       links.forEach(function (l) {
@@ -262,12 +274,12 @@
         if (Math.abs(C.r - A.r) > 1 || C.r < A.r || (A.r === C.r && Math.abs(A.c - C.c) > 2)) { far(a, b, text, hot); return; }
         if (A.r === C.r) {
           var d = C.c > A.c ? 1 : -1, y = Math.min(A.y + A.h, C.y + C.h, Math.max(A.y, C.y) + 34) - 6;
-          /* a chain's way back runs above the way there */
-          if (d < 0 && links.some(function (o) { return o[0] === b && o[1] === a; })) y -= 16;
+          var both = links.some(function (o) { return o[0] === b && o[1] === a; });
+          if (d < 0 && both) y -= 16;               /* a chain's way back runs above the way there */
           var from = d > 0 ? A.x + A.w : A.x, to = d > 0 ? C.x : C.x + C.w;
           put("M" + from + " " + y + "H" + (to - d * 5), hot);
           tip(to, y, d, 0, hot);
-          label(text, (from + to) / 2, y - 3, "hz", hot);
+          label(text, (from + to) / 2, y - 3, "hz", hot, 0, d > 0 && both);
           return;
         }
         var ins = down.filter(function (o) { return o[1] === b; }).sort(function (p, q) { return B.get(p[0]).x - B.get(q[0]).x; });
@@ -283,9 +295,23 @@
       /* a label that hits a box or another label moves: other side of its line, then higher */
       var taken = [];
       function meets(r, q) { return r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom; }
+      /* SPEC-0801: the places to try for a label that wraps, in steps small against its height */
+      function near(x, w, h) {
+        /* the way there of a chain with a way back hangs under its line, so the two never meet */
+        if (!x.vt) return x.under ? [[0, h + 6]] : [[0, 0]];
+        var sides = [0, -w - 12, -w / 2 - 6], out = [];         /* right of its line, left, across it */
+        for (var s = 0; s <= 3 * h; s += 6)
+          sides.forEach(function (dx) { out.push([dx, -s], [dx, s]); });
+        return out;
+      }
+      /* a short label has few places to go, so it takes its own before the wrapped ones */
+      function wrapped(x) { return x.e.offsetHeight > 22; }     /* one line is about 15px */
+      labels.sort(function (p, q) { return wrapped(p) - wrapped(q); });
       labels.forEach(function (x) {
-        var w = x.e.offsetWidth;
-        var tries = [[0, 0]].concat(x.vt ? [[-w - 12, 0], [0, -15], [-w - 12, -15], [0, -30], [-w - 12, -30], [0, 28], [-w - 12, 28]]
+        var w = x.e.offsetWidth, h = x.e.offsetHeight;
+        var wraps = wrapped(x);                                 /* only on a narrow screen */
+        var tries = wraps ? near(x, w, h) : [[0, 0]].concat(x.vt
+          ? [[-w - 12, 0], [0, -15], [-w - 12, -15], [0, -30], [-w - 12, -30], [0, 28], [-w - 12, 28]]
           : [[0, -14], [0, 17]]);
         for (var d = 45; d <= x.reach; d += 15) tries.push([0, -d], [-w - 12, -d], [0, d], [-w - 12, d]);
         function move(dx, dy) {
@@ -295,9 +321,11 @@
         }
         for (var i = 0; i < tries.length; i++) {
           var r = move(tries[i][0], tries[i][1]);
-          if (r.left >= R.left - 2 && !taken.concat(pads).some(function (q) { return meets(r, q); })) { taken.push(r); return; }
+          /* a wrapped label also stays in the frame: its paddings leave this much around the grid */
+          var inside = !wraps || (r.right <= R.right + 20 && r.top >= R.top - 8 && r.bottom <= R.bottom + 20);
+          if (r.left >= R.left - 2 && inside && !taken.concat(pads).some(function (q) { return meets(r, q); })) { taken.push(r); return; }
         }
-        taken.push(move(0, 0));
+        taken.push(move(tries[0][0], tries[0][1]));
       });
     }
 

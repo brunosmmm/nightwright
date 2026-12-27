@@ -260,3 +260,30 @@ test("a picture's link to the system map stands in its caption, the second one's
   const none = P.createPictures(d).section({ pictures: [change()] }, "built", new Set(), (s) => s, () => null).node;
   assert.equal(none.find(has("see")).length, 0);
 });
+
+/* SPEC-0801: what a narrow screen's rules read */
+const narrow = (pairs, names) => {
+  const parts = (names || [...new Set(pairs.flatMap((p) => [p[0], p[1]]))]).map((name) => ({ name }));
+  const got = drawn({ type: "design change", title: "t", parts, links: pairs });
+  const g = got.frame.find(has("g"))[0];
+  return { u: g.style["--u"], c: got.boxes.map((b) => b.style["--c"]).join(" "),
+           cls: ["few", "one", "lane"].filter((c) => g.classList.contains(c)).join(" "),
+           place: got.boxes.map((b) => b.style.gridColumn) };
+};
+
+test("a narrow screen gets the occupied columns, each box's place in them and the classes", () => {
+  const shape = narrow(links("ac", "bc", "cd"));                    /* the names are a, c, b, d */
+  assert.deepEqual([shape.u, shape.c, shape.cls], ["2", "1 2 3 2", "few"]);
+  assert.deepEqual(shape.place, ["2 / span 2", "3 / span 2", "4 / span 2", "3 / span 2"]);
+  const chain = narrow(links("ab", "ba"));
+  assert.deepEqual([chain.u, chain.c, chain.cls], ["2", "1 3", "few"]);
+  const skip = narrow(links("ab", "bc", "cd", "ac"));
+  const up = narrow(links("ab", "bc", "cd", "da"));
+  const column = narrow(links("ab", "bc", "cd"));
+  assert.deepEqual([skip.u, skip.c, skip.cls], ["1", "1 1 1 1", "few one lane"]);
+  assert.deepEqual([up.cls, column.cls], ["few one lane", "few one"]);
+  const rows = narrow(links("ax", "ay", "xz", "yz", "zd", "ad"));   /* a, x, y, z, d */
+  assert.deepEqual([rows.u, rows.c, rows.cls], ["2", "2 1 3 2 2", "few lane"]);
+  const wide = narrow(links("ab", "ac", "ad"));
+  assert.deepEqual([wide.u, wide.c, wide.cls], ["3", "3 1 3 5", ""]);
+});

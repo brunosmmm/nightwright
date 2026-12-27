@@ -1603,8 +1603,22 @@ body.ideas #legend { display: none; }
 #ideas .second summary span { font-weight: 400; margin-left: .4rem; }
 #ideas .second .frame { margin-top: .9rem; }
 @media (max-width: 47.5em) {         /* 760px */
-  #ideas .g { min-width: calc(var(--n) * 11.5rem); column-gap: 1rem; }
-  #ideas .g.chain { min-width: calc(var(--n) * 14rem); }
+  /* SPEC-0801: only the occupied columns (--u), from the left; --c is a box's place in them */
+  #ideas .g { grid-template-columns: repeat(calc(var(--u) * 2), minmax(0, 1fr)); min-width: calc(var(--u) * 11.5rem); column-gap: 1rem; }
+  #ideas .g .bx { grid-column: var(--c) / span 2 !important; }  /* over the inline place */
+  #ideas .g.chain { min-width: calc(var(--u) * 14rem); }
+  /* at most two across: it fits the screen, and arrow labels wrap */
+  #ideas .g.few { min-width: 0; column-gap: 3rem; row-gap: 4.5rem; }
+  #ideas .g.few .bx { margin: 0; padding-inline: .55rem; }
+  #ideas .g.few .bx.ent { padding-inline: 0; }
+  #ideas .g.one, #ideas .g.few.lane { padding-right: 4.5rem; } /* for arrows that pass rows */
+  /* too narrow a space for a passing arrow and its label: the arrow takes the lane */
+  #ideas .g.few.lane { column-gap: .75rem; }
+  /* a chain's arrows run between its boxes, with a label above and one under */
+  #ideas .g.few.chain { column-gap: 6rem; padding-block: 4rem 3rem; }
+  #ideas .g.few .lb { white-space: normal; width: max-content; max-width: 5.6rem; text-align: center; overflow-wrap: anywhere; }
+  #ideas .g.few .lb.vt { max-width: 8rem; }                   /* beside its line, fewer lines */
+  #ideas .g.few .lb.far { max-width: 4.25rem; }               /* in the lane */
   #ideas .ord { font-size: .8rem; }
   #ideas .ord b { padding: .3rem .4rem; text-align: center; }
 }

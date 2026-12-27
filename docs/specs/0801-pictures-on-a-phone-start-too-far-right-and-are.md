@@ -2,7 +2,7 @@
 id: SPEC-0801
 title: "Pictures on a phone start at the left edge and are not cut off"
 short_title: "Pictures fit a phone"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -105,20 +105,20 @@ the height of a chain's arrows, only when the labels wrap, so the wider screen i
 
 ## Acceptance criteria
 
-- [ ] At 390 px, in both themes, for each fixture with at most two boxes in a row (the SPEC-0791 picture's shape; a chain of
+- [x] At 390 px, in both themes, for each fixture with at most two boxes in a row (the SPEC-0791 picture's shape; a chain of
       two records with a way back; a single column of four boxes with a link that skips a row and one that goes back up; and
       two boxes across over four rows, where A uses X and Y, both use Z, Z uses D, and A uses D), the frame does not scroll
       sideways and every box and arrow label lies inside it.
-- [ ] At 390 px, for the same fixtures, the leftmost box starts no more than 9 px right of the frame's left edge.
-- [ ] At 390 px, for the same fixtures, every link has its arrow, arrowhead and label, no label covers a box,
+- [x] At 390 px, for the same fixtures, the leftmost box starts no more than 9 px right of the frame's left edge.
+- [x] At 390 px, for the same fixtures, every link has its arrow, arrowhead and label, no label covers a box,
       and no two labels overlap.
-- [ ] At 1440 px the two-across fixture keeps its three columns: its leftmost box starts more than 50 px right of the
+- [x] At 1440 px the two-across fixture keeps its three columns: its leftmost box starts more than 50 px right of the
       frame's left edge. The inline grid places that `tests/js/pictures.test.js` asserts are unchanged, and every new CSS
       rule is inside the narrow-screen media query.
-- [ ] `--u`, `--c` and the classes `few`, `one` and `lane` are as described for a two-across picture, a two-record chain, a
+- [x] `--u`, `--c` and the classes `few`, `one` and `lane` are as described for a two-across picture, a two-record chain, a
       single column and the four-row two-across fixture; a picture with three boxes in a row has `--u` 3 and neither `few`
       nor `one`.
-- [ ] A picture with three or more boxes in a row still scrolls inside its own frame where it is too wide, and the page does
+- [x] A picture with three or more boxes in a row still scrolls inside its own frame where it is too wide, and the page does
       not scroll sideways at 390 px.
 
 ## Test plan
@@ -136,6 +136,41 @@ the height of a chain's arrows, only when the labels wrap, so the wider screen i
   because no Chromium is installed; if it ran, look at a 390 px screenshot of the SPEC-0791 shape and record what it shows.
 - **Regression guard:** the existing tests in `tests/js/pictures.test.js` pass unchanged, and the project's gates pass.
 
+### Test record (2026-12-27)
+
+- `node --test tests/js/pictures.test.js`: 13 passed.
+- `uv run pytest -q -n 4 tests/test_dashboard_layout.py tests/test_dashboard_page_logic.py`: 104 passed, 8 failed. All 8 were
+  `test_an_app_js_edit_selects_the_node_driving_tests`, which hit its 60 s limit on a loaded box.
+  `uv run pytest -q -n 0 tests/test_dashboard_page_logic.py` then passed all 24.
+- The browser tests ran (Chromium is installed), they were not skipped.
+- A 390 px screenshot of the SPEC-0791 shape shows two boxes side by side from the left edge, the third centered under them and
+  the fourth under that. Nothing is cut off. The long label sits left of its arrow on three lines and covers no line or box.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: clean. The affected tests were left to gating.
+
+Tests by criterion, with `L` = `tests/test_dashboard_layout.py` and `J` = `tests/js/pictures.test.js`:
+
+- AC1, AC2, AC3: `L::test_a_picture_at_most_two_across_fits_a_phone_from_the_left`
+- AC4: the same test (1440 px), `L::test_the_narrow_picture_rules_stay_inside_the_media_query`, and `J`: "a narrow screen gets
+  the occupied columns, each box's place in them and the classes" (inline places)
+- AC5: the same `J` test
+- AC6: `L::test_pictures_have_their_arrows_fit_a_phone_and_follow_the_theme[data-chain]`
+
+### As shipped (2026-12-27)
+
+The "about" widths were tuned, and these differ from the Design:
+
+- The space between two boxes of a row is 3rem, 6rem in a chain (its labels wrap between the boxes) and .75rem in a grid with
+  class `lane`. The last is too narrow for an arrow, so a passing arrow always takes the lane, where its label fits.
+- Only a chain has arrows between boxes of one row, so only a `few` chain has room above its first row, and also under it. The
+  label of the way there hangs under its line when there is a way back; the arrows themselves do not move.
+- A wrapped label is at most 5.6rem wide between two boxes, 8rem beside a vertical line and 4.25rem in the lane. Boxes of a
+  `few` grid have slightly less side padding.
+- `pictures.js` places one-line labels before wrapped ones and tries more places for a wrapped one, taken from its measured
+  height and width. With nothing wrapped, as on a wider screen, the placing is as before.
+- The system map of [SPEC-0800](./0800-pictures-in-specs-step-3b-the-dashboard-shows-a.md), merged while this was
+  built, is drawn by the same code, so the narrow-screen values and rules apply to it too: a map view at most two
+  boxes across fits a phone, and a wider one still scrolls inside its frame.
+
 ## Rollout / migration
 
 No data moves. The change shows when the dashboard runs the new code.
@@ -146,11 +181,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

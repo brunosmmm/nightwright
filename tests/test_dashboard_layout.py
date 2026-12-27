@@ -1598,8 +1598,17 @@ setTimeout(function () {
     var frames = Array.from(document.querySelectorAll("#ideas .frame"), function (f) {
       var boxes = Array.from(f.querySelectorAll(".bx"), function (b) { return b.getBoundingClientRect(); });
       var labels = Array.from(f.querySelectorAll(".lb"));
-      var marked = f.querySelector(".bx.mk, .ord .end");
-      return { lines: f.querySelectorAll("path.w").length, tips: f.querySelectorAll("path.tp").length,
+      var marked = f.querySelector(".bx.mk, .ord .end"), own = f.getBoundingClientRect();
+      var rects = labels.map(function (l) { return l.getBoundingClientRect(); });
+      var outside = function (r) {
+        return r.left < own.left - .5 || r.right > own.right + .5 || r.top < own.top - .5 || r.bottom > own.bottom + .5;
+      };
+      return {
+        outside: boxes.concat(rects).filter(outside).length,
+        overlapping: rects.filter(function (r, i) {
+          return rects.slice(i + 1).some(function (q) { return meets(r, q); });
+        }).length,
+        left: boxes.length ? Math.min.apply(null, boxes.map(function (b) { return b.left; })) - own.left : null, lines: f.querySelectorAll("path.w").length, tips: f.querySelectorAll("path.tp").length,
         labels: labels.map(function (l) { return l.textContent; }).sort(),
         covering: labels.filter(function (l) {
           var r = l.getBoundingClientRect();
@@ -1690,6 +1699,8 @@ def test_pictures_have_their_arrows_fit_a_phone_and_follow_the_theme(header_snap
                 assert seen["covering"] == 0 and seen["clipped"] == 0, at
                 if width > 760:
                     assert seen["spill"] <= 0, at                 # in one look on a desktop
+                elif picture is CHAIN_PICTURE:
+                    assert seen["spill"] > 0, at       # SPEC-0801: three across still scrolls
             colors[scheme, width] = [seen["colors"] for seen in got["frames"]]
     for width in (1440, 390):
         for light, dark in zip(colors["light", width], colors["dark", width]):
@@ -1766,3 +1777,66 @@ def test_the_system_map_draws_every_link_and_never_scrolls_sideways(header_snaps
             assert got["covering"] == 0, (width, got)
             colors[scheme] = got["colors"]
     assert all(a != b for a, b in zip(colors["light"], colors["dark"])), colors
+
+
+# SPEC-0801: at most two boxes in a row. The labels of four words are close to the 40-character limit.
+def _change(title, links):
+    names = dict.fromkeys(n for link in links for n in link[:2])
+    return {"type": "design change", "title": title, "parts": [{"name": n} for n in names], "links": links}
+
+
+TWO_ACROSS = _change("Two parts use one, which uses another", [
+    ["Spec writer", "Spec checker", "sends structured progress notifications"],
+    ["Implementer", "Spec checker", "asks"], ["Spec checker", "Dashboard", "shows"]])
+TWO_CHAIN = {
+    "type": "stored data", "title": "An idea and a spec point at each other",
+    "records": [{"name": "Idea", "where": "ideas file"}, {"name": "Spec", "where": "docs/specs"}],
+    "links": [["Idea", "Spec", "becomes exactly one governing"],
+              ["Spec", "Idea", "remembers its originating thought"]]}
+ONE_COLUMN = _change("One column with arrows past its rows", [
+    ["Launcher", "Wrapper", "starts"], ["Wrapper", "Agent", "runs"], ["Agent", "Report", "writes"],
+    ["Launcher", "Agent", "watches"], ["Report", "Launcher", "answers"]])
+FOUR_ROWS = _change("Two across over four rows", [
+    ["Queue", "Writer", "starts"], ["Queue", "Checker", "starts"], ["Writer", "Store", "saves"],
+    ["Checker", "Store", "reads"], ["Store", "Dashboard", "feeds"], ["Queue", "Dashboard", "tells"]])
+
+
+@pytest.mark.parametrize("pictures", [(TWO_ACROSS, TWO_CHAIN), (ONE_COLUMN, FOUR_ROWS)],
+                         ids=["across-chain", "column-rows"])
+def test_a_picture_at_most_two_across_fits_a_phone_from_the_left(header_snapshot, tmp_path, pictures):
+    """SPEC-0801: at 390 px no sideways scroll, boxes start at the frame's left edge, every link has
+    its arrow and a label that covers nothing and lies in the frame; 1440 px keeps three columns."""
+    for scheme in ("light", "dark"):
+        doc = page(header_snapshot, PICTURES_MEASURE, stored=scheme, idea=pictured_idea(list(pictures)))
+        (tmp_path / f"{scheme}.html").write_text(doc, encoding="utf-8")
+        for width in (1440, 390):
+            frame = tmp_path / f"frame-{scheme}{width}.html"
+            frame.write_text(
+                '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+                'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+                'p.textContent = e.data; });</script>'
+                f'<iframe src="{scheme}.html" style="border:0;width:{width}px;height:844px"></iframe></body>',
+                encoding="utf-8")
+            got = measure(frame, max(width, 800))
+            at = (scheme, width, got)
+            assert got["scroll"] <= got["view"] and got["over"] <= 0, at
+            assert len(got["frames"]) == 2, at
+            for picture, seen in zip(pictures, got["frames"]):
+                links = picture["links"]
+                assert (seen["lines"], seen["tips"]) == (len(links), len(links)), at
+                assert seen["labels"] == sorted(link[2] for link in links), at
+                if width <= 760:
+                    assert seen["covering"] == 0 and seen["clipped"] == 0, at
+                    assert seen["spill"] <= 0 and seen["outside"] == 0, at
+                    assert 0 <= seen["left"] <= 9 and seen["overlapping"] == 0, at
+                elif picture is TWO_ACROSS or picture is FOUR_ROWS:
+                    assert seen["left"] > 50, at
+
+
+def test_the_narrow_picture_rules_stay_inside_the_media_query():
+    """SPEC-0801: a wider screen gets none of the rules that read --u, --c, few or one."""
+    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    start = css.rindex("@media (max-width: 47.5em)", 0, css.index("var(--u)"))
+    end = css.index("\n}", start)
+    for name in ("var(--u)", "var(--c)", ".g.few", ".g.one", ".lb.far", ".lb.vt { max-width"):
+        assert name in css[start:end] and name not in css[:start] + css[end:], name
