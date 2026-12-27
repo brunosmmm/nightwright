@@ -1,4 +1,6 @@
-"""SPEC-0719: a person applies the park judge's `implement` or `defer` suggestion, and undoes it.
+"""SPEC-0719: a person applies the park judge's `implement`, `defer` or `rework` suggestion, and
+undoes it. `rework` (SPEC-0722) sets `state.judge_rework` until the rewrite is accepted: it is
+reviewed beside the old criteria and `rework_problems` runs on every accept path.
 
 `apply_blockers` is read-only and says why the latest judgement may not be applied. `apply` goes
 through the resume path (the one caller that skips the SPEC-0468 allowlist) and records the
@@ -11,9 +13,13 @@ changed since. A choice applies at most once per campaign.
 from __future__ import annotations
 
 import copy
+import difflib
 import hashlib
 import os
+import re
 from pathlib import Path
+
+import yaml
 
 from .. import postmerge as PM
 from ..specmeta import split_frontmatter
@@ -23,9 +29,14 @@ from . import decisions as DEC
 from . import gitops as git
 from . import park_judge as PJ
 from . import project as P
+from . import spec_write as SW
 from . import store
 
-TRANSITIONS = {"defer": "CLOSING", "implement": "IMPLEMENTING"}
+TRANSITIONS = {"defer": "CLOSING", "implement": "IMPLEMENTING", "rework": "SPEC_WRITING"}
+REWORK_REVIEW_MAX = 2
+REWORK_BEFORE = "rework_before.md"
+REWORK_GUARD = "rework_guard.md"
+_REWORK_HEAD = "Park judge (a model, not a person): rework — "
 UNDO_PARK = "judgement_undone"
 _FULL_UNDO = ("PARKED", "QUEUED", "WAITING")
 
@@ -139,6 +150,8 @@ def apply_blockers(cfg, state: dict, record: dict | None, by: str) -> list[str]:
     text = PJ._spec_text(state)
     if choice == "defer" and text is not None:
         out += _defer_codes(state, text)
+    if choice == "rework":
+        out += _rework_codes(cfg, state, rec)
     if choice == "implement" and text is not None:
         marked = {c["key"] for c in PJ.criteria(text) if c["marked"]}
         named = _named(rec)
@@ -155,6 +168,351 @@ def _implement_note(state: dict, rec: dict) -> str:
             f"Named criteria: {listed}\n"
             "Meet them by more work or by running the check. Do not tick or attest a check that "
             "was not run. Do not edit, remove or mark a criterion.")
+
+
+# ---- rework (SPEC-0722) -----------------------------------------------------------------------
+
+def rework_note(reason: str, acs: list, before: str) -> str:
+    old = {c["key"]: c["text"] for c in PJ.criteria(before)}
+    listed = "; ".join(f"{a} (old text: {old.get(a, '?')})" for a in acs)
+    return (f"{_REWORK_HEAD}{PM.one_line(reason or '')}\n"
+            f"Named criteria: {listed}\n"
+            "Rewrite only those criteria and keep what they ask for. Set the front-matter "
+            "`status` to `proposed`. Tick nothing, add no "
+            "`(post-merge)` marker, keep every Definition of done box, and leave the Test plan "
+            "alone unless a named criterion requires a change.")
+
+
+def other_notes(state: dict) -> list:
+    """The brief's human notes that are not the rework note."""
+    notes = (state.get("pending_brief") or {}).get("human_notes") or []
+    return [n for n in notes if not str(n).startswith(_REWORK_HEAD)]
+
+
+def rework_entry(state: dict) -> dict | None:
+    return next((e for e in reversed(entries(state))
+                 if e.get("choice") == "rework" and e.get("status") == "applied"), None)
+
+
+def _saved(cfg, state: dict, name: str, sha: str | None) -> bytes | None:
+    """A snapshot of the apply from the campaign directory, None when missing or changed."""
+    path = store.campaign_dir(cfg, state["id"]) / name
+    try:
+        if path.is_symlink():
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return data if hashlib.sha256(data).hexdigest() == sha else None
+
+
+def before_text(cfg, state: dict) -> str | None:
+    data = _saved(cfg, state, REWORK_BEFORE, (rework_entry(state) or {}).get("before_sha256"))
+    return None if data is None else data.decode("utf-8", "replace").replace("\r\n", "\n")
+
+
+def carry_note(cfg, state: dict) -> None:
+    """Every writer brief built while the rework is unaccepted carries the note, once."""
+    before = before_text(cfg, state)
+    if before is None:
+        raise ValueError(f"{REWORK_BEFORE} is missing or changed; undo the rework "
+                         f"({undo_command(state['id'])})")
+    rework = state["judge_rework"]
+    brief = state.get("pending_brief") or {"source": "human", "fix_brief": None,
+                                           "must_fix": [], "human_notes": []}
+    state["pending_brief"] = brief
+    brief["human_notes"] = [*other_notes(state),
+                            rework_note(rework.get("reason"), rework.get("acs") or [], before)]
+
+
+def _body(text: str) -> str:
+    try:
+        return split_frontmatter(text)[1] or ""
+    except (ValueError, yaml.YAMLError):
+        return text
+
+
+def _section(text: str, title: str) -> list[str]:
+    """The lines of the `## title` section(s), fenced lines included."""
+    out, inside, fence = [], False, False
+    for line in _body(text).splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        elif not fence and line.startswith("## "):
+            inside = line[3:].strip() == title
+        if inside:
+            out.append(line.rstrip())
+    while out and not out[-1]:
+        out.pop()
+    return out
+
+
+def _dod_boxes(text: str) -> list[dict]:
+    lines = _section(text, "Definition of done")[1:]
+    return PM.criteria("\n".join(["## Acceptance criteria", *lines]))
+
+
+def rework_problems(before: str, after: str, acs, *, reviewed: bool) -> list[str]:
+    """Pure: what a rewrite changed that it may not. `reviewed`: the accept rests on a review of
+    that exact file or on a human waiver, so the Test plan is the reviewer's question."""
+    named, out = set(acs), []
+    old, new = PJ.criteria(before), PJ.criteria(after)
+    if len(new) < len(old):
+        out.append(f"the spec has {len(new)} criteria, it had {len(old)}")
+    for i, c in enumerate(new):
+        was = old[i] if i < len(old) else None
+        key = c["key"]
+        if was and key not in named and any(c[k] != was[k] for k in ("text", "marked", "ticked")):
+            out.append(f"{key} is not a named criterion and its text, marker or tick changed")
+        if c["marked"] and not (was and was["marked"]):
+            out.append(f"{key} gained a (post-merge) marker")
+        if c["ticked"] and not (was and was["ticked"]):
+            out.append(f"{key} is newly ticked")
+        elif c["ticked"] and c["text"] != was["text"]:
+            out.append(f"{key} was reworded and is still ticked")
+    boxes, at = _dod_boxes(after), 0
+    matched = set()
+    for was in _dod_boxes(before):
+        hit = next((i for i in range(at, len(boxes)) if boxes[i]["text"] == was["text"]), None)
+        if hit is None:
+            out.append(f"Definition of done box removed, reworded or moved: {was['text']}")
+            continue
+        at = hit + 1
+        if was["ticked"] or not boxes[hit]["ticked"]:
+            matched.add(hit)
+    out += [f"Definition of done box newly ticked: {b['text']}"
+            for i, b in enumerate(boxes) if b["ticked"] and i not in matched]
+    if not reviewed and _section(before, "Test plan") != _section(after, "Test plan"):
+        out.append("the Test plan changed and no review saw this file")
+    return out
+
+
+def check_rework(cfg, state: dict, *, reviewed: bool, after: str | None = None) -> list[str]:
+    """`rework_problems` of the campaign's spec (or `after`); fails closed."""
+    before = before_text(cfg, state)
+    after = PJ._spec_text(state) if after is None else after
+    if before is None or after is None:
+        return [f"the spec or {REWORK_BEFORE} cannot be read"]
+    return rework_problems(before, after.replace("\r\n", "\n"),
+                           (state.get("judge_rework") or {}).get("acs") or [], reviewed=reviewed)
+
+
+def problem_findings(problems: list[str]) -> list[dict]:
+    return [{"severity": "must_fix", "title": f"rework check: {p}", "detail": p,
+             "suggested_fix": "restore what a rework may not change"} for p in problems]
+
+
+def rework_verdict(cfg, state: dict, verdict: dict) -> dict:
+    """An `approve` with a `must_fix` finding or a failed code check counts as `revise`."""
+    if verdict.get("verdict") != "approve":
+        return verdict
+    findings = list(verdict.get("findings") or [])
+    problems = check_rework(cfg, state, reviewed=True)
+    if not problems and not any(f.get("severity") == "must_fix" for f in findings):
+        return verdict
+    return {**verdict, "verdict": "revise", "findings": findings + problem_findings(problems)}
+
+
+def reviews_since_apply(cfg, state: dict) -> list[dict]:
+    cid = state["id"]
+    start = max((e.get("seq") or 0 for e in
+                 store.read_ledger(cfg, cid, types=["judgement_applied"])
+                 if e.get("choice") == "rework"), default=0)
+    return [e for e in store.read_ledger(cfg, cid, types=["spec_review"])
+            if e.get("spec_sha256") and (e.get("seq") or 0) > start]
+
+
+def review_section(cfg, state: dict) -> str:
+    """What the `spec_reviewer` of an unaccepted rework is told beside the spec."""
+    rework = state["judge_rework"]
+    before = before_text(cfg, state)
+    if before is None:
+        raise ValueError(f"{REWORK_BEFORE} is missing or changed")
+    after = PJ._spec_text(state) or ""
+    old = {c["key"]: c["text"] for c in PJ.criteria(before)}
+    named = "\n".join(f"- {a}: {old.get(a, '?')}" for a in rework.get("acs") or [])
+    diff = []
+    for title in ("Acceptance criteria", "Definition of done", "Test plan"):
+        diff += difflib.unified_diff(_section(before, title), _section(after, title),
+                                     f"before: {title}", f"now: {title}", lineterm="")
+    return ("## Rework of named criteria\n\n"
+            "This spec was rewritten after code already existed. Judge's reason (a model's "
+            f"claim, not a fact): {PM.one_line(rework.get('reason') or '')}\n\n"
+            f"Named criteria, old text:\n{named}\n\n"
+            "Diff against the text before the rework:\n\n```diff\n"
+            + ("\n".join(diff) or "(no difference)") + "\n```\n\n"
+            "Report as `must_fix` any criterion that is weaker, replaced or no longer asks for "
+            "the same result, and any Test plan change that no named criterion requires.")
+
+
+def finishable_accept(cfg, state: dict) -> dict | None:
+    """The review precheck's result when the last review since apply approved the current text
+    (an accept failed, before or after its commit); None: the reviewer runs."""
+    from . import queue as Q
+    got = reviews_since_apply(cfg, state)
+    if not got or got[-1].get("verdict") != "approve":
+        return None
+    last, wt, rel = got[-1], _worktree(state), _rel(state)
+    if Q._spec_sha(Path(wt) / rel) == last["spec_sha256"]:
+        return {"approved": last}
+    head = git.git(wt, "show", f"HEAD:{rel}", binary=True).stdout
+    sha = git.git(wt, "log", "-n", "1", "--format=%H", "HEAD", "--", rel).stdout.strip()
+    before = git.git(wt, "show", f"{sha}~1:{rel}", check=False, binary=True)
+    if before.returncode or not Q._spec_snapshot_bytes_match_hash(before.stdout,
+                                                                  last["spec_sha256"]):
+        return None
+    now, was = (Q._spec_bytes_as_text(b) for b in (head, before.stdout))
+    if (split_frontmatter(now)[0] or {}).get("status") != "accepted" \
+            or Q._without_status_lines(now) != Q._without_status_lines(was):
+        return None
+    return {"accepted": True}
+
+
+def record_commits(state: dict, shas) -> None:
+    """The queue's own commits under a standing rework; undo judges them by their net result."""
+    entry = rework_entry(state)
+    if entry is not None:
+        entry["commits"] = list(dict.fromkeys([*(entry.get("commits") or []),
+                                               *(s for s in shas if s)]))
+
+
+def record_run_commits(state: dict, head_before: str) -> None:
+    out = git.git(_worktree(state), "rev-list", f"{head_before}..HEAD").stdout
+    record_commits(state, out.split())
+
+
+def implementer_brief(state: dict) -> dict:
+    acs = ", ".join((state.get("judge_rework") or {}).get("acs") or [])
+    return {"source": "spec_review", "rework": True,
+            "fix_brief": (f"The acceptance criteria {acs} were rewritten after a park (park judge "
+                          "rework) and the new text was accepted. Work to the spec as it is now."),
+            "must_fix": [], "human_notes": other_notes(state)}
+
+
+def _base_has_spec(state: dict) -> bool:
+    """The base branch (local or of a remote) has the spec file or its number; unknown: True."""
+    wt, rel = _worktree(state), _rel(state)
+    base = (state.get("repo") or {}).get("base")
+    number = re.match(r"(\d+)-", Path(rel).name)
+    try:
+        refs = git.git(wt, "for-each-ref", "--format=%(refname)", f"refs/heads/{base}",
+                       f"refs/remotes/*/{base}").stdout.split()
+        if not base or not refs:
+            return True
+        for ref in refs:
+            names = git.git(wt, "ls-tree", "-r", "--name-only", "-z", ref, "--",
+                            "docs/specs/").stdout.split("\0")
+            if rel in names or (number and any(
+                    Path(n).name.startswith(f"{number[1]}-") for n in names if n)):
+                return True
+    except (git.GitError, OSError):
+        return True
+    return False
+
+
+def _guard_copy(cfg, state: dict) -> bytes | None:
+    """The spec-change guard's copy (`spec_at_open.md`) when it is trusted."""
+    from . import close as CL
+    from . import queue as Q
+    cdir = store.campaign_dir(cfg, state["id"])
+    path = cdir / CL.SPEC_AT_OPEN
+    if not CL._spec_at_open_trusted(cfg, state, path):
+        return None
+    data, err = Q._read_spec_at_open_snapshot_bytes(cdir, path)
+    return None if err else data
+
+
+def _spec_drifted(cfg, state: dict) -> bool:
+    from .close import spec_drift
+    data, text = _guard_copy(cfg, state), PJ._spec_text(state)
+    if data is None or text is None:
+        return True
+    try:
+        return bool(spec_drift(data.decode("utf-8").replace("\r\n", "\n"),
+                               text.replace("\r\n", "\n")))
+    except (ValueError, yaml.YAMLError):
+        return True
+
+
+def _rework_codes(cfg, state: dict, rec: dict) -> list[str]:
+    out = []
+    if _base_has_spec(state):
+        out.append("spec_on_base")
+    keys = {c["key"] for c in PJ.criteria(PJ._spec_text(state) or "")}
+    if not _named(rec) or not set(_named(rec)) <= keys:
+        out.append("rework_no_criteria")
+    if _spec_drifted(cfg, state):
+        out.append("spec_drifted")
+    return out
+
+
+def _save_rework(cfg, state: dict, rec: dict, entry: dict) -> None:
+    """Under the item lock: the two snapshots, what undo restores and `judge_rework`."""
+    cdir = store.campaign_dir(cfg, state["id"])
+    before = (Path(_worktree(state)) / _rel(state)).read_bytes()
+    for name, data, key in ((REWORK_BEFORE, before, "before_sha256"),
+                            (REWORK_GUARD, _guard_copy(cfg, state), "guard_sha256")):
+        path = cdir / name
+        path.unlink(missing_ok=True)
+        path.write_bytes(data)
+        entry[key] = hashlib.sha256(data).hexdigest()
+    entry.update(commits=[], sha256_at_open=(state.get("spec") or {}).get("sha256_at_open"),
+                 spec_review=copy.deepcopy(state.get("spec_review")),
+                 admission=state.get("admission"))
+    state["judge_rework"] = {"cause": entry["cause"], "run_id": entry["run_id"],
+                             "acs": _named(rec), "reason": rec.get("reason"), "reviews": 0}
+
+
+def _undo_rework(cfg, state: dict, entry: dict, events: list) -> None:
+    """Restore the spec (and the generated files), the guard's copy and the state values."""
+    from . import close as CL
+    from . import queue as Q
+    cid, wt, rel = state["id"], _worktree(state), _rel(state)
+    try:
+        regen = (P.project_config(cfg, state.get("project")).get("merge") or {}).get("regenerate")
+    except ValueError:
+        regen = []
+    regen = regen or []
+    snap = {"head_before": git.rev_parse(wt), "path": rel, "untracked_before": SW.untracked(wt)}
+    paths = [rel, *(e["path"] for e in regen)]
+    message = f"nw({cid}): undo park judge rework"
+    try:
+        git.git(wt, "restore", f"--source={entry['head']}", "--staged", "--worktree", "--", rel)
+        problems, generated = SW.regenerate(wt, regen, snap)
+        failed = [p for p in problems if p.startswith("regenerate ")]
+        if failed:
+            raise ValueError("; ".join(failed))
+        sha = SW.commit_staged(wt, [rel, *generated], message)
+    except (git.GitError, ValueError, OSError):
+        for path in paths:
+            git.git(wt, "restore", "--source=HEAD", "--staged", "--worktree", "--", path,
+                    check=False)
+        raise
+    if sha:
+        entry["commits"] = [*(entry.get("commits") or []), sha]
+        events.append(("commit", {"sha": sha, "message": message}))
+        state["repo"]["head"] = git.rev_parse(wt)
+    spec, cdir = state["spec"], store.campaign_dir(cfg, cid)
+    data = _saved(cfg, state, REWORK_GUARD, entry.get("guard_sha256"))
+    err = Q._replace_spec_at_open_snapshot(cdir, cdir / CL.SPEC_AT_OPEN, data, spec)
+    if err:
+        raise ValueError(err)
+    spec["sha256_at_open"] = entry.get("sha256_at_open")
+    for key in ("spec_review", "admission"):
+        if entry.get(key) is None:
+            state.pop(key, None)
+        else:
+            state[key] = entry[key]
+    state.pop("judge_rework", None)
+    brief = state.get("pending_brief")
+    if brief:
+        brief["human_notes"] = other_notes(state)
+        if brief.get("rework"):
+            brief.update(fix_brief=None, must_fix=[])
+            for key in ("write_problems", "suggested_splits"):
+                brief.pop(key, None)
+        if not any(brief.get(k) for k in ("human_notes", "fix_brief", "must_fix")):
+            state["pending_brief"] = None
 
 
 def undo_command(cid: str) -> str:
@@ -175,6 +533,8 @@ def apply(cfg, cid: str, *, by: str = "human", write: bool = False) -> dict:
     if not write:
         return out
     note = _implement_note(state, rec) if choice == "implement" else None
+    if choice == "rework":
+        note = rework_note(rec.get("reason"), _named(rec), PJ._spec_text(state) or "")
     request = DEC.validate_request(
         "resume", f"park_judge.apply.{choice}",
         f"applied the park judge's {choice} suggestion (run {rec.get('run_id') or '-'}). "
@@ -198,6 +558,8 @@ def apply(cfg, cid: str, *, by: str = "human", write: bool = False) -> dict:
         if choice == "defer":
             st["judge_defer"] = {"cause": rec["cause"], "sha256": [
                 c["sha256"] for c in PJ.criteria(PJ._spec_text(st)) if not c["ticked"]]}
+        if choice == "rework":
+            _save_rework(cfg, st, current, st["applied_judgements"][-1])
 
     plan = Q.plan_resume(cfg, cid, to=to, note=note, by=by, skip_allowlist=True)
     plan["under_lock"] = under_lock
@@ -230,6 +592,11 @@ def undo_blockers(cfg, state: dict, by: str) -> list[str]:
         out.append("active")
     if Q._open_runs(cfg, cid):
         out.append("run_open")
+    entry = _standing(state)
+    if entry and entry.get("choice") == "rework" and st != "HANDED_OFF" and any(
+            _saved(cfg, state, name, entry.get(key)) is None
+            for name, key in ((REWORK_BEFORE, "before_sha256"), (REWORK_GUARD, "guard_sha256"))):
+        out.append("snapshot_missing")
     return out
 
 
@@ -348,10 +715,11 @@ def _changed_since(state: dict, entry: dict) -> list[str]:
     ours = {f"nw({cid}): {s}" for s in _QUEUE_SUBJECTS} if entry["choice"] == "defer" else set()
     try:
         paths = names("diff", head) | names("diff", head, "HEAD")
+        counted_net = set(entry.get("commits") or [])        # SPEC-0722
         log = git.git(wt, "log", "--format=%H%x09%s", f"{head}..HEAD").stdout
         for line in log.splitlines():
             sha, _, subject = line.partition("\t")
-            if subject not in ours:
+            if subject not in ours and sha not in counted_net:
                 paths |= names("diff-tree", "-r", "--no-commit-id", sha)
         then, now = entry.get("untracked") or {}, _untracked(wt)
         paths |= {p for p in {*then, *now} if p not in then or p not in now or then[p] != now[p]}
@@ -393,6 +761,8 @@ def undo(cfg, cid: str, *, by: str = "human", write: bool = False) -> dict:
         if not handed:
             if choice == "implement":
                 _drop_note(cfg, st, entry)
+            elif choice == "rework":
+                _undo_rework(cfg, st, entry, events)
             else:
                 kept = _undo_defer(cfg, st, entry, events)
             changed = _changed_since(st, entry)

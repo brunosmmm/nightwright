@@ -2185,8 +2185,8 @@ def attach(queue_group):
     @queue_group.command("apply-judgement")
     @_judgement_options
     def queue_apply_judgement(cfg, campaign, by, do_write, as_json):
-        """Apply the park judge's latest `implement` or `defer` suggestion (SPEC-0719). For a
-        person only."""
+        """Apply the park judge's latest `implement`, `defer` or `rework` suggestion (SPEC-0719,
+        SPEC-0722). For a person only."""
         _judgement(cfg, "apply", campaign, by, do_write, as_json)
 
     @queue_group.command("undo-judgement")

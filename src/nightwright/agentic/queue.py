@@ -323,7 +323,8 @@ def plan_step(state: dict, profile: dict, project_cfg: dict | None = None, *, re
         return Step("write_spec", persona="spec_writer")
     if st == "SPEC_WRITING":
         # SPEC-0215: the spec writer writes (no spec yet) or revises (findings in the brief)
-        if (state.get("spec") or {}).get("id") and not state.get("pending_brief"):
+        if (state.get("spec") or {}).get("id") and not state.get("pending_brief") \
+                and not state.get("judge_rework"):
             return Step("park", reason="spec_review_unavailable", resume_to="SPEC_WRITING",
                         detail="nothing to revise; resume with --note to have the writer revise")
         blocked, budget = _cap_blocks(state, profile, "spec_writer", **cap_kw)
@@ -775,6 +776,8 @@ ADVERSARIAL_REVIEWER = "adversarial_reviewer"
 _WAIVER_LEDGER_NOTE = "conductor waived advisory-only review (0 major, 0 must_fix)"
 _WAIVER_SENTENCE = "Waived by the conductor: advisory-only review (0 major, 0 must_fix findings)."
 _UNCHANGED_SPEC_REVIEW_DETAIL = "the revision did not change the spec"
+_REWORK_LIMIT_DETAIL = "rework review limit reached"       # SPEC-0722
+_REWORK_WAIVE_RULE = "park_judge.waive.rework"
 # The fixed head of `decide_reviews`' park detail; the brief after it is free text, and so is the
 # whole tail of a failing-gates `loop_exhausted` park.
 _CONFORMANCE_LOOP_EXHAUSTED_RE = re.compile(
@@ -2465,6 +2468,8 @@ def worktree_resume_state(state: dict, worktree: Path) -> tuple[str | None, str 
     if not isinstance(fm, dict):
         return None, f"spec file unreadable at {spec_path}: front matter is not a mapping"
     status = str(fm.get("status") or "").strip()
+    if state.get("judge_rework"):                   # SPEC-0722: only the spec phase until accept
+        return ("SPEC_REVIEW" if status == "proposed" and not pending else "SPEC_WRITING"), None
     if status in ("accepted", "in-progress"):
         if admission == "revise_pending":
             return "SPEC_WRITING", None
@@ -3197,6 +3202,9 @@ def _prepare_run(ctx: _Ctx, state: dict, persona: str, step: Step | None = None)
         previous, extra = _previous_runs(cfg, state, persona), None
     req = PS.build_request(cfg, profile, pcfg, state, persona, run_dir=run_dir, previous=previous,
                            extra=extra, invariant=invariant)
+    if persona == "spec_reviewer" and state.get("judge_rework"):        # SPEC-0722
+        from . import park_apply as PA
+        req = replace(req, prompt=f"{req.prompt}\n\n{PA.review_section(cfg, state)}")
     budget = float(req.max_budget_usd)
     if persona == "conflict_resolver" and (state.get("closing") or {}).get("resolve") is not None:
         # SPEC-0303: remember whether only the close allowance let this run start (plan_step is
@@ -3278,7 +3286,8 @@ def _prepare_spec_write(ctx: _Ctx, state: dict) -> dict:
                              "worktree, then resume")
         if state.get("kind") == "split":                        # SPEC-0290, before `amend`/`revise`
             mode, number, path, split_sw = _prepare_split_part(ctx, state, worktree)
-        elif state.get("admission") == "revise_pending":        # SPEC-0279, before `revise`
+        elif state.get("admission") == "revise_pending" \
+                and not state.get("judge_rework"):              # SPEC-0279, before `revise`
             mode, number, path = "amend", int(str(spec["id"])[5:]), spec["rel_path"]
         elif spec.get("id"):
             mode, number, path = "revise", int(str(spec["id"])[5:]), spec["rel_path"]
@@ -3333,6 +3342,9 @@ def _prepare_spec_write(ctx: _Ctx, state: dict) -> dict:
         except OSError as e:
             raise ValueError(f"cannot remove the leftover {path}: {e}") from e
     state["spec_write"] = sw                                    # never join the baseline
+    if state.get("judge_rework"):                               # SPEC-0722
+        from . import park_apply as PA
+        PA.carry_note(ctx.cfg, state)
     brief = state.get("pending_brief")
     spec_id = SW.spec_id_of(number)
     extra = {}
@@ -3592,6 +3604,10 @@ def _spec_review_precheck(ctx: _Ctx, state: dict, step: Step) -> StepResult | No
         if not git.is_clean(worktree, untracked=False):
             res.spec_review = {"dirty": True}
             return res
+        if state.get("judge_rework"):           # SPEC-0722: reviewed whatever came before
+            from . import park_apply as PA
+            res.spec_review = PA.finishable_accept(ctx.cfg, state)
+            return res if res.spec_review else None
         # campaign history, not the spec's status, says whether a review phase may still accept:
         # a plain spec campaign, or one that already has `spec_accepted`, was accepted before
         # this phase and its close-guard baseline must not be reset (whatever the status now)
@@ -4478,6 +4494,11 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                       "sessions"):                               # SPEC-0556 (lean only)
                 if k in state:
                     current[k] = state[k]
+            if "judge_rework" in state:              # SPEC-0722: its commits and review count
+                current["applied_judgements"] = state.get("applied_judgements")
+                current["judge_rework"] = state["judge_rework"]
+                if current["judge_rework"] is None:
+                    del current["judge_rework"]
             for k in state.pop("_lean_copy", ()):            # SPEC-0553: the open's re-pick
                 current[k] = state[k]
             requested = current.get("park_requested")
@@ -4587,7 +4608,8 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             events.append(("note", {"text": f"resumed into existing worktree → {res.resumed_to}",
                                     "author": "queue"}))
             return finish(res.resumed_to, "resumed_worktree")
-        pending = state.get("admission") == "revise_pending"           # SPEC-0279
+        pending = state.get("admission") == "revise_pending" \
+            or bool(state.get("judge_rework"))              # SPEC-0279, SPEC-0722
         return finish("SPEC_WRITING" if has_no_spec(state) or pending else "IMPLEMENTING",
                       "opened")
 
@@ -5542,6 +5564,13 @@ def _apply_spec_write(ctx, state, counters, res, row, events, finish):
                 return finish("SPEC_WRITING", "spec_number_retry")
         return finish("PARKED", "spec_write_failed", park={
             "reason": "spec_write_failed", "detail": detail, **park_back})
+    rework = state.get("judge_rework")                                  # SPEC-0722
+    if rework and rework.get("reviews") and w["problems"] \
+            == [f"no change made to {(state.get('spec_write') or {}).get('path')}"] \
+            and w.get("mode") == "revise":
+        return finish("PARKED", "spec_review_exhausted", park={
+            "reason": "spec_review_exhausted", "detail": _UNCHANGED_SPEC_REVIEW_DETAIL,
+            **park_back})
     if w["problems"]:
         for problem in w["problems"]:
             events.append(("finding", {"persona": persona, "severity": "major",
@@ -5550,6 +5579,8 @@ def _apply_spec_write(ctx, state, counters, res, row, events, finish):
         brief = state.get("pending_brief") or {"source": "spec_write", "fix_brief": None,
                                                "must_fix": [], "human_notes": []}
         brief["write_problems"] = list(w["problems"])
+        if rework:
+            brief["rework"] = True
         state["pending_brief"] = brief
         counters["spec_write_retries"] = counters.get("spec_write_retries", 0) + 1
         if counters["spec_write_retries"] <= SPEC_WRITE_RETRY_MAX:
@@ -5574,6 +5605,9 @@ def _apply_spec_write(ctx, state, counters, res, row, events, finish):
     if w["sha"]:
         events.append(("commit", {"sha": w["sha"], "message": f"spec {sw['mode']} — {spec_id}"}))
     state.setdefault("repo", {})["head"] = w.get("head") or w["sha"]
+    if rework:
+        from . import park_apply as PA
+        PA.record_run_commits(state, sw["head_before"])
     link_error = None
     with store.item_lock(cfg, cid):
         on_disk = store.read_state(cfg, cid)
@@ -5670,9 +5704,13 @@ def _apply_spec_review(ctx, state, profile, counters, res, row, events, finish):
         failure = "the verdict does not match the schema"
     else:
         try:
+            verdict = rr.verdict
+            if state.get("judge_rework"):                               # SPEC-0722
+                from . import park_apply as PA
+                verdict = PA.rework_verdict(cfg, state, verdict)
             payload = SR.review_payload(
                 spec["id"], sr["sha"], model=str(persona_settings(profile, persona).get("model")),
-                cost_usd=rr.cost_usd, verdict=rr.verdict, root=worktree,
+                cost_usd=rr.cost_usd, verdict=verdict, root=worktree,
                 spec_path=Path(worktree) / spec["rel_path"], origin="campaign")
         except ValueError as e:
             failure = str(e)
@@ -5696,8 +5734,38 @@ def _apply_spec_review(ctx, state, profile, counters, res, row, events, finish):
     counters["spec_review_retries"] = 0
     if payload["verdict"] == "approve":
         return _accept_spec(ctx, state, counters, events, finish, committed=False, rnd=rnd)
-    state["pending_brief"] = _spec_review_brief(state, payload)
+    brief = _spec_review_brief(state, payload)
+    if state.get("judge_rework"):
+        return _rework_not_accepted(state, finish, brief, split=payload["verdict"] == "split")
+    state["pending_brief"] = brief
     return finish("SPEC_WRITING", "spec_revise")    # SPEC-0230: revised, then accepted unreviewed
+
+
+def _rework_not_accepted(state: dict, finish, brief: dict, *, split: bool = False):
+    """SPEC-0722: a review of a rework that does not accept: write and review again, or park at
+    a split or the review limit."""
+    from . import park_apply as PA
+    rework = dict(state["judge_rework"])
+    rework["reviews"] = int(rework.get("reviews") or 0) + 1
+    state["judge_rework"] = rework
+    state["pending_brief"] = {**brief, "rework": True}
+    if not split and rework["reviews"] < PA.REWORK_REVIEW_MAX:
+        return finish("SPEC_WRITING", "spec_revise")
+    return finish("PARKED", "spec_review_exhausted", park={
+        "reason": "spec_review_exhausted", "resume_to": "SPEC_WRITING",
+        "detail": "the review recommends splitting the reworked spec" if split
+        else _REWORK_LIMIT_DETAIL})
+
+
+def _rework_refused(state: dict, finish, problems: list[str]):
+    """SPEC-0722: an accept with no review of the file failed the code check."""
+    from . import park_apply as PA
+    state["pending_brief"] = {**_spec_review_brief(state, {
+        "verdict": "revise", "findings": PA.problem_findings(problems),
+        "rationale": "the rework failed the code check"}), "rework": True}
+    return finish("PARKED", "spec_review_exhausted", park={
+        "reason": "spec_review_exhausted", "resume_to": "SPEC_WRITING",
+        "detail": "rework check failed: " + "; ".join(problems)})
 
 
 def _spec_review_brief(state: dict, review: dict) -> dict:
@@ -5771,6 +5839,16 @@ def _accept_spec(ctx, state, counters, events, finish, *, committed: bool, rnd, 
     with store.item_lock(cfg, cid):
         if store.read_state(cfg, cid).get("state") != "SPEC_REVIEW":
             return finish("IMPLEMENTING", "spec_accepted")      # superseded: nothing is accepted
+        rework = state.get("judge_rework")                      # SPEC-0722
+        if rework:
+            from . import park_apply as PA
+            problems = PA.check_rework(cfg, state, reviewed=revision is None)
+            if problems and revision is not None:
+                return _rework_refused(state, finish, problems)
+            if problems:
+                return _rework_not_accepted(state, finish, _spec_review_brief(state, {
+                    "verdict": "revise", "findings": PA.problem_findings(problems),
+                    "rationale": "the rework failed the code check"}))
         if not committed:
             try:
                 head = _commit_accept(ctx, state, rnd, after_revision=revision is not None)
@@ -5778,6 +5856,8 @@ def _accept_spec(ctx, state, counters, events, finish, *, committed: bool, rnd, 
                 return exhausted(f"accept failed: {getattr(e, 'tail', None) or e}")
             events.append(("commit", {"sha": head, "message": f"accept {spec['id']}"}))
             state["repo"]["head"] = head
+            if rework:                  # recorded even when the bookkeeping below fails
+                PA.record_commits(state, [head])
         worktree = Path(state["repo"]["worktree"])
         rel = spec["rel_path"]
         data, read_err = _read_worktree_spec_bytes(worktree, rel)
@@ -5791,6 +5871,11 @@ def _accept_spec(ctx, state, counters, events, finish, *, committed: bool, rnd, 
         events.append(("spec_accepted", {"spec_id": spec["id"], "round": rnd}))
         state["pending_brief"] = (_revision_pending_brief(cfg, state, revision)
                                   if revision is not None else None)
+        if rework:
+            PA.record_commits(state, [git.git(worktree, "log", "-n", "1", "--format=%H", "HEAD",
+                                              "--", rel).stdout.strip()])
+            state["pending_brief"] = PA.implementer_brief(state)
+            state["judge_rework"] = None
         return finish("IMPLEMENTING", "spec_accepted")
 
 
@@ -5806,6 +5891,12 @@ def _finish_amend(cfg, state: dict, sw: dict, finish):
         detail = read_err or f"spec file missing at {worktree / rel}"
         return finish("PARKED", "spec_write_failed", park={
             "reason": "spec_write_failed", "detail": detail, "resume_to": "SPEC_WRITING"})
+    if state.get("judge_rework"):                               # SPEC-0722: unreachable
+        from . import park_apply as PA
+        problems = PA.check_rework(cfg, state, reviewed=False)
+        if problems:
+            return _rework_refused(state, finish, problems)
+        state["judge_rework"] = None
     cdir = store.campaign_dir(cfg, state["id"])
     snap_err = _replace_spec_at_open_snapshot(cdir, cdir / CL.SPEC_AT_OPEN, data, spec)
     if snap_err:
@@ -13167,7 +13258,12 @@ def classify_advisory_park(state: dict, profile: dict, spec_review=None) -> dict
                 "waived": _slim_findings(waived),
                 "left_advisory": _slim_findings(left_advisory)}
 
-    if reason == "spec_review_exhausted" and detail == _UNCHANGED_SPEC_REVIEW_DETAIL:
+    rework = state.get("judge_rework")                                  # SPEC-0722
+    waivable = detail == _UNCHANGED_SPEC_REVIEW_DETAIL \
+        or (rework and detail == _REWORK_LIMIT_DETAIL)
+    if rework and park.get("resume_to") != "SPEC_WRITING":
+        waivable = False
+    if reason == "spec_review_exhausted" and waivable:
         if not isinstance(spec_review, dict):
             return refuse("not an advisory-only review park")
         verdict = spec_review.get("verdict")
@@ -13197,7 +13293,9 @@ def classify_advisory_park(state: dict, profile: dict, spec_review=None) -> dict
 
 def _load_spec_review_for_park(cfg, state: dict) -> dict | None:
     park = state.get("park") or {}
-    if park.get("detail") != _UNCHANGED_SPEC_REVIEW_DETAIL:
+    details = (_UNCHANGED_SPEC_REVIEW_DETAIL,) \
+        + ((_REWORK_LIMIT_DETAIL,) if state.get("judge_rework") else ())
+    if park.get("detail") not in details:
         return None
     sr = state.get("spec_review") or {}
     sha = sr.get("sha")
@@ -13267,6 +13365,29 @@ def _unreviewed_head(state: dict, clf: dict) -> str | None:
     return f"HEAD {head[:12]} is not the reviewed commit {want[:12]}"
 
 
+def _waiting_notes(state: dict) -> list:
+    """The human notes no spec writer read; a rework's own note is not one (SPEC-0722)."""
+    from . import park_apply as PA
+    return PA.other_notes(state)
+
+
+def _refuse_rework_waiver(cfg, st: dict, clf: dict, *, by: str) -> None:
+    """SPEC-0722: before any write, a rework's review is waived by a human only, and the text
+    the waiver would commit passes the code check."""
+    if not st.get("judge_rework") or clf["target"] != "IMPLEMENTING":
+        return
+    if by != "human":
+        raise ValueError("a reworked spec's review is waived by a human only (--by human)")
+    from . import park_apply as PA
+    raw, err = _read_worktree_spec_bytes(Path(st["repo"]["worktree"]), st["spec"]["rel_path"])
+    if err or raw is None:
+        raise ValueError(err or "spec file missing")
+    new = _spec_raw_with_waiver(raw, by, clf["waived"], clf.get("left_advisory"))
+    problems = PA.check_rework(cfg, st, reviewed=True, after=_spec_bytes_as_text(new))
+    if problems:
+        raise ValueError("the rework check failed: " + "; ".join(problems))
+
+
 def _waive_classification(cfg, state: dict, profile: dict) -> dict:
     """`classify_advisory_park`, refused as well when an escalation is open, someone asked for a
     park, a human's note is unread, or HEAD is not what was reviewed."""
@@ -13281,7 +13402,7 @@ def _waive_classification(cfg, state: dict, profile: dict) -> dict:
         why = f"escalation {rec['id']} is open"
     elif held:
         why = f"{held.get('by') or 'human'} asked to hold the campaign: {held.get('detail')}"
-    elif clf["target"] == "IMPLEMENTING" and (state.get("pending_brief") or {}).get("human_notes"):
+    elif clf["target"] == "IMPLEMENTING" and _waiting_notes(state):
         why = "a human note is waiting for the spec writer"
     elif clf["target"] == "IMPLEMENTING":
         if not _head_is_reviewed_spec(state["repo"]["worktree"], state["spec"]["rel_path"],
@@ -13327,10 +13448,14 @@ def _check_same_park(cfg, campaign, key: list, *, decided=None) -> None:
 
 def _check_waive_args(cfg, campaign, by) -> None:
     """Refuse a bad `by` or campaign id before anything is locked or created."""
-    DEC.validate_request("resume", "parked.loop_exhausted", _WAIVER_LEDGER_NOTE, by)
     if Path(campaign).name != campaign:
         raise ValueError(f"bad campaign id {campaign!r}")
-    store.read_state(cfg, campaign)     # ValueError: no such campaign
+    st = store.read_state(cfg, campaign)     # ValueError: no such campaign
+    # SPEC-0722: a rework's waiver is a person's, on a `park_judge.` rule (also a repeated run)
+    reworked = any(e.get("choice") == "rework" for e in st.get("applied_judgements") or []
+                   if isinstance(e, dict))
+    DEC.validate_request("resume", _REWORK_WAIVE_RULE if reworked and by == "human"
+                         else "parked.loop_exhausted", _WAIVER_LEDGER_NOTE, by)
 
 
 def plan_waive_advisory(cfg, campaign, *, by="conductor") -> dict:
@@ -13345,6 +13470,7 @@ def plan_waive_advisory(cfg, campaign, *, by="conductor") -> dict:
                               project_root=(st.get("repo") or {}).get("root"))
     clf = _waive_classification(cfg, st, profile)
     if clf["kind"] == "waive":
+        _refuse_rework_waiver(cfg, st, clf, by=by)
         _refuse_dirty_for_waiver(st, clf, by=by)
     return {"campaign": campaign, "by": by, "classification": clf,
             "park_reason": (st.get("park") or {}).get("reason")}
@@ -13421,6 +13547,11 @@ def _waive_spec_review_commit_phase(cfg, ctx: _Ctx, st: dict, clf: dict, *, by: 
     else:
         st["repo"]["head"] = git.rev_parse(worktree)
         store.write_state(cfg, cid, st)
+    if st.get("judge_rework"):                                  # SPEC-0722
+        from . import park_apply as PA
+        PA.record_commits(st, [git.git(worktree, "log", "-n", "1", "--format=%H", "HEAD", "--",
+                                       spec_rel).stdout.strip()])
+        store.write_state(cfg, cid, st)
 
 
 def _waive_spec_review_finish(cfg, campaign, *, by: str, park_key, request, busy=None,
@@ -13444,6 +13575,10 @@ def _waive_spec_review_finish(cfg, campaign, *, by: str, park_key, request, busy
         extra = [("spec_accepted", {"spec_id": spec["id"], "round": rnd}),
                  ("note", {"text": _WAIVER_LEDGER_NOTE, "author": "queue"})]
         st["pending_brief"] = None
+        if st.get("judge_rework"):                              # SPEC-0722
+            from . import park_apply as PA
+            st["pending_brief"] = PA.implementer_brief(st)
+            del st["judge_rework"]
         _drop_decision_request(cfg, st)
         st["park"] = None
         st.pop("park_requested", None)
@@ -13488,10 +13623,13 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots, landed) -> dict:
         if clf["kind"] != "waive":
             raise ValueError(clf["message"])
         worktree = Path(st["repo"]["worktree"])
+        _refuse_rework_waiver(cfg, st, clf, by=by)
         _refuse_dirty_for_waiver(st, clf, by=by)
         spec_rel = st["spec"]["rel_path"]
         rule = ("parked.spec_review_exhausted" if clf["target"] == "IMPLEMENTING"
                 else "parked.loop_exhausted")
+        if st.get("judge_rework") and clf["target"] == "IMPLEMENTING":
+            rule = _REWORK_WAIVE_RULE
         request = DEC.validate_request("resume", rule, _WAIVER_LEDGER_NOTE, by)
         park_key = _park_key(cfg, st)
         head_before = git.rev_parse(worktree)
@@ -13616,6 +13754,13 @@ def _write_decision(cfg, cid, request) -> None:
         DEC.record(cfg, campaign=cid, **request)
 
 
+def _refuse_rework_target(cid: str, state: dict, target: str) -> None:
+    """SPEC-0722: an unaccepted rework stays in the spec phase."""
+    if state.get("judge_rework") and target not in ("SPEC_WRITING", "SPEC_REVIEW"):
+        raise ValueError(f"{cid}: its reworked spec is not accepted; resume to SPEC_WRITING or "
+                         f"SPEC_REVIEW, or undo the rework, not {target}")
+
+
 def plan_resume(cfg, campaign, *, to=None, note=None, raise_cap=None, reset_loops=False,
                 by="human", auto_rule=None, event_note=None, decision=None,
                 skip_allowlist=False) -> dict:
@@ -13634,6 +13779,7 @@ def plan_resume(cfg, campaign, *, to=None, note=None, raise_cap=None, reset_loop
         raise ValueError(f"a merge campaign resumes to CLOSING or QUEUED, not {target!r}")
     if target not in RESUMABLE_STATES:
         raise ValueError(f"cannot resume to {target!r}; one of {', '.join(RESUMABLE_STATES)}")
+    _refuse_rework_target(campaign, st, target)
     waits = target in SLOT_STATES and _active_count(cfg) >= slots_for(cfg)
     return {"campaign": campaign, "from": "PARKED", "to": target, "note": note,
             "raise_cap": raise_cap, "reset_loops": bool(reset_loops),
@@ -13659,6 +13805,7 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
         if st.get("state") != "PARKED":
             raise ValueError(f"{cid} is {st.get('state')}, not PARKED")
         _refuse_held(cid, st, by)
+        _refuse_rework_target(cid, st, plan["to"])
         if plan.get("auto_rule") and \
                 ((st.get("park") or {}).get("auto") or {}).get("rule") != plan["auto_rule"]:
             raise ValueError(f"{cid}: the park changed since the automatic resume was planned")

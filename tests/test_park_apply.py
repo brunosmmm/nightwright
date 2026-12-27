@@ -169,7 +169,6 @@ def _escalate(w):
 BLOCKERS = [
     ("not_suggested", _set_record(status="refused")),
     ("not_suggested", lambda w: w.write(judgements=[])),
-    ("choice_unsupported", _set_record(choice="rework")),
     ("choice_unsupported", _set_record(choice="escalate")),
     ("human_choice", _set_record(human={"topic": "scope"})),
     ("stale", _set_park(detail="another failure")),

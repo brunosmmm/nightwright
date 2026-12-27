@@ -13,7 +13,7 @@ Rules:
 - Never propose dropping or deferring a criterion that could be met before merge.
 - A choice that changes what gets built is a `scope` or `product` choice: put it in `human`.
 
-`acs` names open criteria by their `AC<n>` key. For `defer` it lists every open criterion, each with `how_to_check` and `why_not_before_merge`. For `implement` it names the criteria more work would meet. `human` is null when there is no scope or product choice; `recommend` is the 1-based number of the option you would take.
+`acs` names open criteria by their `AC<n>` key. For `defer` it lists every open criterion, each with `how_to_check` and `why_not_before_merge`. For `implement` it names the criteria more work would meet. For `rework` it names every criterion that must be rewritten, and only those. `human` is null when there is no scope or product choice; `recommend` is the 1-based number of the option you would take.
 
 Reply with only this JSON object:
 

@@ -2,7 +2,7 @@
 id: SPEC-0722
 title: "Apply and undo the rework park judgement"
 short_title: "Park judge, apply and undo rework"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -201,31 +201,31 @@ and `docs/product/loop/operate.md` describes applying, reviewing and undoing a `
 
 ## Acceptance criteria
 
-- [ ] `apply-judgement --yes` by a person on a `rework` suggestion enters `SPEC_WRITING` with the
+- [x] `apply-judgement --yes` by a person on a `rework` suggestion enters `SPEC_WRITING` with the
       note; no cost cap or loop counter changes; without `--yes` nothing is written.
-- [ ] `spec_on_base`, `rework_no_criteria`, `spec_drifted`, `not_human` and `already_applied`
+- [x] `spec_on_base`, `rework_no_criteria`, `spec_drifted`, `not_human` and `already_applied`
       each block and change nothing.
-- [ ] While unaccepted, every campaign kind gets the rewrite reviewed, and neither a resume nor
+- [x] While unaccepted, every campaign kind gets the rewrite reviewed, and neither a resume nor
       the phase pick reaches any state but `SPEC_WRITING` and `SPEC_REVIEW`.
-- [ ] The review request holds the judge's reason, the named criteria, their old text, the diff
+- [x] The review request holds the judge's reason, the named criteria, their old text, the diff
       and the `must_fix` instruction.
-- [ ] Only a clean `approve` or a human waiver accepts; `revise` leads to another write and
+- [x] Only a clean `approve` or a human waiver accepts; `revise` leads to another write and
       review, never an unreviewed accept or amend, and later writer briefs still carry the note
       and old text. A waiver is offered only as *Waiver* says; a conductor's, or one failing the
       code check, is refused before any write.
-- [ ] `split` and the second non-accepting review park `spec_review_exhausted`, as does an
+- [x] `split` and the second non-accepting review park `spec_review_exhausted`, as does an
       unchanged rewrite after a non-accepting review (`_apply_spec_write`); an unchanged first
       write parks `spec_write_failed`.
-- [ ] Each *Code check* rule other than the Test plan rule rejects its violation on approve,
+- [x] Each *Code check* rule other than the Test plan rule rejects its violation on approve,
       amend and waiver; a Test plan change is rejected only on a path with no review of that file
       and no human waiver. A rejection leaves the spec unaccepted and the guard's copy unchanged,
       with the outcome in the accept-path table.
-- [ ] After an accept the guard's copy and `sha256_at_open` are the accepted text and close's
+- [x] After an accept the guard's copy and `sha256_at_open` are the accepted text and close's
       spec-change guard passes.
-- [ ] A full undo, before or after accept, restores the spec and the guard's copy; with no other
+- [x] A full undo, before or after accept, restores the spec and the guard's copy; with no other
       change it restores the replaced park, otherwise it parks `judgement_undone`.
-- [ ] A missing snapshot blocks undo; undo of a `HANDED_OFF` campaign only records.
-- [ ] Apply and undo of `rework` have their decision record, event and listing entry, and the
+- [x] A missing snapshot blocks undo; undo of a `HANDED_OFF` campaign only records.
+- [x] Apply and undo of `rework` have their decision record, event and listing entry, and the
       conductor skill and `operate.md` describe them.
 
 ## Test plan
@@ -257,6 +257,44 @@ and `docs/product/loop/operate.md` describes applying, reviewing and undoing a `
   `tests/test_agentic_spec_review_loop.py`, `tests/test_agentic_spec_review.py`,
   `tests/test_agentic_close.py` and `tests/test_thrash_brakes.py` pass.
 
+### Test record (2026-12-27)
+
+- `tests/test_park_rework.py` (new, `fast`) passes. `tests/test_park_apply.py` no longer expects
+  `rework` to be `choice_unsupported`. The conductor-skill and `operate.md` text test is in the
+  new file.
+- The last run after the final edits, 668 passed: `test_park_rework`, `test_park_apply`,
+  `test_park_judge`, `test_agentic_personas`, `test_agentic_decisions`, `test_thrash_brakes`,
+  `test_agentic_spec_review_loop`, `test_agentic_spec_review`, `test_agentic_close`,
+  `test_skills` and `test_docs_two_pillars`.
+- Earlier, before the writer note and persona prompt edits, a wider run of the test files that
+  touch waivers, resumes, spec review or the conductor skill had 3394 passed and 1 error in
+  `test_history_fixture`, which passed on its own (189).
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- The affected-test selection and the full suite were left to gating.
+- Manual verification on a scratch config, data dir and repo with `mode: suggest` and the real
+  `claude` backend, profile `balanced`. The idea campaign's `spec_status` park was set up
+  directly, not reached through a real close. The judge (`claude-opus-5-5`, $0.08) answered
+  `rework` but named no criterion, which led to the persona prompt change below; on a fresh
+  run it named `AC2` ($0.08). `apply-judgement --yes`; the writer (`sonnet`) was rejected once for
+  leaving `status: in-progress` ($0.14), then rewrote only `AC2` ($0.11), keeping the ticked box.
+  The review request held the old text and the diff; the reviewer (`sonnet`, $0.09) approved and
+  the accept updated the guard's copy. Then `park --reason test` and `undo-judgement --yes`: back
+  to the `spec_status` park, the spec and the guard's copy as before the apply, worktree clean.
+
+### As shipped
+
+- `agentic/personas/park_judge.md` now says that for `rework` the judge names every criterion
+  that must be rewritten. Without it the real judge left `acs` empty and apply was always blocked
+  by `rework_no_criteria`.
+- The rework note also tells the writer to set `status: proposed`; the real writer otherwise kept
+  `in-progress` and its first write was rejected.
+- A rework's waiver is recorded under a new decision rule, `park_judge.waive.rework`, because
+  `--by human` is accepted only for `park_judge.*` rules. `waive-advisory` without `--yes`
+  refuses a non-human and a failed code check too.
+- The review section is appended to the built `spec_reviewer` prompt.
+- Undo fails on a `merge.regenerate` command that fails; an undeclared path a command changes is
+  left in the tree, where it counts as a change since apply.
+
 ## Rollout / migration
 
 No state migration: `judge_rework` and the new entry fields are optional. A `rework` suggestion
@@ -268,11 +306,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

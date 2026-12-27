@@ -38,7 +38,7 @@ budget; `spec_status` (close failed only because the spec is not `done`) resumes
 
 ## Applying a park judgement
 
-When the park judge suggests `defer` or `implement` for a `spec_status` park
+When the park judge suggests `defer`, `implement` or `rework` for a `spec_status` park
 (`nw queue auto-decisions` shows it), you can carry it out, once per choice, and take it back:
 
 ```
@@ -49,6 +49,20 @@ nw queue undo-judgement <id>           # preview; add --yes to undo
 Both are for a person only. Undo returns the campaign to the park it replaced, or parks it
 `judgement_undone` when anything but the ledger changed since. After a pull request was opened it
 only records the undo: close the PR or edit its branch yourself.
+
+`rework` rewrites the criteria the judge named, for a spec that is not yet on the base branch.
+Until the rewrite is accepted the campaign stays in the spec phase (`SPEC_WRITING`,
+`SPEC_REVIEW`):
+
+- **Applying.** The spec writer gets the judge's reason and the old text of the named criteria.
+- **Reviewing.** The reviewer sees the old text and the diff. Only an `approve` with no `must_fix`
+  finding accepts, and only if a code check finds nothing else got weaker. A `revise` leads to
+  another rewrite and review. A split, or a second review that does not accept, parks
+  `spec_review_exhausted`; each resume to `SPEC_WRITING` then allows one more round.
+- **Waiving.** At the review limit, or after an unchanged rewrite, you (never the conductor) can
+  waive `minor` and `nit` findings: `nw queue waive-advisory <id> --by human`, then `--yes`.
+- **Undoing.** `nw queue undo-judgement <id>` restores the old spec text, whether or not the
+  rewrite was accepted.
 
 The full table (more than thirty reasons), the red-base procedure, escalations, cost handling and
 how the optional conductor resolves stops are in the reference:
