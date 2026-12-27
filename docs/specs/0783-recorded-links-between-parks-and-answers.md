@@ -2,9 +2,10 @@
 id: SPEC-0783
 title: The conductor records links between parks, and between a steward answer and a park
 short_title: "Recorded links between parks and answers"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1887
 parent: none
