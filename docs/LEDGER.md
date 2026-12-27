@@ -431,7 +431,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0753](./specs/0753-an-unmerged-spec-shows-as-no-spec-yet-next-to-its.md) | Name an idea's unmerged spec in questions, messages and campaign rows instead of 'no spec yet' | feature | accepted | — | 2026-12-27 |
 
 ## Done
 
@@ -1101,6 +1100,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0748](./specs/0748-repeat-bugs-only-new-unexplained-failures.md) | Repeated failures: only new ones that the campaign did not cause count | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0749](./specs/0749-queue-order-priority-rules-and-time-estimate.md) | Queue order priority rules and time estimate | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0750](./specs/0750-a-conflict-resolver-survives-a-runner-restart.md) | A conflict resolver keeps running through a runner restart, so finished items do not wait for it | feature | done | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0753](./specs/0753-an-unmerged-spec-shows-as-no-spec-yet-next-to-its.md) | Name an idea's unmerged spec in questions, messages and campaign rows instead of 'no spec yet' | feature | done | — | 2026-12-27 |
 
 ## Superseded / rejected
 

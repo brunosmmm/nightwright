@@ -8,7 +8,10 @@ worktree's working tree, every local branch and the live reservations for the sa
 
 A reservation is pruned once its number is committed on a local branch (the branch scan then
 keeps it used) or its campaign is ABANDONED. Outside a git repository the key is the realpath
-of the directory and nothing but `release` prunes."""
+of the directory and nothing but `release` prunes.
+
+SPEC-0753: `unmerged_heads`, `unmerged_specs` and `peek_reservations` read the specs that are not
+merged yet, for names on display. They take no lock and write nothing."""
 import contextlib
 import datetime as dt
 import fcntl
@@ -18,6 +21,8 @@ import re
 import subprocess
 from pathlib import Path
 from .legacy import schema_ok
+
+import yaml
 
 from .specs import _NUM_RE, _specs_dir
 
@@ -38,12 +43,17 @@ def _git(cwd, *args, stdin=None):
     return r.stdout if r.returncode == 0 else None
 
 
+def _existing(path):
+    """`path`, or its nearest ancestor that exists: where git can run for it."""
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
 def _resolve(cfg, specs_dir):
     """(specs_dir, key, top, rel_dir); `top`/`rel_dir` are None outside a git repository."""
     specs_dir = Path(os.path.realpath(specs_dir if specs_dir is not None else _specs_dir(cfg)))
-    probe = specs_dir
-    while not probe.exists() and probe != probe.parent:
-        probe = probe.parent
+    probe = _existing(specs_dir)
     top = (_git(probe, "rev-parse", "--show-toplevel") or "").strip()
     common = (_git(probe, "rev-parse", "--path-format=absolute", "--git-common-dir")
               or "").strip()
@@ -294,8 +304,9 @@ def _prefetch_for_prune(cfg, key, scan):
     if scan is not None and any(r["key"] == key for r in _load(cfg)):
         _prefetch(scan)
 
-def allocate(cfg, *, by, note=None, campaign=None, specs_dir=None) -> dict:
-    """Reserve and return the next free spec number as a reservation record."""
+def allocate(cfg, *, by, note=None, campaign=None, specs_dir=None, idea=None) -> dict:
+    """Reserve and return the next free spec number as a reservation record. `idea` is the id of
+    the idea the number is for (SPEC-0753)."""
     specs_dir, key, top, rel_dir = _resolve(cfg, specs_dir)
     scan = _RefScan(top, rel_dir) if top else None
     _prefetch(scan)
@@ -315,7 +326,8 @@ def allocate(cfg, *, by, note=None, campaign=None, specs_dir=None) -> dict:
         number = max(used, default=0) + 1
         rec = {"number": number, "id": f"SPEC-{number:04d}", "key": key, "by": by,
                "note": note, "campaign": campaign,
-               "at": dt.datetime.now().astimezone().isoformat(timespec="seconds")}
+               "at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+               **({"idea": idea} if idea else {})}
         _save(cfg, records + [rec])
         return rec
 
@@ -446,3 +458,93 @@ def number_taken(cfg, number, *, specs_dir=None, exclude_campaign=None) -> list:
                 continue
             locs.add(loc)
     return sorted(locs)
+
+
+# ---- unmerged specs (SPEC-0753), read-only -------------------------------------------------
+
+def unmerged_heads(specs_dir, *, has_state=lambda campaign: False):
+    """`(HEAD sha, [(ref, sha, commit time)])`: the local branches not merged into the `HEAD` of
+    the checkout holding `specs_dir`, less the `nw/<campaign>` branches of campaigns `has_state`
+    knows. `(None, [])` outside git."""
+    probe = _existing(Path(os.path.realpath(specs_dir)))
+    head = (_git(probe, "rev-parse", "--verify", "-q", "HEAD") or "").strip()
+    if not head:
+        return None, []
+    out = _git(probe, "for-each-ref", "--no-merged=HEAD",
+               "--format=%(refname) %(objectname) %(committerdate:unix)", "refs/heads/") or ""
+    heads = []
+    for line in out.splitlines():
+        ref, sha, at = line.split(" ")
+        if ref.startswith("refs/heads/nw/") and has_state(ref[len("refs/heads/nw/"):]):
+            continue
+        heads.append((ref, sha, int(at or 0)))
+    return head, heads
+
+
+def _batch_blobs(top, paths):
+    """The content of each `<sha>:<path>` of `paths` from one `git cat-file --batch`, None for
+    one that is not a blob."""
+    paths = [p for p in paths if "\n" not in p]
+    request = "".join(f"{p}\n" for p in paths).encode("utf-8", "surrogateescape")
+    out = (_git(top, "cat-file", "--batch", stdin=request) if paths else None) or b""
+    found, i = {}, 0
+    for path in paths:
+        end = out.find(b"\n", i)
+        if end < 0:
+            break
+        fields, i = out[i:end].split(), end + 1
+        if len(fields) != 3 or not fields[2].isdigit():
+            continue                        # `<name> missing`: a header with no content
+        size = int(fields[2])
+        found[path] = out[i:i + size] if fields[1] == b"blob" else None
+        i += size + 1
+    return found
+
+
+def unmerged_specs(specs_dir, head_sha, heads) -> list:
+    """`[(spec_id, front matter)]` for each spec id that one of `heads` holds under `specs_dir`
+    and `HEAD`'s tree does not. When several heads hold an id, the one with the newest commit
+    wins (equal times: the first ref name)."""
+    from . import identity as I                     # lazy: it owns what a spec file is
+
+    def spec_id(name):
+        if name.endswith(".contract.md"):
+            return None
+        if m := I._OUTBOUND_NAME_RE.match(name):
+            return m.group(1)
+        m = I._INTERNAL_NAME_RE.match(name)
+        return f"SPEC-{m.group(1)}" if m else None
+
+    _, _, top, rel_dir = _resolve(None, specs_dir)
+    if not top or not head_sha or not heads:
+        return []
+    trees: dict = {}
+    _read_trees(top, rel_dir, [head_sha, *(sha for _, sha, _ in heads)], trees)
+    merged = {spec_id(name) for name in trees[head_sha]}
+    picked: dict = {}
+    for _ref, sha, _at in sorted(heads, key=lambda h: (-h[2], h[0])):
+        for name in sorted(trees[sha]):
+            sid = spec_id(name)
+            if sid and sid not in merged and sid not in picked:
+                picked[sid] = f"{sha}:{name if rel_dir == '.' else f'{rel_dir}/{name}'}"
+    blobs = _batch_blobs(top, list(picked.values()))
+    out = []
+    for sid, path in picked.items():
+        try:
+            m = I._BLOCK_RE.match((blobs.get(path) or b"").decode("utf-8"))
+            fm = yaml.load(m.group(1), Loader=I._LOADER) if m else None
+        except (ValueError, yaml.YAMLError, RecursionError):
+            continue
+        if isinstance(fm, dict):
+            out.append((sid, fm))
+    return out
+
+
+def peek_reservations(cfg, specs_dir) -> list:
+    """The reservations stored under `specs_dir`'s key, without pruning them; [] for a store
+    that cannot be read."""
+    _, key, _, _ = _resolve(cfg, specs_dir)
+    try:
+        return [r for r in _load(cfg) if isinstance(r, dict) and r.get("key") == key]
+    except (OSError, ValueError):
+        return []

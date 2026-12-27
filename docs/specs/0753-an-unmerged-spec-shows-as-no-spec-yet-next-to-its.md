@@ -2,7 +2,7 @@
 id: SPEC-0753
 title: "Name an idea's unmerged spec in questions, messages and campaign rows instead of 'no spec yet'"
 short_title: "Name an idea's unmerged spec"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -151,30 +151,30 @@ No page or formatter changes: `worknames` and `worknames.js` already print what 
 
 ## Acceptance criteria
 
-- [ ] An escalation without a campaign, with an idea and no `spec_id`, whose idea has a spec only on
+- [x] An escalation without a campaign, with an idea and no `spec_id`, whose idea has a spec only on
       an unmerged local branch, is named `IDEA-n / SPEC-n` in `nw escalations show`, in its message
       text and in the dashboard row's `identity.spec_id`.
-- [ ] The same holds for an idea whose only trace is a live reservation made with `--for` naming it,
+- [x] The same holds for an idea whose only trace is a live reservation made with `--for` naming it,
       or with `--from-idea`.
-- [ ] A terminal campaign row and a "waiting on" entry for such an idea show the spec number.
-- [ ] An escalation that carries its own `spec_id` shows that number, whatever branches and
+- [x] A terminal campaign row and a "waiting on" entry for such an idea show the spec number.
+- [x] An escalation that carries its own `spec_id` shows that number, whatever branches and
       reservations say.
-- [ ] An idea with a merged spec or a `:SPEC:` is named as before, even with another spec of it on
+- [x] An idea with a merged spec or a `:SPEC:` is named as before, even with another spec of it on
       an unmerged branch.
-- [ ] A branch spec whose id exists in the checkout, a spec on the `nw/<campaign>` branch of an
+- [x] A branch spec whose id exists in the checkout, a spec on the `nw/<campaign>` branch of an
       abandoned campaign, a reservation naming two ideas and a spec older than a reused idea id's
       current heading name nothing.
-- [ ] After a map was cached with no number for the idea, committing the spec on a branch or
+- [x] After a map was cached with no number for the idea, committing the spec on a branch or
       reserving a number makes the next `worknames.message_names` call name it.
-- [ ] Naming an idea that has no spec, after an org or spec file changed, returns from the cached
+- [x] Naming an idea that has no spec, after an org or spec file changed, returns from the cached
       map without calling `_build_links`.
-- [ ] A commit on an unmerged branch that touches no spec file causes no `_build_links` call.
-- [ ] A spec present on two unmerged branches is named once, matched by the `source_idea` of the
+- [x] A commit on an unmerged branch that touches no spec file causes no `_build_links` call.
+- [x] A spec present on two unmerged branches is named once, matched by the `source_idea` of the
       branch with the newest commit, and an idea with both a branch spec and a higher reserved number
       is named by the branch spec.
-- [ ] `identity.Index.of_idea` and `nw links check` give the same result with and without the
+- [x] `identity.Index.of_idea` and `nw links check` give the same result with and without the
       unmerged branch.
-- [ ] A spec directory outside git, or a corrupt reservation store, leaves names as before and
+- [x] A spec directory outside git, or a corrupt reservation store, leaves names as before and
       raises nothing.
 
 ## Test plan
@@ -199,6 +199,32 @@ No page or formatter changes: `worknames` and `worknames.js` already print what 
   unchanged, while `identity-unmerged.json` is rewritten by the next screen.
 - **Regression guard:** the existing name tables in the tests above are unchanged.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_unmerged_spec_names.py tests/test_identity.py
+  tests/test_spec_numbers.py tests/test_work_names_messages.py tests/test_work_names_everywhere.py
+  tests/test_dashboard_identity.py tests/test_work_names.py`: 227 passed. The wider affected tests
+  were left to gating.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual verification, run from the campaign worktree against the real repository and its branches,
+  with a temporary data dir and org file instead of the user's (a campaign run does not write them):
+  IDEA-1732 was named `IDEA-1732 / SPEC-0713` from its unmerged branch; `spec reserve --from-idea`
+  named the new number and `spec release --yes` removed it; `identity-links.json` kept its
+  modification time while `identity-unmerged.json` was rewritten. Names were read with
+  `worknames.message_names`; `nw escalations show` is covered by the automated tests.
+- Read-only timing with the real config (6 spec directories): 0.40 s to build the overlay, 0.06 s
+  to check an unchanged one.
+
+### As shipped
+
+- `unmerged_heads(specs_dir, has_state=...)` takes the campaign check as an argument.
+- A candidate of a reused idea id goes to one heading only, the newest created on or before its
+  date, so an older heading does not also take the newer one's spec.
+- A branch spec without a `source_idea` does not hide a reservation of the same number.
+- Names taken from the overlay carry `unmerged: true`. The dashboard uses it to ask the resolver
+  for the row's `epic` and `waits` by idea, not by a spec id the index does not hold
+  (`agentic/dashboard/identity_doc.py`).
+
 ## Split remainders
 
 - Ideas page, ideas tab and roadmap name an idea's unmerged spec — these read `identity.Index` or the
@@ -207,11 +233,11 @@ No page or formatter changes: `worknames` and `worknames.js` already print what 
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -62,7 +62,9 @@ class _Builder:
                                   *Q.waiting_on_ids(row.get("blocked_by"))]))
         if ids:
             out["refs"] = {i: _four(self.namer.ref(i, out["project"])) for i in ids}
-        self.pending.append((out, _ask(row, out, cid)))
+        # SPEC-0753: the resolver does not know an unmerged spec, so the record stays the idea's
+        asked = {**out, "spec_id": None} if names.get("unmerged") else out
+        self.pending.append((out, _ask(row, asked, cid)))
         return {**row, "identity": out}
 
     def review(self, row):

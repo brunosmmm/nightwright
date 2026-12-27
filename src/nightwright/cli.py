@@ -2093,7 +2093,8 @@ def spec_reserve_cmd(cfg, for_, as_json, specs_dir, from_idea, set_epic, no_epic
                 raise ValueError(f"{from_idea!r} is not an idea")
             project = idea_project(task) if specs_dir else INTERNAL_PROJECT
             write = _check_idea_links(cfg, task, set_epic, project)
-        rec = SN.allocate(cfg, by=_spec_by(), note=for_, specs_dir=specs_dir)
+        rec = SN.allocate(cfg, by=_spec_by(), note=for_, specs_dir=specs_dir,
+                          idea=task.id if from_idea else None)
         if from_idea:
             _write_idea_epic(cfg, task, write)
             links = {"source_idea": task.id,

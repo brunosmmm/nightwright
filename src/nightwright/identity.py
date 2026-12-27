@@ -1020,31 +1020,189 @@ def _holds(links, known) -> bool:
     return f"{project or INTERNAL_PROJECT}\t{_canon(spec_id)}" in links["specs"]
 
 
+# ---- unmerged specs, for names only (SPEC-0753) -------------------------------------------------
+
+_UNMERGED_CACHE_SCHEMA = "nw.identityunmerged.v1"
+_UNMERGED_MEMO: dict = {}                           # data dir -> (signature, overlay)
+_NOTE_IDEA_RE = re.compile(r"(?<![\w-])IDEA-\d+(?![\w-])", re.I)     # not a campaign id's prefix
+
+
+def _spec_dirs(cfg) -> list:
+    """`(project, directory)` of the spec directories `Index` reads for the internal and each
+    registered project, listing and reading no spec file."""
+    out, internal = [], None
+    try:
+        internal = Path(_specs_dir(cfg))
+        out.append((INTERNAL_PROJECT, internal))
+    except ValueError:
+        pass
+    try:
+        projects = registered_projects(cfg)
+    except (OSError, ValueError, KeyError, yaml.YAMLError):
+        projects = []
+    for project in projects:
+        if project == INTERNAL_PROJECT:
+            continue
+        try:
+            ctx = resolve_research_context(cfg, project)
+        except (OSError, ValueError, KeyError):
+            continue
+        if not ctx.get("root") or not Path(ctx["root"]).is_dir():
+            continue
+        for rel in dict.fromkeys((SPEC_DIR_REL, ctx.get("spec_dir") or SPEC_DIR_REL)):
+            directory = Path(ctx["root"]) / rel
+            if not internal or directory.resolve() != internal.resolve():
+                out.append((project, directory))
+    return out
+
+
+def _reserved_idea(record) -> str | None:
+    """The idea a reservation names: its `idea` field, else the one `IDEA-n` in its note."""
+    if record.get("idea"):
+        return _canon(record["idea"])
+    named = {_canon(m) for m in _NOTE_IDEA_RE.findall(str(record.get("note") or ""))}
+    return named.pop() if len(named) == 1 else None
+
+
+def _build_unmerged(cfg, dirs) -> dict:
+    """`{idea id: [[project, spec_id, date, source]]}` over `dirs`, branch specs before
+    reservations, the highest number first; each `(project, spec_id)` once."""
+    from . import spec_numbers as SN
+    branch, reserved = {}, {}                       # (project, spec_id) -> (idea id, date)
+    for project, directory, head, heads in dirs:
+        try:
+            for sid, fm in SN.unmerged_specs(directory, head, heads):
+                if named := link_value(fm, "source_idea"):
+                    branch.setdefault((project, sid),
+                                      (_canon(named), _iso(_as_date(fm.get("created")))))
+            for record in SN.peek_reservations(cfg, directory):
+                iid = None if record.get("campaign") else _reserved_idea(record)
+                if iid and record.get("id"):
+                    reserved.setdefault((project, _canon(record["id"])),
+                                        (iid, _iso(_as_date(record.get("at")))))
+        except (OSError, ValueError):
+            continue                                # this directory adds nothing
+    out: dict = {}
+    for source, found in (("branch", branch), ("reservation", reserved)):
+        for key in sorted(found, key=lambda k: (-int(k[1].rsplit("-", 1)[-1]), k)):
+            if source == "branch" or key not in branch:
+                iid, date = found[key]
+                out.setdefault(iid, []).append([*key, date, source])
+    return out
+
+
+def _unmerged(cfg) -> dict:
+    """The overlay of unmerged specs by idea id, cached in `<data_dir>/cache/identity-unmerged.json`
+    under its own signature, so a commit or a reservation never rebuilds the link map. {} on any
+    failure."""
+    try:
+        from . import spec_numbers as SN
+        from .agentic import store
+        data_dir = Path(cfg["data_dir"])
+
+        def has_state(campaign):
+            return (store.campaigns_dir(cfg) / campaign / "state.json").is_file()
+
+        dirs = []
+        for project, directory in _spec_dirs(cfg):
+            try:
+                head, heads = SN.unmerged_heads(directory, has_state=has_state)
+            except (OSError, ValueError):
+                head, heads = None, []
+            dirs.append((project, str(directory), head, heads))
+        try:
+            st = os.stat(data_dir / "spec-reservations.json")
+            reservations = [st.st_mtime_ns, st.st_size, st.st_ino]
+        except OSError:
+            reservations = None
+        signature = hashlib.sha256(json.dumps(
+            [_UNMERGED_CACHE_SCHEMA, dirs, reservations]).encode()).hexdigest()
+        memo = _UNMERGED_MEMO.get(str(data_dir))
+        if memo and memo[0] == signature:
+            return memo[1]
+        cache = data_dir / "cache" / "identity-unmerged.json"
+        overlay = None
+        try:
+            doc = json.loads(cache.read_text(encoding="utf-8"))
+            if doc["signature"] == signature:
+                overlay = doc["ideas"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if overlay is None:
+            overlay = _build_unmerged(cfg, dirs)
+            if os.environ.get(PERSONA_ENV) != "1":      # SPEC-0272: a persona run only reads
+                tmp = cache.with_name(f"{cache.name}.{os.getpid()}.tmp")
+                try:
+                    cache.parent.mkdir(parents=True, exist_ok=True)
+                    tmp.write_text(json.dumps({"signature": signature, "ideas": overlay}),
+                                   encoding="utf-8")
+                    os.replace(tmp, cache)
+                except OSError:
+                    pass
+        _UNMERGED_MEMO[str(data_dir)] = signature, overlay
+        return overlay
+    except Exception:                               # noqa: BLE001 - a name never fails a surface
+        return {}
+
+
+def _with_unmerged(cfg, links, known=None) -> dict:
+    """A copy of `links` with the `unmerged` overlay; `links` itself for a `known` spec, or idea
+    that has a number under every heading (no git command then)."""
+    if known is not None:
+        if not isinstance(known, str):
+            return links
+        idea = links["ideas"][_canon(known)]
+        if all(h["specs"] or h["spec"] for h in (idea, *idea["older"].values())):
+            return links
+    return {**links, "unmerged": _unmerged(cfg)}
+
+
+def _unmerged_of(links, iid, idea) -> list:
+    """`(project, spec_id)` of the unmerged specs of `idea`, one heading of `iid`: branch specs,
+    else reservations. A candidate goes to the newest heading created on or before its date."""
+    if idea["specs"] or idea["spec"]:
+        return []
+    entry = links["ideas"][iid]
+    headings = [(entry["created"], entry["carrier"], entry),
+                *((h["created"], carrier, h) for carrier, h in entry["older"].items())]
+    found = []
+    for project, sid, date, source in links.get("unmerged", {}).get(iid, []):
+        if f"{project}\t{sid}" in links["specs"] or not date:     # the checkout wins
+            continue
+        valid = [h for h in headings if h[0] and h[0] <= date]
+        if valid and max(valid, key=lambda h: h[:2])[2] is idea:
+            found.append((source, project, sid))
+    branch = [c for c in found if c[0] == "branch"]
+    return [(project, sid) for _, project, sid in branch or found]
+
+
 def link_map(cfg, *, known=None) -> dict:
     """SPEC-0682: the links `Index` finds, cached in `<data_dir>/cache/identity-links.json` and
     rebuilt only when a file they come from changes. `specs` is keyed `project\\tSPEC-ID`, `ideas`
     by idea id. A failed read yields an empty, `unreadable` map, never an error.
 
     SPEC-0693: when `known` (a `(project, spec_id)` pair or an idea id) is in the cached map, that
-    map is returned without the signature check: a message must not wait for a rebuild."""
+    map is returned without the signature check: a message must not wait for a rebuild.
+
+    SPEC-0753: the returned map also has `unmerged` (see `_with_unmerged`)."""
     try:
         data_dir = Path(cfg["data_dir"])
         cache = data_dir / "cache" / "identity-links.json"
         if known is not None:
             memo = _LINKS_MEMO.get(str(data_dir))
             if memo and _holds(memo[1], known):
-                return memo[1]
+                return _with_unmerged(cfg, memo[1], known)
             try:
                 doc = json.loads(cache.read_text(encoding="utf-8"))
                 links = {k: doc[k] for k in ("specs", "ideas", "unreadable")}
                 if _holds(links, known):
-                    return links
+                    return _with_unmerged(cfg, links, known)
             except (OSError, ValueError, KeyError, TypeError):
                 pass
         signature = _links_signature(cfg)
         memo = _LINKS_MEMO.get(str(data_dir))
         if memo and memo[0] == signature:
-            return memo[1]
+            return _with_unmerged(cfg, memo[1])
         links, fresh = None, True
         try:
             doc = json.loads(cache.read_text(encoding="utf-8"))
@@ -1069,7 +1227,7 @@ def link_map(cfg, *, known=None) -> dict:
             except OSError:
                 pass                                # an unwritable cache is ignored
         _LINKS_MEMO[str(data_dir)] = signature, links
-        return links
+        return _with_unmerged(cfg, links)
     except Exception:                               # noqa: BLE001 - a name never fails a surface
         return {"specs": {}, "ideas": {}, "unreadable": True}
 
@@ -1081,7 +1239,8 @@ def _names(project, idea_id, spec_id, kind="work") -> dict:
 def names_of_campaign(links, state) -> dict:
     """`Index.of_campaign`'s project, kind, idea and spec, with two display rules of its own:
     a spec the state or the idea's `:SPEC:` names is shown even with no file, and the state's
-    idea fills in for a spec that names none (`missing` only, date rule)."""
+    idea fills in for a spec that names none (`missing` only, date rule). With no spec at all,
+    the idea's first unmerged one is shown and marked `unmerged` (SPEC-0753)."""
     project = state.get("project") or INTERNAL_PROJECT
     kind = _campaign_kind(state)
     if kind != "work":
@@ -1098,6 +1257,8 @@ def names_of_campaign(links, state) -> dict:
             idea_id = iid
         return _names(project, idea_id, spec_id)
     if not spec_id:
+        if idea and (found := _unmerged_of(links, iid, idea)):
+            return {**_names(project, iid, found[0][1]), "unmerged": True}
         unresolved = idea and not idea["specs"] and idea["spec"]
         spec_id = idea["spec"] if unresolved else NONE
     return _names(project, iid if idea else UNKNOWN, spec_id)
@@ -1112,7 +1273,8 @@ def names_of_spec(links, project, spec_id) -> dict:
 
 def names_of_idea(links, idea_id, created=None) -> list[dict]:
     """One entry per spec of the idea, else one for the idea; [] for an unknown id. `created`
-    is the `:CREATED:` of the heading being named: a reused id's older heading keeps its own."""
+    is the `:CREATED:` of the heading being named: a reused id's older heading keeps its own.
+    An idea with no spec and no `:SPEC:` lists its unmerged specs, marked `unmerged`."""
     iid = _canon(idea_id)
     idea = links["ideas"].get(iid)
     if idea is None:
@@ -1121,6 +1283,8 @@ def names_of_idea(links, idea_id, created=None) -> list[dict]:
         key = str(created).strip()
         if key != idea["carrier"]:
             idea = idea["older"].get(key, idea)
+    if found := _unmerged_of(links, iid, idea):
+        return [{**_names(project, iid, sid), "unmerged": True} for project, sid in found]
     return ([_names(project, iid, sid) for project, sid in idea["specs"]]
             or [_names(idea["project"] or UNKNOWN, iid, idea["spec"] or NONE)])
 
