@@ -227,6 +227,8 @@ Run in the campaign worktree; all passed:
 - `uv run pytest tests/test_agentic_dep_cache.py tests/test_agentic_agent_tests.py
   tests/test_remote_agent_tests.py`
 - `uv run pytest tests/test_remote_workers_integration.py` (changed, see As shipped)
+- After the first gate run: `uv run pytest tests/test_rich_output_guard.py
+  tests/test_system_map.py` with the three files of the first command.
 - `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0.
 
 The affected tests and the other suites are left to gating. No manual verification before merge.
@@ -279,6 +281,9 @@ Details the Design did not fix:
 - Listing the same directory twice in `paths` is refused like a nested entry.
 - `tests/test_remote_workers_integration.py` allows the two new variables in its exact list of a
   worker job's environment.
+- Two guard tests name the new code: `tests/test_rich_output_guard.py` allows the plain `print`
+  of the helper's step-log lines, and `tests/test_system_map.py` expects the `Dependency cache`
+  part under `Tests`.
 
 ## Rollout / migration
 
