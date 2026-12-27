@@ -122,6 +122,13 @@ def _of_spec(cfg, at, directory, spec_id, seen) -> Parts:
             if task is None:
                 out.unfiled.append((owner, name(ref, title)))
                 continue
+            for _ in range(5):              # a duplicate: the work is the idea it was folded into
+                into = Q._canon_id((task.properties.get("FOLDED_INTO") or "").strip())
+                target = Q._idea_task(cfg, into) if into.startswith("IDEA-") else None
+                if target is None:
+                    break
+                ref, task = into, target
+            out.family.add(ref)
             met, why, part_at, part_spec = Q._idea_itself_met(cfg, at, ref)
             spec = (task.properties.get("SPEC") or "").strip()
             # dropped, or closed without a spec: nobody will build it

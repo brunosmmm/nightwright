@@ -85,6 +85,7 @@ is met when its campaign is merged. SPEC-0423 stays `done`.
       and across two splits.
 - [x] Dropped, deferred, closed and unfiled lines do not hold; the unfiled ones are named once on the
       campaign's ledger and in the dry run.
+- [x] A part closed as a duplicate (`:FOLDED_INTO:`) counts as the idea it was folded into.
 - [x] An abandoned part is reported as such.
 - [x] The roadmap map points the wait at the open parts.
 

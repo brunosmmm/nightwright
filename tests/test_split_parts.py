@@ -176,6 +176,18 @@ def test_an_unstamped_line_is_found_by_the_marker_on_its_idea(world):
     assert not QT.dependency_wait(world.why(wc), live, "Meta-Tools")    # the conductor is woken
 
 
+def test_a_part_folded_into_another_idea_waits_for_that_idea(world):
+    twin, other = capture(world.cfg, "The twin"), world.idea("The other")
+    a, sid, _ = world.built("Parent", f"- {twin} — The twin — x")
+    world.prop(twin, "FOLDED_INTO", other[0])
+    _w, wc = world.idea("Waiter", a)
+    assert world.why(wc) == [
+        f"waiting on {other[0]} (after: {a} / {sid} is built; waiting on its split-off part "
+        f"{other[0]}, campaign {other[1]} is QUEUED)"]
+    world.state(other[1], "MERGED")
+    assert world.why(wc) == []
+
+
 def test_an_abandoned_part_is_no_ordinary_wait(world):
     part, pc = world.idea("The part")
     a, sid, _ = world.built("Parent", f"- {part} — The part — x")
