@@ -71,8 +71,10 @@ campaign's project is `st.get("project") or INTERNAL_PROJECT`.
 The worktree copy of an ended campaign does not count as the spec. Detail:
 `<STATE>: spec_id <SPEC-ID> names no spec`.
 
-**`unresolved_campaign_idea`**, when `(st.get("idea") or {}).get("id")` is set and `self.ideas` has
-no heading for it, open or closed. Detail: `<STATE>: idea <IDEA-ID> names no idea`.
+**`unresolved_campaign_idea`**, when `(st.get("idea") or {}).get("id")` is set, the campaign's idea
+is not `request_only` (`idea.request_only`, SPEC-0541: its id is a `REQ-` id, not an org idea), and
+`self.ideas.get(_canon(id))` is empty (open or closed headings count). Detail:
+`<STATE>: idea <IDEA-ID> names no idea`.
 
 For both: `project` is the campaign's project, `id` is the campaign id and `source` is its
 `state.json` path. A campaign with no `spec_id` or no idea gives no finding for that field, so
@@ -128,7 +130,8 @@ spec that a line leads to are accounted too (SPEC-0665).
       `spec_id`, names a spec the index knows, has its `rel_path` file in the repo root, or whose
       repo root is not a directory.
 - [ ] A campaign in any state whose idea id names no idea gives one `unresolved_campaign_idea`
-      finding; an open or closed idea gives none.
+      finding; an open or closed idea gives none. A campaign whose `idea.request_only` is true gives
+      no `unresolved_campaign_idea` finding.
 - [ ] An epic's `existing IDEA-NNN` Breakdown line naming no idea gives one `unresolved_breakdown`
       finding on that epic; a line naming an open or closed idea gives none.
 - [ ] The new codes appear in text and `--json` output, make `--strict` exit 1 when they are the only
@@ -142,7 +145,8 @@ spec that a line leads to are accounted too (SPEC-0665).
   `pytestmark = pytest.mark.fast`, using `Store.campaign`, `Store.epic`, `Store.spec` and
   `Store.idea` from `tests/identity_fixtures.py`. No new test module.
   - Campaigns: one case for each of the three ended states; each exclusion in the second criterion;
-    a missing and a closed idea; a campaign with both findings; a non-internal project.
+    a missing and a closed idea; a request-only campaign with a `REQ-` idea id; a campaign with both
+    findings; a non-internal project.
   - Breakdown: an unknown id, the same id twice, an open id and a closed id.
   - Output: JSON fields, text line, `--strict` with only the new codes, `--project`, `summary.items`,
     and no file changed.
