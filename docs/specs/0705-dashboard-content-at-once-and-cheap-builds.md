@@ -2,7 +2,7 @@
 id: SPEC-0705
 title: "Dashboard: content at once after a restart, and a cheap snapshot build"
 short_title: "Fast dashboard restart and build"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 source_idea: IDEA-1715
@@ -146,10 +146,15 @@ Limits:
 
 None. The first restart onto this code still shows "loading": there is no saved document yet.
 
+### Live check (2026-12-26)
+
+After the 19:04:37 restart the page showed the saved documents at once, under `The dashboard restarted.
+Data from 19:04, updating.`, and the roadmap `Data from 19:04, updating…`; fresh data replaced them.
+
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed.
-- [ ] No regressions.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed.
+- [x] No regressions.
 - [x] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated.
+- [x] `docs/LEDGER.md` updated.
