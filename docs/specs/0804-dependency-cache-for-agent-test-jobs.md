@@ -2,9 +2,10 @@
 id: SPEC-0804
 title: Dependency cache for agent test jobs
 short_title: "Dependency cache for agent tests"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1936
 parent: SPEC-0552
 kind: feature

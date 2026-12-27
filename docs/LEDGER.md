@@ -339,7 +339,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0782](./specs/0782-spec-review-sends-back-criteria-and-test-steps.md) Spec review sends back criteria and test steps the implementer may not carry out — done
   - [x] [SPEC-0798](./specs/0798-campaign-agents-can-run-their-heavy-tests-browser.md) Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box — done (pending post-merge: AC12)
   - [x] [SPEC-0803](./specs/0803-turn-on-agent-test-runs-for-nightwright.md) Turn on agent test runs for nightwright — done
-  - [ ] [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) Dependency cache for agent test jobs — proposed
+  - [ ] [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) Dependency cache for agent test jobs — accepted
 - **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (7/7 done · 6 breakdown open)
   - [x] [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) Flow V1: flow definition and campaign overlay — done
   - [x] [SPEC-0610](./specs/0610-flow-v2-run-cards-on-the-dashboard.md) Flow V2: run cards on the dashboard — done
@@ -469,7 +469,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) | Dependency cache for agent test jobs | feature | proposed | — | 2026-12-27 |
+| [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) | Dependency cache for agent test jobs | feature | accepted | — | 2026-12-27 |
 
 ## Done
 
