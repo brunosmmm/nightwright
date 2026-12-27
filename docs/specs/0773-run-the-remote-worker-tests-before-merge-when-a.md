@@ -2,7 +2,7 @@
 id: SPEC-0773
 title: Every close that changes code runs the remote-worker tests before it merges
 short_title: "Remote tests run at every code close"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -184,6 +184,10 @@ One step: the config needs no runner or worker upgrade, since it uses only keys 
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC7 — pending — IDEA-1852-20261227-f983 — read that campaign's close `gate` event and compare the `duration_s` of each suite.
 
 ## Definition of done
 
