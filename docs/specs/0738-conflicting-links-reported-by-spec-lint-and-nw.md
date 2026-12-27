@@ -50,7 +50,7 @@ This changes one case of SPEC-0730: an old idea with such a conflict is refused,
 
 | Conflict | Condition | Reported on |
 |---|---|---|
-| parent against Breakdown | a spec that is not an epic has `source_idea: IDEA-N` and `parent: P` (`none` included), and the Breakdown of an epic other than P names IDEA-N | the child spec |
+| parent against Breakdown | a spec that is not an epic has `source_idea: IDEA-N` and `parent: P` (`none` included), and the Breakdown of an epic other than P names IDEA-N | the child spec (outbox: and that epic file) |
 | two epics | the Breakdowns of two or more epics name IDEA-N | once, naming the epics (outbox: on each of those epic files) |
 
 "Names" means `parse_breakdown_existing` on a Breakdown bullet. A bare mention of an id is not a
@@ -97,18 +97,28 @@ base ref resolves, every conflict is a warning and one line says that no base wa
 
 The code is `link-conflict`, run over the specs of the linted file's project directory, also when one
 file is linted. The finding is an error when any spec involved has `created` on or after
-`LINKS_REQUIRED_FROM`, else a warning (an undated spec is old). So a non-forced `nw spec export`
-refuses a new conflicting spec, and `nw spec lint --strict` also fails on an old one.
-`spec_lint --outbox` runs the same code.
+`LINKS_REQUIRED_FROM`, else a warning (an undated spec is old). `nw spec lint` reports it, and
+`nw spec lint --strict` also fails on an old one. `spec_lint --outbox` runs the same code.
+`nw spec export` does not run the outbox lint and is unchanged.
+
+A linted file gets only the findings in which it is involved: a parent conflict is attached to the
+child file and to the epic file whose Breakdown names the idea, a two-epics conflict to each epic
+file. A full-outbox run may therefore list a parent conflict under both files. Conflicts between
+other specs are not reported for a linted file.
 
 ### Refusal at creation (`agentic/queue.py`)
 
 `check_idea_links`, the one link check of the three commands, first asks whether the spec made from
-the idea would fail. It takes the epics of the spec's project whose Breakdown names the idea id, read
-by the same function as the linters (by id string, not by `Index._carriers_for`). It takes the
-`parent` the spec would get: the idea's `:EPIC:`, the `--set-epic` value, or the one Breakdown epic.
-If two or more epics name the idea, or the one epic differs from that `parent`, the command refuses,
-whatever the idea's age:
+the idea would fail. It takes the epics of the spec's project whose Breakdown names the idea id,
+read by the same function as the linters (by id string, not by `Index._carriers_for`). It compares
+them with the `parent` the spec will actually get, from the same code that writes it: the
+`--set-epic` value or the `:EPIC:` (which `specs._idea_parent` turns into `none` when it is unknown),
+else `identity.breakdown_epic` with the same `project` and `outbound` arguments as `_idea_parent`
+(`nw spec new`, `nw spec reserve`) or `_idea_record_epic` (`nw queue add`); no result is `none`.
+`check_idea_links` gets `outbound` from its caller for this. `breakdown_epic` can return no epic
+although one names the idea by id string: a `--target` other than the idea's `:PROJECT:`, or a
+reused id that `_carriers_for` gives to another heading. If two or more epics name the idea, or the
+one epic differs from that `parent`, the command refuses, whatever the idea's age:
 
 `IDEA-N has conflicting epics (…): correct its :EPIC: (nw idea epic IDEA-N --set SPEC-NNNN) or remove
 the Breakdown line of SPEC-NNNN that names it`
@@ -156,7 +166,9 @@ The `nw-orient` text about links at creation is brought in line.
 - [ ] A new spec that copies `source_idea` and `parent` from a spec at the merge base only warns.
 - [ ] Without a base ref, or outside git, every conflict only warns and `spec_lint` says why.
 - [ ] `nw spec lint` and `spec_lint --outbox` report `link-conflict`: an error for a spec involved
-      that was created on or after `LINKS_REQUIRED_FROM`, else a warning.
+      that was created on or after `LINKS_REQUIRED_FROM`, else a warning. Linting by id reports a
+      parent conflict for the child's id and for the naming epic's id, a two-epics conflict for each
+      epic's id, and neither for an unrelated spec's id.
 - [ ] `nw queue add`, `nw spec new --from-idea` and `nw spec reserve --from-idea` refuse an idea of
       any age whose spec would fail on a conflict, name `nw idea epic` or the Breakdown line, and
       take no number, file or campaign. Unknown and missing epics on old ideas still only warn.
@@ -169,7 +181,11 @@ The `nw-orient` text about links at creation is brought in line.
 - **Automated tests:** `tests/test_link_conflicts.py` (`pytestmark = pytest.mark.fast`), with a
   temporary git repository holding epics and specs committed on `main` and changed on a branch,
   an outbox directory with specs dated on both sides of `LINKS_REQUIRED_FROM`, and an idea store.
-  It covers each criterion above, including an uncommitted and an untracked spec.
+  It covers each criterion above, including an uncommitted and an untracked spec. For the outbox it
+  lints the child, the epic and an unrelated spec by id. For the refusal it includes an idea with no
+  `:EPIC:` named by one epic of the `--target` project, where `--target` differs from the idea's
+  `:PROJECT:` (`nw spec new` refuses), and an old idea with a reused id that `_carriers_for` gives
+  to another heading than the one the naming epic reads by id (refused, not only warned).
 - **Changed tests:** in `tests/test_links_at_creation.py`, the old-idea cases `conflicting`,
   `none_listed` and `listed_twice` of `test_queue_add_idea_new_is_refused_and_old_warns`, and
   `test_old_conflicting_idea_queues_and_its_spec_passes`, now expect the refusal. The `unknown` case
