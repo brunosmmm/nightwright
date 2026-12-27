@@ -8,6 +8,7 @@ import shlex
 import click
 
 from .. import completion as C
+from ..console import console
 from . import ordering as O
 from . import ordering_facts as F
 
@@ -30,26 +31,34 @@ def _command(result: dict) -> str:
     return f"nw queue after {shlex.quote(wait['campaign'])} --add {shlex.quote(wait['ref'])}"
 
 
+def _print(text: str) -> None:
+    console.print(text, markup=False, highlight=False, soft_wrap=True)
+
+
 def _echo(result: dict) -> None:
     mark = " (never automatic)" if result["never_automatic"] else ""
-    click.echo(f"{result['id']}  {result['rule']}  {result['target']} <- {result['other']}{mark}")
-    click.echo(f"    {result['reason']}")
+    _print(f"{result['id']}  {result['rule']}  {result['target']} <- {result['other']}{mark}")
+    _print(f"    {result['reason']}")
+
+
+def _dump_json(view: dict) -> None:
+    click.echo(json.dumps(view, indent=2, ensure_ascii=False))
 
 
 def _show(cfg, project, as_json) -> None:
     view = _view(cfg, project)
     if as_json:
-        click.echo(json.dumps(view, indent=2, ensure_ascii=False))
+        _dump_json(view)
         return
     for problem in view["problems"]:
-        click.echo(f"setting: {problem}")
+        _print(f"setting: {problem}")
     if not view["suggestions"]:
-        click.echo("no suggestions")
+        _print("no suggestions")
     for result in view["suggestions"]:
         _echo(result)
-        click.echo(f"    {_command(result)}")
+        _print(f"    {_command(result)}")
     if view["notices"]:
-        click.echo("\nnotices:")
+        _print("\nnotices:")
         for result in view["notices"]:
             _echo(result)
 

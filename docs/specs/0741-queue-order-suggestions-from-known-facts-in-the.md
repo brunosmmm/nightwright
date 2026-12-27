@@ -182,6 +182,11 @@ prints the `nw queue after <target> --add <ref>` command that makes the wait. `o
   Notice: the parked `BOARDWRIGHT-0008` branch changes the same file. Notice: `IDEA-1791` waits on
   this campaign and names neither of its two unfiled remainders.
 
+After the first gate run the SPEC-0185 output guard failed: `list` now prints through
+`nightwright.console`, and the `--json` emitter is on the guard's allowlist.
+`uv run pytest -q tests/test_rich_output_guard.py tests/test_order_suggestions.py
+tests/test_order_suggestions_integration.py`: 46 passed.
+
 ### As shipped (2026-12-27)
 
 The Design holds, with these additions, most from the open findings of the spec review:

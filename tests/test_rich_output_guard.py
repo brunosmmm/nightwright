@@ -101,6 +101,7 @@ ALLOWED = {
     ("agentic/cli_hosts.py", "hosts_list"): "tab-separated host lines for scripts (SPEC-0529)",
     ("agentic/cli_hosts.py", "hosts_rm"): "one-line unenrol reminder for scripts (SPEC-0529)",
     ("agentic/cli_hosts.py", "hosts_check"): "plain reachability and overlap lines for scripts (SPEC-0529)",
+    ("agentic/cli_ordering.py", "_dump_json"): "JSON emitter (--json) (SPEC-0741)",
     ("agentic/git_guard.py", "_deny"): "PreToolUse hook decision: JSON on stdout for Claude Code, a light script that must not import rich (SPEC-0550)",
 }
 
