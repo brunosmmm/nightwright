@@ -2,9 +2,10 @@
 id: SPEC-0770
 title: "Let finished items merge while main is red only from scheduled tests they do not touch"
 short_title: "Merge past a scheduled-only red"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 parent: SPEC-0651
 source_idea: IDEA-1851
