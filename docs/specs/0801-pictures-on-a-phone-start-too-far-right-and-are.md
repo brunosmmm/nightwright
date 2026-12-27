@@ -63,7 +63,8 @@ half column that any box occupies, and sets through `element.style.setProperty` 
 
 - on the grid, `--u`: the number of boxes across that are occupied, `(last start + 2 - first start) / 2`;
 - on each box, `--c`: its start half column counted from the first occupied one, so the smallest `--c` is 1;
-- on the grid, class `few` when `--u` is 2 or less, and class `one` when `--u` is 1.
+- on the grid, class `few` when `--u` is 2 or less, and class `one` when `--u` is 1;
+- on the grid, class `lane` when some link goes back up or skips a row.
 
 For the SPEC-0791 picture (two boxes, then one under them, then one) the half columns 2 and 4 become `--c` 1 and 3, the
 single boxes 3 become 2, and `--u` is 2. The inline `gridColumn` and `gridRow` of a box and its classes stay as they are.
@@ -78,12 +79,21 @@ single boxes 3 become 2, and `--u` is 2. The inline `gridColumn` and `gridRow` o
   wide enough for an arrow and its wrapped label (about 4rem).
 - In a `one` grid the boxes start at the left edge and leave a lane at their right (about 4.5rem) for arrows that pass rows
   or go back up, and for those arrows' labels.
+- A `few` grid with class `lane` leaves a lane of about 4.5rem at its right, inside the grid, as a `one` grid does, so an
+  arrow that passes rows never runs outside the grid. On a wider screen the empty half column at each side gives that room;
+  the narrow grid has no such column.
 - In a `few` grid an arrow label may wrap onto several lines (`white-space: normal`, a maximum width, and
   `overflow-wrap: anywhere` for a long word).
+- A `few` grid has room above its first row (`padding-top`) for a wrapped label, and in a chain with a way back the two
+  arrows are far enough apart for both wrapped labels. A label between two boxes of one row grows upward from its line, and
+  the frame clips what passes its top.
 
 The widths named "about" are starting values. The implementer tunes them until the browser test below passes. Arrows are
-already measured after layout and redrawn on resize, so crossing the breakpoint needs no new script logic. No `style`
-attribute, no `innerHTML`, and no change to the content security policy.
+already measured after layout and redrawn on resize, so crossing the breakpoint triggers that redraw. The label moves in
+`pictures.js` are fixed offsets meant for one-line labels, and a label beside a vertical line reuses a width measured before
+the move. So `pictures.js` may change how it places a label (offsets taken from the label's measured height and width) and
+the height of a chain's arrows, only when the labels wrap, so the wider screen is unchanged. No `style` attribute, no
+`innerHTML`, and no change to the content security policy.
 
 ## Alternatives considered
 
@@ -94,28 +104,33 @@ attribute, no `innerHTML`, and no change to the content security policy.
 
 ## Acceptance criteria
 
-- [ ] At 390 px, in both themes, for each fixture with at most two boxes in a row (the SPEC-0791 picture's shape, a chain of
-      two records, and a single column of four boxes with a link that skips a row and one that goes back up), the frame does
-      not scroll sideways and every box and arrow label lies inside it.
+- [ ] At 390 px, in both themes, for each fixture with at most two boxes in a row (the SPEC-0791 picture's shape; a chain of
+      two records with a way back; a single column of four boxes with a link that skips a row and one that goes back up; and
+      two boxes across over four rows, where A uses X and Y, both use Z, Z uses D, and A uses D), the frame does not scroll
+      sideways and every box and arrow label lies inside it.
 - [ ] At 390 px, for the same fixtures, the leftmost box starts no more than 9 px right of the frame's left edge.
-- [ ] At 390 px, for the same fixtures, every link has its arrow, arrowhead and label, and no label covers a box.
+- [ ] At 390 px, for the same fixtures, every link has its arrow, arrowhead and label, no label covers a box,
+      and no two labels overlap.
 - [ ] At 1440 px the two-across fixture keeps its three columns: its leftmost box starts more than 50 px right of the
       frame's left edge. The inline grid places that `tests/js/pictures.test.js` asserts are unchanged, and every new CSS
       rule is inside the narrow-screen media query.
-- [ ] `--u`, `--c` and the classes `few` and `one` are as described for a two-across picture, a two-record chain and a single
-      column; a picture with three boxes in a row has `--u` 3 and neither class.
+- [ ] `--u`, `--c` and the classes `few`, `one` and `lane` are as described for a two-across picture, a two-record chain, a
+      single column and the four-row two-across fixture; a picture with three boxes in a row has `--u` 3 and neither `few`
+      nor `one`.
 - [ ] A picture with three or more boxes in a row still scrolls inside its own frame where it is too wide, and the page does
       not scroll sideways at 390 px.
 
 ## Test plan
 
 - **Automated tests:**
-  - Extend `tests/js/pictures.test.js` (run through `tests/test_dashboard_page_logic.py`): `--u`, `--c` and the two classes
-    for the SPEC-0791 shape, a two-record chain, a single column and a three-across picture.
-  - Extend `tests/test_dashboard_layout.py`: the three fixtures above in the headless browser at 390 px and 1440 px, in both
-    themes. It measures the frame's sideways overflow, each box's and label's place against the frame, labels over boxes, and
-    the count of arrows and labels. Labels in these fixtures include one of four words. The existing picture cases of that
-    test keep passing.
+  - Extend `tests/js/pictures.test.js` (run through `tests/test_dashboard_page_logic.py`): `--u`, `--c` and the three classes
+    for the SPEC-0791 shape, a two-record chain, a single column, two boxes across over four rows (A uses X and Y, both use
+    Z, Z uses D, and A uses D) and a three-across picture.
+  - Extend `tests/test_dashboard_layout.py`: the four fixtures of the first criterion in the headless browser at 390 px and
+    1440 px, in both themes. It measures the frame's sideways overflow, each box's and label's place against the frame, labels
+    over boxes and over each other, and the count of arrows and labels. The two-record chain has a way back, and both its
+    labels and one label of the two-across fixture (the SPEC-0791 shape) are four words and close to 40 characters. The
+    existing picture cases of that test keep passing.
 - **Manual verification:** none before merge. Record under `### Test record` whether the browser test ran or was skipped
   because no Chromium is installed; if it ran, look at a 390 px screenshot of the SPEC-0791 shape and record what it shows.
 - **Regression guard:** the existing tests in `tests/js/pictures.test.js` pass unchanged, and the project's gates pass.
