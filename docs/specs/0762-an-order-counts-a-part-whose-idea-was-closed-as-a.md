@@ -2,7 +2,7 @@
 id: SPEC-0762
 title: "An order follows a folded idea to the idea it went into and leaves out a dropped one"
 short_title: "Orders follow folded ideas"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -118,25 +118,25 @@ orders, and closed orders keep the parts they had.
 
 ## Acceptance criteria
 
-- [ ] With the shape of IDEA-1682 (a remainder line that names an idea folded into another, whose
+- [x] With the shape of IDEA-1682 (a remainder line that names an idea folded into another, whose
       only campaign is abandoned and reserved a spec id with no file), the order's parts hold the
       target idea's part and neither the reserved spec nor the folded idea.
       `nw order status <reserved spec id>` still finds the order.
-- [ ] That order is live once all its remaining parts are live.
-- [ ] A fold through two ideas gives the last idea's part, a `SPEC-` target gives that spec, and a
+- [x] That order is live once all its remaining parts are live.
+- [x] A fold through two ideas gives the last idea's part, a `SPEC-` target gives that spec, and a
       fold cycle ends.
-- [ ] A dropped idea with no target, and an idea closed without a spec, is no part when named by a
+- [x] A dropped idea with no target, and an idea closed without a spec, is no part when named by a
       split remainder line or an epic's Breakdown line.
-- [ ] An order opened by `--for-human` on the folded idea's campaign has the target's parts.
-- [ ] A folded or dropped idea with an unfinished campaign, a merged product campaign or a spec file
+- [x] An order opened by `--for-human` on the folded idea's campaign has the target's parts.
+- [x] A folded or dropped idea with an unfinished campaign, a merged product campaign or a spec file
       keeps its part, and a folded one also gives the target's part. This holds also when an older
       abandoned campaign of that idea reserved a spec id with no file and the unfinished campaign has
       none yet: the idea then gives exactly one `queued` or `active` part.
-- [ ] An open idea whose only campaign is abandoned, with a reserved spec id and no spec file, is
+- [x] An open idea whose only campaign is abandoned, with a reserved spec id and no spec file, is
       still a `not_queued` part.
-- [ ] An order that is not an epic's and has no part left is closed as dropped by `queue`, also when
+- [x] An order that is not an epic's and has no part left is closed as dropped by `queue`, also when
       opened by `nw order add`; an epic order with no part stays open.
-- [ ] Waits behave as before: `tests/test_split_parts.py` passes unchanged.
+- [x] Waits behave as before: `tests/test_split_parts.py` passes unchanged.
 - [ ] (post-merge) Order IDEA-1682 no longer lists SPEC-0720 and lists the part of IDEA-1683. Check:
       after the runner restarted on the merged code, `nw order status IDEA-1682 --json`.
 
@@ -161,6 +161,22 @@ orders, and closed orders keep the parts they had.
   criterion.
 - **Regression guard:** the affected tests at the queue's close gate; `python3 tools/spec_lint.py`.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_orders.py tests/test_split_parts.py tests/test_order_late.py`:
+  144 passed. `tests/test_split_parts.py` is unchanged.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- The affected tests were left to gating.
+
+### As shipped (2026-12-27)
+
+- A `:FOLDED_INTO:` chain that returns to an idea already visited gives no target, so such an idea
+  is set aside only when it is closed: open ideas folded into each other stay parts. The whole
+  chain is checked, not only five steps. Waits are unchanged.
+- A `:FOLDED_INTO:` naming an outbound `PROJ-NNNN` id counts as no target.
+- `nw order add` also prints `dropped: <why>` when the order it returns was closed as empty.
+- The idea node also expands the split children of the reserved specs it removes.
+
 ## Rollout / migration
 
 No migration. The first refresh by the restarted runner recomputes the open orders.
@@ -172,10 +188,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

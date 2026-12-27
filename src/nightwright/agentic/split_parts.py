@@ -66,6 +66,24 @@ def _filed_as(cfg, spec_id, title) -> str | None:
     return Q._canon_id(task.properties.get("ID") or task.id) if task else None
 
 
+def folded(lookup, ref: str, task) -> tuple:
+    """`(ref, task)` of the idea `ref` was folded into, through at most five ideas; `lookup` gives
+    the task of an idea id, or None."""
+    for _ in range(5):
+        into = Q._canon_id((task.properties.get("FOLDED_INTO") or "").strip())
+        target = lookup(into) if into.startswith("IDEA-") else None
+        if target is None:
+            break
+        ref, task = into, target
+    return ref, task
+
+
+def closed(task) -> bool:
+    """Dropped, or closed without a spec: nobody will build it."""
+    spec = (task.properties.get("SPEC") or "").strip()
+    return task.state == "DROPPED" or not (spec or Q.idea_is_open(task))
+
+
 def of_spec(cfg, at: dict, spec_id: str, seen=frozenset()) -> Parts:
     """The parts split off `spec_id`, whose file is found from the campaign-like state `at`."""
     memo = getattr(Q._READ_ONCE, "memo", None)
@@ -128,17 +146,11 @@ def _add_line(cfg, at, directory, owner: str, line: dict, out: Parts, seen) -> N
         if task is None:
             out.unfiled.append((owner, name(ref, title)))
             return
-        for _ in range(5):              # a duplicate: the work is the idea it was folded into
-            into = Q._canon_id((task.properties.get("FOLDED_INTO") or "").strip())
-            target = Q._idea_task(cfg, into) if into.startswith("IDEA-") else None
-            if target is None:
-                break
-            ref, task = into, target
+        # a duplicate: the work is the idea it was folded into
+        ref, task = folded(lambda i: Q._idea_task(cfg, i), ref, task)
         out.family.add(ref)
         met, why, part_at, part_spec = Q._idea_itself_met(cfg, at, ref)
-        spec = (task.properties.get("SPEC") or "").strip()
-        # dropped, or closed without a spec: nobody will build it
-        met = met or task.state == "DROPPED" or not (spec or Q.idea_is_open(task))
+        met = met or closed(task)
     if not met and why.endswith(f"{ref} not found"):
         out.unfiled.append((owner, name(ref, title)))
     elif not met:

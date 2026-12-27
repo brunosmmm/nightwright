@@ -79,6 +79,8 @@ def order_add(cfg, ref, why, project):
         raise click.ClickException(str(e))
     console.print(f"{got['action']} order {got['order']['ref']} ({got['order']['project']})",
                   markup=False)
+    if dropped := got["order"]["dropped"]:      # SPEC-0762: nothing left, closed at once
+        console.print(f"dropped: {dropped['why']}", markup=False, soft_wrap=True)
 
 
 @order_group.command("drop")

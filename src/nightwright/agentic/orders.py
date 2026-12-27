@@ -24,6 +24,7 @@ from . import events as E
 from . import gitops as G
 from . import project as P
 from . import queue as Q
+from . import split_parts as SPL
 from . import store
 from .dashboard import lifecycle as LC
 
@@ -147,6 +148,45 @@ class _World:
                 self.by_origin.setdefault(str(origin), []).append(st)
             self.by_node.setdefault(_own_node(st), []).append(st)
         self._ideas = None
+        self.set_aside = set()      # SPEC-0762: the folded or closed ideas this refresh met
+
+    def aside(self, iid) -> tuple[bool, str | None]:
+        """`(set aside, node of the work it went into)` of idea `iid`: it was folded or closed. One
+        whose `:FOLDED_INTO:` chain comes back to an idea has no target."""
+        task = self.ideas().get(iid)
+        if task is None:
+            return False, None
+        target = None
+        if not self._folds_in_a_circle(iid):
+            end, _ = SPL.folded(self.ideas().get, iid, task)
+            into = Q._canon_id((task.properties.get("FOLDED_INTO") or "").strip())
+            if end != iid:
+                target = _idea_node(end)
+            elif into.startswith("SPEC-"):
+                target = _spec_node(task.properties.get("PROJECT") or INTERNAL_PROJECT, into)
+        if target is None and not SPL.closed(task):
+            return False, None
+        self.set_aside.add(iid)
+        return True, target
+
+    def _folds_in_a_circle(self, iid) -> bool:
+        seen = set()
+        while (task := self.ideas().get(iid)) is not None:
+            if iid in seen:
+                return True
+            seen.add(iid)
+            iid = Q._canon_id((task.properties.get("FOLDED_INTO") or "").strip())
+        return False
+
+    def dead_spec(self, project, sid) -> bool:
+        """A reserved spec id nobody will build: no file, every campaign abandoned and every idea
+        they name set aside."""
+        campaigns = self.by_spec.get((project, sid), [])
+        if sid in self.specs.get(project, {}) or \
+                any(s.get("state") != "ABANDONED" for s in campaigns):
+            return False
+        ideas = [Q._canon_id(i) for s in campaigns if (i := Q._idea_id_of(s))]
+        return bool(ideas) and all([self.aside(i)[0] for i in ideas])
 
     def ideas(self) -> dict:
         if self._ideas is None:
@@ -435,6 +475,9 @@ def _expand(world: _World, members: list) -> tuple[list[dict], list[str]]:
                       if s.get("kind") == "split" and s.get("state") == "MERGED"]
             for st in campaigns:
                 todo += [_own_node(c) for c in world.by_origin.get(str(st.get("id")), [])]
+            if world.dead_spec(project, sid):
+                todo += [_idea_node(i) for s in campaigns if (i := Q._idea_id_of(s))]
+                continue
             for st in splits:
                 todo += [_spec_node(project, p["spec_id"])
                          for p in (st.get("split") or {}).get("parts") or [] if p.get("spec_id")]
@@ -474,14 +517,27 @@ def _expand(world: _World, members: list) -> tuple[list[dict], list[str]]:
                                     idea=Q._canon_id(iid) if iid else None,
                                     title=fm.get("title") and str(fm["title"]))
         elif kind == "idea":
+            aside, target = world.aside(rest)
+            if target:
+                todo.append(target)
             campaigns = world.by_idea_camp.get(rest, [])
             specs = list(world.by_idea.get(rest, []))
             specs += [(_project(s), _spec_id(s)) for s in campaigns if _spec_id(s)]
+            # a set-aside idea keeps its own parts only for work that runs, landed or is written
+            work = not aside or rest in world.by_idea or any(
+                s.get("state") not in store.TERMINAL_STATES or _merged_product(world, s)
+                for s in campaigns)
+            left_out = [s for s in specs if not work or world.dead_spec(*s)]
+            specs = [s for s in specs if s not in left_out]
+            joins.update((_spec_node(p, s), None) for p, s in left_out)
+            if aside or not specs:          # split children stay, whatever is left out
+                for st in campaigns + [c for s in left_out for c in world.by_spec.get(s, [])]:
+                    todo += [_own_node(c) for c in world.by_origin.get(str(st.get("id")), [])]
             if specs:
                 todo += [_spec_node(p, s) for p, s in specs]
                 continue
-            for st in campaigns:
-                todo += [_own_node(c) for c in world.by_origin.get(str(st.get("id")), [])]
+            if not work:
+                continue
             project = _project(campaigns[-1]) if campaigns else None
             parts[node] = _part(world, node, campaigns, project=project, idea=rest,
                                 title=world.title(rest))
@@ -518,6 +574,19 @@ def _recompute(world: _World, order: dict) -> None:
 
 def _is_live(order: dict) -> bool:
     return bool(order["parts"]) and all(p["state"] == "live" for p in order["parts"])
+
+
+def _close_empty(world: _World, order: dict, now) -> None:
+    """SPEC-0762: an order with no part left because its ideas were folded or closed is closed; an
+    epic's is not."""
+    if not _is_open(order) or order["source"] == "epic" or order["parts"]:
+        return
+    for node in order["nodes"]:
+        kind, _, iid = node.partition(":")
+        if kind == "idea" and iid in world.set_aside:
+            order["dropped"] = {"by": "queue", "at": now,
+                                "why": f"no part left: {iid} folded or closed"}
+            return
 
 
 def _find(orders: list, keys) -> dict | None:
@@ -647,6 +716,7 @@ def _refresh(cfg, now) -> tuple[_World, dict]:
     _open_campaigns(world, doc, now, first)
     _fold(world, doc)
     for order in doc["orders"]:
+        _close_empty(world, order, now)
         if _is_open(order) and _is_live(order):
             order["live_at"] = now
     _save(cfg, doc)
@@ -755,6 +825,7 @@ def add(cfg, ref, why, *, project=None, now=None) -> dict:
                 order["source"] = "epic"
             doc["orders"].append(order)
         order["confirmed"], order["unconfirmed"] = True, False   # SPEC-0739
+        _close_empty(world, order, now)
         if _is_live(order):
             order["live_at"] = now
         _save(cfg, doc)

@@ -553,3 +553,150 @@ def test_a_failing_refresh_does_not_stop_the_tick(env, monkeypatch):
     monkeypatch.setattr(O, "refresh", boom)
     Q.tick(cfg)
     assert called
+
+
+# ---- folded and closed ideas (SPEC-0762) -----------------------------------------------------
+
+def idea(cfg, iid, state=None, **props):
+    if state:
+        OW.ensure_idea_keyword(cfg, OW.resolve_selector(cfg, iid).file, state)
+        OW.set_state(cfg, OW.resolve_selector(cfg, iid), state)
+    for name, value in props.items():
+        OW.set_property(cfg, OW.resolve_selector(cfg, iid), name, value)
+
+
+def epic(repo, *ideas):
+    lines = "".join(f"- [ ] existing {i} — x\n" for i in ideas)
+    spec(repo, "SPEC-0100", kind="epic", body=f"## Breakdown / sub-specs\n\n{lines}")
+
+
+def remainder(repo, iid):
+    spec(repo, "SPEC-0710", status="done", body=f"## Split remainders\n\n- {iid} — the rest — x\n")
+
+
+def test_a_folded_ideas_reserved_spec_gives_way_to_the_target(env):
+    cfg, repo, (a, b, _, _) = env
+    remainder(repo, a)
+    camp(cfg, "ABANDONED", idea=a, spec_id="SPEC-0720")
+    idea(cfg, a, "DROPPED", FOLDED_INTO=b)
+    O.add(cfg, "SPEC-0710", "w")
+    got = orders(cfg)["SPEC-0710"]
+    assert states(got) == {"SPEC-0710": "live", b: "not_queued"}
+    (row,) = json.loads(nw("order", "status", "SPEC-0720", "--json"))["orders"]
+    assert row["ref"] == "SPEC-0710"
+    camp(cfg, "MERGED", idea=b, sha=commit(repo))
+    assert orders(cfg)["SPEC-0710"]["live_at"]
+
+
+def test_a_two_step_fold_and_a_spec_target(env):
+    cfg, repo, (a, b, c, d) = env
+    spec(repo, "SPEC-0200")
+    epic(repo, a, d)
+    idea(cfg, a, "DROPPED", FOLDED_INTO=b)
+    idea(cfg, b, "DROPPED", FOLDED_INTO=c)
+    idea(cfg, d, "DROPPED", FOLDED_INTO="SPEC-0200")
+    assert set(states(orders(cfg)["SPEC-0100"])) == {c, "SPEC-0200"}
+
+
+def test_a_fold_cycle_ends(env):
+    cfg, repo, (a, b, c, d) = env
+    epic(repo, a, c, d)
+    idea(cfg, a, FOLDED_INTO=b)
+    idea(cfg, b, FOLDED_INTO=a)
+    idea(cfg, c, FOLDED_INTO=c)
+    idea(cfg, d, "DROPPED", FOLDED_INTO=d)
+    assert set(states(orders(cfg)["SPEC-0100"])) == {a, c}     # open ones stay, closed go
+
+
+@pytest.mark.parametrize("state", ["DROPPED", "PROMOTED"])
+@pytest.mark.parametrize("named_by", ["remainder", "breakdown"])
+def test_a_closed_idea_without_a_target_is_no_part(env, state, named_by):
+    cfg, repo, (a, _, _, _) = env
+    idea(cfg, a, state)
+    if named_by == "remainder":
+        remainder(repo, a)
+        O.add(cfg, "SPEC-0710", "w")
+        assert states(orders(cfg)["SPEC-0710"]) == {"SPEC-0710": "live"}
+    else:
+        epic(repo, a)
+        got = orders(cfg)["SPEC-0100"]
+        assert got["parts"] == [] and got["dropped"] is None     # an epic's stays open
+
+
+def test_for_human_on_a_folded_ideas_campaign_has_the_targets_parts(env):
+    cfg, _, (a, b, _, _) = env
+    camp(cfg, "ABANDONED", idea=a, spec_id="SPEC-0720", ordered=True)
+    idea(cfg, a, "DROPPED", FOLDED_INTO=b)
+    assert states(orders(cfg)[a]) == {b: "not_queued"}
+
+
+@pytest.mark.parametrize("folded", [True, False])
+@pytest.mark.parametrize("work", ["unfinished", "merged", "spec file",
+                                  "reserved, then queued", "reserved, then active"])
+def test_real_work_of_a_set_aside_idea_keeps_its_part(env, work, folded):
+    cfg, repo, (a, b, _, _) = env
+    epic(repo, a)
+    if work == "spec file":
+        spec(repo, "SPEC-0300", source_idea=a)
+        expected = {"SPEC-0300": "not_queued"}
+    elif work == "merged":
+        orders(cfg)                                 # opened while not yet live
+        camp(cfg, "MERGED", idea=a, sha=commit(repo))
+        expected = {a: "live"}
+    else:
+        if work.startswith("reserved"):
+            camp(cfg, "ABANDONED", idea=a, spec_id="SPEC-0720")
+        active = work.endswith("active")
+        camp(cfg, "IMPLEMENTING" if active else "QUEUED", idea=a)
+        expected = {a: "active" if active else "queued"}
+    idea(cfg, a, "DROPPED", **({"FOLDED_INTO": b} if folded else {}))
+    if folded:
+        expected[b] = "not_queued"
+    assert states(orders(cfg)["SPEC-0100"]) == expected
+
+
+@pytest.mark.parametrize("real_work", [False, True])
+def test_split_children_of_set_aside_work_stay_parts(env, real_work):
+    cfg, repo, (a, b, _, _) = env
+    epic(repo, a)
+    spec(repo, "SPEC-0002")
+    spec(repo, "SPEC-0003")
+    reserved = camp(cfg, "ABANDONED", idea=a, spec_id="SPEC-0720")
+    camp(cfg, spec_id="SPEC-0002", split_origin=reserved)
+    plain = camp(cfg, "ABANDONED", idea=a)
+    camp(cfg, spec_id="SPEC-0003", split_origin=plain)
+    if real_work:
+        camp(cfg, idea=a)
+    idea(cfg, a, "DROPPED", FOLDED_INTO=b)
+    expected = {"SPEC-0002": "queued", "SPEC-0003": "queued", b: "not_queued"}
+    if real_work:
+        expected[a] = "queued"
+    assert states(orders(cfg)["SPEC-0100"]) == expected
+    # named by its own id, the reserved spec keeps the children too
+    spec(repo, "SPEC-0710", status="done",
+         body="## Split remainders\n\n- SPEC-0720 — the rest\n")
+    O.add(cfg, "SPEC-0710", "w")
+    assert states(orders(cfg)["SPEC-0710"]) == {**expected, "SPEC-0710": "live"}
+
+
+def test_an_open_ideas_reserved_spec_is_still_a_part(env):
+    cfg, repo, (a, _, _, _) = env
+    epic(repo, a)
+    camp(cfg, "ABANDONED", idea=a, spec_id="SPEC-0720")
+    assert states(orders(cfg)["SPEC-0100"]) == {"SPEC-0720": "not_queued"}
+
+
+def test_an_order_with_nothing_left_is_closed(env):
+    cfg, _, (a, b, _, _) = env
+    O.add(cfg, a, "w")
+    idea(cfg, a, "DROPPED")
+    why = f"no part left: {a} folded or closed"
+    got = orders(cfg)[a]
+    assert got["parts"] == [] and got["dropped"]["by"] == "queue"
+    assert got["dropped"]["why"] == why
+    out = nw("order", "add", a, "--why", "again")
+    assert f"reopened order {a}" in out and f"dropped: {why}" in out
+    idea(cfg, b, "DROPPED")
+    out = nw("order", "add", b, "--why", "w")
+    assert f"opened order {b}" in out and f"dropped: no part left: {b}" in out
+    assert orders(cfg)[b]["dropped"]["by"] == "queue"
