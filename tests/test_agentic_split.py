@@ -42,7 +42,8 @@ def good_parts(first=101):
     return [part(first, 1), part(first + 1, 2, prev=first), part(first + 2, 3, prev=first + 1)]
 
 
-def split_fx(tmp_path, monkeypatch, entries=(), n=3, *, close=False, idea=False, orig_fm=None):
+def split_fx(tmp_path, monkeypatch, entries=(), n=3, *, close=False, idea=False, orig_fm=None,
+             orig_remainders="None."):
     """An accepted SPEC-0005 (parent SPEC-0100, depends on the not-done SPEC-0099) whose review is
     `split` with `n` parts, queued; one tick admits and opens it into SPEC_WRITING. `idea`: the
     original has `source_idea: IDEA-001` (an older idea that the split campaign links, SPEC-0292)."""
@@ -50,7 +51,8 @@ def split_fx(tmp_path, monkeypatch, entries=(), n=3, *, close=False, idea=False,
     _write(repo, ORIG, _spec_md(5, None, title="Big thing", status="accepted", epic="SPEC-0100",
                                 fm={"depends_on": "[SPEC-0099]",
                                     **({"source_idea": "IDEA-001"} if idea else {}),
-                                    **(orig_fm or {})}))
+                                    **(orig_fm or {})},
+                                remainders=orig_remainders))
     _write(repo, "feature.txt", "x\n")
     _lint_ledger(repo)
     _git(repo, "add", "-A")
@@ -155,6 +157,19 @@ def test_split_campaign_writes_each_part(tmp_path, monkeypatch):
     assert "part 2 of 3" in prompt and "scope of Part 2" in prompt
     assert "part 1: Part 1" in prompt and "part 3: Part 3" in prompt
     assert "`depends_on: [\"SPEC-0101\"]`" in prompt and "`supersedes: [\"SPEC-0005\"]`" in prompt
+
+
+def test_split_part_one_without_an_original_line_is_rejected_then_accepted(tmp_path, monkeypatch):
+    line = "- CSV export — write the rows as CSV"                    # SPEC-0746
+    cfg, repo, cid = split_fx(tmp_path, monkeypatch, [part(101, 1), part(101, 1, remainders=line)],
+                              orig_remainders=line)
+    st = run_ticks(cfg, cid, 1)
+    assert st["counters"]["spec_write_retries"] == 1
+    assert st["pending_brief"]["write_problems"] == [
+        f"split remainders: a line of the original must stay: {line}"]
+    st = run_ticks(cfg, cid, 1)
+    assert st["split"]["parts"][0]["spec_id"] == "SPEC-0101"
+    assert line in (wtree(cfg, cid) / st["split"]["parts"][0]["rel_path"]).read_text()
 
 
 # ---- SPEC-0707: the links a part copies from the original ----------------------------------------

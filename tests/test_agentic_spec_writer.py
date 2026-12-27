@@ -68,7 +68,7 @@ def make_project(tmp_path, *, regenerate=REGEN, with_epic=False):
 
 
 def _spec_md(number, iid, *, title="Add a thing", status="proposed", kind="feature", epic=None,
-             fm=None, drop_fm=(), drop_sections=(), extra_body=""):
+             fm=None, drop_fm=(), drop_sections=(), extra_body="", remainders="None."):
     head = {"id": f"SPEC-{number:04d}", "title": f'"{title}"', "status": status, "owner": "user",
             "created": "2026-10-25", "kind": kind}
     if iid:
@@ -81,7 +81,8 @@ def _spec_md(number, iid, *, title="Add a thing", status="proposed", kind="featu
         head.pop(k)
     body = {"Context": "Why.", "Goals / Non-goals": "- goal", "Decision": "Do it.",
             "Design": "How.", "Acceptance criteria": "- [ ] it works",
-            "Test plan": "- `tests/test_x.py`", "Definition of done": "- [ ] done"}
+            "Test plan": "- `tests/test_x.py`", "Split remainders": remainders,
+            "Definition of done": "- [ ] done"}
     for k in drop_sections:
         body.pop(k)
     out = "---\n" + "".join(f"{k}: {v}\n" for k, v in head.items()) + "---\n"
@@ -328,7 +329,72 @@ def test_revise_with_suggested_splits_carries_the_narrowing_rule(tmp_path, monke
                                                       {"title": "Part B"}]})
     p = prompt(cfg, cid, 2)
     assert "narrow the spec to the first suggested split" in p
-    assert "list the rest under Non-goals" in p and "Part A" in p and "Part B" in p
+    assert "add one `## Split remainders` line for each other suggested split" in p
+    assert "Part A" in p and "Part B" in p
+
+
+# ---- SPEC-0746: split remainders ----------------------------------------------------------------
+
+EXPORT = "- CSV export — write the rows as CSV"
+PATH_2 = "docs/specs/0002-add-a-thing.md"
+
+
+def removed_findings(cfg, cid):
+    return [e for e in ledger(cfg, cid, "finding") if e["gate"] == "bookkeeping"
+            and e["title"].startswith("split remainder removed")]
+
+
+def _first_write_with_an_export_line(tmp_path, monkeypatch, *revisions):
+    cfg, repo, iid, cid = start(tmp_path, monkeypatch, lambda i: [
+        spec_written(2, i, remainders=EXPORT), *[r(i) for r in revisions]])
+    Q.tick(cfg)
+    in_review(cfg, cid)
+    return cfg, repo, iid, cid
+
+
+def test_revise_after_a_split_review_declares_the_other_split(tmp_path, monkeypatch):
+    cfg, repo, iid, cid = wrote(tmp_path, monkeypatch, [
+        lambda i: spec_written(2, i, mode="revise", extra_body="narrowed"),
+        lambda i: spec_written(2, i, mode="revise", remainders="- Part B — the rest")])
+    wt = wtree(cfg, cid)
+    head = _git(wt, "rev-parse", "HEAD")
+    _revise(cfg, cid, {**BRIEF, "suggested_splits": [{"title": "Part A"}, {"title": "Part B"}]})
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "SPEC_WRITING" and st["counters"]["spec_write_retries"] == 1
+    assert "at least 1 new lines" in st["pending_brief"]["write_problems"][0]
+    assert _git(wt, "rev-parse", "HEAD") == head
+    Q.tick(cfg)
+    in_review(cfg, cid)
+    assert "- Part B — the rest" in (wt / PATH_2).read_text()
+
+
+def test_a_revise_that_removes_an_unfiled_line_records_a_finding(tmp_path, monkeypatch):
+    cfg, repo, iid, cid = _first_write_with_an_export_line(
+        tmp_path, monkeypatch, lambda i: spec_written(2, i, mode="revise"))
+    assert removed_findings(cfg, cid) == []
+    _revise(cfg, cid, BRIEF)
+    in_review(cfg, cid)                                  # the finding changes no state
+    (f,) = removed_findings(cfg, cid)
+    assert f["persona"] == "spec_writer" and f["severity"] == "major"
+    assert f["title"] == "split remainder removed: CSV export"
+    assert f["detail"] == EXPORT and f["files"] == [PATH_2]
+    assert SC.ledger_problems(f) == []
+
+
+def test_a_rejected_run_that_removed_an_unfiled_line_records_no_finding(tmp_path, monkeypatch):
+    bad = lambda i: spec_written(2, i, mode="revise", drop_sections=("Test plan",))  # noqa: E731
+    cfg, repo, iid, cid = _first_write_with_an_export_line(tmp_path, monkeypatch, bad)
+    _revise(cfg, cid, BRIEF)
+    assert S.read_state(cfg, cid)["counters"]["spec_write_retries"] == 1
+    assert removed_findings(cfg, cid) == []
+
+
+def test_an_amend_that_removes_an_unfiled_line_records_a_finding(tmp_path, monkeypatch):
+    cfg, repo, cid = amend_fx(tmp_path, monkeypatch, [amended()], remainders=EXPORT)
+    Q.tick(cfg)
+    assert S.read_state(cfg, cid)["state"] == "IMPLEMENTING"
+    (f,) = removed_findings(cfg, cid)
+    assert f["title"] == "split remainder removed: CSV export" and f["files"] == [AMEND_PATH]
 
 
 # ---- AC3: invalid output is rolled back, retried once, then parked ---------------------------------
@@ -1180,12 +1246,12 @@ AMEND_FINDINGS = [{"severity": "major", "section": "Design", "title": "gap in st
 AMEND_PATH = "docs/specs/0005-add-a-thing.md"
 
 
-def amend_fx(tmp_path, monkeypatch, entries):
+def amend_fx(tmp_path, monkeypatch, entries, *, remainders="None."):
     """A project whose accepted SPEC-0005 has a `revise` review for its current text, queued and
     opened into SPEC_WRITING (the spec writer amends it)."""
     from test_agentic_e2e import added, write_review
     repo = make_project(tmp_path)
-    _write(repo, AMEND_PATH, _spec_md(5, None, status="accepted"))
+    _write(repo, AMEND_PATH, _spec_md(5, None, status="accepted", remainders=remainders))
     subprocess.run([sys.executable, "tools/spec_lint.py", "--write-ledger"], cwd=repo, check=True,
                    capture_output=True)
     _git(repo, "add", "-A")

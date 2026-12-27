@@ -28,6 +28,11 @@ anything. Your working directory is the repo root, so you may read code the spec
 - **Placeholders** — leftover template text (`<The chosen approach…`, bare `- …` bullets,
   `<option>`, `# milestone: "M?`) is a `must_fix`.
 - **Non-goals** — a missing or empty Non-goals section is at least a `major` finding.
+- **Left-out scope** — a part of the source idea that the spec neither delivers nor declares in
+  `## Split remainders` is a `major` finding, also when it is listed under Non-goals. Another part
+  of the same split, and things that are not part of the idea, are not left-out scope. A sibling is
+  a Non-goals bullet marked as part of a split, or a spec whose `supersedes` names the same
+  original as this one.
 
 ## Size and tone
 

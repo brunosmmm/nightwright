@@ -3366,7 +3366,9 @@ def _prepare_spec_write(ctx: _Ctx, state: dict) -> dict:
                 rec = _rereserve_spec_number(ctx.cfg, state, rec["number"], specs_dir)
             mode, number = "write", rec["number"]
             path = f"docs/specs/{rec['number']:04d}-{SP.slugify(idea.get('heading') or '')}.md"
-        sw = SW.snapshot(worktree, mode=mode, number=number, path=path)
+        sw = SW.snapshot(worktree, mode=mode, number=number, path=path,
+                         original=(state.get("split") or {}).get("original_rel"),
+                         brief=state.get("pending_brief"))
         if mode == "write":                                     # SPEC-0423
             sw["must_depend_on"] = _must_depend_on(ctx.cfg, state)
         if mode == "split":
@@ -3524,7 +3526,7 @@ def _do_write_spec(ctx: _Ctx, state: dict, step: Step, run_id: str, req,
     sw = dict(state["spec_write"])
     res.write = {"problems": [], "blocked": None, "committed": False, "sha": None,
                  "title": None, "mode": sw["mode"], "rollback_failed": False,
-                 "collision": None}
+                 "collision": None, "gone_remainders": []}
     w = res.write
     branch = (state.get("repo") or {}).get("branch")
     env_interrupt = False
@@ -3610,7 +3612,9 @@ def _do_write_spec(ctx: _Ctx, state: dict, step: Step, run_id: str, req,
                 w["problems"] = problems
                 roll_back()
             else:
-                fm, _ = split_frontmatter((Path(worktree) / sw["path"]).read_text(encoding="utf-8"))
+                text = (Path(worktree) / sw["path"]).read_text(encoding="utf-8")
+                fm, _ = split_frontmatter(text)
+                gone = SW.gone_remainders(sw, text)                     # SPEC-0746
                 w["title"] = str(fm.get("title") or verdict.get("title") or "")
                 msg = (f"nw({state['id']}): spec {sw['mode']} — "
                        f"{SW.spec_id_of(sw['number'])} {w['title']}")
@@ -3621,6 +3625,7 @@ def _do_write_spec(ctx: _Ctx, state: dict, step: Step, run_id: str, req,
                 w["sha"] = SW.commit_staged(worktree, [sw["path"], *generated], msg)
                 w["committed"] = True
                 w["head"] = git.rev_parse(worktree)
+                w["gone_remainders"] = gone
     except Exception as e:                      # nothing may leave the worktree unrolled
         if not env_interrupt:
             res.error = getattr(e, "tail", None) or str(e)
@@ -5636,6 +5641,10 @@ def _apply_spec_write(ctx, state, counters, res, row, events, finish):
             "reason": "spec_write_failed", "detail": "; ".join(w["problems"]), **park_back})
     sw = state["spec_write"]
     spec_id = SW.spec_id_of(sw["number"])
+    for gone in w.get("gone_remainders") or []:                        # SPEC-0746
+        events.append(("finding", {"persona": persona, "severity": "major", "gate": "bookkeeping",
+                                   "title": f"split remainder removed: {gone['title']}"[:120],
+                                   "detail": gone["line"], "files": [sw["path"]]}))
     if sw["mode"] == "split":                                          # SPEC-0290
         # the part is recorded on `state.split`; the campaign's own spec stays the original
         part = state["split"]["parts"][sw["split"]["k"] - 1]
@@ -5829,7 +5838,9 @@ def _spec_review_brief(state: dict, review: dict) -> dict:
              "must_fix": must_fix,
              "human_notes": list((state.get("pending_brief") or {}).get("human_notes") or [])}
     if review["verdict"] == "split":
+        from . import park_apply as PA
         brief["suggested_splits"] = list(review.get("suggested_splits") or [])
+        brief["notes_at_split"] = len(PA.other_notes(state))           # SPEC-0746
     return brief
 
 

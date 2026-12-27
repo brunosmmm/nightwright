@@ -45,9 +45,9 @@ def finding(sev="must_fix", title="AC 1 is untestable"):
 _REVISIONS = itertools.count(1)
 
 
-def writes(i, mode="revise"):
+def writes(i, mode="revise", **kw):
     """A revise entry; every call writes a different body, so the file always changes."""
-    return spec_written(2, i, mode=mode, extra_body=f"Revision {next(_REVISIONS)}.")
+    return spec_written(2, i, mode=mode, extra_body=f"Revision {next(_REVISIONS)}.", **kw)
 
 
 def begin(tmp_path, monkeypatch, entries, **kw):
@@ -171,7 +171,7 @@ def test_split_verdict_gives_the_writer_the_narrowing_rule(tmp_path, monkeypatch
     cfg, repo, iid, cid = begin(tmp_path, monkeypatch, [
         reviewed("split", findings=[finding("major", "too big")],
                  splits=[{"title": "Part A", "scope": "the core"}, {"title": "Part B"}]),
-        writes])
+        lambda i: writes(i, remainders="- Part B — the rest")])
     Q.tick(cfg)
     Q.tick(cfg)
     p = prompt(cfg, cid, 3)

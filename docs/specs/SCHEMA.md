@@ -99,7 +99,9 @@ Record a result with `nw spec postmerge SPEC-NNNN AC<n> --passed|--failed --evid
 `## Split remainders` declares scope that was left out of a spec, in a form code can read
 ([SPEC-0665](./0665-split-scope-silently-disappears-when-the-queue-s.md)). The section is either
 the single line `None.` or one bullet per remainder; indented lines continue a bullet, and no
-other text is allowed. A spec without the section has no remainders.
+other text is allowed. A spec without the section has no remainders. A spec written by the queue
+writer must carry the section ([SPEC-0746](./0746-queue-writers-declare-split-remainders.md)); the
+linter's reading of a spec without it is unchanged.
 
 | Line | Meaning | Written by |
 |---|---|---|

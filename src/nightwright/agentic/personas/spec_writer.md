@@ -26,6 +26,15 @@ Always:
 - No template placeholders: no `<The chosen approach…`, no bare `- …` bullets, no `<option>`.
 - A real Test plan (automated tests named, manual steps if any), and a testable acceptance
   criterion for every promise in the Decision/Design.
+- Every spec carries `## Split remainders`. Every part of the idea that is left out is a line
+  there, not only a Non-goals bullet; write `None.` when nothing is left out. Things that are not
+  part of the idea stay in Non-goals. Never write `dropped:` or `deferred:` (only a human does;
+  a line that is already there stays unchanged). Never remove a tracked line (`IDEA-`, `SPEC-`,
+  `dropped:`, `deferred:`).
+  Another part of the same split is not left-out scope: it gets no line, in any mode. It is listed
+  under Non-goals as "part of the split of SPEC-NNNN". `SPEC-NNNN` is the split's original spec. A
+  sibling is recognised by that Non-goals mark, or as a spec whose `supersedes` names the same
+  original as this one.
 - A `## Split remainders` line says what it needs with a `(needs: REF; REF)` note in its SCOPE
   (SPEC-0702): `this` (this spec), `IDEA-NNN`, `SPEC-NNNN`, or the title of another line of the
   section; `(needs: none)` means it can start before this spec is built. Without a note the line

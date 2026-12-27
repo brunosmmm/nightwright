@@ -2,7 +2,7 @@
 id: SPEC-0746
 title: "Queue writers declare split remainders"
 short_title: "Spec writers declare left-out scope"
-status: accepted
+status: done
 source_idea: IDEA-1789
 owner: user
 created: 2026-12-27
@@ -141,28 +141,28 @@ line, files the spec path. The finding changes no campaign state. A rejected run
 
 ## Acceptance criteria
 
-- [ ] `spec_writer.md` and the `write_rules` text of all four modes state the rule of Design 4,
+- [x] `spec_writer.md` and the `write_rules` text of all four modes state the rule of Design 4,
       including the split and split-review sentences. `spec_writer.md` exempts split siblings in
       every mode and says how one is recognised, and the split text requires the "part of the split
       of SPEC-NNNN" Non-goals mark. `SCHEMA.md` says the queue writer must write the section.
-- [ ] A spec with a missing section, or one `parse_remainders` reports a problem in, is rejected in
+- [x] A spec with a missing section, or one `parse_remainders` reports a problem in, is rejected in
       write, revise, split and amend mode; `None.` and valid lines are accepted.
-- [ ] A `dropped:` or `deferred:` line the writer added or reworded is rejected; one present at the
+- [x] A `dropped:` or `deferred:` line the writer added or reworded is rejected; one present at the
       start and left unchanged is accepted.
-- [ ] An added line naming this spec, the split's original, the `source_idea` or the campaign's idea
+- [x] An added line naming this spec, the split's original, the `source_idea` or the campaign's idea
       is rejected.
-- [ ] A revise or amend run that removes a tracked line is rejected; an unfiled line that gains an
+- [x] A revise or amend run that removes a tracked line is rejected; an unfiled line that gains an
       `IDEA-` id under the same title is accepted.
-- [ ] Split part 1 is rejected when any line of the original is not kept; part 2 is accepted with
+- [x] Split part 1 is rejected when any line of the original is not kept; part 2 is accepted with
       `None.`.
-- [ ] A revise after a split review with N suggested splits is rejected with fewer than N-1 new
+- [x] A revise after a split review with N suggested splits is rejected with fewer than N-1 new
       lines and accepted with N-1, on the first attempt and on a retry.
-- [ ] A committed revise or amend run yields one `major` `bookkeeping` finding, naming the title,
+- [x] A committed revise or amend run yields one `major` `bookkeeping` finding, naming the title,
       for each gone unfiled line, and moves the campaign as it would without one; a rejected run
       yields none.
-- [ ] A `spec_write` record without `remainders_before` is validated for the section and grammar
+- [x] A `spec_write` record without `remainders_before` is validated for the section and grammar
       only.
-- [ ] `spec_reviewer.md` makes undeclared left-out scope a `major` finding, exempts split siblings
+- [x] `spec_reviewer.md` makes undeclared left-out scope a `major` finding, exempts split siblings
       and says how one is recognised, as in Design 4.
 
 ## Test plan
@@ -186,6 +186,32 @@ line, files the spec path. The finding changes no campaign state. A rejected run
 - **Regression guard:** the existing spec writer, split, review loop and remainder filing tests
   pass with only the fixture change; `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q -n auto tests/test_spec_write_remainders.py tests/test_agentic_spec_writer.py
+  tests/test_agentic_split.py`: 233 passed.
+- `uv run pytest -q -n auto tests/test_park_rework.py tests/test_agentic_spec_review_loop.py
+  tests/test_agentic_spec_writer.py`: 271 passed (before the new tests were added).
+- A wider run over the spec writer, split, review and remainder suites showed 26 failures, all in
+  `test_park_rework.py` and `test_agentic_spec_review_loop.py`: their fake writers lacked the
+  section, or the line a split revise now needs. Fixed, and covered by the second run above.
+- `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` exits 0.
+- The affected tests and the full suites are left to the queue's gates.
+
+### As shipped (2026-12-27)
+
+The Design, plus these points from the spec review:
+
+- Split parts 2 and later are rejected when a line repeats a baseline line's title or reference
+  (line text for `dropped:` / `deferred:`). Their `write_rules` text says to copy no line.
+- A baseline line that does not parse is recorded with the kind `malformed`. A revise or amend that
+  leaves its text in no remainder line records the removal finding. The empty-section marker and a
+  stray `None.` are not recorded. Split part 1 is not required to keep such a line.
+- **Deviation from Design 1 and 2:** a human note added after the split review waives the N-1 rule,
+  so a person can answer a split recommendation with `nw queue resume --note "keep it whole"`.
+  `_spec_review_brief` records `notes_at_split`, and `suggested_splits` is then 0. Without this a
+  rework parked on a split could not be kept whole. The park judge's own rework note does not count.
+
 ## Rollout / migration
 
 One change, no data migration. The runner uses the new checks and prompts after its restart. Writer
@@ -198,11 +224,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

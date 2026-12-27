@@ -14,13 +14,20 @@ import re
 from pathlib import Path
 
 from ..spec_links import KEYS, NONE, is_none, link_value, raw_value
-from ..specmeta import first_placeholder, sections, split_frontmatter
+from ..specmeta import first_placeholder, parse_remainders, sections, split_frontmatter
 from . import gitops as git
 
 # Headings a written spec must carry (the linter's own list is longer; the rest is caught by
 # the project's gates at GATING, not by a writer retry).
 REQUIRED_HEADINGS = ("Context", "Goals / Non-goals", "Decision", "Design", "Acceptance criteria",
-                     "Test plan")
+                     "Test plan", "Split remainders")
+# SPEC-0746: the writer's rule for left-out scope, said in every mode
+_REMAINDERS_RULE = (
+    "`## Split remainders` is required: every part of the idea that the spec leaves out is a line "
+    "there, not only a Non-goals bullet (`None.` when nothing is left out); things that are not "
+    "part of the idea stay in Non-goals; never write a `dropped:` or `deferred:` line of your own "
+    "and never remove a tracked line.")
+_HUMAN_KINDS = ("dropped", "deferred")          # lines only a human writes
 _OPEN_BOX_RE = re.compile(r"^\s*- \[ \]", re.M)
 
 
@@ -66,15 +73,53 @@ def changed_paths(worktree, head_before, untracked_before) -> dict:
     return out
 
 
-def snapshot(worktree, *, mode, number, path) -> dict:
+def _flat(text) -> str:
+    return " ".join(str(text).split())
+
+
+def _title_key(title) -> str:
+    return _flat(title).casefold()
+
+
+def _remainders(text) -> tuple:
+    """`parse_remainders` of a whole spec text (the front matter is skipped, never parsed)."""
+    return parse_remainders(_FM_BLOCK_RE.sub("", text, count=1))
+
+
+def _baseline_remainders(worktree, rel) -> list:
+    """SPEC-0746: the `## Split remainders` lines of `rel` at `HEAD`; a line that does not parse
+    has the kind `malformed`."""
+    entries, problems = _remainders(git.git(worktree, "show", f"HEAD:{rel}").stdout)
+    out = [{k: e[k] for k in ("kind", "ref", "title", "line")} for e in entries]
+    return out + [{"kind": "malformed", "ref": None, "title": None, "line": p["line"]}
+                  for p in problems if p["line"] not in ("(empty section)", "None.")]
+
+
+def _suggested_splits(brief) -> int:
+    """SPEC-0746: how many splits the writer's brief suggests; 0 once a human added a note after
+    that review, which may tell the writer to keep the spec whole."""
+    from .park_apply import other_notes
+    brief = brief or {}
+    seen = brief.get("notes_at_split")
+    if seen is not None and len(other_notes({"pending_brief": brief})) > seen:
+        return 0
+    return len(brief.get("suggested_splits") or [])
+
+
+def snapshot(worktree, *, mode, number, path, original=None, brief=None) -> dict:
     """The `state.spec_write` record taken before the writer runs. `untracked_before` is
     filled by the caller (first attempt only). `split` (SPEC-0290) is validated like `write`
     against `expected_fm`, which the caller adds. `amend` (SPEC-0279) also keeps `fm_before`, the
     spec's front matter at `HEAD`, which the amend may only touch in `updated` (and add an
-    absent link key to, SPEC-0707)."""
+    absent link key to, SPEC-0707). `remainders_before` (SPEC-0746) are the split remainder lines
+    at `HEAD` of the spec, or of `original` in split mode; `suggested_splits` counts the splits
+    the pending `brief` of a revise suggests."""
+    base = {"revise": path, "amend": path, "split": original}.get(mode)
     sw = {"mode": mode, "number": int(number), "path": path, "must_depend_on": [],
           "head_before": git.rev_parse(worktree), "untracked_before": untracked(worktree),
-          "refused_links": _refused_links(worktree)}
+          "refused_links": _refused_links(worktree),
+          "remainders_before": _baseline_remainders(worktree, base) if base else [],
+          "suggested_splits": _suggested_splits(brief) if mode == "revise" else 0}
     if mode == "amend":
         text = git.git(worktree, "show", f"HEAD:{path}").stdout
         fm, _ = split_frontmatter(text)
@@ -296,6 +341,82 @@ def _split_problems(fm, expected, spec_write=None, worktree=None) -> list:
     return out
 
 
+def _remainder_problems(body, fm, spec_id, idea, spec_write) -> list:
+    """SPEC-0746: the `## Split remainders` rules a writer run must keep. A record without
+    `remainders_before` checks the grammar only."""
+    entries, problems = parse_remainders(body)
+    out = [f"split remainders: {p['problem']}: {p['line']}" for p in problems]
+    sw = spec_write or {}
+    before = sw.get("remainders_before")
+    if before is None:
+        return out
+    mode = sw.get("mode")
+    have = {_flat(b["line"]) for b in before}
+    lines = {_flat(e["line"]) for e in entries}
+    titles = {_title_key(b["title"]) for b in before if b["title"]}
+    refs = {b["ref"] for b in before if b["ref"]}
+    here = {_title_key(e["title"]) for e in entries if e["title"]}
+    named = {(e["kind"], e["ref"]) for e in entries}
+    own = {str(r).upper() for r in (
+        spec_id, (sw.get("split") or {}).get("original"), link_value(fm, "source_idea"),
+        (idea or {}).get("id"), (_amend_idea(sw, idea) or {}).get("id")) if r}
+
+    def kept(b) -> bool:
+        if b["kind"] in _HUMAN_KINDS:
+            return _flat(b["line"]) in lines
+        if b["kind"] == "unfiled":
+            return _title_key(b["title"]) in here
+        return (b["kind"], b["ref"]) in named
+
+    for e in entries:
+        if _flat(e["line"]) in have:
+            continue
+        if e["kind"] in _HUMAN_KINDS:
+            out.append("split remainders: only a human writes `dropped:` or `deferred:`: "
+                       f"{e['line']}")
+        elif e["kind"] in ("spec", "idea") and e["ref"] in own:
+            out.append(f"split remainders: {e['ref']} is this spec, its original or its idea, "
+                       f"not left-out scope: {e['line']}")
+    part = (sw.get("split") or {}).get("k") if mode == "split" else None
+    if mode in ("revise", "amend") or part == 1:
+        # a malformed line cannot be kept as it is; an unfiled one may go from a revise or amend
+        skip = ("malformed",) if part else ("malformed", "unfiled")
+        out += [f"split remainders: a line of the original must stay: {b['line']}"
+                for b in before if b["kind"] not in skip and not kept(b)]
+    elif part:
+        for e in entries:
+            if (_flat(e["line"]) in have if e["kind"] in _HUMAN_KINDS
+                    else _title_key(e["title"]) in titles or e["ref"] in refs):
+                out.append(f"split remainders: part 1 carries the original's lines, not part "
+                           f"{part}: {e['line']}")
+    splits = sw.get("suggested_splits") or 0
+    if mode == "revise" and splits >= 2:
+        new = [e for e in entries if e["kind"] not in _HUMAN_KINDS
+               and _title_key(e["title"]) not in titles and e["ref"] not in refs]
+        if len(new) < splits - 1:
+            listed = "; ".join(e["title"] for e in new) or "none"
+            out.append(f"split remainders: the review suggested {splits} splits, so at least "
+                       f"{splits - 1} new lines are needed, got {len(new)} ({listed})")
+    return out
+
+
+def gone_remainders(spec_write, text) -> list:
+    """SPEC-0746: `[{title, line}]` of the unfiled (or malformed) lines that a revise or amend
+    removed: no line of `text` has the title (or holds the malformed line's text)."""
+    if spec_write.get("mode") not in ("revise", "amend"):
+        return []
+    entries, problems = _remainders(text)
+    titles = {_title_key(e["title"]) for e in entries if e["title"]}
+    lines = [_flat(x["line"]) for x in (*entries, *problems)]
+    out = []
+    for b in spec_write.get("remainders_before") or []:
+        if b["kind"] == "unfiled" and _title_key(b["title"]) not in titles:
+            out.append({"title": b["title"], "line": b["line"]})
+        elif b["kind"] == "malformed" and not any(_flat(b["line"]) in x for x in lines):
+            out.append({"title": b["line"], "line": b["line"]})
+    return out
+
+
 def _content_problems(worktree, text, spec_id, idea, spec_write=None) -> list:
     try:
         fm, body = split_frontmatter(text)
@@ -316,6 +437,7 @@ def _content_problems(worktree, text, spec_id, idea, spec_write=None) -> list:
     for h in REQUIRED_HEADINGS:
         if h not in secs:
             out.append(f"body: missing section '## {h}'")
+    out += _remainder_problems(body, fm, spec_id, idea, spec_write)
     if "Acceptance criteria" in secs and not _OPEN_BOX_RE.search(secs["Acceptance criteria"]):
         out.append("body: '## Acceptance criteria' has no '- [ ]' item")
     hit = first_placeholder(text)
@@ -529,7 +651,8 @@ def write_rules(mode, spec_write, idea, brief) -> str:
             summary_note = " The front matter has no `source_request` key."
         return (f"Write mode: create exactly `{path}`, following the template. Its front matter "
                 f"carries {', '.join(fm)} and no keys the schema does not know.{summary_note} "
-                f"Required sections: {', '.join(REQUIRED_HEADINGS)} (and Definition of done).")
+                f"Required sections: {', '.join(REQUIRED_HEADINGS)} (and Definition of done). "
+                f"{_REMAINDERS_RULE}")
     if mode == "split":
         sp = spec_write["split"]
         efm = spec_write["expected_fm"]
@@ -545,25 +668,32 @@ def write_rules(mode, spec_write, idea, brief) -> str:
             fm.append("no `source_idea` key")
         others = "\n".join(f"- part {i}: {o['title']} — {o['scope']}"
                            for i, o in enumerate(sp["parts"], 1) if i != sp["k"])
+        carry = ("Copy every line of the original's `## Split remainders` section into this part."
+                 if sp["k"] == 1 else
+                 "Copy no line of the original's `## Split remainders` section (part 1 carries them).")
         return (f"Split mode: create exactly `{path}`: part {sp['k']} of {sp['n']} of the spec "
                 f"{sp['original']}, which is being replaced by its parts. Your scope: "
-                f"{sp['parts'][sp['k'] - 1]['scope']}\nThe other parts are Non-goals of this "
-                f"spec (list them there):\n{others}\nCarry over only this part's Context, "
+                f"{sp['parts'][sp['k'] - 1]['scope']}\nThe other parts of the split get no "
+                "`## Split remainders` line, and each is listed under Non-goals as \"part of the "
+                f"split of {sp['original']}\":\n{others}\nCarry over only this part's Context, "
                 "Design, acceptance criteria and Test plan items from the original spec text, "
                 f"following the template. Its front matter carries exactly {', '.join(fm)} and no "
                 "keys the schema does not know. Required sections: "
-                f"{', '.join(REQUIRED_HEADINGS)} (and Definition of done).")
+                f"{', '.join(REQUIRED_HEADINGS)} (and Definition of done). {carry} "
+                f"{_REMAINDERS_RULE}")
     if mode == "amend":
         add = _link_rules(spec_write, _amend_links(spec_write.get("fm_before"),
                                                    _amend_idea(spec_write, idea)))
         allowed = (f" You may add the absent {' and '.join(add)} (and nothing else besides "
                    "`updated`)." if add else "")
         return (f"Amend mode: edit only `{path}`; leave every existing front-matter key and value "
-                f"unchanged except `updated`.{allowed} Address every finding in the brief.")
+                f"unchanged except `updated`.{allowed} Address every finding in the brief. "
+                f"{_REMAINDERS_RULE}")
     request_only = bool((idea or {}).get("request_only"))   # SPEC-0541
     kept = "`source_request`" if request_only else "`source_idea`"
     rules = (f"Revise mode: edit only `{path}`; keep its id, {kept} and "
-             "`status: proposed`; address every must_fix and major finding in the brief.")
+             "`status: proposed`; address every must_fix and major finding in the brief. "
+             f"{_REMAINDERS_RULE}")
     links = {"parent": epic or NONE}
     if request_only:
         rules += " The front matter has no `source_idea` line."
@@ -574,7 +704,13 @@ def write_rules(mode, spec_write, idea, brief) -> str:
         rules += f" Keep or add {' and '.join(lines)}."
     if (idea or {}).get("source_request") and not request_only:
         rules += " Keep `source_request` when the idea has one."
-    if (brief or {}).get("suggested_splits"):
+    splits = len((brief or {}).get("suggested_splits") or [])
+    if splits:
         rules += (" The review suggests splitting: narrow the spec to the first suggested split "
-                  "(or the one a human note names) and list the rest under Non-goals.")
+                  "(or the one a human note names) and add one `## Split remainders` line for each "
+                  f"other suggested split (at least {splits - 1} new lines). These suggested splits "
+                  "have no spec yet, so they are not siblings.")
+        if spec_write.get("suggested_splits") == 0:
+            rules += (" A human note was added after that review: where it says otherwise, for "
+                      "example to keep the spec whole, follow the note.")
     return rules
