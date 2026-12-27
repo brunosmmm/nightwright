@@ -186,10 +186,14 @@ it is answered record it as applied with nothing to carry out.
 - [ ] The watch changes no campaign's state or park, a failure in it does not stop the tick, and
       importing it loads no herdr module.
 - [ ] On a safe code change `nw mailbox follow` prints `code_reloaded` with `skills_changed`, keeps
-      its pid, and delivers a message sent afterwards, without repeating earlier ones.
-- [ ] With a failed diff, a changed `pyproject.toml`, a failing preflight or a failing `execv`, it
-      prints `code_changed` and exits 0.
+      its pid, and delivers a message sent afterwards, without repeating earlier ones; with a failed
+      diff, a changed `pyproject.toml`, a failing preflight or a failing `execv` it prints
+      `code_changed` and exits 0.
 - [ ] Both skills say what §5 says.
+- [ ] (post-merge) A live steward session whose follower was stopped is woken by the runner through
+      herdr and arms the follower again. Check: in a steward pane confirm its entry in
+      `herdr_panes.json` has `socket_path` and `herdr_bin`, stop its follower while a campaign of the
+      project is open, wait 300 s and see the §2 line submitted and the follower armed.
 
 ## Test plan
 
@@ -213,11 +217,7 @@ it is answered record it as applied with nothing to carry out.
     `test_queue_runner_runproc_never_import_herdr`.
   - `tests/test_agentic_mailbox.py` and `tests/test_steward_questions.py` pass.
   - `python3 tools/test_tiers.py --check` exits 0.
-- **Manual verification:** with the real `herdr` binary and a scratch data dir, start a steward
-  session in a pane, let it arm its follower, confirm the placement has `socket_path` and
-  `herdr_bin`, stop the follower, and run
-  `env -u HERDR_ENV -u HERDR_SOCKET_PATH uv run nw mailbox wake --to steward:<P> --json` (with the
-  scratch configuration). The line is submitted to the session and the session arms the follower.
+- **Manual verification:** none before merge; the live herdr check is the post-merge criterion.
 - **Regression guard:** the project's gates pass.
 
 ## Rollout / migration
@@ -233,7 +233,7 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
+- [ ] Test plan executed; automated tests pass.
 - [ ] No regressions.
 - [ ] Spec body updated to match what shipped.
 - [ ] `docs/LEDGER.md` updated (status + date).
