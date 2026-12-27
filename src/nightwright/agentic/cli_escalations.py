@@ -148,6 +148,8 @@ def escalations_show(cfg, esc_id, as_json):
                                 f"  by {rec.get('by')}  {rec.get('created')}"), highlight=False)
     if rec.get("campaign"):
         console.print(f"campaign: {rec['campaign']}", highlight=False)
+    if rec.get("campaigns"):
+        console.print(f"campaigns: {', '.join(rec['campaigns'])}", highlight=False)
     _print_work(cfg, WN.Namer(cfg), rec, label="about: ")
     if len(ESC.askers(rec)) > 1:
         console.print(f"asked by: {', '.join(ESC.askers(rec))}", highlight=False)

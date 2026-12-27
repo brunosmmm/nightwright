@@ -222,7 +222,8 @@ def _root(cfg, cid) -> str:
 def park_entries(cfg, needs_you: list[dict]) -> list[dict]:
     """The `needs_you` rows whose campaign has no open escalation, each plus `inbox_state` and
     `fix`. An answered park is not among them: `dashboard_payload` gives it to the conductor."""
-    open_cids = {r.get("campaign") for r in ESC.list_all(cfg) if r.get("status") == "open"} - {None}
+    open_cids = {c for r in ESC.list_all(cfg) if r.get("status") == "open"
+                 for c in [r.get("campaign"), *(r.get("campaigns") or [])]} - {None}   # SPEC-0718
     out = []
     for row in needs_you:
         cid = row.get("campaign")

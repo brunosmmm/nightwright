@@ -2,10 +2,10 @@
 id: SPEC-0718
 title: A park question a steward does not answer goes to the human
 short_title: "Unanswered steward questions"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
-updated: 2026-12-26
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1748
 parent: SPEC-0651
@@ -194,30 +194,30 @@ to each. `skills/nw-steward/SKILL.md`: answer with `--re`.
 
 ## Acceptance criteria
 
-- [ ] Sending a question to an unfollowed steward says so at once, in text and `--json`; a followed
+- [x] Sending a question to an unfollowed steward says so at once, in text and `--json`; a followed
       one prints nothing extra.
-- [ ] Running `nw mailbox follow` for a steward records the session's `claude_pid`, also on a row
+- [x] Running `nw mailbox follow` for a steward records the session's `claude_pid`, also on a row
       `nw launch` wrote without one.
-- [ ] After its follower stops, a live steward session in a matching herdr pane receives exactly one
+- [x] After its follower stops, a live steward session in a matching herdr pane receives exactly one
       wake line; a dead session, a pane that does not match, no herdr, or `steward_wake: false`
       types nothing and reports why.
-- [ ] A park question unanswered for 600 s yields one open human-only escalation with the
+- [x] A park question unanswered for 600 s yields one open human-only escalation with the
       question's options and recommendation; with work waiting behind it, after 300 s.
-- [ ] An `ask_steward` or `wait --waits-on steward` decision without a mail starts the same clock.
-- [ ] Three parks with one cause give one record and one "Needs you" card listing all three; a
+- [x] An `ask_steward` or `wait --waits-on steward` decision without a mail starts the same clock.
+- [x] Three parks with one cause give one record and one "Needs you" card listing all three; a
       fourth joins it without a new notification.
-- [ ] A steward answer before the deadline files nothing; after it, the record is withdrawn on the
+- [x] A steward answer before the deadline files nothing; after it, the record is withdrawn on the
       next tick and the parks are the conductor's again.
-- [ ] A human answer reaches the conductor with every campaign, mails the steward, and no second
+- [x] A human answer reaches the conductor with every campaign, mails the steward, and no second
       record is filed.
-- [ ] Filing, joining and withdrawing change no campaign's state or park reason, and no record of
+- [x] Filing, joining and withdrawing change no campaign's state or park reason, and no record of
       kind `steward_silent` is ever auto-applied.
-- [ ] `nw queue status` and the dashboard show, for each parked item, whom it waits for and whether
+- [x] `nw queue status` and the dashboard show, for each parked item, whom it waits for and whether
       that reader is followed.
-- [ ] The parked drilldown of a campaign listed in a `steward_silent` record says it waits for the
+- [x] The parked drilldown of a campaign listed in a `steward_silent` record says it waits for the
       human while the record is open and for the conductor once it is answered, matching
       "Needs you".
-- [ ] Both skills say what §6 says.
+- [x] Both skills say what §6 says.
 
 ## Test plan
 
@@ -247,6 +247,44 @@ to each. `skills/nw-steward/SKILL.md`: answer with `--re`.
 - **Regression guard:** existing mailbox, escalation, park view and dashboard inbox tests pass at
   the queue's close gate.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_steward_questions.py`: 18 passed.
+- `tests/test_agentic_mailbox.py`, `tests/test_dashboard_inbox.py`, `tests/test_dashboard_parked.py`:
+  90 passed. `tests/test_herdr.py -k never_import`: passed. `node --test tests/js/parked.test.js
+  tests/js/page_logic.test.js`: 92 passed. `python3 tools/test_tiers.py --check` and
+  `python3 tools/spec_lint.py`: exit 0. The affected tests are left to the queue's gates.
+- Manual, real `herdr` and a real Claude (Haiku) steward session in a temporary tab on a scratch
+  data dir: the follower's registry row had the session's `claude_pid`; after the follower was
+  killed, `nw mailbox send` reported `woken: true`, the line was submitted to the session, and the
+  session armed the follower again. The tab was closed afterwards.
+- Manual, scratch queue with `steward_answer_s: 60`: `nw queue status` showed
+  `steward:Demo (nobody following) · asks you in 1 min`; after the deadline one tick filed
+  `ESC-0001`, the parked row and drilldown both said `you`, and the campaign stayed PARKED with its
+  reason; after a steward answer with `--re` the card went and both said
+  `conductor (nobody following)`. The card was checked in the data the page renders and the
+  rendering by the JS tests; the dashboard was not opened in a browser.
+- Both `SKILL.md` diffs read against §6; `steward_answer_timeout_s` is gone from the skills.
+
+### As shipped
+
+- A second question in the same park is tracked: after a steward answer, a new question or an
+  `ask_steward` decision starts a new clock. A `wait --waits-on steward` alone does not, since it
+  records waiting on the steward who just answered. A question asked while a record is open counts
+  for the withdrawal too.
+- A record withdrawn by hand is not filed again for the same park; the tick's own withdrawals are
+  marked `by: tick` and do not block a later filing.
+- Besides `campaigns` and `cause_key`, the record stores `steward`, `asked_at`, `questions`,
+  `parks`, `intro` and `asked`, so it is pruned and its text rebuilt from the record itself.
+- Rows and the drilldown also carry `waits_for_text`, so the CLI and the page show the same words.
+- The wake needs the session's pid among the pane's foreground processes.
+- Work "waits behind" a group when a queued campaign that is not ready names one of its campaigns,
+  ideas or specs. That is the first link of any chain of campaigns; a chain through a spec that has
+  no campaign is not followed.
+- A parked campaign without a project is asked of the internal project's steward.
+- The conductor skill's "No steward, or silent past the timeout" sentence now keeps direct
+  escalation for questions that are not about a parked campaign.
+
 ## Rollout / migration
 
 No data migration: all new keys are optional. Merging it restarts the runner and followers as any
@@ -259,11 +297,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

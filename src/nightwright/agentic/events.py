@@ -159,6 +159,9 @@ DEFAULTS = {"poll_s": 2.0, "silent_after_s": 900, "overdue_grace_s": 60,
             "code_check_s": 10,
             # SPEC-0222: a conductor-owned park without a decision note after this is overdue
             "park_decide_s": 300,
+            # SPEC-0718: a park question a steward has not answered goes to the human after
+            # this (0 = never); the shorter value when queued work waits behind the park
+            "steward_answer_s": 600, "steward_answer_waiting_s": 300,
             # SPEC-0228: a WAITING item not resumed although a slot has been free this long;
             # the loop is "silent" after this many poll intervals without a tick or a journal
             # record; an `open` (worktree setup) is a declared long step of this budget

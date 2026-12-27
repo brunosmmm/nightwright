@@ -316,6 +316,8 @@ def subject(cfg, rec: dict) -> str:
     every message (SPEC-0693); only the project without either, "" for a record about nothing."""
     if rec.get("campaign"):
         return _campaign_ref(cfg, rec)
+    if rec.get("campaigns"):                                    # SPEC-0718
+        return f"{rec.get('project')}: {', '.join(rec['campaigns'])}"
     return WN.plain_name(_names(cfg, rec)) if _has_work(rec) else rec.get("project") or ""
 
 
@@ -577,6 +579,10 @@ def apply_escalate(cfg, plan: dict) -> dict:
               "facts": plan["facts"], "park": plan["park"], "kind": plan.get("kind"),
               "topic": plan.get("topic"), "idea_id": plan.get("idea_id"),
               "askers": [plan["by"]]}
+    for key in ("campaigns", "cause_key", "steward", "asked_at", "questions", "parks", "intro",
+                "asked"):                                           # SPEC-0718
+        if plan.get(key) is not None:
+            fields[key] = plan[key]
     if not cid:
         rec = _create(cfg, fields, plan)
         if rec.get("existing"):
@@ -1085,6 +1091,8 @@ def apply_answer(cfg, plan: dict) -> dict:
             _write(cfg, rec)
     data = {"escalation_id": esc_id, "kind": answer["kind"], "summary": plan["summary"],
             "answer": answer, "askers": askers(rec)}
+    if rec.get("campaigns"):              # SPEC-0718: the conductor applies it to each
+        data["campaigns"] = rec["campaigns"]
     if answer.get("auto"):
         data["auto"] = True
     if reverses:
@@ -1100,7 +1108,8 @@ def apply_answer(cfg, plan: dict) -> dict:
     verb = "auto-applied" if answer.get("auto") else "answer reversed" if reverses else "answered"
     then = ("The conductor applies it." if actor(rec) == "the conductor"
             else "No campaign: the steward that asked applies it.")
-    mail_err = _mail_askers(cfg, rec, by, f"{verb} by {by}: {plan['summary']}", then)
+    told = rec if not rec.get("steward") else {**rec, "askers": [*askers(rec), rec["steward"]]}
+    mail_err = _mail_askers(cfg, told, by, f"{verb} by {by}: {plan['summary']}", then)
     # the errors are never persisted
     return {**rec, **({"event_error": ev_err} if ev_err else {}),
             **({"mail_error": mail_err} if mail_err else {})}

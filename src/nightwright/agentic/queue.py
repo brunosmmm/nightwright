@@ -7612,6 +7612,8 @@ def tick(cfg, *, stop: threading.Event | None = None, runner=None, admit=True,
         _relay_hosts(cfg)
         from . import orders as ORD                # SPEC-0701: it imports this module
         ORD.tick(cfg)
+        from . import steward_questions as SQ      # SPEC-0718: outside every item lock
+        SQ.tick(cfg)
     finally:
         if own:
             pool.shutdown()
@@ -10348,6 +10350,11 @@ def park_view(cfg, state: dict, now, sett) -> dict:
     answered = None if human_hold else answered_park(cfg, state, parked_at)
     if answered:
         owner = "conductor"
+    from . import steward_questions as SQ      # SPEC-0718: a silent steward's park is the human's
+    silent = None if human_hold else SQ.silent_record(cfg, state["id"], parked_at)
+    if silent:
+        answered = silent["id"] if silent.get("status") == "answered" else None
+        owner = "conductor" if answered else "human"
     decided = decision is not None or reason == "human" or bool(answered)
     parked_for = _age(parked_at, now) or 0
     overdue = owner == "conductor" and not decided and parked_for > sett["park_decide_s"]
@@ -10412,6 +10419,7 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
     held = L.is_held(cfg)
     holds = PG.read_holds(cfg, now)                  # SPEC-0345
     items = []
+    steward_parks = None                             # SPEC-0718: read once, only for a park
     for r in rows:
         counters = r.get("counters") or {}
         cost = r.get("cost") or {}
@@ -10436,6 +10444,16 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
             view = park_view(cfg, r, now, sett)
             park = {**(park or {}), **{k: view[k] for k in _PARK_VIEW_KEYS},
                     **({"answered": view["answered"]} if view.get("answered") else {})}
+        waits = {}
+        if r.get("state") == "PARKED":
+            from . import steward_questions as SQ
+            if steward_parks is None:
+                open_ = [s for s in listed if s.get("state") not in TERMINAL_STATES]
+                steward_parks = SQ.parks(cfg, open_)
+                steward_due = SQ.deadlines(cfg, open_, steward_parks)
+            waits_for = SQ.waits_for(cfg, r, view["owner"], steward_parks, steward_due,
+                                     answered=view.get("answered"))
+            waits = {"waits_for": waits_for, "waits_for_text": SQ.waits_text(waits_for, now)}
         spec_evs = (_view_ledger(cfg, r["id"], types=["spec_review"])
                     if r.get("kind") == "idea" else [])
         items.append({
@@ -10453,7 +10471,7 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
             "priority": _priority(r), "waiting": r.get("waiting"),
             "review_score": (r.get("last_review") or {}).get("score"),
             "run": None if held else _detached_run(cfg, r),
-            "spec_round": spec_round(r, spec_evs),
+            "spec_round": spec_round(r, spec_evs), **waits,
         })
         if r.get("kind") == "idea":                 # SPEC-0211: where an idea campaign came from
             last = spec_evs[-1] if spec_evs else None

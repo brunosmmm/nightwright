@@ -136,7 +136,8 @@ function cardModel(row, kind, ctx) {
     waitText = row.wait_text ? cap(row.wait_text) : "Waiting";
   } else if (kind === "conductor") {
     var park = row.park || {};
-    short = long = "Parked, the conductor has it" + (park.overdue ? ", overdue" : "");
+    short = long = (row.waits_for_text ? "Parked, waits for " + row.waits_for_text : "Parked, the conductor has it") +
+      (park.overdue ? ", overdue" : "");
     parkText = park.detail || (park.decision && park.decision.text) ||
       cap(String(park.reason || p.park_reason || "parked").replace(/_/g, " "));
   } else {
@@ -823,6 +824,7 @@ function createHome(h) {
       var p = m.need.p, park = p.park || {};
       var out = [headRow(p.identity || null, shortId(p), "parked", m.age === null ? null : aged("", m.age, "", " ago")),
                  h3(titleOf(p)), el("div", "", cap(String(park.reason || "parked").replace(/_/g, " "))),
+                 p.waits_for_text ? el("div", "mu", "Waits for " + p.waits_for_text) : null,
                  park.detail ? el("div", "sm pre", park.detail) : null,
                  p.fix ? el("code", "", p.fix) : null];
       return out.concat(behindNodes(m.behind), foot(campaignLink(p.campaign)));

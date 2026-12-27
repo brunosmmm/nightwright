@@ -90,6 +90,12 @@ test("the card gives the cause, whose move it is, the last word and every score"
   assert.ok(hiddenCard(t, "drill-chart") && !hiddenCard(t, "drill-state"));
 });
 
+test("SPEC-0718: the drilldown says whom the park waits for, in the queue's words", async () => {
+  const words = "steward:Demo (nobody following) · asks you in 6 min";
+  const t = await parked({ handover: { ...HAND, owner: "conductor", waits_on: "steward", waits_for_text: words } });
+  assert.ok(text(t, "drill-state").includes("Waits for " + words));
+});
+
 test("SPEC-0704: a wait for the steward or the conductor never says it waits on you", async () => {
   for (const who of ["steward", "conductor"]) {
     const t = await parked({ handover: { ...HAND, owner: "conductor", waits_on: who } });

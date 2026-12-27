@@ -79,7 +79,8 @@ def _last_seq(path: Path) -> int:
 
 
 def send(cfg, *, to, frm, text, kind="info", campaign=None, re=None, needs_reply=None,
-         campaign_from=None) -> dict:
+         campaign_from=None, campaigns=None, cause_key=None, options=None,
+         recommendation=None) -> dict:
     """Append one message to `to`'s inbox; mirror conductor-bound mail into the event stream.
     `campaign_from` (SPEC-0431) marks an inferred stamp: `"text"` or `"re"`, only with a campaign."""
     if campaign_from is not None and (campaign is None or campaign_from not in ("text", "re")):
@@ -101,6 +102,10 @@ def send(cfg, *, to, frm, text, kind="info", campaign=None, re=None, needs_reply
                "text": text, "needs_reply": bool(needs_reply)}
         if campaign_from:
             rec["campaign_from"] = campaign_from
+        for key, value in (("campaigns", campaigns), ("cause_key", cause_key),
+                           ("options", options), ("recommendation", recommendation)):
+            if value:                             # SPEC-0718: what a park question carries
+                rec[key] = value
         if to == "conductor" and (Path(cfg["config_dir"]) / "secrets" / "federation.json").is_file():
             rec["msg_uid"] = uuid.uuid4().hex     # SPEC-0532: an enrolled host's mail carries its id
         line = (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8")
@@ -255,6 +260,15 @@ def follow(cfg, addr, *, as_json=True, poll_s=2, out=None, max_events=None, stop
             conductor_cost.record_herdr_pane(cfg, addr)
         except Exception:
             pass
+        if addr.startswith(_STEWARD):    # SPEC-0718: the wake needs the session's claude_pid
+            try:
+                from . import conductor_cost
+                pid = os.environ.get("CLAUDE_PID") or ""
+                conductor_cost.record_session(
+                    cfg, addr, os.environ, refresh=True,
+                    extra={"claude_pid": int(pid)} if pid.isdigit() else None)
+            except Exception:                    # never stops the follower
+                pass
         watcher = CW.Watcher(CW.code_checkout() if code_root is CW.AUTO else code_root,
                              E.settings(cfg)["code_check_s"] if code_check_s is None
                              else code_check_s)

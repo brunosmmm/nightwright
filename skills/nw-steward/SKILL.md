@@ -61,6 +61,8 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    `nw campaign show <id>`, `nw campaign log <id> --tail 30`, the spec, and — read-only —
    the code in the campaign's worktree. Decide what the project needs and reply:
    `nw mailbox send --to conductor --kind answer --re <msg_id> --campaign <id> "…"`.
+   Always pass `--re`, also to say "leave it, I am on it": a park question without an answer
+   goes to the human (SPEC-0718), and your answer is what withdraws it.
    A good answer is an action the conductor can take: "resume with note: <concrete fix
    brief>", "abandon: the spec's AC 3 contradicts the module's contract; I will rework the
    spec", "raise cap to $X: the change is legitimately large". "Needs the human's decision

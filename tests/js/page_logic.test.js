@@ -3976,6 +3976,8 @@ test("home cardModel: words, send-backs, hold, waiting, parked, held, frozen and
   assert.equal(card({ state: "WAITING", wait_text: "a slot" }, "waiting").why, "A slot");
   const parked = card({ park: { overdue: true, reason: "loop_exhausted" }, hold: "h" }, "conductor");
   assert.deepEqual([parked.say, parked.hold, parked.parkText], ["Parked, the conductor has it, overdue", null, "Loop exhausted"]);
+  assert.equal(card({ park: { reason: "loop_exhausted" }, waits_for_text: "steward:Demo (nobody following)" }, "conductor").say,
+    "Parked, waits for steward:Demo (nobody following)");
   const red = { red: [{ project: "P", fix_campaign: "F" }] };
   const held = card({ state: "CLOSING", progress: prog({ at: "close" }) }, "active", red);
   assert.deepEqual([held.say, held.why], ["Held, main is red", "Merges wait for a green main"]);

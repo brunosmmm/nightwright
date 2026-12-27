@@ -43,8 +43,14 @@ def mailbox_group():
 @click.option("--from", "frm", default=None, shell_complete=complete_address,
               help="sender (default: $NW_MAILBOX_ADDR)")
 @click.option("--kind", type=click.Choice(K.MAILBOX_KINDS), default="info", show_default=True)
-@click.option("--campaign", default=None, shell_complete=C.complete_campaign_id,
-              help="campaign this message is about")
+@click.option("--campaign", "campaign_ids", multiple=True, shell_complete=C.complete_campaign_id,
+              help="campaign this message is about (repeatable; --action takes one)")
+@click.option("--cause", default=None,
+              help="question to a steward: a short slug for what went wrong")
+@click.option("--option", "options", multiple=True,
+              help="question to a steward: an answer the human could choose (repeatable)")
+@click.option("--recommend", type=int, default=None,
+              help="question to a steward: the number of the recommended --option")
 @click.option("--no-campaign", is_flag=True,
               help="do not infer a campaign from --re or the text")
 @click.option("--action", "action", type=click.Choice(["park", "resume"]), default=None,
@@ -55,7 +61,7 @@ def mailbox_group():
 @click.option("--json", "as_json", is_flag=True, help="emit the nw.message.v1 envelope")
 @click.argument("text", nargs=-1, required=True)
 @click.pass_obj
-def mailbox_send(cfg, to, frm, kind, campaign, no_campaign, action, reason, re_, no_reply,
+def mailbox_send(cfg, to, frm, kind, campaign_ids, cause, options, recommend, no_campaign, action, reason, re_, no_reply,
                  as_json, text):
     """Append a message to TO's inbox (mail to the conductor also wakes its event stream).
     Without --campaign the campaign of the --re message, or the one campaign the text names, is
@@ -64,12 +70,26 @@ def mailbox_send(cfg, to, frm, kind, campaign, no_campaign, action, reason, re_,
     frm = frm or os.environ.get("NW_MAILBOX_ADDR")
     if not frm:
         raise click.UsageError("sender required: pass --from or set NW_MAILBOX_ADDR")
+    campaign = campaign_ids[0] if campaign_ids else None
+    campaigns = list(dict.fromkeys(c for c in campaign_ids if c))
     if campaign is not None and no_campaign:
         raise click.UsageError("--no-campaign conflicts with --campaign")
     body = " ".join(text)
     if reason and not action:
         raise click.UsageError("--reason needs --action")
     remote = "@" in to and bool(H.load(cfg))
+    steward = to.strip().lower().startswith("steward:") and not remote
+    if (cause or options or recommend is not None) and not (steward and kind == "question"):
+        raise click.UsageError("--cause, --option and --recommend need --kind question to "
+                               "steward:<Project>")
+    if recommend is not None:
+        from . import escalations as ESC
+        try:
+            ESC._check_recommend(recommend, [{"n": i} for i, _ in enumerate(options, 1)])
+        except ValueError as e:
+            raise click.UsageError(str(e))
+    if len(campaigns) > 1 and (action or remote):
+        raise click.UsageError("--action and a remote address take exactly one --campaign")
     act = None
     if action:                             # SPEC-0533: the host runner runs it from its tick
         if not campaign or no_campaign:
@@ -108,15 +128,28 @@ def mailbox_send(cfg, to, frm, kind, campaign, no_campaign, action, reason, re_,
     try:
         rec = M.send(cfg, to=to, frm=frm, text=body, kind=kind, campaign=campaign,
                      re=re_, needs_reply=False if no_reply else None,
-                     campaign_from=campaign_from)
+                     campaign_from=campaign_from,
+                     campaigns=campaigns if len(campaigns) > 1 else None, cause_key=cause,
+                     options=list(options), recommendation=recommend)
     except ValueError as e:
         raise click.ClickException(str(e))
+    reader = None
+    if rec["to"].startswith("steward:") and kind in ("question", "request"):
+        from . import events as E
+        if E.reader_holder(cfg, f"mailbox:{rec['to']}") is None:      # SPEC-0718: say so now
+            from . import steward_wake as SW
+            woken, why = SW.wake(cfg, rec["to"], rec["id"])
+            reader = {"followed": False, "woken": woken, "why": why}
     if as_json:
-        _dump_json(rec)
+        _dump_json({**rec, "reader": reader} if reader else rec)
         return
     console.print(f"[green]✓[/] {rec['id']}  {rec['kind']} → {rec['to']}"
                   + (f" \\[{campaign}, inferred from {campaign_from}]" if campaign_from else ""),
                   highlight=False)
+    if reader:
+        console.print(f"nobody is following {rec['to']}\n"
+                      f"{'woken' if reader['woken'] else 'not woken'}: {reader['why']}",
+                      markup=False, highlight=False, soft_wrap=True)
 
 
 @mailbox_group.command("follow")

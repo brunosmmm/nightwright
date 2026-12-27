@@ -214,6 +214,7 @@ def _queue_table(payload: dict, width: int | None = None) -> Group:
         rows.append({"campaign": _campaign_cell(it, stacked=stacked), "state": cell,
                      "title": _list_title(it), "blocked_by": _blocked_cell(it, stacked),
                      "park": Text(" · ".join(filter(None, (str(it.get("park_reason") or ""),
+                                                          it.get("waits_for_text"),
                                                           it.get("hold")))), style="yellow"),
                      "pri": str(it.get("priority")), "cost": _cost_cell(it),
                      "loops": str(it["loops"]),

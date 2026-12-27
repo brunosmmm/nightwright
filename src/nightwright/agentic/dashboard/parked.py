@@ -15,6 +15,7 @@ from ... import worknames as WN
 from .. import escalations as ESC
 from .. import followups
 from .. import mailbox as MB
+from .. import steward_questions as SQ
 from .. import store
 from . import answers as ANS
 from . import campaign as CP
@@ -133,8 +134,21 @@ def handover(cfg, cid, st: dict, events) -> dict | None:
     answered = bool(Q.answered_park(cfg, st, parked_at))
     owner = ("human" if _human_hold(park) else "conductor" if answered
              else Q.park_owner(park.get("reason")))
-    return {**({"hold": hold} if hold else {}), "parked_at": parked_at,
-            "owner": owner, "waits_on": waits_on(park, decision, answered), "decision": decision,
+    move = waits_on(park, decision, answered)
+    # SPEC-0718: the same record `queue.park_view` reads; a human hold wins over both
+    silent = None if _human_hold(park) else SQ.silent_record(cfg, cid, parked_at)
+    applied = {}
+    if silent and silent.get("status") == "open":
+        owner, move, esc = "human", "you", silent
+    elif silent:
+        owner, move, applied = "conductor", "conductor", {"answered": silent["id"]}
+    open_ = store.list_campaigns(cfg)
+    rows = SQ.parks(cfg, open_)
+    waits = SQ.waits_for(cfg, {**st, "id": cid}, owner, rows, SQ.deadlines(cfg, open_, rows),
+                         answered=answered or applied.get("answered"))
+    return {**({"hold": hold} if hold else {}), "parked_at": parked_at, **applied,
+            "owner": owner, "waits_on": move, "decision": decision,
+            "waits_for": waits, "waits_for_text": SQ.waits_text(waits),
             "resume_at": (park.get("auto") or {}).get("resume_at"),
             "question": {"id": esc["id"], "text": CP.clean(esc.get("question"))} if esc else None,
             "last_review": last_review_keys(st, events),
