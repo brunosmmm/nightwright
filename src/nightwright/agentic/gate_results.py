@@ -21,18 +21,29 @@ _COUNT_RE = re.compile(r"(\d+) (passed|failed|errors?|skipped)")
 _FAILING_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
 
 MAX_NAME_CHARS = 300
+MAX_LINE_CHARS = 2000       # a log line is cut here before it is matched: output has no bound
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])")
-# SPEC-0784: the closed list of line forms that name a failure; `name` is what is kept
-_FAILURE_FORMS = tuple(re.compile(p) for p in (
-    r"^(?:FAIL|FAILED|ERROR)\s+(?P<name>(?=\S*(?:/|::)|\S*\.[A-Za-z]{1,4}(?!\S))\S.*)$",
+# SPEC-0784: the closed list of line forms that name a failure; `name` is what is kept.
+# `_ID_FORM` names a test id or a path, the one form whose ` - ` starts a message.
+_ID_FORM = re.compile(
+    r"^(?:FAIL|FAILED|ERROR)\s+(?P<name>(?=\S*(?:/|::)|\S*\.[A-Za-z]{1,4}(?!\S))\S.*)$")
+_FAILURE_FORMS = (_ID_FORM, *(re.compile(p) for p in (
     r"^(?:--- )?FAIL:\s+(?P<name>\S.*)$",
     r"^ERROR: (?P<name>[\w.<>]+ \([\w<>]+(?:\.[\w<>]+)+\)(?: [\[(].*)?)$",
     r"^test (?P<name>.+?) \.\.\. FAILED$",
     r"^● (?P<name>.+ › .+)$",
-))
+)))
 _TSC_RE = re.compile(r"^(?P<file>\S.*?)(?:\(\d+,\d+\): |:\d+:\d+ - )error (?P<rest>TS\d+: .*)$")
-_MESSAGE_RE = re.compile(r"^(\S+) - .*$|^(\S*::\S*.*?) - .*$")
-_DURATION_RE = re.compile(r"(?:\s+(?:\(\d+(?:\.\d+)?\s?m?s\)|\d+(?:\.\d+)?m?s))+$")
+# one runner timing: `(5 ms)`, `(0.00s)`, `0.12s`. A bare whole number (`waits 5s`) is a title's.
+_DURATION_RE = re.compile(r" (?:\(\d+(?:\.\d+)? ?m?s\)|\d+\.\d+m?s)$")
+
+
+def _without_message(name: str) -> str:
+    """`name` less its ` - <message>` suffix: one that follows the first token directly, or any
+    when that token is a `::` id."""
+    head, sep, _ = name.partition(" - ")
+    first = head.split(" ", 1)[0]
+    return head if sep and (head == first or "::" in first) else name
 
 
 def _failure_name(line: str) -> str | None:
@@ -42,10 +53,9 @@ def _failure_name(line: str) -> str | None:
     for form in _FAILURE_FORMS:
         m = form.match(line)
         if m:
-            name = m.group("name")
-            cut = _MESSAGE_RE.match(name)
-            if cut:
-                name = cut.group(1) or cut.group(2)
+            name = " ".join(m.group("name").split())
+            if form is _ID_FORM:
+                name = _without_message(name)
             return _DURATION_RE.sub("", name)
     return None
 
@@ -65,7 +75,7 @@ def failure_lines(log_path, root) -> list[str]:
     try:
         with open(log_path, encoding="utf-8", errors="replace") as log:
             for line in log:
-                name = _failure_name(_ANSI_RE.sub("", line).strip())
+                name = _failure_name(_ANSI_RE.sub("", line).strip()[:MAX_LINE_CHARS])
                 if name is None:
                     continue
                 for prefix in prefixes:

@@ -1201,7 +1201,7 @@ def _payload_of(result):
 
 
 @pytest.mark.parametrize("extra,cmd,want", [
-    ({}, 'echo "FAIL $PWD/tests/a.ts > adds 12ms"; exit 1', ("tests/a.ts > adds",)),
+    ({}, 'echo "FAIL $PWD/tests/a.ts > adds (12 ms)"; exit 1', ("tests/a.ts > adds",)),
     ({}, "echo 'FAIL tests/a.ts > adds'", ()),                       # passed
     ({}, "echo 'npm error code 1'; exit 1", ()),                     # nothing named
     ({"results": {"format": "pytest"}},                             # the summary names it

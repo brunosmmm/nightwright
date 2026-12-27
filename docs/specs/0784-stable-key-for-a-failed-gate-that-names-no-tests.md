@@ -180,11 +180,14 @@ further than the other before it was killed.
 - After review: added a timeout case with differing parsed test names (AC6), a `null`
   `failure_lines` frame and an unresolvable root; `tests/test_steward_questions.py`,
   `tests/test_agentic_gate_results.py` and `tests/test_remote_gates.py` passed.
+- After the second review: narrowed the name rules (see *As shipped*) and bounded the line length
+  (`::test_long_lines_are_cut_before_they_are_matched`); the four modules gave 434 passed.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
 - The affected tests and the other suites were left to gating.
 - AC1: `tests/test_agentic_gate_results.py::test_failure_line_forms_with_and_without_color`,
   `::test_lines_of_no_form_give_nothing`
-- AC2: `tests/test_agentic_gate_results.py::test_failure_lines_ignore_what_differs_between_two_runs`
+- AC2: `tests/test_agentic_gate_results.py::test_failure_lines_ignore_what_differs_between_two_runs`,
+  `::test_different_failures_keep_different_names`, `::test_only_one_trailing_duration_is_cut`
 - AC3: `tests/test_agentic_gates.py::test_run_gate_records_failure_lines`,
   `::test_failure_lines_after_a_retry`, `::test_a_cut_gate_records_no_failure_lines`,
   `::test_a_stop_that_cuts_the_ladder_leaves_no_failure_lines`,
@@ -198,6 +201,17 @@ further than the other before it was killed.
   `::test_timeouts_of_another_reason_do_not_share_a_key`
 - AC7: `tests/test_steward_questions.py::test_results_that_give_no_gate_key`
 - AC8: `tests/test_steward_questions.py::test_a_names_only_key_is_the_spec_0778_key`
+
+### As shipped
+
+Three rules of §1 are narrower than written, so that different failures keep different names (AC2):
+
+- The ` - <message>` suffix is cut only from a name of the first form (`FAIL`, `FAILED` or `ERROR`
+  with a test id or a path). In jest, cargo, go and unittest names a ` - ` is part of the name; a
+  cargo doctest is `src/lib.rs - add (line 5)`.
+- One trailing duration is cut, in parentheses (`(5 ms)`, `(0.00s)`) or with a decimal point
+  (`0.12s`). A bare `5s` or `200ms` ends a test title and stays.
+- A log line is cut at 2000 characters, after the color codes are removed, before it is matched.
 
 ## Rollout / migration
 

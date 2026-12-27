@@ -1807,7 +1807,7 @@ def unnamed(*lines, name="test", **fields):
 def vitest(tmp_path, cid, *names, ms=12):
     """The failure lines of a colored vitest log of the worktree of `cid`."""
     log = tmp_path / f"{cid}.log"
-    log.write_text("".join(f"\x1b[41m\x1b[1m FAIL \x1b[22m\x1b[49m {n} {ms}ms\n" for n in names)
+    log.write_text("".join(f"\x1b[41m\x1b[1m FAIL \x1b[22m\x1b[49m {n} ({ms} ms)\n" for n in names)
                    + " Test Files  1 failed (1)\nnpm error code 1\n")
     return GR.failure_lines(log, tmp_path)
 

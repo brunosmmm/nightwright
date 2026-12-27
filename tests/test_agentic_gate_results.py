@@ -190,7 +190,7 @@ def test_failure_lines_ignore_what_differs_between_two_runs(tmp_path):
     link = tmp_path / "link"
     link.symlink_to(real)
     other = tmp_path / "wt-b"
-    one = (f"FAIL {link}/tests/a.test.ts > adds 12ms\n"
+    one = (f"FAIL {link}/tests/a.test.ts > adds 0.012s\n"
            f"FAILED {real.resolve()}/tests/test_b.py::test_b - boom\n"
            f"{link}/src/c.ts(1,2): error TS1005: ';' expected.\n"
            "--- FAIL: TestD (0.10s)\n")
@@ -204,6 +204,40 @@ def test_failure_lines_ignore_what_differs_between_two_runs(tmp_path):
     assert _lines(tmp_path, one, link) == want
     assert _lines(tmp_path, two, other) == want
     assert _lines(tmp_path, two.replace("test_b", "test_c"), other) != want
+
+
+@pytest.mark.parametrize("one,two", [
+    # a ` - ` in a title or a doctest name is no message
+    ("● API - users › returns 404", "● API - users › rejects bad input"),
+    ("test src/lib.rs - parse (line 3) ... FAILED", "test src/lib.rs - parse (line 9) ... FAILED"),
+    ("test tests::a - should panic ... FAILED", "test tests::a ... FAILED"),
+    ("--- FAIL: TestA - one", "--- FAIL: TestA - two"),
+    # a title that ends in a whole number of seconds is no timing
+    ("FAIL tests/a.ts > waits 5s", "FAIL tests/a.ts > waits 10s"),
+    ("● Poll › retries after 200ms", "● Poll › retries after 500ms"),
+])
+def test_different_failures_keep_different_names(tmp_path, one, two):
+    first = _lines(tmp_path, one + "\n")
+    assert first and first != _lines(tmp_path, two + "\n", name="two.log")
+
+
+def test_only_one_trailing_duration_is_cut(tmp_path):
+    assert _lines(tmp_path, "--- FAIL: waits 1.5s (0.00s)\n") == ["waits 1.5s"]
+    assert _lines(tmp_path, "FAIL src/a.test.js (5.2 s)\n") == ["src/a.test.js"]
+
+
+def test_long_lines_are_cut_before_they_are_matched(tmp_path, monkeypatch):
+    seen = []
+    real = GR._failure_name
+
+    def spy(line):
+        seen.append(len(line))
+        return real(line)
+    monkeypatch.setattr(GR, "_failure_name", spy)
+    long = ("FAIL " + "a::" * 100_000 + "\nFAIL: x" + " " * 100_000 + "y\n"
+            "FAILED tests/a.py::t - " + "m" * 100_000 + "\n")
+    assert _lines(tmp_path, long) == sorted([("a::" * 100)[:300], "tests/a.py::t", "x"])
+    assert max(seen) == GR.MAX_LINE_CHARS
 
 
 def test_failure_lines_are_sorted_distinct_and_bounded(tmp_path):
