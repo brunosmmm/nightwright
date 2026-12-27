@@ -1,6 +1,8 @@
 """SPEC-0413: the asset allowlist and the static checks over the shipped page files."""
 import re
+import subprocess
 from importlib import resources
+from pathlib import Path
 
 import pytest
 
@@ -345,6 +347,40 @@ def test_css_layout_rules():
     for theme in ("light", "dark"):
         assert declared(f':root[data-theme="{theme}"]') == {"color-scheme": theme}
     assert "url(" not in css
+
+
+def ideas_css():
+    """The rules SPEC-0780 added: everything from its comment to the end of app.css."""
+    css = shipped("app.css")
+    return css[css.index("/* SPEC-0780:"):]
+
+
+def test_the_ideas_styles_reach_no_other_view():
+    css = re.sub(r"/\*.*?\*/", "", ideas_css(), flags=re.S)
+    selectors = [s.strip() for sel in re.findall(r"([^{}]+)\{[^{}]*\}", css) for s in sel.split(",")]
+    own = ("#ideas ", "#ideas.", "#ideas{", "body.ideas", "html:has(body.ideas)", "#ideas-link")
+    assert selectors and [s for s in selectors if s != "#ideas" and not s.startswith(own)] == []
+
+
+def test_the_ideas_page_follows_the_theme_and_is_one_column_on_a_phone():
+    css = ideas_css()
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b(?![\w-])|\brgb\(|\bhsl\(", css)   # tokens only
+    phone = css[css.index("@media (max-width: 47.5em)"):]
+    for rule in ("#ideas .desk { grid-template-columns: minmax(0, 1fr); }",
+                 "body.ideas:not(.reading) #ideas .reader { display: none; }",
+                 "body.ideas.reading #ideas .list, body.ideas.reading #ideas .projects { display: none; }"):
+        assert rule in phone
+    assert "#ideas .projects { flex: none; display: flex; gap: 6px; padding: 10px .75rem; overflow-x: auto; }" in css
+
+
+def test_no_ideas_data_or_built_mockup_is_committed():
+    """SPEC-0780: the dump holds real idea text. A tree without git holds only what is committed."""
+    root = Path(__file__).resolve().parent.parent
+    mockup = root / "docs" / "design" / "ideas-page"
+    listed = subprocess.run(["git", "ls-files", "--", str(mockup)], cwd=root, capture_output=True, text=True)
+    names = ([Path(n).name for n in listed.stdout.split()] if listed.returncode == 0 and listed.stdout
+             else [p.name for p in mockup.iterdir() if p.is_file()])
+    assert sorted(names) == [".gitignore", "README.md", "build.py", "mock.js", "template.html"]
 
 
 def test_the_back_link_is_inside_the_identity_line():

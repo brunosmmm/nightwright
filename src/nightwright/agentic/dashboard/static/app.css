@@ -1337,14 +1337,29 @@ body.ideas #legend { display: none; }
 #ideas h1, #ideas h2, #ideas h3, #ideas p { margin-top: 0; }
 #ideas .projects { flex: none; display: flex; gap: 6px; padding: 10px .75rem; overflow-x: auto; }
 #ideas .projects button { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px;
-  font-weight: 600; background: var(--card); border: 1.5px solid var(--pc, var(--grey)); border-radius: 6px; white-space: nowrap; }
-#ideas .projects button[aria-current] { background: var(--pc, var(--fg)); border-color: var(--pc, var(--fg)); color: var(--card); }
+  font-weight: 600; background: var(--card); border: 1.5px solid var(--grey); border-radius: 6px; white-space: nowrap; }
+#ideas .projects button[aria-current] { background: var(--fg); border-color: var(--fg); color: var(--card); }
 #ideas .projects small { font-size: .8rem; }
-#ideas .projects .is-s1 { --pc: var(--pj-1); } #ideas .projects .is-s2 { --pc: var(--pj-2); } #ideas .projects .is-s3 { --pc: var(--pj-3); } #ideas .projects .is-s4 { --pc: var(--pj-4); }
-#ideas .projects .is-s5 { --pc: var(--pj-5); } #ideas .projects .is-s6 { --pc: var(--pj-6); } #ideas .projects .is-s7 { --pc: var(--pj-7); } #ideas .projects .is-s8 { --pc: var(--pj-8); }
+#ideas .projects button.is-s1 { border-color: var(--pj-1); }
+#ideas .projects button.is-s1[aria-current] { background: var(--pj-1); border-color: var(--pj-1); }
+#ideas .projects button.is-s2 { border-color: var(--pj-2); }
+#ideas .projects button.is-s2[aria-current] { background: var(--pj-2); border-color: var(--pj-2); }
+#ideas .projects button.is-s3 { border-color: var(--pj-3); }
+#ideas .projects button.is-s3[aria-current] { background: var(--pj-3); border-color: var(--pj-3); }
+#ideas .projects button.is-s4 { border-color: var(--pj-4); }
+#ideas .projects button.is-s4[aria-current] { background: var(--pj-4); border-color: var(--pj-4); }
+#ideas .projects button.is-s5 { border-color: var(--pj-5); }
+#ideas .projects button.is-s5[aria-current] { background: var(--pj-5); border-color: var(--pj-5); }
+#ideas .projects button.is-s6 { border-color: var(--pj-6); }
+#ideas .projects button.is-s6[aria-current] { background: var(--pj-6); border-color: var(--pj-6); }
+#ideas .projects button.is-s7 { border-color: var(--pj-7); }
+#ideas .projects button.is-s7[aria-current] { background: var(--pj-7); border-color: var(--pj-7); }
+#ideas .projects button.is-s8 { border-color: var(--pj-8); }
+#ideas .projects button.is-s8[aria-current] { background: var(--pj-8); border-color: var(--pj-8); }
 #ideas .desk { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(320px, 27rem) minmax(0, 1fr); border-top: 1px solid var(--line); }
 #ideas .list { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--line); }
-#ideas .stale { flex: none; margin: 0; padding: .5rem .75rem; color: var(--c-wait); font-weight: 600; overflow-wrap: anywhere; }
+#ideas .stale { flex: none; margin: 0; padding: .5rem .75rem; color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
+#ideas .stale::before { content: "⚠ "; }
 #ideas .stale.hidden { display: none; }
 #ideas .tools { flex: none; padding: .75rem; display: grid; gap: .6rem; border-bottom: 1px solid var(--line); }
 #ideas .find { width: 100%; min-height: 40px; font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--grey); border-radius: 6px; padding: 0 .7rem; }

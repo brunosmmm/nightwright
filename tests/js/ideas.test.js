@@ -189,6 +189,11 @@ test("j, k, /, [ and ] work on the view and nowhere else", async () => {
   assert.equal(p.one("empty").textContent, "No ideas here.");
   p.press("[");
   assert.deepEqual(p.rows(), ["IDEA-001", "IDEA-002"]);
+  await p.go("#/ideas/IDEA-002");
+  await p.go("#/");                                    // left: the keys are the other view's again
+  for (const key of ["j", "k", "/", "[", "]"]) p.press(key);
+  assert.equal(p.env.location.hash, "#/");
+  assert.equal(p.doc.title, "nightwright");
 });
 
 test("search filters at once, then adds the server's ids and drops a stale answer", async () => {
@@ -272,6 +277,135 @@ test("no ideas route is asked for while another view is open or the page is hidd
   await p.go("#/");
   await p.clock.advance(60000, flush);
   assert.equal(p.asked.length, 2);
+});
+
+const FOLLOW = "fug:x [SPEC-0007] review follow-ups (2 findings)";
+const tabs = (p) => p.one("tabs").children;
+const pressed = (p) => tabs(p).find((t) => t.attrs["aria-pressed"] === "true").textContent;
+const chosen = (p) => p.one("projects").children.find((b) => b.attrs["aria-current"] === "true").textContent;
+const box = (p) => p.host.find((e) => e.tag === "input" && e.attrs.type === "checkbox")[0];
+
+function mixed() {
+  return listDoc({ ideas: [row(1, {}), row(2, { explored: 1 }), row(3, { title: FOLLOW }),
+                           row(4, { project: "jerome", bucket: "built" })] });
+}
+
+test("state pills, the follow-ups box, the tabs and the projects row filter the list", async () => {
+  const p = page("#/ideas", () => answer(200, mixed(), { ETag: '"a"' }));
+  await p.go("#/ideas");
+  assert.deepEqual(tabs(p).map((t) => t.textContent), ["Open 3", "In flight 0", "Built 1", "Dropped 0"]);
+  assert.ok(p.by("row").every((a) => a.tag === "a"));
+  const pills = () => p.one("gs").children;
+  assert.deepEqual(pills().map((b) => b.textContent), ["Explored 1", "New 1"]);
+  pills()[0].click();
+  assert.deepEqual(p.rows(), ["IDEA-002"]);
+  assert.deepEqual(pills().map((b) => b.textContent), ["Explored 1", "New 1", "Show all"]);
+  pills()[2].click();
+  assert.deepEqual(p.rows(), ["IDEA-001", "IDEA-002"]);
+  assert.match(p.one("sub").textContent, /Include 1 review follow-ups/);
+  box(p).checked = true;
+  box(p).fire("change");
+  assert.deepEqual(p.rows(), ["IDEA-001", "IDEA-002", "IDEA-003"]);
+  p.press("j", { target: box(p) });                    // a checkbox is not typing
+  assert.equal(p.env.location.hash, "#/ideas/IDEA-001");
+  tabs(p)[2].click();
+  assert.deepEqual(p.rows(), ["IDEA-004"]);
+  assert.equal(p.one("gs"), undefined);                // one state: no pills
+  p.one("projects").children[1].click();               // jerome
+  assert.equal(chosen(p), "jerome 0 open");
+  assert.equal(p.one("row").find((e) => e.classList.contains("pj")).length, 0);
+});
+
+test("an address clears what hides its row", async () => {
+  const p = page("#/ideas", () => answer(200, mixed(), { ETag: '"a"' }));
+  await p.go("#/ideas");
+  p.one("projects").children[1].click();               // jerome
+  p.one("find").value = "nothing";
+  p.one("find").fire("input");
+  await p.go("#/ideas/IDEA-003");                      // another project, another tab, a follow-up
+  assert.equal(chosen(p), "Meta-Tools 3 open");
+  assert.equal(pressed(p), "Open 3");
+  assert.equal(p.one("find").value, "");
+  assert.equal(box(p).checked, true);
+  assert.deepEqual(p.rows(), ["IDEA-001", "IDEA-002", "IDEA-003"]);
+  p.one("gs").children[0].click();                     // Explored only
+  await p.go("#/ideas/IDEA-001");
+  assert.deepEqual(p.rows(), ["IDEA-001", "IDEA-002", "IDEA-003"]);
+  const long = page("#/ideas/IDEA-150",
+                    () => answer(200, listDoc({ ideas: Array.from({ length: 200 }, (_, k) => row(k + 1, {})) })));
+  await long.go("#/ideas/IDEA-150");
+  assert.ok(long.rows().includes("IDEA-150"));
+});
+
+test("an empty list and a build without the new keys are drawn", async () => {
+  const p = page("#/ideas", () => answer(200, { ideas: [] }));
+  await p.go("#/ideas");
+  assert.equal(p.one("empty").textContent, "No ideas here.");
+  assert.match(p.one("over").textContent, /Nothing among the last 60 changes\..*No new or built ideas\./);
+  p.press("j");
+  p.press("]");
+  assert.equal(p.env.location.hash, "#/ideas");
+  const bare = row(1, {});
+  for (const k of ["waiting_on", "explored", "runs", "priority", "rollup"]) delete bare[k];
+  const old = page("#/ideas", () => answer(200, { ideas: [bare] }));
+  await old.go("#/ideas");
+  assert.deepEqual(old.rows(), ["IDEA-001"]);
+  assert.equal(old.one("pill").textContent, "New");
+});
+
+test("a fetch that fails after a list keeps it, says so, and a 304 takes the line away", async () => {
+  const replies = [answer(200, listDoc(), { ETag: '"a"' }), { res: { status: 0 }, val: null }, answer(304, null)];
+  const p = page("#/ideas", () => replies.shift());
+  await p.go("#/ideas");
+  await p.clock.advance(15000, flush);
+  assert.equal(p.one("stale").textContent, "Can't load the ideas: no answer. The list shown may be old.");
+  assert.deepEqual(p.rows(), ["IDEA-001", "IDEA-002"]);
+  await p.clock.advance(15000, flush);
+  assert.ok(p.one("stale").classList.contains("hidden"));
+});
+
+test("a late answer after leaving is dropped, and a lost search is asked again", async () => {
+  const held = [];
+  const p = page("#/ideas", () => new Promise((resolve) => held.push(resolve)));
+  await p.go("#/ideas");
+  await p.go("#/");
+  held[0](answer(200, listDoc()));
+  await flush();
+  assert.equal(p.by("row").length, 0);
+  await p.go("#/ideas");
+  held[1](answer(200, listDoc(), { ETag: '"a"' }));
+  await flush();
+  p.one("find").value = "logword";
+  p.one("find").fire("input");
+  await p.go("#/");                                    // before the search was asked
+  await p.go("#/ideas");
+  const searches = () => p.asked.filter(([u]) => u.startsWith("/api/ideas/search"));
+  assert.equal(searches().length, 0);
+  held.at(-1)(answer(304, null));                      // the list again: the query is asked for
+  await flush();
+  assert.equal(p.asked.at(-1)[0], "/api/ideas/search?q=logword&ids=1");
+  held.at(-1)(answer(503, { error: "busy" }));
+  await flush();
+  assert.deepEqual(p.rows(), []);                      // a failed search changes nothing
+  await p.clock.advance(15000, flush);
+  held.at(-1)(answer(304, null));
+  await flush();
+  assert.equal(searches().length, 2);
+  held.at(-1)(answer(200, { ids: ["IDEA-002"] }));
+  await flush();
+  assert.deepEqual(p.rows(), ["IDEA-002"]);
+});
+
+test("keys with a modifier or in a field do nothing", async () => {
+  const p = page("#/ideas");
+  await p.go("#/ideas");
+  for (const more of [{ metaKey: true }, { altKey: true }, { target: { tagName: "SELECT", getAttribute: () => null } },
+                      { target: { tagName: "TEXTAREA" } }]) {
+    p.press("j", more);
+    p.press("]", more);
+  }
+  assert.equal(p.env.location.hash, "#/ideas");
+  assert.equal(chosen(p), "All projects 2 open");
 });
 
 test("the router: the header link, the views and the title", async () => {

@@ -421,6 +421,7 @@
       } else if (res.status === 304) {
         changed = retrying !== "";
         retrying = "";
+        if (view.q.trim() && !view.ids) search();   /* an answer lost by leaving the view */
       } else {
         var after = res.status === 503 && res.headers ? Number(res.headers.get("Retry-After")) : 0;
         if (after > 0) wait = after * 1000;

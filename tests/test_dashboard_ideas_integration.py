@@ -169,6 +169,24 @@ def test_page_facts_in_the_list(tmp_path):
     assert (run["reason"], run["resume_to"]) == ("none", "SPEC_WRITING")
 
 
+def test_page_facts_without_colors_or_a_known_prerequisite(tmp_path, monkeypatch):
+    """SPEC-0780: project colors never fail a build, and only an unmet prerequisite is awaited."""
+    def broken(*a, **kw):
+        raise OSError("no colors")
+
+    monkeypatch.setattr(IB.project_colors, "slots", broken)
+    cfg = _cfg(tmp_path)
+    _run(cfg, "IDEA-003-20261106-bbbb", "IDEA-003", "PARKED", "2026-11-06T10:00:00Z", park="odd")
+    doc, rows = _built(cfg)
+    assert doc["list"]["project_slots"] == {}
+    run = rows["IDEA-003"]["runs"][0]
+    assert (run["reason"], run["resume_to"]) == ("none", "none")
+    wait = [{"ref": "IDEA-001", "met": True}, {"ref": "IDEA-002", "met": "unknown"},
+            {"ref": "IDEA-009", "met": False}]
+    assert IB._waiting_on(wait) == "IDEA-009"
+    assert [IB._waiting_on(p) for p in (wait[:2], [], "none", "unknown")] == ["none"] * 4
+
+
 @pytest.mark.parametrize("key", [B.ALL, "jerome"])
 def test_rows_are_in_the_terminals_order(tmp_path, key):
     cfg = _cfg(tmp_path)
@@ -436,6 +454,7 @@ def test_search_limit_defaults_to_50_and_is_capped_at_200(tmp_path):
         assert len(found["ids"]) == found["total"] == 250
         assert found["ids"][:200] == [
             h["id"] for h in json.loads(s.request("/api/ideas/search?q=needle&limit=200")[2])["hits"]]
+        assert "hits" in json.loads(s.request("/api/ideas/search?q=needle&ids=0")[2])
         assert s.request("/api/ideas/search?ids=1&q=" + "a" * 201)[0] == 400
         assert s.request("/api/ideas/search?q=needle&limit=0")[0] == 400
     finally:

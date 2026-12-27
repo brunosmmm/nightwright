@@ -242,6 +242,45 @@ row, `/` search, `[`/`]` previous/next project.
   4. List size: 1,325,709 bytes plain, 226,844 gzipped (limits 1.8 MB and 350 KB).
   - Main page and roadmap: only the new header link.
 
+Fix loop 1 (the gate's two style guards): the projects row takes its slot colors from per-slot
+rules, and the old-data line is a `--fg` notice with a ⚠. The new waiting marks are listed in
+`test_dashboard_tokens.py`. A search left unanswered (the view left, or a failed request) is now
+asked again when the list next answers. `tests/test_dashboard_*.py` without `-x`: 1098 passed,
+3 skipped, 1 failed (`test_dashboard_roadmap.py::test_a_spec_file_edit_shows_after_max_stale`,
+which passed when that file was run alone). Tests were added after that run; the files they are in
+were rerun and passed (`test_dashboard_page_logic.py` had four failures in one four-worker run on
+a loaded machine and passed with two workers). `tools/dashboard_contrast.py` exits 0. The projects row (selected and not)
+and the old-data line were looked at in light and dark.
+
+Tests per criterion (`T` = `tests/`, `I` = `tests/test_dashboard_ideas_integration.py`,
+`J` = `tests/js/ideas.test.js`, `A` = `tests/test_dashboard_assets.py`):
+
+- AC1: `I::test_page_facts_in_the_list`, `I::test_page_facts_without_colors_or_a_known_prerequisite`,
+  `I::test_rows_are_in_the_terminals_order`.
+- AC2: `I::test_search_ids_is_every_match_in_the_plain_order`,
+  `I::test_search_limit_defaults_to_50_and_is_capped_at_200`.
+- AC3: `T/test_dashboard_server_assets.py::test_ideas_script_is_served_and_the_page_links_to_it`,
+  `J::the list, the overview and the minimal view of one idea`,
+  `J::state pills, the follow-ups box, the tabs and the projects row filter the list`,
+  `A::test_the_ideas_page_follows_the_theme_and_is_one_column_on_a_phone`. The look itself and
+  the absence of CSP errors were checked by hand.
+- AC4: `J::the pill table, row by row`,
+  `J::an open idea with a live run is in flight, ordered running, waiting, stopped, the rest`.
+- AC5: `I::test_search_ids_is_every_match_in_the_plain_order`,
+  `J::search filters at once, then adds the server's ids and drops a stale answer`,
+  `J::a late answer after leaving is dropped, and a lost search is asked again`.
+- AC6: `J::the list, the overview and the minimal view of one idea`,
+  `J::a fresh load of an address selects what shows the row`, `J::an address clears what hides its row`,
+  `J::j, k, /, [ and ] work on the view and nowhere else`,
+  `J::keys with a modifier or in a field do nothing`.
+- AC7: `J::loading, failed and restored data are said in words`,
+  `J::a fetch that fails after a list keeps it, says so, and a 304 takes the line away`,
+  `J::no ideas route is asked for while another view is open or the page is hidden`,
+  `J::the router: the header link, the views and the title`.
+- AC8: `A::test_the_ideas_styles_reach_no_other_view`, `A::test_app_js_forbidden_tokens`,
+  `A::test_no_ideas_data_or_built_mockup_is_committed`,
+  `J::the script writes no markup and sets no style attribute`.
+
 ### As shipped (2026-12-27)
 
 - `search?ids=1` also matches each idea's id and spec ids, so a number and a Log-only word find
