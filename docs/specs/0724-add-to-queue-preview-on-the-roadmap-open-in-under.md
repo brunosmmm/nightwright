@@ -220,7 +220,7 @@ No data migration. Restart the dashboard to load the server and page changes.
 
 ## Split remainders
 
-- Add to queue preview for a roadmap spec row in under half a second — `roadmap_actions.plan` builds the whole roadmap to check one row (about 1.8 s for that build alone, measured 2026-12-27); check the one row without it (needs: this)
+- IDEA-1777 — Add to queue preview for a roadmap spec row in under half a second — `roadmap_actions.plan` builds the whole roadmap to check one row (about 1.8 s for that build alone, measured 2026-12-27); check the one row without it (needs: this)
 
 ## Post-merge checks
 
