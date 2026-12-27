@@ -2,9 +2,10 @@
 id: SPEC-0712
 title: "Queue an idea from the dashboard: action mark and preview/confirm route"
 short_title: "Idea add-to-queue route"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 source_idea: IDEA-1733
 parent: none
 kind: feature
