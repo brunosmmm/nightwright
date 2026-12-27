@@ -2,10 +2,10 @@
 id: SPEC-0492
 title: "Tighter affected selection for specs, hot modules and fixtures"
 short_title: Tighter affected tests
-status: in-progress
+status: done
 owner: user
 created: 2026-11-09
-updated: 2026-11-10
+updated: 2026-12-27
 milestone: "M9: agentic workflow"
 kind: feature
 parent: SPEC-0489
@@ -227,6 +227,11 @@ new one, and record both median percentages of that commit's test files in *As s
   then run the affected set at a close gate. The 200-commit replay was not re-run here; its
   recorded figures above stand as the implementer's.
 
+**Closed 2026-12-27.** The two open points are met on main (121377f6): `tests/test_affected_tests.py` and
+`tests/test_affected_tests_replay.py` give 175 passed, 0 failed, and the close gate of
+MERGE-20261227-2dca ran the fast, tui and integration suites green (integration: 2146 passed, 7
+skipped), which includes both files.
+
 ## Rollout / migration
 
 This change lands after SPEC-0490, so that the sentinel keeps running every tier through
@@ -234,8 +239,8 @@ This change lands after SPEC-0490, so that the sentinel keeps running every tier
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass at the close gate; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass at the close gate; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated.
