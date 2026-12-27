@@ -2,7 +2,7 @@
 id: SPEC-0762
 title: "An order follows a folded idea to the idea it went into and leaves out a dropped one"
 short_title: "Orders follow folded ideas"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -187,6 +187,10 @@ No migration. The first refresh by the restarted runner recomputes the open orde
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-1833-20261227-e05d — after the runner restarted on the merged code, `nw order status IDEA-1682 --json`.
 
 ## Definition of done
 
