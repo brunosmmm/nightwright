@@ -258,7 +258,7 @@ No migration. Nothing calls the model until a person runs `nw queue order scout`
 
 ## Split remainders
 
-- Removal of unneeded waits: footprint, hub files, drop_wait and apply — (needs: this)
+- IDEA-1830 — Removal of unneeded waits: footprint, hub files, drop_wait and apply — (needs: this)
   Facts get the cached `scout` files and `needs` verdicts of the current texts, and the tick setting
   `auto` defaults to true. Spec, ledger, `regenerate` and hub files are removed from diff, spec and
   scout files first; a hub file is in those of more than three live campaigns. Before a build
