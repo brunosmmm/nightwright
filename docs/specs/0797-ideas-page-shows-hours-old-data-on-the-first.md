@@ -2,9 +2,10 @@
 id: SPEC-0797
 title: "Ideas page: the server builds the ideas data once after it starts"
 short_title: "Ideas data current after a restart"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1918
 parent: SPEC-0711
 kind: feature
