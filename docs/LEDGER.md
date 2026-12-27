@@ -1123,6 +1123,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0761](./specs/0761-a-restarting-dashboard-raises-no-late-orders.md) | A restarting dashboard raises no late orders, and one that stays down is reported once | feature | done | — | 2026-12-27 |
 | [SPEC-0762](./specs/0762-an-order-counts-a-part-whose-idea-was-closed-as-a.md) | An order follows a folded idea to the idea it went into and leaves out a dropped one | feature | done (pending post-merge: AC10) | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0763](./specs/0763-a-spec-closed-without-code-is-served.md) | A spec closed without code counts as served, and a finished part waits for nobody | feature | done | — | 2026-12-27 |
+| [SPEC-0765](./specs/0765-ask-for-the-cursor-key-only-when-needed.md) | Ask for the Cursor key only when something runs on Cursor | feature | done | — | 2026-12-27 |
 
 ## Superseded / rejected
 

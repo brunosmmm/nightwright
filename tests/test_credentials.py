@@ -118,6 +118,22 @@ def test_locked_then_unlocked_holds_then_resumes(store, monkeypatch):
     _no_secret_anywhere(cfg)
 
 
+def test_nobody_is_asked_for_a_key_nothing_needs(store, monkeypatch):
+    cfg, mode, _ = store
+    monkeypatch.setattr(CR, "_state", {})
+    mode.write_text("locked")
+    CR.ensure(cfg, environ=dict(os.environ))
+    (asked,) = ESC.list_all(cfg, "open")
+    cfg["agentic"]["runner"] = "claude"                 # the answer "switch to claude"
+    for _ in range(2):
+        assert CR.ensure(cfg, environ=dict(os.environ))["CURSOR_API_KEY"] == "locked"
+        assert ESC.list_all(cfg, "open") == []
+    cfg["agentic"]["runner"] = "cursor"
+    CR.ensure(cfg, environ=dict(os.environ))
+    (again,) = ESC.list_all(cfg, "open")
+    assert again["id"] != asked["id"]
+
+
 def test_timeout_is_locked_not_a_hang(store):
     cfg, mode, _ = store
     mode.write_text("slow")

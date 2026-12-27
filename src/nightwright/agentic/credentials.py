@@ -14,7 +14,8 @@ first line of its output goes into `os.environ`, so the persona children inherit
 A failed resolution (typically a locked gpg-agent after a reboot) never raises: the var stays
 unset, the cursor backend preflight then holds the steps that need it (SPEC-0484), one
 escalation names the var and the fix, and the next tick tries again; a later success
-withdraws that escalation. No value is ever written, logged, journaled or emitted: records
+withdraws that escalation. Nobody is asked for the cursor key while nothing is set to run on
+cursor, and an open question about it is withdrawn (SPEC-0765). No value is ever written, logged, journaled or emitted: records
 carry the var name, the entry name and a status."""
 from __future__ import annotations
 
@@ -142,6 +143,9 @@ def _transition(cfg, var, src, st, why, where) -> None:
         before = _state.get(var)
         _state[var] = st
     ask = src.startswith("pass:")                       # an `env` var is inherit-only: no escalation
+    if ask and st in ("locked", "missing") and not _needed(cfg, var):
+        ask = False
+        _withdraw(cfg, var, "nothing is set to run on cursor")
     if before == st:
         if st in ("locked", "missing") and ask:
             _escalate(cfg, var, src, why)               # deduped by the open record
@@ -180,11 +184,22 @@ def _escalate(cfg, var, src, why) -> dict | None:
         return None
 
 
-def _withdraw(cfg, var) -> None:
+def _needed(cfg, var) -> bool:
+    """False only for the cursor key when no setting and no live campaign uses cursor."""
+    if var != "CURSOR_API_KEY":
+        return True
+    try:
+        from .runner import cursor_needed
+        return cursor_needed(cfg)
+    except Exception:                                   # noqa: BLE001
+        return True
+
+
+def _withdraw(cfg, var, why=None) -> None:
     try:
         from . import escalations as ESC
         for rec in _open(cfg, var):
-            ESC.withdraw(cfg, rec["id"], f"{var} resolved", "nw")
+            ESC.withdraw(cfg, rec["id"], why or f"{var} resolved", "nw")
     except Exception:                                   # noqa: BLE001
         pass
 
