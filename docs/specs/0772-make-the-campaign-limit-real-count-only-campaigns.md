@@ -1,0 +1,253 @@
+---
+id: SPEC-0772
+title: "A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing"
+short_title: "A real campaign limit"
+status: proposed
+owner: user
+created: 2026-12-27
+source_idea: IDEA-1853
+parent: SPEC-0651
+kind: feature
+milestone: "M9: agentic workflow"
+tags: [agentic, queue, scheduling, slots]
+depends_on: [SPEC-0666]
+supersedes: [SPEC-0395]
+---
+
+## Context
+
+The profile limit (`slots`, 4 by default) only decides whether something new may start.
+[SPEC-0395](./0395-gating-does-not-hold-a-profile-slot.md) gives the slot back on `GATING` and lets
+the campaign count again when it leaves, without waiting. It calls the excess transient. It is not
+rare: 24 of the 55 `admission_blocked` journal records of 2026-12-27 (to about 08:27) were over the
+limit, up to 7/4.
+
+The number also mixes unlike things. A campaign Claude works on, one running its closing tests, and
+a finished one held behind another merge or a red main each count as 1 (`SLOT_STATES`,
+`queue.py:107`). At 08:26 that day 6 were counted against 4, all in `CLOSING`: three Meta-Tools
+items held by a red main, the repair, and two boardwright closes. BOARDWRIGHT-0026 could not start
+although its project was green and little or no Claude work was running.
+
+## Goals / Non-goals
+
+**Goals**
+- A slot is held only while Claude works on the campaign.
+- The number held never exceeds the limit through anything the queue starts.
+- A campaign that needs a slot again gets one before new work of its priority, and is never stranded.
+- Finished work of one project cannot pile up without bound, and never blocks another project.
+- nw says what every campaign is doing, in the same words and numbers everywhere.
+
+**Non-goals**
+- Changing the limit, or the gate slot pools ([SPEC-0309](./0309-host-wide-gate-slot-limit.md)).
+- Stopping running work to get back under the limit.
+- Which merges a red main holds (IDEA-1851) and drawing wait causes on the dashboard (IDEA-1799).
+
+## Decision
+
+A slot is an explicit **grant** on the campaign, given only by the queue tick and only while fewer
+than `slots` are held. An agent run is started only for a campaign that holds one. The grant is
+kept across consecutive Claude phases and dropped when the campaign stops needing Claude.
+
+| Campaign | Needs a slot |
+|---|---|
+| `OPENING`, `SPEC_WRITING`, `SPEC_REVIEW`, `IMPLEMENTING`, `TRIAGING`, `REVIEWING`, `DIVERGENCE_TRIAGE` | yes |
+| `CLOSING` with a conflict to resolve (`closing.resolve`) | yes |
+| `CLOSING` otherwise (closing tests, merge queue, red-main hold) | no |
+| `GATING`, `QUEUED`, `WAITING`, `PARKED`, terminal | no |
+| a `merge` or `revert` campaign outside conflict resolution, `OPENING` included | no |
+
+- A campaign that needs a slot and holds none **waits for a slot**. It keeps its state. Slots are
+  handed out in the SPEC-0666 order: priority first; among equals the waiting campaigns, longest
+  first, ahead of new work.
+- A **repair of a red project** (`_fixes_red_base` and the project is red) ranks first in that
+  order, ahead of priority. This replaces the bullet of
+  [SPEC-0708](./0708-a-red-base-holds-merges-until-it-is-green.md) that let it take one slot over
+  the limit. That existed because held closes filled every slot, and they hold none now. A
+  `--fixes-red` merge request needs no slot and is admitted even when every slot is held.
+- A project with `merge.max_finished` (default **4**) campaigns in `CLOSING` starts no new work.
+  The repair, merge requests and reverts are exempt. Work already started is not affected.
+- Closing tests take no slot, also on a project with no worker box. There they load this machine,
+  but the close gate goes through the host gate pool (`gates.run_all` → `gate_slots.acquire`), so
+  `agentic.gates.slots` already bounds them.
+- Every surface shows `Claude working 3 of 4 · testing 2 · waiting to merge 3 · waiting for a slot 1`.
+
+## Design
+
+### Grant (`src/nightwright/agentic/queue.py`)
+
+- `needs_claude(state) -> bool`: the table above. It replaces `SLOT_STATES`.
+- Campaign state carries at most one of `slot: {since}` and `slot_wait: {since}`. Every write of
+  campaign state by the queue (`_transition`, and the places that set or clear `closing.resolve`)
+  keeps this true: `needs_claude` false drops both; true with no `slot` sets `slot_wait` unless it
+  is already there. No transition gives a grant.
+- `slot_ids(rows, flying)`: campaigns with `slot` and `needs_claude`, plus campaigns with an agent
+  run in flight (a parked one included, as today). Gate, close and park-judge flights
+  (SPEC-0710) never count. `_Pool.slot_flights()` returns the agent-run flights only, and the
+  runner publishes them in the lease as `agent_flights` for readers outside the tick.
+
+### The tick
+
+Step 1 (hand out free slots) takes one list: `WAITING` campaigns, campaigns with `slot_wait`, and
+ready `QUEUED` ones, ordered by `slot_order` with the repair of a red project first.
+
+- `slot_wait`: give the grant. No transition.
+- `WAITING`: transition to `resume_to`; give the grant if that state needs one. A `resume_to` that
+  needs none continues even with no slot free.
+- `QUEUED` idea or spec campaign: skip it if its project is at `merge.max_finished` and it is not
+  the repair. A skipped item takes no slot and the walk goes on to the next. Otherwise admit and
+  grant.
+- `QUEUED` `merge` or `revert`: admit, with no slot needed or counted.
+
+When the tick does not admit (draining, stopping, `--no-admit`), no grant is given, as `WAITING`
+campaigns are not continued today. Temporary-space pressure stops new admissions only.
+
+Step 2 (plan) starts an agent step (`write_spec`, `spec_review`, implement, triage, `review`,
+`divergence`, `resolve`) only for a campaign with `slot`. Steps with no agent run (`park`, `gate`,
+`close`, `open`, `finalize_split`) need none, so a waiting campaign can still be parked.
+
+A campaign left unstarted gets the wait row `campaign_slot`; an item held by the project cap gets
+`other` / `merge_pile`, added to the wait ranking (`queue.py:7866`). No new cause is added to the
+epic's list.
+
+A grant holder whose run the dispatch gate holds back (persona cap, rate limit, usage pause:
+SPEC-0345, SPEC-0756) keeps its grant.
+
+`_enter_slot_or_wait` (resume, spec accept, config recovery) keeps its `WAITING` path, compared
+against the new count. `plan_resume`'s `waits_for_slot` is true when `needs_claude` for the target
+and held plus waiting is at least the limit. The auto-resume `taken` count is no longer needed for
+the grant, which only step 1 gives.
+
+### Never stranded
+
+Step 1 visits every campaign that waits for a slot on every admitting tick. A holder never waits
+for another campaign: gates, the merge queue and holds all release the slot first. Claude phases
+are bounded by the run timeout, the loop limit and the cost cap. So a slot frees, and within one
+priority the longest wait gets it. A higher priority can still go first, as today.
+
+The first tick after the deploy gives a grant to every campaign with an agent run in flight,
+whatever the count; the others compete in step 1. A campaign adopted with a running agent run
+(SPEC-0750) is treated the same way. Until such runs end, or after the limit is lowered, `working`
+may exceed `total` (shown as `over`); no new grant is given meanwhile.
+
+### Project cap
+
+`finished(project)` counts its campaigns in `CLOSING`, merge requests included (closing tests,
+waiting to merge, resolving a conflict). Parked ones do not count. `merge.max_finished` is read
+from the project config; anything but an integer of at least 1 means 4.
+
+The default comes from the campaign ledgers of 2026-12-20 to 2026-12-27. Meta-Tools had 1, 2, 3, 4
+and 5 campaigns in `CLOSING` for 18.8, 8.7, 2.9, 1.5 and 0.3 hours; boardwright never more than 2.
+A cap of 4 acts in the real pile-ups only (1.8 of 32 hours); 3 would have stopped new work for 4.7.
+
+### One summary
+
+`slot_summary(cfg, rows)` puts each campaign in at most one bucket, first match:
+
+1. `working`: in `slot_ids`. `held` is the part with no run because the dispatch gate holds it.
+2. `slot_waiting`: `WAITING`, or `slot_wait`.
+3. `testing`: `GATING`, or `CLOSING` with a close step in flight (from the lease).
+4. `merge_waiting`: any other `CLOSING`. With the runner down, all of `CLOSING` is here.
+
+It returns `{total, busy, free, over, testing, merge_waiting, slot_waiting, held, text}`, where
+`busy` is `working` (the key keeps its name for readers). `text` is the line in the Decision, with
+`(2 held)` after the working part when `held` is not 0. With a project filter the counts are that
+project's and `total` stays the host's limit.
+
+Every consumer uses it, or `slot_ids` / `needs_claude`:
+
+| Place | Change |
+|---|---|
+| `queue_payload`, `nw queue status` and watch (`cli_queue.py`) | show `text` |
+| Dashboard snapshot and `dashboard/static/home.js` (header fact, slot panel, queued wait line) | show `text` in the existing elements; no layout change. The wait line names the project cap when that is the reason |
+| TUI (`agentic_model.py`), `cli_conduct.py` | the same `text` and counts |
+| `events.py`: `_occupied`, `_SlotWatch`, `ready_not_admitted`, `waiting_not_admitted` | `active` = working; add `testing`, `merge_waiting`, `slot_waiting` to the payload |
+| `admission_blocked` journal record | `occupied` = working, `holders` = grant holders, plus the three counts |
+| `slot_counts` (`roadmap_view.py`), dashboard add previews | from `slot_summary` |
+| `forecast.py`, `ordering_facts.py` | a job holds a slot only in stages that need Claude |
+
+Stuck and not-admitted alarms: a campaign waiting for a slot is not stuck or dead for having no
+run. `waiting_not_admitted` covers `slot_wait` as it covers `WAITING`, and fires only when a slot
+is free. `ready_not_admitted` does not fire for an item held by the project cap.
+
+## Alternatives considered
+
+- **Move a returning campaign to `WAITING`** — a conflict in `CLOSING` would have to leave
+  `CLOSING`, which resets the close attempts and its place in the close train; and every path into a
+  Claude state would need the check.
+- **Count states, check at each transition** — any new path into a Claude state silently exceeds
+  the limit. With a grant, such a path only waits.
+- **Keep one slot over for the repair** — the limit would not be real, and the reason for it is gone.
+- **Keep a slot reserved for repairs** — a quarter of the capacity idle while main is green.
+- **Cap finished work across all projects** — one red project would stop the others.
+- **A cap of 3** — see Project cap.
+
+## Acceptance criteria
+
+- [ ] AC1. Campaigns in `GATING`, or in `CLOSING` with no conflict to resolve, hold no slot: with
+      four of them and a limit of 4, a ready item is admitted (project cap aside).
+- [ ] AC2. A campaign that returns from `GATING` or `CLOSING` to a Claude state while all slots are
+      held starts no agent run and keeps its state. No sequence of ticks raises the held count over
+      the limit, outside the deploy and lowered-limit cases of the Design.
+- [ ] AC3. It gets the next free slot before new work of the same priority, the longest waiting
+      first; a higher-priority item goes before it.
+- [ ] AC4. A conflict resolution in `CLOSING` starts only with a slot, and waiting for it keeps the
+      campaign's `closing` record.
+- [ ] AC5. With every slot held, the repair of a red project gets the first slot that frees, ahead
+      of higher priorities, and the count stays within the limit. A `--fixes-red` merge request is
+      admitted at once.
+- [ ] AC6. A project with `merge.max_finished` campaigns in `CLOSING` starts no new idea or spec
+      campaign, while another project's item, the repair and a merge request are admitted. The
+      default is 4.
+- [ ] AC7. A grant is dropped on `GATING`, on `CLOSING` without a conflict, on a park and on a
+      terminal state, and kept between consecutive Claude states.
+- [ ] AC8. `nw queue status`, watch, the dashboard, the TUI, `nw conduct` and the events report the
+      same working, testing, waiting-to-merge and waiting-for-a-slot numbers, with the same words
+      where they print text; no campaign is in two buckets.
+- [ ] AC9. A campaign waiting for a slot raises no stuck or dead alarm, and its wait is recorded as
+      `campaign_slot`; an item held by the project cap is recorded as `other` / `merge_pile`.
+- [ ] AC10. Forecast, order suggestions, roadmap counts and resume previews give gating and closing
+      campaigns no slot.
+
+## Test plan
+
+- **Automated tests:**
+  - `tests/test_campaign_limit.py` (new, `pytestmark = pytest.mark.fast`): `needs_claude` over every
+    state and kind; the `slot` / `slot_wait` invariant on state writes; `slot_order` with a repair;
+    `slot_summary` buckets and `text`, with and without a lease; the `merge.max_finished` fallback;
+    `plan_resume`, `slot_counts`, forecast and ordering facts (AC7, AC8, AC10).
+  - `tests/test_campaign_limit_integration.py` (new, `pytestmark = pytest.mark.integration`): a fake
+    persona queue driven tick by tick: AC1 to AC7 and AC9, the held count checked after every tick;
+    the 08:26 case of the Context (the boardwright item is admitted); the first tick on a state with
+    no grants.
+  - Updated: `tests/test_agentic_gating_slots.py` (the transient excess of SPEC-0395 is gone),
+    `test_agentic_waiting.py`, `test_agentic_events.py`, `test_agentic_quiet.py`,
+    `test_agentic_watchdog_gaps.py`, `test_forecast.py`, `test_roadmap_view.py`,
+    `test_tui_events_model.py`, `test_dashboard_idea_actions.py`,
+    `test_dashboard_roadmap_actions.py`, and the SPEC-0708 take-over test.
+  - `python3 tools/test_tiers.py --check` exits 0.
+- **Manual verification:** open the dashboard from a copy of the live data with `home.js` changed
+  and confirm the header fact and slot panel show the line at desktop and phone width.
+- **Regression guard:** the queue's close gate (fast, tui, integration); `python3 tools/spec_lint.py`.
+
+## Rollout / migration
+
+1. Land in one change. No data migration: states without `slot` are handled by the first tick.
+2. Set [SPEC-0395](./0395-gating-does-not-hold-a-profile-slot.md) to `status: superseded`,
+   `superseded_by: SPEC-0772`.
+3. The runner restarts on the code change as usual.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass; manual step performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
