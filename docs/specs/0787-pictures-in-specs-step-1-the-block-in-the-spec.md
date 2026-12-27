@@ -2,9 +2,10 @@
 id: SPEC-0787
 title: "Pictures in specs, step 1: the block in the spec text and its check"
 short_title: "Picture block and its check"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1892
 parent: SPEC-0785
 kind: feature
