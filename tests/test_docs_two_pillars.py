@@ -53,3 +53,11 @@ def test_home_links_both_pillars_and_bootstrap():
     home = _text("index.md")
     for link in ("ideas/index.md", "loop/index.md", "guides/get-started.md"):
         assert link in home, link
+
+
+@pytest.mark.parametrize("doc", ["docs/product/guides/agentic-workflow.md",
+                                 "docs/product/loop/operate-reference.md"])
+def test_the_product_docs_describe_carrying_out_an_answer_spec_0766(doc):
+    text = (ROOT / doc).read_text(encoding="utf-8")
+    for part in ("nw escalations applied", "--carrier", "apply_remind_s"):
+        assert part in text, part

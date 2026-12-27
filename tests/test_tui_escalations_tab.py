@@ -171,7 +171,8 @@ def test_choose_end_to_end_matches_the_cli(tmp_path):
         assert v.esc_id == "ESC-0001" and "answered by human" in v.pane_text.plain
         assert "chose 2 (no)" in v.pane_text.plain
     drive_with(cfg, body)
-    ESC.apply_answer(cfg, ESC.plan_answer(cfg, "ESC-0002", choose=2, by="human"))
+    ESC.apply_answer(cfg, ESC.plan_answer(cfg, "ESC-0002", choose=2, by="human",
+                                          origin=ESC.local_origin(cfg)))
     a, b = rec_view(cfg, "ESC-0001"), rec_view(cfg, "ESC-0002")
     assert a["answer"] == b["answer"] and a["answered_by"] == b["answered_by"] == "human"
     assert a["answer"]["choice"] == 2 and a["answer"]["label"] == "no"
@@ -197,13 +198,40 @@ def test_text_answer_and_withdraw_match_the_cli(tmp_path):
         assert titles == [("withdraw ESC-0003: stale", ["yes", "cancel"])]
         assert notes(app) == ["ESC-0004 answered", "ESC-0003 withdrawn"] and not errors(app)
     drive_with(cfg, body)
-    ESC.apply_answer(cfg, ESC.plan_answer(cfg, "ESC-0001", text="go", by="human"))
+    ESC.apply_answer(cfg, ESC.plan_answer(cfg, "ESC-0001", text="go", by="human",
+                                          origin=ESC.local_origin(cfg)))
     ESC.apply_withdraw(cfg, ESC.plan_withdraw(cfg, "ESC-0002", reason="stale", by="human"))
     for tui, cli in (("ESC-0004", "ESC-0001"), ("ESC-0003", "ESC-0002")):
         x, y = rec_view(cfg, tui), rec_view(cfg, cli)
         assert {**x, "question": None} == {**y, "question": None}
     assert rec_view(cfg, "ESC-0004")["answer"]["text"] == "go"
     assert rec_view(cfg, "ESC-0003")["withdrawn"] == {"reason": "stale", "by": "human"}
+
+
+def test_a_tui_answer_is_the_humans(tmp_path, monkeypatch):
+    """SPEC-0766: both answer forms store where they came from, so on a `recovery` record,
+    where an answer of unknown origin does not count, they count as the human's."""
+    for name in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "NW_MAILBOX_ADDR", "NW_PERSONA",
+                 "NW_PERSONA_RUN"):
+        monkeypatch.delenv(name, raising=False)
+    cfg, ids = world(tmp_path, campaign=False)
+    esc(cfg, None, question="a", topic="recovery")
+    esc(cfg, None, question="b", topic="recovery")
+
+    async def body(app, pilot):
+        v = mv(app)
+        await press(app, pilot, ["c", "enter", "enter"])                  # ESC-0002: choose
+        await settle(app, pilot)
+        v.esc_table.move_cursor(row=[r.id for r in v.escalations].index("ESC-0001"))
+        await settle(app, pilot)
+        await press(app, pilot, ["t", *"go", "ctrl+s", "enter"])          # ESC-0001: text
+        await settle(app, pilot)
+        assert not errors(app)
+    drive_with(cfg, body)
+    for esc_id, kind in (("ESC-0002", "choose"), ("ESC-0001", "text")):
+        rec = ESC.read(cfg, esc_id)
+        assert rec["answer"]["kind"] == kind and rec["answer"]["origin"]["via"] == "cli"
+        assert ESC.human_decision(rec)[0]
 
 
 def test_withdraw_of_a_campaigns_escalation_shows_the_still_parked_hint(tmp_path):

@@ -256,13 +256,22 @@ first asked by the conductor or the queue. A steward `request` that names an ESC
   beyond the original question. After `applied … --yes` it left the list and no further
   reminder came.
 
+After review (same day), the worker fix and the added tests:
+`uv run pytest -q` on `tests/test_worker_job_retry.py`, `tests/test_agentic_escalations.py`,
+`tests/test_agentic_escalations_cli.py`, `tests/test_skills.py`,
+`tests/test_docs_two_pillars.py`, `tests/test_tui_escalations_tab.py` and
+`tests/test_tui_campaign_records.py`, plus `tests/test_tui_escalations_model.py`: all passed.
+Two TUI tests had failed first: their reference answers lacked the origin the TUI now stores.
+
 ### As shipped (2026-12-27)
 
 - The TUI's answers store the same origin as the CLI's (`via: cli`,
   `escalations.local_origin`). Without one, a TUI answer on a `recovery` / `judgment` record
   would not count as the human's.
-- The queue applies `worker_lost` answers itself (SPEC-0342), so it now also records them in
-  `apply` (`applied_by: queue`); otherwise the conductor would be mailed about finished work.
+- The queue applies `worker_lost` answers itself (SPEC-0342). After option 1 or 2 nothing is
+  left to do, so it also records them in `apply` (`applied_by: queue`); otherwise the
+  conductor would be mailed about finished work. A free-text answer, which the queue does not
+  act on, stays unapplied: the carrier carries it out and records it.
 - The mailed command is `nw escalations applied <id> --by <carrier> --result "…" --yes`. An
   agent session with no address (`agent:…`) may pass `--by <carrier>`, never record as `human`.
 - `nw-steward` item 6 says the conductor applies answers on campaign records and the carrier

@@ -988,7 +988,9 @@ def apply_answered_escalations(cfg) -> list[tuple[str, str]]:
     `off` sets the worker's `enabled: false` (the `nw workers off` path); option 2 `keep`
     writes nothing. An unregistered worker or a free-text answer changes nothing and appends
     a queue-wide `note`. Each record then gets `applied_at` and `applied` (`off`, `keep`,
-    `skipped`), so it is applied once. Returns `[(escalation id, applied), ...]`."""
+    `skipped`), so it is applied once. An answer that is not one of its options stays
+    unapplied in the `apply` block (SPEC-0766): its carrier carries it out.
+    Returns `[(escalation id, applied), ...]`."""
     from . import escalations as ESC
     out = []
     for rec in ESC.list_all(cfg, status="answered"):
@@ -1025,7 +1027,8 @@ def apply_answered_escalations(cfg) -> list[tuple[str, str]]:
             _global_note(cfg, f"{rec['id']}: {why}; nothing applied")
         def done(r):
             r.update(applied_at=now_iso(), applied=applied)
-            if isinstance(r.get("apply"), dict):    # SPEC-0766: the queue carried it out
+            # SPEC-0766: after option 1 or 2 nothing is left for the carrier; a free text is
+            if choice in (1, 2) and isinstance(r.get("apply"), dict):
                 r["apply"].update(applied_at=r["applied_at"], applied_by="queue",
                                   result=f"worker {name}: {applied}")
         try:

@@ -411,6 +411,16 @@ def test_applied_by_the_carrier(tmp_path, monkeypatch, plain, env, by):
     assert ESC.read(cfg, "ESC-0001")["apply"]["applied_by"] == "conductor"
 
 
+def test_applied_defaults_to_the_steward_session(tmp_path, monkeypatch, plain):
+    cfg = _cfg(tmp_path)
+    cfg["outbox_targets"] = {"Meta-Tools": {"repo_path": str(tmp_path)}}
+    _asked(cfg, monkeypatch, "--from", "steward:Meta-Tools")
+    _ok(cfg, monkeypatch, "escalations", "answer", "ESC-0001", "--choose", "1", "--yes")
+    monkeypatch.setenv("NW_MAILBOX_ADDR", "steward:Meta-Tools")
+    _ok(cfg, monkeypatch, "escalations", "applied", "ESC-0001", "--result", "done", "--yes")
+    assert ESC.read(cfg, "ESC-0001")["apply"]["applied_by"] == "steward:Meta-Tools"
+
+
 @pytest.mark.parametrize("setup,env,args,msg", [
     ("open", {}, [], "not answered"),
     ("campaign", {}, [], "has a campaign"),

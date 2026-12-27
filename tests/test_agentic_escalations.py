@@ -1828,10 +1828,27 @@ def test_apply_due_waits_for_the_next_interval_after_a_failed_mail(subj, monkeyp
 
     def boom(*a, **k):
         raise OSError("disk full")
+    send = M.send
     monkeypatch.setattr(M, "send", boom)
     due = T0 + dt.timedelta(days=3000)
     assert ESC.apply_due(cfg, due) == []
     assert ESC.read(cfg, "ESC-0001")["apply"]["raised"] == 1
+    monkeypatch.setattr(M, "send", send)
+    assert ESC.apply_due(cfg, due + dt.timedelta(seconds=1799)) == []
+    assert len(ESC.apply_due(cfg, due + dt.timedelta(seconds=1800))) == 1
+
+
+def test_a_second_apply_of_the_same_record_is_refused_under_the_lock(subj):
+    cfg = subj
+    _loose(cfg, frm="conductor")
+    _answer(cfg, choose="1")
+    first, second = (ESC.plan_applied(cfg, "ESC-0001", result=r, env={}) for r in ("a", "b"))
+    ESC.apply_applied(cfg, first)
+    path = ESC.escalations_dir(cfg) / "ESC-0001.json"
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="already applied"):
+        ESC.apply_applied(cfg, second)
+    assert path.read_bytes() == before
 
 
 def test_the_follower_raises_an_unapplied_answer(subj):

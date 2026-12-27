@@ -757,7 +757,8 @@ def test_session_skills_carry_out_answered_escalations_spec_0766(name):
             "authorizes nothing that needs the human's OK",
             "every accepted answer (auto, conductor, steward or agent session) is still applied",
             "without asking the human", "do not carry it out: open a new escalation",
-            "sent to it as a `request` naming the ESC id"):
+            "sent to it as a `request` naming the ESC id",
+            "also when there was nothing to do", "record that as the result"):
         assert part in text, part
 
 

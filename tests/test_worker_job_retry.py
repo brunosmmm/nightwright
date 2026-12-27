@@ -446,6 +446,7 @@ def test_off_disables_the_worker_once(two):
     assert all(w["enabled"] for w in WK.load(aw.cfg) if w["name"] != "b1")
     rec = ESC.read(aw.cfg, esc_id)
     assert rec["applied"] == "off" and rec["applied_at"]
+    assert not ESC.unapplied(rec) and rec["apply"]["applied_by"] == "queue"      # SPEC-0766
     before = WK.path(aw.cfg).read_bytes()
     mtime = WK.path(aw.cfg).stat().st_mtime_ns
     _tick(aw)                                   # applied once: the registry is not rewritten
@@ -492,6 +493,7 @@ def test_removed_worker_is_skipped_with_a_note(two, monkeypatch):
     assert WK.path(aw.cfg).read_bytes() == before
     rec = ESC.read(aw.cfg, esc_id)
     assert rec["applied"] == "skipped" and rec["applied_at"]
+    assert rec["apply"]["applied_by"] == "queue"      # SPEC-0766: nothing left to do
     notes = EV.read_since(aw.cfg, types=["note"])
     assert any(esc_id in n["data"]["text"] and "no longer registered" in n["data"]["text"]
                for n in notes)
@@ -514,3 +516,8 @@ def test_free_text_answer_is_skipped_with_a_note(two):
     _tick(aw)                                   # applied once: no second note
     assert len([n for n in EV.read_since(aw.cfg, types=["note"])
                 if esc["id"] in n["data"]["text"]]) == 1
+    # SPEC-0766: nobody has acted on the text, so the carrier still has it to carry out
+    assert ESC.unapplied(ESC.read(aw.cfg, esc["id"]))
+    ESC.apply_applied(aw.cfg, ESC.plan_applied(aw.cfg, esc["id"], result="done",
+                                               by="conductor", env={}))
+    assert ESC.read(aw.cfg, esc["id"])["apply"]["applied_by"] == "conductor"
