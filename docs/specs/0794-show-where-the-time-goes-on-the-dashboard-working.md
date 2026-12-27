@@ -87,6 +87,12 @@ Parked time is never shown as waiting. In today's totals, time waiting for other
 `held_s` is the sum of `causes`; `turn_s` is the `dependency` time; parked time is in none of
 them. Projects are sorted by name, and a project whose three numbers are all 0 is left out.
 
+`compute_rev` ignores `waits_today.until`, so an idle server keeps its `rev`. `day_start` and the
+day's seconds count, so the clock moves `rev` at most once a minute, while an open campaign's work,
+held or turn time grows. `compute_rev` already drops every key named `held_s`; here `held_s` is
+the sum of `causes`, which count, so a change in held time still moves `rev`. This narrows the rule
+that a clock-only rebuild keeps the same `rev` (SPEC-0401).
+
 `src/nightwright/agentic/dashboard/snapshot.py`:
 
 - a new top-level section `waits_today` holds that document; it fails alone, like the other
@@ -164,6 +170,8 @@ When the section is absent or an error, the run page is as it is now.
       one closed before today is not.
 - [ ] Two calls of `today` within one minute, with no new ledger event, return the same numbers,
       and the segments of a closed campaign are computed once across repeated snapshot builds.
+- [ ] A change of `waits_today.until` alone leaves the snapshot's `rev` as it was; a change of
+      `day_start` or of a project's work, turn or cause seconds moves it.
 - [ ] The snapshot has `waits_today`, and every row of `backlog.rows` has `wait_now`,
       `wait_totals` and `work_since`, also beyond the first `BACKLOG_TOP` rows.
 - [ ] `work_since` is the start of the open work segment of a working campaign and null for a
@@ -184,7 +192,9 @@ When the section is absent or an error, the run page is as it is now.
   - `tests/test_waits.py`: `today` (midnight clip, parked, dependency, closed today and before,
     minute rounding, closed segments computed once) and `work_since`.
   - `tests/test_dashboard_snapshot.py`: `waits_today`, its failing alone, and the wait fields on a
-    backlog row beyond `BACKLOG_TOP`.
+    backlog row beyond `BACKLOG_TOP`. `until` alone does not move `rev`, while `day_start` and a
+    project's seconds do; `test_rev_ignores_ages_and_generated_at` and
+    `test_rev_changes_with_cost` stub `waits.today` so they do not depend on the minute.
   - `tests/test_dashboard_campaign.py`: the `waits` section and its failing alone.
   - `tests/js/page_logic.test.js` (run by `tests/test_dashboard_page_logic.py`): the status fact
     and its hover, "Time so far" in both hovers with an open wait, an open work stretch and no
