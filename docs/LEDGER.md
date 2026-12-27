@@ -358,7 +358,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0708](./specs/0708-a-red-base-holds-merges-until-it-is-green.md) A red base holds merges until it is green, whatever else lands on it — done
   - [x] [SPEC-0714](./specs/0714-all-test-suites-in-parallel-at-every-close.md) Every close that changes code runs the fast, tui and integration suites in parallel, and reruns only failing tests once — done
   - [x] [SPEC-0718](./specs/0718-a-question-to-a-steward-nobody-is-running-for-is.md) A park question a steward does not answer goes to the human — done
-- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (18/18 done · 1 remainders open)
+- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (19/19 done · 1 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
   - [x] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — done
@@ -374,6 +374,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0726](./specs/0726-adding-a-campaign-whose-spec-has-no-idea-or-epic.md) Adding a campaign without its idea or epic link is refused or recorded — done
   - [x] [SPEC-0727](./specs/0727-nw-links-check-report-campaigns-and-breakdown.md) nw links check: report campaigns and Breakdown lines that name a missing spec or idea — done
   - [x] [SPEC-0729](./specs/0729-identity-in-machine-documents.md) The identity record in machine documents — done
+  - [x] [SPEC-0730](./specs/0730-links-set-at-creation-and-enforced.md) Links set and enforced at creation — done
   - [x] [SPEC-0731](./specs/0731-roadmap-keeps-review-follow-ups-off-the-map.md) Roadmap: automatic review follow-ups stay in the ideas list, not on the map — done
   - [x] [SPEC-0732](./specs/0732-spec-status-finds-a-spec-on-a-campaign-branch.md) nw spec status finds a spec that is only on a campaign branch — done
   - [x] [SPEC-0733](./specs/0733-idea-campaigns-of-request-linked-ideas-carry-the.md) Idea campaigns of request-linked ideas are named after the request — done
@@ -1067,6 +1068,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0727](./specs/0727-nw-links-check-report-campaigns-and-breakdown.md) | nw links check: report campaigns and Breakdown lines that name a missing spec or idea | feature | done | — | 2026-12-27 |
 | [SPEC-0728](./specs/0728-park-judge-auto-mode.md) | Park judge auto mode: the queue and the conductor apply the judgement choices a person listed | feature | done | — | 2026-12-27 |
 | [SPEC-0729](./specs/0729-identity-in-machine-documents.md) | The identity record in machine documents | feature | done | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0730](./specs/0730-links-set-at-creation-and-enforced.md) | Links set and enforced at creation | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0731](./specs/0731-roadmap-keeps-review-follow-ups-off-the-map.md) | Roadmap: automatic review follow-ups stay in the ideas list, not on the map | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0732](./specs/0732-spec-status-finds-a-spec-on-a-campaign-branch.md) | nw spec status finds a spec that is only on a campaign branch | feature | done | — | 2026-12-27 |
 | [SPEC-0733](./specs/0733-idea-campaigns-of-request-linked-ideas-carry-the.md) | Idea campaigns of request-linked ideas are named after the request | feature | done | — | 2026-12-27 |

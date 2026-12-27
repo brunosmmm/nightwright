@@ -1942,6 +1942,34 @@ def spec_group():
     linter stays tools/spec_lint.py (a dev tool, not wrapped)."""
 
 
+def _epic_flags(set_epic, no_epic, from_idea):
+    """SPEC-0730: the value of `--set-epic` / `--no-epic`, or None when neither is given."""
+    if set_epic is not None and no_epic:
+        raise click.UsageError("give --set-epic or --no-epic, not both")
+    if (set_epic is not None or no_epic) and not from_idea:
+        raise click.UsageError("--set-epic / --no-epic need --from-idea")
+    return "none" if no_epic else set_epic
+
+
+def _check_idea_links(cfg, task, set_epic, project):
+    """SPEC-0730: SPEC-0726's link check for an idea about to become a spec of `project`
+    (ValueError refuses it); prints the warnings and returns the `:EPIC:` value to write."""
+    from .agentic import queue as Q
+    from .identity import LinksIndex
+    from .render import warn
+    write, warnings = Q.check_idea_links(LinksIndex(cfg).get(), task, set_epic=set_epic, project=project,
+                                         verb="allowed")
+    for line in warnings:
+        warn(f"  ! {line}")
+    return write
+
+
+def _write_idea_epic(cfg, task, value):
+    from .org_write import set_idea_epic
+    if value:
+        set_idea_epic(cfg, task.id, value)
+
+
 @spec_group.command("new")
 @click.option("--from-idea", "from_idea", help="idea selector to promote",
               shell_complete=C.complete_idea_id)
@@ -1954,10 +1982,14 @@ def spec_group():
 @click.option("--epic", is_flag=True,
               help="scaffold from TEMPLATE-epic.md (internal or outbound)")
 @click.option("--title", help="override the derived title (default: the idea's heading)")
+@click.option("--set-epic", "set_epic", metavar="ID", shell_complete=C.complete_epic,
+              help="record this epic spec as the idea's :EPIC: (needs --from-idea)")
+@click.option("--no-epic", "no_epic", is_flag=True,
+              help="record :EPIC: none, the idea has no epic (needs --from-idea)")
 @click.option("--force", is_flag=True,
               help="re-promote an idea that already has a :SPEC:; also skip empty-Summary warn")
 @click.pass_obj
-def spec_new_cmd(cfg, from_idea, target, internal, epic, title, force):
+def spec_new_cmd(cfg, from_idea, target, internal, epic, title, set_epic, no_epic, force):
     """Promote an org idea into a scaffolded draft spec, routed by its :PROJECT: association
     (SPEC-0020): a project mapped in outbox_targets promotes OUTBOUND
     (<data_dir>/outbox/<proj>/); no project (or --internal) promotes an internal SPEC-NNNN;
@@ -1969,17 +2001,26 @@ def spec_new_cmd(cfg, from_idea, target, internal, epic, title, force):
     nw spec new --from-idea "instant review agent"
     nw spec new --from-idea idea-42 --epic --title "Review platform"
     nw spec new --from-idea idea-7 --internal
+    nw spec new --from-idea idea-7 --set-epic SPEC-0169   (or --no-epic)
     nw spec new --target acme --from-idea "adversarial reviewer"
     nw spec new --target acme --title "Adversarial reviewer"
     """
     project = target
+    set_epic = _epic_flags(set_epic, no_epic, from_idea)
+    if set_epic is not None and epic:
+        raise click.UsageError("--set-epic / --no-epic cannot be combined with --epic")
+
+    def link_idea(task, spec_project):                                 # SPEC-0730
+        _write_idea_epic(cfg, task, _check_idea_links(cfg, task, set_epic, spec_project))
+
     try:
         if from_idea:
             idea = resolve_selector(cfg, from_idea)
             if project is None and not internal:
                 project = idea.properties.get("PROJECT")
             path, spec_id, kind = promote_idea(cfg, from_idea, internal=internal, target=target,
-                                               epic=epic, title=title, force=force)
+                                               epic=epic, title=title, force=force,
+                                               before_scaffold=None if epic else link_idea)
         elif target:
             path, spec_id = scaffold_outbound(cfg, target, from_idea=from_idea, title=title)
             kind = "outbound"
@@ -2025,16 +2066,42 @@ _specs_dir_opt = click.option("--specs-dir", "specs_dir", type=click.Path(file_o
 @click.option("--for", "for_", help="free-text note: what the number is for")
 @click.option("--json", "as_json", is_flag=True, help="machine-readable output")
 @_specs_dir_opt
+@click.option("--from-idea", "from_idea", metavar="IDEA", shell_complete=C.complete_idea_id,
+              help="the idea the spec is for: check its links and print the lines to write")
+@click.option("--set-epic", "set_epic", metavar="ID", shell_complete=C.complete_epic,
+              help="record this epic spec as the idea's :EPIC: (needs --from-idea)")
+@click.option("--no-epic", "no_epic", is_flag=True,
+              help="record :EPIC: none, the idea has no epic (needs --from-idea)")
 @click.pass_obj
-def spec_reserve_cmd(cfg, for_, as_json, specs_dir):
+def spec_reserve_cmd(cfg, for_, as_json, specs_dir, from_idea, set_epic, no_epic):
     """Reserve the next free SPEC number (SPEC-0208), visible across every branch and
     worktree of the repository. Release with `nw spec release`; it is pruned automatically
-    once the number is committed on a branch."""
+    once the number is committed on a branch. With --from-idea, the spec's `source_idea:` and
+    `parent:` lines are printed on stderr (SPEC-0730)."""
     from . import spec_numbers as SN
+    from .rules import INTERNAL_PROJECT
+    from .spec_scope import idea_project
+    from .specs import _idea_parent
+    set_epic = _epic_flags(set_epic, no_epic, from_idea)
+    links = None
     try:
+        if from_idea:
+            task = resolve_selector(cfg, from_idea)
+            if not task.is_idea:
+                raise ValueError(f"{from_idea!r} is not an idea")
+            project = idea_project(task) if specs_dir else INTERNAL_PROJECT
+            write = _check_idea_links(cfg, task, set_epic, project)
         rec = SN.allocate(cfg, by=_spec_by(), note=for_, specs_dir=specs_dir)
+        if from_idea:
+            _write_idea_epic(cfg, task, write)
+            links = {"source_idea": task.id,
+                     "parent": _idea_parent(cfg, resolve_selector(cfg, task.id), project)}
     except ValueError as e:
         raise click.ClickException(str(e))
+    if links:
+        rec = {**rec, "links": links}
+        click.echo("\n".join(["write these front matter lines:",
+                              *(f"{k}: {v}" for k, v in links.items())]), err=True)
     if as_json:
         click.echo(json.dumps({"schema": "nw.spec.reservation.v1", **rec}, indent=2))
     else:

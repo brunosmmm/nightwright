@@ -64,6 +64,11 @@ The agentic queue's personas default to `claude`. Opt in to Cursor or Pi with
 `nw queue backend --host|--all cursor|pi --yes` (next spawn; no SIGTERM).
 `nw queue conductor-launch` and `steward-launch --runner` accept only `claude` or `cursor`.
 
+**Record the epic when work is made (SPEC-0726, SPEC-0730).** `nw queue add` of an idea, `nw spec
+new --from-idea` and `nw spec reserve --from-idea` refuse a new idea with no epic, an unknown one or
+two that disagree. `--set-epic ID` or `--no-epic` records a missing one; `nw idea epic ID --set …`
+changes one that is there. `nw queue add` checks a spec's links the same way.
+
 ```
 idea  →  explore  →  accepted spec  →  (internal: generate → PROMOTED)
                                     →  (outbound: export → EXPORTED; portable tracks build)

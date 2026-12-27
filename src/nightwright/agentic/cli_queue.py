@@ -1542,14 +1542,16 @@ def _queue_add_one(cfg, spec_id, project, profile, base, force, priority, do_wri
                     by="human", after=(), runner=None, lean_request=None, cohort=None,
                     why=None, for_human=False, set_epic=None):
     """The single-id `nw queue add` (nw.queue.add.v1)."""
+    from .. import identity as ID
+    links = ID.LinksIndex(cfg)                                         # SPEC-0730
     try:
         if Q._IDEA_ID_RE.match((spec_id or "").strip()):
             plan = Q.plan_add_idea(cfg, spec_id, project=project, profile=profile,
                                    base=base, priority=priority, after=after, runner=runner,
                                    lean_request=lean_request, cohort=cohort, why=why,
-                                   for_human=for_human, set_epic=set_epic)
+                                   for_human=for_human, set_epic=set_epic, links_index=links)
             if do_write:
-                Q.apply_add_idea(cfg, plan, by=by)
+                Q.apply_add_idea(cfg, plan, by=by, links_index=links)
         else:
             Q.refuse_set_epic_on_spec(spec_id, set_epic)              # SPEC-0726
             plan = Q.plan_add(cfg, spec_id, project=project, profile=profile, base=base,
@@ -1908,16 +1910,19 @@ def attach(queue_group):
             if epic:
                 epic_ids, skipped = Q.expand_epic(cfg, epic)
                 batch_ids += epic_ids
+            from .. import identity as ID
+            links = ID.LinksIndex(cfg)                                 # SPEC-0730
             batch = Q.plan_add_batch(cfg, batch_ids, project=project, profile=profile,
                                      base=base, force=force, priority=priority, after=after,
                                      runner=runner, lean_request=lean_request, cohort=cohort,
                                      by=actor, why=why, for_human=for_human,
-                                     set_epic=set_epic)
+                                     set_epic=set_epic, links_index=links)
             batch["skipped"] = [s for s in skipped if s["id"] not in explicit]
             refused = None
             if do_write:
                 try:
-                    Q.apply_add_batch(cfg, batch, skip_invalid=skip_invalid, by=actor)
+                    Q.apply_add_batch(cfg, batch, skip_invalid=skip_invalid, by=actor,
+                                      links_index=links)
                 except ValueError as e:
                     refused = str(e)
         except (ValueError, OSError) as e:

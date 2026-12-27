@@ -181,8 +181,9 @@ class _Spec:
 class Index:
     def __init__(self, cfg, *, breakdowns: bool = True):
         """`breakdowns=False` (SPEC-0724): skip the epics' breakdown links, for a caller that
-        reads only `ideas`, `specs_of` and `_is_epic`."""
+        reads only `ideas`, `specs_of`, `_is_epic` and the epic sources of a few ideas."""
         self.cfg = cfg
+        self._all_breakdowns = breakdowns
         self.specs: dict = {}                       # (project, id) -> _Spec
         self.campaigns: list = []                   # newest first
         self.ideas: dict = defaultdict(list)        # id -> headings (several after an id reuse)
@@ -463,16 +464,42 @@ class Index:
             text = sections(spec.body or "").get("Breakdown / sub-specs", "")
             for item in _bullet_items(text):
                 iid = parse_breakdown_existing(item)
-                carriers = self.ideas.get(_canon(iid), []) if iid else []
-                if iid and not carriers:
+                if iid and not self.ideas.get(_canon(iid)):
                     self.unlisted[spec.key, _canon(iid)] = spec
-                if len(carriers) > 1:
-                    picked = _pick_idea(carriers, _as_date(spec.fm.get("created")))[0]
-                    carriers = [picked] if picked is not None else []
-                for task in carriers:
+                for task in self._carriers_for(spec, iid):
                     if spec not in self.breakdowns[id(task)]:
                         self.breakdowns[id(task)].append(spec)
                         self._listed[id(task)] = task
+
+    def _carriers_for(self, epic, iid) -> list:
+        """The heading a Breakdown line of `epic` means by `iid`, as a list; [] for none."""
+        carriers = self.ideas.get(_canon(iid), []) if iid else []
+        if len(carriers) > 1:
+            picked = _pick_idea(carriers, _as_date(epic.fm.get("created")))[0]
+            carriers = [picked] if picked is not None else []
+        return carriers
+
+    def _breakdowns_of(self, task) -> list:
+        """The epic specs whose Breakdown names `task`. Without `_link_breakdowns` only the epics
+        whose text holds its id are parsed (SPEC-0730)."""
+        if self._all_breakdowns:
+            return self.breakdowns.get(id(task), [])
+        iid = _canon(task.id)
+        if not _IDEA_RE.match(iid):
+            return []
+        # upper-cased text and a literal prefix: `re.I` costs 0.1 s over the epics (SPEC-0724)
+        mention = re.compile(rf"IDEA-0*{int(iid[5:])}\b")
+        out = []
+        for spec in self.specs.values():
+            body = spec.body or ""
+            if not self._is_epic(spec.key) or not mention.search(body.upper()):
+                continue
+            text = sections(body).get("Breakdown / sub-specs", "")
+            named = (parse_breakdown_existing(item) for item in _bullet_items(text))
+            if any(n and _canon(n) == iid for n in named) \
+                    and any(t is task for t in self._carriers_for(spec, iid)):
+                out.append(spec)
+        return out
 
     # ---- epic -------------------------------------------------------------------------------
 
@@ -496,7 +523,7 @@ class Index:
                                       idea_rule=spec.outbox))
         if task is not None:
             out += [{"value": e.id, "project": e.project, "source": f"breakdown {e.id}"}
-                    for e in self.breakdowns.get(id(task), [])]
+                    for e in self._breakdowns_of(task)]
             if epic := raw_value(task.properties, "EPIC"):
                 out.append(self._epic_ref(epic, idea_project(task), ":EPIC:", idea_rule=True))
         return out
@@ -1082,3 +1109,69 @@ def names_of_wait(links, idea_id) -> dict | None:
         return _names(idea["project"] or pick[0], iid, pick[1])
     found = names_of_idea(links, iid)
     return found[0] if found else None
+
+
+# ---- links at creation (SPEC-0730) --------------------------------------------------------------
+
+class LinksIndex:
+    """One `Index` for a batch or a roadmap build, made when a check first needs it."""
+
+    def __init__(self, cfg):
+        self.cfg, self._index = cfg, None
+
+    def get(self) -> Index:
+        if self._index is None:
+            self._index = Index(self.cfg, breakdowns=False)
+        return self._index
+
+
+def _listing_epics(index, task) -> list:
+    """The epic specs whose Breakdown names the idea `task` (a heading read outside `index`)."""
+    carriers = index.ideas.get(_canon(task.id)) or []
+    created = task.properties.get("CREATED")
+    head = next((t for t in carriers if t.properties.get("CREATED") == created), None)
+    return index._breakdowns_of(head) if head is not None else []
+
+
+def idea_epic_sources(index, task, epic) -> list:
+    """The epic sources of an idea whose `:EPIC:` is, or is about to be, `epic` ("" for none)."""
+    out = [{"value": e.id, "project": e.project, "source": f"breakdown {e.id}"}
+           for e in _listing_epics(index, task)]
+    if epic:
+        out.append(index._epic_ref(epic, idea_project(task), ":EPIC:", idea_rule=True))
+    return out
+
+
+def spec_epic_sources(index, project, spec_id, path, fm, *, outbound=False) -> list:
+    """The epic sources of one spec, its links read from `fm` (the front matter of `path`)."""
+    spec = _Spec(project, _canon(spec_id), fm, "", path, outbox=outbound)
+    _iid, task, _why = index._spec_idea(spec, index.by_req, index.claimants)
+    return index._epic_sources(spec, task)
+
+
+def epic_fault(index, sources) -> str:
+    """What is wrong with `sources`, in words: they disagree, or one names no epic. "" if fine."""
+    out = []
+    if len({(s["project"], s["value"]) for s in sources}) > 1:
+        out.append("conflicting epics (" + ", ".join(
+            s["source"] if s["source"].startswith("breakdown ") else f"{s['source']} {s['value']}"
+            for s in sources) + ")")
+    out += [f"an unknown epic ({s['source']} {s['value']})" for s in sources
+            if s["value"] != NONE and not index._is_epic((s["project"], s["value"]))]
+    return " and ".join(out)
+
+
+def breakdown_epic(index, task, project, *, outbound=False) -> str | None:
+    """The `parent` for a spec of an idea with no `:EPIC:`: the one epic whose Breakdown names it,
+    if that id means the same epic in the spec's `project`. An `outbound` spec resolves it as the
+    idea does."""
+    epics = _listing_epics(index, task)
+    if len(epics) != 1:
+        return None
+    epic = epics[0]
+    if outbound:
+        same = index._epic_ref(epic.id, idea_project(task), "", idea_rule=True)["project"] \
+            == epic.project
+    else:
+        same = epic.project == project and not epic.outbox
+    return epic.id if same else None

@@ -23,7 +23,8 @@ still authxx the spec's substance** (Context/Decision/Design/Acceptance criteria
    twin of an existing open or closed idea. Exact flags: `nw ideas --help`.
 2. **Triage:** `nw ideas` / `nw next` — pick an idea whose next hint is promote.
 3. **Promote:** `nw spec new --from-idea <selector>`. Run `nw spec new --help` for flags
-   (`--epic`, `--target`, `--internal`, `--force`). Empty Summary warns unless `--force`.
+   (`--epic`, `--target`, `--internal`, `--force`). Empty Summary warns unless `--force`. Record the
+   epic if the idea has none yet (`--set-epic ID` or `--no-epic`).
 4. **Authxx it for real:** before writing Decision/Design, resolve research context the same
    way explore does — `nw idea show <selector> --json` → `research.root` (SPEC-0042); search
    that tree when grounding the design. **Multi-project (SPEC-0095):** if the idea Summary

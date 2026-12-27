@@ -380,6 +380,8 @@ def capture_followups(cfg, state: dict, events: list) -> None:
     from .. import explore as EXPL
     from .. import org as ORG
     from .. import org_write as OW
+    from ..spec_links import NONE
+    from .followups import parent_epic
 
     records = state.get("deferrals") or []
     if all(r.get("idea_id") for r in records):
@@ -400,7 +402,7 @@ def capture_followups(cfg, state: dict, events: list) -> None:
             if not idea_id:
                 _path, _headline, idea_id = OW.add_idea(
                     cfg, f"Run post-merge check {r['key']} of {spec_id} {marker}",
-                    project=state.get("project"))
+                    project=state.get("project"), epic=parent_epic(state) or NONE)  # SPEC-0730
             if log:
                 ORG.invalidate_tasks_cache()
                 EXPL.append_log(cfg, idea_id, f"Criterion: {r['text']}\n"

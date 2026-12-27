@@ -151,6 +151,11 @@ A large feature is modeled as an **epic** plus **child** specs:
   is the **single source of truth** for hierarchy — the tree is derived from it, never a
   hand-maintained `children` list.
 - Ids stay flat and sequential (no `SPEC-0003.1`, no per-epic subdirectories).
+- **Recorded at creation** ([SPEC-0726](./0726-adding-a-campaign-whose-spec-has-no-idea-or-epic.md),
+  [SPEC-0730](./0730-links-set-at-creation-and-enforced.md)): `nw queue add`,
+  `nw spec new --from-idea` and `nw spec reserve --from-idea` refuse an item created on or after
+  2026-12-28 whose epic is missing, unknown or conflicting. `--set-epic ID` or `--no-epic` writes
+  the idea's missing `:EPIC:`. Older items only warn.
 - The linter enforces: `parent` resolves to a spec whose `kind` is `epic`, and an epic
   can't be `done` while any child is unfinished, a Breakdown box is unticked or a split
   remainder is open (see *Split remainders*). A child is finished when it is `done`,

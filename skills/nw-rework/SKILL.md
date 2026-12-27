@@ -31,7 +31,7 @@ Do **not** use this to silently rewrite a past-`draft` spec. Do **not** use for 
 2. Authxx a **new** spec that `supersedes` the bad one (same namespace: internal
    `docs/specs/` or outbound outbox). Set the old spec `status: superseded` +
    `superseded_by: <new-id>`. Never silent rewrite past `draft`.
-3. Rare restart: `nw spec new --force` only with logged rationale (see `--help`).
+3. Rare restart: `nw spec new --force` only with logged rationale (see `--help`). As with every `nw spec new` or `nw spec reserve --from-idea`, record the epic (`--set-epic ID` or `--no-epic`).
 4. Bring the new spec to `accepted` (lint / ledger for internal). Then generate/export as usual.
 
 ### Extend (`kind: epic`)

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 from .. import explore as EX
+from .. import identity as ID
 from .. import org as ORG
 from .. import org_write as OW
 from .. import specmeta as SM
@@ -283,7 +284,7 @@ def _file_one(cfg, state: dict, front: dict, part: dict, after: str) -> str:
             return idea_id
         props = [("REMAINDER", f"{sid} {title_key}")] + ([("AFTER", after)] if after else [])
         _file, _headline, idea_id = OW.add_idea(
-            cfg, part["title"], project=part["project"], epic=epic, extra_props=props)
+            cfg, part["title"], project=part["project"], epic=epic or NONE, extra_props=props)
         ORG.invalidate_tasks_cache()
         EX.set_summary(cfg, idea_id, summary)
     return idea_id
@@ -359,14 +360,16 @@ def _queue_one(cfg, state: dict, part: dict, parts: dict, rec: dict) -> dict | N
             OW.clear_property(cfg, task, "AFTER")
         slot["after"] = want
         ORG.invalidate_tasks_cache()
+    links = ID.LinksIndex(cfg)                                          # SPEC-0730
     plan = Q.plan_add_idea(
-        cfg, idea_id, project=part["project"], after=after,
+        cfg, idea_id, links_index=links, project=part["project"], after=after,
         priority=state.get("priority") or Q.PRIORITY_DEFAULT,
         priority_from={k: state[k] for k in ("priority_set",) if k in state},   # SPEC-0669
         lean_request=state.get("lean_request"), cohort=state.get("cohort"),
-        # SPEC-0726: an idea filed here without an epic records that it has none
-        set_epic=None if raw_value(task.properties, "EPIC") else NONE)
-    Q.apply_add_idea(cfg, plan, by="queue")
+        # SPEC-0726: an idea with no epic records that; a Breakdown line is one (SPEC-0730)
+        set_epic=None if raw_value(task.properties, "EPIC")
+        or ID.idea_epic_sources(links.get(), task, "") else NONE)
+    Q.apply_add_idea(cfg, plan, by="queue", links_index=links)
     slot.update(campaign=plan["campaign"], error=None)
     return {"idea_id": idea_id, "campaign": plan["campaign"], "after": after}
 

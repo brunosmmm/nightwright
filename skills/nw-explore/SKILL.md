@@ -65,4 +65,4 @@ Exact flags: `nw idea --help` and `nw idea <subcommand> --help`.
 
 `nw idea show <ID>` shows Summary / questions / Log, and an `explored:` line with the pass count.
 `nw next` for that id should suggest `nw spec new --from-idea …` once Summary is non-empty (not
-`nw idea log`).
+`nw idea log`). Whoever runs it must record the epic (`--set-epic ID` or `--no-epic`).

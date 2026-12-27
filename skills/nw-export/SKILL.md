@@ -10,7 +10,7 @@ trigger: exporting an outbound spec to its target repo
 
 You have an **outbound** spec (scaffolded via `nw spec new --target <project>`, living under
 `<data_dir>/outbox/<project>/`, default `~/.local/share/nightwright/outbox/<project>/`) that's accepted
-and ready to become a real artifact in the target project's own repo.
+and ready to become a real artifact in the target project's own repo. When scaffolding from an idea, record the epic (`--set-epic ID` or `--no-epic`).
 
 ## Procedure
 

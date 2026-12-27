@@ -29,7 +29,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
-from .spec_links import NONE, is_none, link_value
+from .spec_links import NONE, is_none, link_value, raw_value
 from .render import warn
 from . import org_write as W
 from .org_write import resolve_selector
@@ -132,12 +132,20 @@ def _set_link_line(text, key, value):
     return m.group(1) + "\n".join(lines) + m.group(3) + text[m.end():]
 
 
-def _idea_parent(cfg, task):
-    """The `parent` of a spec scaffolded from `task`: its `:EPIC:` when that is a known epic,
-    else `none` (with a warning when an `:EPIC:` is set)."""
+def _idea_parent(cfg, task, project, *, outbound=False):
+    """The `parent` of a spec of `project` made from the idea `task`: its `:EPIC:` when that is a
+    known epic (else `none`, with a warning), or without an `:EPIC:` the one epic whose Breakdown
+    names the idea (SPEC-0730)."""
+    from . import identity as ID
+    from .rules import INTERNAL_PROJECT
     idea_epic = link_value(task.properties, "EPIC")
+    if not raw_value(task.properties, "EPIC"):
+        return ID.breakdown_epic(ID.LinksIndex(cfg).get(), task, project, outbound=outbound) or NONE
     if not idea_epic or idea_epic in known_epics(cfg):
         return idea_epic or NONE
+    # `known_epics` does not read the epics in another project's own repo
+    if project != INTERNAL_PROJECT and ID.LinksIndex(cfg).get()._is_epic((project, idea_epic)):
+        return idea_epic
     warn(f"  ! idea {task.id} has :EPIC: {idea_epic!r}, which doesn't resolve to a "
          f"known kind:epic spec; writing `parent: {NONE}`")
     return NONE
@@ -323,7 +331,8 @@ def _build_scaffold_text(cfg, task, rec, specs_dir, epic, title, agreed):
     text = re.sub(r"^title: .*$", f"title: {_yaml_fm_value(title)}", text, count=1, flags=re.M)
     text = re.sub(r"^created: YYYY-MM-DD$", f"created: {created}", text, count=1, flags=re.M)
     text = _set_link_line(text, "source_idea", task.id)
-    text = _set_link_line(text, "parent", _idea_parent(cfg, task))
+    from .rules import INTERNAL_PROJECT
+    text = _set_link_line(text, "parent", _idea_parent(cfg, task, INTERNAL_PROJECT))
     if agreed:                                  # the request id follows the idea's line
         text = re.sub(r"^source_idea: .*$", lambda m: f"{m.group(0)}\nsource_request: "
                       f"{agreed.req_id}", text, count=1, flags=re.M)
@@ -343,7 +352,7 @@ def _scaffold_allocated(cfg, task, rec, specs_dir, epic, title):
 
 
 def promote_idea(cfg, selector, *, internal=False, target=None, epic=False, title=None,
-                  force=False):
+                  force=False, before_scaffold=None):
     """Routing dispatcher in front of scaffold_from_idea/scaffold_outbound (SPEC-0020).
 
     Resolves `selector` to an idea (must be an idea; honors the already-promoted `:SPEC:`
@@ -355,6 +364,9 @@ def promote_idea(cfg, selector, *, internal=False, target=None, epic=False, titl
         `scaffold_outbound` (kind "outbound").
       - otherwise -> ValueError naming the project + how to configure/override it. Nothing is
         written and the idea is not mutated on this path (raised before either scaffolder runs).
+
+    `before_scaffold(task, project)` runs once the routing is settled, before any number
+    or file is taken; what it raises stops the promotion (SPEC-0730).
 
     Returns (spec_path, spec_id, kind) where kind is "internal" or "outbound"."""
     task = resolve_selector(cfg, selector)
@@ -370,7 +382,10 @@ def promote_idea(cfg, selector, *, internal=False, target=None, epic=False, titl
     project = target or task.properties.get("PROJECT")
 
     from .rules import INTERNAL_PROJECT
-    if internal or project is None or project == INTERNAL_PROJECT:
+    to_internal = internal or project is None or project == INTERNAL_PROJECT
+    if before_scaffold and (to_internal or project in (cfg.get("outbox_targets") or {})):
+        before_scaffold(task, INTERNAL_PROJECT if to_internal else project)
+    if to_internal:
         path, spec_id = scaffold_from_idea(cfg, selector, epic=epic, title=title, force=force)
         return path, spec_id, "internal"
 
@@ -604,8 +619,8 @@ def scaffold_outbound(cfg, project, *, from_idea=None, title=None, force=False, 
              f"target_spec_path: {target_spec_path}"]
     text = re.sub(r"^created: YYYY-MM-DD$", "\n".join(extra), text, count=1, flags=re.M)
     text = _set_link_line(text, "source_idea", task.id if task is not None else NONE)
-    text = _set_link_line(text, "parent",
-                          _idea_parent(cfg, task) if task is not None else NONE)
+    parent = NONE if task is None else _idea_parent(cfg, task, project, outbound=True)
+    text = _set_link_line(text, "parent", parent)
     # Feature TEMPLATE has no kind:; epic template already has kind: epic.
     if epic and not re.search(r"^kind:\s*epic\s*$", text, flags=re.M):
         text = re.sub(r"^status: draft$", "status: draft\nkind: epic", text, count=1, flags=re.M)

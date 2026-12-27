@@ -500,14 +500,14 @@ def row_blocker(row: dict, kind: str) -> str | None:
     return None
 
 
-def action_blocker(cfg, row: dict, kind: str) -> str | None:
+def action_blocker(cfg, row: dict, kind: str, *, links_index=None) -> str | None:
     """Why the row does not allow `kind` (`add` or `close`), in words for the human; None when it
     does (SPEC-0637). The view asks here; the dashboard's routes ask `row_blocker` and call
     `queue.plan_add` themselves (SPEC-0735). Writes nothing."""
     why = row_blocker(row, kind)
     if why is None and kind == "add":
         try:
-            Q.plan_add(cfg, row["id"])
+            Q.plan_add(cfg, row["id"], links_index=links_index)
         except (Exception, SystemExit) as e:    # noqa: BLE001 - "not allowed", never a failed build
             return str(e) or type(e).__name__
     return why
@@ -528,6 +528,8 @@ def close_requests(cfg) -> dict:
 
 
 def _actions(cfg, rows) -> None:
+    from .. import identity as ID
+    links = ID.LinksIndex(cfg)                          # SPEC-0730: at most one per build
     requests = None
     for row in rows:
         if action_blocker(cfg, row, "close") is None:
@@ -540,7 +542,7 @@ def _actions(cfg, rows) -> None:
                 "answer": {"at": answer.get("ts"),
                            "text": " ".join(str(answer.get("text") or "").split())[:ANSWER_MAX]}
                 if answer else None}
-        elif action_blocker(cfg, row, "add") is None:
+        elif action_blocker(cfg, row, "add", links_index=links) is None:
             row["action"] = {"kind": "add"}
 
 

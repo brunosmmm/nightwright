@@ -53,7 +53,7 @@ already exists and needs more research, use `/nw-explore`.
   (left untouched, so `__init__` stays intact); write multi-line code as `#+begin_src`
   (SPEC-0164).
 - Prefer `nw idea log` (not the hidden `explore` alias) when appending Log notes (SPEC-0031).
-- Never `nw spec new`, never set a spec to `accepted`, never `nw spec generate`.
+- Never `nw spec new`, never set a spec to `accepted`, never `nw spec generate`. Whoever later runs `nw queue add` or `nw spec new` on the idea must record the epic (`--set-epic ID` or `--no-epic`).
 - Title-only seed is valid when the chat was thin; Summary is recommended, not required.
 - Sibling skills: `/nw-capture` (one-liner), `/nw-explore` (enrich existing id).
 - **SPEC-0138:** if Superpowers brainstorming ran, park decisions here (or `/nw-new-work`) —

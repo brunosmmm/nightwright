@@ -45,7 +45,8 @@ def plan_lines(p) -> list[str]:
     return [f"Profile {p['profile']}, priority {p['priority']}.",
             "No cost cap." if cap is None else f"Cost cap ${float(cap):.2f}.",
             "No fix-loop limit." if loops is None else f"Fix-loop limit {loops}.",
-            f"Base branch {p['base']}."]
+            f"Base branch {p['base']}.",
+            *p.get("link_warnings", ())]
 
 
 def slot_line(slots) -> str:
@@ -75,12 +76,13 @@ def wait_line(entry, why) -> str:
 def _check(cfg, idea_id) -> dict:
     """The add plan, or a 409 that says why the idea cannot be queued now."""
     from .. import queue as Q
+    links = ID.LinksIndex(cfg)
     try:
-        p = Q.plan_add_idea(cfg, idea_id)
+        p = Q.plan_add_idea(cfg, idea_id, links_index=links)
     except (Exception, SystemExit) as e:
         raise _refused(str(e))
-    # a spec may claim the idea with no `:SPEC:` on it
-    idx = ID.Index(cfg, breakdowns=False)
+    # a spec may claim the idea with no `:SPEC:` on it; the index of the link check
+    idx = links.get()
     carriers = idx.ideas.get(ID._canon(idea_id))
     keys = idx.specs_of(ID._newest(carriers)) if carriers else []
     if epic := next((k for k in keys if idx._is_epic(k)), None):

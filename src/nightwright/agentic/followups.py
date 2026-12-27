@@ -20,7 +20,7 @@ from pathlib import Path
 import orgparse
 from orgparse.node import OrgEnv
 
-from ..spec_links import link_value
+from ..spec_links import NONE, link_value
 from .. import explore as EX
 from .. import org as ORG
 from .. import org_write as OW
@@ -385,7 +385,7 @@ def _file(cfg, state, profile, events, summary, pending, items=None) -> None:
             if group is None:
                 _, headline, group = OW.add_idea(
                     cfg, group_title(cid, spec_id, 0), project=state.get("project"),
-                    epic=parent_epic(state), kind="improvement")
+                    epic=parent_epic(state) or NONE, kind="improvement")
                 summary["idea_id"] = group
                 if f"{GROUP_MARKER}{cid}" not in (headline or ""):
                     events.append(_note(f"follow-up group {group}: headline lost its "
@@ -473,7 +473,7 @@ def _apply_group(cfg, g: dict) -> None:
     if group is None and g["lines"]:
         first = g["_first"]
         _, _, group = OW.add_idea(cfg, group_title(token, spec_id, 0),
-                                  project=first.project or None, epic=first.epic,
+                                  project=first.project or None, epic=first.epic or NONE,
                                   kind="improvement")
     if group is not None:                                   # also repairs a crashed retitle
         text = "\n".join([*g["_text"].splitlines(), *g["lines"]]).strip()

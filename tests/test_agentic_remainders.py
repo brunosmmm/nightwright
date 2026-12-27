@@ -372,6 +372,23 @@ def test_two_ideas_for_one_part_are_not_guessed_between(world):
     assert LANES in w.ideas() and len(w.ideas()) == 3
 
 
+def test_a_part_listed_by_an_epic_gets_that_epic(world, monkeypatch):
+    """SPEC-0730: a Breakdown line is an epic link, so the queue does not record `none` over it."""
+    from nightwright import spec_links
+    monkeypatch.setattr(spec_links, "LINKS_REQUIRED_FROM", "2000-01-01")      # every idea is new
+    w = world()
+    (w.tmp / "internal").mkdir()
+    w.cfg["specs_dir"] = str(w.tmp / "internal")            # so the epic below is demo's
+    own = _hand(w, "This work")
+    w.set_state("IMPLEMENTING", idea={"id": own})
+    iid = _hand(w, f"{LANES}: with an undo", after=own)
+    _commit(w.root, "docs/specs/0600-e.md", "---\nid: SPEC-0600\nkind: epic\n---\n\n"
+            f"## Breakdown / sub-specs\n\n- [ ] existing {iid}\n")
+    w.start()
+    [part] = w.parts().values()
+    assert (part["idea"]["id"], part["idea"]["epic"]) == (iid, "SPEC-0600")
+
+
 def test_the_writer_sees_the_ideas_filed_next_to_its_own(world):
     w = world()
     own = _hand(w, "This work", epic="SPEC-0600")
