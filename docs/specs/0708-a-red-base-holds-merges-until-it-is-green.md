@@ -2,7 +2,7 @@
 id: SPEC-0708
 title: A red base holds merges until it is green, whatever else lands on it
 short_title: "Red base really holds merges"
-status: in-progress
+status: done
 owner: user
 kind: feature
 source_idea: IDEA-1724
@@ -129,7 +129,10 @@ exception lasts for one run: if the run ends without a verdict, the hold applies
   split campaign `PARKED` (`gates_failed`) instead of `MERGED`. That file passes locally on this
   commit and on its base 5f529dfc (22 passed each). Two tests of it failed the same way, on one
   process, in GATEJOB-5103 at 15:51 on commit 8bf070e7, which does not have this change. The cause
-  is not found; a green integration run is still needed before this spec is `done`.
+  is not found (IDEA-1727); `run_ticks` in `tests/test_agentic_split.py` now prints the gate's log
+  when that happens.
+- On current main (fa86c53a) with this change: integration passes, 1896 (GATEJOB-5172) and again in
+  GATEJOB-5174; `tui` passes, 701 (GATEJOB-5173).
 
 ## Follow-up work: every tier at every close
 
@@ -167,15 +170,15 @@ then need no merge or path trigger in the cadence.
 
 ## Split remainders
 
-None.
+- IDEA-1728 — Run all three test suites at every close, in parallel ("Follow-up work" above).
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
