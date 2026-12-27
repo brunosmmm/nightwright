@@ -2,9 +2,10 @@
 id: SPEC-0784
 title: Stable key for a failed gate that names no tests
 short_title: "Key for failed gates without test names"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1886
 parent: none
