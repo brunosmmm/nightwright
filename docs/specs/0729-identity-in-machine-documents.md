@@ -226,6 +226,9 @@ remainder.
 - The other test files changed here (`test_agentic_escalations_cli.py`,
   `test_agentic_spec_review.py`, `test_runner_jobs.py`, `test_work_names.py`,
   `test_roadmap_map.py`) pass.
+- After the first gate run: `test_spec_review_store.py` and `test_spec_review_cwd.py` compared
+  the emitted review with the stored one; they now leave `identity` out of the comparison and
+  assert that only the emitted document has it (33 passed).
 - `python3 tools/test_tiers.py --check` exits 0. The affected tests are left to the gates.
 - Manual, on the live store with the worktree's code: `nw campaign show IDEA-1769-20261227-87cd
   --json`, `nw queue backlog --json` (14 of 14 items with `identity`), `nw escalations list --all
@@ -245,7 +248,8 @@ remainder.
 - `of_item` matches `spec_path` against every copy read for a spec (outbox and repo), and takes the
   first of an idea's `of_idea` records.
 - Besides the regression guard files, tests that compare a whole CLI document or idea entry were
-  widened: the five files named in the Test record.
+  widened: the seven files named in the Test record (`test_spec_review_store.py` and
+  `test_spec_review_cwd.py` among them).
 
 ## Rollout / migration
 

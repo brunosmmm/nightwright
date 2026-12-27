@@ -68,6 +68,8 @@ def test_review_writes_store_with_repo_root_and_nothing_in_repo(tmp_path, monkey
     assert path == SR.store_path(cfg, "SPEC-0001", sha)
     stored = json.loads(path.read_text())
     out = json.loads(r.stdout)
+    assert "identity" in out and "identity" not in stored          # SPEC-0729: not stored
+    del out["identity"]
     assert out.pop("profile") == "balanced" and stored == out      # SPEC-0219: not stored
     assert stored["repo_root"] == str(repo.resolve()) and stored["spec_sha256"] == sha
     assert not (repo / "docs" / "specs" / "reviews").exists()
@@ -120,7 +122,9 @@ def test_review_path_in_second_repo_uses_that_root_and_schema(tmp_path, monkeypa
     assert r.exit_code == 0, r.output
     out = json.loads(r.stdout)
     assert out["repo_root"] == str(other.resolve()) and out["spec_id"] == "SPEC-0007"
-    assert SR.load_review(cfg, "SPEC-0007", SR.spec_sha256(spec)) == {k: v for k, v in out.items() if k != "profile"}
+    stored = SR.load_review(cfg, "SPEC-0007", SR.spec_sha256(spec))
+    assert "identity" in out and "identity" not in stored          # SPEC-0729: not stored
+    assert stored == {k: v for k, v in out.items() if k not in ("profile", "identity")}
     assert not (other / "docs" / "specs" / "reviews").exists()
 
 
