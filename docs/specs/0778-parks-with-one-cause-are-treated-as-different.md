@@ -2,9 +2,10 @@
 id: SPEC-0778
 title: A steward message covers only the parks it is about, and parks failing the same tests share a cause
 short_title: "Steward answers cover only their parks"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1845
 parent: none

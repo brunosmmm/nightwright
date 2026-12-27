@@ -450,7 +450,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
-| [SPEC-0778](./specs/0778-parks-with-one-cause-are-treated-as-different.md) | A steward message covers only the parks it is about, and parks failing the same tests share a cause | feature | proposed | — | 2026-12-27 |
+| [SPEC-0778](./specs/0778-parks-with-one-cause-are-treated-as-different.md) | A steward message covers only the parks it is about, and parks failing the same tests share a cause | feature | accepted | — | 2026-12-27 |
 
 ## Done
 
