@@ -114,6 +114,22 @@ def test_an_add_plan_carries_the_slots_of_its_sentence(world, monkeypatch, total
     assert "slots" not in preview(world["srv"], CLOSE, "close")
 
 
+def test_a_slot_taken_after_the_preview_keeps_the_token(world, monkeypatch):
+    """SPEC-0724: the counts are no part of the plan token."""
+    from nightwright.agentic import queue as Q
+    cfg = world["cfg"]
+    monkeypatch.setattr(Q, "slots_for", lambda *a: 1)
+    plan = preview(world["srv"])
+    assert plan["slots"]["free"] == 1
+    S.create_campaign(cfg, {
+        "id": "SPEC-0099-other", "state": "IMPLEMENTING", "spec_id": "SPEC-0099",
+        "project": "Meta-Tools",
+        "repo": {"root": str(world["repo"]), "base": "main", "branch": "nw/other"}})
+    assert Q.slot_counts(cfg)["free"] == 0
+    st, out = confirm(world["srv"], plan)
+    assert st == 200, out
+
+
 @pytest.mark.parametrize("extra,line", [
     ({"split": {"parts": [{"title": "A"}, {"title": "B"}]}}, "into these parts: A; B."),
     ({"revision": {"pending": True}}, "spec writer first amends"),

@@ -244,6 +244,18 @@ def test_the_plan_carries_the_slots_of_its_sentence(world, busy, sentence):
     assert sentence in out["effects"]
 
 
+def test_a_slot_taken_after_the_preview_keeps_the_token(world):
+    """The counts are no part of the plan token: the add goes through and waits."""
+    cfg = world["cfg"]
+    cfg["agentic"]["profiles"]["balanced"]["slots"] = 1
+    plan = preview(world)
+    assert plan["slots"]["free"] == 1
+    queued(cfg, capture(cfg, "Running"), "IMPLEMENTING")
+    assert Q.slot_counts(cfg)["free"] == 0
+    st, out = confirm(world, plan)
+    assert st == 200, out
+
+
 def test_a_plan_reads_each_input_once(world, monkeypatch):
     other = capture(world["cfg"], "The first thing")
     queued(world["cfg"], other)

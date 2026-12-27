@@ -189,6 +189,11 @@ still replaces them when there are none.
   `test_an_indexed_terminal_campaign_is_not_parsed` could not replace it. It is looked up per call
   again. `uv run pytest tests/test_incremental_reads.py` and the four files above: 175 passed. The
   rest of the affected tests are left to gating.
+- After review: tests added that a slot taken between preview and confirm does not change the
+  plan token (idea add and spec add), and that a refresh withdrawing an idea preview's offer gives
+  the first line back. Each was seen to fail with that behaviour broken in the source.
+  `test_dashboard_idea_actions.py` and `test_dashboard_roadmap_actions.py`: 67 passed;
+  `test_dashboard_page_logic.py`: 21 passed.
 
 ### As shipped (2026-12-27)
 

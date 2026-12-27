@@ -5593,6 +5593,28 @@ test("free slots: an idea preview's answer is in the first line while it is open
   assert.equal(freeWords(t), "1 free slot.");
 });
 
+test("free slots: a refresh that withdraws an idea's offer gives the first line back", ROAD_SKIP, async () => {
+  const offered = withFree(queueDoc({ items: [ideaBlock("IDEA-4000", addOf("IDEA-4000"))] }), 1);
+  const gone = withFree(queueDoc({ ids: ["IDEA-3016"], items: [ideaBlock("IDEA-4000")] }), 1);
+  const t = await openQueue(`#/roadmap/${MT}`, offered);
+  t.reply = fullPlan(QPLAN);
+
+  await openCardOf(t, "IDEA-3017");
+  await use(t, btn(qcard(t), "Add to queue"));
+  assert.equal(freeWords(t), "0 free slots.");
+  await t.refresh(gone);
+  assert.equal(cardsIn(t).length, 0);
+  assert.equal(freeWords(t), "1 free slot.", "the card's offer is gone");
+
+  await t.refresh(copy(offered));
+  await use(t, blockOf(t, `${MT}/IDEA-4000`));
+  await use(t, btn(panelOf(t), "Add to queue"));
+  assert.equal(freeWords(t), "0 free slots.");
+  await t.refresh(copy(gone));
+  assert.equal(btn(panelOf(t), "Confirm"), undefined);
+  assert.equal(freeWords(t), "1 free slot.", "the block's offer is gone");
+});
+
 test("free slots: of two previews on screen, the later answer's", ROAD_SKIP, async () => {
   const doc = withFree(queueDoc({ items: [ideaBlock("IDEA-4000", addOf("IDEA-4000"))] }), 1);
   const t = await openQueue(`#/roadmap/${MT}`, doc);
