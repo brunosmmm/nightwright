@@ -9,6 +9,7 @@
    server's search found for `q`. */
 
 (function () {
+  var N = typeof module !== "undefined" && module.exports ? require("./worknames.js") : window.nwNames;
   var BUCKETS = [["open", "Open"], ["in-flight", "In flight"], ["built", "Built"], ["dropped", "Dropped"]];
   var GROUPS = [["run", "Running"], ["wait", "Waiting"], ["stop", "Stopped"], ["ready", "Not in the queue"],
                 ["epic", "Epics"], ["asked", "Explored"], ["idea", "New"]];
@@ -52,6 +53,30 @@
     var said = own(RUNNING, st);
     if (!said) { said = words(st); said = said.charAt(0).toUpperCase() + said.slice(1); }
     return ["run", said];
+  }
+
+  /* SPEC-0789: the rows `Add to queue` is offered for; the server checks the rest */
+  function offered(row) {
+    return (row.bucket === "open" || row.bucket === "in-flight") && row.spec === "no spec yet" && !liveRun(row);
+  }
+
+  /* SPEC-0789: the idea a prerequisite ref stands for: an idea the list holds, or the one idea
+     whose spec `id` or `via` is the ref; else null */
+  function waitIdea(m, ref) {
+    if (/^IDEA-\d+$/.test(ref)) return m.find(ref);
+    var found = m.items.filter(function (i) {
+      var s = i.row.spec;
+      return !!s && typeof s === "object" && (s.id === ref || s.via === ref);
+    });
+    return found.length === 1 ? found[0] : null;
+  }
+
+  /* SPEC-0789: {text, project} of the epic entry; `project` is null when it is not a link */
+  function epicEntry(m, row) {
+    var own = specId(row), info = own ? (m.doc.specs || {})[own] : null;
+    if (info && info.kind === "epic") return { text: own, project: row.project };
+    var epic = has(row.epic) ? String(row.epic) : "none";
+    return { text: epic, project: has(row.epic) && has(row.epic_project) ? row.epic_project : null };
   }
 
   /* [look, words]; `bucket` is the document's, not the page's placement */
@@ -153,7 +178,7 @@
   }
 
   /* opts: doc, env (location, now, setTimeout, clearTimeout, visibility), request(path, headers) ->
-     Promise<{res, val}> */
+     Promise<{res, val}>, queueControl(ideaId, onApplied) -> the page's `Add to queue` for an idea */
   function createIdeas(opts) {
     var doc = opts.doc, env = opts.env;
     var view = { p: null, b: "open", q: "", fu: false, g: null, n: PAGE, ids: null };
@@ -161,6 +186,7 @@
     var m = null, etag = null, problem = "loading", retrying = "";
     var gen = 0, timer = null, searchTimer = null, busy = false;
     var ui = null, keyed = new Map(), shown = [], groupKeys = [], listTop = 0, currentRow = null;
+    var sheet = null, stale = false;    /* SPEC-0789: the open idea's view; an add wants the list again */
 
     function el(tag, cls, text) {
       var e = doc.createElement(tag);
@@ -302,9 +328,101 @@
       return add(el("div", "bar"), add(back, arrow, to));
     }
 
+    function entry(name, nodes) {
+      var dd = el("dd");
+      put(dd, nodes);
+      return [el("dt", "", name), dd];
+    }
+
+    function runNodes(row) {
+      var runs = Array.isArray(row.runs) ? row.runs : [];     /* newest first, from the server */
+      if (!runs.length) return [el("span", "", "none")];
+      var list = el("ul");
+      runs.forEach(function (r) {
+        var a = link("ref", "#/c/" + encodeURIComponent(r.id), "run:" + r.id);
+        a.textContent = day(r.day, env.now()) || r.id;
+        add(list, add(el("li"), a, el("span", "st", " " + words(r.state))));
+      });
+      return [list];
+    }
+
+    function roadLink(project, spec) {
+      var a = link("ref", "#/roadmap/" + encodeURIComponent(project) + "/" + encodeURIComponent(spec), "epic");
+      a.textContent = spec;
+      return a;
+    }
+
+    function waitNodes(row) {
+      var after = row.after;
+      if (!Array.isArray(after)) return [el("span", "", has(after) ? after : "none")];
+      if (!after.length) return [el("span", "", "none")];
+      var out = [];
+      after.forEach(function (ref, n) {
+        if (n) out.push(el("span", "", ", "));
+        var i = waitIdea(m, ref);
+        if (!i) { out.push(el("span", "", ref)); return; }
+        var a = link("ref", "#/ideas/" + i.id, "wait:" + ref);
+        a.textContent = ref;
+        out.push(a);
+      });
+      return out;
+    }
+
+    /* the parts of one idea's view. They stay while that idea is open, and nothing placed is
+       moved again: an open preview, a message and the focus survive a redraw */
+    function ideaParts(id) {
+      if (sheet && sheet.id === id) return sheet;
+      sheet = { id: id, bar: null, box: el("div", "idea"), head: el("div"), run: el("div"), add: el("div", "add"), open: el("a", "act-run") };
+      sheet.open.textContent = "Open its run";
+      add(sheet.box, sheet.head, add(el("div", "acts"), sheet.run, sheet.add));
+      return sheet;
+    }
+
+    /* holds `node`, or nothing */
+    function slot(host, node) {
+      var had = host.children[0];
+      if (had === node) return;
+      if (had) host.removeChild(had);
+      if (node) host.appendChild(node);
+    }
+
     function ideaView(i) {
-      var names = add(el("div", "names"), tag(i.project), el("b", "", pair(i.row)), pillNode(i));
-      return [backBar(), add(el("div", "idea"), names, el("h1", "", i.title))];
+      var row = i.row, parts = ideaParts(i.id), epic = epicEntry(m, row), run = liveRun(row);
+      var names = add(el("div", "names"), tag(i.project), el("b", "", pair(row)), pillNode(i));
+      var facts = el("dl", "facts");
+      [entry("Queue runs", runNodes(row)),
+       entry("Epic", [epic.project ? roadLink(epic.project, epic.text) : el("span", "", epic.text)]),
+       entry("Waits for", waitNodes(row))].forEach(function (e) { add(facts, e[0], e[1]); });
+      put(parts.head, [names, el("h1", "", i.title), facts]);
+      if (run) parts.open.href = "#/c/" + encodeURIComponent(run.id);
+      slot(parts.run, run ? keep(parts.open, "open-run") : null);
+      var node = null;
+      if (opts.queueControl) {
+        /* asked on each paint: the roadmap may have taken `onApplied` in between */
+        var on = offered(row), control = opts.queueControl(i.id, added);
+        control.offer(on);
+        if (on || control.shows()) node = control.node;
+      }
+      slot(parts.add, node);
+      return parts.box;
+    }
+
+    /* SPEC-0789: the control's `onApplied` */
+    function added() {
+      if (busy) stale = true;                       /* the answer in flight may predate the add */
+      else load();
+    }
+
+    /* the reader's content. An idea view already there is not taken out and put back */
+    function paintReader() {
+      if (!current) {
+        sheet = null;
+        put(ui.reader, overview());
+        return;
+      }
+      var box = ideaView(current);
+      if (box.parentNode === ui.reader) keep(sheet.bar.children[0], "back");
+      else put(ui.reader, [sheet.bar = backBar(), box]);
     }
 
     function overview() {
@@ -351,13 +469,14 @@
       if (doc.body) doc.body.classList.toggle("reading", !!current);
       if (!m) {
         shown = [];
+        sheet = null;
         put(ui.projects, []); put(ui.tabs, []); put(ui.sub, []); put(ui.reader, []);
         put(ui.rows, [el("li", "empty", problem === "loading" ? "Loading the ideas\u2026" : problem)]);
         return;
       }
       paintProjects();
       paintList();
-      put(ui.reader, current ? ideaView(current) : overview());
+      paintReader();
       ui.rows.scrollTop = listTop;
       ui.reader.scrollTop = readerTop;
       ui.projects.scrollLeft = across;
@@ -434,6 +553,7 @@
       }
       if (revealed) settle();                       /* the address's row is scrolled to */
       else if (changed) paint();
+      if (stale) { stale = false; load(); return; }
       arm(wait);
     }
 
@@ -522,7 +642,7 @@
     return { route: route, visibility: visibility };
   }
 
-  var api = { createIdeas: createIdeas, model: model, listing: listing, pill: pill, pair: pair,
+  var api = { createIdeas: createIdeas, offered: offered, model: model, listing: listing, pill: pill, pair: pair,
               liveRun: liveRun, matches: matches, oldData: oldData, BUCKETS: BUCKETS, GROUPS: GROUPS };
   if (typeof window !== "undefined") window.nwIdeas = api;
   else module.exports = api;

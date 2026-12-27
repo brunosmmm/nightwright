@@ -33,7 +33,7 @@ SUMMARY = ('<script>alert("x")</script> <b>bold</b> [[https://example.org/][a li
            "needle & more")
 ROW_KEYS = {"id", "title", "project", "epic", "state", "kind", "tags", "priority", "bucket",
             "spec", "rollup", "open_questions", "clock_open", "created", "updated", "after",
-            "runs", "explored", "waiting_on"}
+            "runs", "explored", "waiting_on", "epic_project"}
 
 
 def _idea(state, iid, title, *, project="Meta-Tools", props="", body="", day=1):
@@ -382,6 +382,9 @@ def test_epic_and_prerequisites_are_the_resolvers(tmp_path):
     assert rows["IDEA-006"]["epic"] == "conflict"
     assert rows["IDEA-007"]["epic"] == "none"
     assert rows["IDEA-003"]["epic"] == "not recorded"
+    # SPEC-0789: the epic's project, only for an epic that is named
+    assert [rows[f"IDEA-00{n}"]["epic_project"] for n in (2, 6, 7, 3)] == [
+        "Meta-Tools", "none", "none", "none"]
 
     details = doc["details"]
     assert details["IDEA-003"]["prerequisites"] == [

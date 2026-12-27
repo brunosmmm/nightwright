@@ -54,6 +54,13 @@ def _epic(records) -> str:
     return UNKNOWN if not records or any(r["epic"] == UNKNOWN for r in records) else NONE
 
 
+def _epic_project(records, epic) -> str:
+    """The project of the epic `_epic` named, else `"none"`."""
+    if epic in (NONE, UNKNOWN, CONFLICT):
+        return NONE
+    return next((r["epic_project"] for r in records if r["epic"] == epic), NONE)
+
+
 def _waits(records) -> list[dict]:
     """The waits of all of an idea's records, each once."""
     out = {}
@@ -110,12 +117,13 @@ def _waiting_on(prerequisites) -> str:
 
 
 def _row(board, item, records, facts) -> dict:
-    row, prerequisites = item.row, _prerequisites(records)
+    row, prerequisites, epic = item.row, _prerequisites(records), _epic(records)
     return {
         "id": item.id,
         "title": row.heading or NONE,
         "project": row.project or B.NO_PROJECT_LABEL,
-        "epic": _epic(records),
+        "epic": epic,
+        "epic_project": _epic_project(records, epic),
         "state": row.state or UNKNOWN,
         "kind": row.kind,
         "tags": sorted(item.task.tags),

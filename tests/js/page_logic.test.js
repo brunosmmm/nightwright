@@ -6071,3 +6071,167 @@ test("SPEC-0781 roadmap: an older server gives no change or past line, and block
   assert.equal(landLines(t).length, 3);
   assert.deepEqual(block(), plain);
 });
+
+/* ---- SPEC-0789: idea ids lead to the ideas page ------------------------------------------ */
+const ideaLinks = (node) => node.find((e) => e.tag === "a" && e.classList.contains("idea-ref"));
+const linkedIdeas = (node) => [...new Set(ideaLinks(node).map((a) => {
+  assert.equal(a.href, `#/ideas/${a.textContent.replace("Open ", "")}`);
+  return a.textContent;
+}))].sort();
+const noNesting = (root) => root.find((e) => e.tag === "a" || e.tag === "button").forEach((e) =>
+  assert.equal(e.find((x) => x.tag === "a" || x.tag === "button").length, 0, `nested in ${e.tag}: ${e.textContent}`));
+const IDEAS_OF = (...n) => n.map((x) => `IDEA-${x}`).sort();
+
+test("SPEC-0789 main page: every card of a row links the idea, the rows stay text, nothing nests", async () => {
+  const t = await homePage(surfaces());
+  const body = t.doc.getElementById("h-body"), pv = t.doc.getElementById("h-pv");
+  noNesting(body);
+  assert.deepEqual(linkedIdeas(byClass(body, "need-bar")[0]), IDEAS_OF(12));       // outside any control
+  for (const cls of ["it", "q"]) byClass(body, cls).forEach((row) => assert.equal(ideaLinks(row).length, 0));
+  for (const [key, ideas] of [["item:A", [11, 15]], ["park:P", [13]], ["esc:ESC-1", [12]], ["q:Q", [11, 15]],
+                              ["done:D", [16]], ["main:", [11]], ["reviews:", [17]], ["cost:", [11, 14, 16]],
+                              ["slots:", [11]], ["gates:", [11]]]) {
+    t.app.open(key);
+    const got = linkedIdeas(pv);
+    IDEAS_OF(...ideas).forEach((id) => assert.ok(got.includes(id), `${key}: ${id} not in ${got}`));
+    noNesting(pv);
+  }
+  for (const key of ["list:q", "list:d", "list:needs"]) {       // the entries are buttons
+    t.app.open(key);
+    assert.equal(ideaLinks(pv).length, 0, key);
+    noNesting(pv);
+  }
+  t.app.open("item:A");
+  assert.ok(pv.classList.contains("show"));
+  t.location.hash = "#/ideas/IDEA-11";                        // the card does not stay over the ideas page
+  t.app.route();
+  assert.ok(!pv.classList.contains("show"));
+  assert.equal(pv.textContent, "");
+});
+
+test("SPEC-0789 main page: a queued row's card links what it waits for and waits behind", async () => {
+  const q = (campaign, position, idea, refs) => ({ campaign, position, project: "Meta-Tools", ready: false,
+    why: "waits", blocked_by: ["x"], identity: ident("Meta-Tools", `IDEA-${idea}`, "none", { refs }) });
+  const other = ident("Meta-Tools", "IDEA-30", "SPEC-30"), own = ident("Meta-Tools", "IDEA-31", "SPEC-31");
+  const t = await homePage(hsnap({ project_slots: SLOTS,
+    needs_you: [item("Y", { spec_id: "SPEC-31", project: "Meta-Tools", identity: own })],
+    backlog: { count: 4, rows: [q("a", 1, 21, {}), q("b", 2, 22, { a: ident("Meta-Tools", "IDEA-21", "none") }),
+                                q("c", 3, 23, { "SPEC-30": other }), q("d", 4, 24, { "SPEC-31": own })] } }));
+  const pv = t.doc.getElementById("h-pv");
+  for (const [key, ideas] of [["q:a", [21]], ["q:b", [21, 22]], ["q:c", [23, 30]], ["q:d", [24, 31]]]) {
+    t.app.open(key);
+    const got = linkedIdeas(pv);
+    IDEAS_OF(...ideas).forEach((id) => assert.ok(got.includes(id), `${key}: ${id} not in ${got}`));
+    noNesting(pv);
+  }
+});
+
+test("SPEC-0789 run page: the header links the idea, and a name without one is not a link", async () => {
+  for (const [idea, want] of [["IDEA-1630", ["IDEA-1630"]], ["none", []]]) {
+    const t = await openDrill({ campaign: "C1", project_slots: SLOTS,
+      state: { state: "MERGED", label: "SPEC-0655", identity: ident("Meta-Tools", idea, "SPEC-0655") } });
+    const head = t.doc.getElementById("drill-ident");
+    assert.ok(head.textContent.includes("SPEC-0655"), head.textContent);
+    assert.deepEqual(linkedIdeas(head), want);
+    noNesting(head);
+  }
+});
+
+/* the mapped document, each epic and one spec item given an idea */
+function withIdeas() {
+  const doc = mapped();
+  doc.map.epics.forEach((e) => { e.idea_id = `IDEA-7${e.id.slice(-3)}`; });
+  doc.map.items.find((i) => i.key === `${MT}/SPEC-0101`).idea_id = "IDEA-555";
+  return doc;
+}
+const pressed = (t) => roadList(t).find((e) => e.attrs["aria-pressed"] === "true" && /road-(block|name|card)/.test(e.classList.toString()));
+const panelLinks = (t) => (panelOf(t) ? ideaLinks(panelOf(t)).map((a) => [a.textContent, a.href]) : null);
+
+test("SPEC-0789 roadmap: the panel of a block and of an epic has `Open IDEA-n`", ROAD_SKIP, async () => {
+  const t = await openMapped("#/roadmap", withIdeas());
+  blockNo(t, "0101").click();
+  assert.deepEqual(panelLinks(t), [["Open IDEA-555", "#/ideas/IDEA-555"]]);
+  blockNo(t, "0103").click();                                   // no idea: no line
+  assert.deepEqual(panelLinks(t), []);
+  const heads = namesOf(t).filter((n) => /SPEC-0100/.test(n.textContent));
+  heads[0].click();
+  assert.deepEqual(panelLinks(t), [["Open IDEA-7100", "#/ideas/IDEA-7100"]]);
+  noNesting(roadList(t));
+});
+
+test("SPEC-0789 roadmap: a redraw of the panel keeps the focus on `Open IDEA-n`", ROAD_SKIP, async () => {
+  const t = await openIdeas("#/roadmap", withIdeas());
+  blockNo(t, "0101").click();
+  ideaLinks(panelOf(t))[0].focus();
+  const next = withIdeas();
+  for (const r of flatRows(next.sections.flatMap((s) => s.rows))) if (r.id === "SPEC-0101") r.title = "renamed";
+  await t.refresh(next);
+  assert.ok(panelOf(t).textContent.includes("renamed"));
+  assert.equal(t.doc.activeElement, ideaLinks(panelOf(t))[0]);
+});
+
+test("SPEC-0789 roadmap: #/roadmap/<project>/<SPEC-id> selects the block or epic once", ROAD_SKIP, async () => {
+  for (const [spec, want] of [["SPEC-0101", "IDEA-555"], ["SPEC-0100", "IDEA-7100"], ["SPEC-0110", "IDEA-7110"]]) {
+    const t = await openIdeas(`#/roadmap/${MT}/${spec}`, withIdeas());
+    assert.deepEqual(panelLinks(t), [[`Open ${want}`, `#/ideas/${want}`]], spec);
+    assert.ok(pressed(t).length > 0, spec);
+    assert.equal(projectsOf(t).length, 1);
+    byClass(panelOf(t), "road-close")[0].click();
+    await t.refresh(withIdeas());                               // a later refresh selects nothing
+    assert.equal(panelOf(t), undefined, spec);
+  }
+});
+
+test("SPEC-0789 roadmap: the address from inside the view, an unknown key and the older addresses", ROAD_SKIP, async () => {
+  const t = await openMapped("#/roadmap", withIdeas());
+  assert.equal(panelOf(t), undefined);
+  await t.go(`#/roadmap/${MT}/SPEC-0101`);
+  assert.deepEqual(panelLinks(t).map((x) => x[0]), ["Open IDEA-555"]);
+  await t.go(`#/roadmap/${MT}/SPEC-9999`);                       // not drawn: the project, nothing selected
+  assert.equal(panelOf(t), undefined);
+  assert.equal(projectsOf(t).length, 1);
+  assert.equal(pressed(t).length, 0);
+  await t.go(`#/roadmap/${MT}`);
+  assert.equal(panelOf(t), undefined);
+  assert.equal(projectsOf(t).length, 1);
+  await t.go(`#/roadmap/${MT}/%E0%A4%A`);                        // does not decode: every project
+  assert.equal(panelOf(t), undefined);
+  assert.ok(projectsOf(t).length > 1);
+  await t.go(`#/roadmap/${MT}`);
+  await t.go("#/roadmap");
+  assert.equal(panelOf(t), undefined);
+  assert.ok(projectsOf(t).length > 1);
+  await t.go("#/");                                             // from another view
+  await t.go(`#/roadmap/${MT}/SPEC-0101`);
+  assert.deepEqual(panelLinks(t).map((x) => x[0]), ["Open IDEA-555"]);
+});
+
+test("SPEC-0789 roadmap: a group entry that is not a button and an idea's card link the id", ROAD_SKIP, async () => {
+  const doc = ideasDoc();
+  const first = doc.ideas.filter((i) => i.project === MT && !i.follow_up)[0];
+  first.action = { kind: "add", idea: first.id };
+  const t = await openIdeas(`#/roadmap/${MT}`, doc);
+  const g = groupOf(t, MT);
+  if (isHidden(g, "road-ideas-body")) byClass(g, "road-fold")[0].click();
+  const entries = ideaItems(groupOf(t, MT));
+  assert.ok(entries.length > 1);
+  entries.forEach((li) => {
+    const id = words(li, "road-id")[0], button = li.find((e) => e.tag === "button")[0];
+    assert.equal(!!button, id === first.id);
+    assert.deepEqual(linkedIdeas(li), button ? [] : [id]);
+  });
+  noNesting(g);
+  entries[0].find((e) => e.tag === "button")[0].click();
+  assert.deepEqual(linkedIdeas(byClass(roadList(t), "road-idea-card")[0]), [first.id]);
+  noNesting(groupOf(t, MT));
+});
+
+test("SPEC-0789: no page script writes markup or sets a style attribute", () => {
+  const scripts = fs.readdirSync(STATIC).filter((f) => f.endsWith(".js"));
+  assert.ok(scripts.includes("ideas.js") && scripts.includes("app.js"));
+  for (const file of scripts) {
+    const js = fs.readFileSync(path.join(STATIC, file), "utf8");
+    for (const bad of [".innerHTML", "insertAdjacentHTML(", 'setAttribute("style"', "setAttribute('style'"])
+      assert.ok(!js.includes(bad), `${file}: ${bad}`);
+  }
+});

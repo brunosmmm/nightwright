@@ -285,6 +285,7 @@ function createApp(env) {
 
   var ideas = ideasLib.createIdeas({
     doc: doc, env: env,
+    queueControl: function (id, onApplied) { return ideaQueueControl(id, onApplied); },
     request: function (path, headers) {
       return bounded(path, { cache: "no-store", credentials: "same-origin", headers: headers }, READ_MS, readJson);
     }
@@ -438,8 +439,8 @@ function createApp(env) {
     return homeLib.shortId({ label: label, kind: identity.kind, spec_id: specId, campaign: cid });
   }
   /* the tag and name of one item, from a row's `identity` and its document's `project_slots` */
-  function named(identity, slots, fallback, tag) {
-    return [namesLib.tagNode(doc, identity.project, slots), namesLib.nameNode(doc, identity, fallback, tag)];
+  function named(identity, slots, fallback, tag, linked) {
+    return [namesLib.tagNode(doc, identity.project, slots), namesLib.nameNode(doc, identity, fallback, tag, linked)];
   }
 
   function link(text, cid) {
@@ -1112,13 +1113,32 @@ function createApp(env) {
   var UNMAPPED = "Some projects, waits and counts are missing: the project map could not be built.";
   var rd = { open: false, gen: 0, etag: null, inflight: null, again: false, timer: null, view: null,
              framed: false, doc: null, hash: "", pick: null, from: null, want: null,
+             key: null,               /* SPEC-0789: the block the address asks for, not yet selected */
              pending: new Set() };          /* SPEC-0717: the ideas whose apply is in flight */
   var SVG_NS = "http://www.w3.org/2000/svg";
   var planSeq = 0;                  /* SPEC-0724: the add previews, in the order they arrived */
   /* #/roadmap/<name> shows one project (SPEC-0690); an unknown name shows all */
-  function routeProject() {
-    var m = /^#\/roadmap\/([^&]+)$/.exec(String(env.location.hash || ""));
-    try { return m ? decodeURIComponent(m[1]) : null; } catch (e) { return null; }
+  function roadParts() {
+    var m = /^#\/roadmap\/([^&\/]+)(?:\/([^&\/]+))?$/.exec(String(env.location.hash || ""));
+    try {
+      return m ? [decodeURIComponent(m[1]), m[2] ? decodeURIComponent(m[2]) : null] : [null, null];
+    } catch (e) { return [null, null]; }
+  }
+  function routeProject() { return roadParts()[0]; }
+  /* SPEC-0789: #/roadmap/<project>/<SPEC-id> selects that block, lane head or epic card */
+  function routeKey() {
+    var parts = roadParts();
+    return parts[1] ? parts[0] + "/" + parts[1] : null;
+  }
+  /* once, on the first document drawn for the address; a key that is not drawn selects nothing */
+  function selectKey(plan) {
+    var e = rd.key && plan.entries.get(rd.key);
+    rd.key = null;
+    if (!e) return;
+    rd.view.open.add(e.button.nwLane);            /* a folded lane would hide the target */
+    repaintRoad();
+    select(e);
+    backTo(e).focus();
   }
   function roadHash(name) { return "#/roadmap" + (name ? "/" + encodeURIComponent(name) : ""); }
   function routeIsRoad() { return /^#\/roadmap(?:\/[^&]*)?$/.test(String(env.location.hash || "")); }
@@ -1128,11 +1148,12 @@ function createApp(env) {
   function routeRoad() {
     var open = routeIsRoad(), hash = String(env.location.hash || "");
     if (open === rd.open) {
-      if (open && hash !== rd.hash) { rd.hash = hash; turnRoad(); }
+      if (open && hash !== rd.hash) { rd.hash = hash; rd.key = routeKey(); turnRoad(); }
       return;
     }
     rd.hash = hash;
     rd.doc = rd.pick = rd.want = null;
+    rd.key = open ? routeKey() : null;
     clearRoadTimer();
     rd.open = open;
     rd.gen += 1;                                  /* a response for the view that was left is dropped */
@@ -1156,6 +1177,7 @@ function createApp(env) {
     if (e) view.open.add(e.button.nwLane);            /* a folded lane would hide the target */
     patchRoad(plan);
     drawLines();
+    if (!pick) return selectKey(plan);
     if (!e) return;
     if (pick.then) return pick.then(e);           /* SPEC-0717: it decides the focus itself */
     select(e);
@@ -1228,7 +1250,7 @@ function createApp(env) {
       var after = anchor.getBoundingClientRect().top;
       if (after !== before) env.scrollBy(0, after - before);
     }
-    if (plan) seekIdea(near);
+    if (plan) { selectKey(plan); seekIdea(near); }
   }
   /* What is shown: one entry per block or epic (by key), the lanes, and what the reader chose. */
   function roadView() {
@@ -1894,7 +1916,9 @@ function createApp(env) {
       li.nwButton = host;
       li.appendChild(host);
     }
-    host.appendChild(el("span", "road-id", i.id));
+    var no = el("span", "road-id");
+    no.appendChild(i.action ? doc.createTextNode(i.id) : namesLib.ideaLink(doc, i.id));
+    host.appendChild(no);
     host.appendChild(el("span", "road-title", i.title));
     return li;
   }
@@ -1969,7 +1993,9 @@ function createApp(env) {
     box.setAttribute("tabindex", "-1");
     box.setAttribute("aria-label", "Idea " + i.id);
     g.card = { id: i.id, box: box, title: el("p", "road-title-full", i.title) };
-    [el("p", "road-id", i.id), g.card.title, c.node,
+    var no = el("p", "road-id");
+    no.appendChild(namesLib.ideaLink(doc, i.id));
+    [no, g.card.title, c.node,
      button("Close", "road-idea-close", function () { closeCard(g); })].forEach(function (n) { box.appendChild(n); });
     g.body.appendChild(box);
     c.offer(true);
@@ -2398,13 +2424,22 @@ function createApp(env) {
     var tagged = view.project === null || project !== view.project;
     var top = (tagged ? [tagFor(m, project), " "] : []).concat([["road-panel-id", id], " ", ["road-state", words]]);
     var campaign = r && r.campaign;
-    var sig = JSON.stringify([top, lines, campaign]);
+    var own = b ? blockIdea(b) : "none";           /* SPEC-0789 */
+    var ideaId = /^IDEA-\d+$/.test(own) ? own : ep && /^IDEA-\d+$/.test(ep.idea_id) ? ep.idea_id : null;
+    var sig = JSON.stringify([top, lines, campaign, ideaId]);
     if (sig !== p.sig) {
       p.sig = sig;
       var head = build(["road-panel-head", top], "p");
       var nodes = [head].concat(lines.map(function (l) { return build(l, "p"); }));
       p.link = p.newLink;
       p.newLink = campaign ? link("Open campaign " + campaign, campaign) : null;
+      if (ideaId) {
+        var open = el("p"), ref = namesLib.ideaLink(doc, ideaId);
+        ref.textContent = "Open " + ideaId;
+        ref.nwKey = "idea-ref";                   /* a redraw keeps the focus on it */
+        open.appendChild(ref);
+        nodes.push(open);
+      }
       if (p.newLink) nodes.push(p.newLink);
       p.info.replaceChildren.apply(p.info, nodes);
     }
@@ -3270,7 +3305,7 @@ function createApp(env) {
     var s = dv.doc && dv.doc.state;
     if (!s || !s.identity) return;
     var line = el("div", "ident-line");
-    named(s.identity, dv.doc.project_slots, presentName(s.identity, s.label, s.spec_id, dv.cid))
+    named(s.identity, dv.doc.project_slots, presentName(s.identity, s.label, s.spec_id, dv.cid), "b", true)
       .forEach(function (n) { line.appendChild(n); });
     form.appendChild(line);
   }
@@ -3598,7 +3633,7 @@ function createApp(env) {
     var who = [el("strong", "ident-label", i.label)];
     if (i.identity) {
       who = named(i.identity, dv.doc && dv.doc.project_slots,
-                  presentName(i.identity, i.label, i.specId, dv.cid), "strong");
+                  presentName(i.identity, i.label, i.specId, dv.cid), "strong", true);
       who[1].classList.add("ident-label");
       who[1].classList.add("ident-name");
     }

@@ -272,6 +272,8 @@ test("SPEC-0692: the resume and abandon forms say which item, above the submit b
     const at = form.children.findIndex((c) => c.classList && c.classList.contains("ident-line"));
     assert.ok(at >= 0 && at < form.children.length - 1, name);
     assert.equal(form.children[at].textContent, "Meta-ToolsIDEA-1630 / SPEC-0655");
+    const link = form.children[at].find((e) => e.tag === "a");   // SPEC-0789
+    assert.deepEqual(link.map((a) => [a.textContent, a.href]), [["IDEA-1630", "#/ideas/IDEA-1630"]]);
   }
 });
 

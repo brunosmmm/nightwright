@@ -584,3 +584,209 @@ test("the script writes no markup and sets no style attribute", () => {
   for (const bad of ["innerHTML", "insertAdjacentHTML", 'setAttribute("style"', "setAttribute('style'"])
     assert.ok(!js.includes(bad), bad);
 });
+
+/* ---- SPEC-0789: links, `Open its run` and `Add to queue` in the idea view ---- */
+const N = require(path.join(STATIC, "worknames.js"));
+
+test("an idea id is a link; other words are text, and so is a merge's name", () => {
+  const doc = new Document([]);
+  const a = N.ideaLink(doc, "IDEA-007");
+  assert.deepEqual([a.tag, a.href, a.textContent], ["a", "#/ideas/IDEA-007", "IDEA-007"]);
+  for (const no of ["no idea", "none", "not recorded", "IDEA-", "IDEA-1x", "SPEC-0001"]) {
+    const t = N.ideaLink(doc, no);
+    assert.deepEqual([t.nodeType === 1, t.textContent], [false, no], no);
+  }
+  const links = (n) => n.find((e) => e.tag === "a");
+  const both = N.nameNode(doc, { idea_id: "IDEA-2", spec_id: "SPEC-0003" }, "", "b", true);
+  assert.equal(both.textContent, "IDEA-2 / SPEC-0003");
+  assert.deepEqual(links(both).map((e) => e.textContent), ["IDEA-2"]);      // the " /" stays outside
+  assert.equal(links(N.nameNode(doc, { idea_id: "IDEA-2" }, "", "b")).length, 0);   // off by default
+  assert.equal(links(N.nameNode(doc, {}, "", "b", true)).length, 0);
+  assert.equal(links(N.nameNode(doc, { kind: "merge", idea_id: "IDEA-2" }, "IDEA-2", "b", true)).length, 0);
+});
+
+function ideaDoc() {
+  const spec = (id, more) => linked(id, "accepted", more);
+  return listDoc({
+    specs: { "SPEC-0001": { title: "an epic", status: "accepted", kind: "epic" } },
+    ideas: [
+      row(1, { runs: [run("GATING", { id: "c-2" }), run("MERGED", { id: "c-1", day: "2026-12-01" })],
+               epic: "SPEC-0001", epic_project: "Meta Tools",
+               after: ["IDEA-2", "SPEC-0005", "SPEC-0006", "SPEC-0007", "SPEC-0008", "IDEA-999"] }),
+      row(2, { epic: "conflict", epic_project: "none", after: "unknown" }),
+      row(3, { spec: spec("SPEC-0005") }),
+      row(4, { spec: spec("SPEC-0004", "SPEC-0006") }),
+      row(5, { spec: spec("SPEC-0007") }), row(6, { spec: spec("SPEC-0007") }),
+      row(7, { spec: spec("SPEC-0001"), bucket: "in-flight" }),
+      row(8, { epic: "SPEC-0009", after: "none" })] });
+}
+const anchors = (host) => host.find((e) => e.tag === "a").map((a) => [a.textContent, a.href]);
+const facts = (p) => {
+  const dl = p.one("facts"), out = {};
+  for (let i = 0; i < dl.children.length; i += 2) out[dl.children[i].textContent] = dl.children[i + 1];
+  return out;
+};
+
+test("the idea view links its runs, its epic and the prerequisites that name an idea", async () => {
+  const p = page("#/ideas/IDEA-001", () => answer(200, ideaDoc()));
+  await p.go("#/ideas/IDEA-001");
+  let f = facts(p);
+  assert.deepEqual(anchors(f["Queue runs"]), [["Dec 27", "#/c/c-2"], ["Dec 1", "#/c/c-1"]]);
+  assert.equal(f["Queue runs"].textContent, "Dec 27 gatingDec 1 merged");
+  assert.deepEqual(anchors(f.Epic), [["SPEC-0001", "#/roadmap/Meta%20Tools/SPEC-0001"]]);
+  assert.deepEqual(anchors(f["Waits for"]), [["IDEA-2", "#/ideas/IDEA-002"], ["SPEC-0005", "#/ideas/IDEA-003"],
+                                             ["SPEC-0006", "#/ideas/IDEA-004"]]);   // id and via; two rows: text
+  assert.equal(f["Waits for"].textContent, "IDEA-2, SPEC-0005, SPEC-0006, SPEC-0007, SPEC-0008, IDEA-999");
+
+  await p.go("#/ideas/IDEA-002");
+  f = facts(p);
+  assert.deepEqual([f["Queue runs"].textContent, f.Epic.textContent, f["Waits for"].textContent],
+                   ["none", "conflict", "unknown"]);
+  assert.equal(anchors(p.one("facts")).length, 0);
+
+  await p.go("#/ideas/IDEA-007");                       // the idea's own spec is an epic
+  assert.deepEqual(anchors(facts(p).Epic), [["SPEC-0001", "#/roadmap/Meta-Tools/SPEC-0001"]]);
+  await p.go("#/ideas/IDEA-008");                       // a build without `epic_project`; no epic
+  assert.deepEqual([facts(p).Epic.textContent, facts(p)["Waits for"].textContent], ["SPEC-0009", "none"]);
+  assert.equal(anchors(facts(p).Epic).length, 0);
+  await p.go("#/ideas/IDEA-003");
+  assert.equal(facts(p).Epic.textContent, "none");
+});
+
+test("a live run gives `Open its run`, and `Add to queue` is offered only where the table says", async () => {
+  const cases = [
+    [{}, true, false], [{ bucket: "in-flight" }, true, false], [{ bucket: "built" }, false, false],
+    [{ bucket: "dropped" }, false, false], [{ spec: "no spec link" }, false, false],
+    [{ spec: linked("SPEC-0002", "accepted") }, false, false], [{ spec: "SPEC-0002 unmerged" }, false, false],
+    [{ runs: [run("PARKED", { id: "c 1" })] }, false, true], [{ runs: [run("MERGED"), run("ABANDONED")] }, true, false]];
+  for (const [more, offered, live] of cases) {
+    const why = JSON.stringify(more);
+    assert.equal(IDEAS.offered(row(1, more)), offered, why);
+    const doc = new Document(["ideas"]), offers = [];
+    const node = doc.createElement("div");
+    const control = { node, offer: (on) => offers.push(on), shows: () => offers[offers.length - 1] };
+    const env = { location: { hash: "#/ideas/IDEA-001" }, now: () => NOW, visibility: () => "visible",
+                  setTimeout: () => 1, clearTimeout() {} };
+    const ctl = IDEAS.createIdeas({ doc, env, queueControl: () => control,
+                                    request: async () => answer(200, listDoc({ ideas: [row(1, more)] })) });
+    ctl.route(env.location.hash);
+    await flush();
+    const host = doc.byId.ideas;
+    assert.equal(offers[offers.length - 1], offered, why);
+    assert.equal(host.contains(node), offered, why);
+    const open = host.find((e) => e.textContent === "Open its run" && e.tag === "a");
+    assert.deepEqual(open.map((a) => a.href), live ? ["#/c/c%201"] : [], why);
+  }
+});
+
+/* the whole app, so the control is the real `ideaQueueControl`, over a faked fetch */
+function queueApp(applyReply) {
+  const { createApp } = require(path.join(STATIC, "app.js"));
+  const html = fs.readFileSync(path.join(STATIC, "index.html"), "utf8");
+  const doc = new Document([...html.matchAll(/ id="([\w-]+)"/g)].map((m) => m[1]));
+  const clock = new Clock(NOW), asked = [];
+  const t = { doc, clock, asked, added: false, plan: null };
+  const reply = (status, body) => ({ status, headers: { get: () => null }, json: async () => body });
+  const env = { document: doc, location: { hash: "#/ideas/IDEA-001" }, now: () => clock.now(),
+                visibility: () => "visible", csrf: () => "c1",
+                setTimeout: (f, ms) => clock.setTimeout(f, ms), clearTimeout: (id) => clock.clearTimeout(id),
+                fetch: async (u, o) => {
+                  asked.push([u, o && o.body]);
+                  if (u.endsWith("/plan")) return t.plan || reply(200, { summary: "Add the idea", effects: ["A slot is free."], plan_token: "7.tok" });
+                  if (u.endsWith("/apply")) { t.added = true; return applyReply ? applyReply() : reply(200, { campaign: "c-new" }); }
+                  if (u !== "/api/ideas") return reply(404, {});
+                  return reply(200, listDoc({ ideas: [row(1, t.added ? { bucket: "in-flight", runs: [run("QUEUED", { id: "c-new" })] } : {}),
+                                                      row(2, {})] }));
+                } };
+  const app = createApp(env);
+  Object.assign(t, { env, app, reply });
+  t.host = () => doc.byId.ideas;
+  t.button = (text) => t.host().find((e) => e.tag === "button" && e.textContent === text)[0];
+  t.click = async (text) => { t.button(text).listeners.click.forEach((f) => f({})); await flush(); await flush(); };
+  t.lists = () => asked.filter((a) => a[0] === "/api/ideas").length;
+  t.go = async (hash) => { env.location.hash = hash; app.route(); await flush(); };
+  return t;
+}
+
+test("preview, confirm and message through the real control; then no second `Add to queue`", async () => {
+  const t = queueApp();
+  t.app.start();
+  await flush(); await flush();
+  await t.click("Add to queue");
+  assert.match(t.host().textContent, /Add the idea.*A slot is free\./);
+  const confirm = t.button("Confirm");
+  assert.ok(confirm);
+
+  /* a redraw keeps the preview, the node and the focus */
+  confirm.focus();
+  const before = t.lists();
+  t.clock.advance(16000);
+  await flush(); await flush();
+  assert.ok(t.lists() > before);
+  assert.equal(t.button("Confirm"), confirm);
+  assert.equal(t.doc.activeElement, confirm);
+  t.doc.listeners.keydown.forEach((f) => f({ key: "]", preventDefault() {} }));
+  assert.equal(t.button("Confirm"), confirm);
+  assert.equal(t.doc.activeElement, confirm);
+
+  const lists = t.lists();
+  await t.click("Confirm");
+  assert.equal(t.asked.filter((a) => a[0] === "/api/ideas/IDEA-001/apply").length, 1);
+  assert.equal(t.lists(), lists + 1, "the list is asked for again at once");
+  assert.match(t.host().textContent, /Added to queue as c-new/);
+  assert.equal(t.button("Add to queue"), undefined);
+  assert.ok(t.host().find((e) => e.tag === "a" && e.textContent === "Open its run").length);
+
+  await t.go("#/ideas/IDEA-002");                       // another idea places its own control
+  assert.doesNotMatch(t.host().textContent, /c-new/);
+  assert.ok(t.button("Add to queue"));
+  await t.go("#/ideas/IDEA-001");
+  assert.equal(t.button("Add to queue"), undefined);
+
+  const road = t.app.ideaQueueControl("IDEA-001", () => {});    // what the roadmap would hold
+  road.offer(true);
+  assert.equal(road.node.find((e) => e.textContent === "Add to queue").length, 0);
+});
+
+test("an add that lands while the list is being read asks for it once more", async () => {
+  const doc = new Document(["ideas"]), pending = [];
+  let applied = null, asked = 0;
+  const node = doc.createElement("div");
+  const env = { location: { hash: "#/ideas/IDEA-001" }, now: () => NOW, visibility: () => "visible",
+                setTimeout: () => 1, clearTimeout() {} };
+  const list = () => answer(200, listDoc({ ideas: [row(1, { after: [], runs: [run("MERGED", { id: "c-old", day: "unknown" })] })] }));
+  const ctl = IDEAS.createIdeas({ doc, env, request: () => { asked += 1; return new Promise((r) => pending.push(r)); },
+    queueControl: (id, on) => { applied = on; return { node, offer() {}, shows: () => true }; } });
+  ctl.route(env.location.hash);
+  pending.shift()(list());
+  await flush();
+  const host = doc.byId.ideas;
+  /* a run with no day is named by its campaign; an empty `after` reads "none" */
+  assert.deepEqual(host.find((e) => e.tag === "a" && e.href === "#/c/c-old").map((a) => a.textContent), ["c-old"]);
+  assert.match(host.textContent, /Waits fornone/);
+
+  ctl.visibility(false);                              // a read is in flight
+  assert.equal(asked, 2);
+  applied();
+  assert.equal(asked, 2, "not beside the one in flight");
+  pending.shift()(list());
+  await flush();
+  assert.equal(asked, 3);
+  pending.shift()(list());
+  await flush();
+  assert.equal(asked, 3, "only once more");
+});
+
+test("a refusal from the preview is shown as it was said, and cancel drops a preview", async () => {
+  const t = queueApp();
+  t.app.start();
+  await flush(); await flush();
+  await t.click("Add to queue");
+  await t.click("Cancel");
+  assert.equal(t.button("Confirm"), undefined);
+  assert.ok(t.button("Add to queue"));
+  t.plan = t.reply(409, { status: "refused", error: "a spec claims this idea" });
+  await t.click("Add to queue");
+  assert.match(t.host().textContent, /No longer applicable: a spec claims this idea/);
+  assert.equal(t.asked.filter((a) => a[0].endsWith("/apply")).length, 0);
+});

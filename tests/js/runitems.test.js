@@ -544,3 +544,30 @@ test("SPEC-0672 the same failing check of two gate runs keeps two keys", () => {
   assert.equal(keys.length, 2);
   assert.equal(new Set(keys).size, 2, keys.join());
 });
+
+test("SPEC-0789: the follow-up step and the out-of-scope entry link the idea they filed", () => {
+  const d = fixture();
+  d.facts.followups = d.facts.visits.map((v) => ({ seq: 90, ts: v.start, idea_id: "IDEA-12" }))
+    .concat(d.facts.visits.map((v) => ({ seq: 91, ts: v.start, idea_id: null })));
+  const links = (drawn) => drawn.root.find((e) => e.tag === "a").map((a) => [a.textContent, a.href]);
+  const items = d.facts.visits.map((v) => ({ type: "bar", key: `visit:${v.round}:${v.phase}:${v.start}` }))
+    .concat(["collator", "close", "implement", "reviewers", "review_triage"].map((id) => box(id, 1)));
+  const drawn = items.map((it) => I.itemModel(d, it)).filter(Boolean).map((m) => draw(m));
+  const stepped = drawn.filter((x) => x.text.includes("Follow-up filed: IDEA-12"));
+  assert.ok(stepped.length, "no panel shows the step");
+  stepped.forEach((x) => assert.ok(links(x).some(([t, h]) => t === "IDEA-12" && h === "#/ideas/IDEA-12")));
+  drawn.filter((x) => x.text.includes("no id")).forEach((x) => assert.ok(!links(x).some(([t]) => t === "no id")));
+  const out = drawn.filter((x) => x.text.includes("Elsewhere"));
+  assert.ok(out.length, "no panel shows the out-of-scope entry");
+  out.forEach((x) => {
+    assert.ok(x.text.includes(" · IDEA-9"), x.text);
+    assert.deepEqual(links(x).filter(([t]) => t === "IDEA-9"), [["IDEA-9", "#/ideas/IDEA-9"]]);
+  });
+  /* not filed yet: said in words, no link */
+  d.artifacts.loops[0].collation.out[0].idea_id = null;
+  items.map((it) => I.itemModel(d, it)).filter(Boolean).map((m) => draw(m))
+    .filter((x) => x.text.includes("Elsewhere")).forEach((x) => {
+      assert.ok(x.text.includes("follow-up not filed"));
+      assert.ok(!links(x).some(([t]) => /IDEA-9|not filed/.test(t)));
+    });
+});

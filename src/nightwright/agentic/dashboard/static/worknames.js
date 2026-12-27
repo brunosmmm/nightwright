@@ -16,15 +16,31 @@ function parts(identity, fallback) {
 }
 function workName(identity, fallback) { return parts(identity, fallback).join(" / "); }
 
-/* the two parts in separate `nowrap` spans: a line breaks only between them */
-function nameNode(doc, identity, fallback, tag) {
+/* SPEC-0789: an idea id drawn from an id field leads to the idea; other words stay text */
+var IDEA_ID = /^IDEA-\d+$/;
+function ideaLink(doc, id) {
+  if (!IDEA_ID.test(String(id))) return doc.createTextNode(String(id));
+  var a = doc.createElement("a");
+  a.classList.add("idea-ref");
+  a.href = "#/ideas/" + id;
+  a.textContent = String(id);
+  return a;
+}
+
+/* the two parts in separate `nowrap` spans: a line breaks only between them. `link`: the idea
+   part is a link; never pass it for a name inside another control */
+function nameNode(doc, identity, fallback, tag, link) {
   var out = doc.createElement(tag || "b"), all = parts(identity, fallback);
   out.classList.add("nm");
   all.forEach(function (text, i) {
     if (i) out.appendChild(doc.createTextNode(" "));
     var span = doc.createElement("span");
     span.classList.add("np");
-    span.textContent = text + (i < all.length - 1 ? " /" : "");
+    var sep = i < all.length - 1 ? " /" : "";
+    if (link && i === 0 && all.length > 1 && IDEA_ID.test(text)) {
+      span.appendChild(ideaLink(doc, text));
+      span.appendChild(doc.createTextNode(sep));
+    } else span.textContent = text + sep;
     out.appendChild(span);
   });
   return out;
@@ -99,6 +115,7 @@ function pastText(accuracy, project) {
 }
 
 var api = { has: has, workName: workName, nameNode: nameNode, tagNode: tagNode,
+            ideaLink: ideaLink,
             landsText: landsText, noTimeText: noTimeText,
             changedText: changedText, pastText: pastText };
 if (typeof window !== "undefined") window.nwNames = api;

@@ -721,24 +721,25 @@ function createHome(h) {
   }
   function tag(project) { return N.tagNode(doc, project, view.snap.project_slots); }
   /* the tag and name of one item; a row without `identity` (an older server) keeps its short id */
-  function who(identity, id, cls) {
+  /* `linked` (SPEC-0789): the name is outside any control, so its idea id is a link */
+  function who(identity, id, cls, linked) {
     if (!identity) return [el("b", cls === undefined ? "nw1" : cls, id)];
-    var name = N.nameNode(doc, identity, id);
+    var name = N.nameNode(doc, identity, id, "b", linked);
     (cls === undefined ? "" : cls).split(" ").forEach(function (c) { if (c && c !== "nw1") name.classList.add(c); });
     return [tag(identity.project), name];
   }
   /* the plain project text a row without `identity` still shows */
   function plainProject(m, cls) { return m.identity ? null : el("span", cls, m.project || ""); }
-  function waitNodes(q, long) {
+  function waitNodes(q, long, linked) {
     if (q.kind === "slot") return [long ? "waits for a free slot" : "free slot"];
     if (q.kind === "you") return [long ? "waits for you" : q.identity ? "waits for you" : "you"];
     if (!namesTarget(q)) return [q.say];
     if (!q.target) return [long ? "waits for " + q.say : q.say];
     return ["waits for ", q.target.tag ? tag(q.target.tag) : null,
-            N.nameNode(doc, q.target.identity, q.target.fallback, "span")];
+            N.nameNode(doc, q.target.identity, q.target.fallback, "span", linked)];
   }
   function headRow(identity, id, meta, right) {
-    return el("div", "r sm hd", who(identity, id, "").concat([meta ? el("span", "mu", meta) : null,
+    return el("div", "r sm hd", who(identity, id, "", true).concat([meta ? el("span", "mu", meta) : null,
       right ? add(el("span", "mu push"), right) : null]));
   }
   function h3(text, cls) { return el("h3", cls, text); }
@@ -746,7 +747,7 @@ function createHome(h) {
   function behindNodes(rows) {
     if (!rows.length) return [];
     return [h4("Queued behind it")].concat(rows.map(function (q) {
-      return el("div", "r sm hd", who(q.identity, q.id).concat([el("span", "el", q.title)]));
+      return el("div", "r sm hd", who(q.identity, q.id, undefined, true).concat([el("span", "el", q.title)]));
     }));
   }
   /* SPEC-0777: the hover's section; nothing when the forecast says neither */
@@ -844,19 +845,19 @@ function createHome(h) {
     q: function (m) {
       var q = m.q, on = m.on, waits;
       if (q.kind === "run" && on) {
-        waits = [el("div", "r hd", who(on.identity, on.id).concat([el("span", "el", on.title)])),
+        waits = [el("div", "r hd", who(on.identity, on.id, undefined, true).concat([el("span", "el", on.title)])),
                  el("div", "r", [steps(on), el("b", "", on.say), on.backs ? el("span", "rp", "\u21a9 " + on.backs) : null])];
       } else if (q.kind === "you") {
-        waits = [el("div", "r hd", (q.target ? who(q.target.identity, q.target.fallback) : [el("b", "nw1", q.onId)])
+        waits = [el("div", "r hd", (q.target ? who(q.target.identity, q.target.fallback, undefined, true) : [el("b", "nw1", q.onId)])
           .concat([el("span", "wt", "waits for you")]))];
       } else if (q.kind === "queue" && m.ahead) {
-        waits = [el("div", "r hd", who(m.ahead.identity, m.ahead.id).concat([el("span", "el", m.ahead.title)])),
+        waits = [el("div", "r hd", who(m.ahead.identity, m.ahead.id, undefined, true).concat([el("span", "el", m.ahead.title)])),
                  el("div", "sm mu wl", ["Number " + m.ahead.pos + " in the queue, "].concat(
-                   namesTarget(m.ahead) ? waitNodes(m.ahead, true) : ["waits for " + m.ahead.say]))];
+                   namesTarget(m.ahead) ? waitNodes(m.ahead, true, true) : ["waits for " + m.ahead.say]))];
       } else {
         waits = [el("div", "", q.kind === "next" ? (view.trouble.dead ? "The runner is stopped." :
                  "A slot is free. It starts on the next pass.") : q.kind === "slot" ?
-                 "All slots are busy. It is ready to start." : q.target ? waitNodes(q, true) : q.say)];
+                 "All slots are busy. It is ready to start." : q.target ? waitNodes(q, true, true) : q.say)];
         if (q.target) waits[0].classList.add("wl");
       }
       var place_ = el("span", "pips");
@@ -885,14 +886,14 @@ function createHome(h) {
         .sort(function (a, b) { return b[1] - a[1]; });
       var top = rows.length ? rows[0][1] || 1 : 1;
       return [h3(usd(view.totals.spend_today_usd) + " today"), kv(rows.map(function (r) {
-        return [el("span", "sm hd", who(r[2], r[0], "")), gauge(r[1] / top * 100, "wide"), el("b", "sm", usd(r[1]))];
+        return [el("span", "sm hd", who(r[2], r[0], "", true)), gauge(r[1] / top * 100, "wide"), el("b", "sm", usd(r[1]))];
       })), foot()];
     },
     slots: function () {
       var s = view.snap.slots || {};
       return [h3(s.text || (s.busy || 0) + " of " + (s.total || 0) + " campaign slots busy"),
         kv(view.cards.filter(function (c) { return c.kind === "active"; }).slice(0, 12).map(function (c) {
-          return [steps(c), c.identity ? el("span", "sm hd", who(c.identity, c.id, "")) : el("span", "el sm", c.id),
+          return [steps(c), c.identity ? el("span", "sm hd", who(c.identity, c.id, "", true)) : el("span", "el sm", c.id),
                   el("span", "sm", c.say)];
         })), foot(btn("btn", "Flow across campaigns", goto("#/flow")))];
     },
@@ -911,7 +912,7 @@ function createHome(h) {
       var running = list(s.active).filter(function (r) { return r.gate_hold; });
       running.forEach(function (r) {
         var prog = r.gate_hold.progress, pct = prog ? num(prog.percent) : null;
-        out.push(el("div", "r hd", who(r.identity, shortId(r), "sm nw1").concat([
+        out.push(el("div", "r hd", who(r.identity, shortId(r), "sm nw1", true).concat([
           el("span", "g", pct === null ? null : gauge(pct, "t wide")),
           el("span", "sm", pct === null ? r.gate_hold.pool || "" : Math.round(pct) + "%")])));
       });
@@ -970,7 +971,7 @@ function createHome(h) {
       red.forEach(function (r) {
         var fix = view.cards.filter(function (c) { return c.campaign === r.fix_campaign; })[0];
         out.push(view.snap.project_slots ? el("h4", "", ["The fix, ", tag(r.project)]) : h4("The fix, " + r.project), fix ?
-                 el("div", "r hd", [steps(fix)].concat(fix.identity ? who(fix.identity, fix.id) : [],
+                 el("div", "r hd", [steps(fix)].concat(fix.identity ? who(fix.identity, fix.id, undefined, true) : [],
                     [el("b", "", fix.say), fix.backs ? el("span", "rp", "\u21a9 " + fix.backs) : null])) :
                  r.recheck ? recheckLine(r) : el("b", "", r.fix_campaign || "Not running yet"));
         if (r.fix_campaign && !link) link = campaignLink(r.fix_campaign, "Open the failing check");
@@ -979,7 +980,7 @@ function createHome(h) {
     },
     reviews: function () {
       return [h3("Spec reviews")].concat(reviewRows().map(function (r) {
-        return el("div", "r sm hd", who(r.identity, r.spec_id || "-").concat([el("span", "grow", r.status),
+        return el("div", "r sm hd", who(r.identity, r.spec_id || "-", undefined, true).concat([el("span", "grow", r.status),
           r.status === "running" ? aged("mu", since(r.started_at, view.genMs)) : el("span", "mu", dur(r.duration_s))]));
       }), foot());
     },
@@ -1140,7 +1141,7 @@ function createHome(h) {
     var named = item.identity || row.identity, title = item.spec_title || row.spec_title || "";
     return el("div", "need-bar", [
       named ? el("span", "nb sm", [el("b", "nw1", "! Needs you")].concat(
-          who(named, item.campaign ? shortId(row) : item.id), [el("span", "el", title)])) :
+          who(named, item.campaign ? shortId(row) : item.id, undefined, true), [el("span", "el", title)])) :
         el("span", "el sm", [el("b", "", "! Needs you"), " \u00a0" + (item.campaign ? shortId(row) : item.id) + " " + title]),
       el("span", "q1", cap(short)),
       el("span", "bt", opts.slice(0, keep).map(function (o) { return trig("btn", n.key, o.label); })

@@ -619,3 +619,15 @@ def test_the_marking_admits_nothing_and_writes_nothing(store, monkeypatch):
     before = files()
     doc = RM.build(store.cfg, {}, save_colors=False)
     assert [i["id"] for i in doc["ideas"]] == ["IDEA-1001"] and files() == before
+
+
+def test_an_epic_carries_the_idea_it_came_from(store):
+    """SPEC-0789: `idea_id` is the epic spec's `source_idea` when that is an idea id."""
+    store.epic("SPEC-0100", source_idea="IDEA-1001")
+    store.epic("SPEC-0200")
+    store.epic("SPEC-0300", source_idea="none")
+    store.epic("SPEC-0400", source_idea="notes.org:12")
+
+    epics = by_key(build(store)["map"]["epics"])
+    assert {key.split("/")[1]: e["idea_id"] for key, e in epics.items()} == {
+        "SPEC-0100": "IDEA-1001", "SPEC-0200": "none", "SPEC-0300": "none", "SPEC-0400": "none"}

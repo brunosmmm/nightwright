@@ -581,6 +581,9 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 /* SPEC-0636: the page corrects the reading position itself, so the browser must not as well */
 #road, .top { overflow-anchor: none; }
 
+/* SPEC-0789: an idea id that leads to the ideas page */
+a.idea-ref { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
 /* SPEC-0614: the flow across campaigns. An edge's width follows its count, which stays written. */
 #agg { padding: 0.75rem; max-width: 100%; }
 #agg-link, #agg .back { min-height: 44px; }
@@ -1441,3 +1444,16 @@ body.ideas #legend { display: none; }
   #ideas .act a { grid-template-columns: 3rem minmax(0, 1fr); }
   #ideas .act a .st:last-child { grid-column: 2; }
 }
+
+/* SPEC-0789: the idea view's links and actions */
+#ideas a.ref { text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+#ideas .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .4rem 1rem; margin: 0 0 1rem; }
+#ideas .facts dt { font-weight: 600; }
+#ideas .facts dd { margin: 0; overflow-wrap: anywhere; }
+#ideas .facts ul { list-style: none; margin: 0; padding: 0; }
+#ideas .acts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; }
+#ideas a.act-run { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; font-weight: 600;
+  border: 1.5px solid var(--fg); border-radius: 6px; }
+#ideas .road-act { flex: 1 1 100%; overflow-wrap: anywhere; }
+#ideas .road-act button { min-height: 44px; max-width: 100%; padding: 0 12px; background: var(--card);
+  border: 1.5px solid var(--fg); border-radius: 6px; }

@@ -8,6 +8,7 @@
   var web = typeof window !== "undefined";
   var run = web ? window.nwRun : require("./runpage.js");
   var panels = web ? window.nwPanels : require("./runpanels.js");
+  var names = web ? window.nwNames : require("./worknames.js");
 
   var OUTCOME = { done: ["✓ done", "ok"], partial: ["◐ partly done", null], blocked: ["✗ blocked", "fail"] };
   var COVER = { covered: ["✓", "covered"], partial: ["◐", "partly"], none: ["◐", "not"] };
@@ -141,7 +142,9 @@
       if (!inside(visits, e.ts) || filed[e.idea_id]) return false;
       filed[e.idea_id] = true;
       return true;
-    }), function (e) { return { icon: "+", text: "Follow-up filed: " + (e.idea_id || "no id") }; });
+    }), function (e) {
+      return { icon: "+", text: "Follow-up filed: " + (e.idea_id || "no id"), idea: e.idea_id };
+    });
     add(f.gates, function (e) {
       var bad = e.ok === false;
       return { icon: bad ? "✗" : "✓", tone: bad ? "bad" : "good", text: bad ? "Gates failed" : "Gates passed",
@@ -368,7 +371,8 @@
       gauge(c, n),
       findingsBlock("What came in", came),
       { t: "outs", h: "Out of scope", items: list(coll && coll.out).map(function (o) {
-        return { title: o.title, sub: [run.personaName(o.persona), o.idea_id || "follow-up not filed"].filter(Boolean).join(" · ") };
+        return { title: o.title, sub: [run.personaName(o.persona), o.idea_id || "follow-up not filed"].filter(Boolean).join(" · "),
+                 idea: o.idea_id };
       }) }
     ]);
   }
@@ -702,6 +706,13 @@
       });
       return e;
     }
+    /* SPEC-0789: `text` ends with the idea id `idea`, drawn as a link */
+    function linked(tag, cls, text, idea) {
+      if (!idea) return prose(tag, cls, text);
+      var e = prose(tag, cls, text.slice(0, -String(idea).length));
+      e.appendChild(names.ideaLink(doc, idea));
+      return e;
+    }
     function key(e, k) { e.nwKey = k; e.setAttribute("data-k", k); return e; }
     function button(k, cls, text, fn) {
       var b = key(el("button", cls, text), k);
@@ -911,7 +922,7 @@
       steps: function (b) {
         var ol = el("ol", "it-steps");
         b.steps.forEach(function (s) {
-          var text = put(el("div"), prose("span", "", s.text), s.detail ? prose("div", "muted it-detail", s.detail) : null);
+          var text = put(el("div"), linked("span", "", s.text, s.idea), s.detail ? prose("div", "muted it-detail", s.detail) : null);
           var icon = el("span", "it-icon", s.icon);
           icon.setAttribute("aria-hidden", "true");
           put(ol, put(el("li", s.tone ? "is-" + s.tone : ""), icon, text));
@@ -920,7 +931,8 @@
       },
       outs: function (b) {
         return b.items.map(function (o) {
-          return put(el("p", "it-out"), el("span", "", o.title), o.sub ? el("span", "muted", " · " + o.sub) : null);
+          return put(el("p", "it-out"), el("span", "", o.title),
+                     o.sub ? linked("span", "muted", " · " + o.sub, o.idea) : null);
         });
       },
       commits: function (b) {

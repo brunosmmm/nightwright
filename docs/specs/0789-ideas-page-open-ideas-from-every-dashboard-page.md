@@ -2,7 +2,7 @@
 id: SPEC-0789
 title: "Ideas page: open ideas from every dashboard page, and add an idea to the queue from it"
 short_title: "Ideas page: links and add to queue"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -140,23 +140,23 @@ width.
 
 ## Acceptance criteria
 
-- [ ] On the main page, every card or sheet of a row that names an idea has a link to
+- [x] On the main page, every card or sheet of a row that names an idea has a link to
       `#/ideas/IDEA-n`, and no `a` or `button` contains another.
-- [ ] The run page header, parked card, follow-up step and panel follow-up entries link their idea
+- [x] The run page header, parked card, follow-up step and panel follow-up entries link their idea
       id; a name without an idea is not a link.
-- [ ] On the roadmap, the panel of a block and of an epic with an idea has `Open IDEA-n`; a group
+- [x] On the roadmap, the panel of a block and of an epic with an idea has `Open IDEA-n`; a group
       entry that is not a button and an idea's card link the id.
-- [ ] `map.epics` entries carry `idea_id`, and list rows carry `epic_project`.
-- [ ] `#/roadmap/<project>/<SPEC-id>` selects that epic or block once; a key that is not drawn shows
+- [x] `map.epics` entries carry `idea_id`, and list rows carry `epic_project`.
+- [x] `#/roadmap/<project>/<SPEC-id>` selects that epic or block once; a key that is not drawn shows
       the project with nothing selected, and the two older roadmap addresses behave as before.
-- [ ] The idea view links each queue run, the epic (or the idea's own epic spec) and each
+- [x] The idea view links each queue run, the epic (or the idea's own epic spec) and each
       prerequisite that resolves to an idea, and shows the others as text.
-- [ ] An idea with a live run shows `Open its run` leading to that run's page, and no `Add to queue`.
-- [ ] `Add to queue` is offered exactly for an `open` or `in-flight` row with `spec` "no spec yet"
+- [x] An idea with a live run shows `Open its run` leading to that run's page, and no `Add to queue`.
+- [x] `Add to queue` is offered exactly for an `open` or `in-flight` row with `spec` "no spec yet"
       and no live run; it gives the preview, confirm, refusal and message of `ideaQueueControl`.
-- [ ] A redraw keeps an open preview and the focus; after an add the list is asked for again and
+- [x] A redraw keeps an open preview and the focus; after an add the list is asked for again and
       `Add to queue` does not come back, on this page or on the roadmap.
-- [ ] No page script gains `innerHTML`, `insertAdjacentHTML` or a `style` attribute.
+- [x] No page script gains `innerHTML`, `insertAdjacentHTML` or a `style` attribute.
 
 ## Test plan
 
@@ -185,6 +185,48 @@ width.
 - **Regression guard:** the existing page-logic, asset, roadmap and ideas tests named above pass;
   roadmap add-to-queue tests are unchanged.
 
+### Test record (2026-12-27)
+
+Passed: `uv run pytest -q tests/test_dashboard_page_logic.py tests/test_dashboard_assets.py` (it runs
+the JavaScript files), `tests/test_roadmap_map.py`, `tests/test_dashboard_ideas_integration.py`,
+`node tests/js/{ideas,page_logic,parked,runitems,runpanels}.test.js`, and
+`python3 tools/test_tiers.py --check`. The other affected tests were left to gating.
+
+- AC1: `tests/js/page_logic.test.js::SPEC-0789 main page: every card of a row links the idea, the rows stay text, nothing nests`
+  and `::SPEC-0789 main page: a queued row's card links what it waits for and waits behind`
+- AC2: `page_logic.test.js::SPEC-0789 run page: the header links the idea, and a name without one is not a link`,
+  `parked.test.js::SPEC-0692: the resume and abandon forms say which item, above the submit button`,
+  `runitems.test.js::SPEC-0789: the follow-up step and the out-of-scope entry link the idea they filed`
+- AC3: `page_logic.test.js::SPEC-0789 roadmap: the panel of a block and of an epic has `Open IDEA-n`
+  and `::SPEC-0789 roadmap: a group entry that is not a button and an idea's card link the id`
+- AC4: `tests/test_roadmap_map.py::test_an_epic_carries_the_idea_it_came_from`,
+  `tests/test_dashboard_ideas_integration.py::test_epic_and_prerequisites_are_the_resolvers`
+- AC5: `page_logic.test.js::SPEC-0789 roadmap: #/roadmap/<project>/<SPEC-id> selects the block or epic once`
+  and `::SPEC-0789 roadmap: the address from inside the view, an unknown key and the older addresses`
+- AC6: `ideas.test.js::the idea view links its runs, its epic and the prerequisites that name an idea`
+- AC7: `ideas.test.js::a live run gives Open its run, and Add to queue is offered only where the table says`
+- AC8: the AC7 test, `ideas.test.js::preview, confirm and message through the real control; then no second Add to queue`
+  and `::a refusal from the preview is shown as it was said, and cancel drops a preview`
+- AC9: the `preview, confirm and message` test and `ideas.test.js::an add that lands while the list is being read asks for it once more`
+- AC10: `page_logic.test.js::SPEC-0789: no page script writes markup or sets a style attribute`
+
+Manual, read only: this checkout's server on port 8799 against the live store, with its own files in a
+temporary directory (no `server.json` written), driven in headless Chromium. An id was followed from a
+main page card, a roadmap block, a roadmap epic and a run page, and Back returned each time. On the
+ideas page a run, an epic (selected on the roadmap) and a prerequisite were followed. The preview of an
+open idea was opened and cancelled at 1500 px, and at 390 px in light and dark, with no overflow. The
+only POSTs were three `plan` requests, `Confirm` was never pressed, and the console had no errors.
+
+### As shipped (2026-12-27)
+
+- The auto-answered card's head keeps the name inside its `Open campaign` button, so it is text
+  there; the run page it opens carries the link. The roadmap panel's waits and holds-up lines stay
+  text, and the panel's link is the `Open IDEA-n` line.
+- The follow-up entries of the panels are drawn by `runitems.js`; `runpanels.js` has none, so their
+  tests are in `runitems.test.js`, and `runpanels.test.js` is unchanged.
+- A queue run's link reads its day, as in the mockup, or the campaign id when it has no day.
+- The idea view's element stays in place across redraws, which keeps the control's preview and focus.
+
 ## Rollout / migration
 
 One change, no data moves. Restart the dashboard server to serve the new scripts and keys.
@@ -195,11 +237,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
