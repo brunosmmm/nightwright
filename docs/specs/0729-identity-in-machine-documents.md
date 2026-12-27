@@ -2,9 +2,10 @@
 id: SPEC-0729
 title: "The identity record in machine documents"
 short_title: "Identity in JSON documents"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1769
 parent: SPEC-0676
 kind: feature
