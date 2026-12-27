@@ -165,6 +165,13 @@ tests/test_dashboard_serve_cli.py tests/test_dashboard_server.py
 tests/test_dashboard_warm_start.py`: 166 passed, 2 skipped. The affected tests of the gated tiers
 were left to gating. No manual step before merge.
 
+The integration gate then failed
+tests/test_dashboard_http_readonly.py::test_server_writes_nothing_outside_its_directory: the
+startup build writes `ideas-build.json` (SPEC-0715), which the test's list of allowed files did
+not name. The test now allows it and waits for it, so its checks cover the startup build.
+`uv run pytest -q tests/test_dashboard_http_readonly.py tests/test_dashboard_server_assets.py`:
+13 passed.
+
 - AC1: tests/test_dashboard_serve_cli.py::test_serve_dashboard_warms_the_cache_once,
   tests/test_dashboard_cache.py::test_warm_calls_after_once_when_the_snapshot_and_roadmap_were_attempted,
   tests/test_dashboard_ideas_integration.py::test_make_server_starts_no_ideas_build

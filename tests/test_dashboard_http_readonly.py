@@ -15,7 +15,8 @@ pytestmark = pytest.mark.fast
 
 ALLOWED = {"audit.jsonl", "audit.jsonl.1", "server.json", "server.lock",
            "secret",  # secret: SPEC-0434; server.lock: SPEC-0689
-           "last-snapshot.json", "last-roadmap.json"}  # SPEC-0705
+           "last-snapshot.json", "last-roadmap.json",  # SPEC-0705
+           "ideas-build.json"}  # SPEC-0715; SPEC-0797 builds it without a request
 
 
 def outside(data):
@@ -62,6 +63,8 @@ def test_server_writes_nothing_outside_its_directory(tmp_path):
             assert raw(port, "POST", "/api/snapshot", auth) == 405
 
         traffic()
+        # SPEC-0797: wait for the startup build, so the checks below cover what it wrote
+        assert until(lambda: (dash(fx) / "ideas-build.json").exists(), timeout=60)
         assert outside(data) == before
         ledger_run_end(fx["cfg"], ACTIVE, 0.9)                       # a queue-side write
         before = outside(data)
