@@ -76,13 +76,15 @@ Behavior follows SPEC-0637; the node building is shared with `paintAct`, not cop
   an open preview.
 - After a 200 the control shows only the message, never `Add to queue` again, whatever `offer` says.
   A page reload starts afresh.
-- `onApplied(added)` is called after every apply answer; `added` is true for a 200.
+- `onApplied(added)` is called after every apply answer, once the message is painted and focused;
+  `added` is true for a 200.
 
 ### Idea blocks
 
-An idea block is a `map.items` block with `kind: idea`. Its panel holds the idea's control when the
-block has an `action`, and also while the control for the block's idea id has something to show.
-`paintPanel` calls `offer(!!b.action)` and puts `node` where `e.act` is (`e.act` stays for row
+An idea block is a `map.items` block with `kind: idea`. A block's panel holds an idea's control when
+the block has `kind: idea` and an `action`, and also, for any block kind, while the control for its
+idea (the `id` of an idea block, else its `idea_id`) has something to show. `offer` is true only for
+an idea block with an `action`. `paintPanel` puts `node` where `e.act` is (`e.act` stays for row
 actions; the two are both kept when both have content).
 
 ### Group ideas and the card
@@ -113,21 +115,24 @@ clamped), the control's `node` and `Close`.
 
 ### After a successful add
 
-The roadmap's `onApplied` calls `loadRoad("rev")`, and on `added` records the idea id as wanted.
-After each document is painted, a wanted id is looked up in all of the model's blocks, whatever the
-project filter: a block with `kind: idea` and that `id`, else one with that `idea_id`, and in both
-cases without an `action`. Keys are not used, because the key changes when the project changes
+The roadmap's `onApplied` calls `loadRoad("rev")`, and on `added` records the idea id as wanted. A
+wanted id is looked up in all of the blocks of the held document at once when it is recorded (the add
+may already have been painted while the apply was in flight), and again after each later document is
+painted. The lookup ignores the project filter and takes a block with `kind: idea` and that `id`,
+else one with that `idea_id`, in both cases without an `action`. Keys are not used, because the key changes when the project changes
 (`unknown` to `Meta-Tools`) or a spec id appears.
 
 Until such a block exists, the card or panel stays open with the message. When it does:
 
 1. If the project filter hides the block, the page sets the hash to the block's project and passes
-   the block through `rd.pick`, which `turnRoad` selects.
+   the block through `rd.pick`, which `turnRoad` selects. For this pick `turnRoad` does not focus
+   the block; step 4 alone decides the focus, from where it was before the hash changed. A pick from
+   a cross-project wait link still focuses the block, as before.
 2. The block's lane is opened and the block selected, so its panel holds the control with the
    message.
 3. The idea's group card closes.
-4. The focus moves to the block if, before the paint, it was in that card or panel, on that idea's
-   entry or block, or nowhere. Otherwise the focus stays where the reader put it.
+4. The focus moves to the block if, before the paint or lookup that found it, it was in that card or
+   panel, on that idea's entry or block, or nowhere. Otherwise the focus stays where the reader put it.
 
 The id stops being wanted once selected. It also stops if the reader first closes that card or
 panel, selects another block, or leaves the roadmap: the reader's last choice wins. A lane block
@@ -158,8 +163,8 @@ horizontal scrolling at 760 px and below. Nothing depends on hover.
       roadmap document; it posts to the SPEC-0712 route with the bodies in Design.
 - [ ] Preview, `Confirm`, `Cancel`, the busy state (one request per action), the focus moves, the
       refusal text and the "may have been applied" text behave as in Design.
-- [ ] The panel of an idea block with an `action` offers `Add to queue`; a block without one and
-      with no control message shows none.
+- [ ] The panel of an idea block with an `action` offers `Add to queue`; no other block's panel
+      does. A panel of any block kind shows its idea's control while that has something to show.
 - [ ] A group entry with an `action` is a native button; one without is unchanged. It opens a card
       under the grid with the id, the full title, the control and `Close`; each group has at most
       one card.
@@ -170,8 +175,9 @@ horizontal scrolling at 760 px and below. Nothing depends on hover.
 - [ ] After a successful add the control shows only the message, also while a later-served older
       document still carries the action, and after leaving and re-entering the roadmap.
 - [ ] After a successful add, with no reload, the idea's block is selected in the first document
-      that shows the add, found by idea id, with the project filter switched if it hid the block;
-      the group card closes then and not before. This holds for a lane block whose key changed.
+      that shows the add, also one painted while the apply was in flight, found by idea id, with the
+      project filter switched if it hid the block; the group card closes then and not before. This
+      holds for a lane block whose key changed and for a block matched only by `idea_id`.
 - [ ] The focus and dropped-selection rules of *After a successful add* hold.
 - [ ] The hover card says `Select to add to the queue` for a block with an `add` action, only then,
       and has no control in it.
@@ -186,6 +192,10 @@ horizontal scrolling at 760 px and below. Nothing depends on hover.
   - the control alone: same instance per id, request paths and bodies, preview, cancel, double
     activation while busy, `bad_csrf` retry, 409, 500 and no-reply texts, `mail_error`, focus;
   - panel: offered for an idea block with an action, absent without;
+  - the new document is served and painted while apply is still in flight, and the next request
+    answers 304: the block ends selected;
+  - a move after add where the new document has only a `kind: spec` block with that `idea_id`: it is
+    selected, its panel shows the message and offers no idea `Add to queue`;
   - card: entry is a button only with an action; open, replace, toggle, `Close`, `Escape` (with a
     panel open); kept with its preview through a changed document, search, tab and paging; removed
     when the action goes;
@@ -194,8 +204,9 @@ horizontal scrolling at 760 px and below. Nothing depends on hover.
     `Add to queue`. On the new one the block is selected, the message is in its panel, the card is
     gone and no second `Add to queue` exists. Run it in the all-projects view and in
     `#/roadmap/unknown` (filter switches), and once for a lane idea block whose key changes;
-  - focus elsewhere stays put; closing the card first prevents the selection; re-entering the
-    roadmap with the old document shows no button;
+  - focus elsewhere stays put, also in the `#/roadmap/unknown` run where the filter switches;
+    closing the card first prevents the selection; re-entering the roadmap with the old document
+    shows no button;
   - hover card line present and absent.
 - **Automated, extend `tests/test_dashboard_page_logic.py`:** CSS rules give the entry button, the
   card's `Close` and the control's buttons their sizes, with no `:hover`-only display.
