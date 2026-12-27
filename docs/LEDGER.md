@@ -394,7 +394,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0781](./specs/0781-show-why-a-landing-time-moved-and-how-past.md) Show why a landing time moved and how past forecasts did — done (pending post-merge: AC9)
   - [x] [SPEC-0794](./specs/0794-show-where-the-time-goes-on-the-dashboard-working.md) Show where the time goes on the dashboard: working against waiting, by cause — done
   - [x] [SPEC-0799](./specs/0799-show-queue-order-suggestions-on-the-dashboard.md) Show queue order suggestions on the dashboard — done
-  - [ ] [SPEC-0802](./specs/0802-reorder-the-queue-by-hand-from-the-dashboard.md) Reorder the queue by hand from the dashboard — proposed
+  - [ ] [SPEC-0802](./specs/0802-reorder-the-queue-by-hand-from-the-dashboard.md) Reorder the queue by hand from the dashboard — accepted
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -470,7 +470,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0802](./specs/0802-reorder-the-queue-by-hand-from-the-dashboard.md) | Reorder the queue by hand from the dashboard | feature | proposed | — | 2026-12-27 |
+| [SPEC-0802](./specs/0802-reorder-the-queue-by-hand-from-the-dashboard.md) | Reorder the queue by hand from the dashboard | feature | accepted | — | 2026-12-27 |
 
 ## Done
 

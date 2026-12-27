@@ -2,7 +2,7 @@
 id: SPEC-0802
 title: "Reorder the queue by hand from the dashboard"
 short_title: "Reorder the queue by hand"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
