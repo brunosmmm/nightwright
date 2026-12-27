@@ -89,8 +89,22 @@ returns the held document at once. That must not hand out an old one unmarked:
 - a document over the limit is due for a rebuild, also when only the wall clock says so (today
   `get()` can keep it after a suspend). `peek()` then no longer needs to move `_built_at` back.
 
-A stream that is open across a suspend therefore receives the marked document and then the new
-one.
+**An open stream (`stream.py`, `Hub._run`).** `get()` alone does not mark anything for a stream that
+is already open: the snapshotter finds the build lock free, so its `get()` builds and returns only
+the new document, while the `: hb` comments keep telling the page that it is current. So the
+snapshotter first asks the cache with a new method, `held()`, which never builds and never waits for
+a build. It returns None when there is no document or it is within the hold limit, the marked copy
+when it is over the limit and at most 24 h old, and raises `Loading` when it is over 24 h old. Each
+tick, before `expire()` and `get()`, the snapshotter:
+- offers a marked copy to the subscribers (`offer()` drops a `rev` they already have, and it does
+  not count in `builds_published`);
+- on `Loading`, ends the streams with `Subscriber.fail()`, as it does for a builder that keeps
+  failing. The page falls back to polling, which greys what it holds while the server says
+  "loading".
+
+Then it calls `get()` as today. A stream open across a suspend therefore receives the marked document
+within `refresh_s` of the wake, before the rebuild starts, and then the new one. A build that itself
+runs past the hold limit on the snapshotter's thread is unchanged: that is not a quiet spell.
 
 The first document of a process (`_cached is None`, `warm()`, the `restored` document) is
 unchanged.
@@ -102,9 +116,17 @@ unchanged.
 - The words depend on the mark. `restored`: unchanged, `The dashboard restarted. Data from HH:MM,
   updating.`. `held`: `Data from HH:MM, updating.`, in `#banner` and, on the main page, in the
   alarm bar. `home.update` is told which of the two it is.
+- **Data time.** While the shown document is `held` or `restored`, every "data as of" time (the alarm
+  bar, the banner, the `#updated` line) is the document's build time (`generated_at`), not the time
+  of the last response, also after the connection turns to `error` or `stale`. So `asOfMs()` returns
+  the build time for a marked document, and the alarm bar's "No new data for <age>" counts from it
+  too (`sinceMs`, converted to the browser's clock with `st.anchor`).
 - The roadmap takes `saved_at` from a `held` document as it does from a `restored` one and shows
   its existing line `Data from HH:MM, updating…`, asking again after 2 s until a new document
   arrives.
+- While the list on screen is a `held` or `restored` one, the roadmap keeps a `Data from HH:MM`
+  line next to the error message, and next to "Loading the roadmap…". Today both replace the whole
+  `road-msg`, which would leave the old list with no time.
 
 No action changes: plans and applies read the live records, as SPEC-0705 describes.
 
@@ -137,7 +159,13 @@ No action changes: plans and applies read the live records, as SPEC-0705 describ
       the first new document.
 - [ ] The roadmap shows `Data from HH:MM, updating…` for a `held` document until the new one
       arrives.
-- [ ] A `restored` document is served and worded as before.
+- [ ] A stream that is already open when its document goes over the hold limit (at most 24 h old)
+      receives the marked document and then the new one, with no other request to the server.
+- [ ] A stream that is open when its document goes over 24 h old is ended, and is not sent that
+      document.
+- [ ] After a marked document and then an error answer, neither page gives a data time later than the
+      document's build, and the roadmap still shows `Data from HH:MM`.
+- [ ] A `restored` document is served as before, with the same words while it is updating.
 
 ## Test plan
 
@@ -156,11 +184,15 @@ All in existing modules; each keeps its one speed-tier marker. `python3 tools/te
   - `tests/test_dashboard_stream.py`: on the real server with a blocked builder and aged
     documents, `/api/snapshot`, `/api/roadmap` and the stream give the marked document, the stream
     keeps it marked across a snapshotter tick, then sends the new one with an unchanged build
-    `rev`.
+    `rev`. A second case: a stream already open, documents then aged by the wall clock only, no
+    other request: the next event is the marked document, then the new one. A third: the same with
+    documents aged over 24 h: the stream ends and no event carries the old document.
   - `tests/js/page_logic.test.js` (run by `tests/test_dashboard_page_logic.py`): a `held` snapshot
     gives the exact words on the main page and elsewhere, none containing "restarted", with chip
     `updating` and greyed content, cleared by the next document; a `held` roadmap shows its line;
-    the existing SPEC-0705 cases still pass.
+    the existing SPEC-0705 cases still pass. "Marked document, then 500", with a build hours before
+    the responses: on the main page the alarm bar and the `#updated` line, elsewhere the banner,
+    give the build time and no later one; the roadmap shows `Data from HH:MM` with its error.
   - Existing assertions that expect 503 "loading" for a document over the hold limit and under
     24 h old are updated to the marked answer.
 - **Manual verification:** none before merge; the server and page tests above drive the real
