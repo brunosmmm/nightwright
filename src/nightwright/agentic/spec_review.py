@@ -402,9 +402,11 @@ def _idea_text(cfg, idea_id) -> str:
     return json.dumps(idea_show_payload(cfg, task), indent=2, ensure_ascii=False)
 
 
-def review_context(spec_path, spec_id, *, idea_text, root=None, schema_root=None) -> dict:
+def review_context(spec_path, spec_id, *, idea_text, root=None, schema_root=None,
+                   human_notes="(none)") -> dict:
     """The persona context: spec id, path relative to the root, spec text, SCHEMA.md text (read
-    from `schema_root`, default the root; None when absent) and the source-idea text."""
+    from `schema_root`, default the root; None when absent) and the source-idea text, with the
+    approval rules and the rendered human notes of a campaign (SPEC-0795)."""
     path = Path(spec_path)
     root = Path(root) if root is not None else _fallback_root(path)
     schema_file = Path(schema_root or root) / "docs" / "specs" / "SCHEMA.md"
@@ -414,7 +416,8 @@ def review_context(spec_path, spec_id, *, idea_text, root=None, schema_root=None
     except ValueError:
         rel = str(path)
     return {"spec_id": spec_id, "spec_rel_path": rel, "spec_text": path.read_text(encoding="utf-8"),
-            "schema_text": schema_text, "idea_text": idea_text}
+            "schema_text": schema_text, "idea_text": idea_text,
+            "approval_rules": PS.included_text("approval_rules"), "human_notes": human_notes}
 
 
 def _check_verdict(spec_id, verdict) -> None:

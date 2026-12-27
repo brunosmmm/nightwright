@@ -267,6 +267,7 @@ def _plan(cfg, cid, st, form, f) -> tuple[dict, str, list[str]]:
         note = "\n\n".join(x for x in (brief, f["note"]) if x) or None
         p = Q.plan_resume(cfg, cid, to=to, note=note, raise_cap=f["raise_cap"],
                           reset_loops=f["mode"] == "fresh", by=BY)
+        p["human_note"] = f["note"]     # SPEC-0795: without nightwright's `brief`
     except ValueError as e:
         raise ANS._bad(str(e))
     step = str(p["to"]).replace("_", " ").lower()

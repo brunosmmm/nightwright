@@ -2,7 +2,7 @@
 id: SPEC-0795
 title: A spec must not add a human approval step that nobody asked for
 short_title: "No unasked approval steps in specs"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -144,21 +144,21 @@ where it adds `plan['note']` to `pending_brief`, also appends to this list when 
 
 ## Acceptance criteria
 
-- [ ] `personas/approval_rules.md` states what an approval step is, the two allowed cases (the human
+- [x] `personas/approval_rules.md` states what an approval step is, the two allowed cases (the human
       asked; an approved layout changes), that text a role wrote is not the human asking (an epic,
       another spec and an exploring agent's summary included, unless it quotes the human or, for an
       idea or epic, says the human asked), that lines added inside an existing area do not change a
       layout, and the `Approval basis:` line.
-- [ ] The rendered `spec_writer` prompt holds the rules text exactly once and no
+- [x] The rendered `spec_writer` prompt holds the rules text exactly once and no
       `{{approval_rules}}`.
-- [ ] The rendered `spec_reviewer` prompt holds the rules text exactly once, both from a campaign's
+- [x] The rendered `spec_reviewer` prompt holds the rules text exactly once, both from a campaign's
       context and from `review_context` (`nw spec review`).
-- [ ] After a resume note and a spec write, the next `spec_reviewer` and `spec_writer` prompts of
+- [x] After a resume note and a spec write, the next `spec_reviewer` and `spec_writer` prompts of
       the campaign hold the note's text marked with who gave it, continued sessions included. With
       no note, and in `nw spec review` outside a campaign, the section says `(none)`.
-- [ ] The rules text says it applies to a part of a split, a `## Split remainders` scope and a
+- [x] The rules text says it applies to a part of a split, a `## Split remainders` scope and a
       suggested split's scope.
-- [ ] `spec_reviewer.md` says that an approval step with no basis, or with one that does not hold,
+- [x] `spec_reviewer.md` says that an approval step with no basis, or with one that does not hold,
       is a `must_fix` finding and that the verdict is then `revise` or `split`.
 
 ## Test plan
@@ -184,6 +184,41 @@ where it adds `plan['note']` to `pending_brief`, also appends to this list when 
   `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** N/A — the automated tests read the prompts and carry a note through them.
 
+### Test record (2026-12-27)
+
+`uv run pytest -q tests/test_approval_rules.py tests/test_agentic_spec_sessions.py
+tests/test_park_apply.py tests/test_dashboard_parked.py tests/test_agentic_personas.py
+tests/test_agentic_persona_registry.py tests/test_agentic_persona_defs.py` — 329 passed.
+`python3 tools/test_tiers.py --check` exits 0. The affected tests are left to gating.
+
+- AC1: `tests/test_approval_rules.py::test_rules_file_states_the_rule`
+- AC2: `tests/test_approval_rules.py::test_a_campaign_prompt_holds_the_rules_exactly_once[spec_writer]`
+- AC3: `tests/test_approval_rules.py::test_a_campaign_prompt_holds_the_rules_exactly_once[spec_reviewer]`,
+  `::test_review_context_gives_the_rules_and_no_notes`,
+  `tests/test_agentic_spec_sessions.py::test_a_resume_note_reaches_the_writer_and_reviewer_after_a_spec_write`
+- AC4: `tests/test_agentic_spec_sessions.py::test_a_resume_note_reaches_the_writer_and_reviewer_after_a_spec_write`,
+  `::test_a_continued_review_shows_a_note_given_since_its_first_run`,
+  `::test_only_a_person_s_own_note_is_kept`,
+  `::test_a_resume_without_a_note_keeps_earlier_notes_and_later_ones_append`;
+  `tests/test_approval_rules.py::test_campaign_notes_are_marked_and_kept_in_order`,
+  `::test_no_notes_render_as_none`, `::test_review_context_gives_the_rules_and_no_notes`
+- AC5: `tests/test_approval_rules.py::test_rules_file_states_the_rule`
+- AC6: `tests/test_approval_rules.py::test_the_reviewer_sends_an_unasked_approval_step_back`
+  (checks `must_fix`, `revise` and `split`)
+
+### As shipped
+
+- Two callers of `apply_resume` put generated text in `plan['note']` while `by` is `human`. They set
+  `plan['human_note']`, which `apply_resume` takes in place of `note` for `state['human_notes']`:
+  the park judge's apply (`None`, the judge wrote the note) and the dashboard's resume (only the
+  typed note, without the "What the campaign parked on" text nightwright adds).
+  `pending_brief['human_notes']` is unchanged for both.
+- So `tests/test_dashboard_parked.py::test_an_action_leaves_what_the_cli_leaves` now compares the
+  states without `human_notes` and asserts the dashboard's list itself: a CLI `--note` is the
+  person's as a whole, the dashboard's is only the typed part.
+- In `spec_reviewer.md`, `{{approval_rules}}` stands before the implementer-limits section rather
+  than directly before `## Check`: the SPEC-0782 test holds that section equal in both templates.
+
 ## Rollout / migration
 
 No data moves. The next spec written or reviewed after the runner runs the merged code gets the
@@ -196,11 +231,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

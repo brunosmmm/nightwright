@@ -355,7 +355,8 @@ PLACEHOLDERS = ("campaign", "spec_id", "spec_rel_path", "spec_text", "worktree",
                 "write_problems", "write_rules", "epic_text", "human_overrides", "flaky_history",
                 "packet_path", "review_mode", "marshal_input", "prior_findings",
                 "packet_loop", "collator_input", "packet_view",
-                "park_judge_input", "test_rules")
+                "park_judge_input", "test_rules", "approval_rules",
+                "human_notes")
 
 # What the registry validator needs from this module (it cannot import it).
 KNOWN = {"output_schemas": frozenset(SCHEMAS), "invariants": frozenset(INVARIANTS),
@@ -651,6 +652,22 @@ def render_pending_brief(brief) -> str:
     for note in brief.get("human_notes") or []:
         parts.append(f"- Human note: {note}")
     return "\n".join(parts) if parts else "(none)"
+
+
+def included_text(name: str) -> str:
+    """A shared text file of the persona templates, without its last newline: `test_rules.md`
+    (SPEC-0779), `approval_rules.md` (SPEC-0795)."""
+    return (_TEMPLATES_DIR / f"{name}.md").read_text(encoding="utf-8").rstrip("\n")
+
+
+def render_human_notes(notes) -> str:
+    """SPEC-0795: the campaign's `state['human_notes']`, one `- (by) text` item per note in the
+    order given, later lines indented; `(none)` without notes."""
+    lines = []
+    for note in notes or []:
+        text = "\n  ".join(str(note.get("text") or "").strip().splitlines())
+        lines.append(f"- ({note.get('by')}) {text}")
+    return "\n".join(lines) or "(none)"
 
 
 def render_human_overrides(state) -> str:
@@ -1046,7 +1063,9 @@ def build_context(cfg, state, project_cfg=None, *, loop_max=None, previous=None,
         "test_files": test_files,
         "tests_touched": touched,
         "changed_files": changed_files,
-        "test_rules": (_TEMPLATES_DIR / "test_rules.md").read_text(encoding="utf-8").rstrip("\n"),
+        "test_rules": included_text("test_rules"),
+        "approval_rules": included_text("approval_rules"),
+        "human_notes": render_human_notes(state.get("human_notes")),
     }
     ctx.update(extra or {})
     return ctx

@@ -78,7 +78,13 @@ def test_an_action_leaves_what_the_cli_leaves(world, monkeypatch, body, args, st
     assert st == 200, out
     assert out["state"] == state and "mail_error" not in out
     nw(world["twin"], monkeypatch, "queue", *args, "--yes")
-    assert left(world["cfg"]) == left(world["twin"])
+    (dash, dash_log), (cli, cli_log) = left(world["cfg"]), left(world["twin"])
+    # SPEC-0795: of the dashboard's note only the typed part is the human's; a CLI `--note` is
+    # the human's as a whole
+    typed = body.get("note")
+    assert dash.pop("human_notes", None) == (typed and [{"by": "human", "text": typed}])
+    cli.pop("human_notes", None)
+    assert (dash, dash_log) == (cli, cli_log)
     mail = MB.read_inbox(world["cfg"], "conductor")
     assert [(m["from"], m["kind"], m["campaign"]) for m in mail] == [("human", "info", CID)]
     assert not mail[0]["needs_reply"]

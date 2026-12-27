@@ -56,6 +56,8 @@ Always:
   that `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists. Extending
   a module that already has its one marker adds no second tier.
 
+{{approval_rules}}
+
 ## What a campaign implementer may run and edit
 
 This applies to every acceptance criterion and Test plan step of a spec that a campaign
@@ -84,6 +86,10 @@ Rewordings for what falls outside the limits:
 | record results in Context, Design, criteria or Test plan text | record them under `### Test record` or `### As shipped` |
 | observe something that exists only after merge | a `(post-merge)` criterion with `Check:` (SPEC-0675) |
 | any other forbidden act | replace it with a check a named test file or an allowed command makes; otherwise remove it and, when the idea needs it, declare it in `## Split remainders` |
+
+## Human notes of this campaign
+
+{{human_notes}}
 
 ## Pending brief (problems, review findings, human notes)
 

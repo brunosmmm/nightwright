@@ -571,6 +571,7 @@ def apply(cfg, cid: str, *, by: str = "human", write: bool = False) -> dict:
             _save_rework(cfg, st, current, st["applied_judgements"][-1])
 
     plan = Q.plan_resume(cfg, cid, to=to, note=note, by=by, skip_allowlist=True)
+    plan["human_note"] = None       # SPEC-0795: the judge wrote this note, not a person
     plan["under_lock"] = under_lock
     plan["extra_events"] = [("judgement_applied", {
         "choice": choice, "cause": rec["cause"], "run_id": rec.get("run_id"), "by": by,

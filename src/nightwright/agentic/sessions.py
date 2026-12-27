@@ -297,6 +297,10 @@ file may then be missing, and you write it again in full).
 
 {{write_rules}}
 
+## Human notes of this campaign
+
+{{human_notes}}
+
 ## Pending brief (problems, review findings, human notes)
 
 {{pending_brief}}
@@ -321,6 +325,10 @@ source idea and the rules of your first message still hold; do not re-read them.
 ## Your prior findings
 
 {{prior_findings}}
+
+## Human notes of this campaign
+
+{{human_notes}}
 
 List again every prior finding that still applies (keep its severity unless the change
 altered it) and drop the ones the diff fixed. Raise a new finding only for text the diff

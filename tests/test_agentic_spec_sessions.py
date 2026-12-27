@@ -11,6 +11,7 @@ from test_agentic_e2e import _git, make_cfg, script
 from test_agentic_idea_campaign import add_idea_campaign, capture
 from test_agentic_spec_review_loop import finding, reviewed, writes
 from test_agentic_spec_writer import make_project, parked, resume, spec_written, wtree
+from nightwright.agentic import decisions as DEC
 from nightwright.agentic import gitops
 from nightwright.agentic import runner as R
 from nightwright.agentic import sessions as SS
@@ -164,9 +165,10 @@ def test_a_failed_resume_falls_back_once_to_todays_fresh_writer(tmp_path, monkey
     assert not S.read_ledger(cfg, cid, types=["park"]) and st["counters"].get("spec_write_retries", 0) == 0
 
 
-def second_review(tmp_path, monkeypatch, *round_two):
+def second_review(tmp_path, monkeypatch, *round_two, **resume_kw):
     """The one in-campaign round 2 (SPEC-0230): a human edit of the approved spec after an
-    accept failure, then a resume. Returns the campaign once it left SPEC_REVIEW."""
+    accept failure, then a resume (`resume_kw`). Returns the campaign once it left
+    SPEC_REVIEW."""
     cfg, repo, iid, cid = begin(tmp_path, monkeypatch, lambda i: [
         spec_written(2, i),
         reviewed("approve", findings=[finding("minor", "AC wording"),
@@ -188,7 +190,7 @@ def second_review(tmp_path, monkeypatch, *round_two):
     spec = (wt / SPEC).read_text()
     (wt / SPEC).write_text(spec.replace("- [ ] it works", "- [ ] it works on every input"))
     _git(wt, "commit", "-am", "human edit")
-    resume(cfg, cid)
+    resume(cfg, cid, **resume_kw)
     st = tick_to(cfg, cid, {"IMPLEMENTING", "PARKED"})
     assert st["state"] == "IMPLEMENTING", st.get("park")
     assert [r["round"] for r in S.read_ledger(cfg, cid, types=["spec_review"])] == [1, 2]
@@ -220,6 +222,72 @@ def test_a_failed_review_resume_falls_back_to_todays_fresh_review(tmp_path, monk
     (ev,) = [e for e in S.read_ledger(cfg, cid, types=["spec_review"]) if e["round"] == 2]
     assert ev["run_id"] == "004-spec_reviewer"
     assert st["counters"].get("spec_review_retries", 0) == 0
+
+
+# ---- SPEC-0795: the campaign's human notes ------------------------------------------------------
+
+NOTE = "I want to approve the mockup before it goes live."
+
+
+def test_a_resume_note_reaches_the_writer_and_reviewer_after_a_spec_write(tmp_path, monkeypatch):
+    cfg, repo, iid, cid = begin(tmp_path, monkeypatch, lambda i: [
+        spec_written(2, i), writes(i), reviewed("revise", findings=[finding()]), writes(i)])
+    Q.tick(cfg)                                     # the first write
+    Q._park(cfg, S.read_state(cfg, cid), "spec_review_unavailable", "test", "SPEC_WRITING")
+    st = resume(cfg, cid, note=NOTE)
+    assert st["state"] == "SPEC_WRITING"
+    assert st["human_notes"] == [{"by": "human", "text": NOTE}]
+    st = tick_to(cfg, cid, {"SPEC_REVIEW"})         # the write that clears the brief
+    assert st["pending_brief"] is None and st["human_notes"] == [{"by": "human", "text": NOTE}]
+    st = tick_to(cfg, cid, {"IMPLEMENTING", "PARKED"})
+    assert st["state"] == "IMPLEMENTING", st.get("park")
+    marked = f"## Human notes of this campaign\n\n- (human) {NOTE}\n"
+    w2, rv, w3 = "002-spec_writer", "003-spec_reviewer", "004-spec_writer"
+    for name in (w2, w3):                           # continued writer runs, and their fresh text
+        assert text(cfg, cid, name).startswith("# Continue: spec writer")
+        assert marked in text(cfg, cid, name)
+        assert marked in text(cfg, cid, name, R.FRESH_PROMPT)
+    assert marked in text(cfg, cid, rv)             # the first review, after the write
+    assert text(cfg, cid, rv).count("\n## Human approval steps\n") == 1
+    assert "## Human notes of this campaign\n\n(none)\n" in text(cfg, cid, "001-spec_writer")
+
+
+def test_a_continued_review_shows_a_note_given_since_its_first_run(tmp_path, monkeypatch):
+    cfg, cid, st = second_review(tmp_path, monkeypatch, reviewed("approve"),
+                                 note=NOTE, by="conductor",
+                                 decision=DEC.validate_request("resume", "park.test", "said so",
+                                                               "conductor"))
+    r1, r2 = "002-spec_reviewer", "003-spec_reviewer"
+    marked = f"## Human notes of this campaign\n\n- (conductor) {NOTE}\n"
+    assert "## Human notes of this campaign\n\n(none)\n" in text(cfg, cid, r1)
+    assert text(cfg, cid, r2).startswith("# Continue: spec reviewer")
+    assert marked in text(cfg, cid, r2) and marked in text(cfg, cid, r2, R.FRESH_PROMPT)
+
+
+@pytest.mark.parametrize("plan_over,by,expected", [
+    ({}, "queue", None),                            # nightwright's own resume
+    ({}, "steward:P", None),
+    ({"human_note": None}, "human", None),          # generated text (the park judge)
+    ({"human_note": "only this"}, "human", "only this"),
+])
+def test_only_a_person_s_own_note_is_kept(tmp_path, monkeypatch, plan_over, by, expected):
+    cfg, repo, iid, cid = begin(tmp_path, monkeypatch, lambda i: [spec_written(2, i)])
+    Q.tick(cfg)
+    Q._park(cfg, S.read_state(cfg, cid), "spec_review_unavailable", "test", "SPEC_WRITING")
+    plan = Q.plan_resume(cfg, cid, note="generated text", by=by, skip_allowlist=True)
+    Q.apply_resume(cfg, {**plan, **plan_over})
+    st = S.read_state(cfg, cid)
+    assert st["pending_brief"]["human_notes"] == ["generated text"]     # the brief is unchanged
+    assert st.get("human_notes") == (expected and [{"by": by, "text": expected}])
+
+
+def test_a_resume_without_a_note_keeps_earlier_notes_and_later_ones_append(tmp_path, monkeypatch):
+    cfg, repo, iid, cid = begin(tmp_path, monkeypatch, lambda i: [spec_written(2, i)])
+    Q.tick(cfg)
+    for note in ("one", None, "two"):
+        Q._park(cfg, S.read_state(cfg, cid), "spec_review_unavailable", "test", "SPEC_WRITING")
+        Q.apply_resume(cfg, Q.plan_resume(cfg, cid, to="SPEC_WRITING", note=note))
+    assert [n["text"] for n in S.read_state(cfg, cid)["human_notes"]] == ["one", "two"]
 
 
 def test_a_resumed_run_keeps_the_effort_ceiling(tmp_path, monkeypatch):

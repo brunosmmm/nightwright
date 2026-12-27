@@ -3521,7 +3521,7 @@ def _prepare_run(ctx: _Ctx, state: dict, persona: str, step: Step | None = None)
         previous, extra = [], SR.review_context(
             worktree / (state.get("spec") or {}).get("rel_path", ""), state.get("spec_id"),
             idea_text=json.dumps(state.get("idea") or {}, indent=2, ensure_ascii=False),
-            root=worktree)
+            root=worktree, human_notes=PS.render_human_notes(state.get("human_notes")))
         invariant = PS.SPEC_REVIEW_CAMPAIGN_INVARIANT
     else:
         previous, extra = _previous_runs(cfg, state, persona), None
@@ -14639,6 +14639,11 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
                                                 "must_fix": [], "human_notes": []}
             brief.setdefault("human_notes", []).append(plan["note"])
             st["pending_brief"] = brief
+        # SPEC-0795: what a person said outlives the brief, for the spec writer and reviewer. A
+        # caller whose `note` holds generated text sets `human_note` to the person's own words.
+        said = plan.get("human_note", plan.get("note"))
+        if said and by in ("human", "conductor"):
+            st.setdefault("human_notes", []).append({"by": by, "text": said})
         if plan.get("raise_cap") is not None:
             _cost(st)["cap_usd"] = float(plan["raise_cap"])
         if (st.get("park") or {}).get("reason") in SPEC_PHASE_PARKS:

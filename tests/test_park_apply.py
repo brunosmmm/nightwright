@@ -340,6 +340,7 @@ def test_implement_enters_implementing_with_the_note(world):
     [note] = st["pending_brief"]["human_notes"]
     assert note.startswith("Park judge (a model, not a person): the check can run now")
     assert "AC2" in note and "do not tick" in note.lower()
+    assert "human_notes" not in st          # SPEC-0795: the judge's text is not the human's
     assert st["cost"]["cap_usd"] == 7.0
     assert {k: st["counters"][k] for k in ("loops", "review_rounds")} \
         == {k: before["counters"][k] for k in ("loops", "review_rounds")}

@@ -12,9 +12,15 @@ anything. Your working directory is the repo root, so you may read code the spec
 
 {{idea_text}}
 
+## Human notes of this campaign
+
+{{human_notes}}
+
 ## The spec
 
 {{spec_text}}
+
+{{approval_rules}}
 
 ## What a campaign implementer may run and edit
 
@@ -66,6 +72,11 @@ Rewordings for what falls outside the limits:
   campaign implementer may run and edit*; each breach is a `must_fix` finding that quotes the
   line, with the reworded sentence in `suggested_fix`; the verdict is then `revise` (or `split`
   when the spec is also too big).
+- **Approval steps** — a human approval step (see *Human approval steps*) with no `Approval basis:`
+  line, or with one that does not hold, is a `must_fix` finding, also in the scope of a
+  `## Split remainders` line. Its `suggested_fix` removes the step, or adds the basis line when
+  one of the two cases holds. The verdict is then `revise` (or `split` when the spec is also too
+  big), and no `suggested_splits` scope carries the step.
 
 ## Size and tone
 
