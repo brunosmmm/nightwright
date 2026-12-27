@@ -101,24 +101,40 @@ documents by id, the search texts by id and `built_at`. The server reads that fi
   change shows within about 90 s at the measured size; `built_at` tells the reader how old the
   data is.
 - A build that fails or runs over 300 s (it is killed) keeps the previous document, and the list
-  carries `error`. With no previous document the routes answer 503 with that error.
-- After a restart the saved file is served at once with `restored: true`, `saved_at` and
-  `rev: "last-<rev>"`, and a build starts. A file that cannot be read, has another schema, is
-  over a day old or is from the future is ignored (the rules of SPEC-0705).
+  carries `error`. The watermark is stored only with a build that succeeds, so a later request
+  tries again, under the 60 s rule.
+- After a failed first build the routes answer 503 with the error until a later build succeeds;
+  a request starts one, under the 60 s rule.
+- After a restart the saved file is served at once, the list with `restored: true` and
+  `saved_at`, each `rev` prefixed `last-`, and a build starts. A file that cannot be read, has
+  another schema, is over a day old or is from the future is ignored (the rules of SPEC-0705).
 
 ### Routes (`agentic/dashboard/server.py`)
 
 All three go through `_handle` after the identity check (SPEC-0428) and are GET only. Each
-answer is `application/json` with `X-Content-Type-Options: nosniff` and has the ETag of the
-build (`304` on a match).
+answer is `application/json` with `X-Content-Type-Options: nosniff`.
+
+Each document has `rev`, a hash of all its other content (in the list, `built_at` and `error`
+included). `rev` is the answer's ETag (`304` on a match), so a failed build changes the list's
+ETag and a polling client sees `error`.
 
 **Unknown is explicit** in all documents: a fact that is absent is `"none"` (decided),
 `"not recorded"` (missing) or the terminal's own words ("no spec yet", "no spec link",
 "(no project)"). No key is left out and no string is empty, except a body section, which is
 `"none"` or an empty list.
 
+**Sources of the links.** `project`, `spec` and `bucket` are the board's (`DeskRow.project`,
+`BoardItem.link`, `BoardItem.bucket`), as the terminal shows them. `epic` is the `epic` of the
+`Index.of_idea(id)` records (SPEC-0677), not `DeskRow.epic`, which reads only `:EPIC:`: an
+epic named by the spec's `parent:` or an epic breakdown counts too. It is `none`,
+`not recorded` or `conflict` as the resolver says. If several records name different epics, it
+is `conflict`; if only some name one, it is that one; if none does, it is `not recorded` when
+any record says so, else `none`.
+
 **`GET /api/ideas`**, `nw.dashboard.ideas.v1`:
 - `built_at`, `rev`;
+- always `error` (`"none"` or the message of the last failed build), `restored` (boolean) and
+  `saved_at` (`"none"` unless restored);
 - `ideas`: one row per idea of the board, open and closed, with `id`, `title`, `project`,
   `epic`, `state`, `kind`, `tags`, `priority`, `bucket`, `spec` (`id`, `status`, `via`, or the
   text above), `rollup`, `open_questions`, `clock_open`, `created`, `updated`, `after`
@@ -128,7 +144,7 @@ build (`304` on a match).
   (`when`, `kind`, `id`, `text` of each `Board.activity` entry);
 - `unaddressable`: the number of headings without an id, which have no row.
 
-No Summary, question or Log text is in it. The body is gzipped once per build and sent so when
+No Summary, question or Log text is in it. The body is gzipped once per `rev` and sent so when
 the request accepts gzip (`Vary: Accept-Encoding`).
 
 **`GET /api/ideas/<IDEA-N>`**, `nw.dashboard.idea.v1`: the list row, plus
@@ -168,18 +184,21 @@ markup into HTML.
 - [ ] `ideas_board`, `ideas_queue` and `idea_desk` live outside `tui/` with no copy left, and
       importing the dashboard's ideas modules imports neither `textual` nor `nightwright.tui`.
 - [ ] For an idea of each bucket, the detail document and the terminal's `load_detail`,
-      `BoardItem` and `campaigns_for` agree on every fact.
+      `BoardItem` and `campaigns_for` agree on every fact they give (`epic` is the resolver's).
 - [ ] The list has one row per idea with the fields above, the per-project counts and the
       activity, and no body text.
-- [ ] `prerequisites` and `waited_on_by` match the identity resolver in both directions, and
-      `"none"` differs from `"not recorded"`.
+- [ ] `epic`, `prerequisites` and `waited_on_by` match the identity resolver (an idea whose spec
+      has a `parent` and that has no `:EPIC:` shows that epic), and `"none"` differs from
+      `"not recorded"`.
 - [ ] Search returns the ids, scores, snippets and order of `nw idea search` for the same store
       without duplicate ids, and keeps the limit rules.
 - [ ] With a document built, the three routes answer while `org.load_tasks` in the server
-      process raises; before the first document they answer 503 loading without waiting.
+      process raises; before the first document they answer 503 without waiting (loading, or the
+      error after a failed first build).
 - [ ] A changed org file, spec or campaign state starts one new build, not sooner than 60 s
       after the last one unless expired; without a request no build runs.
-- [ ] A restart serves the saved document marked `restored`; a failed build keeps the old one.
+- [ ] A restart serves the saved document marked `restored`; a failed build keeps the old one,
+      sets `error` and changes the ETag.
 - [ ] A request that fails the identity check gets 403, another method 405, an unknown id 404.
 - [ ] Summary text with HTML tags and org links comes back unchanged, as `application/json`.
 - [ ] The snapshot and roadmap builds import no ideas module, and on the live store a snapshot
@@ -192,10 +211,13 @@ markup into HTML.
 
 - **Automated tests:** new `tests/test_dashboard_ideas_integration.py` with
   `pytestmark = pytest.mark.integration`. Fixture: a store with ideas in every bucket, two
-  projects, an epic, a queue run, an `:AFTER:` chain, a long Log and HTML plus org links in a
-  Summary. It asserts:
+  projects, an epic, an idea whose spec has that epic as `parent` and that has no `:EPIC:`, a
+  queue run, an `:AFTER:` chain, a long Log and HTML plus org links in a Summary. It asserts:
   - terminal and document agree per bucket; list fields, counts, activity, no body text, row
     size under 1 KB;
+  - `epic` is the resolver's: the `parent` case, `none`, `not recorded` and `conflict`;
+  - after a failed build, a request with the old ETag gets 200 with `error` set; after a failed
+    first build, 503 with the error until a build succeeds;
   - prerequisites both ways; search equal to `search_idea_tasks`, limits and 400;
   - routes: loading 503, 403, 405, 404, ETag 304, gzip, content type, unchanged text;
   - `load_tasks` patched to raise in the server process; one real `spawn` build with the
