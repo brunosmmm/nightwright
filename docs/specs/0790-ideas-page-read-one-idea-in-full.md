@@ -258,6 +258,12 @@ Passed: `node --test tests/js/ideas_reader.test.js` (28), `node --test tests/js/
 run; the first three again after the last edits, 89), `python3 tools/test_tiers.py --check`. The
 affected tests were left to gating.
 
+After the first gate (the layout harness did not inline `ideas_reader.js`): `ideas_reader.test.js`
+(29) and, together, `tests/test_dashboard_layout.py`, `tests/test_dashboard_packaging.py`,
+`tests/test_dashboard_page_logic.py`, `tests/test_dashboard_assets.py` and
+`tests/test_dashboard_server_assets.py` (171 passed; two `page_logic` tests timed out on a loaded
+box and passed run by themselves).
+
 `R` is `tests/js/ideas_reader.test.js`.
 
 - AC1: `tests/test_dashboard_ideas_integration.py::test_terminal_and_detail_agree_for_every_bucket`
@@ -273,6 +279,7 @@ affected tests were left to gating.
 - AC4: `R::the reader's parts in order: names, progress, actions, summary, questions, Log, side`,
   `R::long Log entries fold, …`, `R::an empty Summary, Log and question list are said in words; findings are rows`;
   the sticky back bar: `tests/test_dashboard_assets.py::test_the_ideas_reader_styles_are_with_the_ideas_styles`
+  and `tests/test_dashboard_layout.py::test_one_idea_never_scrolls_sideways_and_keeps_its_back_bar`
 - AC5: `R::an idea of each bucket shows every fact of the terminal's detail pane`,
   `R::Details: every row, with present, none and unknown values`, and the two `…agree…` tests of
   `tests/test_dashboard_ideas_integration.py`
@@ -289,8 +296,11 @@ affected tests were left to gating.
   `R::an idea of each bucket …`; the only buttons: `R::the reader's parts in order: …`
 - AC12: `R::Escape leaves a field, else it goes back to the list`,
   `R::a detail the list does not have yet is drawn without names, and Back returns to the overview`,
-  `R::404 and an address that is no idea id say not found, under the back bar`
-- AC13: manual, below.
+  `R::404 and an address that is no idea id say not found, under the back bar`,
+  `R::an answer that is no idea is a failure; an idea that goes away says not found`
+- AC13: `tests/test_dashboard_layout.py::test_one_idea_never_scrolls_sideways_and_keeps_its_back_bar`
+  (light and dark: no horizontal scrolling at 1300 and 390 px, columns, folded Log, back bar); the
+  likeness to the mockup and CSP errors are manual, below.
 - AC14: `tests/test_dashboard_assets.py::test_app_js_forbidden_tokens[ideas.js, ideas_reader.js]`,
   `::test_the_ideas_styles_reach_no_other_view`, `::test_the_ideas_reader_styles_are_with_the_ideas_styles`,
   `::test_no_ideas_data_or_built_mockup_is_committed`

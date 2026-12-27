@@ -20,7 +20,7 @@ from waits import WAIT_S
 pytestmark = pytest.mark.fast
 
 STATIC = Path(__file__).resolve().parent.parent / "src/nightwright/agentic/dashboard/static"
-SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "ideas.js", "app.js")
+SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "ideas_reader.js", "ideas.js", "app.js")
 MEASURE = """
 setTimeout(function () {
   var box = function (e) {
@@ -78,10 +78,11 @@ setTimeout(function () {
 """
 
 
-def page(snapshot, measure_js=MEASURE, stored=None, drill=None, road=None):
+def page(snapshot, measure_js=MEASURE, stored=None, drill=None, road=None, idea=None):
     """index.html with its stylesheet and scripts inlined, and `snapshot` behind `fetch`.
     `stored` is the theme in `localStorage` before theme.js runs; `drill` answers a campaign;
-    `road` answers the roadmap, and the page opens on it."""
+    `road` answers the roadmap, and the page opens on it; `idea` is the (list, detail) of one
+    idea, and the page opens on it."""
     doc = (STATIC / "index.html").read_text(encoding="utf-8")
     doc = re.sub(r'<script src="[^"]*" defer></script>\n', "", doc)
     theme = (STATIC / "theme.js").read_text(encoding="utf-8")
@@ -102,6 +103,13 @@ def page(snapshot, measure_js=MEASURE, stored=None, drill=None, road=None):
         stub += ("location.hash = '#/roadmap'; var other = window.fetch;"
                  "window.fetch = async function (url) { return String(url).indexOf('/api/roadmap') < 0 "
                  f"? other(url) : new Response({answer}, {{ status: 200, headers: {{ etag: 'm' }} }}); }};")
+    if idea is not None:
+        listing, detail = (json.dumps(json.dumps(d)).replace("</", "<\\/") for d in idea)
+        stub += (f"location.hash = '#/ideas/{idea[1]['id']}'; var rest = window.fetch;"
+                 "window.fetch = async function (url) { var u = String(url);"
+                 "if (u.indexOf('/api/ideas') < 0) return rest(url);"
+                 f"return new Response(u.indexOf('/api/ideas/') < 0 ? {listing} : {detail}, "
+                 "{ status: 200, headers: { etag: 'i' } }); };")
     sources = [stub, *((STATIC / n).read_text(encoding="utf-8") for n in SCRIPTS), measure_js]
     scripts = "".join(f"<script>{s}</script>\n" for s in sources)
     head, _, tail = doc.rpartition("</body>")
@@ -1454,3 +1462,68 @@ def test_the_to_apply_fact_opens_a_read_only_list(header_snapshot, tmp_path):
     assert got["fact"] == "1 to apply" and not got["needs"], got
     for part in ("To apply", "ESC-0093", "Tidy up?", "text: go", "carried out by conductor"):
         assert part in got["list"], got
+
+
+READER_MEASURE = """
+setTimeout(function () {
+  var one = function (s) { return document.querySelector("#ideas " + s); };
+  var box = function (s) { return one(s).getBoundingClientRect(); };
+  var d = document.documentElement, reader = one(".reader");
+  var got = { view: d.clientWidth, scroll: d.scrollWidth, over: reader.scrollWidth - reader.clientWidth,
+    text: box(".text"), talk: box(".talk"), side: box(".side"), folded: document.querySelectorAll("#ideas .clip").length,
+    list: box(".list").width, card: getComputedStyle(one(".pop")).display };
+  reader.scrollTop = 600;
+  got.scrolled = reader.scrollTop;
+  got.bar = box(".bar").top - box(".reader").top;
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify(got);
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+def one_idea():
+    """The (list, detail) of an idea whose every text is long and in places unbroken."""
+    word = "unbroken" * 30
+    long = f"some words and {word} ~{word}~ [[https://example.org/{word}]] " * 3
+    row = {"id": "IDEA-001", "title": long, "project": "project-with-a-rather-long-name", "epic": "none",
+           "state": "IDEA", "kind": "idea", "tags": [word], "priority": "A", "bucket": "open",
+           "spec": "no spec yet", "rollup": "none", "open_questions": 1, "clock_open": False,
+           "created": "2026-12-01T10:00:00", "updated": "2026-12-02T10:00:00", "after": "none",
+           "runs": [{"id": f"IDEA-001-{word}", "state": "MERGED", "day": "2026-12-02", "reason": "none",
+                     "resume_to": "none"}], "explored": 1, "waiting_on": "none"}
+    detail = {**row, "built_at": "none", "workstream": word, "handed_off": "none", "explored_at": "none",
+              "folded_into": "none", "superseded_by": "none", "close_reason": long,
+              "summary": f"{long}\n\n#+begin_src\n{word * 3}\n#+end_src",
+              "open_questions": [{"text": long, "priority": "A", "rationale": long}], "resolved_questions": [],
+              "log": [f"[2026-12-01 Tue 09:00]\n" + "\n\n".join([long] * 4)], "clocked_hours": 1,
+              "next": f"/nw-explore {word}", "research": "none", "extensions": {word: {"KEY": word}},
+              "prerequisites": "none", "waited_on_by": []}
+    listing = {"built_at": "2026-12-02T11:00:00", "error": "none", "restored": False, "ideas": [row],
+               "specs": {}, "project_slots": {}, "projects": [], "activity": []}
+    return listing, detail
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_one_idea_never_scrolls_sideways_and_keeps_its_back_bar(header_snapshot, tmp_path, scheme):
+    """SPEC-0790: one column on a phone, the side column after the text; beside it on a desktop."""
+    doc = page(header_snapshot, READER_MEASURE, stored=scheme, idea=one_idea())
+    (tmp_path / "idea.html").write_text(doc, encoding="utf-8")
+    for width in (1300, 390):
+        frame = tmp_path / f"frame{width}.html"
+        frame.write_text(
+            '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+            'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+            'p.textContent = e.data; });</script>'
+            f'<iframe src="idea.html" style="border:0;width:{width}px;height:844px"></iframe></body>',
+            encoding="utf-8")
+        got = measure(frame, max(width, 800), scrollbars=False)
+        assert got["scroll"] <= got["view"] and got["over"] <= 0, (width, got)
+        assert got["scrolled"] == 600 and abs(got["bar"]) <= 1, (width, got)
+        assert got["folded"] == 1 and got["card"] == "none", (width, got)
+        if width > 760:
+            assert got["side"]["left"] >= got["text"]["right"] and got["list"] > 0, (width, got)
+        else:
+            assert got["side"]["top"] >= got["talk"]["bottom"] >= got["text"]["bottom"], (width, got)
+            assert got["list"] == 0, (width, got)

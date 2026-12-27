@@ -631,3 +631,21 @@ test("a phone keeps the list's words until the list is there", async () => {
   assert.equal(p.doc.body.classList.contains("reading"), false);
   assert.equal(p.one("empty").textContent, "Can't load the ideas: boom");
 });
+
+test("an answer that is no idea is a failure; an idea that goes away says not found", async () => {
+  let n = 0;
+  const p = page({ reply: () => {
+    n += 1;
+    return n === 1 ? answer(200, { nonsense: true }) : n === 2 ? answer(200, detail(row(1, {}), { summary: "here" }))
+      : answer(404, {});
+  } });
+  await p.go("#/ideas/IDEA-001");
+  assert.equal(p.one("problem").textContent, "Can't load this idea: 200");
+  p.w.rev = "b";
+  await p.tick();
+  assert.match(p.body().textContent, /here/);
+  p.w.rows = [];
+  p.w.rev = "c";
+  await p.tick();
+  assert.equal(p.body().textContent, "IDEA-001 was not found");
+});
