@@ -174,7 +174,7 @@ park in its spec phase.
 
 ## Split remainders
 
-- Conflicting links reported by spec_lint and nw spec lint — Errors in new or changed specs,
+- IDEA-1787 — Conflicting links reported by spec_lint and nw spec lint — Errors in new or changed specs,
   warnings in old ones. Conflicts seen from the repository: a `parent` (`none` included) against an
   epic whose Breakdown names the `source_idea`, and two epics naming one idea; `link-conflict` in
   `outbox_lint`, where only the ship date makes a spec new. `close._normalize_spec` and

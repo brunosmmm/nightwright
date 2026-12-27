@@ -68,10 +68,10 @@ Sequencing: IDEA-1673 first. The other three need only it, and can run side by s
 
 - [x] Every surface the audits listed names an item by project, idea and spec, or says which is
       missing.
-- [ ] The roadmap shows SPEC-0651's items inside it, with an arrow for each recorded wait.
+- [x] The roadmap shows SPEC-0651's items inside it, with an arrow for each recorded wait.
 - [x] A wait between two projects is visible on the roadmap.
-- [ ] Creating a spec or campaign without its links is refused or recorded as a decision.
-- [ ] No broken link is left unreported.
+- [x] Creating a spec or campaign without its links is refused or recorded as a decision.
+- [x] No broken link is left unreported.
 
 ## Test plan
 
@@ -121,6 +121,25 @@ All eleven child specs are `done`. Two of the five criteria hold, so the epic st
 - **Manual, read-only:** IDEA-1761 / SPEC-0722 reads the same in `nw queue status`,
   `nw campaign show`, the main page, campaign, ideas and roadmap documents, and
   `nw queue events --text`. The live pages were not compared with the captures in a browser.
+
+### Second check (2026-12-27, after the gaps were built)
+
+All five criteria hold. The epic stays open for one part, IDEA-1787 (conflicting links in the linters),
+split from SPEC-0730.
+
+- **SPEC-0651's items: true.** SPEC-0725 put open ideas inside their epic and recorded the three
+  missing parents, and SPEC-0731 keeps review follow-ups off the map. On the live roadmap the epic
+  counts 14 of 14 parts finished and 1 dropped, each with its waits recorded. All waits are met,
+  so no arrow of this epic can be seen live. SPEC-0694, SPEC-0552 and SPEC-0711 do show theirs.
+- **Creation without links: true.** SPEC-0726 and SPEC-0730: an item created from 2026-12-28 on is
+  refused by `nw queue add`, `nw spec new --from-idea` and `nw spec reserve --from-idea` when its epic is
+  missing, unknown or conflicting; `none` is recorded as a decision. Older items warn.
+- **No broken link unreported: true.** SPEC-0727: `nw links check` also reports campaigns and
+  Breakdown lines that name nothing. The ten ended campaigns found above are now listed.
+- **Open split remainders:** the six counted above are settled (SPEC-0692, SPEC-0693, SPEC-0707,
+  SPEC-0729, SPEC-0730, SPEC-0732).
+- **In a browser:** the live roadmap was read during SPEC-0725, SPEC-0731, SPEC-0724 and SPEC-0735.
+  The other live pages were not compared with the captures, nor was a real notification followed.
 
 ## Rollout / sequencing
 
