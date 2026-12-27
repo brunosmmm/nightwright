@@ -378,6 +378,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0731](./specs/0731-roadmap-keeps-review-follow-ups-off-the-map.md) Roadmap: automatic review follow-ups stay in the ideas list, not on the map — done
   - [x] [SPEC-0732](./specs/0732-spec-status-finds-a-spec-on-a-campaign-branch.md) nw spec status finds a spec that is only on a campaign branch — done
   - [x] [SPEC-0733](./specs/0733-idea-campaigns-of-request-linked-ideas-carry-the.md) Idea campaigns of request-linked ideas are named after the request — done
+  - [x] [SPEC-0737](./specs/0737-an-epic-with-unbuilt-ideas-is-not-ready-to-close.md) Roadmap: an epic with unbuilt ideas is not ready to close — done
 - **[SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) — Speed the nw CLI on large data** · in-progress · (4/6 done · 2 breakdown open · 1 remainders open)
   - [x] [SPEC-0695](./specs/0695-event-log-reads-bounded-by-what-is-new.md) Event log: append, idle poll and followers read only what is new — done
   - [ ] [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) Ideas and specs commands read each spec and org file once — in-progress
@@ -1073,8 +1074,9 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0732](./specs/0732-spec-status-finds-a-spec-on-a-campaign-branch.md) | nw spec status finds a spec that is only on a campaign branch | feature | done | — | 2026-12-27 |
 | [SPEC-0733](./specs/0733-idea-campaigns-of-request-linked-ideas-carry-the.md) | Idea campaigns of request-linked ideas are named after the request | feature | done | — | 2026-12-27 |
 | [SPEC-0734](./specs/0734-a-split-part-uses-the-idea-that-already-holds-it.md) | A split-off part uses the idea that already holds it | feature | done | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0735](./specs/0735-add-to-queue-preview-for-a-roadmap-spec-row-in.md) | Add to queue preview for a roadmap spec row in under half a second | feature | done (pending post-merge: AC8) | — | 2026-12-27 |
+| [SPEC-0735](./specs/0735-add-to-queue-preview-for-a-roadmap-spec-row-in.md) | Add to queue preview for a roadmap spec row in under half a second | feature | done | — | 2026-12-27 |
 | [SPEC-0736](./specs/0736-a-stewards-own-hold-is-not-an-unanswered-question.md) | A steward's own hold is not an unanswered question | feature | done | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0737](./specs/0737-an-epic-with-unbuilt-ideas-is-not-ready-to-close.md) | Roadmap: an epic with unbuilt ideas is not ready to close | feature | done | M9: agentic workflow | 2026-12-27 |
 
 ## Superseded / rejected
 

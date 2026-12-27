@@ -18,7 +18,8 @@ from ..identity import idea_heads
 from ..rules import INTERNAL_PROJECT
 from ..spec_links import link_value
 from ..spec_scope import is_internal_idea
-from ..specmeta import DECIDED_CHILD, epic_tally, open_remainders, split_frontmatter
+from ..specmeta import DECIDED_CHILD, epic_tally, open_remainders, sections, split_frontmatter
+from . import followups as FU
 from . import forecast as FC
 from . import mailbox as MB
 from . import queue as Q
@@ -441,6 +442,25 @@ def _parents(specs_dir, specs: dict, rows: dict, spec_keys: set) -> None:
         rows[sid]["parent"] = {"id": parent, "title": titles[parent]}
 
 
+def _unbuilt_ideas(cfg, epic_id: str, body: str, specs: dict) -> list[str]:
+    """The ids of the epic's unfinished ideas, by `:EPIC:` or by a Breakdown line (SPEC-0737).
+    An automatic review follow-up is no part of the epic's plan; an idea whose spec is decided
+    is finished."""
+    text = sections(body).get("Breakdown / sub-specs") or ""
+    named = {SP.parse_breakdown_existing(item) for item in SP._bullet_items(text)}
+
+    def unfinished(task):
+        spec = str(task.properties.get("SPEC") or "").strip()
+        status = str((specs.get(spec) or ({},))[0].get("status") or "")
+        return task.state in ("IDEA", "INCUBATE", "SPECCED") and status not in DECIDED_CHILD
+
+    ids = {str(t.properties.get("ID") or t.id).upper() for t in Q._ideas(cfg)
+           if unfinished(t) and not FU.is_follow_up(t.heading or "")
+           and (link_value(t.properties, "EPIC") == epic_id
+                or str(t.properties.get("ID") or t.id).upper() in named)}
+    return sorted(ids, key=lambda i: (len(i), i))
+
+
 def _section(row: dict, st: dict | None, newest: str | None, blocked: bool,
              parts: dict | None) -> str:
     """The first section of the spec's table that takes a top-level row."""
@@ -484,6 +504,8 @@ def row_blocker(row: dict, kind: str) -> str | None:
             return f"every part of {sid} was rejected"
         if parts and parts["open_scope"]:
             return f"{sid} has {parts['open_scope']} open remainders"
+        if parts and parts.get("open_ideas"):
+            return f"{sid} has ideas that are not built: {', '.join(parts['open_ideas'])}"
         return f"{sid} has unfinished parts or none"
     if epic:
         return f"{sid} is an epic: its parts are queued, not the epic"
@@ -626,6 +648,8 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
                 "total": tally["total"], "open_scope": open_scope,
                 "closable": bool(tally["total"]) and not tally["undecided"]
                 and not tally["all_rejected"] and not open_scope}
+            if parts[sid]["closable"] and (ids := _unbuilt_ideas(cfg, sid, body_of(sid), specs)):
+                parts[sid].update(closable=False, open_ideas=ids)       # SPEC-0737
             rows[sid]["progress"] = _progress(
                 [(s, k in spec_keys and rows[k]["started"]) for k, s in kids])
 

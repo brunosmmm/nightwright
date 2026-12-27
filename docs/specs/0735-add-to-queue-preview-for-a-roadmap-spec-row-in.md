@@ -133,7 +133,7 @@ it is reused while the files it was built from are unchanged, and `apply` never 
 - [x] The `close` plan and apply answers and refusals are unchanged.
 - [x] `roadmap_actions.plan` with form `add` on the real corpus has a warm median of at most
       0.35 s over five calls. The before and after numbers are recorded in this spec.
-- [ ] (post-merge) On the running dashboard, the roadmap's Add to queue preview for a spec row
+- [x] (post-merge) On the running dashboard, the roadmap's Add to queue preview for a spec row
       shows within 0.5 s of the click. Check: after one earlier preview, time the `…/plan` request
       and paint in the browser's network and performance panels, three times.
 
@@ -192,11 +192,11 @@ None.
 
 ## Post-merge checks
 
-- AC8 — pending — IDEA-1777-20261227-f890 — after one earlier preview, time the `…/plan` request and paint in the browser's network and performance panels, three times.
+- AC8 — passed 2026-12-27 — IDEA-1777-20261227-f890 — after one earlier preview, time the `…/plan` request and paint in the browser's network and performance panels, three times. — evidence: live dashboard at 9e1c6b0, SPEC-0411, click to painted preview: 58, 70 and 65 ms after a first one of 221 ms
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.

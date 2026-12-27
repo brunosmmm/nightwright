@@ -731,6 +731,35 @@ def test_open_remainders_keep_an_epic_from_closing(cfg):
     assert RV.action_blocker(cfg, rows[S(1)], "close") is None
 
 
+def test_unbuilt_ideas_keep_an_epic_from_closing(cfg):
+    """SPEC-0737"""
+    def ideas(*rows):
+        with open(cfg["org_ideas_file"], "w", encoding="utf-8") as f:
+            f.write("#+TODO: IDEA INCUBATE SPECCED | DONE_IDEA\n")
+            for n, state, heading, props in rows:
+                drawer = "".join(f":{k}: {v}\n" for k, v in {"ID": f"IDEA-{n}", **props}.items())
+                f.write(f"* {state} {heading}\n:PROPERTIES:\n{drawer}:END:\n")
+
+    def epic():
+        return by_id(RV.build(cfg))[S(1)]
+
+    spec(cfg, 1, kind="epic", body="## Breakdown / sub-specs\n\n- [ ] Page (existing IDEA-7)\n")
+    spec(cfg, 2, "done", parent=S(1))
+    mine = {"EPIC": S(1)}
+    ideas((7, "IDEA", "by the Breakdown", {}), (8, "INCUBATE", "by its epic", mine),
+          (9, "IDEA", "nwfug:C-1 [SPEC-0002] review follow-ups", mine),
+          (10, "SPECCED", "built", {**mine, "SPEC": S(2)}), (11, "IDEA", "another", {"EPIC": S(5)}))
+    row = epic()
+    assert row["parts"]["open_ideas"] == ["IDEA-7", "IDEA-8"] and not row["parts"]["closable"]
+    assert row["section"] == "open_projects" and row["action"] is None
+    assert RV.action_blocker(cfg, row, "close") \
+        == f"{S(1)} has ideas that are not built: IDEA-7, IDEA-8"
+    ideas((7, "DONE_IDEA", "by the Breakdown", {}), (9, "IDEA", "nwfug:C-1 x", mine))
+    row = epic()
+    assert row["parts"]["closable"] and "open_ideas" not in row["parts"]
+    assert row["section"] == "to_close" and row["action"]["kind"] == "close"
+
+
 @pytest.mark.parametrize("link", ["supersedes", "superseded_by"])
 def test_open_scope_follows_a_finished_specs_successor_link(cfg, link):
     # SPEC-0665: only one side names the link, and both specs are finished and no child of the epic
