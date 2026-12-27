@@ -133,6 +133,42 @@ def test_id_is_stable_and_follows_the_deciding_facts():
     assert len(one(["a.py"])) == 12 and int(one(["a.py"]), 16) >= 0
 
 
+@pytest.mark.parametrize("a_ref,c_ref,suggested", [
+    ("IDEA-9", "IDEA-2", False), ("C9", "C2", False),
+    ("SPEC-9", "IDEA-2", True), ("IDEA-9", "SPEC-2", True)])
+def test_cycle_through_another_project(a_ref, c_ref, suggested):
+    c = camp(9, "IMPLEMENTING", after=[c_ref], project="Q")
+    out = run(adder(after=[a_ref]), c, camp(2, named=["src/new.py"]))
+    assert bool(out["suggestions"]) is suggested
+
+
+# ---- idea ids of spec campaigns ---------------------------------------------------------------
+
+def spec_adder(n=1, **kw):
+    return adder(n, idea=False, aliases=["IDEA-7"], **kw)
+
+
+def test_spec_campaign_answers_to_the_idea_that_names_its_spec():
+    assert not run(spec_adder(after=[]), camp(2, after=["IDEA-7"], named=["src/new.py"]))[
+        "suggestions"]
+    a = camp(1, named=["a.py"], after=["IDEA-7"])
+    b = camp(2, named=["a.py"], idea=False, aliases=["IDEA-7"])
+    assert not run(a, b)["suggestions"]
+    assert waits(run(spec_adder(), camp(2, named=["src/new.py"]))) == [("C2", "SPEC-1")]
+
+
+@pytest.mark.parametrize("by,suggested", [("human", False), ("conductor", True)])
+def test_wait_removed_by_idea_id(by, suggested):
+    b = camp(2, named=["src/new.py"], after_removed=[{"ref": "IDEA-7", "by": by}])
+    assert bool(run(spec_adder(), b)["suggestions"]) is suggested
+
+
+def test_the_ideas_own_campaign_answers_before_one_building_its_spec():
+    camps = {c["id"]: c for c in (camp(1, "MERGED"),
+                                  camp(3, idea=False, aliases=["IDEA-1"]))}
+    assert O.resolve(camps, "IDEA-1", "P") == "C1"
+
+
 # ---- incomplete_prereq ------------------------------------------------------------------------
 
 def prereq(*parts, state="MERGED"):
@@ -140,7 +176,9 @@ def prereq(*parts, state="MERGED"):
 
 
 @pytest.mark.parametrize("state", ["MERGED", "IMPLEMENTING"])
-@pytest.mark.parametrize("text", ["needs IDEA-50.", "uses the  slow PATH\nestimate here"])
+@pytest.mark.parametrize("text", [
+    "needs IDEA-50.", "uses the  slow PATH\nestimate here",
+    "## Non-goals\n\n### Later\n- x\n\n## Design\n\nIDEA-50"])
 def test_named_part_with_an_idea(state, text):
     out = run(prereq(part(), state=state), camp(2, after=["IDEA-1"], text=text))
     (r,) = out["suggestions"]
@@ -157,7 +195,8 @@ def test_part_with_a_campaign_does_not_say_it_blocks():
 @pytest.mark.parametrize("text", [
     "IDEA-500 and IDEA-50-20261227-4dbf", "## Non-goals\n\n- IDEA-50\n",
     "## Goals / Non-goals\n\n**Goals**\n- x\n\n**Non-goals**\n- IDEA-50\n",
-    "## Split remainders\n\n- Slow path estimate — scope\n"])
+    "## Split remainders\n\n- Slow path estimate — scope\n",
+    "## Non-goals\n\n### Later\n\n- IDEA-50\n", "## Split remainders\n\n### More\n- IDEA-50\n"])
 def test_unnamed_parts_get_one_notice_per_prerequisite(text):
     out = run(prereq(part(), part("Other thing", None)),
               camp(2, after=["IDEA-1"], text=text))

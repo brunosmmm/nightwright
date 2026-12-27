@@ -4,7 +4,8 @@ suggestions and notices out. No file, git, config or clock access.
 Facts: `{"campaigns": {id: entry}, "modes": {project: "suggest"|"off"}, "generated": {project:
 [path]}}`. An entry holds `id`, `state`, `kind`, `project`, `order` (the queue's admission key),
 `spec_id`, `idea` (`{"id"}`), `after`, `after_removed`, `depends_on`, `diff`, `added`, `named`,
-`text` and `remainders` (`{title, ref, spec_id, campaign, built}`)."""
+`text`, `remainders` (`{title, ref, spec_id, campaign, built}`) and `aliases` (the other idea ids
+whose `:SPEC:` names its spec)."""
 from __future__ import annotations
 
 import hashlib
@@ -29,7 +30,8 @@ def _idea(entry: dict) -> str | None:
 
 def names(entry: dict) -> set[str]:
     """The ids a campaign goes by, upper case."""
-    return {str(i).upper() for i in (entry.get("id"), entry.get("spec_id"), _idea(entry)) if i}
+    ids = (entry.get("id"), entry.get("spec_id"), _idea(entry), *(entry.get("aliases") or ()))
+    return {str(i).upper() for i in ids if i}
 
 
 def refs(entry: dict) -> list[str]:
@@ -39,7 +41,8 @@ def refs(entry: dict) -> list[str]:
 
 
 def resolve(campaigns: dict, ref, project, own=None) -> str | None:
-    """The campaign `ref` (a campaign, spec or idea id) means for a campaign of `project`: a live
+    """The campaign `ref` (a campaign, spec or idea id) means for a campaign of `project`: the
+    idea's own campaign before one that only builds its spec, as `after_met` reads it, then a live
     one before a merged one, then the newest. An idea or campaign id is also looked up in other
     projects (SPEC-0702), a spec id is not. None when no campaign answers."""
     want = str(ref).upper()
@@ -49,7 +52,8 @@ def resolve(campaigns: dict, ref, project, own=None) -> str | None:
         mine = hits
     if not mine:
         return None
-    return max(mine, key=lambda e: (e.get("state") != MERGED, tuple(e.get("order") or ())[1:],
+    return max(mine, key=lambda e: (want not in {str(a).upper() for a in e.get("aliases") or ()},
+                                    e.get("state") != MERGED, tuple(e.get("order") or ())[1:],
                                     e["id"]))["id"]
 
 
@@ -101,17 +105,21 @@ def _files(facts: dict) -> dict:
 
 
 def matchable(text: str) -> str:
-    """`text` without what names a part to exclude it: the Non-goals and Split remainders."""
-    out, skip, label = [], False, False
+    """`text` without what names a part to exclude it: the Non-goals and Split remainders, their
+    subheadings included."""
+    out, skipped, label = [], 0, False          # `skipped`: the level of the skipped heading
     for line in (text or "").splitlines():
-        heading = re.match(r"^#{2,}\s+(.*?)\s*$", line)
+        heading = re.match(r"^(#{2,})\s+(.*?)\s*$", line)
         bold = re.match(r"^\*\*(.+?)\*\*", line)
         if heading:
-            skip = heading.group(1).lower() in ("non-goals", "split remainders")
+            depth = len(heading.group(1))
+            if not skipped or depth <= skipped:
+                skipped = depth if heading.group(2).lower() in (
+                    "non-goals", "split remainders") else 0
             label = False
         elif bold:
             label = bold.group(1).strip(" :").lower() == "non-goals"
-        if not (skip or label):
+        if not (skipped or label):
             out.append(line)
     return "\n".join(out)
 
@@ -150,6 +158,13 @@ def _wait_ref(other: dict, entry: dict) -> str:
     own = names(entry)
     return next((r for r in (_idea(other), other.get("spec_id"))
                  if r and str(r).upper() not in own), other["id"])
+
+
+def _removed(entry: dict, waited: dict) -> bool:
+    """`edit_locked` under every idea id either campaign goes by."""
+    def forms(c):
+        return [c] + [{**c, "idea": {"id": a}} for a in c.get("aliases") or ()]
+    return any(PV.edit_locked(a, b, "add_wait") for a in forms(entry) for b in forms(waited))
 
 
 # ---- the rules --------------------------------------------------------------------------------
@@ -257,7 +272,7 @@ def compute(facts: dict) -> dict:
         node = waited.get("id") or f"ref:{result['other'].upper()}"
         if ((entry["id"], node) in added or entry["id"] == node
                 or entry["id"] in _reach(kept, node)
-                or PV.edit_locked(entry, waited, "add_wait")):
+                or _removed(entry, waited)):
             continue
         added.add((entry["id"], node))
         kept[entry["id"]].add(node)

@@ -187,6 +187,13 @@ After the first gate run the SPEC-0185 output guard failed: `list` now prints th
 `uv run pytest -q tests/test_rich_output_guard.py tests/test_order_suggestions.py
 tests/test_order_suggestions_integration.py`: 46 passed.
 
+After review, idea ids of spec campaigns, Non-goals subheadings and a non-mapping
+`project_ordering` were fixed, with integration cases from real campaigns (idea-id waits,
+`depends_on`, removed waits, `regenerate`, filed and met parts, a spec-less idea campaign) and a
+unit case for a cycle through another project. `uv run pytest -q tests/test_order_suggestions.py
+tests/test_order_suggestions_integration.py tests/test_rich_output_guard.py`: 67 passed. The live
+queue listed the same three results.
+
 ### As shipped (2026-12-27)
 
 The Design holds, with these additions, most from the open findings of the spec review:
@@ -202,6 +209,12 @@ The Design holds, with these additions, most from the open findings of the spec 
 - An idea or campaign id with no campaign in its project is resolved in the other projects, as
   `after_met` does (SPEC-0702), so a cycle through another project is seen. A spec id is not.
 - A bare YAML `mode: off` parses as false and reads as `off` without a problem.
+- A spec campaign has no idea id of its own, so it also answers to every idea of its project whose
+  `:SPEC:` names its spec, as `after_met` reads it: for the graph, a removed wait and a part's
+  campaign. An idea's own campaign answers before it. The added reference stays the spec id.
+- A setting layer that is not a mapping (`agentic.ordering` or `project_ordering`) reads as `off`
+  with a problem.
+- The Non-goals and Split remainders are skipped with their subheadings.
 
 ## Rollout / migration
 

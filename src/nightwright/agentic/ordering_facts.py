@@ -33,25 +33,46 @@ def mode_for(cfg, project) -> tuple[str, list[str]]:
         layers.append((f"agentic.project_ordering.{project}", per.get(project)))
     elif per is not None:
         layers.append(("agentic.project_ordering", per))
-    value, where = "suggest", ""
+    value, problem = "suggest", None
     for name, layer in layers:
         if layer is None:
             continue
         if not isinstance(layer, dict):
-            value, where = layer, name
+            value, problem = "off", f"{name}: {layer!r} is not a mapping; reading as off"
         elif "mode" in layer:
-            value, where = layer["mode"], f"{name}.mode"
-    if value is False:                          # YAML reads a bare `off` as false
-        return "off", []
-    if isinstance(value, str) and value in MODES:
-        return value, []
-    return "off", [f"{where}: {value!r} is not {' or '.join(MODES)}; reading as off"]
+            mode = "off" if layer["mode"] is False else layer["mode"]    # a bare YAML `off`
+            if isinstance(mode, str) and mode in MODES:
+                value, problem = mode, None
+            else:
+                value = "off"
+                problem = f"{name}.mode: {mode!r} is not {' or '.join(MODES)}; reading as off"
+    return value, [problem] if problem else []
 
 
 # ---- one campaign -----------------------------------------------------------------------------
 
 def _project_of(state: dict) -> str:
     return state.get("project") or Q.INTERNAL_PROJECT
+
+
+def _spec_ideas(cfg) -> dict:
+    """`{(project, spec id): [idea id]}` from every idea's `:SPEC:`: how `after_met` finds the
+    campaign an idea id waits for when the idea has no campaign of its own."""
+    out: dict = {}
+    for task in Q._ideas(cfg):
+        spec = (task.properties.get("SPEC") or "").strip().upper()
+        if spec:
+            project = (task.properties.get("PROJECT") or "").strip() or Q.INTERNAL_PROJECT
+            out.setdefault((project, spec), []).append(
+                str(task.properties.get("ID") or task.id).strip())
+    return out
+
+
+def _aliases(spec_ideas: dict, state: dict) -> list[str]:
+    """The idea ids, other than its own, that mean this campaign."""
+    own = str(Q._idea_id_of(state) or "").upper()
+    ideas = spec_ideas.get((_project_of(state), RM._spec_id(state).upper()), ())
+    return [i for i in ideas if i.upper() != own]
 
 
 def _spec_text(state: dict) -> str | None:
@@ -105,7 +126,7 @@ def _remainders(cfg, state: dict, body: str, newest_of_idea) -> list[dict]:
     return out
 
 
-def _entry(cfg, state: dict, newest_of_idea) -> dict:
+def _entry(cfg, state: dict, aliases: list, newest_of_idea) -> dict:
     text = _spec_text(state)
     front, body = _parse_spec(text) if text is not None else ({}, "")
     idea = Q._idea_id_of(state)
@@ -113,8 +134,8 @@ def _entry(cfg, state: dict, newest_of_idea) -> dict:
         "id": state["id"], "state": state.get("state"), "kind": state.get("kind") or "spec",
         "project": _project_of(state), "priority": Q._priority(state),
         "created_at": state.get("created_at"), "order": Q.admission_key(state),
-        "spec_id": state.get("spec_id") or (state.get("spec") or {}).get("id") or None,
-        "idea": {"id": idea} if idea else {},
+        "spec_id": RM._spec_id(state) or None,
+        "idea": {"id": idea} if idea else {}, "aliases": aliases,
         "after": Q.after_entries(state), "after_removed": list(state.get("after_removed") or []),
         "depends_on": Q._readiness_dep_ids(front) or [], "diff": [], "added": [], "named": [],
         "text": body, "body": body,
@@ -199,21 +220,27 @@ def collect(cfg) -> dict:
     if "suggest" not in modes.values():
         return {"campaigns": {}, "modes": modes, "generated": {}, "problems": problems}
 
+    spec_ideas = _spec_ideas(cfg)
     ids = {cid: {"id": cid, "state": s.get("state"), "project": _project_of(s),
                  "order": Q.admission_key(s), "idea": {"id": Q._idea_id_of(s)},
-                 "spec_id": s.get("spec_id")} for cid, s in states.items()}
+                 "aliases": _aliases(spec_ideas, s), "spec_id": RM._spec_id(s) or None}
+           for cid, s in states.items()}
 
     def newest_of_idea(ref):
-        hits = [e for e in ids.values()
-                if str((e["idea"] or {}).get("id") or "").upper() == ref.upper()]
+        own = [e for e in ids.values()
+               if str(e["idea"]["id"] or "").upper() == ref.upper()]
+        hits = own or [e for e in ids.values() if ref.upper() in O.names(e)]
         return max(hits, key=lambda e: e["order"][1:], default=None)
 
-    entries = {s["id"]: _entry(cfg, s, newest_of_idea) for s in live}
+    def entry_of(state):
+        return _entry(cfg, state, ids[state["id"]]["aliases"], newest_of_idea)
+
+    entries = {s["id"]: entry_of(s) for s in live}
     for entry in list(entries.values()):
         for ref in O.refs(entry):
             found = O.resolve(ids, ref, entry["project"], entry["id"])
             if found and found not in entries:
-                entries[found] = _entry(cfg, states[found], newest_of_idea)
+                entries[found] = entry_of(states[found])
 
     merge = {p: _merge_settings(cfg, p) for p in {e["project"] for e in entries.values()}}
     _add_files(cfg, entries, states, merge)

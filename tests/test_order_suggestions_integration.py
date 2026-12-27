@@ -7,6 +7,7 @@ import pytest
 from click.testing import CliRunner
 
 from nightwright import config as CFG
+from nightwright import explore as EX
 from nightwright import org_write as OW
 from nightwright.agentic import ordering as O
 from nightwright.agentic import ordering_facts as F
@@ -177,6 +178,12 @@ def test_setting_layers(env, tmp_path, monkeypatch):
     assert out["suggestions"] == [] and "'auto'" in out["problems"][0]
     assert "setting: agentic.project_ordering.Meta-Tools.mode" in nw("order")
 
+    agentic["ordering"] = {"mode": "off"}               # a non-mapping overrides nothing on
+    for bad in ("suggest", ["Meta-Tools"]):
+        agentic["project_ordering"] = bad
+        mode, (problem,) = F.mode_for(cfg, "Meta-Tools")
+        assert mode == "off" and "not a mapping" in problem
+
 
 def test_ids_hold_between_runs(env):
     cfg, repo = env
@@ -185,3 +192,137 @@ def test_ids_hold_between_runs(env):
     _git(spec_a, "add", "-A")
     _git(spec_a, "commit", "-q", "-m", "new module")
     assert O.compute(F.collect(cfg)) == O.compute(F.collect(cfg))
+
+
+# ---- idea ids of spec campaigns ---------------------------------------------------------------
+
+def name_in(repo, spec_file, text):
+    path = repo / "docs" / "specs" / spec_file
+    path.write_text(path.read_text() + text)
+
+
+def share_a_file(repo, path="pyproject.toml"):
+    for spec_file in ("0001-trivial.md", "0002-second.md"):
+        name_in(repo, spec_file, f"\nTouches `{path}`.\n")
+
+
+def specced_idea(cfg, spec_id, title="specced"):
+    idea = OW.add_idea(cfg, title)[2]
+    OW.set_property(cfg, Q._idea_task(cfg, idea), "SPEC", spec_id)
+    return idea
+
+
+def cid(cfg, spec_id):
+    return campaign(cfg, spec_id)["id"]
+
+
+def test_wait_on_a_spec_campaign_by_idea_id_is_never_reversed(env):
+    cfg, repo = env
+    share_a_file(repo)
+    idea = specced_idea(cfg, "SPEC-0002")
+    assert listing()["suggestions"]                     # 0002 would wait for 0001
+    nw("after", cid(cfg, "SPEC-0001"), "--add", idea, "--yes")
+    assert "idea" not in campaign(cfg, "SPEC-0002")
+    assert F.collect(cfg)["campaigns"][cid(cfg, "SPEC-0002")]["aliases"] == [idea]
+    assert listing()["suggestions"] == []
+
+
+@pytest.mark.parametrize("by_idea", [True, False])
+def test_waited_and_removed_waits_are_not_suggested(env, by_idea):
+    cfg, repo = env
+    share_a_file(repo)
+    ref = specced_idea(cfg, "SPEC-0001") if by_idea else "SPEC-0001"
+    b = cid(cfg, "SPEC-0002")
+    (r,) = listing()["suggestions"]
+    assert (r["target"], r["edit"]["add_wait"]["ref"]) == (b, "SPEC-0001")
+    nw("after", b, "--add", ref, "--yes")
+    assert listing()["suggestions"] == []
+    nw("after", b, "--remove", ref, "--yes")            # by a person
+    assert campaign(cfg, "SPEC-0002")["after_removed"]
+    assert listing()["suggestions"] == []
+
+
+@pytest.mark.parametrize("state", ["QUEUED", "MERGED"])
+def test_parts_of_a_spec_campaign_waited_by_idea_id(env, state):
+    cfg, repo = env
+    part_idea = OW.add_idea(cfg, "slow path")[2]
+    name_in(repo, "0001-trivial.md", PART.replace("- Slow", f"- {part_idea} — Slow"))
+    name_in(repo, "0002-second.md", f"\nNeeds {part_idea}.\n")
+    prereq = specced_idea(cfg, "SPEC-0001")
+    d = cid(cfg, "SPEC-0002")
+    nw("after", d, "--add", prereq, "--yes")
+    set_state(cfg, "SPEC-0001", state)
+    (r,) = listing()["suggestions"]
+    assert (r["rule"], r["target"], r["edit"]["add_wait"]["ref"]) == (
+        "incomplete_prereq", d, part_idea)
+    assert "blocks until" in r["reason"]
+
+    # the part queued as a spec campaign has one
+    path = _write(repo, "docs/specs/0003-third.md",
+                  SPEC_ACCEPTED.format(id="SPEC-0003", extra=""))
+    write_review(cfg, path, "SPEC-0003")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "third spec")
+    nw("add", "SPEC-0003", "--yes")
+    OW.set_property(cfg, Q._idea_task(cfg, part_idea), "SPEC", "SPEC-0003")
+    (r,) = listing()["suggestions"]
+    assert r["edit"]["add_wait"]["ref"] == part_idea and "blocks until" not in r["reason"]
+
+    nw("after", cid(cfg, "SPEC-0003"), "--add", "SPEC-0002", "--yes")     # it waits for D
+    assert listing()["suggestions"] == []
+
+
+# ---- facts from real campaigns ----------------------------------------------------------------
+
+def test_depends_on_stops_a_cycle(env):
+    cfg, repo = env
+    share_a_file(repo)
+    assert listing()["suggestions"]
+    path = repo / "docs" / "specs" / "0001-trivial.md"
+    path.write_text(path.read_text().replace("owner: t\n", "owner: t\ndepends_on: [SPEC-0002]\n"))
+    assert F.collect(cfg)["campaigns"][cid(cfg, "SPEC-0001")]["depends_on"] == ["SPEC-0002"]
+    assert listing()["suggestions"] == []
+
+
+def test_regenerated_files_of_the_project_count_for_nothing(env):
+    cfg, repo = env
+    _write(repo, "gen.txt", "generated\n")
+    _git(repo, "add", "gen.txt")
+    _git(repo, "commit", "-q", "-m", "generated file")
+    share_a_file(repo, "gen.txt")
+    assert listing()["suggestions"]
+    config = repo / ".nw" / "project.yaml"
+    config.write_text(config.read_text().replace(
+        "  remote: origin\n", "  remote: origin\n  regenerate: [{path: gen.txt, cmd: 'true'}]\n"))
+    assert F.collect(cfg)["generated"] == {"Meta-Tools": ["gen.txt"]}
+    assert listing()["suggestions"] == []
+
+
+def test_part_with_a_campaign_and_part_that_is_met(env):
+    cfg, repo = env
+    part_idea = OW.add_idea(cfg, "slow path")[2]
+    name_in(repo, "0001-trivial.md", PART.replace("- Slow", f"- {part_idea} — Slow"))
+    name_in(repo, "0002-second.md", f"\nNeeds {part_idea}.\n")
+    nw("after", cid(cfg, "SPEC-0002"), "--add", "SPEC-0001", "--yes")
+    nw("add", part_idea, "--yes")
+    (st,) = [s for s in S.list_campaigns(cfg) if Q._idea_id_of(s) == part_idea]
+    (r,) = listing()["suggestions"]
+    assert r["edit"]["add_wait"]["ref"] == part_idea and "blocks until" not in r["reason"]
+
+    S.write_state(cfg, st["id"], {**st, "state": "MERGED"})
+    (part,) = F.collect(cfg)["campaigns"][cid(cfg, "SPEC-0001")]["remainders"]
+    assert part["built"] is True
+    out = listing()
+    assert out["suggestions"] == [] and out["notices"] == []
+
+
+def test_idea_campaign_without_a_spec_is_matched_by_its_summary(env):
+    cfg, repo = env
+    name_in(repo, "0001-trivial.md", PART)
+    idea = OW.add_idea(cfg, "report page")[2]
+    EX.set_summary(cfg, idea, "Shows the slow path estimate.")
+    nw("add", idea, "--yes")
+    (st,) = [s for s in S.list_campaigns(cfg) if Q._idea_id_of(s) == idea]
+    nw("after", st["id"], "--add", "SPEC-0001", "--yes")
+    (note,) = listing()["notices"]
+    assert note["target"] == st["id"] and "not filed" in note["reason"]
