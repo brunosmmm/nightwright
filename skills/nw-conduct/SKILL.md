@@ -42,6 +42,9 @@ send --to steward:<P> --kind question --cause <short-slug> --campaign <id> [--ca
 [--option "…" --option "…" --recommend N] "…"`, naming every affected campaign (SPEC-0718). The
 queue hands an unanswered park question to the human (`kind: steward_silent`, after
 `agentic.events.steward_answer_s`, sooner when work waits behind it): do not file a second one.
+A `steward_unwatched` record (SPEC-0792: a steward session stopped watching its mailbox) is the
+human's: do not answer it, and once it is answered record it as applied with nothing to carry out
+(`nw escalations applied <id> --by conductor --result "nothing to carry out" --yes`).
 When a park has the cause of another park that is still parked, record it with `nw queue decision
 <id> --same-cause-as <other-id>` (with its `--kind` and `--rule`); when a steward answer covers a
 park that it does not name, record it with `nw queue decision <id> --answered-by <msg_id>`. A link

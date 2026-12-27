@@ -85,6 +85,8 @@ EVENT_TYPES = {
     "runner_config_invalid": ("scope", "path", "error"),
     # SPEC-0231: synthetic follower line (never appended to events.jsonl)
     "code_changed": ("from_sha", "to_sha", "paths", "skills_changed"),   # + EVENT_OPTIONAL
+    # SPEC-0792: synthetic mailbox follower line: it restarted itself on the new code
+    "code_reloaded": ("from_sha", "to_sha", "paths", "skills_changed"),  # + EVENT_OPTIONAL
     # SPEC-0222
     "park_undecided": ("reason", "parked_for_s", "owner"),
     "auto_resume_failed": ("rule", "error"),         # SPEC-0302
@@ -146,6 +148,7 @@ EVENT_TYPES = {
 # type -> {optional data key: accepted type(s)}
 EVENT_OPTIONAL = {
     "code_changed": {"diff_failed": bool},       # SPEC-0262: HEAD moved, `git diff` failed
+    "code_reloaded": {"diff_failed": bool},      # SPEC-0792: the keys of `code_changed`
     # SPEC-0704: who asked, so who may act on it; SPEC-0766: who carries it out
     "escalation_answered": {"askers": list, "carrier": str},
     # SPEC-0713: the user's quota, and the largest entries of a temp folder (a hint only)
@@ -182,6 +185,10 @@ DEFAULTS = {"poll_s": 2.0, "silent_after_s": 900, "overdue_grace_s": 60,
             # SPEC-0718: a park question a steward has not answered goes to the human after
             # this (0 = never); the shorter value when queued work waits behind the park
             "steward_answer_s": 600, "steward_answer_waiting_s": 300,
+            # SPEC-0792: a live steward whose mailbox nobody follows while its project has
+            # campaigns is woken after this (0 = the watch is off) and becomes a dashboard item
+            # after the second (0 = no item; a value below the first acts as the first)
+            "steward_unfollowed_s": 300, "steward_unfollowed_item_s": 900,
             # SPEC-0228: a WAITING item not resumed although a slot has been free this long;
             # the loop is "silent" after this many poll intervals without a tick or a journal
             # record; an `open` (worktree setup) is a declared long step of this budget
@@ -2020,11 +2027,12 @@ def summary_line(ev: dict, names=None) -> str:
                     if v not in (None, "", []))
     who = ev.get("campaign") or "-"
     evid = "-" if ev.get("id") is None else ev["id"]
-    if ev.get("type") == "code_changed":
+    if ev.get("type") in ("code_changed", "code_reloaded"):
         d = ev.get("data") or {}
-        return (f"code_changed {str(d.get('from_sha'))[:7]}..{str(d.get('to_sha'))[:7]} "
+        then = "re-arm" if ev["type"] == "code_changed" else "restarted, do not arm another"
+        return (f"{ev['type']} {str(d.get('from_sha'))[:7]}..{str(d.get('to_sha'))[:7]} "
                 f"skills={','.join(d.get('skills_changed') or []) or '-'}"
-                f"{' diff_failed' if d.get('diff_failed') else ''} (re-arm)")
+                f"{' diff_failed' if d.get('diff_failed') else ''} ({then})")
     if ev.get("type") == "conductor_digest":
         d = ev.get("data") or {}
         held = " ".join(f"{t}:{n}" for t, n in (d.get("held") or {}).items())
@@ -2055,12 +2063,13 @@ def summary_line(ev: dict, names=None) -> str:
     return f"#{evid} {ev['type']} {who} {bits}".strip()
 
 
-def code_changed_line(reader, change: dict, *, as_json=True) -> str:
+def code_changed_line(reader, change: dict, *, as_json=True, etype="code_changed") -> str:
     """The synthetic `code_changed` line a follower prints before exiting (SPEC-0231). Not an
-    event of the stream: `id` is null, nothing is appended to events.jsonl."""
+    event of the stream: `id` is null, nothing is appended to events.jsonl. `etype`
+    `code_reloaded` (SPEC-0792) is the same line for a follower that restarts itself."""
     data = {"reader": reader, **change}
-    validate("code_changed", data)
-    ev = {"schema": SCHEMA, "id": None, "ts": store.now_iso(), "type": "code_changed",
+    validate(etype, data)
+    ev = {"schema": SCHEMA, "id": None, "ts": store.now_iso(), "type": etype,
           "campaign": None, "spec_id": None, "project": None, "by": "follower", "data": data}
     return (json.dumps(ev, ensure_ascii=False) if as_json else summary_line(ev)) + "\n"
 

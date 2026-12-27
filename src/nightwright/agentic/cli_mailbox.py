@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 
 import click
 from rich.table import Table
@@ -233,6 +235,43 @@ def _check_needs_user(needs_user, parked, body) -> None:
         raise click.UsageError("empty message text")
 
 
+PREFLIGHT_TIMEOUT_S = 60
+
+
+def _preflight(addr) -> bool:
+    """SPEC-0792 §4: the code on disk loads, reads the config and lists `addr`'s inbox (which
+    moves no cursor). The same environment and root options as this process."""
+    argv = sys.argv[1:]
+    root = argv[:argv.index("mailbox")] if "mailbox" in argv else []
+    try:
+        proc = subprocess.run([sys.executable, "-m", "nightwright", *root, "mailbox", "list",
+                               "--to", addr, "--json"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=PREFLIGHT_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+@mailbox_group.command("wake", hidden=True)
+@click.option("--to", "to", required=True, shell_complete=complete_address)
+@click.option("--json", "as_json", is_flag=True, help="print {woken, why} as JSON")
+@click.pass_obj
+def mailbox_wake(cfg, to, as_json):
+    """Wake the steward session of TO whose mailbox nobody follows (SPEC-0792; run by the
+    runner in a child process)."""
+    try:
+        addr = M.validate_address(cfg, to)
+    except ValueError as e:
+        raise click.ClickException(str(e))
+    from . import steward_wake as SW
+    woken, why = SW.wake_unwatched(cfg, addr)
+    if as_json:
+        _dump_json({"woken": woken, "why": why})
+        return
+    console.print(f"{'woken' if woken else 'not woken'}: {why}", markup=False, highlight=False)
+
+
 @mailbox_group.command("follow")
 @click.option("--to", "to", required=True, shell_complete=complete_address,
               help="inbox to follow")
@@ -241,19 +280,37 @@ def _check_needs_user(needs_user, parked, body) -> None:
 @click.option("--from-start", is_flag=True, help="new reader: start at the first message")
 @click.option("--poll", "poll_s", type=float, default=2.0, show_default=True)
 @click.option("--no-code-watch", is_flag=True,
-              help="never exit when nightwright's code changes (default: print `code_changed` and "
-                   "exit 0 so the Monitor owner re-arms)")
+              help="never restart or exit when nightwright's code changes (default: restart in "
+                   "place and print `code_reloaded`, or print `code_changed` and exit 0 so the "
+                   "Monitor owner re-arms)")
 @click.pass_obj
 def mailbox_follow(cfg, to, as_json, from_start, poll_s, no_code_watch):
     """Stream new messages for TO forever (one line each; cursor persisted; one follower
-    per inbox). Exits with a `code_changed` line when nightwright's code changes."""
+    per inbox). When nightwright's code changes it restarts itself and prints `code_reloaded`, or,
+    when that is not safe, exits with a `code_changed` line."""
     try:
-        M.follow(cfg, to, as_json=as_json, poll_s=poll_s, from_start=from_start,
-                 **({"code_root": None} if no_code_watch else {}))
+        result = M.follow(cfg, to, as_json=as_json, poll_s=poll_s, from_start=from_start,
+                          **({"code_root": None} if no_code_watch
+                             else {"preflight": _preflight}))
     except ValueError as e:
         raise click.ClickException(str(e))
     except KeyboardInterrupt:
-        pass
+        return
+    if isinstance(result, M.Restart):
+        _reexec(cfg, to, result.change, as_json)
+
+
+def _reexec(cfg, to, change, as_json) -> None:
+    """Start the follower again in this process (same pid and stdout, so the Monitor keeps
+    running; the persisted cursor resumes). When that fails, say `code_changed` and return."""
+    sys.stdout.flush()
+    try:
+        os.execv(sys.executable, [sys.executable, "-m", "nightwright", *sys.argv[1:]])
+    except OSError:
+        from . import events as E
+        reader = f"mailbox:{M.validate_address(cfg, to)}"
+        sys.stdout.write(E.code_changed_line(reader, change, as_json=as_json))
+        sys.stdout.flush()
 
 
 @mailbox_group.command("list")

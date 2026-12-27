@@ -25,9 +25,35 @@ def _alive(pid) -> bool:
     return True
 
 
-def wake(cfg, addr, msg_id, *, client=None) -> tuple[bool, str]:
+def placement_env(cfg, addr, environ=None) -> tuple[dict, str | None]:
+    """SPEC-0792: the herdr client's environment for a caller outside herdr (the runner), from the
+    socket and binary of `addr`'s placement. A placement without them leaves the environment as
+    it is, and the second value says why."""
+    env = dict(os.environ if environ is None else environ)
+    rec = CC.herdr_panes(cfg).get(addr) or {}
+    socket, exe = rec.get("socket_path"), rec.get("herdr_bin")
+    if not rec:
+        return env, None                # `wake` says that no session followed from a pane
+    if not socket or not exe:
+        return env, "the placement has no herdr socket or binary (written by an older follower)"
+    env.update(HERDR_ENV="1", HERDR_SOCKET_PATH=str(socket))
+    env["PATH"] = os.pathsep.join(p for p in (os.path.dirname(str(exe)), env.get("PATH")) if p)
+    return env, None
+
+
+def wake_unwatched(cfg, addr) -> tuple[bool, str]:
+    """`nw mailbox wake` (SPEC-0792 §2): `wake` with the fixed line, through the placement's
+    herdr."""
+    env, note = placement_env(cfg, addr)
+    line = (f"nw: nobody is following {addr} while campaigns are open or parked. Arm the mailbox "
+            f"follower (/nw-steward) and keep it armed.")
+    woken, why = wake(cfg, addr, client=H.Client(env=env), line=line)
+    return woken, f"{why}; {note}" if note else why
+
+
+def wake(cfg, addr, msg_id=None, *, client=None, line=None) -> tuple[bool, str]:
     """`(woken, why)` for the steward address `addr`. Never raises; types nothing unless every
-    check passes."""
+    check passes. `line` is typed instead of the sentence about `msg_id`."""
     try:
         if (cfg.get("agentic") or {}).get("steward_wake") is False:
             return False, "agentic.steward_wake is off"
@@ -55,8 +81,8 @@ def wake(cfg, addr, msg_id, *, client=None) -> tuple[bool, str]:
         status = shown.get("agent_status") if isinstance(shown, dict) else None
         if status not in READY:
             return False, f"the agent in pane {pane} is {status or 'unreadable'}, not idle"
-        line = (f"nw: {msg_id} is waiting for {addr}. Arm the mailbox follower (/nw-steward) "
-                f"and answer it.")
+        line = line or (f"nw: {msg_id} is waiting for {addr}. Arm the mailbox follower "
+                        f"(/nw-steward) and answer it.")
         if not client.call(H.pane_run_args(pane, line)):
             return False, f"herdr could not type into pane {pane}"
         return True, f"typed into pane {pane}"

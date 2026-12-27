@@ -549,7 +549,8 @@ def test_cli_watch_handler_lives_only_while_the_command_runs(fake, tmp_path, mon
 
 def test_queue_runner_runproc_never_import_herdr():
     code = ("import sys, nightwright.cli, nightwright.agentic.queue, nightwright.agentic.runner, "
-            "nightwright.agentic.runproc, nightwright.agentic.events, nightwright.agentic.mailbox;"
+            "nightwright.agentic.runproc, nightwright.agentic.events, nightwright.agentic.mailbox, "
+            "nightwright.agentic.steward_watch;"
             "print(sorted(m for m in sys.modules if m.startswith('nightwright.agentic.herdr')))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                          check=True, timeout=120).stdout.strip()

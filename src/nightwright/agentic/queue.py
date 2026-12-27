@@ -8187,6 +8187,8 @@ def tick(cfg, *, stop: threading.Event | None = None, runner=None, admit=True,
         REP.tick(cfg)
         from . import steward_questions as SQ      # SPEC-0718: outside every item lock
         SQ.tick(cfg)
+        from . import steward_watch as SWA         # SPEC-0792: the same
+        SWA.tick(cfg)
     finally:
         if own:
             pool.shutdown()

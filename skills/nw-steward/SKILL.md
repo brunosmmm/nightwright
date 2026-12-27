@@ -53,6 +53,11 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    and a description like "mailbox steward:<Project>". Each stdout line is one
    `nw.message.v1` message and wakes you. The follower holds the reader lock for that
    address, so there is one steward per project. Re-arm on expiry (the cursor resumes).
+   **Never stop the mailbox watch, and never leave it ended, while the project has a campaign
+   that is open or parked, also when you are waiting for the user. When the Monitor ends, arm it
+   again in the same turn** (SPEC-0792).
+   A `code_reloaded` line means the follower restarted itself on new code: do not arm another;
+   re-read the skills named in `skills_changed` (`nw-orient` first).
    The follower also exits after one `code_changed` line (a JSON line whose `type` is
    `code_changed`, not a message) when nightwright's code changes; that is not an error: **re-arm
    the Monitor at once**, with the same command. If `skills_changed` has `nw-steward`,

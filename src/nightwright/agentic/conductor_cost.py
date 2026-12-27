@@ -11,6 +11,7 @@ import fcntl
 import json
 import math
 import os
+import shutil
 import statistics
 from pathlib import Path
 
@@ -57,6 +58,22 @@ def sessions(cfg, reader="conductor") -> list[dict]:
     except OSError:
         return []
     return out
+
+
+def session_alive(row) -> bool:
+    """The `claude_pid` of a sessions.jsonl row runs. A row that stores `claude_start_ticks`
+    (SPEC-0792) is dead when the process's differ: the pid was reused."""
+    pid = row.get("claude_pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError):
+        return False
+    except PermissionError:
+        pass
+    ticks = row.get("claude_start_ticks")
+    return ticks is None or _start_ticks(pid) == ticks
 
 
 def record_session(cfg, reader, env=os.environ, *, source="follower", session_id=None,
@@ -127,13 +144,17 @@ def _start_ticks(pid) -> int | None:
 def record_herdr_pane(cfg, reader, env=os.environ) -> dict | None:
     """When this follower runs inside a herdr pane (`HERDR_ENV=1`), record where:
     `herdr_panes.json[reader] = {pane_id, workspace_id, tab_id, session_id, pid, start_ticks,
-    ts}` (newest wins). Reads only the env; never calls herdr. Returns the record or None."""
+    socket_path, herdr_bin, ts}` (newest wins). The socket and binary let a process without
+    herdr's environment reach this herdr
+    (SPEC-0792). Reads only the env; never calls herdr. Returns the record or None."""
     if env.get("HERDR_ENV") != "1" or not env.get("HERDR_PANE_ID"):
         return None
     pid = os.getpid()
     rec = {"pane_id": env.get("HERDR_PANE_ID"), "workspace_id": env.get("HERDR_WORKSPACE_ID"),
            "tab_id": env.get("HERDR_TAB_ID"), "session_id": env.get("CLAUDE_CODE_SESSION_ID"),
-           "pid": pid, "start_ticks": _start_ticks(pid), "ts": store.now_iso()}
+           "pid": pid, "start_ticks": _start_ticks(pid),
+           "socket_path": env.get("HERDR_SOCKET_PATH"),
+           "herdr_bin": shutil.which("herdr", path=env.get("PATH")), "ts": store.now_iso()}
     d = conductor_dir(cfg)
     d.mkdir(parents=True, exist_ok=True)
     fd = os.open(d / "sessions.jsonl.lock", os.O_RDWR | os.O_CREAT, 0o644)

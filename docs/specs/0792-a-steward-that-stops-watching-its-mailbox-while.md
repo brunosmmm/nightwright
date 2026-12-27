@@ -2,7 +2,7 @@
 id: SPEC-0792
 title: A steward that stops watching its mailbox while campaigns are open or parked is noticed and woken
 short_title: "Wake a steward that stops watching"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -170,27 +170,27 @@ it is answered record it as applied with nothing to carry out.
 
 ## Acceptance criteria
 
-- [ ] With a non-terminal campaign, a live registered steward session and no follower, a lapse of
+- [x] With a non-terminal campaign, a live registered steward session and no follower, a lapse of
       300 s runs one wake; a shorter lapse runs none.
-- [ ] No lapse is recorded when the mailbox is followed, the project has only terminal campaigns, no
+- [x] No lapse is recorded when the mailbox is followed, the project has only terminal campaigns, no
       session is registered, its pid is dead or its start ticks differ, or
       `steward_unfollowed_s` is 0.
-- [ ] A failed wake is retried no sooner than 60 s later; after a successful one there is no other in
+- [x] A failed wake is retried no sooner than 60 s later; after a successful one there is no other in
       the same episode.
-- [ ] `nw mailbox wake`, run without herdr's environment, uses the placement's socket and binary,
+- [x] `nw mailbox wake`, run without herdr's environment, uses the placement's socket and binary,
       types the §2 line only when every `steward_wake` check passes, and reports why when it does not.
-- [ ] A lapse of 900 s files exactly one human-only `steward_unwatched` escalation per project; it
+- [x] A lapse of 900 s files exactly one human-only `steward_unwatched` escalation per project; it
       shows under "Needs you" and hides no park card.
-- [ ] The record is withdrawn on the next tick once the mailbox is followed, the session is gone or
+- [x] The record is withdrawn on the next tick once the mailbox is followed, the session is gone or
       no campaign is left; after a human answer or withdrawal no second one is filed in that episode;
       a new lapse can file again.
-- [ ] The watch changes no campaign's state or park, a failure in it does not stop the tick, and
+- [x] The watch changes no campaign's state or park, a failure in it does not stop the tick, and
       importing it loads no herdr module.
-- [ ] On a safe code change `nw mailbox follow` prints `code_reloaded` with `skills_changed`, keeps
+- [x] On a safe code change `nw mailbox follow` prints `code_reloaded` with `skills_changed`, keeps
       its pid, and delivers a message sent afterwards, without repeating earlier ones; with a failed
       diff, a changed `pyproject.toml`, a failing preflight or a failing `execv` it prints
       `code_changed` and exits 0.
-- [ ] Both skills say what §5 says.
+- [x] Both skills say what §5 says.
 - [ ] (post-merge) A live steward session whose follower was stopped is woken by the runner through
       herdr and arms the follower again. Check: in a steward pane confirm its entry in
       `herdr_panes.json` has `socket_path` and `herdr_bin`, stop its follower while a campaign of the
@@ -221,6 +221,47 @@ it is answered record it as applied with nothing to carry out.
 - **Manual verification:** none before merge; the live herdr check is the post-merge criterion.
 - **Regression guard:** the project's gates pass.
 
+### Test record (2026-12-27)
+
+`uv run pytest -q` on `tests/test_steward_watch.py`, `tests/test_mailbox_follow_reload_e2e.py`,
+`tests/test_herdr.py`, `tests/test_herdr_autowatch.py`, `tests/test_agentic_mailbox.py`,
+`tests/test_steward_questions.py`, `tests/test_agentic_events.py`, `tests/test_cli_startup.py`,
+`tests/test_console_piped.py`, `tests/test_speed_caches.py` and `tests/test_test_waits.py`: all
+passed (two opt-in tests that need a real herdr are skipped). `python3 tools/test_tiers.py --check`
+and `python3 tools/spec_lint.py` exit 0. The affected tests were left to gating. No manual step
+before merge; the post-merge criterion is not run.
+
+- AC1: `tests/test_steward_watch.py::test_wake_runs_at_300s_and_not_before`
+- AC2: `tests/test_steward_watch.py::test_no_lapse_is_recorded`
+- AC3: `tests/test_steward_watch.py::test_failed_wake_retries_after_60s_and_success_is_final`
+- AC4: `tests/test_steward_watch.py::test_wake_command_uses_the_placement_socket_and_binary`,
+  `tests/test_steward_watch.py::test_wake_command_types_nothing_and_says_why`,
+  `tests/test_steward_watch.py::test_wake_command_reports_an_older_placement`
+- AC5: `tests/test_steward_watch.py::test_item_at_900s_with_its_text_and_options`,
+  `tests/test_steward_watch.py::test_item_shows_under_needs_you_and_hides_no_park_card`,
+  `tests/test_steward_watch.py::test_item_delay_settings`
+- AC6: `tests/test_steward_watch.py::test_record_is_withdrawn_when_the_lapse_ends`,
+  `tests/test_steward_watch.py::test_no_second_record_in_an_episode_but_one_in_the_next`
+- AC7: `tests/test_steward_watch.py::test_the_watch_changes_no_campaign`,
+  `tests/test_steward_watch.py::test_a_failing_scan_is_journaled_and_retried`,
+  `tests/test_steward_watch.py::test_importing_the_watch_loads_no_herdr_module`
+- AC8: `tests/test_mailbox_follow_reload_e2e.py::test_follower_restarts_in_place_then_exits_on_broken_code`,
+  `tests/test_steward_watch.py::test_unsafe_change_exits_with_code_changed`,
+  `tests/test_steward_watch.py::test_cli_reexecutes_or_says_code_changed`
+- AC9: `tests/test_steward_watch.py::test_skills_say_what_the_spec_says`
+
+### As shipped
+
+As designed, with these additions from the spec review:
+
+- The tick looks at the union of the projects with non-terminal campaigns, the state file's entries
+  and the open `steward_unwatched` records. An open record is found by kind and project: it is
+  adopted into a lapse's entry instead of filing a second one, and withdrawn when its project has no
+  lapse, with or without an entry, also when `steward_unfollowed_s` is 0.
+- An entry also holds `seen_at`. One not seen for more than `steward_unfollowed_s` is treated as
+  ended: `since`, `tried_at` and `woken_at` start again and the open record is kept. A runner tick
+  held longer than that (a long close gate) therefore delays the wake.
+
 ## Rollout / migration
 
 No data migration: the state file and the placement keys are new and optional. Followers running at
@@ -234,10 +275,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -246,12 +246,35 @@ def summary_line(m: dict, names=None) -> str:
     return f"{m['id']} {m['kind']} from={m['from']}{camp}{re}: {m['text']}".replace("\n", " ")
 
 
+class Restart(int):
+    """`follow`'s result when the caller must re-execute the follower on the new code
+    (SPEC-0792): the number of messages printed, plus the `change` the watcher reported."""
+
+    def __new__(cls, printed, change):
+        self = super().__new__(cls, printed)
+        self.change = change
+        return self
+
+
+def _safe_to_restart(change, addr, preflight) -> bool:
+    """SPEC-0792 §4: the changed paths are known, the dependencies are the same and the new code
+    passes the preflight. git lists `pyproject.toml` first, so the cut of `paths` keeps it."""
+    if preflight is None or change.get("diff_failed") or "pyproject.toml" in change["paths"]:
+        return False
+    try:
+        return bool(preflight(addr))
+    except Exception:                                    # noqa: BLE001 - exit, do not die
+        return False
+
+
 def follow(cfg, addr, *, as_json=True, poll_s=2, out=None, max_events=None, stop=None,
-           from_start=False, code_root=CW.AUTO, code_check_s=None) -> int:
+           from_start=False, code_root=CW.AUTO, code_check_s=None, preflight=None) -> int:
     """Stream new messages for `addr` forever (one line each), holding the reader lock and
     advancing the cursor after each printed message. A new reader starts at the current end
     unless `from_start`. Returns the number printed. When nightwright's code changes (SPEC-0231) it
-    prints one `code_changed` envelope and returns; `code_root=None` turns that watch off."""
+    prints one `code_changed` envelope and returns; `code_root=None` turns that watch off.
+    With a `preflight` (SPEC-0792), a change that is safe to take over prints `code_reloaded`
+    instead and returns a `Restart`."""
     addr = validate_address(cfg, addr)
     out = out or sys.stdout
     reader = f"mailbox:{addr}"
@@ -268,7 +291,9 @@ def follow(cfg, addr, *, as_json=True, poll_s=2, out=None, max_events=None, stop
                 pid = os.environ.get("CLAUDE_PID") or ""
                 conductor_cost.record_session(
                     cfg, addr, os.environ, refresh=True,
-                    extra={"claude_pid": int(pid)} if pid.isdigit() else None)
+                    extra={"claude_pid": int(pid),       # SPEC-0792: a reused pid is not alive
+                           "claude_start_ticks": conductor_cost._start_ticks(int(pid))}
+                    if pid.isdigit() else None)
             except Exception:                    # never stops the follower
                 pass
         watcher = CW.Watcher(CW.code_checkout() if code_root is CW.AUTO else code_root,
@@ -292,9 +317,12 @@ def follow(cfg, addr, *, as_json=True, poll_s=2, out=None, max_events=None, stop
                     return printed
             change = watcher.poll(time.monotonic())
             if change:
-                out.write(E.code_changed_line(reader, change, as_json=as_json))
+                restart = _safe_to_restart(change, addr, preflight)
+                out.write(E.code_changed_line(
+                    reader, change, as_json=as_json,
+                    etype="code_reloaded" if restart else "code_changed"))
                 out.flush()
-                return printed
+                return Restart(printed, change) if restart else printed
             if stop is not None and stop():
                 return printed
             time.sleep(poll_s)
