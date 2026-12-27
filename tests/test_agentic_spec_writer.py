@@ -846,9 +846,12 @@ def test_epic_child_is_written_with_the_parent_and_the_prompt_names_the_epic(tmp
     cfg, repo, iid, cid = start(tmp_path, monkeypatch,
                                 lambda i: [spec_written(101, i, epic="SPEC-0100")],
                                 epic="SPEC-0100")
+    near = OW.add_idea(cfg, "The other half", project=S.read_state(cfg, cid)["project"],
+                       epic="SPEC-0100")[2]                         # SPEC-0734
     Q.tick(cfg)
     in_review(cfg, cid)
     p = prompt(cfg, cid)
+    assert "Ideas already filed next to this one" in p and f"- {near} — The other half" in p
     assert "The big epic" in p and "SPEC-0099: Sibling child" in p and "parent: SPEC-0100" in p
     text = (wtree(cfg, cid) / "docs/specs/0101-add-a-thing.md").read_text()
     assert "parent: SPEC-0100" in text

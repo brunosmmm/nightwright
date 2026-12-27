@@ -34,6 +34,11 @@ GROUP_MARKER = "nwfug:"                                     # does not contain M
 # match both, writers use the `nw` spelling only.
 LEGACY_MARKER, LEGACY_GROUP_MARKER = "wtfu:", "wtfug:"
 GROUP_MARKERS = (GROUP_MARKER, LEGACY_GROUP_MARKER)
+
+
+def is_follow_up(title: str) -> bool:
+    """An idea the review filed itself: its heading starts with a marker."""
+    return title.startswith((MARKER, LEGACY_MARKER, *GROUP_MARKERS))
 TITLE_MAX, DETAIL_MAX, SLOT_MAX, FILES_MAX = 120, 200, 80, 5
 FILED_SEVERITIES = ("major", "minor")
 

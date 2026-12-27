@@ -1065,6 +1065,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0727](./specs/0727-nw-links-check-report-campaigns-and-breakdown.md) | nw links check: report campaigns and Breakdown lines that name a missing spec or idea | feature | done | — | 2026-12-27 |
 | [SPEC-0731](./specs/0731-roadmap-keeps-review-follow-ups-off-the-map.md) | Roadmap: automatic review follow-ups stay in the ideas list, not on the map | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0732](./specs/0732-spec-status-finds-a-spec-on-a-campaign-branch.md) | nw spec status finds a spec that is only on a campaign branch | feature | done | — | 2026-12-27 |
+| [SPEC-0734](./specs/0734-a-split-part-uses-the-idea-that-already-holds-it.md) | A split-off part uses the idea that already holds it | feature | done | M9: agentic workflow | 2026-12-27 |
 
 ## Superseded / rejected
 

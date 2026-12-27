@@ -17,6 +17,7 @@ from .. import specs as SP
 from ..spec_links import NONE, link_value, raw_value
 from . import close as CL
 from . import escalations as ESC
+from . import followups as FU
 from . import gitops as git
 from . import project as P
 from . import queue as Q
@@ -190,6 +191,64 @@ def _idea_of(rec: dict, part: dict) -> str | None:
     return (rec["parts"].get(part["key"]) or {}).get("idea_id")
 
 
+# ---- ideas that already hold a part (SPEC-0734) ---------------------------------------------
+
+LISTED_MAX = 40
+
+
+def _linked(state: dict, epic: str | None, task) -> bool:
+    """`task` waits on this campaign's idea or spec, or is under the same epic."""
+    own = {Q._canon_id(i) for i in (Q._idea_id_of(state), _spec_id(state)) if i}
+    return bool(own & {Q._canon_id(r) for r in Q._idea_after_refs(task)}
+                or epic and link_value(task.properties, "EPIC") == epic)
+
+
+def _written_by_hand(state: dict, part: dict, epic: str | None, tasks: list):
+    """The one idea a person already filed for `part`: same project, linked to this work, and its
+    heading, or the heading up to a colon, is the part's title. None when there is no such idea or
+    more than one."""
+    def names(task):
+        heading = task.heading or ""
+        return {SM._title_key(heading), SM._title_key(heading.partition(":")[0])}
+
+    own = Q._canon_id(Q._idea_id_of(state) or "")
+    found = [t for t in tasks
+             if (t.properties.get("PROJECT") or "") == part["project"]
+             and not t.properties.get("REMAINDER") and Q._canon_id(_id_of(t)) != own
+             and (Q.idea_is_open(t) or t.properties.get("SPEC")) and t.state != "DROPPED"
+             and part["key"] in names(t) and _linked(state, epic, t)]
+    return found[0] if len(found) == 1 else None
+
+
+def planned_text(cfg, state: dict) -> str | None:
+    """For the spec writer: the unfinished ideas linked to this work, with or without a spec, so that
+    scope one of them holds is not split off a second time. Nothing for a public request's spec."""
+    idea = state.get("idea") or {}
+    if idea.get("request_only") or idea.get("source_request"):
+        return None
+    epic = (idea.get("epic") or "").strip()
+    epic = None if epic == NONE else epic or None
+    own = Q._canon_id(Q._idea_id_of(state) or "")
+    tasks = [t for t in Q._ideas(cfg)
+             if (t.properties.get("PROJECT") or "") == _project(state)
+             and t.state in ("IDEA", "INCUBATE", "SPECCED")
+             and Q._canon_id(_id_of(t)) != own and not FU.is_follow_up(t.heading or "")
+             and _linked(state, epic, t)]
+    if not tasks:
+        return None
+    # the ideas that wait on this work first, then the newest
+    tasks.sort(key=lambda t: (not _linked(state, None, t), -int(_id_of(t).rpartition("-")[2])))
+    lines = [f"- {_id_of(t)} — {' '.join((t.heading or '').split())[:200]}"
+             + (f" ({t.properties['SPEC']})" if t.properties.get("SPEC") else "")
+             for t in tasks[:LISTED_MAX]]
+    return ("## Ideas already filed next to this one\n\n"
+            "They are planned or being built separately. If one of them holds scope you leave out, "
+            "do not describe that scope as a new `## Split remainders` line: write "
+            "`- IDEA-NNN — TITLE — SCOPE` with its id, or leave it to Non-goals when it is not a "
+            "part of this idea. Do not design what another idea here covers.\n\n"
+            + "\n".join(lines))
+
+
 # ---- filing ---------------------------------------------------------------------------------
 
 def _filed_after(state: dict, part: dict, parts: dict, rec: dict) -> str:
@@ -209,8 +268,14 @@ def _file_one(cfg, state: dict, front: dict, part: dict, after: str) -> str:
         epic = sid if front.get("kind") == "epic" else link_value(front, "parent")
     with OW.org_write_lock(cfg):
         markers = _markers(state, front, title_key)
-        found = next((t for t in _fresh_ideas(cfg)
+        tasks = _fresh_ideas(cfg)
+        found = next((t for t in tasks
                       if t.properties.get("REMAINDER") in markers), None)
+        if found is None:
+            found = _written_by_hand(state, part, epic, tasks)
+            if found is not None:           # from now on this campaign's part, as if filed here
+                OW.set_property(cfg, found, "REMAINDER", f"{sid} {title_key}")
+                ORG.invalidate_tasks_cache()
         if found is not None:
             idea_id = _id_of(found)
             if not EX.idea_summary_text(cfg, found):

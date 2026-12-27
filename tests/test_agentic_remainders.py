@@ -329,6 +329,67 @@ def test_reuse_through_supersedes_and_an_abandoned_part_stays_so(world):
     assert RM.load(w.cfg, CID)["parts"]["lane layout"]["skipped"]
 
 
+def _hand(w, heading, **props):
+    """An idea a person filed, with no `:REMAINDER:`."""
+    extra = [(k.upper(), v) for k, v in props.items() if k not in ("project", "epic")]
+    return RM.OW.add_idea(w.cfg, heading, project=props.get("project", "demo"),
+                          epic=props.get("epic"), extra_props=extra)[2]
+
+
+@pytest.mark.parametrize("link", ["after", "epic"])
+def test_an_idea_a_person_filed_for_a_part_is_used(world, link):
+    """SPEC-0734"""
+    w = world()
+    own = _hand(w, "This work")
+    w.set_state("IMPLEMENTING", idea={"id": own})
+    iid = _hand(w, f"{LANES}: with an undo (part 2)", **{link: own if link == "after" else "SPEC-0600"})
+    w.start()
+    assert {i.properties["ID"] for i in w.ideas().values()} == {own, iid}
+    assert RM.load(w.cfg, CID)["parts"]["lane layout"]["idea_id"] == iid
+    w.start()
+    assert len(w.ideas()) == 2 and len(w.parts()) == 1
+
+
+@pytest.mark.parametrize("heading,props", [
+    (f"{LANES}: x", {}),                                            # linked to nothing here
+    (f"{LANES}: x", {"epic": "SPEC-0601"}),                         # another epic
+    (f"{LANES}: x", {"epic": "SPEC-0600", "project": "other"}),     # another project
+    (f"{LANES} and more", {"epic": "SPEC-0600"}),                   # another title
+    (f"{LANES}: x", {"epic": "SPEC-0600", "remainder": "SPEC-0400 lane layout"}),
+])
+def test_an_unrelated_idea_is_not_taken_for_the_part(world, heading, props):
+    w = world()
+    _hand(w, heading, **props)
+    w.start()
+    assert set(w.ideas()) == {heading, LANES}
+
+
+def test_two_ideas_for_one_part_are_not_guessed_between(world):
+    w = world()
+    for tail in ("a", "b"):
+        _hand(w, f"{LANES}: {tail}", epic="SPEC-0600")
+    w.start()
+    assert LANES in w.ideas() and len(w.ideas()) == 3
+
+
+def test_the_writer_sees_the_ideas_filed_next_to_its_own(world):
+    w = world()
+    own = _hand(w, "This work", epic="SPEC-0600")
+    near = _hand(w, "Same epic", epic="SPEC-0600")
+    waits = _hand(w, "Waits on this work", after=own)
+    built = _hand(w, "Being built", epic="SPEC-0600", spec="SPEC-0700")
+    _hand(w, "Another epic", epic="SPEC-0601")
+    _hand(w, "nwfug:C-1 [SPEC-0001] review follow-ups", epic="SPEC-0600")
+    ORG.invalidate_tasks_cache()
+    state = {"kind": "idea", "project": "demo", "idea": {"id": own, "epic": "SPEC-0600"}}
+    lines = [ln for ln in RM.planned_text(w.cfg, state).splitlines() if ln.startswith("- ")]
+    assert lines == [f"- {waits} — Waits on this work",
+                     f"- {built} — Being built (SPEC-0700)", f"- {near} — Same epic"]
+    state["idea"]["source_request"] = "REQ-1"                       # a public spec: nothing private
+    assert RM.planned_text(w.cfg, state) is None
+    assert RM.planned_text(w.cfg, {"project": "demo", "idea": {"id": near, "epic": "none"}}) is None
+
+
 def test_needs_across_projects(world):
     lines = ("- First — a (needs: none)\n"
              "- Second — b (project: other) (needs: First)\n"

@@ -3358,6 +3358,8 @@ def _prepare_spec_write(ctx: _Ctx, state: dict) -> dict:
         PA.carry_note(ctx.cfg, state)
     brief = state.get("pending_brief")
     spec_id = SW.spec_id_of(number)
+    from . import remainders as RMD
+    planned = RMD.planned_text(ctx.cfg, state)                  # SPEC-0734
     extra = {}
     if mode == "split":
         extra = {"spec_text": _read_text(worktree / state["split"]["original_rel"]),
@@ -3370,7 +3372,7 @@ def _prepare_spec_write(ctx: _Ctx, state: dict) -> dict:
         "schema_text": _read_text(worktree / "docs" / "specs" / "SCHEMA.md"),
         "write_problems": SW.write_problems_text(brief),
         "write_rules": SW.write_rules(mode, sw, idea, brief),
-        "epic_text": epic_text,
+        "epic_text": "\n\n".join(t for t in (epic_text, planned) if t) or None,
         **extra,
     }
 
