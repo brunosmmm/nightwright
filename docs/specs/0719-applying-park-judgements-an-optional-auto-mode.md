@@ -281,7 +281,7 @@ recorded before this change can be applied if it is still current.
 
 ## Split remainders
 
-- Apply and undo the rework park judgement — `rework` resumes to `SPEC_WRITING` with a note, only
+- IDEA-1761 — Apply and undo the rework park judgement — `rework` resumes to `SPEC_WRITING` with a note, only
   for a spec not on the base branch. While it is unaccepted, the `SPEC_REVIEW` request carries the
   judge's reason, the named criteria and their text before the rewrite, and has the reviewer
   report as `must_fix` any criterion that is weaker, replaced or no longer asks for the same
@@ -292,7 +292,7 @@ recorded before this change can be applied if it is still current.
   same text, and the Test plan unchanged unless a named criterion requires it, which review
   checks. The spec-change guard's copy becomes the accepted one. Undo restores the spec and that
   copy, then follows the `judgement_undone` rule. (needs: this)
-- Park judge auto mode — `mode: auto` and an `apply` list of `defer`, `implement`, `rework`
+- IDEA-1762 — Park judge auto mode — `mode: auto` and an `apply` list of `defer`, `implement`, `rework`
   (empty by default; a bad value reads as empty), a restart-safe tick apply step, and blockers
   `mode`, `not_listed` and `auto_stopped` (after any undo) that bind the queue and the conductor;
   only `--by human` skips them, and `not_human` is relaxed only that far. Unmarked criteria are
