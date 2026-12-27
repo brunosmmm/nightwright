@@ -21,7 +21,9 @@ MAP_DIR = "docs/specs/map"
 MAP_FILE = "_map.yaml"
 BIG = 400                                                # lines: an unplaced new file that fails
 KINDS = ("part", "store", "outside")
-_MAP_KEYS = ("title", "covers", "pictures")
+SYSTEM = "system"                                        # the view of the whole system in `rows`
+ACROSS = 4                                               # places in a row of `rows`
+_MAP_KEYS = ("title", "covers", "pictures", "rows", "quiet")
 _ENTRY_KEYS = ("name", "does", "in", "kind", "uses", "owns")
 
 
@@ -82,9 +84,71 @@ def _mapping(data: bytes):
     return doc, None
 
 
+def _rows(value, named, inner, bad):
+    """SPEC-0805: `rows` as `{view: [[name or ""]]}`; what cannot be used is reported."""
+    if value is None:
+        return {}
+    shape = "'rows' must map a view to a list of rows, each a list of names and ~"
+    if not isinstance(value, dict):
+        bad(shape)
+        return {}
+    out = {}
+    for view, rows in value.items():
+        if view != SYSTEM and view not in named:
+            bad(f"'rows' view '{view}' names no entry")
+            continue
+        if not isinstance(rows, list):
+            bad(shape)
+            continue
+        out[view], seen = [], set()
+        for row in rows:
+            if not isinstance(row, list):
+                bad(shape)
+                continue
+            if len(row) > ACROSS:
+                bad(f"'rows' of '{view}': a row has more than {ACROSS} places")
+            places = []
+            for name in row[:ACROSS]:
+                if name is not None and not isinstance(name, str):
+                    bad(shape)
+                    name = None
+                elif name and name not in named:
+                    bad(f"'rows' of '{view}' names no entry: '{name}'")
+                    name = None
+                elif name in seen:
+                    bad(f"'rows' of '{view}' names '{name}' twice")
+                    name = None
+                if name:
+                    seen.add(name)
+                places.append(name or "")
+            out[view].append(places)
+    # a view of an entry with nothing inside it is never shown
+    return {view: rows for view, rows in out.items() if view == SYSTEM or view in inner}
+
+
+def _quiet(value, named, bad):
+    """SPEC-0805: `quiet` as `[[from, to]]`, each one of the `uses` of `from`."""
+    if value is None:
+        return []
+    shape = "'quiet' must be a list of pairs of names"
+    if not isinstance(value, list):
+        bad(shape)
+        return []
+    out = []
+    for pair in value:
+        if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(n, str) for n in pair)):
+            bad(shape)
+        elif pair[0] not in named or pair[1] not in named[pair[0]]["uses"]:
+            bad(f"'quiet' pair '{pair[0]}', '{pair[1]}' matches no `uses`")
+        else:
+            out.append(list(pair))
+    return out
+
+
 def _parse(files):
     """The map in `files`, `{file name: bytes}` of the `*.yaml` files of the map folder."""
     title, covers, entries, problems = None, [], [], []
+    drawing = {}                                         # `rows` and `quiet`, read after the entries
 
     def bad(name, message):
         problems.append(f"{MAP_DIR}/{name}: {message}")
@@ -102,6 +166,7 @@ def _parse(files):
             bad(MAP_FILE, why)
         else:
             unknown(MAP_FILE, doc, _MAP_KEYS)
+            drawing = doc
             title = doc.get("title")
             if title is not None and not isinstance(title, str):
                 bad(MAP_FILE, "'title' must be text")
@@ -176,7 +241,10 @@ def _parse(files):
                 bad(e["file"], f"'uses' names no entry: '{other}'")
         if e["kind"] == "part" and not e["owns"] and e["name"] not in inner:
             bad(e["file"], "a part needs 'owns', or other entries 'in' it")
-    return {"title": title, "covers": covers, "entries": entries, "problems": problems}
+    rows = _rows(drawing.get("rows"), named, inner, lambda m: bad(MAP_FILE, m))
+    quiet = _quiet(drawing.get("quiet"), named, lambda m: bad(MAP_FILE, m))
+    return {"title": title, "covers": covers, "entries": entries, "rows": rows, "quiet": quiet,
+            "problems": problems}
 
 
 def _map_files(root):
@@ -187,7 +255,8 @@ def _map_files(root):
 
 
 def load_map(root):
-    """The project's map (`title`, `covers`, `entries`, `problems`), or None when it has none."""
+    """The project's map (`title`, `covers`, `entries`, `rows`, `quiet`, `problems`), or None when
+    it has none."""
     files = _map_files(root)
     return _parse(files) if files else None
 

@@ -9,11 +9,14 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
 from fixtures.dashboard_data import DRILL, seed_drill, seed_flow
+from nightwright import system_map
 from nightwright.agentic.dashboard import campaign as CP
+from nightwright.agentic.dashboard import ideas_build as IB
 from nightwright.agentic.dashboard import snapshot as SN
 from waits import WAIT_S
 
@@ -1849,3 +1852,142 @@ def test_the_narrow_picture_rules_stay_inside_the_media_query():
     end = css.index("\n}", start)
     for name in ("var(--u)", "var(--c)", ".g.few", ".g.one", ".lb.far", ".lb.vt { max-width"):
         assert name in css[start:end] and name not in css[:start] + css[end:], name
+
+
+# SPEC-0805: the repository's own map. Each view is opened in the same page, one after another.
+OWN_MAP_VIEWS = [["", None], ["/Dashboard", None], ["/Command%20line%20and%20terminal%20app", None],
+                 ["/Agent%20runs", None], ["/Tests", None], ["/Agent%20runs/inside", "Agent runs"],
+                 ["/Launcher", "Agent runs"]]
+
+OWN_MAP_MEASURE = """
+var results = [], wanted = %s;
+function measureView() {
+  var d = document.documentElement, view = document.querySelector("#ideas .mapv");
+  var frame = view.querySelector(".frame"), g = frame.querySelector(".g"), svg = g.querySelector("svg");
+  frame.scrollLeft = 0;
+  var F = frame.getBoundingClientRect(), O = svg.getBoundingClientRect();
+  var rect = function (r) { return [r.left - F.left, r.top - F.top, r.right - F.left, r.bottom - F.top]; };
+  var boxes = {};
+  g.querySelectorAll(".bx").forEach(function (b) {
+    boxes[b.querySelector("b").textContent] = rect(b.getBoundingClientRect());
+  });
+  var paths = Array.from(svg.querySelectorAll("path.w"), function (p) {
+    var n = p.getTotalLength(), points = [];
+    for (var s = 0; s < n; s += 1.5) points.push(p.getPointAtLength(s));
+    points.push(p.getPointAtLength(n));
+    return { d: p.getAttribute("d"), points: points.map(function (q) {
+      return [q.x + O.left - F.left, q.y + O.top - F.top]; }) };
+  });
+  results.push({ view: d.clientWidth, scroll: d.scrollWidth, width: frame.clientWidth,
+    content: frame.scrollWidth, height: frame.clientHeight, boxes: boxes, paths: paths,
+    tips: svg.querySelectorAll("path.tp").length,
+    labels: Array.from(g.querySelectorAll(".lb"), function (l) {
+      return { text: l.textContent, at: rect(l.getBoundingClientRect()), height: l.offsetHeight };
+    }) });
+}
+function step(i) {
+  if (i) location.hash = "#/ideas/map/nightwright" + wanted[i];
+  setTimeout(function () {
+    measureView();
+    if (i + 1 < wanted.length) return step(i + 1);
+    var out = document.body.appendChild(document.createElement("pre"));
+    out.id = "layout";
+    out.textContent = JSON.stringify(results);
+    if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+  }, 300);
+}
+step(0);
+""" % json.dumps([v[0] for v in OWN_MAP_VIEWS])
+
+
+def own_map():
+    """The (list, map document) of this repository's `docs/specs/map/`."""
+    found = system_map.load_map(Path(__file__).parents[1])
+    assert found["problems"] == []
+    doc = IB._map_doc("nightwright", found, [], [], {})
+    listing = {"built_at": "2026-12-27T11:00:00", "error": "none", "restored": False, "ideas": [],
+               "specs": {}, "project_slots": {}, "projects": [], "activity": [],
+               "maps": {"nightwright": {"title": doc["title"],
+                                        "parts": [e["name"] for e in doc["entries"]]}}}
+    return listing, {"id": "map/nightwright", **doc}
+
+
+def shown_links(doc, inside, selected):
+    """The `uses` a view of the map document draws an arrow for."""
+    names = {e["name"] for e in doc["entries"] if e["in"] == (inside or "none")}
+    out = []
+    for e in doc["entries"]:
+        for to, label in e["uses"].items():
+            a, b = e["name"] in names, to in names
+            drawn = (a and b) if inside is None else (a or b)
+            if drawn and ([e["name"], to] not in doc["quiet"] or selected in (e["name"], to)):
+                out.append((e["name"], to, label))
+    return out
+
+
+def overlaps(a, b):
+    return a[0] < b[2] - 0.5 and b[0] < a[2] - 0.5 and a[1] < b[3] - 0.5 and b[1] < a[3] - 0.5
+
+
+@pytest.mark.parametrize("width", [1440, 1300, 390])
+def test_the_repositorys_map_is_drawn_without_crossed_boxes_or_covered_labels(header_snapshot,
+                                                                              tmp_path, width):
+    """SPEC-0805: every shown link has its arrow and label, no arrow passes through a box,
+    neighbors are joined by a straight line and every label is whole, on one line and clear."""
+    listing, doc = own_map()
+    (tmp_path / "map.html").write_text(
+        page(header_snapshot, OWN_MAP_MEASURE, idea=(listing, doc)), encoding="utf-8")
+    frame = tmp_path / f"frame{width}.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="map.html" style="border:0;width:{width}px;height:900px"></iframe></body>',
+        encoding="utf-8")
+    views = measure(frame, max(width, 800))
+    assert len(views) == len(OWN_MAP_VIEWS)
+    wrong = []
+    for (address, inside), got in zip(OWN_MAP_VIEWS, views):
+        selected = unquote(address.split("/")[1]) if address and not address.endswith("inside") else None
+        links, boxes = shown_links(doc, inside, selected), got["boxes"]
+
+        def bad(*what, here=address or "/"):
+            wrong.append((here, *what))
+
+        assert len(got["paths"]) == got["tips"] == len(links), (address, links, got["paths"])
+        assert [l["text"] for l in got["labels"]] == [label for _, _, label in links if label]
+        for (a, b, label), path in zip(links, got["paths"]):
+            for name, box in boxes.items():
+                if any(box[0] + 1 < x < box[2] - 1 and box[1] + 1 < y < box[3] - 1
+                       for x, y in path["points"]):
+                    bad("arrow through a box", a, b, name)
+            ends = [path["points"][0], path["points"][-1]]
+            near = [{n for n, r in boxes.items()
+                     if r[0] - 6 <= x <= r[2] + 6 and r[1] - 6 <= y <= r[3] + 6} for x, y in ends]
+            if not (a in near[0] and b in near[1] or b in near[0] and a in near[1]):
+                bad("arrow not at its boxes", a, b, path["d"])
+            A, B = boxes[a], boxes[b]
+            gap = max(B[0] - A[2], A[0] - B[2])
+            if abs(A[1] - B[1]) < 1 and gap < A[2] - A[0]:          # side by side in a row
+                if not re.fullmatch(r"M[\d.]+ [\d.]+H[\d.]+", path["d"]):
+                    bad("neighbors without a straight line", a, b, path["d"])
+        for i, label in enumerate(got["labels"]):
+            left, top, right, bottom = label["at"]
+            if label["height"] > 22:
+                bad("label on two lines", label["text"])
+            if left < 0 or top < 0 or right > got["content"] or bottom > got["height"]:
+                bad("label outside the drawing", label["text"], label["at"])
+            bad_boxes = [n for n, r in boxes.items() if overlaps(label["at"], r)]
+            if bad_boxes:
+                bad("label on a box", label["text"], bad_boxes)
+            for other in got["labels"][i + 1:]:
+                if overlaps(label["at"], other["at"]):
+                    bad("labels on each other", label["text"], other["text"])
+        if got["scroll"] > got["view"]:
+            bad("the page scrolls sideways", got["scroll"])
+        if width < 760:
+            if not (got["content"] > got["width"] and min(r[0] for r in boxes.values()) <= 1):
+                bad("phone frame", got["content"], got["width"], min(r[0] for r in boxes.values()))
+        elif got["content"] > got["width"]:
+            bad("the drawing scrolls", got["content"], got["width"])
+    assert not wrong, "\n".join(map(str, wrong))

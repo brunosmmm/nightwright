@@ -271,6 +271,59 @@ const narrow = (pairs, names) => {
            place: got.boxes.map((b) => b.style.gridColumn) };
 };
 
+/* SPEC-0805 */
+test("placing by rows: empty places stay empty, a row with nothing drawn leaves no gap", () => {
+  const got = P.placeRows(["a", "b", "c"], [["a", "", "b"], ["gone", ""], [], ["", "c"]]);
+  assert.deepEqual(places(got), { a: [1, 1], b: [5, 1], c: [3, 2] });    /* half columns, not centered */
+  assert.equal(got.cols, 3);
+  assert.equal(P.placeRows(["a"], [["", "", "", "a"]]).cols, 4);
+  assert.deepEqual(places(P.placeRows(["a"], [["", "a"]])), { a: [3, 1] });
+  assert.deepEqual(places(P.placeRows(["a", "b"], [["a"], ["a", "b"]])), { a: [1, 1], b: [3, 2] });
+});
+
+test("placing by rows: names the rows do not hold follow below, four in a row, in drawn order", () => {
+  const got = P.placeRows(["u", "a", "v", "w", "x", "y"], [["", "a"]]);
+  assert.deepEqual(places(got), { a: [3, 1], u: [1, 2], v: [3, 2], w: [5, 2], x: [7, 2], y: [1, 3] });
+  assert.equal(got.cols, 4);
+  assert.deepEqual(places(P.placeRows(["a", "b"], [["gone"]])), { a: [1, 1], b: [3, 1] });   /* no empty row */
+});
+
+const system = (links, rows, show) => {
+  const items = ["A", "B", "C"].map((name) => ({ name, kind: "part" }));
+  const made = P.createPictures(doc()).map(items, links, () => {}, () => {}, show, rows);
+  made.wire();
+  return { g: made.node.find(has("g"))[0],
+           at: made.node.find(has("bx")).map((b) => [b.style.gridColumn, b.style.gridRow]),
+           lines: made.node.find((e) => e.tag === "path" && /^w\b/.test(e.attrs.class)).map((p) => p.attrs.d),
+           labels: texts(made.node.find(has("lb"))) };
+};
+
+test("the system map: rows place the boxes, without them `layout` does", () => {
+  const uses = [["A", "B", "to b"], ["B", "C", "to c"]];
+  const by = system(uses, [["C"], ["B", "A"]]);
+  assert.deepEqual(by.at, [["3 / span 2", "2"], ["1 / span 2", "2"], ["1 / span 2", "1"]]);
+  const at = P.layout(["A", "B", "C"], uses).at;
+  assert.deepEqual(system(uses, null).at, ["A", "B", "C"].map((n) => [at.get(n)[0] + " / span 2", String(at.get(n)[1])]));
+  assert.ok(by.g.classList.contains("map"));
+  const picture = drawn(change()).frame.find(has("g"))[0];
+  assert.ok(!picture.classList.contains("map"));                         /* a spec's picture is not one */
+});
+
+test("the system map: neighbors in a row are joined by one straight horizontal line", () => {
+  const got = system([["A", "B", "to b"], ["C", "B", "back"]], [["A", "B", "C"]]);
+  assert.equal(got.lines.length, 2);
+  got.lines.forEach((d) => assert.match(d, /^M[\d.]+ [\d.]+H[\d.]+$/));
+});
+
+test("the system map: only shown links get an arrow and a label, and the places count all links", () => {
+  const uses = [["A", "B", "to b"], ["B", "C", "to c"], ["C", "A", "up"]];
+  const all = system(uses, null), some = system(uses, null, uses.slice(0, 1));
+  assert.deepEqual([some.lines.length, some.labels], [1, ["to b"]]);
+  assert.deepEqual(some.at, all.at);
+  assert.deepEqual(["map", "chain", "few", "one", "lane"].map((c) => some.g.classList.contains(c)),
+                   ["map", "chain", "few", "one", "lane"].map((c) => all.g.classList.contains(c)));
+});
+
 test("a narrow screen gets the occupied columns, each box's place in them and the classes", () => {
   const shape = narrow(links("ac", "bc", "cd"));                    /* the names are a, c, b, d */
   assert.deepEqual([shape.u, shape.c, shape.cls], ["2", "1 2 3 2", "few"]);

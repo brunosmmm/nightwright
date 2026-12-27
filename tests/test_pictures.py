@@ -201,6 +201,15 @@ def test_each_broken_block_is_a_problem(name):
     assert any(expected in p for p in problems), problems
 
 
+@pytest.mark.parametrize("key, value", [("rows", [["Tmp"]]), ("quiet", [["Launcher", "Wrapper"]])])
+def test_the_maps_drawing_keys_are_unknown_in_a_picture(key, value):
+    """SPEC-0805: `rows` and `quiet` belong to the system map only."""
+    for content_of in (block(design(**{key: value})), fence(NONE_BLOCK + f"{key}: []\n")):
+        content, problems = P.read(content_of)
+        assert content is None
+        assert any(f"unknown key `{key}`" in p for p in problems), problems
+
+
 def test_three_pictures_are_a_problem():
     content, problems = P.read(block(design(), data(), events()))
     assert content is None and any("`pictures` has 3 entries" in p for p in problems)

@@ -162,6 +162,66 @@ test("inside a part: its entries with files, the touched ones pale, the links wi
   assert.equal(p.title(), "The parts");
 });
 
+/* SPEC-0805 */
+const placed = (p) => Object.fromEntries(p.by("bx").map((b) => [p.tags("b", b)[0].textContent,
+                                                                 [b.style.gridColumn, b.style.gridRow]]));
+const said = (p) => p.by("lb").map((l) => l.textContent).sort();
+
+test("a quiet use has its arrow only while one of its ends is selected, and no box moves", () => {
+  const map = mapDoc({ quiet: [["Queue", "Store"], ["Runner", "Store"]] });
+  const whole = M.drawn(map, null, null), by = (sel) => M.drawn(map, null, sel);
+  assert.deepEqual(whole.links.length, 3);
+  assert.deepEqual(whole.shown, [["Queue", "Git", ""], ["Store", "Git", "keeps"]]);
+  for (const end of ["Queue", "Store"]) assert.deepEqual(by(end).shown, whole.links, end);
+  assert.deepEqual(by("Git").shown, whole.shown);
+  assert.deepEqual(by("Queue").links, whole.links);
+  assert.deepEqual(by("Queue").entries, whole.entries);
+  const inner = M.drawn(map, "Queue", null);
+  assert.equal(inner.links.length, 3);
+  assert.deepEqual(inner.entries.map((x) => x.entry.name), ["Runner", "Waiter", "Gist", "Store", "Page"]);
+});
+
+for (const [name, rows] of [["in a view without rows", undefined],
+                            ["in a view with rows", { system: [["Alone", "", "Queue"], ["Store", "Git", "Page"]] }]]) {
+  test(name + " the places are the same with and without a selection that shows a quiet link", async () => {
+    const p = page({ map: mapDoc({ quiet: [["Queue", "Store"]], rows }) });
+    await p.go("#/ideas/map/Meta-Tools");
+    const before = placed(p);
+    assert.equal(p.arrows(), 2);
+    assert.ok(!said(p).includes("writes"));
+    p.box("Store").click();
+    await p.settle();
+    assert.deepEqual(p.selected(), ["Store"]);
+    assert.equal(p.arrows(), 3);
+    assert.ok(said(p).includes("writes"));
+    assert.deepEqual(placed(p), before);
+  });
+}
+
+test("the rows of the shown view place its boxes; `system` is always the whole system", async () => {
+  const rows = { system: [["Alone", "", "Queue"]], Queue: [["", "Waiter"], ["Runner"]] };
+  const p = page({ map: mapDoc({ rows }) });
+  await p.go("#/ideas/map/Meta-Tools");
+  assert.deepEqual([placed(p).Alone, placed(p).Queue], [["1 / span 2", "1"], ["5 / span 2", "1"]]);
+  await p.go("#/ideas/map/Meta-Tools/Queue/inside");
+  assert.deepEqual([placed(p).Waiter, placed(p).Runner], [["3 / span 2", "1"], ["1 / span 2", "2"]]);
+  const named = mapDoc({ rows: { system: [["Child"]] }, entries: [
+    entry("system", {}), entry("Other", { in: "system" }), entry("Child", { in: "system" })] });
+  const q = page({ map: named });
+  await q.go("#/ideas/map/Meta-Tools/system/inside");
+  assert.equal(q.title(), "Inside system");
+  assert.notDeepEqual(placed(q).Child, ["1 / span 2", "1"]);     /* `layout`, not the system rows */
+});
+
+test("a document without rows and quiet draws every link, as before", async () => {
+  const map = mapDoc();
+  assert.ok(!("rows" in map) && !("quiet" in map));
+  assert.deepEqual(M.drawn(map, null, null).shown, M.drawn(map, null, null).links);
+  const p = page({ map });
+  await p.go("#/ideas/map/Meta-Tools");
+  assert.equal(p.arrows(), 3);
+});
+
 test("an address naming an inner entry shows it selected inside its main part", async () => {
   for (const hash of ["#/ideas/map/Meta-Tools/Runner", "#/ideas/map/Meta-Tools/Runner/inside"]) {
     const p = page();

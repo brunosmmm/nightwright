@@ -1602,11 +1602,16 @@ body.ideas #legend { display: none; }
 #ideas .second summary { cursor: pointer; min-height: 28px; font-weight: 600; overflow-wrap: anywhere; }
 #ideas .second summary span { font-weight: 400; margin-left: .4rem; }
 #ideas .second .frame { margin-top: .9rem; }
+/* SPEC-0805: the system map's boxes stand far enough apart for the label of a line between two
+   neighbors; `.few` on a narrow screen (below) keeps its own gap */
+#ideas .g.map { column-gap: 4.8rem; }
+#ideas .g.map .bx { margin: 0; }
 @media (max-width: 47.5em) {         /* 760px */
   /* SPEC-0801: only the occupied columns (--u), from the left; --c is a box's place in them */
   #ideas .g { grid-template-columns: repeat(calc(var(--u) * 2), minmax(0, 1fr)); min-width: calc(var(--u) * 11.5rem); column-gap: 1rem; }
   #ideas .g .bx { grid-column: var(--c) / span 2 !important; }  /* over the inline place */
   #ideas .g.chain { min-width: calc(var(--u) * 14rem); }
+  #ideas .g.map:not(.few) { column-gap: 4.8rem; min-width: calc(var(--u) * 13.8rem - 4.8rem); }
   /* at most two across: it fits the screen, and arrow labels wrap */
   #ideas .g.few { min-width: 0; column-gap: 3rem; row-gap: 4.5rem; }
   #ideas .g.few .bx { margin: 0; padding-inline: .55rem; }

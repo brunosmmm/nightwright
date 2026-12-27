@@ -1163,6 +1163,18 @@ def test_the_map_documents(tmp_path):
     assert found["unplaced"] == {"total": 3, "files": [
         {"path": "src/large.py", "lines": 9}, {"path": "src/small.py", "lines": 1},
         {"path": "src/blob.bin", "lines": "none"}]}
+    assert (found["rows"], found["quiet"]) == ({}, [])          # SPEC-0805: a map without them
+
+
+def test_the_map_document_carries_rows_and_quiet(tmp_path):
+    cfg = _map_cfg(tmp_path)
+    _map_file(tmp_path / "jerome-repo" / "docs" / "specs" / "map", "_map", title="Jerome's parts",
+              covers=["src/**"], rows={"system": [["Store", None, "Queue"]]},
+              quiet=[["Queue", "Store"]])
+    found = IB.build(cfg)["maps"]["jerome"]
+    assert found["problems"] == []
+    assert found["rows"] == {"system": [["Store", "", "Queue"]]}
+    assert found["quiet"] == [["Queue", "Store"]]
 
 
 @pytest.mark.parametrize("owns,file", [

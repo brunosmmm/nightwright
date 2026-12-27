@@ -2,7 +2,7 @@
 id: SPEC-0805
 title: "System map: place the boxes as in the approved mockup"
 short_title: "System map placed as in the mockup"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -158,21 +158,21 @@ The "System map" section of `docs/specs/SCHEMA.md` describes `rows` and `quiet`.
 
 ## Acceptance criteria
 
-- [ ] `load_map` reads `rows` and `quiet`, reports each format problem listed under Design and no problem for an entry missing
+- [x] `load_map` reads `rows` and `quiet`, reports each format problem listed under Design and no problem for an entry missing
       from the rows; the map document carries both, and a map without them has them empty.
-- [ ] A view with rows places each named entry at its row and place, leaves empty places empty and no gap for a row with
+- [x] A view with rows places each named entry at its row and place, leaves empty places empty and no gap for a row with
       nothing to draw, and draws every unnamed entry below; a view without rows is placed as before.
-- [ ] A quiet `uses` has no arrow until one of its two entries is selected, has one then, and selecting moves no box, in a view
+- [x] A quiet `uses` has no arrow until one of its two entries is selected, has one then, and selecting moves no box, in a view
       with rows and in one without.
-- [ ] nightwright's `_map.yaml` has no format problem and puts every box of the mockup's `MAP.system` and `MAP.runs` in the
+- [x] nightwright's `_map.yaml` has no format problem and puts every box of the mockup's `MAP.system` and `MAP.runs` in the
       mockup's column and row; unselected, the whole system and Agent runs show no arrow that the mockup lacks.
-- [ ] In a browser with the repository's real map files, at desktop widths, on the whole system and inside Agent runs, without
+- [x] In a browser with the repository's real map files, at desktop widths, on the whole system and inside Agent runs, without
       a selection and with selections that show every quiet arrow: each shown link has its arrow and label, no arrow passes
       through a box, two boxes side by side in a row are joined by a straight horizontal line, every label is on one line,
       wholly inside the drawing without scrolling, and on no box or other label.
-- [ ] At a phone width the same holds inside the drawing's scroll area, the leftmost box starts at the frame's left edge, the
+- [x] At a phone width the same holds inside the drawing's scroll area, the leftmost box starts at the frame's left edge, the
       drawing scrolls inside its frame and the page does not scroll sideways.
-- [ ] `docs/specs/SCHEMA.md` describes `rows` and `quiet`, and a picture block in a spec still accepts neither.
+- [x] `docs/specs/SCHEMA.md` describes `rows` and `quiet`, and a picture block in a spec still accepts neither.
 
 ## Test plan
 
@@ -195,6 +195,36 @@ The "System map" section of `docs/specs/SCHEMA.md` describes `rows` and `quiet`.
 - **Regression guard:** the existing picture and map cases of these files pass unchanged; `tools/system_map.py` and
   `tools/spec_lint.py` exit 0; the project's gates pass.
 
+### Test record (2026-12-27)
+
+Ran `uv run pytest -q tests/test_pictures.py tests/test_system_map.py tests/test_dashboard_ideas_integration.py
+tests/test_dashboard_layout.py tests/test_dashboard_page.py` (392 passed, 1 skipped: the manual stub server; the
+three browser cases of the real map ran) and `node --test tests/js/pictures.test.js tests/js/map_view.test.js`
+(40 passed). `tools/system_map.py` exits 0. The affected tests were left to gating.
+
+- AC1: `tests/test_system_map.py::test_rows_and_quiet_are_read`, `::test_a_map_without_rows_and_quiet_has_them_empty`,
+  `::test_a_view_of_an_entry_with_nothing_inside_is_ignored`, `::test_each_problem_of_rows_and_quiet`;
+  `tests/test_dashboard_ideas_integration.py::test_the_map_document_carries_rows_and_quiet`, `::test_the_map_documents`.
+- AC2: `tests/js/pictures.test.js` "placing by rows: …" (two cases), "the system map: rows place the boxes, without
+  them `layout` does"; `tests/js/map_view.test.js` "the rows of the shown view place its boxes; …".
+- AC3: `tests/js/map_view.test.js` "a quiet use has its arrow only while …", "in a view without rows …",
+  "in a view with rows …", "a document without rows and quiet …"; `tests/js/pictures.test.js` "the system map: only
+  shown links get an arrow …".
+- AC4: `tests/test_system_map.py::test_own_map_has_the_mockups_places_and_quiet_arrows`. Also compared once by script
+  with the mockup's links: 13 arrows on the whole system and 9 inside Agent runs, none extra and none missing.
+- AC5, AC6: `tests/test_dashboard_layout.py::test_the_repositorys_map_is_drawn_without_crossed_boxes_or_covered_labels`
+  (1440, 1300, 390); straight line also `tests/js/pictures.test.js` "neighbors in a row are joined …". Without the new
+  column gap this case fails with labels on boxes.
+- AC7: `tests/test_pictures.py::test_the_maps_drawing_keys_are_unknown_in_a_picture`; `docs/specs/SCHEMA.md`
+  "System map" read through.
+
+### As shipped (2026-12-27)
+
+Built to the Design. The routing of lines and the places tried for labels needed no change: the wider column gap of
+the map grid (`app.css`, also on a narrow screen with three or more columns) is enough for the criteria. A map at
+most two boxes across keeps the SPEC-0801 gaps and wrapped labels on a narrow screen. The placing function is
+`placeRows` in `pictures.js`.
+
 ## Rollout / migration
 
 No data moves. A map without the two keys draws as before. The running dashboard shows the new places after it restarts on the
@@ -207,11 +237,11 @@ new code and builds once.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

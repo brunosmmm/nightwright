@@ -34,8 +34,10 @@
     return { inside: null, selected: e.name };
   }
 
-  /* {entries: [{entry, pale}], links} of the whole system, or of what is inside `inside` */
-  function drawn(doc, inside) {
+  /* {entries: [{entry, pale}], links, shown} of the whole system, or of what is inside `inside`.
+     `links` are all of the view's, for placing; `shown` leaves out the quiet ones (SPEC-0805)
+     whose ends are both not `selected` */
+  function drawn(doc, inside, selected) {
     var own = within(doc, inside === null ? "none" : inside);
     var names = new Set(own.map(function (e) { return e.name; })), links = [], touched = new Set();
     doc.entries.forEach(function (e) {
@@ -48,8 +50,19 @@
       });
     });
     var pale = doc.entries.filter(function (e) { return touched.has(e.name); });
-    return { links: links, entries: own.map(function (e) { return { entry: e, pale: false }; })
+    var quiet = doc.quiet || [];
+    var seen = links.filter(function (l) {
+      return l[0] === selected || l[1] === selected ||
+        !quiet.some(function (q) { return q[0] === l[0] && q[1] === l[1]; });
+    });
+    return { links: links, shown: seen, entries: own.map(function (e) { return { entry: e, pale: false }; })
       .concat(pale.map(function (e) { return { entry: e, pale: true }; })) };
+  }
+
+  /* SPEC-0805: the rows of a view, or null; `system` always means the whole system */
+  function rowsFor(doc, inside) {
+    var view = inside === null ? "system" : inside, rows = doc.rows || {};
+    return inside !== "system" && Object.prototype.hasOwnProperty.call(rows, view) ? rows[view] : null;
   }
 
   /* the ideas of a part that the list `m` holds: {running, built} */
@@ -191,7 +204,7 @@
       if (cur.error) add(box, el("p", "problem", cur.error));
       if (d.problems.length)
         add(box, add.apply(null, [el("ul", "problems")].concat(d.problems.map(function (p) { return el("li", "", p); }))));
-      var what = drawn(d, at.inside);
+      var what = drawn(d, at.inside, at.selected);
       if (!what.entries.length) return box;
       var items = what.entries.map(function (x) {
         var e = x.entry;
@@ -199,7 +212,8 @@
                  does: e.does === "none" ? "" : e.does, file: whole || e.file === "none" ? "" : e.file,
                  count: whole ? work(e, m).running.length : 0 };
       });
-      made = pictures.map(items, what.links, function (name) { opts.go(href(cur.project, name)); }, keeper);
+      made = pictures.map(items, what.links, function (name) { opts.go(href(cur.project, name)); }, keeper,
+                          what.shown, rowsFor(d, at.inside));
       add(box, add(el("div", "pic"), made.node));
       var selected = at.selected === null ? null : find(d, at.selected);
       if (selected) add(box, selectedPart(selected, d, m, keeper));

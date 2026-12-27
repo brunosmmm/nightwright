@@ -261,6 +261,7 @@ def _map_doc(project, found, unplaced, rows, details) -> dict:
                      "uses": {k: v for k, v in e["uses"].items() if k in entries and k != name},
                      "file": _owned_file(e["owns"]), "ideas": ideas(name)}
                     for name, e in entries.items()],
+        "rows": found.get("rows", {}), "quiet": found.get("quiet", []),
         "unplaced": {"total": len(unplaced),
                      "files": [{"path": p, "lines": NONE if n is None else n} for p, n in largest]},
         "problems": found["problems"],

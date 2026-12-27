@@ -500,6 +500,64 @@ def test_spec_lint_without_a_map_is_unchanged(tmp_path):
     assert res.stdout == run("--no-map").stdout
 
 
+# ---- rows and quiet (SPEC-0805) ----------------------------------------------------------------
+
+def drawn_map(tmp_path, keys):
+    """A map of a part `A` with `B` inside, and `C` that `A` uses, with `keys` in `_map.yaml`."""
+    for name, text in {"_map.yaml": BASE_MAP + keys, "a.yaml": entry(extra="uses:\n  C: sends\n"),
+                       "b.yaml": entry("B", extra="in: A\n"), "c.yaml": entry("C")}.items():
+        put(tmp_path, f"{MAP}/{name}", text)
+    return SM.load_map(tmp_path)
+
+
+def test_rows_and_quiet_are_read(tmp_path):
+    doc = drawn_map(tmp_path, "rows:\n  system:\n    - [A, ~, C]\n    - ['', B]\n    - []\n"
+                              "  A:\n    - [~, C]\n    - [B]\nquiet:\n  - [A, C]\n")
+    assert doc["problems"] == []                      # an entry missing from the rows is none
+    assert doc["rows"] == {"system": [["A", "", "C"], ["", "B"], []], "A": [["", "C"], ["B"]]}
+    assert doc["quiet"] == [["A", "C"]]
+
+
+@pytest.mark.parametrize("keys", ["", "rows:\nquiet:\n", "rows: {}\nquiet: []\n"])
+def test_a_map_without_rows_and_quiet_has_them_empty(tmp_path, keys):
+    doc = drawn_map(tmp_path, keys)
+    assert (doc["problems"], doc["rows"], doc["quiet"]) == ([], {}, [])
+
+
+def test_a_view_of_an_entry_with_nothing_inside_is_ignored(tmp_path):
+    doc = drawn_map(tmp_path, "rows:\n  C:\n    - [A]\n")
+    assert (doc["problems"], doc["rows"]) == ([], {})
+
+
+SHAPE = "'rows' must map a view to a list of rows"
+PAIRS = "'quiet' must be a list of pairs of names"
+
+
+@pytest.mark.parametrize("keys, needle, rows, quiet", [
+    ("rows: [A]\n", SHAPE, {}, []),
+    ("rows:\n  system: A\n", SHAPE, {}, []),
+    ("rows:\n  system:\n    - A\n    - [C]\n", SHAPE, {"system": [["C"]]}, []),
+    ("rows:\n  system:\n    - [3, C]\n", SHAPE, {"system": [["", "C"]]}, []),
+    ("rows:\n  system:\n    - [[A], C]\n", SHAPE, {"system": [["", "C"]]}, []),
+    ("rows:\n  system:\n    - [A, ~, ~, ~, C]\n", "more than 4 places", {"system": [["A", "", "", ""]]}, []),
+    ("rows:\n  Nowhere:\n    - [A]\n", "view 'Nowhere' names no entry", {}, []),
+    ("rows:\n  system:\n    - [Nowhere, C]\n", "names no entry: 'Nowhere'", {"system": [["", "C"]]}, []),
+    ("rows:\n  system:\n    - [C, A]\n    - [C]\n", "names 'C' twice", {"system": [["C", "A"], [""]]}, []),
+    ("quiet: A\n", PAIRS, {}, []),
+    ("quiet:\n  - [A]\n  - [A, C]\n", PAIRS, {}, [["A", "C"]]),
+    ("quiet:\n  - [A, C, B]\n", PAIRS, {}, []),
+    ("quiet:\n  - [A, 3]\n", PAIRS, {}, []),
+    ("quiet:\n  - AC\n", PAIRS, {}, []),
+    ("quiet:\n  - [C, A]\n", "pair 'C', 'A' matches no `uses`", {}, []),
+    ("quiet:\n  - [Nowhere, C]\n", "matches no `uses`", {}, []),
+])
+def test_each_problem_of_rows_and_quiet(tmp_path, keys, needle, rows, quiet):
+    doc = drawn_map(tmp_path, keys)
+    assert len(doc["problems"]) == 1, doc["problems"]
+    assert needle in doc["problems"][0] and doc["problems"][0].startswith(f"{MAP}/_map.yaml: ")
+    assert (doc["rows"], doc["quiet"]) == (rows, quiet)
+
+
 # ---- nightwright's own map ---------------------------------------------------------------------
 
 def test_own_map_loads_and_holds_the_named_parts():
@@ -521,6 +579,35 @@ def test_own_map_loads_and_holds_the_named_parts():
     for name in inner:
         assert by_name[name]["in"] == "Agent runs", name
     assert by_name["Run folder"]["kind"] == "store"
+
+
+# `at` of the mockup's `MAP.system` and `MAP.runs` (docs/design/spec-pictures/pictures.js),
+# [column, row] from 1; its "Worker server" is the map's "Test server"
+MOCKUP = {
+    "system": {"Command line and terminal app": (1, 1), "Dashboard": (3, 1), "Ideas and specs": (1, 2),
+               "Queue": (2, 2), "Questions": (3, 2), "Agent runs": (1, 3), "Tests": (2, 3),
+               "Merging": (3, 3), "History": (4, 3), "Claude, Cursor or Pi": (1, 4),
+               "Test server": (2, 4), "Your repositories": (3, 4)},
+    "Agent runs": {"Queue": (2, 1), "Prompt builder": (1, 2), "Launcher": (2, 2),
+                   "Remote runs": (3, 2), "Sessions": (1, 3), "Run wrapper": (2, 3),
+                   "Test server": (3, 3), "Private /tmp": (1, 4), "Claude, Cursor or Pi": (2, 4),
+                   "Run folder": (3, 4)},
+}
+
+
+def test_own_map_has_the_mockups_places_and_quiet_arrows():
+    """Containment only: a later entry or quiet pair does not fail."""
+    doc = SM.load_map(ROOT)
+    assert doc["problems"] == []
+    for view, wanted in MOCKUP.items():
+        at = {name: (column, row) for row, places in enumerate(doc["rows"][view], 1)
+              for column, name in enumerate(places, 1) if name}
+        assert {name: at.get(name) for name in wanted} == wanted, view
+    for pair in [["Agent runs", "Command line and terminal app"],
+                 ["Command line and terminal app", "Tests"], ["Dashboard", "Queue"],
+                 ["Dashboard", "Ideas and specs"], ["Merging", "Tests"],
+                 ["Launcher", "Private /tmp"]]:
+        assert pair in doc["quiet"], pair
 
 
 def test_base_completes_branch_names(tmp_path, monkeypatch):

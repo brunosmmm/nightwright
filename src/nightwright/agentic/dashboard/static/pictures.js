@@ -101,6 +101,30 @@
     return { at: at, cols: cols };
   }
 
+  /* SPEC-0805: the places a map gives: place j of row i is column j, from the left. A row with
+     nothing drawn in it is left out; the names the rows do not hold follow below. */
+  function placeRows(names, rows) {
+    var drawn = new Set(names), at = new Map(), row = 0, cols = 3;       /* as few as `layout` has */
+    function put(name, column) {
+      at.set(name, [2 * column + 1, row + 1]);
+      cols = Math.max(cols, column + 1);
+    }
+    rows.forEach(function (places) {
+      var used = false;
+      places.forEach(function (name, j) {
+        if (!drawn.has(name) || at.has(name)) return;
+        put(name, j);
+        used = true;
+      });
+      if (used) row++;
+    });
+    names.filter(function (n) { return !at.has(n); }).forEach(function (n, i) {
+      if (i && i % WIDE === 0) row++;
+      put(n, i % WIDE);
+    });
+    return { at: at, cols: cols };
+  }
+
   /* ---- drawing ---- */
 
   function createPictures(doc) {
@@ -167,17 +191,20 @@
       return cell(e, at[0] + " / span 2", at[1]);
     }
 
-    /* SPEC-0800: the system map, or what is inside one of its parts: {node, wire} */
-    function map(items, links, press, keeper) {
+    /* SPEC-0800: the system map, or what is inside one of its parts: {node, wire}. SPEC-0805: the
+       boxes stand in `rows` when the view has them; only the links in `show` get an arrow */
+    function map(items, links, press, keeper, show, rows) {
       var names = items.map(function (i) { return i.name; });
-      return board(names, links, new Set(), false, function (i, at) { return mapBox(items[i], at, press, keeper); });
+      return board(names, links, new Set(), false, function (i, at) { return mapBox(items[i], at, press, keeper); },
+                   { show: show || links, rows: rows });
     }
 
-    /* boxes placed by `layout` with their arrows, in a frame that scrolls sideways */
-    function board(names, links, changed, marked, boxAt) {
-      var placed = layout(names, links), at = placed.at;
+    /* boxes placed by `layout`, or by a map's rows, with their arrows, in a frame that scrolls
+       sideways; `sys` is what only the system map says. All of `links` count for places and classes */
+    function board(names, links, changed, marked, boxAt, sys) {
+      var placed = sys && sys.rows ? placeRows(names, sys.rows) : layout(names, links), at = placed.at;
       var chain = new Set(names.map(function (n) { return at.get(n)[1]; })).size === 1;
-      var g = el("div", "g" + (marked ? " chg" : "") + (chain ? " chain" : ""));
+      var g = el("div", "g" + (sys ? " map" : "") + (marked ? " chg" : "") + (chain ? " chain" : ""));
       g.style.setProperty("--n", placed.cols);
       /* SPEC-0801: a narrow screen uses only the occupied columns (app.css) */
       var starts = names.map(function (n) { return at.get(n)[0]; }), first = Math.min.apply(null, starts);
@@ -201,7 +228,7 @@
         drawn.forEach(function (n) { g.removeChild(n); });
         drawn = [];
         if (!g.offsetWidth) return;                             /* hidden: drawn when it is shown */
-        arrows(g, links, names, nodes, at, changed, drawn);
+        arrows(g, sys ? sys.show : links, names, nodes, at, changed, drawn);
       }
       return { node: add(el("div", "frame"), g), wire: wire };
     }
@@ -389,7 +416,7 @@
     return { section: section, drawing: drawing, map: map };
   }
 
-  var api = { createPictures: createPictures, layout: layout, stamp: stamp };
+  var api = { createPictures: createPictures, layout: layout, placeRows: placeRows, stamp: stamp };
   if (typeof window !== "undefined") window.nwPictures = api;
   else module.exports = api;
 })();

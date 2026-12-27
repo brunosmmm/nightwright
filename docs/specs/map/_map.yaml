@@ -3,3 +3,21 @@ pictures: true     # agents write, check and correct the pictures in specs (SPEC
 covers:            # the files the map is about; nothing else is judged
   - src/**
   - tools/**
+rows:              # view -> rows of entry names, ~ for an empty place (SPEC-0805)
+  system:
+    - [Command line and terminal app, ~, Dashboard]
+    - [Ideas and specs, Queue, Questions]
+    - [Agent runs, Tests, Merging, History]
+    - ["Claude, Cursor or Pi", Test server, Your repositories]
+  Agent runs:
+    - [~, Queue]
+    - [Prompt builder, Launcher, Remote runs]
+    - [Sessions, Run wrapper, Test server]
+    - ["Private /tmp", "Claude, Cursor or Pi", Run folder]
+quiet:             # uses [from, to] drawn only when one of the two is selected
+  - [Agent runs, Command line and terminal app]
+  - [Command line and terminal app, Tests]
+  - [Dashboard, Queue]
+  - [Dashboard, Ideas and specs]
+  - [Merging, Tests]
+  - [Launcher, "Private /tmp"]

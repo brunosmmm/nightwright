@@ -215,7 +215,20 @@ title: "nightwright: the main parts"   # optional
 pictures: true                         # optional boolean, default false: agents write pictures
 covers:                                # non-empty; nothing else is judged
   - src/**
+rows:                                  # optional: where the drawing's boxes stand
+  system:                              # the whole system; else the name of the part whose inside
+    - [Command line, ~, Dashboard]     # a row of 1 to 4 places: an entry's name, or ~ for empty
+quiet:                                 # optional: `uses` [from, to] drawn only on selection
+  - [Dashboard, Queue]
 ```
+
+`rows` and `quiet` change only how the dashboard draws the map
+([SPEC-0805](./0805-system-map-place-the-boxes-as-in-the-approved.md)). A view with rows places
+place `j` of row `i` in column `j`, row `i`, from the left. A row with nothing to draw leaves no gap,
+an entry the rows do not name follows below (four in a row at most), and a name the view does not
+draw leaves its place empty. A view without rows is placed automatically. A view keyed by an entry
+with nothing inside it is ignored. A `quiet` use has no arrow until one of its two entries is
+selected; selecting moves no box. Picture blocks take neither key.
 
 With `pictures: true` the prompts of the spec writer, spec reviewer, implementer and conformance
 reviewer hold the picture rules ([SPEC-0791](./0791-pictures-in-specs-step-4-agents-write-check-and.md));
@@ -239,7 +252,10 @@ the repo root. The check (`nw spec map`, `python3 tools/system_map.py`, `python3
 unless `--no-map`) judges the working tree against the merge base and fails only on:
 
 - a format problem, or `uses` / `in` naming no entry, when a file of the map changed (or there is
-  no base);
+  no base). For `rows` and `quiet` these are: `rows` is not a mapping of views to lists of rows; a
+  place is neither a name nor empty; a row has more than 4 places; a view or a place names no entry;
+  a name stands twice in one view (the first counts); `quiet` is not a list of pairs of names, or a
+  pair matches no `uses` of its `from`;
 - an `owns` pattern matching no file, when it matched one at the base or the entry did not list it
   there;
 - a new folder under `covers` with no placed file (the topmost one is named);
