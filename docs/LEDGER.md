@@ -358,7 +358,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0708](./specs/0708-a-red-base-holds-merges-until-it-is-green.md) A red base holds merges until it is green, whatever else lands on it — done
   - [x] [SPEC-0714](./specs/0714-all-test-suites-in-parallel-at-every-close.md) Every close that changes code runs the fast, tui and integration suites in parallel, and reruns only failing tests once — done
   - [x] [SPEC-0718](./specs/0718-a-question-to-a-steward-nobody-is-running-for-is.md) A park question a steward does not answer goes to the human — done
-- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (19/19 done · 1 remainders open)
+- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (20/20 done · 1 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
   - [x] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — done
