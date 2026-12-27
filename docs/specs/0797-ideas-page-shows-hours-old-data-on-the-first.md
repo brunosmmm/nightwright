@@ -2,7 +2,7 @@
 id: SPEC-0797
 title: "Ideas page: the server builds the ideas data once after it starts"
 short_title: "Ideas data current after a restart"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -186,6 +186,10 @@ No data moves and no setting. It takes effect when the dashboard restarts after 
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC9 — pending — IDEA-1918-20261227-74cb — after the next restart, wait two minutes without opening the page, then open it and compare `built_at` of `/api/ideas` with the server's start time.
 
 ## Definition of done
 
