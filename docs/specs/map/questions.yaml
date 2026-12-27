@@ -1,0 +1,13 @@
+name: Questions
+does: "To stewards, the conductor and you"
+owns:
+  - src/nightwright/agentic/escalations.py
+  - src/nightwright/agentic/steward_*.py
+  - src/nightwright/agentic/mailbox.py
+  - src/nightwright/agentic/auto_decisions.py
+  - src/nightwright/agentic/decisions.py
+  - src/nightwright/agentic/park_*.py
+  - src/nightwright/agentic/quiet.py
+  - src/nightwright/agentic/brief.py
+  - src/nightwright/agentic/git_guard*.py
+  - src/nightwright/notify.py

@@ -1,0 +1,32 @@
+name: History
+does: Every step and its cost
+owns:
+  - src/nightwright/agentic/events.py
+  - src/nightwright/agentic/history*.py
+  - src/nightwright/agentic/timeline.py
+  - src/nightwright/agentic/journey.py
+  - src/nightwright/agentic/waits.py
+  - src/nightwright/agentic/forecast*.py
+  - src/nightwright/agentic/flow*.py
+  - src/nightwright/agentic/artifacts.py
+  - src/nightwright/agentic/campaign_export.py
+  - src/nightwright/agentic/runfacts.py
+  - src/nightwright/agentic/runs.py
+  - src/nightwright/agentic/tail.py
+  - src/nightwright/agentic/schemas.py
+  - src/nightwright/agentic/otel.py
+  - src/nightwright/agentic/mvp_report.py
+  - src/nightwright/agentic/conductor_cost.py
+  - src/nightwright/agentic/finding_blocks.py
+  - src/nightwright/agentic/readcache.py
+  - src/nightwright/history.py
+  - src/nightwright/jsonl_tail.py
+  - src/nightwright/report.py
+  - src/nightwright/aggregate.py
+  - src/nightwright/ingest.py
+  - src/nightwright/rules.py
+  - src/nightwright/topics.py
+  - src/nightwright/meetings.py
+  - src/nightwright/digest.py
+  - tools/capture_history_*
+  - tools/replay_*.py

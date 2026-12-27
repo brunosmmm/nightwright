@@ -1,0 +1,14 @@
+name: Dashboard
+does: The web pages
+uses:
+  Questions: your answers
+  History: reads
+  Queue: reads
+  Ideas and specs: reads
+owns:
+  - src/nightwright/agentic/dashboard/**
+  - src/nightwright/agentic/roadmap_map.py
+  - src/nightwright/agentic/roadmap_view.py
+  - src/nightwright/worknames.py
+  - src/nightwright/project_colors.py
+  - tools/dashboard_contrast.py

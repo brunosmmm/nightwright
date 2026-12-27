@@ -2,7 +2,7 @@
 id: SPEC-0788
 title: "Pictures in specs, step 2: nightwright's system map and its check"
 short_title: "System map and its check"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -163,26 +163,26 @@ No close gate and no cadence job runs the check.
 
 ## Acceptance criteria
 
-- [ ] `load_map` reads the two file formats and reports each format rule of the Design as a problem, including an unknown key,
+- [x] `load_map` reads the two file formats and reports each format rule of the Design as a problem, including an unknown key,
       a duplicate name, a second level of `in`, an unknown name in `uses` or `in`, and a part with neither `owns` nor inner
       entries.
-- [ ] Pattern matching agrees with `project.path_matches` for anchored patterns.
-- [ ] In a repository with a map, an item adding an unplaced file of 400 lines under `covers` fails, one adding an unplaced
+- [x] Pattern matching agrees with `project.path_matches` for anchored patterns.
+- [x] In a repository with a map, an item adding an unplaced file of 400 lines under `covers` fails, one adding an unplaced
       file of 399 lines does not and sees it listed as not placed yet, and uncommitted and untracked files are judged.
-- [ ] A new folder under `covers` with no placed file fails and only the topmost one is named; the same folder outside
+- [x] A new folder under `covers` with no placed file fails and only the topmost one is named; the same folder outside
       `covers` passes.
-- [ ] A pattern whose files the item removed or renamed fails, as does a new pattern matching nothing; a pattern that already
+- [x] A pattern whose files the item removed or renamed fails, as does a new pattern matching nothing; a pattern that already
       matched nothing at base only warns.
-- [ ] A large unplaced file or a format problem that was already at base does not fail an item that did not touch it.
-- [ ] A repository without `docs/specs/map/` gets no output and no change of exit code from `spec_lint`, `tools/system_map.py`
+- [x] A large unplaced file or a format problem that was already at base does not fail an item that did not touch it.
+- [x] A repository without `docs/specs/map/` gets no output and no change of exit code from `spec_lint`, `tools/system_map.py`
       and `nw spec map`.
-- [ ] `spec_lint` exits 1 on a map error and 0 with `--no-map`; `validate()` reports no map finding.
-- [ ] `.nw/project.yaml` has the required loop-only gate `system-map`; no close gate or cadence job runs the check, and the
+- [x] `spec_lint` exits 1 on a map error and 0 with `--no-map`; `validate()` reports no map finding.
+- [x] `.nw/project.yaml` has the required loop-only gate `system-map`; no close gate or cadence job runs the check, and the
       `spec-lint` gate passes `--no-map` only to a linter that knows it.
-- [ ] `nw spec map` and `tools/system_map.py` give the same result, and `--unplaced` lists every unplaced file under `covers`.
-- [ ] `docs/specs/map/` holds the entries named under "nightwright's map", loads without a problem, and
+- [x] `nw spec map` and `tools/system_map.py` give the same result, and `--unplaced` lists every unplaced file under `covers`.
+- [x] `docs/specs/map/` holds the entries named under "nightwright's map", loads without a problem, and
       `python3 tools/system_map.py --unplaced` lists no file of 400 or more lines and reports no error.
-- [ ] `docs/specs/SCHEMA.md` describes the map files and the check.
+- [x] `docs/specs/SCHEMA.md` describes the map files and the check.
 
 ## Test plan
 
@@ -203,6 +203,61 @@ No close gate and no cadence job runs the check.
   the entries and their `uses` with the mockup and the code's imports, and record each difference under `### As shipped`.
 - **Regression guard:** `python3 tools/spec_lint.py` exits 0 on this repository; the project's gates pass.
 
+### Test record (2026-12-27)
+
+Run: `uv run pytest -q -n 4` over `tests/test_system_map.py`, `test_agentic_dogfood_config.py`,
+`test_specs.py`, `test_cli_startup.py`, `test_completion.py` (all passed), then `test_system_map.py`
+and `test_link_conflicts.py` after the last tests were added (128 passed).
+`python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests
+were left to gating.
+
+Manual: `python3 tools/system_map.py --unplaced` and `uv run nw spec map --unplaced` both report
+no error; 10 unplaced files, none of 400 or more lines (the largest is `migrate.py`, 241):
+the two `__init__.py`, `scoped_signals.py`, `buildid.py`, `config.py`, `dates.py`, `legacy.py`,
+`migrate.py`, `paths.py`, `yamlio.py`.
+
+Tests per criterion (`tests/test_system_map.py` unless named):
+
+- AC1: `::test_load_map_reads_both_formats`, `::test_format_rules`,
+  `::test_yaml_files_without_map_file_are_a_problem`
+- AC2: `::test_patterns_agree_with_gate_paths`, `::test_patterns_are_anchored_at_the_root`
+- AC3: `::test_new_file_size_boundary`, `::test_uncommitted_and_committed_files_are_judged`
+- AC4: `::test_new_folder_names_only_the_topmost`, `::test_new_folder_nested_in_an_old_one`,
+  `::test_new_folder_with_a_placed_file_or_outside_covers_passes`
+- AC5: `::test_pattern_the_item_emptied_fails`, `::test_dead_patterns_new_fail_and_old_warn`,
+  `::test_dead_pattern_of_a_new_entry_fails`
+- AC6: `::test_a_file_already_at_base_does_not_fail`,
+  `::test_format_problem_fails_only_when_the_map_changed`
+- AC7: `::test_no_map_is_silent_everywhere`, `::test_spec_lint_without_a_map_is_unchanged`
+- AC8: `::test_spec_lint_runs_the_check`, `::test_spec_lint_reports_both_kinds_of_error`
+- AC9: `tests/test_agentic_dogfood_config.py::test_system_map_gate_is_loop_only_and_no_close_or_cadence_run_has_it`,
+  `::test_system_map_gate_passes_without_the_tool_and_fails_with_it`,
+  `::test_spec_lint_gate_passes_no_map_only_to_a_linter_that_knows_it`
+- AC10: `::test_tool_and_command_agree`
+- AC11: `::test_own_map_loads_and_holds_the_named_parts` (format and names; file coverage is the
+  manual run above and the loop gate, by design)
+- AC12: `::test_schema_doc_describes_the_map`
+
+### As shipped
+
+The map's `uses` against the mockup and the code's imports. Every mockup connection is kept;
+the differences are:
+
+- Queue also uses Prompt builder ("asks for a prompt") and Launcher ("starts a run"), taken from
+  the mockup's inside picture.
+- Added from imports: Dashboard reads Queue and Ideas and specs; Merging runs Tests again
+  ("tests again": `close.py` imports `gates.py`); Launcher sets up Private /tmp (`runner.py`
+  mounts it too, not only the run wrapper).
+- The mockup's "Worker server" inside Agent runs is the entry "Test server".
+- The inside picture's Queue and "Claude, Cursor or Pi" boxes are the same entries as outside it.
+
+Other points:
+
+- `spec_lint` checks the project that holds the specs it lints (`SPECS.parent.parent`), so a test
+  that points the linter at a temporary tree never judges this repository's map.
+- `nw spec map --base` completes branch names (`completion.complete_git_ref`).
+- "The entry did not list it at base" identifies an entry by its `name`.
+
 ## Rollout / migration
 
 The map, the module and the gate config land together. Gates are read from the base branch's `.nw/project.yaml`, so the gate
@@ -215,11 +270,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

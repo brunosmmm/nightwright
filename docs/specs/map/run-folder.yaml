@@ -1,0 +1,4 @@
+name: Run folder
+does: "Prompt, output, result"
+in: Agent runs
+kind: store

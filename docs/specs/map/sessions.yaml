@@ -1,0 +1,5 @@
+name: Sessions
+does: Continue an earlier conversation
+in: Agent runs
+owns:
+  - src/nightwright/agentic/sessions.py

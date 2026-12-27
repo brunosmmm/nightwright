@@ -1,0 +1,13 @@
+name: Prompt builder
+does: "Role, spec and earlier findings"
+in: Agent runs
+uses:
+  Sessions: new or continued
+owns:
+  - src/nightwright/agentic/personas.py
+  - src/nightwright/agentic/personas/**
+  - src/nightwright/agentic/persona_defs.py
+  - src/nightwright/agentic/persona_defs/**
+  - src/nightwright/agentic/persona_registry.py
+  - src/nightwright/agentic/packet.py
+  - src/nightwright/agentic/collator.py

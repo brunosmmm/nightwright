@@ -1,0 +1,17 @@
+name: Command line and terminal app
+does: "nw, for you and for agents"
+uses:
+  Ideas and specs: writes
+  Queue: adds work
+owns:
+  - src/nightwright/cli.py
+  - src/nightwright/__main__.py
+  - src/nightwright/completion.py
+  - src/nightwright/console.py
+  - src/nightwright/render.py
+  - src/nightwright/doctor.py
+  - src/nightwright/skills.py
+  - src/nightwright/tui/**
+  - src/nightwright/agentic/cli*.py
+  - src/nightwright/agentic/listview.py
+  - src/nightwright/agentic/herdr*.py

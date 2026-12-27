@@ -1,0 +1,27 @@
+name: Ideas and specs
+does: What to build and why
+owns:
+  - src/nightwright/spec*.py
+  - src/nightwright/system_map.py
+  - src/nightwright/explore.py
+  - src/nightwright/org*.py
+  - src/nightwright/identity.py
+  - src/nightwright/idea_*.py
+  - src/nightwright/ideas_*.py
+  - src/nightwright/links_repair.py
+  - src/nightwright/backlog.py
+  - src/nightwright/export.py
+  - src/nightwright/export_schemes/**
+  - src/nightwright/outbox_*.py
+  - src/nightwright/extension_schema.py
+  - src/nightwright/postmerge.py
+  - src/nightwright/verify.py
+  - src/nightwright/workflow.py
+  - src/nightwright/fileindex.py
+  - src/nightwright/sheet_*.py
+  - src/nightwright/release_archive.py
+  - src/nightwright/agentic/remainders.py
+  - src/nightwright/agentic/split_parts.py
+  - src/nightwright/agentic/followups.py
+  - tools/spec_lint.py
+  - tools/system_map.py

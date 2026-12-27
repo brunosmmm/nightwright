@@ -1,0 +1,10 @@
+name: Run wrapper
+does: Keeps the agent alive when nw restarts
+in: Agent runs
+uses:
+  "Private /tmp": sets up
+  "Claude, Cursor or Pi": runs
+  Run folder: writes
+owns:
+  - src/nightwright/agentic/runproc.py
+  - src/nightwright/agentic/local_memory.py

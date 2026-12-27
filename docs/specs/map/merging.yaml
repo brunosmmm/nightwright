@@ -1,0 +1,11 @@
+name: Merging
+does: "Test once more, then merge"
+uses:
+  Your repositories: merges to main
+  Tests: tests again
+owns:
+  - src/nightwright/agentic/close.py
+  - src/nightwright/agentic/gitops.py
+  - src/nightwright/agentic/main_dirty.py
+  - src/nightwright/agentic/redmain.py
+  - src/nightwright/agentic/red_area.py

@@ -199,6 +199,44 @@ finished in another repo or without a spec is closed with `deferred: IDEA-NNN â€
 *Breakdown / sub-specs* box is unticked. The ledger rollup, `nw spec verify` (`epic_remainders`),
 the next hint and the Roadmap report the open scope.
 
+## System map
+
+`docs/specs/map/` describes a project's parts ([SPEC-0788](./0788-pictures-in-specs-step-2-nightwright-s-system-map.md)).
+A project without the folder is not checked. `_map.yaml` says which files the map is about:
+
+```yaml
+title: "nightwright: the main parts"   # optional
+covers:                                # non-empty; nothing else is judged
+  - src/**
+```
+
+Every other `*.yaml` file in the folder is one entry; unknown keys are errors:
+
+```yaml
+name: Run wrapper                      # 1 to 40 characters, unique
+does: Keeps the agent alive            # 1 to 80 characters
+in: Agent runs                         # optional: inside that main part (one level only)
+kind: part                             # optional: part (default), store or outside
+uses:                                  # optional: entry name -> label of at most 4 words, or ""
+  Private /tmp: sets up
+owns:                                  # patterns; a part needs them unless entries are `in` it
+  - src/nightwright/agentic/runproc.py
+```
+
+Patterns have the syntax of a gate's `paths` (`*`, `?`, `**`, a trailing `/`), always anchored at
+the repo root. The check (`nw spec map`, `python3 tools/system_map.py`, `python3 tools/spec_lint.py`
+unless `--no-map`) judges the working tree against the merge base and fails only on:
+
+- a format problem, or `uses` / `in` naming no entry, when a file of the map changed (or there is
+  no base);
+- an `owns` pattern matching no file, when it matched one at the base or the entry did not list it
+  there;
+- a new folder under `covers` with no placed file (the topmost one is named);
+- a new file of 400 or more lines under `covers` that no entry owns (not binary files).
+
+Anything else only warns, and smaller new files are listed as not placed yet. `--unplaced` lists
+every unplaced file.
+
 ## Kinds
 
 `kind` selects which rules apply (introduced in [SPEC-0003](./0003-epic-and-subspec-model.md)):

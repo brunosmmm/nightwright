@@ -1,0 +1,25 @@
+name: Launcher
+does: "Picks the agent, its limits and settings"
+in: Agent runs
+uses:
+  Remote runs: or
+  Run wrapper: starts
+  "Private /tmp": sets up
+owns:
+  - src/nightwright/agentic/runner.py
+  - src/nightwright/agentic/runner_jobs.py
+  - src/nightwright/agentic/launch.py
+  - src/nightwright/agentic/profiles.py
+  - src/nightwright/agentic/profile_defs/**
+  - src/nightwright/agentic/model_sets.py
+  - src/nightwright/agentic/model_set_defs/**
+  - src/nightwright/agentic/tiers.py
+  - src/nightwright/agentic/tier_map.yaml
+  - src/nightwright/agentic/effort_ceiling.py
+  - src/nightwright/agentic/cursor_*
+  - src/nightwright/agentic/pi_*
+  - src/nightwright/agentic/sdk_models.yaml
+  - src/nightwright/agentic/backend_preflight.py
+  - src/nightwright/agentic/credentials.py
+  - src/nightwright/agentic/persona_gate.py
+  - src/nightwright/agent_permissions.py

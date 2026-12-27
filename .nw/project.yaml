@@ -12,10 +12,23 @@ gates:
     # On a remote worker (SPEC-0338) the regenerated ledger is written in the worker's checkout;
     # `writes` (SPEC-0506) brings it back to this worktree, so the run stands. Any other change
     # the gates make on the worker still re-runs the whole gate list locally.
-    cmd: python3 tools/spec_lint.py --write-ledger >/dev/null && python3 tools/spec_lint.py
+    # SPEC-0788: this gate also runs at the close, which never enforces the system map (the
+    # `system-map` gate does, in the fix loop). A linter that predates --no-map gets no such flag.
+    cmd: >-
+      python3 tools/spec_lint.py --write-ledger >/dev/null &&
+      { python3 tools/spec_lint.py --help | grep -q -- --no-map && M=--no-map || M=; } &&
+      python3 tools/spec_lint.py $M
     timeout_s: 120
     required: true
     writes: ["docs/LEDGER.md"]
+  # SPEC-0788: the system map check. Loop only: an item with a big gap in docs/specs/map/ is sent
+  # back with its first tests; neither the close nor a cadence job stops a merge for it. A worktree
+  # branched earlier has no tool.
+  - name: system-map
+    when: loop
+    cmd: if [ -f tools/system_map.py ]; then python3 tools/system_map.py; fi
+    timeout_s: 120
+    required: true
   # SPEC-0509: pytest gates size xdist from NW_GATE_CPUS (their job's request; under Slurm the
   # allocation): workers = cpus - 1 (+1 controller), floored at 1. The default keeps today's -n.
   # SPEC-0328: tiered gates. The fix loop (GATING after implement / each fix) runs only the

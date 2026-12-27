@@ -1,0 +1,7 @@
+name: Remote runs
+does: Send a run to a server
+in: Agent runs
+uses:
+  Test server: sends
+owns:
+  - src/nightwright/agentic/remote_personas.py

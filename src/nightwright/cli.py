@@ -5,10 +5,12 @@
   next                                           (next-step hints for open ideas)
   hub                                            (triage JSON across ideas/specs/outbox, SPEC-0052)
   tui                                            (optional interactive ideas desk, SPEC-0099)
-  spec new / generate / export / schemes / verify (idea -> spec promotion SPEC-0013, spec ->
+  spec new / generate / export / schemes / verify / map
+                                                  (idea -> spec promotion SPEC-0013, spec ->
                                                    task generation SPEC-0014, outbound export
                                                    SPEC-0015, pluggable export schemes
-                                                   SPEC-0016, post-hoc DoD audit SPEC-0117)
+                                                   SPEC-0016, post-hoc DoD audit SPEC-0117,
+                                                   system map check SPEC-0788)
   skills install / list                          (agent workflow skills, SPEC-0017)
   completion / completion install                (shell completion, SPEC-0022)
   sheet plan / record                            (JSON-only sheet-sync diff, SPEC-0125;
@@ -34,7 +36,7 @@ _SHORT_SUB = {
     "mailbox": frozenset(("list", "send", "thread")),
     "queue": frozenset("backlog cost-policy decisions flaky forecast gates graph list roadmap "
                        "status unqueued".split()),
-    "spec": frozenset("check-numbers lint reservations reviews schemes status".split()),
+    "spec": frozenset("check-numbers lint map reservations reviews schemes status".split()),
     "workers": frozenset(("list",)),
 }
 
@@ -2177,6 +2179,22 @@ def spec_check_numbers_cmd(cfg, as_json, specs_dir):
         click.echo("renumber one of them: nw spec reserve")
     if found:
         raise SystemExit(1)
+
+
+@spec_group.command("map")
+@click.option("--root", type=click.Path(exists=True, file_okay=False),
+              help="project to check (default: the repository of the current directory)")
+@click.option("--base", metavar="REF", shell_complete=C.complete_git_ref,
+              help="judge against the merge base of HEAD and REF (default: $NW_BASE, else "
+                   "origin/HEAD, origin/main and main)")
+@click.option("--unplaced", "full", is_flag=True, help="print the whole unplaced list")
+def spec_map_cmd(root, base, full):
+    """Check the system map in docs/specs/map/ against what changed (SPEC-0788). Exit 1 on
+    errors; prints nothing for a project without a map. Read-only."""
+    from . import system_map as SM
+    code = SM.run(root or SM.repo_root(), base, full, echo=click.echo)
+    if code:
+        raise SystemExit(code)
 
 
 @spec_group.command("release")

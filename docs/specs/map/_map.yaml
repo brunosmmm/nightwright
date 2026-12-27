@@ -1,0 +1,4 @@
+title: "nightwright: the main parts"
+covers:            # the files the map is about; nothing else is judged
+  - src/**
+  - tools/**

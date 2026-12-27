@@ -1,0 +1,399 @@
+"""SPEC-0788: a project's system map (`docs/specs/map/`) and its check.
+
+One `_map.yaml` says which files the map is about (`covers`); every other `*.yaml` file is one
+part, store or outside thing, and `owns` the files its patterns match. `check` fails only on what
+an item caused, against the merge base. Stdlib and PyYAML only (`yamlio` when importable), so
+`tools/spec_lint.py` can load it by path."""
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import yaml
+
+try:
+    from nightwright.yamlio import safe_load
+except ImportError:                                      # loaded by path, outside the package
+    safe_load = yaml.safe_load
+
+MAP_DIR = "docs/specs/map"
+MAP_FILE = "_map.yaml"
+BIG = 400                                                # lines: an unplaced new file that fails
+KINDS = ("part", "store", "outside")
+_MAP_KEYS = ("title", "covers")
+_ENTRY_KEYS = ("name", "does", "in", "kind", "uses", "owns")
+
+
+def pattern_re(pattern: str):
+    """One map pattern as a regex over a repo-relative POSIX path: the syntax of a gate's `paths`
+    (`project._glob_re`; a test keeps them equal), but always anchored at the repo root."""
+    pat = pattern.lstrip("/")
+    if pat.endswith("/"):
+        pat += "**"
+    out, i = [], 0
+    while i < len(pat):
+        c = pat[i]
+        if pat.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pat.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif c == "*":
+            out.append("[^/]*")
+            i += 1
+        elif c == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(c))
+            i += 1
+    return re.compile("".join(out) + r"\Z")
+
+
+def _matcher(patterns):
+    regexes = [pattern_re(p) for p in patterns]
+    return lambda path: any(r.match(path) for r in regexes)
+
+
+# ---- reading -------------------------------------------------------------------------------
+
+def _text(value, limit) -> bool:
+    return isinstance(value, str) and 0 < len(value.strip()) and len(value) <= limit
+
+
+def _patterns(value):
+    """`(usable patterns, whether all of `value` was usable)`."""
+    if not isinstance(value, list):
+        return [], False
+    good = [p for p in value if isinstance(p, str) and p.strip()]
+    return good, len(good) == len(value)
+
+
+def _mapping(data: bytes):
+    """`(mapping, None)`, or `(None, why it is not one)`."""
+    try:
+        doc = safe_load(data.decode("utf-8"))
+    except (yaml.YAMLError, UnicodeDecodeError, ValueError, RecursionError) as e:
+        return None, f"not valid YAML ({' '.join(str(e).split())})"
+    if not isinstance(doc, dict):
+        return None, "not a mapping of keys to values"
+    return doc, None
+
+
+def _parse(files):
+    """The map in `files`, `{file name: bytes}` of the `*.yaml` files of the map folder."""
+    title, covers, entries, problems = None, [], [], []
+
+    def bad(name, message):
+        problems.append(f"{MAP_DIR}/{name}: {message}")
+
+    def unknown(name, doc, keys):
+        for key in doc:
+            if key not in keys:
+                bad(name, f"unknown key '{key}' (allowed: {', '.join(keys)})")
+
+    if MAP_FILE not in files:
+        bad(MAP_FILE, "missing; it lists what the map covers")
+    else:
+        doc, why = _mapping(files[MAP_FILE])
+        if why:
+            bad(MAP_FILE, why)
+        else:
+            unknown(MAP_FILE, doc, _MAP_KEYS)
+            title = doc.get("title")
+            if title is not None and not isinstance(title, str):
+                bad(MAP_FILE, "'title' must be text")
+                title = None
+            covers, whole = _patterns(doc.get("covers"))
+            if not covers or not whole:
+                bad(MAP_FILE, "'covers' must be a non-empty list of patterns")
+
+    for name in sorted(files):
+        if name == MAP_FILE:
+            continue
+        doc, why = _mapping(files[name])
+        if why:
+            bad(name, why)
+            continue
+        unknown(name, doc, _ENTRY_KEYS)
+        entry = {"file": name, "name": None, "does": None, "in": None, "kind": "part",
+                 "uses": {}, "owns": []}
+        for key, limit in (("name", 40), ("does", 80)):
+            if _text(doc.get(key), limit):
+                entry[key] = doc[key]
+            else:
+                bad(name, f"'{key}' is required: 1 to {limit} characters")
+        if doc.get("kind") is not None:
+            if doc["kind"] in KINDS:
+                entry["kind"] = doc["kind"]
+            else:
+                bad(name, f"'kind' must be one of {', '.join(KINDS)}")
+        if doc.get("in") is not None:
+            if isinstance(doc["in"], str):
+                entry["in"] = doc["in"]
+            else:
+                bad(name, "'in' must be the name of an entry")
+        uses = doc.get("uses")
+        if uses is not None:
+            if not isinstance(uses, dict):
+                bad(name, "'uses' must map an entry's name to a label")
+            else:
+                for other, label in uses.items():
+                    if not isinstance(other, str) or not isinstance(label, str):
+                        bad(name, f"'uses' entry '{other}' needs a name and a label (may be \"\")")
+                        continue
+                    if len(label.split()) > 4:
+                        bad(name, f"the label of '{other}' has more than 4 words")
+                    entry["uses"][other] = label
+        if doc.get("owns") is not None:
+            entry["owns"], whole = _patterns(doc["owns"])
+            if not whole:
+                bad(name, "'owns' must be a list of patterns")
+        entries.append(entry)
+
+    named = {}
+    for e in entries:
+        if e["name"] is None:
+            continue
+        if e["name"] in named:
+            bad(e["file"], f"duplicate name '{e['name']}' (also in {named[e['name']]['file']})")
+        else:
+            named[e["name"]] = e
+    inner = {e["in"] for e in entries if e["in"] is not None}
+    for e in entries:
+        if e["in"] is not None:
+            if e["in"] not in named:
+                bad(e["file"], f"'in' names no entry: '{e['in']}'")
+            elif named[e["in"]]["in"] is not None:
+                bad(e["file"], f"'in' names '{e['in']}', which is itself inside another part "
+                               "(one level only)")
+        for other in e["uses"]:
+            if other not in named:
+                bad(e["file"], f"'uses' names no entry: '{other}'")
+        if e["kind"] == "part" and not e["owns"] and e["name"] not in inner:
+            bad(e["file"], "a part needs 'owns', or other entries 'in' it")
+    return {"title": title, "covers": covers, "entries": entries, "problems": problems}
+
+
+def _map_files(root):
+    folder = Path(root) / MAP_DIR
+    if not folder.is_dir():
+        return {}
+    return {p.name: p.read_bytes() for p in sorted(folder.glob("*.yaml")) if p.is_file()}
+
+
+def load_map(root):
+    """The project's map (`title`, `covers`, `entries`, `problems`), or None when it has none."""
+    files = _map_files(root)
+    return _parse(files) if files else None
+
+
+# ---- files and base ------------------------------------------------------------------------
+
+def _git(root, *args, data=None):
+    """The stdout of `git` run at `root`, or None when it is missing or fails."""
+    try:
+        run = subprocess.run(["git", "-C", str(root), *args], capture_output=True, input=data)
+    except OSError:
+        return None
+    return run.stdout if run.returncode == 0 else None
+
+
+def _paths(out):
+    return [os.fsdecode(p) for p in out.split(b"\0") if p]
+
+
+def _current_files(root):
+    """Tracked and untracked files, without ignored and deleted ones; None without a repository."""
+    listed = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    deleted = _git(root, "ls-files", "-z", "--deleted")
+    if listed is None or deleted is None:
+        return None
+    return sorted(p for p in set(_paths(listed)) - set(_paths(deleted))
+                  if not p.endswith("/") and not os.path.isdir(os.path.join(root, p)))
+
+
+def _resolves(root, ref) -> bool:
+    return _git(root, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                f"{ref}^{{commit}}") is not None
+
+
+def _merge_base(root, base=None):
+    """`(commit, None)` or `(None, why there is none)`. The refs are `base`; else `$NW_BASE` when
+    it resolves; else whichever of origin/HEAD, origin/main and main resolve."""
+    if shutil.which("git") is None:
+        return None, "git is missing"
+    if _git(root, "rev-parse", "--is-inside-work-tree") is None:
+        return None, "not a git repository"
+    env = os.environ.get("NW_BASE")
+    if base:
+        refs, label = [base] if _resolves(root, base) else [], base
+    elif env and _resolves(root, env):
+        refs, label = [env], env
+    else:
+        refs = [r for r in ("origin/HEAD", "origin/main", "main") if _resolves(root, r)]
+        label = "origin/HEAD, origin/main or main"
+    out = _git(root, "merge-base", "HEAD", *refs) if refs else None
+    if out is None:
+        return None, f"no merge base with {label}"
+    return out.decode().strip(), None
+
+
+def _base_tree(root, commit):
+    """`(files at `commit`, {map file name: bytes})`, or None when it cannot be read."""
+    out = _git(root, "ls-tree", "-r", "-z", "--name-only", commit)
+    if out is None:
+        return None
+    files = _paths(out)
+    names = [p[len(MAP_DIR) + 1:] for p in files
+             if p.startswith(MAP_DIR + "/") and p.endswith(".yaml")]
+    names = [n for n in names if "/" not in n]
+    maps = {}
+    for name in names:
+        blob = _git(root, "cat-file", "blob", f"{commit}:./{MAP_DIR}/{name}")
+        if blob is None:
+            return None
+        maps[name] = blob
+    return files, maps
+
+
+def _map_differs(root, commit) -> bool:
+    """Whether any file in the map folder differs from `commit`, untracked ones included."""
+    return (_git(root, "diff", "--quiet", commit, "--", MAP_DIR) is None
+            or bool(_git(root, "ls-files", "--others", "--exclude-standard", "--", MAP_DIR)))
+
+
+def line_count(root, path):
+    """The number of lines of a file, or None for a binary (or unreadable) one."""
+    full = os.path.join(root, path)
+    if os.path.islink(full):
+        return None
+    try:
+        data = Path(full).read_bytes()
+    except OSError:
+        return None
+    if b"\0" in data:
+        return None
+    return data.count(b"\n") + bool(data and not data.endswith(b"\n"))
+
+
+def _unplaced(doc, files):
+    covered = _matcher(doc["covers"])
+    placed = _matcher([p for e in doc["entries"] for p in e["owns"]])
+    return [p for p in files if covered(p) and not placed(p)]
+
+
+def unplaced(root):
+    """`[(path, lines)]` for every file under `covers` that no entry owns (`lines` None: binary).
+    Empty without a map or a repository."""
+    doc = load_map(root)
+    files = _current_files(root) if doc else None
+    if files is None:
+        return []
+    return [(p, line_count(root, p)) for p in _unplaced(doc, files)]
+
+
+# ---- the check -----------------------------------------------------------------------------
+
+def _folders(path):
+    """The folders holding `path`, topmost first."""
+    parts = path.split("/")[:-1]
+    return ["/".join(parts[:i + 1]) for i in range(len(parts))]
+
+
+def check(root, base=None):
+    """`{"errors": [...], "warnings": [...], "unplaced": [(path, lines)]}`, `unplaced` holding the
+    files the item added that no entry owns. All empty without a map."""
+    errors, warnings, added = [], [], []
+    result = {"errors": errors, "warnings": warnings, "unplaced": added}
+    doc = load_map(root)
+    if doc is None:
+        return result
+    commit, why = _merge_base(root, base)
+    if base and commit is None:
+        errors.append(f"--base {base}: {why}")
+        return result
+    old = _base_tree(root, commit) if commit else None
+    files = _current_files(root)
+    if commit and (old is None or files is None):
+        why, old = "the files cannot be read", None
+
+    if old is None or _map_differs(root, commit):
+        errors.extend(doc["problems"])
+    else:
+        warnings.extend(doc["problems"])
+    if old is None or files is None:
+        warnings.append(f"files not checked ({why})")
+        return result
+
+    old_files, old_maps = old
+    before = _parse(old_maps) if old_maps else {"entries": []}
+    listed = {(e["name"], p) for e in before["entries"] for p in e["owns"]}
+    for e in doc["entries"]:
+        for pattern in e["owns"]:
+            match = pattern_re(pattern).match
+            if any(match(p) for p in files):
+                continue
+            line = f"{MAP_DIR}/{e['file']}: pattern '{pattern}' matches no file"
+            if any(match(p) for p in old_files) or (e["name"], pattern) not in listed:
+                errors.append(f"{line}; correct or remove the pattern")
+            else:
+                warnings.append(line)
+
+    known = set(old_files)
+    new = [p for p in _unplaced(doc, files) if p not in known]
+    added.extend((p, line_count(root, p)) for p in new)
+    covered = _matcher(doc["covers"])
+    placed = _matcher([p for e in doc["entries"] for p in e["owns"]])
+    old_folders = {d for p in old_files for d in _folders(p)}
+    holding_placed = {d for p in files if placed(p) for d in _folders(p)}
+    folders = []
+    for path in files:
+        if not covered(path):
+            continue
+        for folder in _folders(path):
+            if folder not in old_folders and folder not in holding_placed:
+                if folder not in folders:
+                    folders.append(folder)
+                break
+    how = f"add it to a part's `owns` in {MAP_DIR}/, or add a part file there"
+    errors.extend(f"new folder {d}/ is in no part of the map; {how}" for d in folders)
+    for path, lines in added:
+        if lines is not None and lines >= BIG and not any(path.startswith(d + "/")
+                                                          for d in folders):
+            errors.append(f"new file {path} ({lines} lines) is in no part of the map; {how}")
+    return result
+
+
+def repo_root(path="."):
+    """The top of the repository holding `path`, or `path` itself outside one."""
+    out = _git(path, "rev-parse", "--show-toplevel")
+    return Path(os.fsdecode(out.rstrip(b"\n"))) if out else Path(path)
+
+
+def run(root, base=None, full=False, echo=print) -> int:
+    """The check as `tools/system_map.py`, `nw spec map` and `spec_lint` print it; errors last,
+    so a log tail holds them. `full` lists every unplaced file. Returns the exit code."""
+    if load_map(root) is None:
+        return 0
+    result = check(root, base)
+    for line in result["warnings"]:
+        echo(f"system map: warning: {line}")
+    for path, lines in result["unplaced"]:
+        if lines is None or lines < BIG:
+            echo(f"system map: not placed yet: {path}")
+    if full:
+        rest = unplaced(root)
+        echo(f"system map: {len(rest)} unplaced file(s)")
+        for path, lines in rest:
+            echo(f"  {'binary' if lines is None else lines:>6}  {path}")
+    errors = result["errors"]
+    if not errors:
+        echo("system map: OK")
+        return 0
+    echo(f"system map: {len(errors)} error(s):")
+    for line in errors:
+        echo(f"  - {line}")
+    return 1

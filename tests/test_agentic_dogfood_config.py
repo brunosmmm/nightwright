@@ -21,7 +21,8 @@ def test_dogfood_project_config_loads_and_names_the_gates():
     gates = {g["name"]: g for g in doc["gates"]}
     suites = {"pytest": "fast-full", "pytest-tui": "tui", "pytest-integration": "integration",
               "pytest-remote": "remote"}                             # SPEC-0773
-    assert set(gates) == {"pytest-affected", "spec-lint", "docs-tests", *suites}   # SPEC-0328, SPEC-0350
+    assert set(gates) == {"pytest-affected", "spec-lint", "system-map",     # SPEC-0328, SPEC-0350
+                          "docs-tests", *suites}                            # SPEC-0788
     assert gates["pytest"]["when"] == "close" and gates["pytest-affected"]["when"] == "loop"
     assert "spec-lint" not in {n for n, g in gates.items() if g.get("when")}   # always
     assert gates["pytest-affected"]["failed_first"] is True          # SPEC-0358
@@ -141,3 +142,56 @@ def test_dogfood_pytest_gates_size_xdist_from_their_allocation():
         assert not re.search(r"-n [0-9]", cmd), (name, cmd)
         assert "NW_GATE_CPUS" in cmd, name
     assert P.config_warnings(doc) == []
+
+
+def test_system_map_gate_is_loop_only_and_no_close_or_cadence_run_has_it():
+    """SPEC-0788: a gap in the map sends an item back from the fix loop and never stops a merge."""
+    doc = P.load_project_config(ROOT / ".nw" / "project.yaml")
+    gate = {g["name"]: g for g in doc["gates"]}["system-map"]
+    assert gate["when"] == "loop" and gate["required"] is True and "paths" not in gate
+    assert "tools/system_map.py" in gate["cmd"]
+    assert "system-map" not in {g["name"] for g in P.gates_for(doc, "close")}
+    for cmd in [g["cmd"] for g in P.gates_for(doc, "close")] + [j["cmd"] for j in doc["cadence"]]:
+        assert "system_map.py" not in cmd and "spec map" not in cmd, cmd
+
+
+def _gate_sh(tmp_path, name):
+    """Run gate `name`'s command in `tmp_path`, `python3` being this interpreter."""
+    import os
+    import subprocess
+    import sys
+    doc = P.load_project_config(ROOT / ".nw" / "project.yaml")
+    cmd = {g["name"]: g for g in doc["gates"]}[name]["cmd"]
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    if not (bindir / "python3").exists():
+        (bindir / "python3").symlink_to(sys.executable)
+    return subprocess.run(["sh", "-c", cmd], cwd=tmp_path, capture_output=True, text=True,
+                          env={**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"})
+
+
+def test_system_map_gate_passes_without_the_tool_and_fails_with_it(tmp_path):
+    assert _gate_sh(tmp_path, "system-map").returncode == 0     # a worktree branched earlier
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "system_map.py").write_text("raise SystemExit(1)\n")
+    assert _gate_sh(tmp_path, "system-map").returncode == 1
+
+
+@pytest.mark.parametrize("knows", [True, False])
+def test_spec_lint_gate_passes_no_map_only_to_a_linter_that_knows_it(tmp_path, knows):
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "spec_lint.py").write_text(
+        "import sys\n"
+        f"if '--help' in sys.argv: print('usage: {'--no-map' if knows else '--base'}'); sys.exit(0)\n"
+        "open('argv.txt', 'a').write(repr(sys.argv[1:]) + '\\n')\n")
+    r = _gate_sh(tmp_path, "spec-lint")
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "argv.txt").read_text().splitlines() == [
+        "['--write-ledger']", "['--no-map']" if knows else "[]"]
+
+
+def test_spec_lint_gate_still_fails_when_the_linter_does(tmp_path):
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "spec_lint.py").write_text(
+        "import sys\nsys.exit(0 if len(sys.argv) > 1 else 1)\n")
+    assert _gate_sh(tmp_path, "spec-lint").returncode == 1

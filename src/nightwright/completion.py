@@ -9,6 +9,7 @@ crashes the shell prompt. Script generation uses Click's built-in
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
 import click
@@ -580,6 +581,14 @@ def complete_any_spec_id(ctx, param, incomplete):
                 ids.append(fm["id"])
     ids.extend(s["fm"]["id"] for s in _outbound_specs(cfg) if s.get("fm", {}).get("id"))
     return _items(sorted(ids), incomplete)
+
+
+@_soft
+def complete_git_ref(ctx, param, incomplete):
+    """SPEC-0788: branch and remote-tracking names of the current directory's repository."""
+    out = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads",
+                          "refs/remotes"], capture_output=True, text=True, timeout=2).stdout
+    return _items(out.split(), incomplete)
 
 
 @_soft

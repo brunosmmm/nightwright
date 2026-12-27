@@ -24,6 +24,8 @@ Checks:
  14. no `parent` contradicts an epic's Breakdown and no two Breakdowns name one idea: an error when
       a spec involved is new or changed against the merge base (`--base`), else a warning (SPEC-0738)
  15. an `nw-picture` block has no problem (SPEC-0787)
+ 16. the system map in docs/specs/map/, when there is one (`system_map.py`, SPEC-0788; `--no-map`
+     skips it)
 """
 import argparse
 import collections
@@ -733,6 +735,23 @@ def write_ledger(specs):
     return 0
 
 
+def check_system_map(base=None) -> int:
+    """SPEC-0788: the system map check of the project whose specs are linted (exit code; 0 without
+    a map). Only `main` runs it, never `validate`."""
+    path = ROOT / "src" / "nightwright" / "system_map.py"
+    if path.is_file():
+        spec = importlib.util.spec_from_file_location("_nw_system_map", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    else:                                       # a copy of the linter outside the checkout
+        try:
+            from nightwright import system_map as module
+        except ImportError:
+            return 0
+    sys.stderr.flush()
+    return module.run(SPECS.parent.parent, base)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Lint specs / regenerate the ledger block.")
     ap.add_argument("--write-ledger", action="store_true",
@@ -749,6 +768,8 @@ def main():
     ap.add_argument("--base", metavar="REF",
                     help="judge link conflicts against the merge base of HEAD and REF (default: "
                          "origin/HEAD, origin/main and main)")
+    ap.add_argument("--no-map", action="store_true",
+                    help="skip the system map check (SPEC-0788)")
     args = ap.parse_args()
     if args.outbox:
         from nightwright import outbox_lint
@@ -780,9 +801,11 @@ def main():
         print(f"✗ {len(problems)} problem(s) in {len(specs)} spec(s):", file=sys.stderr)
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
-        return 1
-    print(f"✓ {len(specs)} spec(s) OK: {', '.join(sorted(s['id'] for s in specs))}")
-    return 0
+    else:
+        print(f"✓ {len(specs)} spec(s) OK: {', '.join(sorted(s['id'] for s in specs))}")
+    sys.stdout.flush()
+    mapped = 0 if args.no_map else check_system_map(args.base)
+    return 1 if problems or mapped else 0
 
 
 if __name__ == "__main__":

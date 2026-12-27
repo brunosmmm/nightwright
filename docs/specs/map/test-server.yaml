@@ -1,0 +1,3 @@
+name: Test server
+does: Runs tests and agents away from your machine
+kind: outside

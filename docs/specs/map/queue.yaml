@@ -1,0 +1,35 @@
+name: Queue
+does: Decides the next step of every item
+uses:
+  Ideas and specs: reads
+  Questions: asks
+  Agent runs: starts
+  Prompt builder: asks for a prompt
+  Launcher: starts a run
+  Tests: runs
+  Merging: finished work
+  History: records
+owns:
+  - src/nightwright/agentic/queue.py
+  - src/nightwright/agentic/queue_jobs.py
+  - src/nightwright/agentic/store.py
+  - src/nightwright/agentic/lease.py
+  - src/nightwright/agentic/project.py
+  - src/nightwright/agentic/provenance.py
+  - src/nightwright/agentic/ordering*.py
+  - src/nightwright/agentic/order_*.py
+  - src/nightwright/agentic/orders.py
+  - src/nightwright/agentic/spec_review.py
+  - src/nightwright/agentic/spec_write.py
+  - src/nightwright/agentic/autopark.py
+  - src/nightwright/agentic/cost_policy.py
+  - src/nightwright/agentic/divergence.py
+  - src/nightwright/agentic/repeats.py
+  - src/nightwright/agentic/federation*.py
+  - src/nightwright/agentic/hosts.py
+  - src/nightwright/agentic/serve_common.py
+  - src/nightwright/agentic/runner_unit.py
+  - src/nightwright/agentic/restart.py
+  - src/nightwright/agentic/codewatch.py
+  - src/nightwright/agentic/disk_clean.py
+  - src/nightwright/agentic/data_usage.py
