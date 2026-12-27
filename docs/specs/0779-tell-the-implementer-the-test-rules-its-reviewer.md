@@ -191,7 +191,9 @@ code.
 Measurement, for the post-merge criterion. A first review is "sent back" when it has a
 `must_fix` or `major` reviewer finding, and "only for untested cases" when all of those come from
 `test_reviewer` (a proxy: it also counts tautological and removed tests; read a few of the
-findings to confirm). Only campaigns with a `test_reviewer` run count.
+findings to confirm). Only campaigns with a `test_reviewer` run count. Only the code reviewers
+count, the same set `first_review_must_fix` / `first_review_major` are computed from;
+`spec_reviewer` findings are excluded.
 
 ```bash
 for t in campaigns runs findings; do
@@ -203,7 +205,7 @@ load = lambda t: [json.loads(l) for l in open(t + ".jsonl")]
 tested = {r["campaign"] for r in load("runs") if r["persona"] == "test_reviewer"}
 blocking = {}
 for f in sorted(load("findings"), key=lambda f: f["seq"]):
-    if f["persona"].endswith("_reviewer") and f["severity"] in ("must_fix", "major"):
+    if f["persona"] in ("conformance_reviewer", "test_reviewer", "adversarial_reviewer") and f["severity"] in ("must_fix", "major"):
         blocking.setdefault(f["campaign"], []).append(f["persona"])
 rows = {"before": [], "after": []}
 for c in load("campaigns"):
