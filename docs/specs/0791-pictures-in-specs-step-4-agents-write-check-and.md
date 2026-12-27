@@ -249,7 +249,7 @@ pictures are the repeated test. Removing the key from the map turns the notes of
 
 ## Split remainders
 
-- Turn pictures on by default — a project with a map gets the picture notes unless it says `pictures: false`, built only once
+- IDEA-1910 — Turn pictures on by default — a project with a map gets the picture notes unless it says `pictures: false`, built only once
   the post-merge check of SPEC-0791 is recorded as passed (needs: this)
 
 ## Post-merge checks
