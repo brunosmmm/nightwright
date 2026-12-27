@@ -296,8 +296,8 @@ as before.
 
 ## Split remainders
 
-- Turn on the dependency cache for boardwright — add `agent_tests.cache` for its `npm ci` to boardwright's `.nw/project.yaml`, once the queue runner and workers run the new code (project: boardwright) (needs: this; IDEA-1934)
-- Dependency cache for Python virtual environments — reuse an installed virtual environment between agent test jobs although each job's checkout has a different path (project: Meta-Tools) (needs: this)
+- IDEA-1951 — Turn on the dependency cache for boardwright — add `agent_tests.cache` for its `npm ci` to boardwright's `.nw/project.yaml`, once the queue runner and workers run the new code (project: boardwright) (needs: this; IDEA-1934)
+- IDEA-1952 — Dependency cache for Python virtual environments — reuse an installed virtual environment between agent test jobs although each job's checkout has a different path (project: Meta-Tools) (needs: this)
 
 ## Post-merge checks
 
