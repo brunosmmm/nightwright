@@ -171,6 +171,8 @@ sentence. No nightwright source changes, and no new config keys.
 
 - `uv run pytest -q -n 4 tests/test_agentic_dogfood_config.py tests/test_agentic_gate_paths.py
   tests/test_gate_groups.py tests/test_gate_resources.py`: 67 passed.
+- After review, `tests/test_gate_docs.py` also checks the `AGENTS.md` sentence on the close gate
+  suites and `perf`: `uv run pytest -q tests/test_gate_docs.py`, 7 passed.
 - `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py`: exit 0.
 - The affected tests and the full suites were left to gating (SPEC-0645). No manual step runs
   before merge; the post-merge check is pending.

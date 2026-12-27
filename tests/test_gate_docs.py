@@ -35,6 +35,14 @@ def test_agents_md_exempts_campaign_implementer_from_affected_selection():
             "there either (SPEC-0645).") in t
 
 
+def test_agents_md_names_remote_as_a_close_suite_and_only_perf_as_cadence():
+    """SPEC-0773: the Definition of Done states what the close gate runs."""
+    t = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+    assert ("the fast, tui, integration and remote suites pass at the queue's close gate "
+            "(SPEC-0714, SPEC-0773)") in t
+    assert "`perf` runs on the cadence (SPEC-0493)" in t
+
+
 @pytest.mark.parametrize("doc, heading", [
     ("docs/WORKFLOW.md", "**Merge gates (SPEC-0660).**"),
     ("docs/product/guides/agentic-workflow.md", "### Merge gates\n\n"),
