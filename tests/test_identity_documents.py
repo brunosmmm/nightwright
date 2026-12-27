@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+import waits
 from identity_fixtures import Store
 from nightwright import identity as I
 from nightwright.agentic import queue as Q
@@ -424,3 +425,51 @@ def test_a_failing_record_leaves_the_map(store, monkeypatch, caplog):
     assert any(r.name == RM.__name__ for r in caplog.records)
     four = SN.build(store.cfg, now=NOW)["backlog"]["rows"][0]["identity"]
     assert set(four) - {"refs"} == EIGHT - set(MORE)
+
+
+# ---- SPEC-0755: the campaign page waits for no rebuild of the index -----------------------------
+
+def _settled(records):
+    assert waits.until(lambda: not records._busy)
+
+
+def test_the_first_request_has_names_and_a_later_one_the_record(store):
+    cfg, records = store.cfg, ID.Records()
+    whole = CA.build(cfg, "c-spec")["state"]["identity"]
+    first = CA.build(cfg, "c-spec", records=records)["state"]["identity"]
+    assert first == {k: whole[k] for k in first} and set(first).isdisjoint(MORE)
+    _settled(records)
+    assert CA.build(cfg, "c-spec", records=records)["state"]["identity"] == whole
+
+
+def test_a_record_is_looked_up_again_only_when_it_is_old(store, monkeypatch):
+    now, looks, real = [0.0], [], I.records_for
+    monkeypatch.setattr(ID.I, "records_for", lambda *a: looks.append(1) or real(*a))
+    records = ID.Records(clock=lambda: now[0])
+    for at, expected in ((0, 1), (1, 1), (ID.Records.FRESH_S, 2), (ID.Records.FRESH_S + 1, 2)):
+        now[0] = at
+        CA.build(store.cfg, "c-spec", records=records)
+        _settled(records)
+        assert len(looks) == expected, at
+
+
+def test_a_campaign_that_got_a_spec_is_a_new_question(store):
+    records = ID.Records()
+    CA.build(store.cfg, "c-idea", records=records)
+    _settled(records)
+    path = Path(store.cfg["data_dir"]) / "agentic" / "campaigns" / "c-idea" / "state.json"
+    state = json.loads(path.read_text())
+    path.write_text(json.dumps({**state, "spec_id": "SPEC-2001", "idea": {"id": "IDEA-001"}}))
+    got = CA.build(store.cfg, "c-idea", records=records)["state"]["identity"]
+    assert got["spec_id"] == "SPEC-2001" and "epic" not in got
+
+
+def test_a_failed_look_leaves_the_names(store, monkeypatch, caplog):
+    def broken(*_a):
+        raise OSError("no")
+    monkeypatch.setattr(ID.I, "records_for", broken)
+    records = ID.Records()
+    for _ in range(2):
+        got = CA.build(store.cfg, "c-spec", records=records)["state"]["identity"]
+        _settled(records)
+        assert got["idea_id"] == "IDEA-001" and set(got).isdisjoint(MORE)

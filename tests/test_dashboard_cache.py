@@ -377,6 +377,29 @@ def _with_roadmap():
     return c, road, clock, order, release, blocked
 
 
+def test_only_a_dashboard_write_makes_a_request_wait_for_its_refresh(monkeypatch):
+    """SPEC-0755: with a recent document at hand a request takes it almost at once; after a write
+    it waits for the refresh that shows the result."""
+    c, clock, builder, _mark = make()
+    first = c.peek()
+    release, waited = threading.Event(), []
+
+    def blocked(cfg):
+        assert release.wait(30)
+        return builder(cfg)
+    c.builder = blocked
+    real = threading.Thread.join
+    monkeypatch.setattr(threading.Thread, "join", lambda self, t=None: (
+        waited.append(t) if self.name == "nw-dashboard-refresh" else real(self, t)) and None)
+    clock.t += c.max_stale_s
+    assert c.peek() is first and waited == [SN.PEEK_SOON_S]
+    c.expire()
+    assert c.peek() is first and waited[1:] == [SN.PEEK_WAIT_S]
+    monkeypatch.undo()
+    release.set()
+    join(c._refresh.thread)
+
+
 @pytest.mark.parametrize("which", [0, 1], ids=["snapshot", "roadmap"])
 def test_concurrent_peeks_during_a_blocked_rebuild_share_one_build(which):
     """SPEC-0663: every one of them gets the previous document."""
