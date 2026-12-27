@@ -2,7 +2,7 @@
 id: SPEC-0803
 title: Turn on agent test runs for nightwright
 short_title: "Agent test runs on for nightwright"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -143,6 +143,10 @@ All in `tests/test_agentic_dogfood_config.py`:
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC5 — pending — IDEA-1935-20261227-ef59 — in the Meta-Tools checkout run `nw gate test --cmd 'uv run pytest -q -rs tests/test_dashboard_layout.py'`; it exits 0, and the test step's log under `<data_dir>/agentic/gatejobs/GATEJOB-N/gates/` reports passed tests and no skip for a missing Chromium.
 
 ## Definition of done
 
