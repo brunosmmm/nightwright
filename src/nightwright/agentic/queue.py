@@ -13458,6 +13458,13 @@ def _check_waive_args(cfg, campaign, by) -> None:
                          else "parked.loop_exhausted", _WAIVER_LEDGER_NOTE, by)
 
 
+def _waiver_rule(state: dict, clf: dict) -> str:
+    """The decision rule a waiver of `clf` is recorded under."""
+    if clf["target"] != "IMPLEMENTING":
+        return "parked.loop_exhausted"
+    return _REWORK_WAIVE_RULE if state.get("judge_rework") else "parked.spec_review_exhausted"
+
+
 def plan_waive_advisory(cfg, campaign, *, by="conductor") -> dict:
     _check_waive_args(cfg, campaign, by)
     st = store.read_state(cfg, campaign)
@@ -13471,6 +13478,8 @@ def plan_waive_advisory(cfg, campaign, *, by="conductor") -> dict:
     clf = _waive_classification(cfg, st, profile)
     if clf["kind"] == "waive":
         _refuse_rework_waiver(cfg, st, clf, by=by)
+        # the preview refuses the actor `--yes` would refuse
+        DEC.validate_request("resume", _waiver_rule(st, clf), _WAIVER_LEDGER_NOTE, by)
         _refuse_dirty_for_waiver(st, clf, by=by)
     return {"campaign": campaign, "by": by, "classification": clf,
             "park_reason": (st.get("park") or {}).get("reason")}
@@ -13626,11 +13635,7 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots, landed) -> dict:
         _refuse_rework_waiver(cfg, st, clf, by=by)
         _refuse_dirty_for_waiver(st, clf, by=by)
         spec_rel = st["spec"]["rel_path"]
-        rule = ("parked.spec_review_exhausted" if clf["target"] == "IMPLEMENTING"
-                else "parked.loop_exhausted")
-        if st.get("judge_rework") and clf["target"] == "IMPLEMENTING":
-            rule = _REWORK_WAIVE_RULE
-        request = DEC.validate_request("resume", rule, _WAIVER_LEDGER_NOTE, by)
+        request = DEC.validate_request("resume", _waiver_rule(st, clf), _WAIVER_LEDGER_NOTE, by)
         park_key = _park_key(cfg, st)
         head_before = git.rev_parse(worktree)
         try:

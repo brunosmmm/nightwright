@@ -593,16 +593,21 @@ def undo_blockers(cfg, state: dict, by: str) -> list[str]:
     if Q._open_runs(cfg, cid):
         out.append("run_open")
     entry = _standing(state)
-    if entry and entry.get("choice") == "rework" and st != "HANDED_OFF" and any(
-            _saved(cfg, state, name, entry.get(key)) is None
-            for name, key in ((REWORK_BEFORE, "before_sha256"), (REWORK_GUARD, "guard_sha256"))):
-        out.append("snapshot_missing")
+    if entry and entry.get("choice") == "rework" and st != "HANDED_OFF":
+        # the undo restores and commits: it must never touch a person's uncommitted edits
+        if _dirty(state):
+            out.append("worktree_dirty")
+        if any(_saved(cfg, state, name, entry.get(key)) is None
+               for name, key in ((REWORK_BEFORE, "before_sha256"),
+                                 (REWORK_GUARD, "guard_sha256"))):
+            out.append("snapshot_missing")
     return out
 
 
 _HINTS = {
     "active": "park it first (nw queue park)",
     "merged": "record the check with `nw spec postmerge`, or revert the merge",
+    "worktree_dirty": "commit or discard the worktree's tracked changes",
     "abandoned": "nothing will merge",
 }
 

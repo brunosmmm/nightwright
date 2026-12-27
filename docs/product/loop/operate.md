@@ -62,7 +62,8 @@ Until the rewrite is accepted the campaign stays in the spec phase (`SPEC_WRITIN
 - **Waiving.** At the review limit, or after an unchanged rewrite, you (never the conductor) can
   waive `minor` and `nit` findings: `nw queue waive-advisory <id> --by human`, then `--yes`.
 - **Undoing.** `nw queue undo-judgement <id>` restores the old spec text, whether or not the
-  rewrite was accepted.
+  rewrite was accepted. It refuses (`worktree_dirty`) while the worktree has uncommitted or staged
+  changes to tracked files.
 
 The full table (more than thirty reasons), the red-base procedure, escalations, cost handling and
 how the optional conductor resolves stops are in the reference:

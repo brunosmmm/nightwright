@@ -292,8 +292,17 @@ and `docs/product/loop/operate.md` describes applying, reviewing and undoing a `
   `--by human` is accepted only for `park_judge.*` rules. `waive-advisory` without `--yes`
   refuses a non-human and a failed code check too.
 - The review section is appended to the built `spec_reviewer` prompt.
+- Undo of a rework (not the record-only one) also blocks with `worktree_dirty`, in the preview
+  and under the item lock, so that restoring and committing never touch uncommitted or staged
+  work.
 - Undo fails on a `merge.regenerate` command that fails; an undeclared path a command changes is
   left in the tree, where it counts as a change since apply.
+
+- After review (loop 1): added the undo block on a dirty worktree, and cases for a reworded
+  ticked named criterion, moved Definition of done boxes, `revise_pending` admission, an approve
+  older than the apply, changed snapshots, a failing regenerate during undo and a waiver preview.
+  `test_park_rework`, `test_park_apply`, `test_park_judge`, `test_advisory_waiver`,
+  `test_campaign_hold` and `test_skills`: 508 passed. The manual run above was not repeated.
 
 ## Rollout / migration
 

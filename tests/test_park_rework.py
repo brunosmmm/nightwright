@@ -407,6 +407,8 @@ RULES = [
     ("Acceptance criteria all met.", "Most criteria met.", "box removed, reworded"),
     ("- [ ] Acceptance criteria all met.", "- [x] Acceptance criteria all met.",
      "box newly ticked"),
+    ("- [ ] Acceptance criteria all met.\n- [x] Test plan executed.",
+     "- [x] Test plan executed.\n- [ ] Acceptance criteria all met.", "reworded or moved"),
 ]
 
 
@@ -417,6 +419,15 @@ def test_each_rule(old, new, problem):
     for reviewed in (True, False):
         got = PA.rework_problems(TICKED, after, ["AC2"], reviewed=reviewed)
         assert any(problem in p for p in got), got
+
+
+@pytest.mark.parametrize("reviewed", [True, False])
+def test_a_reworded_named_criterion_loses_its_tick(reviewed):
+    kept = TICKED.replace("the file exists", "the file is there")
+    got = PA.rework_problems(TICKED, kept, ["AC1"], reviewed=reviewed)
+    assert got == ["AC1 was reworded and is still ticked"]
+    unticked = kept.replace("- [x] the file is there", "- [ ] the file is there")
+    assert PA.rework_problems(TICKED, unticked, ["AC1"], reviewed=reviewed) == []
 
 
 def test_the_test_plan_rule_needs_no_review():
@@ -494,13 +505,80 @@ def test_undo_after_other_work_parks_judgement_undone(world):
     assert world.parked()["resume_to"] == "GATING" and world.spec() == TICKED
 
 
+@pytest.mark.parametrize("tamper", [False, True])
 @pytest.mark.parametrize("name", [PA.REWORK_BEFORE, PA.REWORK_GUARD])
-def test_a_missing_snapshot_blocks_the_undo(world, name):
+def test_a_missing_or_changed_snapshot_blocks_the_undo(world, name, tamper):
     world.judged()
     world.apply()
     world.hold("SPEC_WRITING")
-    (store.campaign_dir(world.cfg, CID) / name).unlink()
+    path = store.campaign_dir(world.cfg, CID) / name
+    if tamper:
+        path.write_text(path.read_text() + "altered\n")
+    else:
+        path.unlink()
     assert world.blocked(world.undo) == ["snapshot_missing"]
+
+
+def _edit_spec(w):
+    (w.wt / REL).write_text(w.spec() + "\nmy note\n")
+
+
+def _stage_a_file(w):
+    (w.wt / "mine.txt").write_text("mine\n")
+    _git(w.wt, "add", "mine.txt")
+
+
+@pytest.mark.parametrize("change", [_edit_spec, _stage_a_file])
+@pytest.mark.parametrize("under_lock", [False, True])
+def test_uncommitted_work_blocks_the_undo(world, monkeypatch, change, under_lock):
+    world.judged()
+    world.apply()
+    world.play(write(), review())
+    world.hold()
+    if under_lock:          # the change lands between the check and the write
+        validate = DEC.validate_request
+
+        def then_change(*args):
+            change(world)
+            return validate(*args)
+        monkeypatch.setattr(DEC, "validate_request", then_change)
+    else:
+        change(world)
+    state, head = world.state(), _git(world.wt, "rev-parse", "HEAD")
+    with pytest.raises(PA.Blocked) as e:
+        world.undo()
+    assert e.value.codes == ["worktree_dirty"]
+    assert world.state() == state and _git(world.wt, "rev-parse", "HEAD") == head
+    assert _git(world.wt, "status", "--porcelain").strip()     # the work is still there
+    if change is _edit_spec:
+        assert "my note" in world.spec()
+
+
+def test_apply_under_revise_pending_revises_is_reviewed_and_undo_restores_it(world):
+    earlier = {"round": 1, "verdict": "revise", "sha": "abc"}
+    world.judged(admission="revise_pending", spec_review=earlier)
+    world.apply()
+    runner = world.play(write(), review("revise", MAJOR))
+    assert "Revise mode" in runner.requests[0].prompt
+    assert world.state()["spec_review"] != earlier
+    world.hold("SPEC_WRITING")
+    world.undo()
+    st = world.state()
+    assert st["admission"] == "revise_pending" and st["spec_review"] == earlier
+
+
+def test_an_approve_from_before_the_apply_does_not_skip_the_review(world, tmp_path):
+    world.judged()
+    rewritten = tmp_path / "rewritten.md"
+    rewritten.write_text(reword(TICKED))
+    store.append_event(world.cfg, CID, "spec_review", {
+        "verdict": "approve", "spec_sha256": Q._spec_sha(rewritten), "round": 1,
+        "counts": {}, "run_id": "000-spec_reviewer"})
+    world.apply()
+    world.play(write())
+    assert Q._spec_sha(world.wt / REL) == Q._spec_sha(rewritten)
+    world.play(review())            # fails unless the reviewer runs
+    assert world.state()["state"] == "IMPLEMENTING"
 
 
 def test_undo_after_handoff_only_records(world):
@@ -546,6 +624,37 @@ def test_undo_reruns_the_generated_files(world):
     assert world.undo()["park"] == "spec_status"
     assert (world.wt / "gen.md").read_text() == TICKED
     assert not _git(world.wt, "status", "--porcelain").strip()
+
+
+def test_a_failing_regenerate_command_leaves_the_undo_undone(world):
+    flag = world.tmp / "fail"
+    _commit(world.root, ".nw/project.yaml",
+            "schema: nw.project.v1\nproject: demo\nbase: main\n"
+            "gates:\n  - {name: g, cmd: 'true', timeout_s: 30, required: true}\n"
+            "merge:\n  policy: merge\n  regenerate:\n"
+            f"    - {{path: gen.md, cmd: 'cp {REL} gen.md && test ! -e {flag}'}}\n")
+    world.judged()
+    _commit(world.wt, "gen.md", TICKED)
+    world.apply()
+    world.play(write(), review())
+    world.hold()
+    flag.touch()
+    before = world.snapshot()
+    with pytest.raises(ValueError, match="regenerate"):
+        world.undo()
+    assert world.snapshot() == before
+    assert not _git(world.wt, "status", "--porcelain").strip()
+    assert (world.wt / "gen.md").read_text() == world.spec()
+
+
+def test_the_waiver_preview_refuses_a_person_where_the_write_would(world, monkeypatch):
+    limit(world)
+    world.waive()
+    world.hold()
+    monkeypatch.setattr(Q, "_waive_classification", lambda *a: {
+        "kind": "waive", "target": "CLOSING", "waived": [], "left_advisory": []})
+    with pytest.raises(ValueError, match="bad --by"):
+        Q.plan_waive_advisory(world.cfg, CID, by="human")
 
 
 def test_the_command_previews_a_rework(world):
