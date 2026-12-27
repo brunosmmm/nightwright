@@ -2,7 +2,7 @@
 id: SPEC-0791
 title: "Pictures in specs, step 4: agents write, check and correct the pictures"
 short_title: "Agents write the pictures"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -251,6 +251,10 @@ pictures are the repeated test. Removing the key from the map turns the notes of
 
 - Turn pictures on by default — a project with a map gets the picture notes unless it says `pictures: false`, built only once
   the post-merge check of SPEC-0791 is recorded as passed (needs: this)
+
+## Post-merge checks
+
+- AC8 — pending — IDEA-1895-20261227-a4ab — a separate agent that did not write or review them checks every fact and the need for each picture against its spec and code; record the counts with `nw spec postmerge SPEC-0791 AC8 --passed|--failed --evidence "…"`.
 
 ## Definition of done
 

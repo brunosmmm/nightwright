@@ -420,10 +420,10 @@ progress. This is the single place to see *what has been decided* and *what is i
 - **[SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) — Ideas page in the web dashboard: every idea in full detail** · accepted · (2/2 done · 3 breakdown open · 2 remainders open)
   - [x] [SPEC-0715](./specs/0715-ideas-page-data-list-full-detail-and-search.md) Ideas page, data: list, full detail and search documents shared with the terminal desk — done
   - [x] [SPEC-0780](./specs/0780-ideas-page-browse-by-project-and-read-one-idea-in.md) Ideas page: browse and search ideas by project, with state pills — done
-- **[SPEC-0785](./specs/0785-architecture-and-design-pictures.md) — Architecture and design pictures in specs and ideas** · accepted · (2/3 done · 5 breakdown open · 1 remainders open)
+- **[SPEC-0785](./specs/0785-architecture-and-design-pictures.md) — Architecture and design pictures in specs and ideas** · accepted · (3/3 done · 5 breakdown open · 1 remainders open)
   - [x] [SPEC-0787](./specs/0787-pictures-in-specs-step-1-the-block-in-the-spec.md) Pictures in specs, step 1: the block in the spec text and its check — done
   - [x] [SPEC-0788](./specs/0788-pictures-in-specs-step-2-nightwright-s-system-map.md) Pictures in specs, step 2: nightwright's system map and its check — done
-  - [ ] [SPEC-0791](./specs/0791-pictures-in-specs-step-4-agents-write-check-and.md) Pictures in specs, step 4: agents write, check and correct the pictures — in-progress
+  - [x] [SPEC-0791](./specs/0791-pictures-in-specs-step-4-agents-write-check-and.md) Pictures in specs, step 4: agents write, check and correct the pictures — done (pending post-merge: AC8)
 
 ## Active & planned
 
@@ -456,7 +456,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0791](./specs/0791-pictures-in-specs-step-4-agents-write-check-and.md) | Pictures in specs, step 4: agents write, check and correct the pictures | feature | in-progress | — | 2026-12-27 |
 
 ## Done
 
@@ -1164,6 +1163,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0786](./specs/0786-truthful-text-of-the-steward-question.md) | The steward question says what is unanswered, since when, and what the steward did answer | feature | done | — | 2026-12-27 |
 | [SPEC-0787](./specs/0787-pictures-in-specs-step-1-the-block-in-the-spec.md) | Pictures in specs, step 1: the block in the spec text and its check | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0788](./specs/0788-pictures-in-specs-step-2-nightwright-s-system-map.md) | Pictures in specs, step 2: nightwright's system map and its check | feature | done | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0791](./specs/0791-pictures-in-specs-step-4-agents-write-check-and.md) | Pictures in specs, step 4: agents write, check and correct the pictures | feature | done (pending post-merge: AC8) | — | 2026-12-27 |
 
 ## Superseded / rejected
 
