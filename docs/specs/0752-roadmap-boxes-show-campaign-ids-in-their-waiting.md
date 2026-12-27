@@ -2,9 +2,10 @@
 id: SPEC-0752
 title: Roadmap boxes word waits without campaign ids
 short_title: "Plain waiting text on roadmap boxes"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1804
 parent: none
 kind: feature
