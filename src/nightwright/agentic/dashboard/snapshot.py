@@ -418,6 +418,7 @@ def serving_cache(cfg) -> "SnapshotCache":
 
 
 PEEK_WAIT_S = 1.0                           # what a request waits for a refresh (SPEC-0659)
+PEEK_SOON_S = 0.1                           # the same with a recent document at hand (SPEC-0755)
 HOLD_MIN_S = 60                             # SPEC-0673: the floor of the hold limit
 HELD_PREFIX = "held-"                       # SPEC-0716: the `rev` of a marked document
 
@@ -612,9 +613,11 @@ class SnapshotCache:
         return (self._expired or t - self._built[1] >= self.max_stale_s
                 or t - self._last_check >= self.refresh_s)
 
-    def peek(self, wait_s: float = PEEK_WAIT_S):
+    def peek(self, wait_s: float | None = None):
         """`get()` for a request (SPEC-0659): a refresh that is due runs on its own thread, and
-        the caller waits at most `wait_s` for it before taking the previous snapshot. A quick
+        the caller waits at most `wait_s` for it before taking the previous snapshot: by default
+        `PEEK_WAIT_S` after a dashboard write, whose result the page asks for, and else only
+        `PEEK_SOON_S`, since the document at hand is seconds old (SPEC-0755). A quick
         refresh is therefore as fresh as `get()`, and one that fails within the wait raises.
         Only the first snapshot is waited for in full, and not while `warm()` is building it:
         that returns the last server's document, marked `restored` (SPEC-0705), or without one
@@ -640,7 +643,12 @@ class SnapshotCache:
                 if job and job.error is not None and job.builds == self.builds \
                         and self._age(*job.ended) <= self._hold_limit():
                     prior = job.error
+                wrote = self._expired
                 job = self._refresh = _Refresh(self, prior)
+                job.wrote = wrote
+            if wait_s is None:
+                wait_s = PEEK_WAIT_S if job.wrote or self._expired \
+                    or self._over_limit(self._built) else PEEK_SOON_S
         job.thread.join(wait_s)
         if job.error is not None and not job.thread.is_alive():
             raise job.error
@@ -663,6 +671,7 @@ class _Refresh:
     def __init__(self, cache, prior=None):
         self.error, self.prior, self.builds = None, prior, cache.builds
         self.ended = None
+        self.wrote = False                  # it was started by a dashboard write
         self.thread = threading.Thread(target=self._run, args=(cache,), daemon=True,
                                        name="nw-dashboard-refresh")
         self.thread.start()

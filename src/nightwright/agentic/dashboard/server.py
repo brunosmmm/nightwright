@@ -44,6 +44,7 @@ from . import auth as A
 from . import audit as AU
 from . import campaign as CP
 from . import dashboard_dir, settings
+from . import identity_doc as ID
 from . import ideas as IDEAS
 from . import lifecycle as LC
 from . import roadmap as ROAD
@@ -80,6 +81,7 @@ class DashboardServer(http.server.ThreadingHTTPServer):
         self.cfg, self.cache = cfg, cache
         self.roadmap = ROAD.beside(cfg, cache)      # SPEC-0635
         self.ideas = IDEAS.beside(cfg, cache)       # SPEC-0715
+        self.records = ID.Records()                 # SPEC-0755
         self.mode = mode or A.bind_mode(addr[0])
         if self.mode not in ("local", "whois"):
             raise ValueError(f"unknown auth mode {self.mode!r}")
@@ -437,7 +439,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         try:
             from . import aggregate as AGG          # SPEC-0622: the medians share its memo
             doc = CP.build(self.server.cfg, cid,
-                           reader=AGG.beside(self.server.cfg, self.server.cache))
+                           reader=AGG.beside(self.server.cfg, self.server.cache),
+                           records=self.server.records)
         except Exception as e:                  # noqa: BLE001 - keep serving
             return self._send(503, {"error": f"{type(e).__name__}: {e}"})
         if doc is None:

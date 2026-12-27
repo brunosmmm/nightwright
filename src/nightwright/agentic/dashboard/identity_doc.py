@@ -6,6 +6,8 @@ document. It only adds keys, on copies; the pages never join ids themselves."""
 from __future__ import annotations
 
 import logging
+import threading
+import time
 
 from ... import identity as I
 from ... import project_colors, worknames
@@ -34,8 +36,8 @@ def _ask(row: dict, names: dict, campaign=None) -> dict | None:
 class _Builder:
     """One link map for one document build."""
 
-    def __init__(self, cfg):
-        self.namer = worknames.Namer(cfg)
+    def __init__(self, cfg, links=None):
+        self.namer = worknames.Namer(cfg, links)
         self.pending: list = []                 # (identity, `of_item` arguments or None)
         links = self.namer.links
         if links.get("unreadable") is True and not (links["specs"] or links["ideas"]):
@@ -93,8 +95,8 @@ def _within(value, keys, fn):
     return {**value, **{k: _each(value[k], fn) for k in keys if k in value}}
 
 
-def _named(cfg, doc: dict) -> tuple[dict, list]:
-    b = _Builder(cfg)
+def _named(cfg, doc: dict, links=None) -> tuple[dict, list]:
+    b = _Builder(cfg, links)
     out = dict(doc)
     for key in _ROWS:
         if key in out:
@@ -125,6 +127,62 @@ def _complete(cfg, pending: list) -> None:
                   "conflicts": []})
 
 
+def _links_of(cfg, doc: dict) -> dict | None:
+    """The link map for one campaign document: the last one that holds its spec or idea. The
+    snapshot's builds keep it current."""
+    from .. import queue as Q
+    state = doc.get("state") or {}
+    known = (state.get("project"), state["spec_id"]) if state.get("spec_id") else Q._idea_id_of(state)
+    return I.link_map(cfg, known=known) if known else I.last_link_map(cfg)
+
+
+class Records:
+    """The resolver's records of the campaigns a page showed lately (SPEC-0755). The resolver
+    reads every spec, idea and campaign, so a request takes the record of the last look, and a look
+    older than `FRESH_S` is repeated on a thread. The first request for a campaign goes without:
+    its `identity` then has only the names, as when the resolver fails."""
+
+    FRESH_S = 60.0
+    KEEP = 200
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._kept: dict = {}               # what was asked -> (the keys added, clock())
+        self._busy: set = set()
+
+    def complete(self, cfg, pending: list) -> None:
+        for identity, ask in pending:
+            key = tuple(sorted((ask or {}).items()))
+            with self._lock:
+                kept = self._kept.get(key)
+                due = key not in self._busy and (
+                    kept is None or self.clock() - kept[1] >= self.FRESH_S)
+                if due:
+                    self._busy.add(key)
+            if kept:
+                identity.update(kept[0])
+            if due:
+                threading.Thread(target=self._look, args=(cfg, key, ask), daemon=True,
+                                 name="nw-dashboard-names").start()
+
+    def _look(self, cfg, key, ask) -> None:
+        try:
+            found: dict = {}
+            _complete(cfg, [(found, ask)])
+            if found:
+                with self._lock:
+                    self._kept.pop(key, None)
+                    self._kept[key] = found, self.clock()
+                    while len(self._kept) > self.KEEP:
+                        del self._kept[next(iter(self._kept))]
+        except Exception as e:                      # noqa: BLE001 - names never fail a document
+            log.warning("dashboard names unavailable: %s: %s", type(e).__name__, e)
+        finally:
+            with self._lock:
+                self._busy.discard(key)
+
+
 def projects(obj, found=None) -> set:
     """Every real project a document names, in any `project` key."""
     found = set() if found is None else found
@@ -142,12 +200,13 @@ def projects(obj, found=None) -> set:
     return found
 
 
-def annotate(cfg, doc: dict) -> dict:
+def annotate(cfg, doc: dict, records=None) -> dict:
     """`doc` with `identity` and `project_slots` added. A failure leaves them out, logs one
-    warning and fails no section."""
+    warning and fails no section. With `records` (a `Records`) the document is a campaign's and
+    waits for no rebuild of the index (SPEC-0755)."""
     try:
-        doc, pending = _named(cfg, doc)
-        _complete(cfg, pending)
+        doc, pending = _named(cfg, doc, None if records is None else _links_of(cfg, doc))
+        (_complete if records is None else records.complete)(cfg, pending)
     except Exception as e:                          # noqa: BLE001 - names never fail a document
         log.warning("dashboard names unavailable: %s: %s", type(e).__name__, e)
     try:

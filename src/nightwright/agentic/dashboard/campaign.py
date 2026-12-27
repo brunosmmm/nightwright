@@ -124,9 +124,10 @@ def current_run(cfg, cid) -> tuple[str | None, bool]:
     return (sorted(dirs)[-1] if dirs else None), False
 
 
-def build(cfg, cid, reader=None) -> dict | None:
+def build(cfg, cid, reader=None, records=None) -> dict | None:
     """The drilldown document, or None for an invalid or unknown campaign. `reader`
-    (`flowread.AggregateReader`) adds `flow_medians`."""
+    (`flowread.AggregateReader`) adds `flow_medians`; `records` is the server's
+    `identity_doc.Records` (SPEC-0755)."""
     st = read_state(cfg, cid)
     if st is None:
         return None
@@ -187,7 +188,7 @@ def build(cfg, cid, reader=None) -> dict | None:
         doc["current_run"], doc["running"] = None, False
         doc["current_run_error"] = _error(e)["error"]
     from . import identity_doc as ID
-    return ID.annotate(cfg, doc)                        # SPEC-0692
+    return ID.annotate(cfg, doc, records)               # SPEC-0692
 
 
 class Tailer:

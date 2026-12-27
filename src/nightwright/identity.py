@@ -1176,6 +1176,12 @@ def _unmerged_of(links, iid, idea) -> list:
     return [(project, sid) for _, project, sid in branch or found]
 
 
+def last_link_map(cfg) -> dict | None:
+    """The link map this process built or read last, without looking at any file (SPEC-0755)."""
+    memo = _LINKS_MEMO.get(str(Path(cfg["data_dir"])))
+    return None if memo is None else {**memo[1], "unmerged": {}}
+
+
 def link_map(cfg, *, known=None) -> dict:
     """SPEC-0682: the links `Index` finds, cached in `<data_dir>/cache/identity-links.json` and
     rebuilt only when a file they come from changes. `specs` is keyed `project\\tSPEC-ID`, `ideas`

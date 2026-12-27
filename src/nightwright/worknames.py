@@ -297,9 +297,9 @@ def grouped(pairs: list, column: str = "campaign") -> list[dict]:
 class Namer:
     """Names for one command's rows, over one link map."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, links=None):
         self.cfg = cfg
-        self.links = I.link_map(cfg)
+        self.links = I.link_map(cfg) if links is None else links
         self._done: dict = {}
 
     def campaign(self, cid: str, row: dict | None = None) -> dict:
