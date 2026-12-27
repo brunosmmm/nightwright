@@ -5,6 +5,8 @@ import threading
 import pytest
 from click.testing import CliRunner
 
+import waits
+
 from nightwright.agentic import order_hand as OH
 from nightwright.agentic import ordering_facts as OF
 from nightwright.agentic import ordering_store as ST
@@ -232,7 +234,7 @@ def test_a_move_waits_for_the_item_lock(abcd):
         t = threading.Thread(target=lambda: (OH.move(abcd, "B", "A"), done.set()))
         t.start()
         assert not done.wait(0.2)
-    t.join(30)
+    waits.join(t)
     assert order(abcd) == "BACD"
 
 
@@ -301,7 +303,7 @@ def test_the_order_lock_is_taken_before_the_item_lock(abcd, call):
         assert not done.wait(0.2)
         with S.item_lock(abcd, "B"):             # not held while it waits for the order lock
             pass
-    t.join(30)
+    waits.join(t)
     assert done.is_set() and order(abcd) == "BACD"
 
 

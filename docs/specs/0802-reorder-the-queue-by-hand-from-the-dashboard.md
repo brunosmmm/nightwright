@@ -253,6 +253,11 @@ Run and passing: `tests/test_queue_hand_order.py`, `tests/test_dashboard_order_a
 Two `test_an_app_js_edit_selects_the_node_driving_tests` cases timed out once on a loaded machine
 and passed when run again. The affected tests are left to the queue's gates.
 
+After the first gate, the two bare thread joins in `tests/test_queue_hand_order.py` were replaced
+with `waits.join` (SPEC-0269). `tests/test_test_waits.py`, `tests/test_queue_hand_order.py` and
+`tests/test_dashboard_order_actions.py` then passed (45 tests). That gate stopped at its first
+failure, so the rest of its selection is still to be run by the next gate.
+
 - AC1: `test_queue_hand_order.py::test_move_first_last_and_between`,
   `::test_move_across_groups_takes_the_band_of_the_neighbour_and_keeps_priority`,
   `::test_without_places_the_order_is_priority_then_age`,
