@@ -2,7 +2,7 @@
 id: SPEC-0695
 title: "Event log: append, idle poll and followers read only what is new"
 short_title: "Event log reads only new data"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 source_idea: none
@@ -91,7 +91,10 @@ file name; Python 3.12 keeps working.
   ids left out. `parked.ids` are the undecided parks of the conductor, the only ones a consumer
   acts on. `quiet.py`, the TUI panel and `summary_line` normalize both shapes through it, so they
   answer alike; past 50 ids both show `+N more (hash)`, which changes when a hidden id changes.
-  `herdr_watch` uses only `ping_digest(...)["counts"]`, which did not change. The conductor skill
+  `herdr_watch` uses only `ping_digest(...)["counts"]`, so it asks for the digest without the review
+  list (`reviews=False`): on real data (356 reviewed specs) 0.06 s of CPU per refresh instead of
+  about 14 s. The list itself, still read for a ping and by `nw spec reviews`, asks git once per
+  checkout (`specs.one_checkout_lookup`): 3.3 s instead of 13.4 s, same rows. The conductor skill
   names the new shape.
 - **Lock:** `_locked` bounds the wait for `events.lock` only (`LOCK_DEADLINE_S` = 120 s, retries
   of 5 to 100 ms); the other lock files that use the helper wait as before. The holder writes
@@ -137,6 +140,11 @@ to 0.001 s CPU, a fresh `sync` from 0.779 s to 0.455 s and a repeat from 0.078 s
 Read-only on the real 93 MB log, fresh index: `_last_id` and an idle `read_since` 3.15 s to under
 0.001 s.
 
+**Gates 2026-12-26** (worker box, no failure): on the merge with main the full regular, integration
+and tui selections and `tests/test_history_perf.py` (GATEJOB-5177, 5175, 5176, 5178); after the
+last SPEC-0695 change the affected, integration, tui and history tests (GATEJOB-5181, 5180, 5179,
+5182).
+
 ## Rollout / migration
 
 Old projector files lack the new keys: the first sync reads every ledger once. Old pings stay in the log. Followers pick the code up through their code watch.
@@ -147,11 +155,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated.
 
 ## Open questions
 

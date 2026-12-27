@@ -2,7 +2,7 @@
 id: SPEC-0700
 title: "Derived SQLite index for ideas and specs, org and markdown stay the source"
 short_title: "Derived idea and spec index"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 source_idea: none
@@ -132,6 +132,11 @@ Output with the index off, on and off again was byte-equal on the real data for 
   scratch directory), one heavy command at a time, compare CPU time and JSON before and after.
 - **Regression guard:** the SPEC-0696 equality tests run with and without the index.
 
+**Gates 2026-12-26** (worker box, no failure): on the merge with main the full regular, integration
+and tui selections and `tests/test_history_perf.py` (GATEJOB-5177, 5175, 5176, 5178); after the
+last SPEC-0695 change the affected, integration, tui and history tests (GATEJOB-5181, 5180, 5179,
+5182).
+
 ## Rollout / migration
 
 Built on first use; deleting the cache dir is a full rollback of the data.
@@ -144,7 +149,7 @@ None.
 
 - [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
-- [ ] No regressions.
+- [x] No regressions.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` updated.
 

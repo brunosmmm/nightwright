@@ -2,7 +2,7 @@
 id: SPEC-0699
 title: "Spec lint and numbering: one schema validator, one git batch, no scan under the lock"
 short_title: "Faster spec lint and reserve"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 source_idea: none
@@ -100,6 +100,11 @@ Executed: `test_spec_lint_validator.py` (new), the SPEC-0699 cases in `test_spec
 `ls-tree` process counts in two SPEC-0583 tests now count the batch. Old and new output of
 `spec_lint` and `check-numbers` (exit 1 before and after) were identical on this repository.
 
+**Gates 2026-12-26** (worker box, no failure): on the merge with main the full regular, integration
+and tui selections and `tests/test_history_perf.py` (GATEJOB-5177, 5175, 5176, 5178); after the
+last SPEC-0695 change the affected, integration, tui and history tests (GATEJOB-5181, 5180, 5179,
+5182).
+
 ## Rollout / migration
 
 No data move.
@@ -112,9 +117,9 @@ None.
 
 - [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
-- [ ] No regressions.
+- [x] No regressions.
 - [x] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated.
+- [x] `docs/LEDGER.md` updated.
 
 ## Open questions
 

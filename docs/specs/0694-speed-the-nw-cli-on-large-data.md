@@ -2,7 +2,7 @@
 id: SPEC-0694
 title: "Speed the nw CLI on large data"
 short_title: "nw CLI speed"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-26
 source_idea: none
@@ -62,12 +62,12 @@ specs, before the children.
 
 ## Breakdown / sub-specs
 
-- [ ] SPEC-0695 - event log, followers and conductor pings
+- [x] SPEC-0695 - event log, followers and conductor pings
 - [ ] SPEC-0696 - ideas and specs reads
 - [ ] SPEC-0697 - queue side reads
-- [ ] SPEC-0698 - startup
-- [ ] SPEC-0699 - spec lint and numbering
-- [ ] SPEC-0700 - derived SQLite index (after the other five are merged)
+- [x] SPEC-0698 - startup
+- [x] SPEC-0699 - spec lint and numbering
+- [x] SPEC-0700 - derived SQLite index (after the other five are merged)
 
 Sequencing: the first five own separate files and go in parallel; SPEC-0700 follows their merge.
 
@@ -76,7 +76,7 @@ Sequencing: the first five own separate files and go in parallel; SPEC-0700 foll
 - [ ] Every child is done.
 - [ ] JSON output of the measured commands equals the previous code's on the same data, times that
       move by nature aside.
-- [ ] CPU time per measured command, before and after, is recorded in this spec.
+- [x] CPU time per measured command, before and after, is recorded in this spec.
 
 ## Test plan
 
@@ -86,6 +86,27 @@ Sequencing: the first five own separate files and go in parallel; SPEC-0700 foll
 - **Manual verification:** measure CPU per command (also `--help`, an event append and an idle poll
   on a synthetic copy, `spec_lint`, `spec reserve` scan) before and after, alternating, and record
   the table here. Never run state-writing commands on the live data dir.
+
+**CPU seconds on the real data, 2026-12-26.** Before: the installed `nw` that day; after: the installed
+`nw` once this landed on main, best of two runs. The data grew a little in between.
+
+| Command | Before | After |
+|---|---|---|
+| `nw --help` | 0.97 | 0.19 |
+| `nw idea --help` | 0.52 | 0.16 |
+| `nw hub --json` | 6.73 | 0.90 |
+| `nw next` | 7.24 | 2.45 |
+| `nw ideas` | 8.46 | 2.49 |
+| `nw queue status` | 2.33 | 1.10 |
+| `nw queue forecast` | 7.67 | 1.21 |
+| `nw queue roadmap` | 8.97 | 2.01 |
+| `nw spec check-numbers` | 2.81 | 1.44 |
+| `spec_lint` | 22 to 30 | 8.0 (measured before the last merges) |
+| event append | 3.28 | under 0.001 |
+| digest per `herdr watch` refresh | about 14 | 0.06 |
+
+Open: SPEC-0696 (the `next` and `ideas` tables can read specs a second time) and SPEC-0697 (roadmap
+still reads org and spec files), and the JSON comparison of every measured command on one data set.
 
 ## Rollout / sequencing
 

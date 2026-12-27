@@ -2,7 +2,7 @@
 id: SPEC-0698
 title: "nw startup: lazy imports for short commands, no heavy imports at decoration, nw --version"
 short_title: "Faster nw startup"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 source_idea: none
@@ -129,6 +129,11 @@ completion, persona, doctor, export, mailbox, workers, conductor and federation 
 passed. Manual: the CPU table above, `python -X importtime`, and a bash completion smoke check
 (`nw queue <TAB>`, `nw mailbox send --kind <TAB>`).
 
+**Gates 2026-12-26** (worker box, no failure): on the merge with main the full regular, integration
+and tui selections and `tests/test_history_perf.py` (GATEJOB-5177, 5175, 5176, 5178); after the
+last SPEC-0695 change the affected, integration, tui and history tests (GATEJOB-5181, 5180, 5179,
+5182).
+
 ## Rollout / migration
 
 Effective on the next process; no reinstall. Long-running processes are unchanged by design.
@@ -139,11 +144,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated.
 
 ## Open questions
 
