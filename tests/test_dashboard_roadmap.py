@@ -96,7 +96,7 @@ def test_304_and_one_build_until_a_campaign_changes(s):
     assert get(s)[2] == body and s.srv.roadmap.builds == 1
     state = S.read_state(s.cfg, roadmap_cid(932))
     S.write_state(s.cfg, state["id"], {**state, "state": "IMPLEMENTING"})
-    s.cache.expire()                            # as a dashboard write does
+    s.cache.expire(wrote=True)                            # as a dashboard write does
     st, h3, _ = get(s, headers={"If-None-Match": h["etag"]})
     assert st == 200 and h3["etag"] != h["etag"] and s.srv.roadmap.builds == 2
 

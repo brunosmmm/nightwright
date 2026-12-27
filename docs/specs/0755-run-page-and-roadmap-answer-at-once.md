@@ -50,7 +50,7 @@ long only when the wait has a purpose.
   again on a daemon thread, one per question. The first request for a campaign has no such keys, as
   when the resolver fails; the page reloads an open campaign every 10 s and gets them then.
 - `SnapshotCache.peek()` without `wait_s` waits `PEEK_WAIT_S` for a refresh that a dashboard write
-  asked for (`expire()`) or when the document is over the hold limit, and else `PEEK_SOON_S` (0.1 s).
+  asked for (`expire(wrote=True)`) or when the document is over the hold limit, and else `PEEK_SOON_S` (0.1 s).
 - `campaign.build` without `records` (tests, other callers) works as before.
 
 ## Alternatives considered
@@ -67,7 +67,8 @@ long only when the wait has a purpose.
 - [x] A record is looked up again only when it is `FRESH_S` old, and a campaign that got a spec is a
       new question.
 - [x] A resolver that fails leaves the names in place and fails no request.
-- [x] `peek()` waits `PEEK_SOON_S` with a recent document and `PEEK_WAIT_S` after `expire()`.
+- [x] `peek()` waits `PEEK_SOON_S` with a recent document, also after the stream's own expiry, and
+      `PEEK_WAIT_S` after a dashboard write.
 - [ ] (post-merge) On the live dashboard, a repeated `GET /api/campaigns/<cid>` and
       `GET /api/roadmap` each take under 0.3 s. Check: time six requests of each with curl, 4 s apart.
 
@@ -83,6 +84,11 @@ long only when the wait has a purpose.
 - `campaign.build` for a finished campaign on the real data: 1.0 s warm before, 0.07 to 0.09 s after.
 - The ten related test files: 256 passed, 1 skipped, before the new tests were added; then the two
   changed test files: 50 passed.
+
+- First live check: the run page took 0.13 to 0.18 s, the roadmap still 1.0 s in two of six requests.
+  With a page open the stream calls `expire()` on every tick, which counted as a write. Now only the
+  write route says `wrote`. All `test_dashboard_*` files: 1098 passed, 3 skipped, and one that marks a
+  write was changed to say so (it passes).
 
 ## Definition of done
 

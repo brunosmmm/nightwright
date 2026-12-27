@@ -504,7 +504,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if action != "plan":
             expire = getattr(srv.cache, "expire", None)
             if expire is not None:              # SPEC-0434: the page's next poll sees the answer
-                expire()
+                expire(wrote=True)
         summary = out.get("summary") or (out.get("plan") or {}).get("summary")
         AU.audit(srv.cfg, **base, result="ok", status=200, summary=summary,
                  detail=out.get("event_error") or out.get("mail_error"))

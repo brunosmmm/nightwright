@@ -393,8 +393,10 @@ def test_only_a_dashboard_write_makes_a_request_wait_for_its_refresh(monkeypatch
         waited.append(t) if self.name == "nw-dashboard-refresh" else real(self, t)) and None)
     clock.t += c.max_stale_s
     assert c.peek() is first and waited == [SN.PEEK_SOON_S]
-    c.expire()
-    assert c.peek() is first and waited[1:] == [SN.PEEK_WAIT_S]
+    c.expire()                              # the stream's tick
+    assert c.peek() is first and waited[1:] == [SN.PEEK_SOON_S]
+    c.expire(wrote=True)
+    assert c.peek() is first and waited[2:] == [SN.PEEK_WAIT_S]
     monkeypatch.undo()
     release.set()
     join(c._refresh.thread)

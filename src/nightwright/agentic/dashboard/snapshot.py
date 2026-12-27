@@ -457,6 +457,7 @@ class SnapshotCache:
         self._wm = None
         self._last_check = None
         self._expired = False
+        self._wrote = False                 # a dashboard write expired it, and no `get()` ran since
         self._refresh_lock = threading.Lock()
         self._refresh = None                # the running `peek()` refresh, if any
         self.roadmap = None                 # SPEC-0635: expired with this cache
@@ -546,12 +547,15 @@ class SnapshotCache:
             raise Loading("the document is over a day old")
         return None if doc is built[0] else doc
 
-    def expire(self) -> None:
+    def expire(self, wrote: bool = False) -> None:
         """SPEC-0434: the next `get()` checks the watermark now (after a dashboard write).
-        Never waits for a running build; the first `get()` after that build checks."""
+        Never waits for a running build; the first `get()` after that build checks.
+        `wrote`: a person changed something and the page asks for the result, so `peek()` waits
+        for it; the stream's own expiry on every tick is not that (SPEC-0755)."""
+        self._wrote = self._wrote or wrote
         self._expired = True
         if self.roadmap is not None:
-            self.roadmap.expire()
+            self.roadmap.expire(wrote)
         if self.ideas is not None:
             self.ideas.expire()
 
@@ -643,11 +647,11 @@ class SnapshotCache:
                 if job and job.error is not None and job.builds == self.builds \
                         and self._age(*job.ended) <= self._hold_limit():
                     prior = job.error
-                wrote = self._expired
+                wrote, self._wrote = self._wrote, False
                 job = self._refresh = _Refresh(self, prior)
                 job.wrote = wrote
             if wait_s is None:
-                wait_s = PEEK_WAIT_S if job.wrote or self._expired \
+                wait_s = PEEK_WAIT_S if job.wrote or self._wrote \
                     or self._over_limit(self._built) else PEEK_SOON_S
         job.thread.join(wait_s)
         if job.error is not None and not job.thread.is_alive():
