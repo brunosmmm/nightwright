@@ -229,6 +229,11 @@ remainder.
 - After the first gate run: `test_spec_review_store.py` and `test_spec_review_cwd.py` compared
   the emitted review with the stored one; they now leave `identity` out of the comparison and
   assert that only the emitted document has it (33 passed).
+- After the second gate run: `test_waits.py` compared a dashboard row's four-key `identity`; it
+  now expects all eight keys. The test files that build or read the documents in the table (94,
+  found by name) then ran without `-x`: 3479 passed, 5 skipped and one failed,
+  `test_work_names_messages.py`, which compared the escalation listing with the stored records.
+  Widened the same way, it and `test_waits.py` pass (78 passed).
 - `python3 tools/test_tiers.py --check` exits 0. The affected tests are left to the gates.
 - Manual, on the live store with the worktree's code: `nw campaign show IDEA-1769-20261227-87cd
   --json`, `nw queue backlog --json` (14 of 14 items with `identity`), `nw escalations list --all
@@ -248,8 +253,8 @@ remainder.
 - `of_item` matches `spec_path` against every copy read for a spec (outbox and repo), and takes the
   first of an idea's `of_idea` records.
 - Besides the regression guard files, tests that compare a whole CLI document or idea entry were
-  widened: the seven files named in the Test record (`test_spec_review_store.py` and
-  `test_spec_review_cwd.py` among them).
+  widened: the nine files named in the Test record (`test_spec_review_store.py`,
+  `test_spec_review_cwd.py`, `test_waits.py` and `test_work_names_messages.py` among them).
 
 ## Rollout / migration
 

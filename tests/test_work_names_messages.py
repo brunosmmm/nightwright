@@ -328,8 +328,9 @@ def test_json_outputs_carry_no_names(store):
     assert json.loads(_run("queue", "events"))["events"] == E.read_since(store.cfg, 0)
     assert json.loads(_run("mailbox", "list", "--to", "conductor", "--json"))["messages"] == \
         M.read_inbox(store.cfg, "conductor")
-    assert json.loads(_run("escalations", "list", "--json"))["escalations"] == \
-        ESC.list_all(store.cfg, "open")
+    listed = json.loads(_run("escalations", "list", "--json"))["escalations"]
+    assert all(r.pop("identity")["spec_id"] == "SPEC-0655" for r in listed)     # SPEC-0729
+    assert listed == ESC.list_all(store.cfg, "open")                            # never stored
     assert set(ESC.list_all(store.cfg, "open")[0]) == set(_esc(store))
 
 
