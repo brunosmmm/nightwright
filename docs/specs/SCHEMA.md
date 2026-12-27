@@ -171,8 +171,8 @@ A large feature is modeled as an **epic** plus **child** specs:
 Both linters report two conflicts, read from spec files only
 ([SPEC-0738](./0738-conflicting-links-reported-by-spec-lint-and-nw.md)):
 
-- **parent against Breakdown:** a spec that is not an epic has `source_idea: IDEA-N` and `parent: P`
-  (`none` included), and the Breakdown of an epic other than P names IDEA-N.
+- **parent against Breakdown:** a spec that is not an epic names IDEA-N in `source_idea` and P in
+  `parent` (`none` included), and the Breakdown of an epic other than P names IDEA-N.
 - **two epics:** the Breakdowns of two or more epics name IDEA-N.
 
 "Names" means an `existing IDEA-N` Breakdown bullet; a bare mention does not count. Ids are compared
