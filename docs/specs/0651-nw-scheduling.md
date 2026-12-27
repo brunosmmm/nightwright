@@ -63,7 +63,7 @@ automatic reordering is a per-project setting the human turns on.
       starve new campaigns (covers IDEA-1132), and an unrelated flaky test does not hold a merge
 - [x] existing IDEA-1217 — A green run of the base ends the hold on merges
 - [x] existing IDEA-1337 — Main-branch test runs survive quick merges
-- [ ] existing IDEA-961 — Scope cut from a spec is filed and queued, and dependents wait for all of it
+- [x] existing IDEA-961 — Scope cut from a spec is filed and queued, and dependents wait for all of it
 - [ ] existing IDEA-761 — Test slots follow campaign priority
 - [ ] existing IDEA-1173 — A campaign that waited for another starts from the current base
 - [ ] See the waste — time working against time waiting per campaign and project, split by cause, in
@@ -85,10 +85,12 @@ IDEA-1631 needs the measurement and IDEA-961. The forecast needs the measurement
 - [ ] For any campaign and project, nw shows working time against waiting time, split by cause.
 - [ ] A merge that changes nw's own code no longer leaves a ready campaign without a run while a
       long test job finishes.
-- [ ] A merge is not held by a failing test that its change cannot affect.
-- [ ] No scope of an idea is dropped by a split without a filed and queued follow-up, and campaigns
+- [x] While main is red only fixes merge (SPEC-0708), and the hold ends as soon as a green run or the
+      fix's own gate proves main green. (Until 2026-12-27: "A merge is not held by a failing test that
+      its change cannot affect"; see the second check.)
+- [x] No scope of an idea is dropped by a split without a filed and queued follow-up, and campaigns
       that depend on the idea wait for the follow-up too.
-- [ ] The queue of 2026-12-25 (four chained run page campaigns), replayed as a fixture, yields a
+- [x] The queue of 2026-12-25 (four chained run page campaigns), replayed as a fixture, yields a
       suggestion that runs them in two pairs.
 - [ ] With automatic reordering on for a project, the suggestion is applied, logged and undoable;
       with it off, nothing moves.
@@ -175,6 +177,36 @@ accuracy), IDEA-1796 and IDEA-1797 (late orders), IDEA-1798 and IDEA-1789. Not q
 approved pages wait for a mockup (IDEA-1792, IDEA-1795, IDEA-1799), automatic reordering (IDEA-1793) waits
 for the first of them, and IDEA-1788 waits for an answer of the human. New faults: IDEA-1800 (Slurm waits),
 IDEA-1801 (dependents of split-off parts), IDEA-1802 (`after` on a merge request).
+
+### Second check (2026-12-27, 07:20)
+
+What changed since the record above, by criterion:
+
+1. Slurm waits count as "no free gate slot" (IDEA-1800 / SPEC-0745). Open: no page shows the numbers
+   (IDEA-1799, waits for a mockup review).
+2. A conflict resolver survives a runner restart (IDEA-1817 / SPEC-0750). Open: a running close is still
+   waited for. Not measured again yet.
+3. **Reworded.** The criterion asked for what SPEC-0708 decided against a day later, from evidence: with
+   merges let through, episode 34 collected six more merges on a red main and new failures. The later
+   decision stands. Its cost was 13 to 21 minutes for three merges in episode 36, which a faster fix
+   shortens and a looser hold does not. Holds end on a green run (IDEA-1217, checked above).
+4. **Met.** A wait on an idea now includes its split-off parts (IDEA-1801 / SPEC-0744) and `after` on a
+   merge request holds (IDEA-1802 / SPEC-0743); a spec writer declares what it splits off (IDEA-1789 /
+   SPEC-0746). Seen live: SPEC-0757 was split by its review, and IDEA-1830 was filed, queued and built.
+5. **Met.** `nw queue order` (SPEC-0741, 0749, 0751, 0757, 0759); `tests/fixtures/order_20261225.json`
+   replays that queue and ends in two pairs.
+6. Suggestions can be applied and dismissed by hand (SPEC-0751). Open: the automatic mode (IDEA-1793),
+   after the suggestions are on the dashboard (IDEA-1792, waits for a mockup review).
+7. Forecasts are recorded and compared (IDEA-1794 / SPEC-0740): of the first 8 landings 7 were in
+   range, median absolute error 12 minutes. Open: a campaign behind a parked one gets no time, and the
+   dashboard shows none (IDEA-1795, waits for a mockup review).
+
+Late orders are detected and acted on (IDEA-1796 / SPEC-0739, IDEA-1797 / SPEC-0760). The first live hour
+gave false alarms, fixed in SPEC-0761, 0762 and 0763. A usage limit of the account now pauses the queue
+until its reset (SPEC-0756), and a hung test fails after 5 minutes (SPEC-0758).
+
+Breakdown: IDEA-961 is done with criterion 4. IDEA-761 (Slurm does not get the campaign's priority) and
+IDEA-1173 are as in the first record.
 
 ## Rollout / sequencing
 
