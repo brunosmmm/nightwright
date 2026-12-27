@@ -211,7 +211,7 @@ serve them. Update the route list in `dashboard/server.py`'s module docstring.
 
 ## Split remainders
 
-- Roadmap page: Add to queue on idea blocks and group ideas — The page part of IDEA-1733, on the
+- IDEA-1747 — Roadmap page: Add to queue on idea blocks and group ideas — The page part of IDEA-1733, on the
   route and `action` key of SPEC-0712; no change to the roadmap's layout (needs: this).
   A control `ideaQueueControl(ideaId, onApplied)` in the page takes an idea id and uses no roadmap
   state: button, preview, `Confirm`, `Cancel` and message, with SPEC-0637's busy state, focus
