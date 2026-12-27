@@ -436,6 +436,16 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 .road-idea-foot { display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
                   gap: 0.5rem 1rem; margin-top: 0.5rem; }
 .road-idea-grid.hidden, .road-idea-foot.hidden { display: none; }
+/* SPEC-0717: an entry that may be queued is a button that fills it, and the card under the grid */
+#road-list button.road-idea-open { display: flex; flex-direction: column; width: 100%; height: 100%;
+  min-height: 44px; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+.road-idea-card { margin-top: 0.75rem; padding: 0.75rem 1rem; min-width: 0; overflow-wrap: anywhere;
+  background: var(--card); border: 1px solid var(--grey); border-radius: 8px; }
+.road-idea-card p { margin: 0.25rem 0; }
+.road-idea-card:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+#road-list button.road-idea-close { min-height: 44px; min-width: 44px; padding: 0 0.7rem; font: inherit;
+  text-align: center; color: var(--fg); background: var(--card); border: 1px solid var(--grey);
+  border-radius: 6px; }
 .road-bare { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1.25rem;
              border-top: 3px solid var(--fg); margin-top: 1rem; padding-top: 0.5rem; }
 .road-bare-project { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; max-width: 100%; }
@@ -563,7 +573,7 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 .road-act { min-width: 0; }
 .road-preview { padding: 0.25rem; }
 .road-choices { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.road-act button { min-height: 44px; max-width: 100%; margin: 0.25rem 0; overflow-wrap: anywhere; }
+.road-act button { min-height: 44px; min-width: 44px; max-width: 100%; margin: 0.25rem 0; overflow-wrap: anywhere; }
 .road-act button[aria-disabled="true"] { opacity: 0.55; }
 .road-act button:focus-visible, .road-preview:focus-visible, .road-act .msg:focus-visible {
   outline: 2px solid var(--fg); outline-offset: 2px; }

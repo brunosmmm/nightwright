@@ -47,6 +47,11 @@ class Element {
   key(k) { (this.listeners.keydown || []).forEach((fn) => fn({ type: "keydown", key: k, preventDefault() {} })); }
   focus(options) { this.focused = options; this.doc.activeElement = this; }
   contains(e) { return e === this || this.all().includes(e); }
+  // SPEC-0717: on the page, under one of the page's own elements or the body
+  get isConnected() {
+    return this === this.doc.body || Object.values(this.doc.byId).includes(this) ||
+      !!(this.parentNode && this.parentNode.isConnected);
+  }
   // every element below this one (depth first), for tests to find controls
   all() { return this.children.filter((c) => c.nodeType === 1).flatMap((c) => [c, ...c.all()]); }
   find(pred) { return this.all().filter(pred); }

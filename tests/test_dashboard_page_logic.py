@@ -269,3 +269,19 @@ def test_roadmap_idea_grid_and_card_title_are_clamped():
     assert re.search(r"\.road-idea-grid \{[^}]*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)", wide)
     assert ".road-idea-grid { grid-template-columns: minmax(0, 1fr); }" in phone
     assert declared(".road-idea-grid.hidden")["display"] == "none"
+
+
+def test_idea_queue_entry_card_and_buttons_are_styled():
+    """SPEC-0717: the entry button has no box of its own and fills the entry; the card's buttons
+    are 44 px targets that wrap; none of it needs hover."""
+    entry = declared("#road-list button.road-idea-open")
+    assert (entry["border"], entry["background"], entry["padding"]) == ("0", "none", "0")
+    assert (entry["width"], entry["height"], entry["min-height"]) == ("100%", "100%", "44px")
+    for selector in ("#road-list button.road-idea-close", ".road-act button"):
+        rule = declared(selector)
+        assert (rule["min-height"], rule["min-width"]) == ("44px", "44px"), selector
+    assert declared(".road-idea-card")["overflow-wrap"] == "anywhere"
+    assert declared(".road-act button")["overflow-wrap"] == "anywhere"
+    hovers = [s for selectors, decls in css_rules() for s in selectors
+              if ":hover" in s and "display" in decls and re.search("road-(idea|act)", s)]
+    assert not hovers

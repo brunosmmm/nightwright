@@ -5039,3 +5039,404 @@ test("SPEC-0692 fitDock: a preview's anchor is on the page after rows are replac
     Object.keys(sizes).forEach((k) => delete Element.prototype[k]);
   }
 });
+
+/* ---- SPEC-0717: Add to queue on idea blocks and group ideas ---- */
+
+const QPLAN = { summary: "Add the idea to the queue", effects: ["A slot is free."], plan_token: "7.tok" };
+const QDONE = "IDEA-3017-20261226-aaaa";
+const QMSG = `Added to queue as ${QDONE}`;
+const addOf = (id) => ({ action: { kind: "add", idea: id } });
+/* the ideas fixture, only `ids` of the group's ideas offered; `unknown` ones have no project */
+function queueDoc({ ids = ["IDEA-3017", "IDEA-3016"], unknown = [], items = [] } = {}) {
+  const d = ideasDoc();
+  d.ideas.forEach((i) => {
+    delete i.action;
+    if (ids.includes(i.id)) Object.assign(i, addOf(i.id));
+    if (unknown.includes(i.id)) Object.assign(i, { project: "unknown", key: `unknown/${i.id}` });
+  });
+  d.map.items.forEach((i) => { delete i.action; });
+  d.map.items.push(...items);
+  return d;
+}
+const ideaBlock = (id, over = {}) => mapItem(id, { kind: "idea", section: "idea", idea_id: id, ...over });
+const elsewhereBlock = () => mapItem("SPEC-0700", { project: "unknown", key: "unknown/SPEC-0700" });
+/* the document once `id` is queued: gone from the group, a block without an action */
+function addedDoc(from, id, over = {}) {
+  const d = copy(from);
+  d.ideas = d.ideas.filter((i) => i.id !== id);
+  d.map.items = d.map.items.filter((i) => i.idea_id !== id);
+  d.map.items.push(ideaBlock(id, over));
+  return d;
+}
+/* the page with its POSTs answered by `t.reply(url, body)`; `t.body` is the document served */
+async function openQueue(hash, doc) {
+  const t = setup({ hash });
+  t.env.csrf = () => "c1";
+  Object.assign(t, { body: doc, tag: "a", rev: "r1", seq: 0 });
+  t.reply = (url) => resp(200, url.endsWith("/plan") ? QPLAN : { summary: "ok", campaign: QDONE });
+  const answer = () => {
+    const { url, opts } = t.calls[t.calls.length - 1];
+    if (opts.method === "POST") return t.reply(url, JSON.parse(opts.body));
+    if (url === "/api/roadmap") {
+      return opts.headers["If-None-Match"] === `"${t.tag}"` ? resp(304, null) : resp(200, t.body, { etag: `"${t.tag}"` });
+    }
+    return resp(200, snap({ rev: t.rev }), { etag: `"${t.rev}"`, date: httpDate(GEN) });
+  };
+  for (let i = 0; i < 300; i += 1) t.script.push(answer);
+  t.go = async (h) => { t.location.hash = h; t.app.route(); await settled(t); };
+  t.bump = async (rev) => { t.rev = rev; await t.app.poll(); await settled(t); };
+  t.refresh = async (next) => { t.seq += 1; t.body = next; t.tag = `q${t.seq}`; await t.bump(`s${t.seq}`); };
+  t.app.start();
+  await settled(t);
+  return t;
+}
+const btn = (node, label) => node.find((e) => e.tag === "button" && e.textContent === label)[0];
+const use = async (t, b) => { assert.ok(b, "no such button"); b.focus(); b.click(); await settled(t); };
+const entry = (t, name, id) => byClass(groupOf(t, name), "road-idea-open").find((b) => words(b, "road-id")[0] === id);
+const cardsIn = (t) => byClass(roadList(t), "road-idea-card");
+const qcard = (t) => cardsIn(t)[0];
+const blockOf = (t, key) => roadBlocks(t).find((b) => b.nwEntry.key === key);
+const chosen = (t) => roadBlocks(t).filter((b) => b.attrs["aria-pressed"] === "true").map((b) => b.nwEntry.key);
+const addButtons = (t) => roadList(t).find((e) => e.tag === "button" && e.textContent === "Add to queue");
+const openCardOf = async (t, id, name = MT) => { await use(t, entry(t, name, id)); return qcard(t); };
+/* preview, then Confirm, in the card or panel `where()` gives */
+const addIn = async (t, where) => {
+  await use(t, btn(where(), "Add to queue"));
+  await use(t, btn(where(), "Confirm"));
+};
+
+test("idea queue: the control alone, per idea, with preview, cancel, busy and the refusals", async () => {
+  const t = setup();
+  t.env.csrf = () => "c1";
+  const c = t.app.ideaQueueControl("IDEA-1", () => {});
+  const applied = [];
+  assert.equal(t.app.ideaQueueControl("IDEA-1", (added) => applied.push(added)), c);
+  assert.notEqual(t.app.ideaQueueControl("IDEA-2"), c);
+  assert.equal(c.node.textContent, "");
+  assert.ok(!c.shows() && c.node.classList.contains("road-act"));
+  roadList(t).appendChild(c.node);
+  c.offer(true);
+  assert.ok(c.shows());
+  const posted = () => posts(t).map((p) => [p.url, JSON.parse(p.opts.body)]);
+  const say = (status, body) => t.script.push(() => resp(status, body));
+  const go = () => use(t, btn(c.node, "Add to queue"));
+
+  say(200, QPLAN);
+  await go();
+  assert.deepEqual(posted(), [["/api/ideas/IDEA-1/plan", {}]]);
+  assert.equal(t.doc.activeElement, byClass(c.node, "road-preview")[0]);
+  assert.match(c.node.textContent, /Add the idea to the queue.*A slot is free\./);
+  const written = c.node.written;
+  c.offer(true);
+  assert.equal(c.node.written, written, "a paint that changes nothing writes nothing");
+  await use(t, btn(c.node, "Cancel"));
+  assert.equal(t.doc.activeElement, btn(c.node, "Add to queue"));
+  assert.equal(posts(t).length, 1);
+
+  say(403, { reason: "bad_csrf" });
+  t.script.push(() => ({ status: 200, headers: { get: () => null }, text: async () => '<meta name="nw-csrf" content="c2">' }));
+  say(200, QPLAN);
+  await go();
+  assert.equal(posts(t).length, 3, "one retry after bad_csrf");
+
+  let release;
+  t.script.push(() => new Promise((r) => { release = r; }));
+  const confirm = btn(c.node, "Confirm");
+  confirm.click();
+  confirm.click();
+  btn(c.node, "Confirm").click();
+  await settle();
+  assert.equal(posts(t).length, 4, "one request per action");
+  assert.equal(btn(c.node, "Confirm").attrs["aria-disabled"], "true");
+  c.offer(false);
+  assert.ok(btn(c.node, "Confirm"), "nothing is dropped in flight");
+  c.offer(true);
+  release(resp(409, { error: "no slot" }));
+  await settled(t);
+  assert.deepEqual(posted()[3], ["/api/ideas/IDEA-1/apply", { plan_token: "7.tok" }]);
+  assert.match(c.node.textContent, /No longer applicable: no slot/);
+  assert.equal(t.doc.activeElement, byClass(c.node, "msg")[0]);
+  assert.ok(btn(c.node, "Add to queue") && !btn(c.node, "Confirm"));
+  assert.deepEqual(applied, [false]);
+
+  for (const [answer, words] of [[() => resp(500, { error: "boom" }), "boom (500) It may have been applied: check the row."],
+    [() => { throw new Error("gone"); }, "It may have been applied: check the row."]]) {
+    say(200, QPLAN);
+    await go();
+    t.script.push(answer);
+    await use(t, btn(c.node, "Confirm"));
+    assert.ok(c.node.textContent.includes(words), c.node.textContent);
+  }
+
+  t.script.push(() => new Promise((r) => { release = r; }));
+  btn(c.node, "Add to queue").click();
+  c.offer(false);
+  release(resp(200, QPLAN));
+  await settled(t);
+  assert.equal(c.node.textContent, "", "a plan answered while not offered is discarded");
+
+  c.offer(true);
+  say(200, QPLAN);
+  await go();
+  c.offer(false);
+  assert.equal(c.node.textContent, "", "offer(false) drops an open preview");
+  c.offer(true);
+
+  say(200, QPLAN);
+  await go();
+  say(200, { campaign: QDONE, mail_error: "not woken" });
+  await use(t, btn(c.node, "Confirm"));
+  assert.equal(c.node.textContent, `${QMSG}. The mail reported an error: not woken`);
+  c.offer(true);
+  assert.equal(btn(c.node, "Add to queue"), undefined, "never again after a 200");
+  assert.equal(applied.at(-1), true);
+});
+
+test("idea queue: the panel of an idea block with an action, and of no other", ROAD_SKIP, async () => {
+  const doc = queueDoc({ items: [ideaBlock("IDEA-4000", addOf("IDEA-4000")), ideaBlock("IDEA-4001")] });
+  const t = await openQueue(`#/roadmap/${MT}`, doc);
+  await use(t, blockOf(t, `${MT}/IDEA-4000`));
+  assert.ok(btn(panelOf(t), "Add to queue"));
+  await use(t, blockOf(t, `${MT}/IDEA-4001`));
+  assert.equal(btn(panelOf(t), "Add to queue"), undefined);
+  await use(t, blockOf(t, `${MT}/SPEC-0130`));
+  assert.equal(btn(panelOf(t), "Add to queue"), undefined);
+});
+
+test("idea queue: an entry with an action is a button, and its card", ROAD_SKIP, async () => {
+  const doc = queueDoc({ items: [ideaBlock("IDEA-4001")] });
+  const long = "A very long title ".repeat(20);
+  doc.ideas.find((i) => i.id === "IDEA-3017").title = long;
+  const t = await openQueue(`#/roadmap/${MT}`, doc);
+  const g = () => groupOf(t, MT);
+  assert.deepEqual(byClass(g(), "road-idea-open").map((b) => words(b, "road-id")[0]), ["IDEA-3017", "IDEA-3016"]);
+  const li = () => ideaItems(g()).find((i) => words(i, "road-id")[0] === "IDEA-3015");
+  assert.ok(li().children.every((c) => c.tag === "span"), "without an action, as before");
+  const open = () => entry(t, MT, "IDEA-3017");
+  assert.equal(open().tag, "button");
+  assert.equal(open().attrs.type, "button");
+  assert.equal(open().attrs["aria-expanded"], "false");
+
+  await openCardOf(t, "IDEA-3017");
+  assert.equal(open().attrs["aria-expanded"], "true");
+  assert.equal(g().find((e) => e.classList.contains("road-ideas-body"))[0].children.at(-1), qcard(t));
+  assert.equal(t.doc.activeElement, qcard(t));
+  assert.equal(qcard(t).attrs.tabindex, "-1");
+  assert.equal(qcard(t).attrs["aria-label"], "Idea IDEA-3017");
+  assert.deepEqual([words(qcard(t), "road-id"), words(qcard(t), "road-title-full")], [["IDEA-3017"], [long]]);
+  assert.ok(btn(qcard(t), "Add to queue") && btn(qcard(t), "Close"));
+
+  await openCardOf(t, "IDEA-3016");
+  assert.equal(cardsIn(t).length, 1, "one card per group");
+  assert.deepEqual(words(qcard(t), "road-id"), ["IDEA-3016"]);
+  await use(t, entry(t, MT, "IDEA-3016"));
+  assert.equal(cardsIn(t).length, 0, "activating it again closes it");
+  assert.equal(t.doc.activeElement, entry(t, MT, "IDEA-3016"));
+
+  await openCardOf(t, "IDEA-3016");
+  await use(t, btn(qcard(t), "Close"));
+  assert.equal(cardsIn(t).length, 0);
+  assert.equal(t.doc.activeElement, entry(t, MT, "IDEA-3016"));
+
+  await use(t, blockOf(t, `${MT}/IDEA-4001`));
+  await openCardOf(t, "IDEA-3016");
+  pressEscape(t);
+  assert.ok(!cardsIn(t).length && panelOf(t), "Escape closes the card only");
+  assert.equal(t.doc.activeElement, entry(t, MT, "IDEA-3016"));
+  await openCardOf(t, "IDEA-3016");
+  entry(t, MT, "IDEA-3016").focus();
+  pressEscape(t);
+  assert.ok(!cardsIn(t).length && panelOf(t), "also from its entry");
+  pressEscape(t);
+  assert.ok(!panelOf(t), "elsewhere as before");
+
+  await openCardOf(t, "IDEA-3016");
+  search(g(), "nothing such");
+  btn(qcard(t), "Close").click();
+  assert.equal(t.doc.activeElement, one(g(), "road-idea-find"), "no entry: the search field");
+});
+
+test("idea queue: the card and its preview are kept, and go with the action", ROAD_SKIP, async () => {
+  const doc = queueDoc();
+  const t = await openQueue(`#/roadmap/${MT}`, doc);
+  const g = () => groupOf(t, MT);
+  await openCardOf(t, "IDEA-3016");
+  await use(t, btn(qcard(t), "Add to queue"));
+  const kept = qcard(t), preview = byClass(qcard(t), "road-preview")[0];
+  const same = () => qcard(t) === kept && byClass(qcard(t), "road-preview")[0] === preview;
+  const next = copy(doc);
+  next.ideas.find((i) => i.id === "IDEA-3016").title = "Retitled";
+  await t.refresh(next);
+  assert.ok(same(), "through a changed document");
+  assert.deepEqual(words(qcard(t), "road-title-full"), ["Retitled"]);
+  search(g(), "gliders");
+  assert.ok(same(), "through a search");
+  search(g(), "");
+  ideaTab(g(), "Explored").click();
+  assert.ok(same(), "through a tab");
+  ideaTab(g(), "Ideas").click();
+  step(g(), "Older").click();
+  assert.ok(same() && !entry(t, MT, "IDEA-3016"), "through paging");
+  step(g(), "Newer").click();
+  one(g(), "road-ideas-fold").click();
+  assert.ok(same() && isHidden(g(), "road-ideas-body"), "folding hides it");
+  one(g(), "road-ideas-fold").click();
+  await t.go("#/roadmap");
+  if (one(g(), "road-ideas-fold").textContent === "Show") one(g(), "road-ideas-fold").click();
+  assert.ok(same(), "through a project filter change");
+
+  const focused = entry(t, MT, "IDEA-3017");
+  focused.focus();
+  const renamed = copy(next);
+  renamed.ideas.find((i) => i.id === "IDEA-3017").title = "Another";
+  await t.refresh(renamed);
+  assert.notEqual(entry(t, MT, "IDEA-3017"), focused);
+  assert.equal(t.doc.activeElement, entry(t, MT, "IDEA-3017"), "the new item of the same idea");
+
+  await t.refresh(queueDoc({ ids: ["IDEA-3017"] }));
+  assert.equal(cardsIn(t).length, 0, "no action, no message: no card");
+  assert.equal(addButtons(t).length, 0);
+});
+
+for (const hash of ["#/roadmap", "#/roadmap/unknown"]) {
+  test(`idea queue: the added idea's block is selected once a document shows it (${hash})`, ROAD_SKIP, async () => {
+    const doc = queueDoc({ unknown: ["IDEA-3017", "IDEA-3016"], items: [elsewhereBlock()] });
+    const t = await openQueue(hash, doc);
+    if (hash === "#/roadmap") one(groupOf(t, "unknown"), "road-ideas-fold").click();
+    await openCardOf(t, "IDEA-3017", "unknown");
+    await addIn(t, () => qcard(t));
+    assert.equal(qcard(t).textContent.includes(QMSG), true, "the old document: the message");
+    assert.equal(addButtons(t).length, 0);
+    assert.deepEqual(chosen(t), []);
+    await t.refresh(addedDoc(doc, "IDEA-3017"));
+    if (hash !== "#/roadmap") {
+      assert.equal(t.location.hash, `#/roadmap/${MT}`, "the filter hid the block");
+      t.app.route();
+    }
+    assert.deepEqual(chosen(t), [`${MT}/IDEA-3017`]);
+    assert.ok(panelOf(t).textContent.includes(QMSG));
+    assert.equal(cardsIn(t).length, 0);
+    assert.equal(addButtons(t).length, 0);
+    assert.equal(t.doc.activeElement, blockOf(t, `${MT}/IDEA-3017`));
+  });
+
+  test(`idea queue: focus elsewhere stays put (${hash})`, ROAD_SKIP, async () => {
+    const doc = queueDoc({ unknown: ["IDEA-3017", "IDEA-3016"], items: [elsewhereBlock()] });
+    const t = await openQueue(hash, doc);
+    if (hash === "#/roadmap") one(groupOf(t, "unknown"), "road-ideas-fold").click();
+    await openCardOf(t, "IDEA-3017", "unknown");
+    await addIn(t, () => qcard(t));
+    const elsewhere = inId(t, "topbar");
+    elsewhere.focus();
+    await t.refresh(addedDoc(doc, "IDEA-3017"));
+    t.app.route();
+    assert.deepEqual(chosen(t), [`${MT}/IDEA-3017`]);
+    assert.equal(t.doc.activeElement, elsewhere);
+  });
+}
+
+for (const [what, from, to, key] of [
+  ["found only by idea_id", {}, () => mapItem("SPEC-0999", { idea_id: "IDEA-4000" }), `${MT}/SPEC-0999`],
+  ["whose project changed", { project: "unknown", key: "unknown/IDEA-4000" }, () => ideaBlock("IDEA-4000"),
+    `${MT}/IDEA-4000`],
+]) {
+  test(`idea queue: a lane block whose key changed, ${what}`, ROAD_SKIP, async () => {
+    const doc = queueDoc({ items: [ideaBlock("IDEA-4000", { ...addOf("IDEA-4000"), ...from })] });
+    const t = await openQueue("#/roadmap", doc);
+    await use(t, blockOf(t, from.key || `${MT}/IDEA-4000`));
+    await addIn(t, () => panelOf(t));
+    const next = copy(doc);
+    next.map.items = next.map.items.filter((i) => i.idea_id !== "IDEA-4000");
+    next.map.items.push(to());
+    await t.refresh(next);
+    assert.deepEqual(chosen(t), [key]);
+    assert.ok(panelOf(t).textContent.includes(QMSG));
+    assert.equal(btn(panelOf(t), "Add to queue"), undefined);
+    assert.equal(t.doc.activeElement, blockOf(t, key));
+  });
+}
+
+test("idea queue: the add painted while the apply was in flight", ROAD_SKIP, async () => {
+  const doc = queueDoc();
+  const t = await openQueue(`#/roadmap/${MT}`, doc);
+  await openCardOf(t, "IDEA-3016");
+  await use(t, btn(qcard(t), "Add to queue"));
+  let release;
+  t.reply = () => new Promise((r) => { release = r; });
+  await use(t, btn(qcard(t), "Confirm"));
+  await t.refresh(addedDoc(doc, "IDEA-3016"));
+  assert.deepEqual(chosen(t), []);
+  assert.ok(btn(qcard(t), "Confirm"), "still in flight");
+  const reads = roadCalls(t).length;
+  release(resp(200, { campaign: QDONE }));
+  await settled(t);
+  assert.ok(roadCalls(t).length > reads, "a read that answers 304");
+  assert.deepEqual(chosen(t), [`${MT}/IDEA-3016`]);
+  assert.equal(cardsIn(t).length, 0);
+  assert.ok(panelOf(t).textContent.includes(QMSG));
+});
+
+test("idea queue: the reader's last choice wins", ROAD_SKIP, async () => {
+  const doc = queueDoc({ items: [ideaBlock("IDEA-4000", addOf("IDEA-4000")), ideaBlock("IDEA-4001")] });
+  const added = async (first) => {
+    const t = await openQueue(`#/roadmap/${MT}`, doc);
+    await first(t);
+    return t;
+  };
+  const inCard = async (t) => { await openCardOf(t, "IDEA-3017", MT); await addIn(t, () => qcard(t)); };
+  const inPanel = async (t) => { await use(t, blockOf(t, `${MT}/IDEA-4000`)); await addIn(t, () => panelOf(t)); };
+
+  let t = await added(async (t) => { await inCard(t); });
+  await use(t, btn(qcard(t), "Close"));
+  await t.refresh(addedDoc(doc, "IDEA-3017"));
+  assert.deepEqual(chosen(t), [], "the card was closed first");
+
+  t = await added(inPanel);
+  await use(t, btn(panelOf(t), "Close"));
+  await t.refresh(addedDoc(doc, "IDEA-4000"));
+  assert.deepEqual(chosen(t), [], "the panel was closed first");
+
+  t = await added(inPanel);
+  await use(t, blockOf(t, `${MT}/IDEA-4001`));
+  await t.refresh(addedDoc(doc, "IDEA-4000"));
+  assert.deepEqual(chosen(t), [`${MT}/IDEA-4001`], "another block was selected first");
+
+  t = await added(inPanel);
+  await t.go("#/");
+  await t.go(`#/roadmap/${MT}`);
+  await use(t, blockOf(t, `${MT}/IDEA-4000`));
+  assert.ok(panelOf(t).textContent.includes(QMSG) && !btn(panelOf(t), "Add to queue"),
+    "re-entered with the old document");
+  pressEscape(t);
+  await t.refresh(addedDoc(doc, "IDEA-4000"));
+  assert.deepEqual(chosen(t), [], "the roadmap was left");
+
+  t = await added(async (t) => {
+    await use(t, blockOf(t, `${MT}/IDEA-4000`));
+    await use(t, btn(panelOf(t), "Add to queue"));
+  });
+  let release;
+  t.reply = () => new Promise((r) => { release = r; });
+  await use(t, btn(panelOf(t), "Confirm"));
+  await t.go("#/");
+  await t.go(`#/roadmap/${MT}`);
+  release(resp(200, { campaign: QDONE }));
+  await settled(t);
+  await t.refresh(addedDoc(doc, "IDEA-4000"));
+  assert.deepEqual(chosen(t), [], "left between Confirm and the answer");
+
+  t = await added(async (t) => { await inPanel(t); await inCard(t); });
+  await t.refresh(addedDoc(addedDoc(doc, "IDEA-4000"), "IDEA-3017"));
+  assert.deepEqual(chosen(t), [`${MT}/IDEA-3017`], "the later add wins");
+});
+
+test("idea queue: the hover card says an idea can be added, and has no control", ROAD_SKIP, async () => {
+  const doc = queueDoc({ items: [ideaBlock("IDEA-4000", addOf("IDEA-4000")), ideaBlock("IDEA-4001")] });
+  const t = await openQueue(`#/roadmap/${MT}`, doc);
+  blockOf(t, `${MT}/IDEA-4000`).fire("mouseenter");
+  assert.equal(tipLines(t).at(-1), "Select to add to the queue");
+  assert.equal(roadTip(t).find((e) => e.tag === "button").length, 0);
+  blockOf(t, `${MT}/IDEA-4000`).fire("mouseleave");
+  blockOf(t, `${MT}/IDEA-4001`).fire("mouseenter");
+  assert.ok(!tipLines(t).includes("Select to add to the queue"));
+});

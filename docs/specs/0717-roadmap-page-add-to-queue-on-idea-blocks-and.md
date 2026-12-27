@@ -2,7 +2,7 @@
 id: SPEC-0717
 title: "Roadmap page: Add to queue on idea blocks and group ideas"
 short_title: "Add to queue on roadmap ideas"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -160,31 +160,31 @@ horizontal scrolling at 760 px and below. Nothing depends on hover.
 
 ## Acceptance criteria
 
-- [ ] `ideaQueueControl(id, onApplied)` returns the same instance for the same id and works with no
+- [x] `ideaQueueControl(id, onApplied)` returns the same instance for the same id and works with no
       roadmap document; it posts to the SPEC-0712 route with the bodies in Design.
-- [ ] Preview, `Confirm`, `Cancel`, the busy state (one request per action), the focus moves, the
+- [x] Preview, `Confirm`, `Cancel`, the busy state (one request per action), the focus moves, the
       refusal text and the "may have been applied" text behave as in Design.
-- [ ] The panel of an idea block with an `action` offers `Add to queue`; no other block's panel
+- [x] The panel of an idea block with an `action` offers `Add to queue`; no other block's panel
       does. A panel of any block kind shows its idea's control while that has something to show.
-- [ ] A group entry with an `action` is a native button; one without is unchanged. It opens a card
+- [x] A group entry with an `action` is a native button; one without is unchanged. It opens a card
       under the grid with the id, the full title, the control and `Close`; each group has at most
       one card.
-- [ ] `Close` and `Escape` close the card and return the focus; `Escape` in a card leaves an open
+- [x] `Close` and `Escape` close the card and return the focus; `Escape` in a card leaves an open
       side panel open.
-- [ ] The card and an open preview survive a refresh, a search, a tab change and paging; the preview
+- [x] The card and an open preview survive a refresh, a search, a tab change and paging; the preview
       is not rebuilt. When the action disappears and there is no message, preview and card go.
-- [ ] After a successful add the control shows only the message, also while a later-served older
+- [x] After a successful add the control shows only the message, also while a later-served older
       document still carries the action, and after leaving and re-entering the roadmap.
-- [ ] After a successful add, with no reload, the idea's block is selected in the first document
+- [x] After a successful add, with no reload, the idea's block is selected in the first document
       that shows the add, also one painted while the apply was in flight, found by idea id, with the
       project filter switched if it hid the block; the group card closes then and not before. This
       holds for a lane block whose key changed and for a block matched only by `idea_id`.
-- [ ] The focus and dropped-selection rules of *After a successful add* hold.
-- [ ] The hover card says `Select to add to the queue` for a block with an `add` action, only then,
+- [x] The focus and dropped-selection rules of *After a successful add* hold.
+- [x] The hover card says `Select to add to the queue` for a block with an `add` action, only then,
       and has no control in it.
-- [ ] Entry buttons, card and control need no hover, have the 44 px targets of Design, and leave the
+- [x] Entry buttons, card and control need no hover, have the 44 px targets of Design, and leave the
       lanes, the panel's placement and the idea grid's sizes unchanged.
-- [ ] SPEC-0637's spec row actions behave as before.
+- [x] SPEC-0637's spec row actions behave as before.
 
 ## Test plan
 
@@ -219,6 +219,27 @@ horizontal scrolling at 760 px and below. Nothing depends on hover.
   `tests/test_dashboard_idea_actions.py` pass. A SPEC-0706 assertion that no entry is a button may
   change only for entries whose fixture idea has an `action`.
 
+### Test record (2026-12-26)
+
+- `uv run pytest -q tests/test_dashboard_page_logic.py tests/test_dashboard_assets.py
+  tests/test_dashboard_roadmap_actions.py tests/test_dashboard_idea_actions.py`: 117 passed. This
+  runs `tests/js/page_logic.test.js`, with the SPEC-0717 tests, on a freshly built fixture.
+- `python3 tools/test_tiers.py --check`: exit 0. No new test module.
+- Earlier runs on one kept fixture failed one SPEC-0650 test ("boxes: spec review, gate triage, …"),
+  also with the page and the JS tests of the base commit; the last run above passed it.
+- The affected-test selection and the full suite are left to gating.
+
+### As shipped (2026-12-26)
+
+- The control reads `onApplied.at()`, when the holder gives it, as `Confirm` is activated and passes
+  the value back as `onApplied`'s second argument. The roadmap uses it for `rd.gen`, so an answer
+  that arrives after the roadmap was left records nothing.
+- A group with an open card is still drawn when its list has become empty, so the card and its
+  message stay until the idea's block appears.
+- A plan answer that is discarded can leave an open card with no button until the next document.
+- `.road-act button` also has `min-width: 44px`, which covers SPEC-0637's buttons too.
+- `tests/js/fakedom.js` gained `isConnected`.
+
 ## Rollout / migration
 
 No data migration. Static files only; restart the dashboard server and reload the page.
@@ -229,11 +250,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

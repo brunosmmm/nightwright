@@ -261,7 +261,7 @@ function createApp(env) {
   var homeLib = env.home || (typeof window !== "undefined" ? window.nwHome : require("./home.js"));
   var namesLib = env.names || (typeof window !== "undefined" ? window.nwNames : require("./worknames.js"));
   if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) { hideTip(); renderRun(); renderChart(); renderPane(); } });
-  doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") { unhover(); closePanel(); } });
+  doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") { unhover(); if (!escapeCard()) closePanel(); } });
   var st = {
     snap: null, rev: null, conn: "none", code: null, generatedMs: NaN,
     anchor: null, lastOk: null, startedAt: null, visibleSince: null,
@@ -1102,7 +1102,7 @@ function createApp(env) {
   var ROAD_MS = 60000, ROAD_RETRY_MS = 6000;     /* the retry: past the server's default refresh_s */
   var UNMAPPED = "Some projects, waits and counts are missing: the project map could not be built.";
   var rd = { open: false, gen: 0, etag: null, inflight: null, again: false, timer: null, view: null,
-             plans: 0, framed: false, doc: null, hash: "", pick: null, from: null };
+             plans: 0, framed: false, doc: null, hash: "", pick: null, from: null, want: null };
   var SVG_NS = "http://www.w3.org/2000/svg";
   /* #/roadmap/<name> shows one project (SPEC-0690); an unknown name shows all */
   function routeProject() {
@@ -1121,7 +1121,7 @@ function createApp(env) {
       return;
     }
     rd.hash = hash;
-    rd.doc = rd.pick = null;
+    rd.doc = rd.pick = rd.want = null;
     clearRoadTimer();
     rd.open = open;
     rd.gen += 1;                                  /* a response for the view that was left is dropped */
@@ -1141,14 +1141,14 @@ function createApp(env) {
     if (!rd.doc || !view) return;
     unhover();
     view.selected = null;
-    var plan = planRoad(rd.doc), e = pick && plan.entries.get(pick);
+    var plan = planRoad(rd.doc), e = pick && plan.entries.get(pick.then ? pick.key : pick);
     if (e) view.open.add(e.button.nwLane);            /* a folded lane would hide the target */
     patchRoad(plan);
     drawLines();
-    if (e) {
-      select(e);
-      e.button.focus();
-    }
+    if (!e) return;
+    if (pick.then) return pick.then(e);           /* SPEC-0717: it decides the focus itself */
+    select(e);
+    e.button.focus();
   }
   /* on entering the view, on a new snapshot rev ("rev") and every ROAD_MS while it is open */
   function loadRoad(why) {
@@ -1206,15 +1206,18 @@ function createApp(env) {
      stays where it was. */
   function showRoad(d, msg) {
     if (d) rd.doc = d;
+    var near = !!d && !!rd.want && nearIdea(rd.want);      /* SPEC-0717: before the paint */
     var plan = d ? planRoad(d) : null;
     var anchor = roadAnchor(plan);
     var before = anchor && anchor.getBoundingClientRect().top;
     if (plan) patchRoad(plan);
     put("road-msg", (rd.doc && !rd.doc.map ? [el("p", "msg warn", UNMAPPED)] : []).concat(msg));
     if (plan) drawLines();
-    if (!anchor || !env.scrollBy) return;
-    var after = anchor.getBoundingClientRect().top;
-    if (after !== before) env.scrollBy(0, after - before);
+    if (anchor && env.scrollBy) {
+      var after = anchor.getBoundingClientRect().top;
+      if (after !== before) env.scrollBy(0, after - before);
+    }
+    if (plan) seekIdea(near);
   }
   /* What is shown: one entry per block or epic (by key), the lanes, and what the reader chose. */
   function roadView() {
@@ -1430,6 +1433,7 @@ function createApp(env) {
     }
     b.addEventListener("click", function (ev) {
       unhover();
+      choseBlock(e);
       e.from = b;
       if (rd.view.selected === e) select(null);
       else {
@@ -1575,6 +1579,7 @@ function createApp(env) {
   function crossLink(wait) {
     return button("", "road-cross", function () {
       rd.pick = wait.key;
+      rd.want = null;                             /* SPEC-0717: the reader chose another block */
       env.location.hash = roadHash(wait.project);
     });
   }
@@ -1755,7 +1760,8 @@ function createApp(env) {
       }));
     }
     if (!boxes.length) boxes.push(section.nothing);
-    if (v.ideas.length) boxes.push(paintIdeas(v.name, v.ideas));
+    var group = view.groups.get(v.name);          /* SPEC-0717: an open card keeps its group */
+    if (v.ideas.length || (group && group.card)) boxes.push(paintIdeas(v.name, v.ideas));
     setKids(section.box, [section.head].concat(boxes));
     return section.box;
   }
@@ -1787,7 +1793,7 @@ function createApp(env) {
           count: el("p", "road-counts muted"), body: el("div", "road-ideas-body"),
           bar: el("div", "road-ideas-bar"), find: el("input", "road-idea-find"),
           grid: el("ul", "road-idea-grid"), none: el("p", "muted"), foot: el("div", "road-idea-foot"),
-          range: el("span", "muted"), q: "", only: "ideas", page: 0, list: [], sig: null };
+          range: el("span", "muted"), q: "", only: "ideas", page: 0, list: [], sig: null, card: null };
     rd.view.groups.set(name, g);
     g.fold = button("Show", "road-ideas-fold", function () {
       var view = rd.view, all = view.model.project === null;
@@ -1831,7 +1837,7 @@ function createApp(env) {
     g.box.appendChild(g.body);
     return g;
   }
-  function ideaItem(i) {
+  function ideaItem(g, i) {
     if (!i) {                                 /* holds a short last page's height */
       var gap = el("li", "road-idea is-gap");
       gap.setAttribute("aria-hidden", "true");
@@ -1840,8 +1846,18 @@ function createApp(env) {
     var li = el("li", "road-idea" + (i.explored ? " is-explored" : ""));
     li.setAttribute("title", i.title + ". " + (i.explored ? "Explored" : "Just noted") +
                              (i.updated ? ", last changed " + i.updated : ""));
-    li.appendChild(el("span", "road-id", i.id));
-    li.appendChild(el("span", "road-title", i.title));
+    var host = li;
+    if (i.action) {                           /* SPEC-0717: it opens the group's card */
+      host = button("", "road-idea-open", function () {
+        if (g.card && g.card.id === i.id) closeCard(g); else openCard(g, i);
+      });
+      host.nwIdea = i.id;
+      host.nwGroup = g.name;
+      li.nwButton = host;
+      li.appendChild(host);
+    }
+    host.appendChild(el("span", "road-id", i.id));
+    host.appendChild(el("span", "road-title", i.title));
     return li;
   }
   function paintIdeas(name, list) {
@@ -1876,9 +1892,13 @@ function createApp(env) {
     while (paged && slots.length < size) slots.push(null);
     var sig = JSON.stringify(slots);
     if (sig !== g.sig) {
+      var active = doc.activeElement, held = active && g.grid.contains(active) ? active.nwIdea : null;
       g.sig = sig;
-      g.grid.replaceChildren.apply(g.grid, slots.map(ideaItem));
+      g.grid.replaceChildren.apply(g.grid, slots.map(function (i) { return ideaItem(g, i); }));
+      var again = held && entryOf(g, held);
+      if (again) again.focus({ preventScroll: true });
     }
+    markEntries(g);
     setLine(g.none, hits.length ? "" : chosen.length ? "No idea matches." : "No ideas here.");
     g.grid.classList.toggle("hidden", !hits.length);
     g.none.classList.toggle("hidden", !!hits.length);
@@ -1890,6 +1910,125 @@ function createApp(env) {
     }
     return g.box;
   }
+  /* ---- SPEC-0717: the card of a group's idea, under the grid ---- */
+  function entryOf(g, id) {
+    var li = Array.from(g.grid.children).find(function (x) { return x.nwButton && x.nwButton.nwIdea === id; });
+    return li ? li.nwButton : null;
+  }
+  function markEntries(g) {
+    Array.from(g.grid.children).forEach(function (li) {
+      var b = li.nwButton;
+      if (b) setAttr(b, "aria-expanded", String(!!g.card && g.card.id === b.nwIdea));
+    });
+  }
+  function openCard(g, i) {
+    if (g.card) {                             /* another idea's card: the reader closed that one */
+      if (rd.want === g.card.id) rd.want = null;
+      dropCard(g);
+    }
+    var c = roadIdea(i.id), box = el("section", "road-idea-card");
+    box.setAttribute("tabindex", "-1");
+    box.setAttribute("aria-label", "Idea " + i.id);
+    g.card = { id: i.id, box: box, title: el("p", "road-title-full", i.title) };
+    [el("p", "road-id", i.id), g.card.title, c.node,
+     button("Close", "road-idea-close", function () { closeCard(g); })].forEach(function (n) { box.appendChild(n); });
+    g.body.appendChild(box);
+    c.offer(true);
+    markEntries(g);
+    box.focus();                              /* scrolls it into view */
+  }
+  function dropCard(g) {
+    if (!g.card) return;
+    g.body.removeChild(g.card.box);
+    g.card = null;
+    markEntries(g);
+  }
+  /* by the reader */
+  function closeCard(g) {
+    var id = g.card.id;
+    if (rd.want === id) rd.want = null;
+    dropCard(g);
+    (entryOf(g, id) || g.find).focus();
+  }
+  /* Escape in a card or on its entry closes that card, and nothing else */
+  function escapeCard() {
+    var active = doc.activeElement, view = rd.view;
+    if (!active || !view) return false;
+    var g = Array.from(view.groups.values()).find(function (x) {
+      return x.card && (x.card.box.contains(active) || (active.nwIdea === x.card.id && active.nwGroup === x.name));
+    });
+    if (g) closeCard(g);
+    return !!g;
+  }
+  /* a new document: does each card's group still offer its idea */
+  function syncCards(d) {
+    var ideas = (d.map && d.ideas) || [];
+    rd.view.groups.forEach(function (g) {
+      if (!g.card) return;
+      var id = g.card.id, c = ideaControls.get(id);
+      var i = ideas.find(function (x) { return x.id === id && x.project === g.name; });
+      if (i) setLine(g.card.title, i.title);
+      c.offer(!!(i && i.action));
+      if (!c.shows()) dropCard(g);
+    });
+  }
+
+  /* ---- SPEC-0717: after a successful add, the idea's new block is selected ---- */
+  function blockIdea(b) { return b.kind === "idea" ? b.id : b.idea_id; }
+  /* the roadmap's holder of an idea's control */
+  function roadIdea(id) {
+    function applied(added, gen) {
+      loadRoad("rev");
+      if (!added || gen !== rd.gen) return;      /* else the roadmap was left since Confirm */
+      rd.want = id;                              /* one at a time: the later add wins */
+      seekIdea(nearIdea(id));                    /* the add may already be painted */
+    }
+    applied.at = function () { return rd.gen; };
+    return ideaQueueControl(id, applied);
+  }
+  /* the focus is in the idea's card or panel, on its entry or block, or nowhere */
+  function nearIdea(id) {
+    var a = doc.activeElement, view = rd.view, c = ideaControls.get(id);
+    if (!a || a === doc.body) return true;
+    if (a.nwIdea === id || (c && c.node.contains(a))) return true;
+    if (a.nwEntry && a.nwEntry.block && blockIdea(a.nwEntry.block) === id) return true;
+    if (!view) return false;
+    if (view.selected && view.panel && view.panel.idea === id && view.panel.box.contains(a)) return true;
+    return Array.from(view.groups.values()).some(function (g) {
+      return g.card && g.card.id === id && g.card.box.contains(a);
+    });
+  }
+  /* the reader activates a block: closing the wanted idea's panel, or choosing another, ends it */
+  function choseBlock(e) {
+    var view = rd.view;
+    if (!rd.want) return;
+    if (view.selected === e ? view.panel.idea === rd.want : !e.block || blockIdea(e.block) !== rd.want) rd.want = null;
+  }
+  /* by idea id, in every block: a key changes with the project or a spec id */
+  function seekIdea(near) {
+    var id = rd.want, view = rd.view;
+    if (!id || !view || !view.model) return;
+    var queued = Array.from(view.model.blocks.values()).filter(function (b) { return !b.action; });
+    var b = queued.find(function (x) { return x.kind === "idea" && x.id === id; }) ||
+            queued.find(function (x) { return x.idea_id === id; });
+    if (!b) return;
+    if (view.project !== null && b.project !== view.project) {
+      rd.pick = { key: b.key, then: function (e) { if (rd.want === id) landIdea(e, id, near); } };
+      env.location.hash = roadHash(b.project);
+      return;
+    }
+    var e = view.rows.get(b.key);
+    if (e && e.shown.length) landIdea(e, id, near);
+  }
+  function landIdea(e, id, near) {
+    rd.want = null;
+    rd.view.open.add(e.button.nwLane);
+    repaintRoad();
+    select(e);
+    rd.view.groups.forEach(function (g) { if (g.card && g.card.id === id) dropCard(g); });
+    if (near) e.button.focus();
+  }
+
   /* the one line for the projects with nothing but ideas */
   function paintBare(model) {
     var view = rd.view;
@@ -1980,6 +2119,9 @@ function createApp(env) {
                  ["road-tip-line", [blockState(b), epic].filter(Boolean).join(", ")],
                  ["road-tip-line", "Waits for: " + (waits.join(", ") || "nothing")],
                  ["road-tip-line", "Holds up: " + (held.join(", ") || "nothing")]];
+    if ([b.action, r && r.action].some(function (a) { return a && a.kind === "add"; })) {
+      lines.push(["road-tip-line", "Select to add to the queue"]);          /* SPEC-0717 */
+    }
     setParts(view.tip, lines);
     return view.tip;
   }
@@ -2029,6 +2171,7 @@ function createApp(env) {
       paintAct(e);
     });
     paintNav(m);
+    syncCards(d);
     var lanes = new Map(), nodes = [view.nav.box, view.first, view.key];
     if (!m.views.length && !m.bare.length) {
       if (m.project !== null) setLine(view.empty, "Nothing running or queued.");
@@ -2072,6 +2215,13 @@ function createApp(env) {
     if (!target && focus.nwEntry && rd.view.rows.get(focus.nwEntry.key) === focus.nwEntry) {
       target = backTo(focus.nwEntry);
     }
+    if (!target && focus.nwIdea) {                  /* SPEC-0717: the entry was repainted */
+      var group = rd.view.groups.get(focus.nwGroup);
+      if (group && list.contains(group.box)) target = entryOf(group, focus.nwIdea);
+    }
+    if (!target && focus.nwControl && list.contains(focus.nwControl)) {
+      target = findKey(focus.nwControl, focus.nwKey);
+    }
     if (!target && held && rd.view.selected) {
       var panel = rd.view.panel;
       target = (focus.nwKey && (findKey(panel.box, focus.nwKey) || findKey(panel.box, "msg"))) ||
@@ -2102,6 +2252,7 @@ function createApp(env) {
   function closePanel() {
     var was = rd.view && rd.view.selected;
     if (!was) return;
+    if (rd.view.panel.idea === rd.want) rd.want = null;
     select(null);
     rd.view.patching = true;                    /* a closing, not a visit: no card (SPEC-0706) */
     backTo(was).focus({ preventScroll: true });
@@ -2114,7 +2265,7 @@ function createApp(env) {
       box.setAttribute("tabindex", "-1");
       box.setAttribute("aria-label", "Selected");
       view.panel = { box: box, info: el("div", "road-info"), close: close, link: null, newLink: null,
-                     sig: null };
+                     sig: null, idea: null };
     }
     var p = view.panel, project = (b || ep).project;
     /* rows name each other by id, within their project */
@@ -2175,7 +2326,19 @@ function createApp(env) {
       if (p.newLink) nodes.push(p.newLink);
       p.info.replaceChildren.apply(p.info, nodes);
     }
-    setKids(p.box, [p.close, p.info, e.act]);
+    /* SPEC-0717: an idea block's Add to queue; on any block, what its idea's control still shows */
+    var control = null;
+    if (b) {
+      var offer = b.kind === "idea" && !!b.action, idea = blockIdea(b);
+      var c = offer ? roadIdea(idea) : ideaControls.get(idea);
+      if (c) {
+        c.offer(offer);
+        if (c.shows()) control = c;
+      }
+    }
+    p.idea = control ? blockIdea(b) : null;
+    if (control) view.groups.forEach(function (g) { if (g.card && g.card.id === p.idea) dropCard(g); });
+    setKids(p.box, [p.close, p.info].concat(control ? [control.node] : [], e.act));
     return p.box;
   }
   /* the chosen one, and for a block (an epic may be one) its whole chain lit, the rest dimmed;
@@ -2289,12 +2452,8 @@ function createApp(env) {
     });
   }
   /* ---- add to queue / ask to close (SPEC-0637) ---- */
-  /* Writes only what changed; an open preview is not rebuilt by a refresh. */
-  function paintAct(e) {
-    var a = e.action, pre = e.preview;
-    var sig = JSON.stringify([pre ? pre.n : a, e.busy, e.msg]);
-    if (sig === e.actSig) return;
-    e.actSig = sig;
+  /* the nodes of an action area, for a row and for an idea (SPEC-0717), the message first */
+  function actKit(busy, msg) {
     var nodes = [];
     function add(node, key) { node.nwKey = key; nodes.push(node); return node; }
     /* focus can be put on these, also on the node a later paint makes in their place */
@@ -2302,31 +2461,53 @@ function createApp(env) {
     function act(text, cls, key, fn) {
       var b = button(text, cls, fn);
       b.nwKey = key;
-      if (e.busy) b.setAttribute("aria-disabled", "true");
+      if (busy) b.setAttribute("aria-disabled", "true");
       return b;
     }
-    if (e.msg) landing(el("p", "msg " + e.msg.cls, e.msg.text), "msg").setAttribute("role", "status");
-    if (pre) {
+    function preview(res, confirm, cancel) {
       var box = landing(el("div", "road-preview"), "preview"), bar = el("div", "road-choices");
-      [pre.res.summary].concat(pre.res.effects || []).forEach(function (line, i) {
+      [res.summary].concat(res.effects || []).forEach(function (line, i) {
         box.appendChild(el("p", i ? "" : "road-summary", line));
       });
-      bar.appendChild(act("Confirm", "road-confirm", "confirm", function () { applyRow(e); }));
-      bar.appendChild(act("Cancel", "road-cancel", "cancel", function () {
+      bar.appendChild(act("Confirm", "road-confirm", "confirm", confirm));
+      bar.appendChild(act("Cancel", "road-cancel", "cancel", cancel));
+      box.appendChild(bar);
+    }
+    if (msg) landing(el("p", "msg " + msg.cls, msg.text), "msg").setAttribute("role", "status");
+    return { nodes: nodes, add: add, act: act, preview: preview };
+  }
+  /* an apply answer in words */
+  function applyMsg(r, done) {
+    if (r.status === 200) {
+      return r.body.mail_error
+        ? { cls: "warn", text: done + ". The mail reported an error: " + r.body.mail_error }
+        : { cls: "ok", text: done };
+    }
+    return { cls: "err", text: refusalText(r) +
+             (r.status === 0 || r.status >= 500 ? " It may have been applied: check the row." : "") };
+  }
+  /* Writes only what changed; an open preview is not rebuilt by a refresh. */
+  function paintAct(e) {
+    var a = e.action, pre = e.preview;
+    var sig = JSON.stringify([pre ? pre.n : a, e.busy, e.msg]);
+    if (sig === e.actSig) return;
+    e.actSig = sig;
+    var kit = actKit(e.busy, e.msg);
+    if (pre) {
+      kit.preview(pre.res, function () { applyRow(e); }, function () {
         if (e.busy) return;
         e.preview = null;
         repaintAct(e, "go");
-      }));
-      box.appendChild(bar);
+      });
     } else if (a && a.requested_at) {
-      add(el("p", "", "Close requested " + String(a.requested_at).slice(0, 10) + " " +
-             clock(a.requested_at) + ", not answered yet"), "sent");
+      kit.add(el("p", "", "Close requested " + String(a.requested_at).slice(0, 10) + " " +
+                 clock(a.requested_at) + ", not answered yet"), "sent");
     } else if (a) {
-      if (a.answer) add(el("p", "road-answer", "Conductor answered: " + a.answer.text), "answer");
-      add(act(a.kind === "add" ? "Add to queue" : "Ask the conductor to check and close",
-              "road-go", "go", function () { planRow(e); }), "go");
+      if (a.answer) kit.add(el("p", "road-answer", "Conductor answered: " + a.answer.text), "answer");
+      kit.add(kit.act(a.kind === "add" ? "Add to queue" : "Ask the conductor to check and close",
+                      "road-go", "go", function () { planRow(e); }), "go");
     }
-    e.act.replaceChildren.apply(e.act, nodes);
+    e.act.replaceChildren.apply(e.act, kit.nodes);
   }
   /* a paint the reader asked for: SPEC-0636's scroll correction, and the focus stays in the row
      or goes to `to` (the preview or the message) */
@@ -2380,17 +2561,97 @@ function createApp(env) {
     e.busy = false;
     if (gen !== rd.gen) return;
     e.preview = null;
-    if (r.status === 200) {
-      var done = pre.kind === "add" ? "Added to queue as " + r.body.campaign : "Request sent to the conductor";
-      e.msg = r.body.mail_error
-        ? { cls: "warn", text: done + ". The mail reported an error: " + r.body.mail_error }
-        : { cls: "ok", text: done };
-    } else {
-      e.msg = { cls: "err", text: refusalText(r) +
-                (r.status === 0 || r.status >= 500 ? " It may have been applied: check the row." : "") };
-    }
+    e.msg = applyMsg(r, pre.kind === "add" ? "Added to queue as " + r.body.campaign : "Request sent to the conductor");
     repaintAct(e, "msg");
     loadRoad("rev");
+  }
+
+  /* ---- SPEC-0717: Add to queue for one idea, wherever the page holds it ---- */
+  /* one per idea for the life of the page; it knows nothing of the roadmap */
+  var ideaControls = new Map();
+  /* `onApplied(added, at)`: the last one passed wins; `onApplied.at()`, when given, is read as
+     Confirm is activated and handed back with the answer */
+  function ideaQueueControl(ideaId, onApplied) {
+    var c = ideaControls.get(ideaId);
+    if (!c) ideaControls.set(ideaId, c = ideaControl(ideaId));
+    c.applied = onApplied;
+    return c;
+  }
+  function ideaControl(ideaId) {
+    var path = "/api/ideas/" + encodeURIComponent(ideaId);
+    var offered = false, added = false, busy = false, preview = null, msg = null, plans = 0, sig = null;
+    var c = { node: el("div", "road-act"), applied: null };
+    /* the page's repaint finds the same element again in here */
+    function own(n) {
+      if (n.nodeType !== 1) return;
+      n.nwControl = c.node;
+      Array.from(n.children).forEach(own);
+    }
+    /* writes only what changed; `to`, or the element that had the focus, is focused */
+    function paint(to) {
+      var active = doc.activeElement, held = active && c.node.contains(active) ? active.nwKey : null;
+      var go = !added && (offered || busy);
+      var next = JSON.stringify([preview ? preview.n : go, busy, msg]);
+      if (next !== sig) {
+        sig = next;
+        var kit = actKit(busy, msg);
+        if (preview) kit.preview(preview.res, apply, cancel);
+        else if (go) kit.add(kit.act("Add to queue", "road-go", "go", plan), "go");
+        kit.nodes.forEach(own);
+        c.node.replaceChildren.apply(c.node, kit.nodes);
+      }
+      var key = to || held, hit = key && c.node.isConnected && findKey(c.node, key);
+      if (hit && doc.activeElement !== hit) hit.focus({ preventScroll: true });
+    }
+    async function plan() {
+      if (busy || !offered || added) return;
+      busy = true;
+      msg = null;
+      paint();
+      var r = await post(path + "/plan", {}, ROAD_READ_MS);
+      if (badCsrf(r) && await refreshCsrf()) r = await post(path + "/plan", {}, ROAD_READ_MS);
+      busy = false;
+      var to = null;
+      if (offered) {                             /* else the answer is discarded */
+        if (r.status === 200 && r.body.plan_token) {
+          plans += 1;
+          preview = { res: r.body, n: plans };
+          to = "preview";
+        } else {
+          msg = { cls: "err", text: refusalText(r) };
+          to = "msg";
+        }
+      }
+      paint(to);
+    }
+    function cancel() {
+      if (busy) return;
+      preview = null;
+      paint("go");
+    }
+    async function apply() {
+      var pre = preview;
+      if (busy || !pre) return;
+      var at = c.applied && c.applied.at ? c.applied.at() : null;
+      busy = true;
+      msg = null;
+      paint();
+      var r = await post(path + "/apply", { plan_token: pre.res.plan_token }, ROAD_READ_MS);
+      if (badCsrf(r)) await refreshCsrf();
+      busy = false;
+      preview = null;
+      added = r.status === 200;
+      msg = applyMsg(r, "Added to queue as " + r.body.campaign);
+      paint("msg");
+      if (c.applied) c.applied(added, at);
+    }
+    c.offer = function (on) {
+      offered = !!on;
+      if (!offered && !busy) preview = null;
+      paint();
+    };
+    c.shows = function () { return !!preview || busy || !!msg || (offered && !added); };
+    return c;
   }
   /* ---- the campaign drilldown (SPEC-0430) ---- */
 
@@ -4186,7 +4447,8 @@ function createApp(env) {
 
   return { start: start, poll: poll, idle: function () { return st.inflight || Promise.resolve(); },
            liveMode: function () { return lv.mode; }, rev: function () { return st.rev; },
-           route: route, drill: function () { return dv; }, open: function (key) { home.open(key, true); } };
+           route: route, drill: function () { return dv; }, open: function (key) { home.open(key, true); },
+           ideaQueueControl: ideaQueueControl };
 }
 
 /* `?selftest=1` (SPEC-0402 / SPEC-0400 mobile check): layout and liveness facts written into
