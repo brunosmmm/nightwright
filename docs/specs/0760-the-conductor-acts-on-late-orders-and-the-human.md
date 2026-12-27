@@ -2,7 +2,7 @@
 id: SPEC-0760
 title: "The conductor acts on late orders and the human is told"
 short_title: "Act on late orders and tell the human"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -311,6 +311,10 @@ runs `nw order act --by steward:<Project>` only for something it did itself.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC11 — pending — IDEA-1797-20261227-b13d — after a day with a conductor running, each `order_late` event of that day has an `order_action` event whose `late_event` is its id.
 
 ## Definition of done
 
