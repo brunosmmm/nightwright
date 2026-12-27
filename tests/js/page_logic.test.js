@@ -6159,6 +6159,25 @@ test("SPEC-0789 roadmap: the panel of a block and of an epic has `Open IDEA-n`",
   noNesting(roadList(t));
 });
 
+test("SPEC-0789 roadmap: the panel of an idea block links the block's own id", ROAD_SKIP, async () => {
+  const doc = ideasDoc();
+  const item = doc.map.items.find((i) => i.kind === "idea" && i.project === MT);
+  assert.match(item.id, /^IDEA-\d+$/);
+  item.idea_id = "not recorded";                               // the link can only come from `id`
+  const t = await openIdeas("#/roadmap", doc);
+  byTitle(roadBlocks(t), item.short_title).click();
+  assert.deepEqual(panelLinks(t), [[`Open ${item.id}`, `#/ideas/${item.id}`]]);
+});
+
+test("SPEC-0789 roadmap: an encoded address opens the folded lane that holds the block", ROAD_SKIP, async () => {
+  const t = await openMapped(`#/roadmap/${MT}`, withIdeas());
+  assert.ok(!laneWith(t, "0101").classList.contains("is-open"), "folded until something asks for it");
+  await t.go("#/roadmap/Meta%2DTools/SPEC%2D0101");             // both parts are decoded
+  assert.deepEqual(panelLinks(t).map((x) => x[0]), ["Open IDEA-555"]);
+  assert.equal(projectsOf(t).length, 1);
+  assert.ok(laneWith(t, "0101").classList.contains("is-open"));
+});
+
 test("SPEC-0789 roadmap: a redraw of the panel keeps the focus on `Open IDEA-n`", ROAD_SKIP, async () => {
   const t = await openIdeas("#/roadmap", withIdeas());
   blockNo(t, "0101").click();

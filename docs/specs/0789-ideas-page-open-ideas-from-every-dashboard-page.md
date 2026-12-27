@@ -198,11 +198,13 @@ the JavaScript files), `tests/test_roadmap_map.py`, `tests/test_dashboard_ideas_
   `parked.test.js::SPEC-0692: the resume and abandon forms say which item, above the submit button`,
   `runitems.test.js::SPEC-0789: the follow-up step and the out-of-scope entry link the idea they filed`
 - AC3: `page_logic.test.js::SPEC-0789 roadmap: the panel of a block and of an epic has `Open IDEA-n`
-  and `::SPEC-0789 roadmap: a group entry that is not a button and an idea's card link the id`
+  and `::SPEC-0789 roadmap: a group entry that is not a button and an idea's card link the id`,
+  and `::SPEC-0789 roadmap: the panel of an idea block links the block's own id`
 - AC4: `tests/test_roadmap_map.py::test_an_epic_carries_the_idea_it_came_from`,
   `tests/test_dashboard_ideas_integration.py::test_epic_and_prerequisites_are_the_resolvers`
 - AC5: `page_logic.test.js::SPEC-0789 roadmap: #/roadmap/<project>/<SPEC-id> selects the block or epic once`
-  and `::SPEC-0789 roadmap: the address from inside the view, an unknown key and the older addresses`
+  and `::SPEC-0789 roadmap: the address from inside the view, an unknown key and the older addresses`,
+  and `::SPEC-0789 roadmap: an encoded address opens the folded lane that holds the block`
 - AC6: `ideas.test.js::the idea view links its runs, its epic and the prerequisites that name an idea`
 - AC7: `ideas.test.js::a live run gives Open its run, and Add to queue is offered only where the table says`
 - AC8: the AC7 test, `ideas.test.js::preview, confirm and message through the real control; then no second Add to queue`
@@ -220,6 +222,9 @@ without this change, on the merge base too (`b1965c75`), and was left as it is.
 After the second gate: `roadmap_map.py` reads `source_idea` through `spec_links.link_value`;
 `tests/test_identity.py` and `tests/test_roadmap_map.py` pass (66 tests). A run of 51 fast test files
 that scan files or sources had 2598 passed, 6 skipped and one failure, the roadmap test above.
+
+After the review: the two tests added above pass (`page_logic.test.js`, 259 tests). The idea block
+case fails when the panel reads `idea_id` alone.
 
 Manual, read only: this checkout's server on port 8799 against the live store, with its own files in a
 temporary directory (no `server.json` written), driven in headless Chromium. An id was followed from a
