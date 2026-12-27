@@ -227,6 +227,13 @@ rule and status, with totals. With no record it prints zeros.
 - A dry-run `apply` takes no lock at all, not even a campaign's item lock.
 - A dismissal does not change the change key, so a suggestion it stops hiding is recorded at the
   next queue change; `list` and `apply` show it at once.
+- Rebased onto SPEC-0749: `ordering_store.compute` takes the facts and schedule from
+  `ordering_facts.gather`, so the record holds the priority suggestions with their estimates.
+- A dismissed priority suggestion or notice is left out too, and the next priority rule that
+  applies to that target is then used.
+- `list` prints `nw queue prioritize` for a priority edit, as SPEC-0749 says.
+- The change key has no `ordered` record, slot count or past durations, which SPEC-0749 reads. A
+  change to only these is recorded at the next queue change; `list` and `apply` compute fresh.
 
 ## Rollout / migration
 
