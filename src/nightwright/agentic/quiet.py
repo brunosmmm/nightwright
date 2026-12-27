@@ -55,6 +55,7 @@ RULES = {
     "cadence": "hold",
     # SPEC-0512: a human governed one of nw's Slurm jobs (`nw queue jobs`; in the digest)
     "queue_job_governed": "hold",
+    "order_suggested": "hold",
     # SPEC-0345: a rate-limit backoff episode began (dispatch resumes on its own at `until`)
     "rate_limited": "hold",
     # SPEC-0710: a suggestion; a scope or product choice arrives as an escalation.

@@ -112,6 +112,7 @@ EVENT_TYPES = {
     # SPEC-0512: `nw queue jobs` held / released / topped / bumped / re-classed / requeued /
     # cancelled one of nw's Slurm jobs (held for the conductor's digest, `quiet.RULES`)
     "queue_job_governed": ("job", "verb", "by", "slurm_id"),
+    "order_suggested": ("result_id", "rule", "kind", "other", "reason"),   # SPEC-0751
     # SPEC-0420: red-base episodes (queue-owned fix-forward / revert) and held closes
     "red_main": ("episode", "sha", "failing"),
     "red_main_fix_opened": ("campaign", "kind", "attempt"),

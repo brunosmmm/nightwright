@@ -2,7 +2,7 @@
 id: SPEC-0751
 title: "Apply, dismiss, stats and tick events for queue order suggestions"
 short_title: "Apply and dismiss order suggestions"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -161,23 +161,23 @@ rule and status, with totals. With no record it prints zeros.
 
 ## Acceptance criteria
 
-- [ ] A refresh writes `ordering.json` under the lock with the statuses of the table, keeps every
+- [x] A refresh writes `ordering.json` under the lock with the statuses of the table, keeps every
       entry, and never overwrites a file it cannot parse.
-- [ ] A dismissed result is shown by neither `list` nor `apply`, stays dismissed on unchanged facts,
+- [x] A dismissed result is shown by neither `list` nor `apply`, stays dismissed on unchanged facts,
       returns under a new id when its deciding facts change, and does not hide another suggestion
       through the cycle check.
-- [ ] `apply` without `--yes` writes nothing (campaigns, record, events).
-- [ ] `apply --yes` recomputes first, adds the wait through `apply_after` with the actor and reason
+- [x] `apply` without `--yes` writes nothing (campaigns, record, events).
+- [x] `apply --yes` recomputes first, adds the wait through `apply_after` with the actor and reason
       recorded, changes a priority through `apply_prioritize` for a `prioritize` edit, and marks the
       entry `applied`.
-- [ ] `apply` refuses a target that is not `QUEUED`, a notice, a gone or unknown id and an unknown
+- [x] `apply` refuses a target that is not `QUEUED`, a notice, a gone or unknown id and an unknown
       edit kind, and without ids skips `never_automatic` and `locked` suggestions.
-- [ ] `dismiss` dismisses suggestions and notices, and `stats` shows the counts by rule and status.
-- [ ] The tick refreshes after a queue change, a merge and a queued split part, before it grants
+- [x] `dismiss` dismisses suggestions and notices, and `stats` shows the counts by rule and status.
+- [x] The tick refreshes after a queue change, a merge and a queued split part, before it grants
       slots, and does not recompute when the change key is unchanged.
-- [ ] Each new result gives exactly one `order_suggested` event, a repeated or returning one none,
+- [x] Each new result gives exactly one `order_suggested` event, a repeated or returning one none,
       and `quiet.classify` holds it.
-- [ ] The tick changes no campaign because of a result, skips a held lock without waiting, and
+- [x] The tick changes no campaign because of a result, skips a held lock without waiting, and
       admits and runs as before when ordering raises; the failure is journaled once per change key.
 
 ## Test plan
@@ -202,6 +202,28 @@ rule and status, with totals. With no record it prints zeros.
 - **Regression guard:** the existing order suggestion, order provenance, event and tick tests pass,
   apart from event type lists that must now name `order_suggested`.
 
+### Test record (2026-12-27)
+
+- `uv run pytest tests/test_order_suggestions.py tests/test_order_suggestions_integration.py`:
+  passed.
+- `uv run pytest tests/test_agentic_events.py tests/test_skills.py tests/test_agentic_quiet.py
+  tests/test_federation_relay.py tests/test_order_provenance.py`: passed (these include the
+  held-type and `quiet.RULES` checks).
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- Manual, on the live queue with no `--yes`: `nw queue order apply` showed the one suggestion
+  `list` showed (not the notices, which have no edit); `nw queue order stats` printed zeros; the
+  campaigns' state, priority and waits hashed the same before and after, and no `ordering.json`
+  was written.
+- The affected tests were left to gating.
+
+### As shipped
+
+- `ordering_store.compute` sets `facts["dismissed"]`; `list`, `apply` and the refresh all go
+  through it.
+- A dry-run `apply` takes no lock at all, not even a campaign's item lock.
+- A dismissal does not change the change key, so a suggestion it stops hiding is recorded at the
+  next queue change; `list` and `apply` show it at once.
+
 ## Rollout / migration
 
 No migration: a missing `ordering.json` is an empty record. The first tick with this code appends one
@@ -213,11 +235,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

@@ -169,6 +169,27 @@ def test_for_human_first_notice_when_no_priority_can():
     assert note["id"] == O.result_id("for_human_first", "P", "C2", "C1", [])
 
 
+def test_a_dismissed_priority_result_is_left_out():
+    """SPEC-0751 on the priority rules: a dismissed suggestion or notice is not returned."""
+    for camps in ((camp(1), camp(2, for_human=True)),
+                  (camp(1, priority=1), camp(2, for_human=True))):
+        facts = {"campaigns": {c["id"]: c for c in camps}, "modes": {"P": "suggest"},
+                 "generated": {}, "free_slots": 1}
+        out = O.compute(facts)
+        (r,) = out["suggestions"] + out["notices"]
+        assert O.compute({**facts, "dismissed": {r["id"]}}) == {"suggestions": [], "notices": []}
+
+
+def test_a_dismissed_priority_result_does_not_hide_the_next_rule():
+    facts = {"campaigns": {c["id"]: c for c in (
+        camp(1), camp(2, for_human=True), camp(3, after=[2], priority=1, locked=True))},
+        "modes": {"P": "suggest"}, "generated": {}, "free_slots": 1}
+    (first,) = O.compute(facts)["suggestions"]
+    assert first["rule"] == "inherit_priority"
+    (then,) = O.compute({**facts, "dismissed": {first["id"]}})["suggestions"]
+    assert (then["rule"], then["target"]) == ("for_human_first", "C2")
+
+
 @pytest.mark.parametrize("state,expected", [
     ({"ordered": {"by": "conductor"}}, True),
     ({"priority_set": {"for_human": True}}, True),

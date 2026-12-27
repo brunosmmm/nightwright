@@ -6737,6 +6737,7 @@ class StepPool:
         self.sentinel_cut = None                   # SPEC-0633: that run's cut Event
         self.sentinel_held = None                  # SPEC-0633: the future journaled `reexec_held`
         self.restart_set: list = []                # SPEC-0678: (campaign id, future) pairs
+        self.ordering_failed: str | None = None    # SPEC-0751: the change key that failed
 
     def hooks(self, run_dir=None, phase: str = "spawning") -> RunHooks:
         return RunHooks(self.lock, run_dir, phase, self)
@@ -8339,6 +8340,12 @@ def _defer_for_restart(report: TickReport, found: dict, holder_rows: dict, st: d
     report.restart_deferred.append(st["id"])
 
 
+def _refresh_ordering(cfg, pool: StepPool) -> None:
+    """SPEC-0751: refresh the order record when the queue changed. It edits no campaign."""
+    from . import ordering_store
+    ordering_store.on_tick(cfg, pool)
+
+
 def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, own: bool,
           draining: bool = False):
     if not pool.adopted:
@@ -8346,6 +8353,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     ctx.progress()                    # SPEC-0313: the loop is alive inside a long tick
     _harvest(pool, report)            # finished steps first: their slots are free this tick
     ctx.progress()
+    _refresh_ordering(cfg, pool)      # SPEC-0751: before admission and any slot grant
     flying = pool.ids()
     judging = flying - pool.slot_flights()       # SPEC-0710
     window = draining and pool.restart_window_open()             # SPEC-0678: asked once a tick
@@ -8715,6 +8723,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             journal(cfg, "remainders_failed", campaign=cid, error=error)
     except Exception as e:           # never let the repair step cost the tick
         journal(cfg, "remainders_failed", error=str(e))
+    _refresh_ordering(cfg, pool)     # SPEC-0751: this tick's merges and queued split parts
 
 
 # ---- adoption of runs left open by an earlier runner (SPEC-0225) -------------------------

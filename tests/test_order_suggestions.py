@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from nightwright.agentic import ordering as O
+from nightwright.agentic import ordering_store as ST
 
 pytestmark = pytest.mark.fast
 
@@ -283,6 +284,54 @@ def test_no_wait_is_added_for_a_merged_campaign():
     seen = []
     (r,) = computed(schedule_of(seen), *camps)["suggestions"]
     assert seen == [{}, {}] and r["estimate"] == {"before_s": 500, "after_s": 500}
+
+
+# ---- the record's merge (SPEC-0751) -----------------------------------------------------------
+
+@pytest.mark.parametrize("before,computed,after", [
+    (None, True, "open"), ("open", True, "open"), ("open", False, "expired"),
+    ("expired", True, "open"), ("applied", True, "open"), ("expired", False, "expired"),
+    ("applied", False, "applied"), ("dismissed", True, "dismissed"),
+    ("dismissed", False, "dismissed")])
+def test_merge_table(before, computed, after):
+    result = {"id": "r1", "edit": {"add_wait": {}}}
+    old = {"status": before, "kind": "suggestion", "result": result, "first_seen": "t0",
+           "changed_at": "t0", "by": "human"}
+    found = {"suggestions": [result] if computed else [], "notices": []}
+    entries, new = ST.merge({"r1": old} if before else {}, found, "t1")
+    assert entries["r1"]["status"] == after
+    assert new == ([] if before else ["r1"])
+    assert entries["r1"]["changed_at"] == ("t0" if before == after else "t1")
+    assert entries["r1"]["first_seen"] == ("t0" if before else "t1")
+
+
+def test_merge_keeps_every_entry_and_takes_the_last_computed_result():
+    entries, _new = ST.merge({}, {"suggestions": [{"id": "a", "edit": {}, "reason": "1"}],
+                                  "notices": [{"id": "n", "edit": None}]}, "t0")
+    assert [e["kind"] for e in entries.values()] == ["suggestion", "notice"]
+    later, new = ST.merge(entries, {"suggestions": [], "notices": [
+        {"id": "a", "edit": None, "reason": "2"}]}, "t1")
+    assert list(later) == ["a", "n"] and not new
+    assert later["a"]["kind"] == "notice" and later["a"]["result"]["reason"] == "2"
+    assert later["n"]["status"] == "expired"
+
+
+def test_dismissed_ids_are_left_out():
+    facts = (adder(), camp(2, named=["src/new.py"]))
+    (r,) = run(*facts)["suggestions"]
+    assert run(*facts, dismissed={r["id"]}) == {"suggestions": [], "notices": []}
+    shared = (camp(1, "PARKED", diff=["a.py"]), camp(2, named=["a.py"]))
+    (note,) = run(*shared)["notices"]
+    assert run(*shared, dismissed={note["id"]})["notices"] == []
+
+
+def test_a_dismissed_wait_does_not_hide_another_through_the_cycle_check():
+    facts = (camp(1, diff=["a.py"], added=["a.py"], named=["b.py"]),
+             camp(2, diff=["b.py"], added=["b.py"], named=["a.py"]))
+    first = run(*facts)
+    assert waits(first) == [("C1", "IDEA-2")]
+    again = run(*facts, dismissed={first["suggestions"][0]["id"]})
+    assert waits(again) == [("C2", "IDEA-1")]
 
 
 # ---- purity -----------------------------------------------------------------------------------

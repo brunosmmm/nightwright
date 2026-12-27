@@ -3,10 +3,11 @@ suggestions and notices out. No file, git, config or clock access; the schedule 
 `chain_first` read (SPEC-0749) is passed in.
 
 Facts: `{"campaigns": {id: entry}, "modes": {project: "suggest"|"off"}, "generated": {project:
-[path]}}`. An entry holds `id`, `state`, `kind`, `project`, `order` (the queue's admission key),
-`spec_id`, `idea` (`{"id"}`), `after`, `after_removed`, `depends_on`, `diff`, `added`, `named`,
-`text`, `remainders` (`{title, ref, spec_id, campaign, built}`) and `aliases` (the other idea ids
-whose `:SPEC:` names its spec).
+[path]}, "dismissed": [result id]}`; a dismissed result is left out (SPEC-0751). An entry
+holds `id`,
+`state`, `kind`, `project`, `order` (the queue's admission key), `spec_id`, `idea` (`{"id"}`),
+`after`, `after_removed`, `depends_on`, `diff`, `added`, `named`, `text`, `remainders` (`{title,
+ref, spec_id, campaign, built}`) and `aliases` (the other idea ids whose `:SPEC:` names its spec).
 
 For the priority rules a live entry also holds `duration` (seconds, None unknown), `slot_item`,
 `slot` (`queue.slot_key` without the priority), `priority_locked` and `for_human`, and the facts
@@ -391,12 +392,18 @@ def _chain_first(campaigns, chains, entry, free_slots, schedule):
     return None
 
 
-def _priority_rules(facts, chains, entry, schedule):
-    """The first of `inherit_priority`, `for_human_first` and `chain_first` that has a result."""
+def _priority_rules(facts, chains, entry, schedule, dismissed):
+    """The first of `inherit_priority`, `for_human_first` and `chain_first` that has a result
+    which is not dismissed."""
     campaigns = facts["campaigns"]
-    return (_inherit_priority(campaigns, chains, entry)
-            or _for_human_first(campaigns, chains, entry)
-            or _chain_first(campaigns, chains, entry, facts.get("free_slots", 0), schedule))
+    rules = (lambda: _inherit_priority(campaigns, chains, entry),
+             lambda: _for_human_first(campaigns, chains, entry),
+             lambda: _chain_first(campaigns, chains, entry, facts.get("free_slots", 0), schedule))
+    for rule in rules:
+        result = rule()
+        if result is not None and result["id"] not in dismissed:
+            return result
+    return None
 
 
 def compute(facts: dict, schedule=None) -> dict:
@@ -422,7 +429,10 @@ def compute(facts: dict, schedule=None) -> dict:
     kept = {cid: set(nodes) for cid, nodes in graph.items()}
     added: set = set()
     suggestions, notices = [], {}
+    dismissed = set(facts.get("dismissed") or ())
     for _needed, result, waited in found:
+        if result["id"] in dismissed:       # before the cycle check: its edge holds nothing
+            continue
         if waited is None:
             notices.setdefault(result["id"], result)
             continue
@@ -444,7 +454,7 @@ def compute(facts: dict, schedule=None) -> dict:
         result["estimate"], result["locked"] = _estimate(ends), False
         suggestions.append(result)
     for entry in targets:
-        result = _priority_rules(facts, chains, entry, schedule)
+        result = _priority_rules(facts, chains, entry, schedule, dismissed)
         if result is None:
             continue
         if result["edit"] is None:

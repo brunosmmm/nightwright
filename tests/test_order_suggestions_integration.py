@@ -1,5 +1,5 @@
 """SPEC-0741: facts from real campaigns, branches and worktrees, the setting layers, and
-`nw queue order list`."""
+`nw queue order list`; SPEC-0751: the record, `apply`, `dismiss`, `stats` and the tick."""
 import json
 from pathlib import Path
 
@@ -11,8 +11,11 @@ from nightwright import explore as EX
 from nightwright import org_write as OW
 from nightwright.agentic import forecast as FC
 from nightwright.agentic import ordering as O
+from nightwright.agentic import events as E
 from nightwright.agentic import ordering_facts as F
+from nightwright.agentic import ordering_store as ST
 from nightwright.agentic import queue as Q
+from nightwright.agentic import quiet as QT
 from nightwright.agentic import remainders as RM
 from nightwright.agentic import store as S
 from nightwright.cli import cli
@@ -458,3 +461,248 @@ def test_wait_estimate_from_the_real_schedule(env):
     # both run at once now; with the wait the second starts when the first ends
     assert r["estimate"] == {"before_s": 6000, "after_s": 12000}
     assert "estimate: 1h40m -> 3h20m" in nw("order")
+
+
+# ---- SPEC-0751: the record, apply, dismiss, stats ----------------------------------------------
+
+def needed(env, state="IMPLEMENTING", *, also=()):
+    """0001 (in `state`) adds the file 0002 names: `(cfg, repo, a, b, its worktree)`."""
+    cfg, repo = env
+    tree = start(cfg, repo, "SPEC-0001")
+    for path in ("src/new_mod.py", *also):
+        _write(tree, path, "x = 1\n")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "new module")
+    set_state(cfg, "SPEC-0001", state)
+    return cfg, repo, campaign(cfg, "SPEC-0001")["id"], campaign(cfg, "SPEC-0002")["id"], tree
+
+
+def order(*args, code=0):
+    r = CliRunner().invoke(cli, ["queue", "order", *args])
+    assert r.exit_code == code, r.output
+    return r.output
+
+
+def the_id(kind="suggestions"):
+    (row,) = listing()[kind]
+    return row["id"]
+
+
+def after_of(cfg):
+    return campaign(cfg, "SPEC-0002").get("after") or []
+
+
+def record(cfg):
+    return json.loads(ST.record_path(cfg).read_text(encoding="utf-8"))
+
+
+def made(rid, target, edit, **kw):
+    return {"id": rid, "rule": "hand", "project": Q.INTERNAL_PROJECT, "target": target,
+            "other": None, "edit": edit, "reason": "because", "never_automatic": False, **kw}
+
+
+def computes(monkeypatch, *suggestions, notices=()):
+    monkeypatch.setattr(O, "compute", lambda facts, schedule=None: {"suggestions": list(suggestions),
+                                                     "notices": list(notices)})
+
+
+def test_apply_dry_run_writes_nothing(env):
+    cfg, *_ = needed(env)
+    rid = the_id()
+    before = snapshot(cfg)
+    out = order("apply")
+    assert rid in out and "would apply" in out and "nothing written" in out
+    assert snapshot(cfg) == before
+    assert not ST.record_path(cfg).exists() and not after_of(cfg)
+
+
+@pytest.mark.parametrize("by", ["human", "conductor"])
+def test_apply_records_who_and_why(env, by):
+    cfg, _repo, _a, b, _tree = needed(env)
+    rid = the_id()
+    out = json.loads(order("apply", "--yes", "--json",
+                           *([] if by == "human" else ["--by", by])))
+    assert [i["status"] for i in out["items"]] == ["applied"]
+    (wait,) = after_of(cfg)
+    assert wait["by"] == by and wait["why"].startswith(f"order suggestion {rid}: ")
+    entry = record(cfg)["entries"][rid]
+    assert (entry["status"], entry["by"], entry["result"]["target"]) == ("applied", by, b)
+    assert "no suggestions" in order("apply", "--yes")
+
+
+def test_apply_a_priority_edit(env, monkeypatch):
+    cfg, *_ = env
+    b = campaign(cfg, "SPEC-0002")["id"]
+    computes(monkeypatch, made("p1", b, {"prioritize": {"campaign": b, "priority": 1}}))
+    order("apply", "p1", "--yes", "--by", "conductor", "--why", "urgent")
+    st = campaign(cfg, "SPEC-0002")
+    assert st["priority"] == 1 and st["priority_set"]["why"] == "urgent"
+    assert st["priority_set"]["by"] == "conductor"
+    assert record(cfg)["entries"]["p1"]["status"] == "applied"
+
+
+def test_apply_refusals_do_not_stop_the_others(env, monkeypatch):
+    cfg, *_ = env
+    a, b = campaign(cfg, "SPEC-0001")["id"], campaign(cfg, "SPEC-0002")["id"]
+    set_state(cfg, "SPEC-0001", "PARKED")          # apply_after alone would take it
+    computes(monkeypatch,
+             made("busy", a, {"add_wait": {"campaign": a, "ref": "SPEC-0002"}}),
+             made("odd", b, {"remove_wait": {"campaign": b}}),
+             made("held", b, {"prioritize": {"campaign": b, "priority": 2}}, locked=True),
+             made("good", b, {"prioritize": {"campaign": b, "priority": 1}}),
+             notices=[made("note", b, None)])
+    out = json.loads(order("apply", "busy", "odd", "note", "nothing", "good", "--yes", "--json",
+                           code=1))
+    got = {i["id"]: (i["status"], i.get("reason", "")) for i in out["items"]}
+    assert got["busy"][0] == "refused" and "only QUEUED" in got["busy"][1]
+    assert got["odd"][0] == "refused" and "unknown edit" in got["odd"][1]
+    assert got["note"] == ("refused", "a notice has no edit to apply")
+    assert got["nothing"] == ("refused", "unknown id") and got["good"][0] == "applied"
+    assert campaign(cfg, "SPEC-0002")["priority"] == 1
+    assert not campaign(cfg, "SPEC-0001").get("after")
+    out = json.loads(order("apply", "--json", code=1))
+    assert {i["id"]: i["status"] for i in out["items"]}["held"] == "skipped"
+
+
+def test_bulk_apply_skips_never_automatic_and_a_named_id_applies_it(env):
+    cfg, *_ = needed(env, "PARKED")
+    rid = the_id()
+    assert "skipped: never automatic" in order("apply", "--yes")
+    assert not after_of(cfg) and record(cfg)["entries"][rid]["status"] == "open"
+    assert "applied" in order("apply", rid, "--yes") and after_of(cfg)
+
+
+def test_dismiss_stays_until_the_facts_change(env):
+    cfg, repo, _a, _b, tree = needed(env)
+    rid = the_id()
+    assert "dismissed" in order("dismiss", rid, "--by", "conductor")
+    assert record(cfg)["entries"][rid]["by"] == "conductor"
+    assert listing()["suggestions"] == [] and "no suggestions" in order("apply", "--yes")
+    assert not after_of(cfg) and record(cfg)["entries"][rid]["status"] == "dismissed"
+    assert "already dismissed" in order("dismiss", rid)
+    assert "unknown id" in order("dismiss", "nothing", rid, code=1)
+    assert "dismissed" in order("apply", rid, code=1)
+
+    _write(tree, "src/other_mod.py", "y = 2\n")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "another module")
+    spec = Path(repo) / "docs/specs/0002-second.md"
+    spec.write_text(spec.read_text() + "\nAlso `src/other_mod.py`.\n")
+    assert the_id() != rid
+
+
+def test_dismiss_a_notice_and_stats(env):
+    cfg, repo = env
+    spec = Path(repo) / "docs/specs/0002-second.md"
+    spec.write_text(spec.read_text() + "\nEdits `pyproject.toml`.\n")
+    tree = start(cfg, repo, "SPEC-0001")
+    _write(tree, "pyproject.toml", (tree / "pyproject.toml").read_text() + "\n# x\n")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "shared file")
+    set_state(cfg, "SPEC-0001", "PARKED")
+    assert "total  open 0  applied 0  dismissed 0  expired 0" in order("stats")
+    assert not ST.record_path(cfg).exists()
+    rid = the_id("notices")
+    order("dismiss", rid)
+    assert listing()["notices"] == []
+    assert "add_wait  open 0  applied 0  dismissed 1  expired 0" in order("stats")
+    out = json.loads(order("stats", "--json"))
+    assert out["totals"] == out["rules"]["add_wait"] == {
+        "open": 0, "applied": 0, "dismissed": 1, "expired": 0}
+    assert json.loads(order("stats", "--project", "Other", "--json"))["rules"] == {}
+
+
+def test_a_corrupt_record_is_left_as_it_is(env):
+    cfg, *_ = needed(env)
+    path = ST.record_path(cfg)
+    path.write_text("{not json")
+    out = order("list")
+    assert "order record unreadable" in out and str(path) in out and "add_wait" in out
+    for args in (["apply", "--yes"], ["dismiss", "x"], ["stats"]):
+        assert str(path) in order(*args, code=1)
+    with pytest.raises(ST.RecordError):
+        ST.refresh(cfg)
+    assert path.read_text() == "{not json" and not after_of(cfg)
+
+
+# ---- SPEC-0751: the tick -----------------------------------------------------------------------
+
+@pytest.fixture
+def collects(monkeypatch):
+    calls, real = [], F.gather
+    monkeypatch.setattr(F, "gather", lambda cfg: (calls.append(1), real(cfg))[1])
+    return calls
+
+
+def events(cfg):
+    return E.read_since(cfg, 0, types=["order_suggested"])
+
+
+def journaled(cfg, kind):
+    path = S.agentic_dir(cfg) / "runner.jsonl"
+    lines = path.read_text().splitlines() if path.is_file() else []
+    return [row for row in map(json.loads, lines) if kind in (row.get("kind"), row.get("type"),
+                                                              row.get("event"))]
+
+
+def test_tick_refreshes_only_after_a_change(env, collects):
+    cfg, _repo, a, b, _tree = needed(env, "PARKED")
+    Q.tick(cfg, admit=False)
+    (ev,) = events(cfg)
+    assert (ev["campaign"], ev["project"], ev["by"]) == (b, Q.INTERNAL_PROJECT, "nw")
+    assert ev["data"]["kind"] == "suggestion" and ev["data"]["rule"] == "add_wait"
+    assert QT.classify(cfg, ev, None) == "hold"
+    assert not after_of(cfg) and campaign(cfg, "SPEC-0002")["state"] == "QUEUED"
+    collects.clear()
+    Q.tick(cfg, admit=False)
+    assert not collects
+
+    set_state(cfg, "SPEC-0001", "MERGED")          # a merge
+    Q.tick(cfg, admit=False)
+    rid = ev["data"]["result_id"]
+    assert collects and record(cfg)["entries"][rid]["status"] == "expired"
+    set_state(cfg, "SPEC-0001", "PARKED")          # it returns: no second event
+    Q.tick(cfg, admit=False)
+    assert record(cfg)["entries"][rid]["status"] == "open" and len(events(cfg)) == 1
+
+
+def test_tick_sees_a_split_part_queued_at_its_end(env, collects, monkeypatch):
+    cfg, _repo, a, _b, _tree = needed(env, "PARKED")
+    Q.tick(cfg, admit=False)
+    collects.clear()
+
+    def queues_a_part(cfg):
+        RM._save(cfg, a, {"parts": {"x": {"title": "x"}}})
+        return []
+
+    monkeypatch.setattr(RM, "settle_remainders", queues_a_part)
+    Q.tick(cfg, admit=False)
+    assert len(collects) == 1
+
+
+def test_tick_skips_a_held_lock(env, collects):
+    cfg, *_ = needed(env, "PARKED")
+    with ST._locked(cfg):
+        Q.tick(cfg, admit=False)
+    assert not collects and not events(cfg)
+    Q.tick(cfg, admit=False)
+    assert collects and len(events(cfg)) == 1
+
+
+def test_a_failing_ordering_leaves_admission_and_is_journaled_once(env, monkeypatch):
+    cfg, *_ = env
+
+    def boom(cfg):
+        raise RuntimeError("no facts")
+
+    monkeypatch.setattr(F, "gather", boom)
+    monkeypatch.setattr(ST, "change_key", lambda cfg, watched=(): "same")
+    pool = Q.StepPool()
+    try:
+        Q.tick(cfg, pool=pool)
+        Q.tick(cfg, pool=pool)
+    finally:
+        pool.wait_all()
+        pool.shutdown()
+    assert "QUEUED" not in {s["state"] for s in S.list_campaigns(cfg, spec_id="SPEC-0001")}
+    assert len(journaled(cfg, "ordering_failed")) == 1
