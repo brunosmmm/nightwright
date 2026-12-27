@@ -5,6 +5,7 @@ short_title: "Reorder the queue by hand"
 status: proposed
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1868
 parent: SPEC-0651
 kind: feature
@@ -72,20 +73,28 @@ A campaign's state may hold `place = {"band": 1..5, "seq": n, "moved": bool, "at
 - `slot_key` keeps its rules (band where it had priority; `WAITING` before `QUEUED` in one group)
   and takes the rest from this key, so `slot_order`, `pick_admissions`, `backlog_view`, the
   forecast and the restart pick all follow the place.
+- **Held** campaigns are `PARKED` or `OPENING` ones that hold a place; both can return to
+  `QUEUED`. A held one's key for a move is the placed key above.
 - **Move** `(campaign, before)`: take the queued list in admission order, take the campaign out,
-  and insert it before `before` (`null`: last). The moved campaign takes the band of the item now
-  above it, or of the item below when it is first. Every other item keeps its band (its place's,
-  else its priority). Every queued campaign then gets `seq` 1..n in list order; only the moved one
-  gets `moved: true`, and an earlier `moved: true` stays.
+  and put it before `before` (`null`: last). It takes the band of the queued item now above it, or
+  of the one below when it is first. Every other item keeps its band (its place's, else its
+  priority). Held campaigns are merged into the list by their key before the renumbering, so each
+  keeps its rank among its neighbours; the moved campaign goes directly after the queued item above
+  it (directly before the one below when it is first). Every queued campaign and every held one
+  then gets `seq` 1..n in list order; only the moved one gets `moved: true`, and an earlier
+  `moved: true` stays. `before` in the move request and the shown positions count queued campaigns
+  only.
 - So an item that arrives later stands after the placed items whose band is its priority or better,
   and before those with a worse band. No new item changes the order among the placed ones.
 - The priority of a moved item does not change.
-- A place stays on a campaign that leaves `QUEUED`, so one that is parked and returns to the queue
-  keeps it. Equal keys are settled by id.
+- A place stays on a campaign that leaves `QUEUED`. One that is parked and returns to the queue
+  stands where its rank among its neighbours puts it, after the moves made meanwhile too. Equal
+  keys are settled by id.
 - Waits, the project cap, park requests and the start of a red project's repair before all others
   (SPEC-0772) are unchanged: an item that may not start is skipped, not moved.
 - A move writes under one order lock and each campaign's item lock, only to campaigns still
-  `QUEUED`. A tick that runs at the same time must not write the old place back.
+  `QUEUED` or, for this renumbering, held. A tick that runs at the same time must not write the old
+  place back.
 - The moved campaign's ledger gets a note "moved in the queue by hand: 5 → 2", by `human`. A move
   is not an order in the sense of SPEC-0701 and sets no `ordered` record.
 
@@ -93,11 +102,14 @@ A campaign's state may hold `place = {"band": 1..5, "seq": n, "moved": bool, "at
 
 `<data_dir>/queue_moves.json` holds the moves, oldest first:
 `{"id", "campaign", "from", "at", "before": {<campaign>: <place or null>}}`, where `from` is the
-position before the move and `before` the places the move overwrote.
+position before the move and `before` the places the move overwrote, those of held campaigns
+included.
 
-- **Undo the last move** restores the newest entry's `before` on the campaigns that are `QUEUED`
-  or `PARKED`, and removes the entry.
-- **Undo all** restores the oldest entry's `before` in the same way and empties the record.
+- **Undo the last move** takes the newest entry and removes it; **Undo all** takes the oldest entry
+  and empties the record.
+- Both restore the chosen entry's `before` on the campaigns that are `QUEUED` or held, and remove
+  the place from every `QUEUED` or held campaign that it does not name, so a campaign that arrived
+  later stands as an unplaced item again. This holds also after other entries were pruned.
 - Each write first removes the entries of campaigns that are neither `QUEUED` nor `PARKED`.
 - An unreadable record refuses move and undo. Admission does not read it.
 
@@ -116,6 +128,10 @@ position before the move and `before` the places the move overwrote.
   would pass it is `locked`, and `ordering` makes no `prioritize` result for a moved campaign. Where
   `ordering.py` reads a priority from `order[0]` it reads the entry's `priority`, and its copy of the
   slot key follows the new shape (a simulated priority change drops an unmoved item's place).
+- `ordering.resolve` and `ordering_facts.newest_of_idea`, which read `order[1:]` as age, read the
+  entry's `(created_at, id)` instead; `ordering_facts.ref_entries` adds `created_at` to its entries.
+- `ordering_facts._schedule`, which simulates the estimates, also removes `place` from an unmoved
+  campaign's state when it simulates a priority.
 
 ### New landing times (`forecast_log.Recorder`)
 
@@ -174,13 +190,17 @@ Words, places and drag behaviour are those of `docs/design/time-and-order` (`bui
 - [ ] A campaign added after a move changes no order among the placed ones, and stands behind those
       whose band is its priority or better.
 - [ ] A moved item that waits for other work is not admitted before that work is done.
-- [ ] A moved campaign that is parked and resumed to `QUEUED` keeps its place.
+- [ ] A moved campaign that is parked keeps its rank among its neighbours through later moves of
+      other items, and stands there when it is resumed to `QUEUED`.
 - [ ] A priority change that is not a person's leaves a moved campaign where it stands; a person's
       change moves it to its new group and Undo does not reverse that change.
 - [ ] No `prioritize` order result is made for a moved campaign, and a suggestion that would pass
       one is `locked`.
 - [ ] "Undo the last move" restores the order before that move and "Undo all" the order before the
-      listed moves.
+      listed moves. A campaign that arrived later stands as an unplaced item, also when a later move
+      had placed it and that move's entry was pruned.
+- [ ] With places present, a ref still resolves to the newest campaign, and a priority estimate for
+      a placed, unmoved item reflects the simulated priority.
 - [ ] A move or undo through the routes is audited. A `plan`, a bad or missing token or CSRF value,
       another origin, or a campaign that is no longer queued changes nothing.
 - [ ] After a move or undo the recorder starts a forecast on its next tick, without the minimum gap,
@@ -196,14 +216,17 @@ Words, places and drag behaviour are those of `docs/design/time-and-order` (`bui
 - **Automated tests:**
   - New `tests/test_queue_hand_order.py`, with the one module-level marker
     `pytestmark = pytest.mark.fast`: the keys with and without places, move to first, last and
-    across groups, later arrivals, waits, the slot order with `WAITING` campaigns, park and resume,
-    both kinds of priority change, both undo forms, pruned entries, an unreadable record, a
-    concurrent tick, and the ledger note.
+    across groups, later arrivals, waits, the slot order with `WAITING` campaigns, park, move
+    another item and resume, both kinds of priority change, both undo forms, both undo forms with a
+    campaign that arrived after the oldest move and was placed by a later one (also after that later
+    entry was pruned), pruned entries, an unreadable record, a concurrent tick, and the ledger note.
   - New `tests/test_dashboard_order_actions.py`, marker `pytestmark = pytest.mark.fast`: both routes
     for the three forms, token, CSRF and origin refusals, extra fields, a campaign that left the
     queue, audit lines and the cache expiry.
   - `tests/test_order_priority.py`: no `prioritize` for a moved campaign, `locked` when passing
-    one, priority read from `priority`.
+    one, priority read from `priority`, a ref resolves to the newest campaign also when places
+    exist (through `resolve` and `newest_of_idea`), and a priority estimate differs from the current
+    one for a placed, unmoved item.
   - `tests/test_forecast_log.py`: a changed place starts a computation without the gap, also after
     one that was running.
   - `tests/test_dashboard_snapshot.py`: row order, `backlog.moves`, the unreadable record and the
