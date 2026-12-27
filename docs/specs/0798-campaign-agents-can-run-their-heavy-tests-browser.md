@@ -246,6 +246,11 @@ a runner that predates the key refuses a `project.yaml` that has it (see *Split 
 `uv run pytest -q tests/test_agentic_agent_tests.py tests/test_remote_agent_tests.py
 tests/test_remote_personas.py tests/test_gate_jobs.py tests/test_agentic_personas.py`: 329 passed.
 One test was added after that run; `tests/test_agentic_agent_tests.py` then passed alone (72).
+Then the gate's `tests/test_rich_output_guard.py` failed on the new module's `click.echo` calls;
+they are listed in its `ALLOWED` table (plain status and verbatim log lines for the calling
+agent), and one output test was added. `tests/test_rich_output_guard.py`,
+`tests/test_agentic_agent_tests.py` and the other `tree_guard` files then passed (718 before that
+last test was added).
 `tests/test_agentic_project.py` passed in an earlier run of the same session. `python3
 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests are left
 to gating. `tests/test_gate_jobs.py` is unchanged.
@@ -267,7 +272,8 @@ Tests per criterion (`A` = `tests/test_agentic_agent_tests.py`, `R` =
   `A::test_steps_run_setup_first_and_commands_after_it`,
   `A::test_a_failing_setup_step_runs_no_later_step`,
   `A::test_a_failing_setup_step_is_reported_as_setup_with_exit_2`,
-  `A::test_a_failing_command_exits_1_with_the_last_200_lines_and_path`
+  `A::test_a_failing_command_exits_1_with_the_last_200_lines_and_path`,
+  `A::test_an_infra_failure_is_labelled_and_a_missing_log_is_said`
 - AC7: `A::test_a_job_outlasting_block_s_exits_5_and_attach_returns_its_result`
 - AC8: `A::test_no_placeable_worker_exits_3_and_nothing_runs`,
   `A::test_no_slot_within_wait_s_exits_3`, `A::test_transport_failure_exits_4`,

@@ -521,6 +521,17 @@ def test_lost_exits_4_and_cancelled_exits_130(gw):
     assert r.exit_code == 4 and _last(r) == AT.RUN_HERE, r.output
 
 
+def test_an_infra_failure_is_labelled_and_a_missing_log_is_said(gw, capsys):
+    rec, _ = J.create(gw["cfg"], J.resolve(gw["cfg"], worktree=str(gw["repo"]), cmds=["true"]),
+                      "a")
+    rec = J.update(gw["cfg"], rec["id"], status="failed", result=[
+        {"name": "test-1", "ok": False, "infra": "oom", "duration_s": 1.0, "log": "/nope.log"}])
+    assert AT.report(gw["cfg"], rec) == 1
+    out = capsys.readouterr().out
+    assert f"test-1: {AT.INFRA_LABELS['oom']} 1.0s" in out and "test-1: FAIL" not in out
+    assert "(no log)" in out
+
+
 def test_the_child_gets_the_jobs_own_tmpdir(gw, monkeypatch):
     seen = {}
 
