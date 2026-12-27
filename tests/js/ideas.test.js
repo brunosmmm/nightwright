@@ -5,7 +5,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { Document, Clock } = require("./fakedom.js");
+const { Document, Element, Clock } = require("./fakedom.js");
 
 const STATIC = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static");
 const IDEAS = require(path.join(STATIC, "ideas.js"));
@@ -182,7 +182,7 @@ test("j, k, /, [ and ] work on the view and nowhere else", async () => {
   p.press("j", { target: { tag: "input", getAttribute: () => "search" } });
   assert.equal(p.env.location.hash, "#/ideas/IDEA-001");
   p.press("/");
-  assert.equal(p.doc.activeElement, p.one("find"));
+  assert.ok(p.doc.activeElement === p.one("find"));
   p.press("]");                                        // jerome: the open Meta-Tools idea closes
   assert.equal(p.env.location.hash, "#/ideas");
   assert.deepEqual(p.rows(), []);
@@ -234,17 +234,17 @@ test("80 rows are drawn, more on scroll, and a redraw keeps scroll and focus", a
   assert.equal(p.rows().length, 160);
   p.one("find").focus();
   await p.clock.advance(15000, flush);
-  assert.equal(p.doc.activeElement, p.one("find"));
+  assert.ok(p.doc.activeElement === p.one("find"));
   assert.equal(list.scrollTop, 900);
   p.by("row")[3].focus();
   await p.clock.advance(15000, flush);
-  assert.equal(p.doc.activeElement, p.by("row")[3]);
+  assert.ok(p.doc.activeElement === p.by("row")[3]);
 });
 
 test("loading, failed and restored data are said in words", async () => {
   const replies = [answer(503, { loading: true }, { "Retry-After": "2" }), answer(503, { error: "boom" }),
                    answer(200, listDoc({ error: "kaput" }), { ETag: '"a"' }),
-                   answer(200, listDoc({ restored: true, saved_at: NOW / 1000 - 3600 }), { ETag: '"b"' })];
+                   answer(200, listDoc({ restored: true, saved_at: NOW / 1000 - 8100 }), { ETag: '"b"' })];
   const p = page("#/ideas", () => replies.shift());
   await p.go("#/ideas");
   assert.equal(p.one("empty").textContent, "Loading the ideas…");
@@ -253,7 +253,7 @@ test("loading, failed and restored data are said in words", async () => {
   await p.clock.advance(15000, flush);
   assert.equal(p.one("stale").textContent, "This data is old, from Dec 27 11:00: the last build failed (kaput)");
   await p.clock.advance(15000, flush);
-  assert.equal(p.one("stale").textContent, "This data is old, from Dec 27 11:00: saved before the server restarted");
+  assert.equal(p.one("stale").textContent, "This data is old, from Dec 27 09:45: saved before the server restarted");
   assert.equal(p.asked.at(-1)[1]["If-None-Match"], '"a"');
 });
 
@@ -406,6 +406,154 @@ test("keys with a modifier or in a field do nothing", async () => {
   }
   assert.equal(p.env.location.hash, "#/ideas");
   assert.equal(chosen(p), "All projects 2 open");
+});
+
+/* the fake has no scrollIntoView and no layout: record the calls, and hide the list as a phone does */
+function scrolled(run) {
+  const calls = [];
+  Element.prototype.scrollIntoView = function (how) { calls.push([this.href, how]); };
+  return run(calls).finally(() => { delete Element.prototype.scrollIntoView; });
+}
+function layOut(p, phone) {
+  const list = p.one("rows");
+  const hidden = () => phone && p.doc.body.classList.contains("reading");
+  let top = 0;
+  Object.defineProperty(list, "scrollTop", { get: () => (hidden() ? 0 : top), set: (v) => { if (!hidden()) top = v; } });
+  Object.defineProperty(list, "clientHeight", { get: () => (hidden() ? 0 : 500) });
+  list.scrollHeight = 9000;
+  return list;
+}
+const rowsDoc = (n, more) => listDoc({ ideas: Array.from({ length: n }, (_, k) => row(k + 1, {})), ...more });
+
+test("on a phone the list keeps its place while an idea is open", () => scrolled(async (calls) => {
+  const p = page("#/ideas", () => answer(200, rowsDoc(70), { ETag: '"a"' }));
+  await p.go("#/ideas");
+  const list = layOut(p, true);
+  list.scrollTop = 900;
+  list.fire("scroll");
+  await p.go("#/ideas/IDEA-060");
+  assert.equal(list.scrollTop, 0);                     // hidden
+  await p.clock.advance(15000, flush);
+  await p.go("#/ideas");
+  assert.equal(list.scrollTop, 900);
+  assert.deepEqual(calls, []);
+}));
+
+test("a fresh load scrolls the list to the row of the address", () => scrolled(async (calls) => {
+  const held = [];
+  const p = page("#/ideas/IDEA-060", () => new Promise((resolve) => held.push(resolve)));
+  await p.go("#/ideas/IDEA-060");
+  layOut(p, false);
+  held[0](answer(200, rowsDoc(70), { ETag: '"a"' }));
+  await flush();
+  assert.deepEqual(calls, [["#/ideas/IDEA-060", { block: "nearest" }]]);
+  await p.clock.advance(15000, flush);                 // a later list does not scroll again
+  held[1](answer(200, rowsDoc(70), { ETag: '"b"' }));
+  await flush();
+  assert.equal(calls.length, 1);
+}));
+
+test("an address of an idea the cached list lacks is shown when a later list has it", () => scrolled(async (calls) => {
+  let n = 1;
+  const p = page("#/ideas", () => answer(200, n === 1 ? rowsDoc(1) : listDoc({ ideas: [row(1, {}), row(5, { bucket: "built" })] }),
+                                        { ETag: `"${n}"` }));
+  await p.go("#/ideas");
+  layOut(p, false);
+  await p.go("#/ideas/IDEA-005");
+  assert.equal(p.one("idea"), undefined);
+  assert.equal(p.doc.title, "nightwright");
+  n = 2;
+  await p.clock.advance(15000, flush);
+  assert.equal(p.doc.title, "IDEA-005 · nightwright");
+  assert.deepEqual(p.rows(), ["IDEA-005"]);            // its tab
+  assert.deepEqual(calls.map((c) => c[0]), ["#/ideas/IDEA-005"]);
+}));
+
+test("j and k take the focus to the new row, when a row had it", async () => {
+  const p = page("#/ideas");
+  await p.go("#/ideas");
+  p.press("j");
+  assert.ok(!p.doc.activeElement);
+  p.by("row")[0].focus();
+  p.press("j", { target: p.by("row")[0] });
+  assert.ok(p.doc.activeElement === p.by("row")[1]);
+  assert.equal(p.doc.activeElement.href, "#/ideas/IDEA-002");
+  p.press("k", { target: p.doc.activeElement });
+  assert.equal(p.doc.activeElement.href, "#/ideas/IDEA-001");
+});
+
+test("a row shows its pair, priority, open questions, age and, under All projects, its project", async () => {
+  const at = (h) => new Date(NOW - h * 36e5).toISOString();
+  const ideas = [row(1, { priority: "A", open_questions: 2, updated: at(26) }),
+                 row(2, { open_questions: 1, updated: at(0.5), spec: linked("SPEC-0002", "accepted") }),
+                 row(3, { updated: at(5) }), row(4, { updated: at(400) }),
+                 row(5, { updated: "unknown", created: at(170) })];
+  const p = page("#/ideas", () => answer(200, listDoc({ ideas, specs: SPECS })));
+  await p.go("#/ideas");
+  const text = (k, cls) => p.by("row")[k].find((e) => e.classList.contains(cls)).map((e) => e.textContent);
+  assert.deepEqual([text(0, "pr"), text(0, "q"), text(0, "pj")], [["Priority A"], ["2 open questions"], ["Meta-Tools"]]);
+  assert.deepEqual([text(1, "pr"), text(1, "q"), text(2, "q")], [[], ["1 open question"], []]);
+  assert.ok(p.by("row")[0].find((e) => e.textContent === "IDEA-001 / no spec yet").length);
+  assert.ok(p.by("row")[1].find((e) => e.textContent === "IDEA-002 / SPEC-0002").length);
+  assert.ok(p.by("row")[0].find((e) => e.classList.contains("pj-s1")).length);
+  assert.deepEqual([0, 1, 2, 3, 4].map((k) => text(k, "age")[0]), ["1d", "now", "5h", "2w", "7d"]);
+});
+
+test("a superseded spec is shown and judged as its successor", async () => {
+  const superseded = row(1, { spec: linked("SPEC-0002", "accepted", "SPEC-0001") });
+  assert.equal(IDEAS.pair(superseded), "IDEA-001 / SPEC-0001");
+  assert.deepEqual(IDEAS.pill(superseded, SPECS), ["epic", "Epic"]);
+  const p = page("#/ideas/IDEA-001", () => answer(200, listDoc({ ideas: [superseded], specs: SPECS })));
+  await p.go("#/ideas/IDEA-001");
+  assert.match(p.one("idea").textContent, /IDEA-001 \/ SPEC-0001Epic/);
+});
+
+test("recent changes open their idea, and a chosen project limits the overview", async () => {
+  const activity = [{ when: "2026-12-27T09:30:00", kind: "specced", id: "IDEA-002" },
+                    { when: "2026-12-27T08:00:00", kind: "built", id: "IDEA-003" }];
+  const projects = [{ key: "all", label: "All", new_recent: 3, built_recent: 3 },
+                    { key: "jerome", label: "jerome", new_recent: 1, built_recent: 2 },
+                    { key: "Meta-Tools", label: "Meta-Tools", new_recent: 2, built_recent: 1 }];
+  const p = page("#/ideas", () => answer(200, listDoc({ activity, projects })));
+  await p.go("#/ideas");
+  const entries = () => p.one("act").find((e) => e.tag === "a").map((a) => a.href);
+  const moved = () => p.one("move").find((e) => e.classList.contains("pj")).map((e) => e.textContent);
+  const heading = () => p.one("over").find((e) => e.tag === "h1")[0].textContent;
+  assert.deepEqual(entries(), ["#/ideas/IDEA-002", "#/ideas/IDEA-003"]);
+  assert.deepEqual(moved(), ["jerome", "Meta-Tools"]);
+  assert.equal(heading(), "What changed lately");
+  p.one("projects").children[1].click();               // jerome
+  assert.deepEqual(entries(), ["#/ideas/IDEA-003"]);
+  assert.deepEqual(moved(), ["jerome"]);
+  assert.equal(heading(), "What changed lately in jerome");
+});
+
+test("through the app: the list is asked for again when the page is shown, and the title is the idea's", async () => {
+  const { createApp } = require(path.join(STATIC, "app.js"));
+  const html = fs.readFileSync(path.join(STATIC, "index.html"), "utf8");
+  const doc = new Document([...html.matchAll(/ id="([\w-]+)"/g)].map((m) => m[1]));
+  const asked = [];
+  let visibility = "visible";
+  const env = { document: doc, location: { hash: "#/ideas" }, now: () => NOW, visibility: () => visibility,
+                setTimeout: () => 1, clearTimeout() {},
+                fetch: async (u) => { asked.push(u); return { status: 0 }; } };
+  const app = createApp(env);
+  app.start();
+  await flush();
+  const lists = () => asked.filter((u) => u === "/api/ideas").length;
+  const turn = async (to) => { visibility = to; doc.listeners.visibilitychange.forEach((f) => f()); await flush(); };
+  assert.equal(lists(), 1);
+  await turn("hidden");
+  assert.equal(lists(), 1);
+  await turn("visible");
+  assert.equal(lists(), 2);
+
+  env.location.hash = "#/c/IDEA-9-20261227-aaaa";      // the run page, then an idea
+  app.route();
+  assert.equal(doc.title, "IDEA-9-20261227-aaaa · nightwright");
+  env.location.hash = "#/ideas/IDEA-001";
+  app.route();
+  assert.equal(doc.title, "IDEA-001 · nightwright");
 });
 
 test("the router: the header link, the views and the title", async () => {

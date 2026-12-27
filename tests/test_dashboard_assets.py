@@ -370,6 +370,7 @@ def test_the_ideas_page_follows_the_theme_and_is_one_column_on_a_phone():
                  "body.ideas:not(.reading) #ideas .reader { display: none; }",
                  "body.ideas.reading #ideas .list, body.ideas.reading #ideas .projects { display: none; }"):
         assert rule in phone
+    assert declared("body.ideas #legend") == {"display": "none"}
     assert "#ideas .projects { flex: none; display: flex; gap: 6px; padding: 10px .75rem; overflow-x: auto; }" in css
 
 

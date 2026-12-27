@@ -252,6 +252,13 @@ were rerun and passed (`test_dashboard_page_logic.py` had four failures in one f
 a loaded machine and passed with two workers). `tools/dashboard_contrast.py` exits 0. The projects row (selected and not)
 and the old-data line were looked at in light and dark.
 
+Fix loop 2 (the review): on a phone the list keeps its place while an idea is open; a fresh load of
+an idea address scrolls the list to its row, also when the cached list did not have the idea; `j`
+and `k` move the focus with the selection when a row had it; leaving a run page no longer
+overwrites the idea's title. The tests for these fail on the previous code. By hand, headless
+Chromium against a throwaway server with 150 generated ideas: at 390 px the list is where it was
+after the back bar and after browser Back; at 1300 px a fresh address shows the selected row.
+
 Tests per criterion (`T` = `tests/`, `I` = `tests/test_dashboard_ideas_integration.py`,
 `J` = `tests/js/ideas.test.js`, `A` = `tests/test_dashboard_assets.py`):
 
@@ -262,7 +269,9 @@ Tests per criterion (`T` = `tests/`, `I` = `tests/test_dashboard_ideas_integrati
 - AC3: `T/test_dashboard_server_assets.py::test_ideas_script_is_served_and_the_page_links_to_it`,
   `J::the list, the overview and the minimal view of one idea`,
   `J::state pills, the follow-ups box, the tabs and the projects row filter the list`,
-  `A::test_the_ideas_page_follows_the_theme_and_is_one_column_on_a_phone`. The look itself and
+  `A::test_the_ideas_page_follows_the_theme_and_is_one_column_on_a_phone`,
+  `J::a row shows its pair, priority, open questions, age and, under All projects, its project`,
+  `J::recent changes open their idea, and a chosen project limits the overview`. The look itself and
   the absence of CSP errors were checked by hand.
 - AC4: `J::the pill table, row by row`,
   `J::an open idea with a live run is in flight, ordered running, waiting, stopped, the rest`.
@@ -272,11 +281,17 @@ Tests per criterion (`T` = `tests/`, `I` = `tests/test_dashboard_ideas_integrati
 - AC6: `J::the list, the overview and the minimal view of one idea`,
   `J::a fresh load of an address selects what shows the row`, `J::an address clears what hides its row`,
   `J::j, k, /, [ and ] work on the view and nowhere else`,
-  `J::keys with a modifier or in a field do nothing`.
+  `J::keys with a modifier or in a field do nothing`,
+  `J::on a phone the list keeps its place while an idea is open`,
+  `J::a fresh load scrolls the list to the row of the address`,
+  `J::an address of an idea the cached list lacks is shown when a later list has it`,
+  `J::j and k take the focus to the new row, when a row had it`,
+  `J::a superseded spec is shown and judged as its successor`.
 - AC7: `J::loading, failed and restored data are said in words`,
   `J::a fetch that fails after a list keeps it, says so, and a 304 takes the line away`,
   `J::no ideas route is asked for while another view is open or the page is hidden`,
-  `J::the router: the header link, the views and the title`.
+  `J::the router: the header link, the views and the title`,
+  `J::through the app: the list is asked for again when the page is shown, and the title is the idea's`.
 - AC8: `A::test_the_ideas_styles_reach_no_other_view`, `A::test_app_js_forbidden_tokens`,
   `A::test_no_ideas_data_or_built_mockup_is_committed`,
   `J::the script writes no markup and sets no style attribute`.

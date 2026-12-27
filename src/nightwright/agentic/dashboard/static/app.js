@@ -2931,7 +2931,7 @@ function createApp(env) {
     var onIdeas = ideas.route(env.location.hash);      /* SPEC-0780: before the run page's title */
     showViews(cid, onIdeas);
     if (cid === dv.cid) return;
-    doc.title = cid ? cid + " \u00b7 nightwright" : "nightwright";     /* SPEC-0692 */
+    if (!onIdeas) doc.title = cid ? cid + " \u00b7 nightwright" : "nightwright";     /* SPEC-0692 */
     closeTail();
     dv.cid = cid;
     dv.doc = null;

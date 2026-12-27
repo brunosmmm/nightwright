@@ -383,7 +383,8 @@
 
     function settle() {
       paint();
-      if (currentRow && currentRow.scrollIntoView) {
+      /* a phone hides the list while an idea is open: it then has no box and reads scrolled to 0 */
+      if (currentRow && currentRow.scrollIntoView && ui.rows.clientHeight > 0) {
         currentRow.scrollIntoView({ block: "nearest" });
         listTop = ui.rows.scrollTop || 0;
       }
@@ -408,7 +409,7 @@
       } catch (e) { res = { status: 0 }; }
       if (mine !== gen) return;
       busy = false;
-      var changed = false;
+      var changed = false, revealed = false;
       if (res.status === 200 && body && Array.isArray(body.ideas)) {
         etag = res.headers ? res.headers.get("ETag") : null;
         m = model(body);
@@ -416,7 +417,7 @@
         changed = true;
         retrying = "";
         if (view.q.trim()) search();
-        if (reveal) { reveal = false; show(); }
+        if (reveal) { reveal = false; revealed = true; show(); }
         else current = wanted ? m.find(wanted) : null;
       } else if (res.status === 304) {
         changed = retrying !== "";
@@ -431,7 +432,8 @@
         problem = said;
         if (m && said !== "loading") retrying = said + ". The list shown may be old.";
       }
-      if (changed) paint();
+      if (revealed) settle();                       /* the address's row is scrolled to */
+      else if (changed) paint();
       arm(wait);
     }
 
@@ -478,7 +480,7 @@
       }
       if (!ui) build();
       wanted = found[1] || null;
-      reveal = !m && !!wanted;
+      reveal = !!wanted && !(m && m.find(wanted));  /* shown when a list first has it */
       if (m) show();
       else doc.title = number(wanted) ? wanted + " \u00b7 nightwright" : "nightwright";
       ui.reader.scrollTop = 0;
@@ -504,7 +506,12 @@
       else if (ev.key === "j" || ev.key === "k") {
         var at = shown.indexOf(current);
         var next = shown[at < 0 ? 0 : Math.max(0, Math.min(shown.length - 1, at + (ev.key === "j" ? 1 : -1)))];
-        if (next) { env.location.hash = "#/ideas/" + next.id; route(env.location.hash); }
+        if (!next) return;
+        var held = doc.activeElement, onRow = !!held && /^row:/.test(held.nwKey || "");
+        env.location.hash = "#/ideas/" + next.id;
+        route(env.location.hash);
+        var row = onRow && keyed.get("row:" + next.id);      /* the focus goes with the selection */
+        if (row) row.focus({ preventScroll: true });
       } else if (ev.key === "[" || ev.key === "]") {
         var all = [null].concat(m.projects);
         setProject(all[(all.indexOf(view.p) + (ev.key === "]" ? 1 : -1) + all.length) % all.length]);
