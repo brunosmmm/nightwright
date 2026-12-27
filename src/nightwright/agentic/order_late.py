@@ -342,7 +342,7 @@ class _Order:
         held = Q.hold_of(st) if st else None
         escalation = ESC.open_for(cfg, cid) if st else None
         if (escalation or (held and Q._holder(held) == "human")
-                or (part and part["abandoned_by"] == "human")
+                or (part and part["abandoned_by"] == "human" and unit["state"] != "merged")
                 or (parked and Q.park_view(cfg, st, run.now, run.sett)["owner"] == "human")):
             subject = escalation["id"] if escalation else cid if parked else key
             return [("waiting_human", subject, "parked" if parked else "other")]

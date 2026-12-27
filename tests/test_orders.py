@@ -449,6 +449,22 @@ def test_a_done_spec_is_not_live_by_a_docs_only_merge(env, monkeypatch):
     assert states(orders(cfg)["SPEC-0001"]) == {"SPEC-0001": "live"}
 
 
+def test_a_spec_closed_without_code_is_served_by_the_server_already_running(env, monkeypatch):
+    """SPEC-0763: a spec-only close restarts no server."""
+    cfg, repo, _ = env
+    spec(repo, "SPEC-0001")
+    code = commit(repo, "src/nightwright/agentic/dashboard/page.py")
+    started = "2000-01-01T00:00:00+00:00"
+    camp(cfg, spec_id="SPEC-0001", ordered=True, state="ABANDONED")
+    O.add(cfg, "SPEC-0001", "w")
+    spec(repo, "SPEC-0001", status="done")
+    commit(repo, "docs/LEDGER.md")
+    server(monkeypatch, {"code_sha": f"{code}^", "started_at": started})      # misses the code
+    assert states(orders(cfg)["SPEC-0001"]) == {"SPEC-0001": "merged"}
+    server(monkeypatch, {"code_sha": code, "started_at": started})
+    assert states(orders(cfg)["SPEC-0001"]) == {"SPEC-0001": "live"}
+
+
 def test_a_server_without_code_sha_must_start_after_the_merge(env, monkeypatch):
     cfg, repo, (a, _, _, _) = env
     commit(repo, "src/nightwright/agentic/dashboard/page.py")

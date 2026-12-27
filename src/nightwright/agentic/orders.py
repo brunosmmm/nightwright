@@ -270,8 +270,8 @@ def _commit_time(root, sha):
     return None if root is None else _cached(("time", str(root), sha), ask)
 
 
-def _done_time(world: _World, project, sid):
-    """When `status: done` of the spec reached the base branch, or None."""
+def _done_commit(world: _World, project, sid) -> tuple[str, str] | None:
+    """`(sha, time)` of the commit that brought the spec's `status: done` to the base branch."""
     root, spec = world.root(project), world.spec_paths.get((project, sid))
     if root is None or spec is None:
         return None
@@ -281,9 +281,10 @@ def _done_time(world: _World, project, sid):
     except (ValueError, OSError):
         return None
     base = (conf.get("merge") or {}).get("base") or conf.get("base") or "main"
-    r = G.git(root, "log", "-1", "--first-parent", "--diff-merges=first-parent", "--format=%cI",
-              "-G", "^status: *done", base, "--", rel, check=False)
-    return (r.stdout.strip().splitlines() or [None])[0] if r.returncode == 0 else None
+    r = G.git(root, "log", "-1", "--first-parent", "--diff-merges=first-parent",
+              "--format=%H %cI", "-G", "^status: *done", base, "--", rel, check=False)
+    line = (r.stdout.strip().splitlines() or [""])[0].split() if r.returncode == 0 else []
+    return (line[0], line[1]) if len(line) == 2 else None
 
 
 def _after(a, b) -> bool:
@@ -324,7 +325,15 @@ def _served(world: _World, project, st: dict, sid=None) -> bool:
     if sha:
         merged_at = close.get("merged_at") or _close_time(world.cfg, st) or _commit_time(root, sha)
     else:
-        merged_at = _done_time(world, project, sid)
+        done, code = _done_commit(world, project, sid), rec.get("code_sha")
+        if done and code:
+            # SPEC-0763: the server restarts only for code, so it serves a spec closed later too
+            # when no code came in between
+            if G.is_ancestor(root, done[0], code):
+                return True
+            changed = _merged_paths(root, {"merged_sha": done[0], "target_sha": code})
+            return changed is not None and not any(p.startswith("src/") for p in changed)
+        merged_at = done[1] if done else None
     return _after(rec.get("started_at"), merged_at)
 
 

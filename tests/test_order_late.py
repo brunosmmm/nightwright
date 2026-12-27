@@ -386,6 +386,15 @@ def test_not_served_carries_the_action(env, monkeypatch):
     assert "nw dashboard status" in got[0]["data"]["action"] and got[0]["data"]["parts"] == 1
 
 
+def test_a_finished_part_a_person_once_abandoned_waits_for_nobody(env, monkeypatch):
+    """SPEC-0763"""
+    monkeypatch.setattr(O, "_served", lambda *a, **k: False)
+    monkeypatch.setattr(O, "_abandoned_by", lambda *a: "human")
+    env.work("SPEC-0001", "ABANDONED", status="done")
+    env.raised(0)
+    assert env.reasons(20) == ["not_served"]
+
+
 def test_a_restarting_server_makes_no_merged_part_late(env, monkeypatch):
     """SPEC-0761: the clock starts when a part is first seen unserved, and starts over once it was
     served; a server that stays down is reported once for all parts."""
