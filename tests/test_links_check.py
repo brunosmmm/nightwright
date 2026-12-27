@@ -202,3 +202,33 @@ def test_new_codes_text_strict_project_and_writes_nothing(store):
     other = run("--project", "boardwright", "--strict")
     assert other.exit_code == 0, other.output
     assert snapshot() == before
+
+
+def test_project_named_only_by_a_campaign(store):
+    ended(store, "c-1", project="gone")             # unregistered, no spec, named by no idea
+    result = run("--project", "gone", "--json")
+    assert result.exit_code == 0, result.output
+    assert [(f["code"], f["id"]) for f in json.loads(result.output)["findings"]] == [
+        ("unresolved_campaign_spec", "c-1")]
+
+
+def test_campaign_spec_is_looked_up_in_its_own_project(store):
+    store.spec("SPEC-0001", source_idea="none", parent="none")
+    store.spec("SPEC-0002", where=store.board / "docs" / "specs", source_idea="none",
+               parent="none")
+    for cid, spec_id in (("internal-only", "SPEC-0001"), ("own", "SPEC-0002")):
+        ended(store, cid, project="boardwright", spec_id=spec_id, repo={"root": str(store.board)})
+    assert [(f["code"], f["id"]) for f in findings()] == [
+        ("unresolved_campaign_spec", "internal-only")]
+
+
+def test_breakdown_findings_per_epic_and_reused_id(store):
+    for _ in range(2):                                  # neither predates the epics
+        store.idea("IDEA-001", state="PROMOTED", created="2026-12-25", project="Meta-Tools")
+    store.epic("SPEC-0001", "existing IDEA-404", "existing IDEA-001", parent="none",
+               source_idea="none")
+    store.epic("BOARDWRIGHT-0001", "existing IDEA-404", where=store.outbox / "boardwright",
+               parent="none", source_idea="none")
+    assert sorted((f["code"], f["project"], f["id"]) for f in findings()) == [
+        ("unresolved_breakdown", "Meta-Tools", "SPEC-0001"),
+        ("unresolved_breakdown", "boardwright", "BOARDWRIGHT-0001")]

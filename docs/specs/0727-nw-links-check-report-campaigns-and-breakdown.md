@@ -162,8 +162,11 @@ spec that a line leads to are accounted too (SPEC-0665).
 
 ### Test record (2026-12-27)
 
-- `uv run pytest -q tests/test_links_check.py tests/test_identity.py`: 49 passed. The tests already
-  in both files are unchanged.
+- `uv run pytest -q tests/test_links_check.py tests/test_identity.py`: 52 passed. The tests that
+  were in both files before this spec are unchanged.
+- After review, three tests were added: `--project` for a project only a campaign names, the
+  campaign spec looked up in its own project, and Breakdown findings per epic with a reused id.
+  The first two fail when the code they cover is reverted.
 - `python3 tools/test_tiers.py --check`: exit 0.
 - `uv run nw links check --json` on the live store: 763 findings over 1520 items.
   `unresolved_campaign_spec` 10 (seven `ABANDONED`, three `MERGED`, as named in Context),
