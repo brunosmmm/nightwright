@@ -2,7 +2,7 @@
 id: SPEC-0766
 title: An answer the human gives on the dashboard is carried out without asking them again in chat
 short_title: "Dashboard answers are carried out"
-status: in-progress
+status: done
 kind: feature
 owner: user
 created: 2026-12-27
@@ -287,6 +287,10 @@ reloaded.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC12 — pending — IDEA-1843-20261227-9c7f — answer a steward's question without a campaign on the dashboard, then see `nw escalations show <id>` report `applied` and no repeated question in the steward session.
 
 ## Definition of done
 
