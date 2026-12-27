@@ -165,15 +165,35 @@ filed before this spec render their stored string.
 
 ### Test record (2026-12-27)
 
-- `uv run pytest -q tests/test_steward_questions.py`: 87 passed.
+- `uv run pytest -q tests/test_steward_questions.py`: 98 passed.
 - `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py`: exit 0.
 - The affected tests of the other modules were left to gating.
+- AC1: tests/test_steward_questions.py::test_the_gate_key, tests/test_steward_questions.py::test_one_unnamed_required_gate_gives_no_gate_key,
+  tests/test_steward_questions.py::test_the_gate_key_reads_gate_names_and_not_test_order,
+  tests/test_steward_questions.py::test_the_gate_key_reads_only_the_run_before_the_park
+- AC2: tests/test_steward_questions.py::test_differently_worded_parks_of_one_test_are_one_cause,
+  tests/test_steward_questions.py::test_one_answer_about_one_covers_all_three
+- AC3: tests/test_steward_questions.py::test_differently_worded_parks_of_one_test_are_one_cause
+- AC4: tests/test_steward_questions.py::test_a_message_about_a_departed_campaign_touches_no_record,
+  tests/test_steward_questions.py::test_a_question_asked_after_the_campaign_left_covers_nothing,
+  tests/test_steward_questions.py::test_a_move_in_the_same_second_is_not_before_the_message
+- AC5: tests/test_steward_questions.py::test_a_reply_to_a_cause_question_covers_that_cause
+- AC6: tests/test_steward_questions.py::test_a_late_answer_drops_only_the_parks_it_covers
+- AC7: tests/test_steward_questions.py::test_a_dropped_campaigns_question_leaves_the_text,
+  tests/test_steward_questions.py::test_the_text_quotes_the_oldest_mail_before_any_decision
+- AC8: tests/test_steward_questions.py::test_a_park_joins_the_record_that_lists_its_cause,
+  tests/test_steward_questions.py::test_a_park_joins_the_oldest_matching_record_and_listed_parks_stay,
+  tests/test_steward_questions.py::test_a_reply_joins_the_record_that_lists_its_cause,
+  tests/test_steward_questions.py::test_a_reply_leaves_a_listed_park_in_its_record
 
 ### As shipped (2026-12-27)
 
 - **Join order (§3).** Among the open records that list a park of the group or have its key, a
   `steward_asks` record comes before a `steward_silent` one, and the oldest wins within a kind.
   This keeps SPEC-0769's preference, which "the oldest" alone would have dropped.
+- **Join on a reply (§3).** A `--needs-user yes` reply (SPEC-0769) picks its record by the same
+  rule as the tick. A park listed in another record stays only there; when the reply names that
+  campaign, its text is added to that record.
 - **Same second (§2).** Stored times have one-second resolution. A transition out of PARKED counts
   only when it is strictly before the named time, so an answer and the resume it causes in the same
   second still count.

@@ -570,8 +570,12 @@ def _asks(cfg, project, cids, text, re_, options, recommend) -> dict:
     states = {st.get("id"): st for st in listed}
     questions = _conductor_questions(cfg, project)
     rows = parks(cfg, listed)
-    open_asks = [r for r in ESC.list_all(cfg, "open")
+    open_asks = [r for r in reversed(ESC.list_all(cfg, "open"))       # oldest first
                  if r.get("kind") == ASKS and r.get("project") == project]
+
+    def home(p):
+        """The oldest open record that lists this very park, or None."""
+        return next((r for r in open_asks if _lists(r, p)), None)
 
     def member(cid):
         st = states.get(cid) or store.read_state(cfg, cid)
@@ -580,10 +584,8 @@ def _asks(cfg, project, cids, text, re_, options, recommend) -> dict:
         mine = [q for q in questions
                 if cid in _campaigns_of(q) and _since(q.get("ts"), parked_at)]
         pending = (rows.get(cid) or {}).get("questions") or []
-        # a campaign an open record already lists for this park stays with that record
-        cause = next((r["cause_key"] for r in open_asks
-                      if (r.get("parks") or {}).get(cid, {}).get("at") == parked_at), None) \
-            or _park_cause(cfg, cid, now, mine) or cause_of(park.get("reason"), park.get("detail"))
+        cause = _park_cause(cfg, cid, now, mine) \
+            or cause_of(park.get("reason"), park.get("detail"))
         return {"cid": cid, "cause": cause, "parked_at": parked_at, "reason": park.get("reason"),
                 "detail": park.get("detail"), "questions": pending}
 
@@ -604,10 +606,22 @@ def _asks(cfg, project, cids, text, re_, options, recommend) -> dict:
         return out
     replied = next((q for q in questions if q["id"] == re_), None)
     said = f"{steward} says: {text}"
+    # SPEC-0778 §3: a group joins the oldest record that lists one of its parks or has its key; a
+    # listed park stays in its record, which a reply that names it still reaches
+    targets: dict = {}                  # record id or new cause -> (record, cause, {cid: park})
     for cause, members in groups.items():
-        same = next((r for r in open_asks if r.get("cause_key") == cause), None)
-        out["escalations"].append(_file_asks(cfg, project, cause, members, same, said, now,
-                                             replied, options, recommend))
+        same = next((r for r in open_asks if r.get("cause_key") == cause
+                     or any(_lists(r, p) for p in members)), None)
+        for p in members:
+            listing = home(p)
+            if listing and listing is not same and p["cid"] not in cids:
+                continue                # only pending, and already with the human elsewhere
+            rec = listing or same
+            key, stored = (rec["id"], rec.get("cause_key")) if rec else (cause, cause)
+            targets.setdefault(key, (rec, stored, {}))[2][p["cid"]] = p
+    for rec, cause, members in targets.values():
+        out["escalations"].append(_file_asks(cfg, project, cause, list(members.values()), rec,
+                                             said, now, replied, options, recommend))
     return out
 
 

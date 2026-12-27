@@ -1220,3 +1220,114 @@ def test_a_park_joins_the_record_that_lists_its_cause(cfg, monkeypatch, old_text
     assert got["id"] == rec["id"] and got["campaigns"] == [a, b]
     assert ("the stored one?" in got["question"]) is old_text
     assert len(M.read_inbox(cfg, "human")) == mails
+
+
+@pytest.mark.parametrize("other", [{"summary": None}, {"timed_out": True}, {"infra": "disk"}])
+def test_one_unnamed_required_gate_gives_no_gate_key(cfg, other):
+    a = park(cfg, "BW-0001", gate=[red("t::a"), red("t::b", name="lint", **other)])
+    assert causes(cfg)[a].startswith("auto-")
+
+
+def test_the_gate_key_reads_gate_names_and_not_test_order(cfg):
+    a = park(cfg, "BW-0001", gate=[red("t::a", "t::b")])
+    b = park(cfg, "BW-0002", gate=[red("t::b", "t::a")])
+    c = park(cfg, "BW-0003", gate=[red("t::a", "t::b", name="lint")])
+    got = causes(cfg)
+    assert got[a] == got[b] != got[c]
+
+
+def asked_before_the_gate_key(cfg, monkeypatch, cid, detail):
+    """A `steward_asks` record of one asked park, filed under the text key, as before SPEC-0778."""
+    park(cfg, cid, detail, gate=[red("t::a")])
+    ask(cfg, cid)
+    with monkeypatch.context() as m:
+        m.setattr(SQ, "_gate_key", lambda *args: None)
+        got, = reply(cfg, "--campaign", cid)["escalations"]
+    return got
+
+
+def test_a_reply_joins_the_record_that_lists_its_cause(cfg, monkeypatch):
+    first = asked_before_the_gate_key(cfg, monkeypatch, "BW-0001", "one wording")
+    stored = ESC.read(cfg, first)["cause_key"]
+    mails = len(M.read_inbox(cfg, "human"))
+    b = park(cfg, "BW-0002", "another wording", gate=[red("t::a")])
+    assert reply(cfg, "--campaign", b)["escalations"] == [first]
+    rec, = asks_records(cfg)
+    assert rec["campaigns"] == ["BW-0001", b] and rec["cause_key"] == stored
+    assert len(M.read_inbox(cfg, "human")) == mails
+
+
+def test_a_reply_leaves_a_listed_park_in_its_record(cfg, monkeypatch):
+    first = asked_before_the_gate_key(cfg, monkeypatch, "BW-0001", "one wording")
+    second = asked_before_the_gate_key(cfg, monkeypatch, "BW-0002", "another wording")
+    assert first != second
+    c = park(cfg, "BW-0003", "cannot proceed", gate=[red("t::a")])
+    assert reply(cfg, "--campaign", c)["escalations"] == [first]    # the oldest match
+    assert ESC.read(cfg, first)["campaigns"] == ["BW-0001", c]
+    assert ESC.read(cfg, second)["campaigns"] == ["BW-0002"]
+    # a reply that names a listed park reaches the record it is in
+    got = reply(cfg, "--campaign", "BW-0002", "--campaign", c, text="still waiting")
+    assert got["escalations"] == [second, first]
+    assert ESC.read(cfg, second)["campaigns"] == ["BW-0002"]
+    assert "still waiting" in ESC.read(cfg, second)["question"]
+    assert "BW-0002" not in ESC.read(cfg, first)["campaigns"] and len(asks_records(cfg)) == 2
+
+
+def test_a_park_joins_the_oldest_matching_record_and_listed_parks_stay(cfg, monkeypatch):
+    a = park(cfg, "BW-0001", "one wording", gate=[red("t::a")])
+    b = park(cfg, "BW-0002", "another wording", gate=[red("t::a")])
+    with monkeypatch.context() as m:                    # two text keys, two records
+        m.setattr(SQ, "_gate_key", lambda *args: None)
+        ask(cfg, a)
+        SQ.tick(cfg, later(601))
+        ask(cfg, b)
+        SQ.tick(cfg, later(602))
+    old, new = sorted(silent(cfg), key=lambda r: r["campaigns"])
+    assert (old["campaigns"], new["campaigns"]) == ([a], [b])
+    c = park(cfg, "BW-0003", "cannot proceed", gate=[red("t::a")])
+    ask(cfg, c)
+    again = ask(cfg, b, text="and now?")                # goes to the record that lists `b`
+    SQ.tick(cfg, later(603))
+    old, new = ESC.read(cfg, old["id"]), ESC.read(cfg, new["id"])
+    assert old["campaigns"] == [a, c] and new["campaigns"] == [b]
+    assert again["id"] in new["questions"] and again["id"] not in old["questions"]
+    assert len(ESC.list_all(cfg)) == 2
+
+
+def test_a_question_asked_after_the_campaign_left_covers_nothing(cfg, monkeypatch):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")          # one text key
+    ask(cfg, b)
+    SQ.tick(cfg, later(601))
+    resume(cfg, a)
+    clock_ahead(monkeypatch, 5)
+    q = ask(cfg, a)
+    answer(cfg, re=q["id"])
+    SQ.tick(cfg, later(602))
+    assert silent(cfg)[0]["campaigns"] == [b]
+
+
+@pytest.mark.parametrize("after,covers", [(0, True), (5, False)])
+def test_a_move_in_the_same_second_is_not_before_the_message(cfg, monkeypatch, after, covers):
+    at = later(10).replace(microsecond=0)
+    real = S.now_iso
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")
+    monkeypatch.setattr(S, "now_iso", lambda now=None: real(now or at))
+    resume(cfg, a)
+    monkeypatch.setattr(S, "now_iso",
+                        lambda now=None: real(now or at + dt.timedelta(seconds=after)))
+    answer(cfg, campaign=a)
+    wait_on_steward(cfg, b)
+    assert (SQ.parks(cfg, S.list_campaigns(cfg))[b]["asked_at"] is None) is covers
+
+
+def test_the_text_quotes_the_oldest_mail_before_any_decision(cfg):
+    a, b, c = (park(cfg, f"BW-000{i}") for i in (1, 2, 3))
+    wait_on_steward(cfg, a)
+    ask(cfg, c, text="about three?")                    # listed last, mailed first
+    ask(cfg, b, text="about two?")
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    assert rec["campaigns"][0] == a
+    assert rec["question"].endswith("The conductor asked: about three?")
+    assert SQ._text({**rec, "parks": {x: {**p, "asked": None} for x, p in rec["parks"].items()}}
+                    ).endswith("The conductor asked: (no question was mailed)")
