@@ -374,3 +374,54 @@ def test_tab_renders_rail_and_buckets_and_mutations_target_the_selection(tmp_pat
             assert await pilot_until(pilot, lambda: app.project == "Meta-Tools")
 
     asyncio.run(drive())
+
+
+def test_an_unmerged_spec_is_painted_and_only_no_spec_link_is_red(tmp_path):
+    from nightwright import spec_numbers as SN
+    from nightwright.tui.app import IdeaDesk
+
+    cfg = _cfg(tmp_path)
+    _write_corpus(cfg)
+    with open(cfg["org_ideas_file"], "a") as fh:
+        for iid, state in (("IDEA-006", "IDEA"), ("IDEA-007", "SPECCED")):
+            fh.write(f"* {state} zebra {iid}\n  :PROPERTIES:\n  :ID: {iid}\n"
+                     "  :PROJECT: Meta-Tools\n  :CREATED: [2026-11-01 Sun 10:00]\n  :END:\n")
+    number = SN.allocate(cfg, by="t", note="IDEA-006")["id"]
+    label = f"{number} unmerged"
+
+    def leaves(app, under):
+        head = next(n for n in app.query_one("#board").root.children
+                    if str(n.label).startswith(under))
+        return {n.data: n.label for n in head.children}
+
+    def style_of(text, words):
+        at = text.plain.index(words)
+        return next(str(s.style) for s in text.spans if s.start == at)
+
+    async def drive():
+        app = IdeaDesk(cfg)
+        async with app.run_test(size=(180, 40)) as pilot:
+            assert await pilot_until(pilot, lambda: app._pairs)
+            app.select_project("Meta-Tools")
+            await pilot.pause()
+            open_ = leaves(app, "OPEN")
+            assert label in open_["IDEA-006"].plain
+            assert style_of(open_["IDEA-006"], label) == "dim"
+            claiming = leaves(app, "IN FLIGHT")["IDEA-007"]
+            assert style_of(claiming, "no spec link") == "red"
+
+            app.select_project(B.ALL)
+            await pilot.pause()
+            activity = [n.label.plain for n in
+                        next(n for n in app.query_one("#board").root.children
+                             if str(n.label).startswith("RECENT ACTIVITY")).children
+                        if n.data == "IDEA-006"]
+            assert activity and label in activity[0]
+
+            app.query = "zebra"
+            app.refresh_search()
+            assert await pilot_until(pilot, lambda: app._hits)
+            await pilot.pause()
+            assert label in leaves(app, "SEARCH")["IDEA-006"].plain
+
+    asyncio.run(drive())

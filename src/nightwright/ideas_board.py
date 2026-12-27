@@ -194,6 +194,7 @@ class BoardItem:
     specced_at: dt.datetime | None = None
     built_at: dt.datetime | None = None
     rollup: tuple[int, int] | None = None     # (built, total) for an epic idea
+    unmerged: tuple[str, ...] = ()            # SPEC-0754: names only, for an item with no link
 
     @property
     def id(self) -> str:
@@ -203,6 +204,9 @@ class BoardItem:
     def spec_label(self) -> str:
         if self.link is not None:
             return self.link.label
+        if self.unmerged:
+            more = f" +{len(self.unmerged) - 1}" if len(self.unmerged) > 1 else ""
+            return f"{self.unmerged[0]}{more} unmerged"
         if (self.row.state or "").upper() in _SPEC_CLAIMING_STATES:
             return "no spec link"
         return ""
@@ -461,6 +465,7 @@ def load_board(cfg, *, filters: dict | None = None, now: dt.datetime | None = No
     from . import idea_desk as M
     from . import report as R
     from .explore import open_question_counts
+    from .identity import link_map, unmerged_ids
 
     now = now or dt.datetime.now(tz=cfg.get("_tz"))
     narrow = {k: v for k, v in (filters or {}).items() if v and k != "project"}
@@ -468,5 +473,10 @@ def load_board(cfg, *, filters: dict | None = None, now: dt.datetime | None = No
     oq = open_question_counts(cfg, tasks)
     pairs = [(M._row_for(cfg, t, now=now, open_questions=oq.get(id(t), 0)), t) for t in tasks]
     board = build_board(pairs, load_spec_index(cfg), now=now)
+    links = link_map(cfg)                            # SPEC-0754: once per load
+    for item in board.items:
+        if item.link is None:
+            props = item.task.properties or {}
+            item.unmerged = tuple(unmerged_ids(links, item.id, props.get("CREATED")))
     board.campaigns = load_campaign_index(cfg)      # SPEC-0494: once per load, every campaign
     return board

@@ -1295,6 +1295,12 @@ def names_of_idea(links, idea_id, created=None) -> list[dict]:
             or [_names(idea["project"] or UNKNOWN, iid, idea["spec"] or NONE)])
 
 
+def unmerged_ids(links, idea_id, created=None) -> list[str]:
+    """SPEC-0754: the ids of the unmerged specs `names_of_idea` names the idea by, highest
+    number first; [] when it names it otherwise."""
+    return [n["spec_id"] for n in names_of_idea(links, idea_id, created) if n.get("unmerged")]
+
+
 def names_of_wait(links, idea_id) -> dict | None:
     """The names of an idea something waits on: the one spec the resolver's wait record takes
     (`Index._idea_spec_id`), else as `names_of_idea`; None for an unknown id."""

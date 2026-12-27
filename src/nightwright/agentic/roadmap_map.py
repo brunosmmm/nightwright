@@ -339,6 +339,23 @@ def _projects(cfg, items: list, ideas: list, save_colors: bool) -> list[dict]:
     return [{"name": n, "slot": slot.get(n, "none"), **counts[n]} for n in order]
 
 
+def _unmerged_names(m: _Map, new: list) -> list:
+    """SPEC-0754: for each `identity` of an idea with no spec, the assignments that name its
+    unmerged one. The resolver's records are copied, never changed."""
+    links = ID.link_map(m.cfg)
+    out = []
+    for entry, key, record in new:
+        if key != "identity" or record["kind"] != "work" or record["spec_id"] != ID.NONE:
+            continue
+        task = m.tasks.get(iid := record["idea_id"])
+        created = task.properties.get("CREATED") if task else None
+        if found := ID.unmerged_ids(links, iid, created):
+            out.append((entry, key, {**record, "spec_id": found[0]}))
+            if "spec_id" in entry:              # a map item: the page's identity line reads it
+                out.append((entry, "spec_id", found[0]))
+    return out
+
+
 def _identify(m: _Map, doc: dict, rows: dict) -> None:
     """SPEC-0729: `identity` on every item, idea and section row (`rows` holds the nested ones
     too) and `members` on epic rows. All are computed first and assigned only when all succeed."""
@@ -358,6 +375,7 @@ def _identify(m: _Map, doc: dict, rows: dict) -> None:
             new.append((row, "members", m.members(row["project"], row["id"])))
     for epic in doc["map"]["epics"]:
         new.append((epic, "members", m.members(epic["project"], epic["id"])))
+    new += _unmerged_names(m, new)
     for entry, key, value in new:
         entry[key] = value
 

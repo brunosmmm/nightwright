@@ -753,7 +753,8 @@ class IdeaDesk(App):
         status = item.link.status if item.link else ""
         text.append(f"{item.spec_text:<{spec_w}} ",
                     style=_STATUS_STYLE.get(status,
-                                            "red" if not item.link and item.spec_label else "dim"))
+                                            "red" if not item.link and item.spec_label
+                                            and not item.unmerged else "dim"))
         if self.project == B.ALL:
             text.append_text(self._project_tag(item))
             text.append(" ")

@@ -1,4 +1,5 @@
 """SPEC-0753: an idea whose only spec is unmerged is named by it, on display only."""
+import copy
 import json
 import os
 import subprocess
@@ -7,10 +8,13 @@ import pytest
 from click.testing import CliRunner
 from identity_fixtures import Store
 
+from nightwright import ideas_board as B
 from nightwright import identity as ID
 from nightwright import spec_numbers as SN
 from nightwright import worknames as WN
 from nightwright.agentic import escalations as ESC
+from nightwright.agentic import roadmap_view as RV
+from nightwright.agentic.dashboard import ideas_build
 from nightwright.agentic.dashboard import identity_doc
 from nightwright.cli import cli
 
@@ -337,3 +341,159 @@ def test_a_persona_run_writes_no_overlay_cache(store, tmp_path, monkeypatch):
     _unmerged(store)
     assert _name(store) == f"Meta-Tools {BOTH}"
     assert not (tmp_path / "data" / "cache" / "identity-unmerged.json").exists()
+
+
+# ---- the ideas board, the Ideas page documents and the roadmap (SPEC-0754) ----------------------
+
+EPIC = "SPEC-0002"
+
+
+def _epic_store(store):
+    """`IDEA` in an unfinished epic (a roadmap block); IDEA-1800 in none (an `ideas` entry)."""
+    store.idea("IDEA-1800", project="Meta-Tools", state="SPECCED")
+    store.epic(EPIC, "a part", status="accepted")
+    store.idea("IDEA-1801", project="Meta-Tools", epic=EPIC)
+    _commit(store, "epic")
+
+
+def _item(store, iid):
+    return B.load_board(store.cfg).by_id[iid]
+
+
+def _checkout(store):
+    """Make the repo pass as a nightwright checkout: an idea's facts and `action` need one."""
+    (store.repo / "src" / "nightwright").mkdir(parents=True, exist_ok=True)
+    (store.repo / "pyproject.toml").touch()
+
+
+def _page_doc(store):
+    _checkout(store)
+    return ideas_build.build(store.cfg)
+
+
+def _page(store, iid):
+    """The `spec` of the Ideas page's list and detail documents."""
+    doc = _page_doc(store)
+    row = next(r for r in doc["list"]["ideas"] if r["id"] == iid)
+    assert doc["details"][iid]["spec"] == row["spec"]
+    return row["spec"]
+
+
+def _block(doc, iid):
+    return next(i for i in doc["map"]["items"] if i["id"] == iid)
+
+
+def _listed(doc, iid):
+    return next(i for i in doc["ideas"] if i["id"] == iid)
+
+
+def _branch_specs(store, *specs):
+    _branch(store, "worktree-agent-x", *((sid, {"source_idea": iid}) for sid, iid in specs))
+
+
+def test_the_board_and_the_ideas_page_name_a_branch_spec(store):
+    from nightwright.tui.app import _spec_lines
+
+    assert _item(store, IDEA).spec_text == _page(store, IDEA) == "no spec yet"
+    _unmerged(store)
+    item = _item(store, IDEA)
+    assert item.spec_text == "SPEC-0713 unmerged" and item.link is None
+    assert "SPEC-0713 unmerged" in _spec_lines(item)[0]
+    assert _page(store, IDEA) == "SPEC-0713 unmerged"
+
+
+def test_a_reservation_names_the_idea_until_it_is_released(store):
+    number = SN.allocate(store.cfg, by="t", note=IDEA)["id"]
+    assert _item(store, IDEA).spec_text == _page(store, IDEA) == f"{number} unmerged"
+    SN.release(store.cfg, number)
+    assert _item(store, IDEA).spec_text == _page(store, IDEA) == "no spec yet"
+
+
+def test_a_claiming_state_shows_the_number_instead_of_no_spec_link(store):
+    store.idea("IDEA-1800", project="Meta-Tools", state="SPECCED")
+    assert _item(store, "IDEA-1800").spec_text == _page(store, "IDEA-1800") == "no spec link"
+    _branch_specs(store, ("SPEC-0713", "IDEA-1800"))
+    assert _item(store, "IDEA-1800").spec_text == "SPEC-0713 unmerged"
+    assert _page(store, "IDEA-1800") == "SPEC-0713 unmerged"
+
+
+def test_two_unmerged_specs_name_the_higher(store):
+    _branch_specs(store, ("SPEC-0713", IDEA), ("SPEC-0720", IDEA))
+    assert _item(store, IDEA).spec_text == "SPEC-0720 +1 unmerged"
+    doc = RV.build(store.cfg)
+    assert _listed(doc, IDEA)["identity"]["spec_id"] == "SPEC-0720"
+
+
+def test_the_roadmap_names_a_block_an_entry_and_a_row(store):
+    _epic_store(store)
+    store.campaign(CID, state="PARKED", project="Meta-Tools", idea={"id": IDEA},
+                   park={"owner": "human", "reason": "cost_cap"})
+    _branch_specs(store, ("SPEC-0713", IDEA), ("SPEC-0714", "IDEA-1800"),
+                  ("SPEC-0715", "IDEA-1801"))
+    doc = RV.build(store.cfg)
+    for iid, number in ((IDEA, "SPEC-0713"), ("IDEA-1801", "SPEC-0715")):
+        block = _block(doc, iid)
+        assert block["spec_id"] == block["identity"]["spec_id"] == number
+    assert _listed(doc, "IDEA-1800")["identity"]["spec_id"] == "SPEC-0714"
+    rows = [r for group in doc["sections"] for r in group["rows"]]
+    row = next(r for r in rows if r["campaign"] == CID)
+    assert row["identity"]["spec_id"] == "SPEC-0713"
+
+
+def test_the_unmerged_spec_changes_names_only(store):
+    _checkout(store)
+    _epic_store(store)
+    store.campaign(CID, state="PARKED", project="Meta-Tools", idea={"id": IDEA},
+                   park={"owner": "human", "reason": "cost_cap"})
+
+    def board():
+        b = B.load_board(store.cfg)
+        return ([(i.id, i.bucket, i.rollup, i.link) for i in b.items],
+                [(e.key, e.open, e.in_flight, e.built, e.dropped) for e in b.rail])
+
+    def roadmap():
+        doc = copy.deepcopy(RV.build(store.cfg))
+        keep = {k: doc[k] for k in ("sections", "map", "ideas", "projects", "summary")}
+        rows = [r for group in keep["sections"] for r in group["rows"]]
+        for entry in [*keep["map"]["items"], *keep["ideas"], *rows]:
+            entry.pop("spec_id", None)
+            entry.get("identity", {}).pop("spec_id", None)
+        return keep
+
+    before = board(), roadmap()
+    assert _block(RV.build(store.cfg), "IDEA-1801")["action"]          # offered either way
+    _branch_specs(store, ("SPEC-0713", IDEA), ("SPEC-0714", "IDEA-1800"),
+                  ("SPEC-0715", "IDEA-1801"))
+    assert _item(store, IDEA).unmerged
+    assert (board(), roadmap()) == before
+
+
+@pytest.mark.parametrize("props,label", [({"spec": "SPEC-0001"}, "SPEC-0001 accepted"),
+                                         ({}, "no spec yet")])
+def test_a_spec_property_or_an_indexed_spec_shows_as_before(store, props, label):
+    other = "IDEA-1800"
+    store.idea(other, project="Meta-Tools", **props)
+    if not props:
+        store.spec("SPEC-0002", source_idea=other)
+        _commit(store)
+    _branch_specs(store, ("SPEC-0713", other))
+    item = _item(store, other)
+    assert (item.spec_text, item.unmerged) == (label, ())
+    assert "SPEC-0713" not in json.dumps(RV.build(store.cfg))
+    assert "SPEC-0713" not in json.dumps(_page_doc(store))
+
+
+def test_a_reused_id_shows_no_older_headings_spec(store):
+    store.idea("IDEA-1800", project="Meta-Tools", created="2026-11-01", title="old")
+    store.idea("IDEA-1800", project="Meta-Tools", created="2026-12-10", title="new")
+    _branch(store, "b", ("SPEC-0700", {"source_idea": "IDEA-1800", "created": "2026-11-05"}))
+    doc = RV.build(store.cfg)
+    assert _listed(doc, "IDEA-1800")["identity"]["spec_id"] == "none"
+    item = _item(store, "IDEA-1800")
+    assert item.row.heading == "new" and item.spec_text == "no spec yet"
+
+
+def test_outside_git_the_board_and_roadmap_build_as_before(store):
+    subprocess.run(["rm", "-rf", str(store.repo / ".git")], check=True)
+    assert _item(store, IDEA).spec_text == _page(store, IDEA) == "no spec yet"
+    assert _listed(RV.build(store.cfg), IDEA)["identity"]["spec_id"] == "none"
