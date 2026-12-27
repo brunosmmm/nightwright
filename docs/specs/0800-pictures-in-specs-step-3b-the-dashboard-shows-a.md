@@ -108,6 +108,10 @@ never becomes a file path. No map for that name is `404`.
 Names are `encodeURIComponent` encoded. A project without a map shows "No system map for `<project>`." An unknown part shows
 the whole system with nothing selected. A part with nothing inside it, asked as `inside`, shows as selected.
 
+An address that names an entry with an `in` (with or without `/inside`) shows inside its main part, with that entry's box
+marked as selected and its *Selected part* section under the drawing. An address that names an `outside` entry, with an `in`
+or not, shows the whole system with nothing selected.
+
 ### The map view (new `static/map_view.js`)
 
 It takes the place of the reader, as in the mockup, and is added to `assets.ROUTES` and to `index.html` before
@@ -118,18 +122,20 @@ It takes the place of the reader, as in the mockup, and is added to `assets.ROUT
   are no tabs.
 - **Whole system:** one box for each entry with no `in`, with `name`, `does` and, when there are some, "N in progress". Arrows
   are the `uses` between those entries, with their labels. A `store` has square corners, an `outside` thing a pale outline.
-  Every box but an `outside` one is a button that selects it.
+  Every box but an `outside` one is a button that selects it: it goes to that part's selected-part address.
 - **Selected part,** under the drawing: name, `does`, "Open this part" when entries are `in` it, "In progress" (or "Nothing
   right now.") and, when there are some, "Built lately". Rows link to the idea.
 - **In progress** are the listed ideas that the page's "In flight" tab holds (a row's placed bucket, `in-flight`). **Built
   lately** are the first five of the listed ideas whose row `bucket` is `built`.
 - **Inside a part:** title "Inside `<part>`", its `does`, and "Whole system". One box for each entry `in` it (with `file`), and
   a pale box for each other entry that one of them uses or is used by. Arrows are the `uses` with at least one end inside.
+  Boxes other than pale and `outside` ones are buttons that select, as in the whole system, with the same *Selected part*
+  section under the drawing.
 - **Not placed yet:** below the whole system, when `total` is above 0: a closed fold with the count and each path and its
   lines; over 200 it says how many more there are.
 - **Format problems:** when `problems` is not empty, a list of them above the drawing. Entries that could be read are still
-  drawn; a `uses` or `in` that names no entry is ignored (such an `in` counts as none). With no entry to draw, only the
-  problems show.
+  drawn; a `uses` or `in` that names no entry is ignored (such an `in` counts as none, as does an `in` naming an entry that
+  has an `in` itself). With no entry to draw, only the problems show.
 
 The view asks for its document when opened and again, with `If-None-Match`, on each list load while open. A redraw keeps the
 selection, the open fold and the scroll position.
@@ -142,7 +148,7 @@ places), and its arrows are drawn, redrawn and scrolled in a frame as for a desi
 - **Part line:** when the idea's project has a map with that entry name, the part is a link to the selected-part address.
   Else it stays plain text.
 - **"See it on the map":** on a design change picture whose `inside` is `system` or a name on that map. `system` opens the
-  whole system, a part with entries in it opens inside, any other name opens selected.
+  whole system, a part with entries in it opens inside, any other name opens its selected-part address.
 - **"System map":** a button beside the heading of the "What changed lately" view. With a project chosen, it shows when that
   project has a map. With all projects, one map gives the one button; several give "System map: `<project>`" each.
 
@@ -166,7 +172,8 @@ places), and its arrows are drawn, redrawn and scrolled in a frame as for a desi
 - [ ] Inside a part shows its entries, the outer entries they touch in pale boxes, and the links with an end inside.
 - [ ] Unplaced files and format problems are shown as described, and a map with problems still draws what it can.
 - [ ] The three addresses open their views directly and after a reload; Back and `Escape` leave the map; an unknown project
-      or part shows what *Addresses* says.
+      or part shows what *Addresses* says; an address naming an inner entry shows it selected inside its main part, and one
+      naming an `outside` entry shows the whole system with nothing selected.
 - [ ] The part line links to the map, "See it on the map" and the "System map" button appear only in the cases of *Ways in*,
       and a project without a map shows none of them.
 - [ ] Map text holding HTML shows as characters, the new code uses no `innerHTML`, `insertAdjacentHTML` or `style`
@@ -184,7 +191,8 @@ places), and its arrows are drawn, redrawn and scrolled in a frame as for a desi
     a store, an outside thing, an unplaced file) and one without: the list's `maps`, the map document, ideas per part, the
     route's `200`, `304` and `404`, the watermark after a map edit, a map with format problems and an unresolvable root.
   - New `tests/js/map_view.test.js`, run through `tests/test_dashboard_page_logic.py`, on `tests/js/fakedom.js`: whole
-    system, selection, In progress and Built lately, inside a part, not placed yet, problems, redraw keeping state, HTML in
+    system, selection, In progress and Built lately, inside a part, addresses naming an inner entry (with and without
+    `/inside`) and an `outside` entry, selecting a box inside a part, not placed yet, problems, redraw keeping state, HTML in
     map text.
   - Extend `tests/js/pictures.test.js` (map drawing and arrows), `tests/js/ideas.test.js` (the addresses, `Escape`, the
     "System map" button) and `tests/js/ideas_reader.test.js` (part line link, "See it on the map", no map).
