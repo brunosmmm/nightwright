@@ -2,9 +2,10 @@
 id: SPEC-0786
 title: The steward question says what is unanswered, since when, and what the steward did answer
 short_title: "Truthful steward question text"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1888
 parent: none
