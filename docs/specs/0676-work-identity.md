@@ -2,7 +2,7 @@
 id: SPEC-0676
 title: "Every item shows its project, epic, idea and spec, from one checked record"
 short_title: "Work identity"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 kind: epic
@@ -141,6 +141,13 @@ split from SPEC-0730.
 - **In a browser:** the live roadmap was read during SPEC-0725, SPEC-0731, SPEC-0724 and SPEC-0735.
   The other live pages were not compared with the captures, nor was a real notification followed.
 
+### Closed (2026-12-27)
+
+IDEA-1787 / SPEC-0738 merged as `56fb7dda`; no split remainder is open. In a browser, the live main page and
+run page show the tag and both numbers as approved. Two small flaws were seen and filed: raw campaign ids in
+the waiting text of roadmap boxes (IDEA-1804), and "no spec yet" for a spec that is only on its branch
+(IDEA-1805).
+
 ## Rollout / sequencing
 
 Each child lands alone. Until the repair lands, old gaps read "not recorded".
@@ -152,8 +159,8 @@ None.
 ## Definition of done
 
 - [x] All child specs `done`, `superseded` or `rejected`, not all rejected (the linter gates this).
-- [ ] Integration test plan executed.
-- [ ] Acceptance criteria met; epic body reflects what shipped.
+- [x] Integration test plan executed.
+- [x] Acceptance criteria met; epic body reflects what shipped.
 - [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
