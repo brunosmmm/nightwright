@@ -139,9 +139,11 @@ for a park made before this change), the review loop and verdict run ids, and
 `last_gate.gate_seq`. A resume that parks again with none of these changed is not judged again.
 
 Before the run starts, a record is appended to `state.judgements`:
-`{cause, park_key, run_id, at, status: "running", choice, reason, acs, topic, problems,
-escalation_id, escalation_error}`. `park_key` is `_park_key` (`queue.py:13184`). The run uses
-the ordinary persona path (`run.start`, `run.end`, cost charged to the campaign, adoption after a
+`{cause, park_key, run_id, at, status, choice, reason, acs, topic, human, problems,
+escalation_id, escalation_error}`, with `status: "running"`. `human` is the verdict's `human`
+block as returned (`{topic, question, options, recommend}` or `null`). Filing and every retry
+build the escalation from the record alone. `park_key` is `_park_key` (`queue.py:13184`). The run
+uses the ordinary persona path (`run.start`, `run.end`, cost charged to the campaign, adoption after a
 runner restart through the adopt registry).
 
 Applying the result never changes `state`, `park` or the loop counters. An error while applying
@@ -177,15 +179,18 @@ the result is applied, else `suggested`.
 
 When a result is not stale and has a valid `human` block (topic `scope` or `product`, a question,
 two or more options), the queue files it with `plan_escalate` / `apply_escalate`, whatever the
-`choice` and even if another check refused the verdict. It passes no `recommend`, so the record
-is human-only and never applies by timeout. The judge's recommended option, choice and reason go
-in the escalation's facts. It is filed outside the item lock, only while the park is unchanged
+`choice` and even if another check refused the verdict. The question and options come from the
+record's `human`. It passes no `recommend`, so the record is human-only and never applies by
+timeout. The record's `human.recommend` option, `choice` and `reason` go in the escalation's
+facts. It is filed outside the item lock, only while the park is unchanged
 and no escalation is open, with a queue decision record (kind `escalate`, rule
 `park_judge.escalate`).
 
 As with any escalation, the campaign then shows park reason `human_decision` with
 `escalated_from: spec_status`, and keeps its `resume_to`. A filing error is stored in
-`escalation_error` and retried by later ticks while the park is unchanged. Once
+`escalation_error` and retried by later ticks while the park is unchanged. A retry uses the
+stored `human` (question, options and recommended option), `choice` and `reason`, so it needs no
+new run and works after a runner restart. Once
 `escalation_id` is set, the queue never files that judgement again, a withdrawn one included.
 
 ### Surfaces
@@ -231,8 +236,9 @@ merge".
 - [ ] For every outcome, the spec file, the worktree, the loop counters and `resume_to` are
       unchanged, and `state` stays PARKED with `reason: spec_status` unless an escalation is filed.
 - [ ] A scope or product `human` block opens exactly one human-only escalation with no
-      auto-apply; a filing error is retried; a stale result files none; a withdrawn escalation is
-      not filed again.
+      auto-apply; a filing error is retried, after a runner restart too, with the question,
+      options and recommended option stored in the record; a stale result files none; a
+      withdrawn escalation is not filed again.
 - [ ] A failed or malformed run records `failed` without retry or `apply_error` park; an
       interrupted or rate-limited run is run again.
 - [ ] `park_judged`, `nw campaign show`, the campaign page and `nw queue auto-decisions` show the
