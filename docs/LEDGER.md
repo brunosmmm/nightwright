@@ -300,7 +300,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 - **[SPEC-0435](./specs/0435-cursor-agent-backend-for-the-agentic-queue.md) — Cursor-agent backend for the agentic queue** · done · (2/2 done)
   - [x] [SPEC-0436](./specs/0436-persona-cursorrunner-and-cursor-model-maps.md) Persona CursorRunner and Cursor model maps — done
   - [x] [SPEC-0437](./specs/0437-conductor-and-steward-launch-via-cursor-agent.md) Conductor and steward launch via cursor-agent — done
-- **[SPEC-0489](./specs/0489-test-tiers-and-cadenced-heavy-runs.md) — Test tiers: campaign gates run the fast tier only; heavy tiers run on a per-project cadence** · accepted · (4/4 done · 4 breakdown open)
+- **[SPEC-0489](./specs/0489-test-tiers-and-cadenced-heavy-runs.md) — Test tiers: campaign gates run the fast tier only; heavy tiers run on a per-project cadence** · done · (4/4 done)
   - [x] [SPEC-0490](./specs/0490-tier-markers-and-fast-only-gates.md) Tier markers and fast-only campaign gates — done
   - [x] [SPEC-0491](./specs/0491-cadence-config-state-and-merge-counter.md) Cadence config, merge accounting and due state — done
   - [x] [SPEC-0492](./specs/0492-tighter-affected-selection.md) Tighter affected selection for specs, hot modules and fixtures — done
@@ -421,7 +421,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0411](./specs/0411-closed-campaign-history-browser-tab.md) | Closed-campaign history browser tab | feature | accepted | — | 2026-11-03 |
 | [SPEC-0465](./specs/0465-run-pi-personas-through-the-node-sdk.md) | Run Pi personas through the Node SDK | feature | in-progress | — | 2026-11-08 |
 | [SPEC-0466](./specs/0466-gpt-only-pi-sdk-model-set-for-all-nightwright.md) | GPT-only Pi SDK model set for all nightwright personas | feature | in-progress | — | 2026-11-08 |
-| [SPEC-0489](./specs/0489-test-tiers-and-cadenced-heavy-runs.md) | Test tiers: campaign gates run the fast tier only; heavy tiers run on a per-project cadence | epic | accepted | M9: agentic workflow | 2026-11-09 |
 | [SPEC-0496](./specs/0496-subagent-worktree-commit-allowlist.md) | Sub-agents in a worktree can commit; allowed command forms are documented | feature | accepted | — | 2026-11-09 |
 | [SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) | Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions) | epic | accepted | — | 2026-11-11 |
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
@@ -875,6 +874,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0486](./specs/0486-extend-spec-0484-backend-preflight-to-the-spec.md) | Extend backend preflight to the spec reviewer and Pi personas | feature | done | M9: agentic workflow | 2026-11-10 |
 | [SPEC-0487](./specs/0487-cli-persona-runs-execute-in-the-runner.md) | CLI persona runs execute in the runner, which holds the credentials | feature | done | M9: agentic workflow | 2026-11-09 |
 | [SPEC-0488](./specs/0488-nw-queue-conductor-launch-runner-cursor-fails.md) | Cursor launch passes a flat model id | feature | done | — | 2026-11-09 |
+| [SPEC-0489](./specs/0489-test-tiers-and-cadenced-heavy-runs.md) | Test tiers: campaign gates run the fast tier only; heavy tiers run on a per-project cadence | epic | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0490](./specs/0490-tier-markers-and-fast-only-gates.md) | Tier markers and fast-only campaign gates | feature | done | M9: agentic workflow | 2026-11-09 |
 | [SPEC-0491](./specs/0491-cadence-config-state-and-merge-counter.md) | Cadence config, merge accounting and due state | feature | done | M9: agentic workflow | 2026-11-09 |
 | [SPEC-0492](./specs/0492-tighter-affected-selection.md) | Tighter affected selection for specs, hot modules and fixtures | feature | done | M9: agentic workflow | 2026-12-27 |

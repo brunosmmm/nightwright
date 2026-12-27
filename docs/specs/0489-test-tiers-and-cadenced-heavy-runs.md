@@ -1,10 +1,10 @@
 ---
 id: SPEC-0489
 title: "Test tiers: campaign gates run the fast tier only; heavy tiers run on a per-project cadence"
-status: accepted
+status: done
 owner: user
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-27
 milestone: "M9: agentic workflow"
 kind: epic
 tags: [agentic, gates, testing, performance, sentinel, cadence]
@@ -155,13 +155,13 @@ SPEC-0490 -> SPEC-0492, and SPEC-0491 -> SPEC-0493 (which also needs SPEC-0490 l
 
 ## Breakdown / sub-specs
 
-- [ ] SPEC-0490: Tier markers and fast-only campaign gates.
-- [ ] SPEC-0491: Cadence config, merge accounting and due state. Depends on SPEC-0490 (the
+- [x] SPEC-0490: Tier markers and fast-only campaign gates.
+- [x] SPEC-0491: Cadence config, merge accounting and due state. Depends on SPEC-0490 (the
   shared opt-in predicate).
-- [ ] SPEC-0492: Tighter affected selection for specs, hot modules and fixtures. Depends on
+- [x] SPEC-0492: Tighter affected selection for specs, hot modules and fixtures. Depends on
   SPEC-0490 only: until the cadence jobs land, the sentinel with `NW_ALL_TIERS` is the stronger
   net.
-- [ ] SPEC-0493: Cadence runner trigger, red-main source and nightwright's jobs. Depends on
+- [x] SPEC-0493: Cadence runner trigger, red-main source and nightwright's jobs. Depends on
   SPEC-0491.
 
 Sequencing: two parallel chains, SPEC-0490 -> SPEC-0492 and SPEC-0491 -> SPEC-0493. SPEC-0490
@@ -169,14 +169,14 @@ brings the largest gain on its own and goes first.
 
 ## Acceptance criteria
 
-- [ ] On nightwright, a typical campaign's box gates (one spec, the ledger and one src module)
+- [x] On nightwright, a typical campaign's box gates (one spec, the ledger and one src module)
   run no `integration` / `tui` / `remote` / `perf` test. Their wall time is recorded next to
   GATEJOB-1037 (6940 tests, 1316 s).
-- [ ] Every heavy tier runs on main on a cadence of at most 24 hours. A red tier opens a
+- [x] Every heavy tier runs on main on a cadence of at most 24 hours. A red tier opens a
   red-main episode whose fix campaign runs that tier.
-- [ ] A 200-commit replay (checkout + `--base <commit>^`) after SPEC-0492 shows a lower median selection than today's
+- [x] A 200-commit replay (checkout + `--base <commit>^`) after SPEC-0492 shows a lower median selection than today's
   44 %, recorded in SPEC-0492.
-- [ ] Projects without `cadence:` resolve byte-identical gate dicts and env (comfort-assistant,
+- [x] Projects without `cadence:` resolve byte-identical gate dicts and env (comfort-assistant,
   jerome).
 
 ## Test plan
@@ -188,6 +188,19 @@ brings the largest gain on its own and goes first.
     to the real worker (repo memory: validate against the real binary);
   - after SPEC-0492, the commit replay.
 - **Manual verification:** recorded in the children's *As shipped* sections.
+
+### Evidence at close (2026-12-27)
+
+1. The loop gate excludes the `integration`, `tui`, `remote` and `perf` marks (`.nw/project.yaml`,
+   `pytest-affected`). 270 green runs of it since 2026-12-20 took a median of 170 s, against 1316 s for
+   GATEJOB-1037. Since SPEC-0714 the close gate runs the fast, tui and integration suites once more.
+2. `nw gate cadence status --project Meta-Tools`: every tier ran green within the last 24 hours
+   (`perf` 2026-12-26 19:47, `remote` 2026-12-27 00:50, the others 06:13). Red-main episode 36 was
+   opened by a red integration run, fixed, and cleared by `cadence:integration` on 2026-12-27 00:35.
+3. SPEC-0492's replay: median selection 40.0 % before, 12.1 % after.
+4. comfort-assistant and jerome have no `cadence:`; `tests/test_gate_tiers.py`
+   (`test_comfort_assistant_style_config_is_unchanged`), `test_no_cadence_writes_no_file` and
+   `test_no_cadence_means_no_state_file` hold that such a project is unchanged.
 
 ## Rollout / sequencing
 
@@ -201,10 +214,10 @@ brings the largest gain on its own and goes first.
 
 ## Definition of done
 
-- [ ] All child specs `done` or `superseded` (the linter gates this).
-- [ ] Integration test plan executed.
-- [ ] Acceptance criteria met; epic body reflects what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] All child specs `done` or `superseded` (the linter gates this).
+- [x] Integration test plan executed.
+- [x] Acceptance criteria met; epic body reflects what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 
