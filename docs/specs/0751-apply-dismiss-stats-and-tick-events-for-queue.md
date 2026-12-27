@@ -2,9 +2,10 @@
 id: SPEC-0751
 title: "Apply, dismiss, stats and tick events for queue order suggestions"
 short_title: "Apply and dismiss order suggestions"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling]
