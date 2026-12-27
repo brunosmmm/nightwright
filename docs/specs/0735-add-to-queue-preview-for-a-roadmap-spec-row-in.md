@@ -2,7 +2,7 @@
 id: SPEC-0735
 title: "Add to queue preview for a roadmap spec row in under half a second"
 short_title: "Fast Add to queue preview for spec rows"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-27
@@ -189,6 +189,10 @@ No data migration. Restart the dashboard to load the server change.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC8 — pending — IDEA-1777-20261227-f890 — after one earlier preview, time the `…/plan` request and paint in the browser's network and performance panels, three times.
 
 ## Definition of done
 
