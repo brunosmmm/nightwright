@@ -2,7 +2,7 @@
 id: SPEC-0750
 title: "A conflict resolver keeps running through a runner restart, so finished items do not wait for it"
 short_title: "Resolvers survive a restart"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -125,17 +125,17 @@ correctly.
 
 ## Acceptance criteria
 
-- [ ] A code-change restart during a running resolver happens without waiting for it; the resolver keeps
+- [x] A code-change restart during a running resolver happens without waiting for it; the resolver keeps
       running, and the next runner applies its result once and merges.
-- [ ] A signal stop leaves the resolver running and the next runner applies it.
-- [ ] Adoption does not touch the worktree while the resolver works, also during a rate-limit backoff.
-- [ ] An adopted resolver that gave up is restored to `pre_head` and counted as one attempt; one a human
+- [x] A signal stop leaves the resolver running and the next runner applies it.
+- [x] Adoption does not touch the worktree while the resolver works, also during a rate-limit backoff.
+- [x] An adopted resolver that gave up is restored to `pre_head` and counted as one attempt; one a human
       moved past changes neither the state nor the worktree.
-- [ ] In a draining tick a ready resolver starts under a detachable runner, and stays deferred under one that
+- [x] In a draining tick a ready resolver starts under a detachable runner, and stays deferred under one that
       is not.
-- [ ] During a drain, a close behind a running close of its repository records `merge_held`, and any other
+- [x] During a drain, a close behind a running close of its repository records `merge_held`, and any other
       ready close records `runner_restart`. Neither starts.
-- [ ] `nw queue restart` does not park a resolving campaign.
+- [x] `nw queue restart` does not park a resolving campaign.
 
 ## Test plan
 
@@ -148,14 +148,16 @@ correctly.
 - `tests/test_agentic_queue_restart.py`: a resolving campaign is not parked.
 - **Manual verification:** the measurement above, read only. A live restart during a resolver cannot be
   produced on demand.
+- **Run on 2026-12-27:** the whole `fast` and `integration` tiers passed on the worker (GATEJOB-5234 and
+  GATEJOB-5235).
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions (the close gate runs every suite).
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions (the close gate runs every suite).
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated.
 
 ## Open questions
 
