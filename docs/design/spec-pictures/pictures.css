@@ -1,0 +1,34 @@
+/* pictures: one look. Blue is only for what this work adds or changes. */
+.where { margin: -.5rem 0 1rem; font-size: .95rem; } .where .ref { font-weight: 600; }
+.pics { margin-bottom: 1.75rem; } .pic { margin: 0; } .pic figcaption { margin-bottom: .9rem; font-size: .9rem; } .pic figcaption h2 { margin-bottom: .1rem; }
+.pic .more, .mapv .more { min-height: 24px; padding: 0; margin-left: .4rem; }
+.g { position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); column-gap: 4.6rem; row-gap: 3.9rem; align-items: start; }
+.g svg { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.w { fill: none; stroke: var(--fg); stroke-width: 1.4; stroke-linejoin: round; } .tp { fill: var(--fg); }
+.w.dimw { stroke: var(--grey); opacity: .6; } .tp.dimw { fill: var(--grey); opacity: .6; } .lb.dimw { opacity: .75; }
+.lb { position: absolute; font-size: .78rem; line-height: 1.15; color: var(--muted); white-space: nowrap; pointer-events: none; }
+.lb.vt { transform: translate(6px, -100%); } .lb.hz { transform: translate(-50%, -100%); }
+.bx { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: .15rem; text-align: left; padding: .55rem .7rem; border: 1.5px solid var(--grey); border-radius: 8px; background: var(--bg); font-size: .86rem; line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
+.bx b { font-size: .95rem; font-weight: 600; } .bx span { color: var(--muted); } .bx code { font-size: .76rem; color: var(--muted); } .bx i { font-style: normal; color: var(--muted); font-size: .8rem; }
+.bx.out { background: none; border-color: var(--line); } .bx.store, .bx.ent { border-radius: 2px; }
+.bx.ent { padding: 0; } .bx.ent b { padding: .45rem .7rem 0; } .bx.ent i { padding: 0 .7rem .4rem; } .bx.ent ul { align-self: stretch; margin: 0; padding: .4rem .7rem .5rem; list-style: none; border-top: 1px solid var(--line); background: var(--card); }
+.bx.dim { border-color: var(--line); background: none; } .bx.dim b { font-weight: 400; color: var(--muted); }
+.bx.mk { background: var(--c-time-1); border: 2.5px solid var(--c-time-4); } .bx.mk span { color: var(--fg); } .bx.mk-removed b { text-decoration: line-through; } .bx.mk-removed { border-style: dashed; }
+.g.chg { row-gap: 3rem; column-gap: 3.2rem; }
+.bx em { display: inline-block; white-space: nowrap; font-style: normal; font-size: .74rem; font-weight: 600; line-height: 1.2rem; padding: 0 .45rem; border-radius: 3px; background: var(--c-time-3); color: var(--fg); }
+.bx.mk-new em { background: var(--fg); color: var(--card); }
+.bx u { text-decoration: none; font-size: .8rem; font-weight: 600; color: var(--c-ok); }
+button.bx:hover { border-color: var(--fg); } button.bx[aria-current] { border: 2.5px solid var(--fg); }
+.ord { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); font-size: .88rem; max-width: 44rem; }
+.ord b { justify-self: center; padding: .4rem .9rem; border: 1.5px solid var(--grey); border-radius: 8px; background: var(--bg); font-weight: 600; }
+.ord s { justify-self: center; width: 0; border-left: 1.5px solid var(--grey); } .ord p { margin: .4rem 0; z-index: 1; }
+.ord .nt { justify-self: center; max-width: 11rem; text-align: center; padding: .1rem .4rem; background: var(--card); color: var(--muted); }
+.ord .end, .ord .start { background: var(--c-time-1); border: 2px solid var(--c-time-4); border-radius: 6px; color: var(--fg); padding: .25rem .5rem; }
+.ord .ar { position: relative; margin: .5rem calc(50% / var(--w)); padding-bottom: .3rem; border-bottom: 1.5px solid var(--fg); text-align: center; }
+.ord .ar span { background: var(--card); padding: 0 .3rem; } .ord .ar::after { content: ""; position: absolute; bottom: -5px; border: 4px solid transparent; }
+.ord .r::after { right: 0; border-left: 7px solid var(--fg); border-right: 0; } .ord .l::after { left: 0; border-right: 7px solid var(--fg); border-left: 0; }
+.second { margin-top: 1.1rem; border-top: 1px solid var(--line); padding-top: .5rem; } .second summary { cursor: pointer; min-height: 28px; font-weight: 600; } .second summary span { font-weight: 400; margin-left: .4rem; } .second img { width: 100%; margin-top: .6rem; border: 1px solid var(--line); border-radius: 6px; display: block; }
+.mapv { padding: 1.25rem 2rem 3rem; max-width: 72rem; } .mapv .mt { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; align-items: baseline; } .mapv h1 { font-size: 1.35rem; margin: 0; } .mapv > p { margin: .3rem 0 1.4rem; }
+.pw { margin-top: 1.75rem; border-top: 1px solid var(--line); padding-top: 1rem; max-width: 44rem; } .pw h2 { font-size: 1.1rem; margin: 0 0 .5rem; } .pw h3 { font-size: .95rem; margin: .9rem 0 .2rem; } .pw ul { list-style: none; margin: 0; padding: 0; }
+.oh { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5rem 1rem; }
+@media (max-width: 760px) { .pic, .mapv .pic { overflow-x: auto; } .g { min-width: calc(var(--n) * 11.5rem); column-gap: 3.8rem; } .mapv { padding: .75rem .9rem 3rem; } .ord { font-size: .8rem; } .ord b { padding: .3rem .4rem; text-align: center; } }
