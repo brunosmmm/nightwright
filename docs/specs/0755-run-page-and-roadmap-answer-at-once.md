@@ -2,7 +2,7 @@
 id: SPEC-0755
 title: "The dashboard's run page and roadmap answer without waiting for a rebuild"
 short_title: "Run page and roadmap answer at once"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -69,7 +69,7 @@ long only when the wait has a purpose.
 - [x] A resolver that fails leaves the names in place and fails no request.
 - [x] `peek()` waits `PEEK_SOON_S` with a recent document, also after the stream's own expiry, and
       `PEEK_WAIT_S` after a dashboard write.
-- [ ] (post-merge) On the live dashboard, a repeated `GET /api/campaigns/<cid>` and
+- [x] (post-merge) On the live dashboard, a repeated `GET /api/campaigns/<cid>` and
       `GET /api/roadmap` each take under 0.3 s. Check: time six requests of each with curl, 4 s apart.
 
 ## Test plan
@@ -90,9 +90,12 @@ long only when the wait has a purpose.
   write route says `wrote`. All `test_dashboard_*` files: 1098 passed, 3 skipped, and one that marks a
   write was changed to say so (it passes).
 
+- Second live check, on 102faaec with a page open: ten roadmap requests took 0.002 to 0.15 s, six run
+  page requests 0.13 to 0.18 s. The first request after a server start is slower (1 to 4 s).
+
 ## Definition of done
 
-- [x] Acceptance criteria all met, but for the post-merge one.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.

@@ -432,7 +432,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0755](./specs/0755-run-page-and-roadmap-answer-at-once.md) | The dashboard's run page and roadmap answer without waiting for a rebuild | feature | in-progress | — | 2026-12-27 |
 
 ## Done
 
@@ -1106,6 +1105,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0752](./specs/0752-roadmap-boxes-show-campaign-ids-in-their-waiting.md) | Roadmap boxes word waits without campaign ids | feature | done | — | 2026-12-27 |
 | [SPEC-0753](./specs/0753-an-unmerged-spec-shows-as-no-spec-yet-next-to-its.md) | Name an idea's unmerged spec in questions, messages and campaign rows instead of 'no spec yet' | feature | done | — | 2026-12-27 |
 | [SPEC-0754](./specs/0754-ideas-page-ideas-tab-and-roadmap-name-an-idea-s.md) | Ideas page, ideas tab and roadmap name an idea's unmerged spec | feature | done | — | 2026-12-27 |
+| [SPEC-0755](./specs/0755-run-page-and-roadmap-answer-at-once.md) | The dashboard's run page and roadmap answer without waiting for a rebuild | feature | done | — | 2026-12-27 |
 | [SPEC-0756](./specs/0756-pause-on-claudes-limit-until-its-reset.md) | The queue pauses on Claude's 5-hour limit until the reset it names, and no step spends a retry on it | feature | done | — | 2026-12-27 |
 | [SPEC-0758](./specs/0758-a-hung-test-ends-and-fails.md) | A hung test ends after five minutes and fails by name | feature | done | — | 2026-12-27 |
 
