@@ -1838,6 +1838,103 @@ test("roadmap: a waiting draft keeps `needs acceptance` when the row would read 
   }
 });
 
+/* ---- SPEC-0752: waits without campaign ids, and running states as words ---- */
+const CID = "IDEA-1790-20261227-4dbf";
+const waitingOn = (id) => `waiting on ${id} (after: campaign ${id} is QUEUED)`;
+const marksOf = (node) => words(node, "road-mark");
+const epicHead = (t) => byClass(lanesOf(t)[0], "road-words")[0];
+/* map items, each with the row of its own id when there is one */
+const itemsDoc = (t, rows, items, epics = []) => ({ ...mapped(), ideas: [], map: { items, epics },
+  sections: mkDoc(t, ["blocked", rows]).sections });
+const rowed = (id, over = {}) => mapItem(id, { row: `Meta-Tools/${id}`, ...over });
+
+test("roadmap: SPEC-0752 a block drops the ordinary waits it shows, by any of their names",
+     ROAD_SKIP, async () => {
+  const t = await openMapped();
+  const doc = itemsDoc(t, [mkRow(t, "B", { section: "blocked", needs: ["SPEC-0001"],
+    blocked_by: [waitingOn("IDEA-1700-20261227-aaaa"), waitingOn(CID),
+      "waiting on IDEA-1800 (after: no campaign queued for IDEA-1800)"] })],
+    [mapItem("SPEC-0001", { idea_id: "IDEA-1700" }), rowed("B", { needs: ["SPEC-0001"],
+      remote_waits: [{ key: "other/x", project: "other", ref: CID }],
+      other_waits: [{ ref: "IDEA-1800", why: "not found" }] })]);
+  const u = await openMapped("#/roadmap", doc);
+  const b = blockNo(u, "/ B");
+  assert.deepEqual(marksOf(b), []);
+  assert.ok(!b.textContent.includes("waiting on"), b.textContent);
+  b.click();
+  assert.deepEqual(marksOf(panelOf(u)), []);
+});
+
+test("roadmap: SPEC-0752 a wait the block does not show is named once by its number", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  await redraw(t, mkDoc(t, ["blocked", [mkRow(t, "A", { section: "blocked",
+    blocked_by: [waitingOn(CID), waitingOn("IDEA-1790-20261227-0000"),
+      waitingOn("3M-0001-20261227-4dbf")] })]]));
+  assert.deepEqual(marksOf(roadRow(t, "A")), ["Waits for IDEA-1790, 3M-0001"]);
+});
+
+test("roadmap: SPEC-0752 a shown wait does not hide another, on the block, head, card and panel",
+     ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const mixed = { section: "blocked", needs: ["SPEC-0001"],
+    blocked_by: ["waiting on SPEC-0001 (accepted)", waitingOn(CID),
+      `after IDEA-1790: campaign ${CID} abandoned`] };
+  const want = ["Waits for IDEA-1790", "blocked: after IDEA-1790: campaign IDEA-1790 abandoned"];
+  await redraw(t, mkDoc(t, ["blocked", [
+    epicRow(t, "E1", mixed), epicRow(t, "E2", { ...mixed, parts: { finished: 0, rejected: 0, total: 0 } }),
+    mkRow(t, "SPEC-0001"), mkRow(t, "A", { ...partOf("E1"), ...mixed })]]));
+  const block = roadRow(t, "A"), head = epicHead(t), card = byTitle(roadCards(t), "name E2");
+  for (const [name, node] of [["block", block], ["head", head], ["card", card]]) {
+    assert.deepEqual(marksOf(node), want, name);
+  }
+  block.click();
+  assert.deepEqual(marksOf(panelOf(t)), want, "panel");
+});
+
+test("roadmap: SPEC-0752 a head, a card and a panel without a block drop only the waits in their needs",
+     ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const over = { section: "blocked", needs: ["SPEC-0009"],
+    blocked_by: ["waiting on SPEC-0009 (accepted)", waitingOn(CID)] };
+  await redraw(t, mkDoc(t, ["blocked", [
+    epicRow(t, "E1", over), epicRow(t, "E2", { ...over, parts: { finished: 0, rejected: 0, total: 0 } }),
+    mkRow(t, "A", { ...partOf("E1"), needs: ["Z"] })]]));
+  const card = byTitle(roadCards(t), "name E2");
+  assert.deepEqual(marksOf(epicHead(t)), ["Waits for IDEA-1790"]);
+  assert.deepEqual(marksOf(card), ["Waits for IDEA-1790"]);
+  card.click();
+  assert.deepEqual(marksOf(panelOf(t)), ["Waits for IDEA-1790", "0/0 parts finished"]);
+});
+
+test("roadmap: SPEC-0752 a hold line and wait lines show no campaign suffix", ROAD_SKIP, async () => {
+  const t = await openMapped();
+  const doc = itemsDoc(t, [mkRow(t, "B", { section: "blocked", hold: `held behind ${CID}`,
+    park_reason: `after ${CID}`, note: `see ${CID}` })],
+    [rowed("B", { remote_waits: [{ key: "other/x", project: "other", ref: "IDEA-1795-20261227-4dbf" }],
+      other_waits: [{ ref: CID, why: `campaign ${CID} is gone` }] })]);
+  const u = await openMapped("#/roadmap", doc);
+  const b = blockNo(u, "/ B");
+  assert.deepEqual(marksOf(b), ["parked: after IDEA-1790", "held behind IDEA-1790", "see IDEA-1790"]);
+  assert.deepEqual(words(b, "road-wait"), ["Waits for IDEA-1790 (campaign IDEA-1790 is gone)"]);
+  assert.deepEqual(words(one(roadList(u), "road-cross"), "road-id"), ["IDEA-1795"]);
+  b.fire("mouseenter");
+  assert.equal(tipLines(u)[2], "Waits for: other IDEA-1795, IDEA-1790");
+  b.click();
+  const panel = panelOf(u).textContent;
+  assert.ok(panel.includes("Waits for IDEA-1795; IDEA-1790 (campaign IDEA-1790 is gone)"), panel);
+  assert.ok(!panel.includes("20261227"), panel);
+});
+
+test("roadmap: SPEC-0752 a running state reads as words, with and without a row", ROAD_SKIP, async () => {
+  const t = await openMapped();
+  const over = { section: "running", state: "SPEC_REVIEW", started: true };
+  const doc = itemsDoc(t, [mkRow(t, "R", over)], [rowed("R", over), mapItem("S", over)]);
+  const u = await openMapped("#/roadmap", doc);
+  for (const no of ["/ R", "/ S"]) {
+    assert.deepEqual(words(blockNo(u, no), "road-state"), ["Running: spec review"], no);
+  }
+});
+
 /* ---- SPEC-0690: epic chains, epic words, empty projects, heat order and line weight ---- */
 const mapItem = (id, over = {}) => ({ key: `${MT}/${id}`, project: MT, id, kind: "spec", idea_id: "none",
   spec_id: id, title: id, short_title: id, epic: "none", state: "none", started: false, row: "none",

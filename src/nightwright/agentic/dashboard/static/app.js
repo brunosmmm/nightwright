@@ -1300,10 +1300,24 @@ function createApp(env) {
   }
 
   /* ---- words and marks ---- */
+  /* SPEC-0752: a campaign id is cut to its number; the suffix is the anchor (`store._CID_SUFFIX_RE`) */
+  function shortIds(text) { return String(text).replace(/-\d{8}-[0-9a-f]{4}(?![\w-])/g, ""); }
+  /* the names the painted waits stand for, so that `marks` does not say them again */
+  function shownNames(m, project, needs, remote, other) {
+    var out = new Set();
+    function add(v) { if (v) out.add(shortIds(v)); }
+    function target(t) { if (t) [t.id, t.idea_id, t.spec_id].forEach(add); }
+    needs.forEach(function (id) { add(id); target(m.byId.get(project + "\n" + id)); });
+    (remote || []).forEach(function (w) { add(w.ref); target(m.blocks.get(w.key)); });
+    (other || []).forEach(function (w) { add(w.ref); });
+    return out;
+  }
+  function blockNames(m, b) { return shownNames(m, b.project, b.needs, b.remote_waits, b.other_waits); }
+  function runningWords(state) { return "Running: " + String(state).toLowerCase().replace(/_/g, " "); }
   function campaignWords(r) {
     if (r.section === "parked") return "Parked";
     if (r.section === "queued") return "Queued";
-    return r.section === "running" ? "Running: " + String(r.state).toLowerCase() : null;
+    return r.section === "running" ? runningWords(r.state) : null;
   }
   function cycleWords(r) { return r.cycle.length ? "In a cycle with " + r.cycle.map(specNo).join(", ") : null; }
   function blockWords(r) {
@@ -1337,7 +1351,7 @@ function createApp(env) {
     var r = b.row, words;
     if (r) words = stateWords(r);
     else {
-      words = { parked: "Parked", queued: "Queued", running: "Running: " + String(b.state).toLowerCase(),
+      words = { parked: "Parked", queued: "Queued", running: runningWords(b.state),
                 stopped: "Stopped earlier", can_start: "Can start", needs_acceptance: "Needs acceptance",
                 idea: "Idea", unattended: "Started, nobody on it",
                 blocked: b.started ? "Started, nobody on it" : "Not started" }[b.section] || "";
@@ -1357,19 +1371,26 @@ function createApp(env) {
            (b.holds && !waits ? " is-blocker" : "");
   }
   /* `nw queue roadmap`'s own words, but a cycle reads as in the state words (SPEC-0691); `parts`
-     is false where a bar or a card already says it */
-  function marks(r, parts) {
-    var words = stateWords(r);
+     is false where a bar or a card already says it. An ordinary wait on a name in `shown` is left
+     out, and the others are named (SPEC-0752) */
+  function marks(r, parts, shown) {
+    var words = stateWords(r), waits = [], blocked = [];
+    r.blocked_by.forEach(function (x) {
+      if (x.indexOf("waiting on ") !== 0) { blocked.push(x); return; }
+      var name = shortIds(x.slice("waiting on ".length).split(" ")[0]);
+      if (!shown.has(name) && waits.indexOf(name) < 0) waits.push(name);
+    });
     return [r.needs.length && (r.state === "QUEUED" || r.state === "WAITING") ? "queued" : null,
             words.indexOf("In a cycle") < 0 ? cycleWords(r) : null,
             r.park_reason ? "parked: " + r.park_reason : null,
             r.hold,
-            r.blocked_by.length ? "blocked: " + r.blocked_by.join("; ") : null,
+            waits.length ? "Waits for " + waits.join(", ") : null,
+            blocked.length ? "blocked: " + blocked.join("; ") : null,
             r.ticked_not_closed && words.indexOf("Built") !== 0 ? "ticked, not closed" : null,
             parts && r.parts ? r.parts.finished + "/" + r.parts.total + " parts finished" +
               (r.parts.rejected > 0 ? ", " + r.parts.rejected + " rejected" : "") : null,
             r.action && r.action.requested_at ? "close requested" : null,
-            r.note].filter(Boolean);
+            r.note].filter(Boolean).map(shortIds);
   }
   function tone(r, go) {
     var live = liveState(r) && { running: "is-running", parked: "is-parked", queued: "is-queued" }[r.section];
@@ -1546,7 +1567,7 @@ function createApp(env) {
     var parts = [["road-id", numbers(b)], ["road-title", b.short_title]];
     var words = blockState(b);
     if (words) parts.push(["road-state", words]);
-    if (b.row) marks(b.row, true).forEach(function (x) { parts.push(["road-mark", x]); });
+    if (b.row) marks(b.row, true, blockNames(m, b)).forEach(function (x) { parts.push(["road-mark", x]); });
     if (b.holds && !hasWaits(b)) parts.push(["road-holds", "Holds up " + b.holds]);
     if (extra) parts.push(["road-epic muted", extra]);
     function named(cls, ids) {
@@ -1561,7 +1582,9 @@ function createApp(env) {
     }
     named("road-wait is-wide", wide);
     named("road-wait is-narrow", narrow);
-    b.other_waits.forEach(function (w) { parts.push(["road-wait", "Waits for " + w.ref + " (" + w.why + ")"]); });
+    b.other_waits.forEach(function (w) {
+      parts.push(["road-wait", "Waits for " + shortIds(w.ref) + " (" + shortIds(w.why) + ")"]);
+    });
     setParts(button, parts);
     setCls(button, blockClass(b));
     if (!b.remote_waits.length) return button;
@@ -1573,7 +1596,7 @@ function createApp(env) {
         e.cross.set(w.key, a);
       }
       var t = m.blocks.get(w.key);
-      setParts(a, [["", "Waits for"], tagFor(m, w.project), ["road-id", t ? numbers(t) : [w.ref]]]);
+      setParts(a, [["", "Waits for"], tagFor(m, w.project), ["road-id", t ? numbers(t) : [shortIds(w.ref)]]]);
       return a;
     })));
     return cell;
@@ -1601,7 +1624,8 @@ function createApp(env) {
     var words = [];
     if (r) {
       if (stateWords(r)) words.push(["road-state", stateWords(r)]);
-      marks(r, false).forEach(function (m) { words.push(["road-mark", m]); });
+      var shown = shownNames(plan.model, r.project, r.needs);
+      marks(r, false, shown).forEach(function (m) { words.push(["road-mark", m]); });
       if (r.needs.length) words.push(["road-wait", "Waits for " + r.needs.map(specNo).join(", ")]);
     }
     setParts(x.words, words);
@@ -1703,7 +1727,8 @@ function createApp(env) {
       var parts = [["road-title", c.epic.short_title], ["road-words-card", c.words]];
       if (r) {
         if (stateWords(r)) parts.push(["road-state", stateWords(r)]);
-        marks(r, false).forEach(function (m) { parts.push(["road-mark", m]); });
+        var shown = shownNames(plan.model, r.project, r.needs);
+        marks(r, false, shown).forEach(function (m) { parts.push(["road-mark", m]); });
         if (r.needs.length) parts.push(["road-wait", "Waits for " + r.needs.map(specNo).join(", ")]);
       }
       setParts(button, parts);
@@ -2121,8 +2146,8 @@ function createApp(env) {
       return t ? named(t, t.project) : id;
     }).concat(b.remote_waits.map(function (w) {
       var t = m.blocks.get(w.key);
-      return t ? named(t, w.project) : w.project + " " + w.ref;
-    })).concat(b.other_waits.map(function (w) { return w.ref; }));
+      return t ? named(t, w.project) : w.project + " " + shortIds(w.ref);
+    })).concat(b.other_waits.map(function (w) { return shortIds(w.ref); }));
     var held = b.waiters.map(function (k) { var t = m.blocks.get(k); return named(t, t.project); });
     if (held.length > 6) held = held.slice(0, 6).concat(["and " + (held.length - 6) + " more"]);
     var up = b.own && b.own !== b.key ? m.epics.get(b.own) : null;
@@ -2325,7 +2350,8 @@ function createApp(env) {
     var words = b ? blockState(b) : r ? stateWords(r) : "";
     var lines = [["road-title-full", r ? r.title || r.id : (b || ep).title]];
     if (r) {
-      marks(r, true).forEach(function (x) { lines.push(["road-mark", x]); });
+      var shown = b ? blockNames(m, b) : shownNames(m, r.project, r.needs);
+      marks(r, true, shown).forEach(function (x) { lines.push(["road-mark", x]); });
       if (r.spec_status) lines.push(["", "Status: " + r.spec_status]);
     } else if (ep) lines.push(["", lanesLib.countWords(ep)]);
     var differ = b && r && (b.remote_waits.length || b.other_waits.length ||
@@ -2333,8 +2359,8 @@ function createApp(env) {
     if (r && !differ) lines.push(["", r.needs.length ? "Waits for " + list(r.needs) : "Nothing in its way"]);
     else if (b) {
       var found = b.needs.map(function (x) { return m.byId.get(b.project + "\n" + x) || x; })
-        .concat(b.remote_waits.map(function (w) { return m.blocks.get(w.key) || w.ref; }))
-        .concat(b.other_waits.map(function (w) { return w.ref + " (" + w.why + ")"; }));
+        .concat(b.remote_waits.map(function (w) { return m.blocks.get(w.key) || shortIds(w.ref); }))
+        .concat(b.other_waits.map(function (w) { return shortIds(w.ref) + " (" + shortIds(w.why) + ")"; }));
       lines.push(["", found.length ? blocks("Waits for ", found) : "Nothing in its way"]);
     }
     if (b && b.waiters.length) {

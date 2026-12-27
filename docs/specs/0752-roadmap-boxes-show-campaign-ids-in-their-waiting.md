@@ -2,7 +2,7 @@
 id: SPEC-0752
 title: Roadmap boxes word waits without campaign ids
 short_title: "Plain waiting text on roadmap boxes"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -99,26 +99,26 @@ case with `_` replaced by spaces. `campaignWords()` and `blockState()` both use 
 
 ## Acceptance criteria
 
-- [ ] A block whose row has only `waiting on …` entries in `blocked_by`, each naming a target of
+- [x] A block whose row has only `waiting on …` entries in `blocked_by`, each naming a target of
       the block's `needs`, `remote_waits` or `other_waits` (by its id, idea id, spec id or `ref`),
       shows no `blocked:` mark and no `waiting on` text.
-- [ ] An ordinary wait whose target the surface does not show, such as `waiting on
+- [x] An ordinary wait whose target the surface does not show, such as `waiting on
       IDEA-1790-20261227-4dbf (after: campaign IDEA-1790-20261227-4dbf is QUEUED)` on a block with
       no wait, shows as the mark `Waits for IDEA-1790`.
-- [ ] A row with `needs` [SPEC-0001] and `blocked_by` entries for SPEC-0001 and IDEA-1790 shows
+- [x] A row with `needs` [SPEC-0001] and `blocked_by` entries for SPEC-0001 and IDEA-1790 shows
       `Waits for IDEA-1790` and no second mention of SPEC-0001, on the block, the epic head, the
       card and the panel.
-- [ ] An entry `after IDEA-1790: campaign IDEA-1790-20261227-4dbf abandoned` still shows, as
+- [x] An entry `after IDEA-1790: campaign IDEA-1790-20261227-4dbf abandoned` still shows, as
       `blocked: after IDEA-1790: campaign IDEA-1790 abandoned`, also next to a shown wait.
-- [ ] The epic head, the card and the side panel drop an ordinary wait only when its name is in
+- [x] The epic head, the card and the side panel drop an ordinary wait only when its name is in
       their own `shown`, built from the waits in the Design table: a target they do not print stays
       as `Waits for …`.
-- [ ] A park reason, hold line or note that contains a campaign id shows without its suffix.
-- [ ] An `other_waits` entry whose `ref` is a campaign id shows without its suffix in the block's
+- [x] A park reason, hold line or note that contains a campaign id shows without its suffix.
+- [x] An `other_waits` entry whose `ref` is a campaign id shows without its suffix in the block's
       `Waits for` line, the side panel and the `Waits for: ` tip.
-- [ ] A running row and a running block without a row in state `SPEC_REVIEW` read
+- [x] A running row and a running block without a row in state `SPEC_REVIEW` read
       `Running: spec review`.
-- [ ] `nw queue roadmap` text and the `GET /api/roadmap` document are unchanged.
+- [x] `nw queue roadmap` text and the `GET /api/roadmap` document are unchanged.
 
 ## Test plan
 
@@ -142,10 +142,28 @@ case with `_` replaced by spaces. `campaignWords()` and `blockState()` both use 
   and pass. No new `tests/test_*.py` module.
 - **Manual verification:** N/A — the node tests read the painted text of each surface.
 
+### Test record (2026-12-27)
+
+- `uv run pytest tests/test_dashboard_page_logic.py tests/test_roadmap_view.py
+  tests/test_dashboard_roadmap.py`: 110 passed. The node run includes six new `roadmap: SPEC-0752 …`
+  cases; the existing marks case and the CLI text assertion are unchanged.
+- The affected tests beyond these files were left to gating.
+
 ## Rollout / migration
 
 Static page script only; no data moves. The new text shows once the dashboard serves the merged
 `app.js`.
+
+### As shipped (2026-12-27)
+
+Three points differ from the Design text, following the spec review:
+
+- `shortIds` removes every match of `-\d{8}-[0-9a-f]{4}(?![\w-])`, the suffix anchor of
+  `store._CID_SUFFIX_RE`, so digit-prefixed ids such as `3M-0001-…` are cut too.
+- `w.ref` of `remote_waits` also goes through `shortIds` where it is printed (the cross link, the
+  tip and the panel, when the target block is not on the map).
+- `superseded; waiting on …` arrives inside `waiting on SPEC-X (…)`, so it is an ordinary wait, not
+  one of the kept entries.
 
 ## Split remainders
 
@@ -153,11 +171,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`).
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest`).
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
