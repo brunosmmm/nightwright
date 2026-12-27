@@ -98,15 +98,18 @@ still replaces them when there are none.
 - `roadmap_view.build` fills `summary.slots` from it. `idea_actions.slot_line` words it:
   `free == 0` gives `All slots are busy, so it waits for a free one.`, otherwise
   `A slot is free.`
-- The plan answer of both `idea_actions.plan` and `roadmap_actions.plan` gains `slots`, the same
-  counts its slot sentence was written from (one call, used for both). It is not part of the plan
-  token.
-- `static/app.js`: while a preview is open on the roadmap, the header's free-slot number is the
-  `slots.free` of the latest plan answer, also across a repaint from a newer or older roadmap
+- The plan answer of `idea_actions.plan`, and of `roadmap_actions.plan` for form `add`, gains
+  `slots`, the same counts its slot sentence was written from (one call, used for both). It is
+  not part of the plan token. A `close` answer has no slot sentence and no `slots`, and it leaves
+  the header as it is.
+- `static/app.js`: while an add preview is open on the roadmap, the header's free-slot number is
+  the `slots.free` of the latest plan answer, also across a repaint from a newer or older roadmap
   document. It is applied in the same paint that opens the preview. When that preview closes
   (Cancel, Confirm, or the offer going away), the header shows the document's `summary.slots`
-  again. The idea control tells the roadmap page through a hook; on the other pages that use the
-  control nothing else changes.
+  again. This holds for both kinds of roadmap preview: an idea preview (the idea control tells
+  the roadmap page through a hook; on the other pages that use the control nothing else changes)
+  and a spec row's add preview (`planRow` / `applyRow` / Cancel, and a refresh that takes the
+  action away).
 
 ## Alternatives considered
 
@@ -128,11 +131,12 @@ still replaces them when there are none.
       `Waits for IDEA-<n>, which is not in the queue.`
 - [ ] Each other row of the wait-sentence table, and the `campaign` kind, gives its sentence; no
       effect line contains `(after:`, `(idea,` or `(spec,`.
-- [ ] `roadmap_view.build` and both preview routes count slots with `queue.slot_counts`, and both
-      plan answers carry `slots` matching their slot sentence.
+- [ ] `roadmap_view.build` and both preview routes count slots with `queue.slot_counts`, and
+      both add-preview answers carry `slots` matching their slot sentence. A `close` plan answer
+      carries no `slots`.
 - [ ] With a roadmap document saying 1 free slot and a plan answer saying 0, the header reads
-      `0 free slots` while the preview is open, also after a repaint from that document, and reads
-      `1 free slot` again after Cancel.
+      `0 free slots` while the idea preview is open, also after a repaint from that document, and
+      reads `1 free slot` again after Cancel. The same holds for a spec row's add preview.
 - [ ] (post-merge) On the running dashboard, the roadmap's Add to queue preview for an idea shows
       within 0.5 s of the click. Check: after one earlier preview, time the `…/plan` request and
       paint in the browser's network and performance panels, three times.
@@ -145,12 +149,14 @@ still replaces them when there are none.
     one case per wait sentence through `plan`, plus `wait_line` directly for the rows a fixture
     cannot reach; `slots` and the slot sentence with all slots busy and with one free; `apply`
     refuses after the idea changed. Update the assertions that expect the old wait text.
-  - `tests/test_dashboard_roadmap_actions.py`: the spec plan answer carries `slots` matching its
-    sentence.
+  - `tests/test_dashboard_roadmap_actions.py`: the spec row's add plan answer carries `slots`
+    matching its sentence; the `close` plan answer carries no `slots`.
   - `tests/test_roadmap_view.py`: `summary.slots` equals `queue.slot_counts(cfg)`, with a GATING
     campaign not counted.
   - `tests/js/page_logic.test.js` (run by `tests/test_dashboard_page_logic.py`): the header case
-    of the acceptance criteria, and the header going back after Confirm.
+    of the acceptance criteria, once for an idea preview and once for a spec row's add preview,
+    each also going back after Confirm; a spec row's add preview whose action a refresh takes
+    away gives the header back; a `close` preview leaves the header unchanged.
   - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** with the normal config, in one `uv run python` process, call
   `idea_actions._plan` inside `queue.read_once(reuse_parsed=True)` six times for an open idea with
