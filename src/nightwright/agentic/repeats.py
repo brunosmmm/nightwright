@@ -7,7 +7,8 @@ queued at default priority. A marker (`nwrep:<hex>`) deduplicates, a project get
 (`agentic.orders.enabled` does not matter).
 
 `<agentic_dir>/repeats.json` (`nw.repeats.v1`, replaced atomically under `repeats.lock`) holds the
-markers and the `filed` record the daily limit is counted from."""
+markers, the `filed` record the daily limit is counted from, and `since`, the first pass: no test
+failure before it counts (SPEC-0748)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -72,7 +73,7 @@ def tick(cfg, *, now=None) -> None:
 # ---- state ---------------------------------------------------------------------------------------
 
 def _fresh() -> dict:
-    return {"schema": SCHEMA, "checked_at": None, "markers": {}, "filed": []}
+    return {"schema": SCHEMA, "since": None, "checked_at": None, "markers": {}, "filed": []}
 
 
 def _load(cfg, now) -> dict:
@@ -165,16 +166,28 @@ def _result_failures(result) -> tuple[set, set]:
 
 
 def _test_failures(cfg, rows) -> dict:
-    """`{test: {cid: [evidence, oldest first]}}` over the gate events of one project."""
+    """`{test: {cid: [evidence, oldest first]}}` over the gate events of one project. A failure
+    that did not flake, in a gate that the campaign passed later, was the campaign's own: it fixed
+    its code (SPEC-0748)."""
     out: dict = {}
     for cid, _, events in rows:
+        passed: dict = {}                       # gate name -> when the campaign last passed it
+        for event in events:
+            when = _at(event.get("ts"))
+            if event.get("type") == "gate" and when is not None:
+                for result in event.get("results") or []:
+                    if isinstance(result, dict) and result.get("ok") and not result.get("flaky"):
+                        name = result.get("name")
+                        passed[name] = max(when, passed.get(name, when))
         for event in events:
             when = _at(event.get("ts"))
             if event.get("type") != "gate" or when is None:
                 continue
             for result in event.get("results") or []:
                 failed, flaky = _result_failures(result)
-                for test in failed | flaky:
+                own = failed - flaky if failed and result.get("name") in passed \
+                    and passed[result.get("name")] > when else set()
+                for test in (failed | flaky) - own:
                     log_file = result.get("log")
                     out.setdefault(test, {}).setdefault(cid, []).append({
                         "at": when, "gate": event.get("gate_seq"),
@@ -296,7 +309,7 @@ def _test_candidates(cfg, doc: dict, project, rows, red: set, ideas: dict, liste
         if test in red:
             continue
         mark = marker(project, "test", test)
-        cutoff = _cutoff(doc, mark)
+        cutoff = _at(_latest(doc.get("since"), (doc["markers"].get(mark) or {}).get("cutoff")))
         recent = {}
         for cid, found in by_cid.items():
             kept = [e for e in found if now - WINDOW < e["at"] <= now
@@ -435,6 +448,7 @@ def _pass(cfg, now) -> None:
         if checked is not None and dt.timedelta(0) <= now - checked < EVERY:
             return
         doc["checked_at"] = store.now_iso(now)
+        doc["since"] = doc.get("since") or store.now_iso(now)       # SPEC-0748
         _save(cfg, doc)                      # a pass that raises still waits its turn
         ideas = {(t.properties.get("ID") or t.id): t for t in Q._ideas(cfg)}
         _close_markers(doc, ideas, now)

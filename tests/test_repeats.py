@@ -31,7 +31,14 @@ def env(tmp_path, monkeypatch):
     repo = make_repo(tmp_path)
     cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
     monkeypatch.delenv("NW_MAILBOX_ADDR", raising=False)
+    started(cfg)
     return cfg, repo
+
+
+def started(cfg):
+    """A state whose first pass was long ago, so every failure of a test counts (SPEC-0748)."""
+    R.path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    R.path(cfg).write_text(json.dumps({**R._fresh(), "since": ago(days=30).isoformat()}))
 
 
 def ago(**delta):
@@ -224,7 +231,7 @@ def test_lost_state_does_not_double_file(env, first_drops_out):
     first, second = "tests/test_a.py::test_a", "tests/test_a.py::test_b"
     two_failures(cfg, first, second)
     R.tick(cfg, now=NOW)
-    R.path(cfg).unlink()
+    started(cfg)
     if first_drops_out:                              # only the second still qualifies
         real = R._test_failures
         with pytest.MonkeyPatch.context() as mp:
@@ -235,6 +242,31 @@ def test_lost_state_does_not_double_file(env, first_drops_out):
         R.tick(cfg, now=later(minutes=16))
     assert len(ideas(cfg)) == 1 and len(campaigns(cfg)) == 1
     assert len(state_doc(cfg)["filed"]) == 1          # still counted against the day
+
+
+def test_failures_before_the_first_pass_do_not_count(env):
+    cfg, _ = env
+    R.path(cfg).unlink()
+    a, b = two_failures(cfg, T)
+    R.tick(cfg, now=NOW)
+    assert not ideas(cfg) and state_doc(cfg)["since"] == NOW.isoformat()
+    ledger(cfg, [gate(later(minutes=5), [T])], cid=a)
+    R.tick(cfg, now=later(minutes=20))
+    assert not ideas(cfg)                                    # one campaign since then
+    ledger(cfg, [gate(later(minutes=30), [T])], cid=b)
+    R.tick(cfg, now=later(minutes=40))
+    assert len(ideas(cfg)) == 1
+
+
+@pytest.mark.parametrize("flaked, filed", [(False, 0), (True, 1)])
+def test_a_failure_the_campaign_fixed_itself_does_not_count(env, flaked, filed):
+    cfg, _ = env
+    for cid in (fail(cfg, ago(days=2), T), fail(cfg, ago(days=1), T)):
+        if flaked:
+            ledger(cfg, [gate(ago(hours=20), flaky=[T])], cid=cid)
+        ledger(cfg, [gate(ago(hours=2))], cid=cid)           # the same gate, green
+    R.tick(cfg, now=NOW)
+    assert len(ideas(cfg)) == filed
 
 
 def test_after_close_only_new_failures_file_again(env):
@@ -488,8 +520,10 @@ def test_unreadable_state_is_moved_aside(env):
     cfg, _ = env
     R.path(cfg).parent.mkdir(parents=True, exist_ok=True)
     R.path(cfg).write_text("{")
-    two_failures(cfg, T)
+    for hours in (1, 2):
+        fail(cfg, later(hours=hours), T)
     R.tick(cfg, now=NOW)
+    R.tick(cfg, now=later(hours=3))
     assert len(ideas(cfg)) == 1
     assert list(R.path(cfg).parent.glob("repeats.json.bad-*"))
 
