@@ -223,6 +223,10 @@ reply command examples show the flag.
 - After the first gate run (a non-string campaign on the `--re` message raised `TypeError`; such
   values are now ignored): `uv run pytest -q tests/test_agentic_mailbox.py
   tests/test_steward_questions.py` passed.
+- After review: tests added for the branches no test guarded, and the concurrent-send test now
+  sends different texts. Each guarded branch, the lock included, was disabled in turn and a test
+  failed, then the source was restored. `uv run pytest -q tests/test_steward_questions.py
+  tests/test_test_waits.py` passed.
 
 ### As shipped
 

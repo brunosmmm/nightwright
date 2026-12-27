@@ -3,9 +3,11 @@ import datetime as dt
 import json
 import os
 import threading
+import time
 from pathlib import Path
 
 import pytest
+import waits
 from click.testing import CliRunner
 
 from nightwright.agentic import conductor_cost as CC
@@ -689,22 +691,30 @@ def test_one_record_per_cause_join_and_replace(cfg):
     assert len(asks_records(cfg)) == 2 and not silent(cfg)
 
 
-def test_concurrent_replies_leave_one_record(cfg):
+def test_concurrent_replies_leave_one_record(cfg, monkeypatch):
     a = park(cfg, "BW-0001")
-    gate, errors = threading.Barrier(2), []
+    real, gate, errors = SQ._open, threading.Barrier(2), []
 
-    def run():
+    def slow(*args, **kw):                  # widens the window between find and file
+        time.sleep(0.2)
+        return real(*args, **kw)
+    monkeypatch.setattr(SQ, "_open", slow)
+
+    def run(text):                          # different texts: the question dedup cannot help
         try:
-            gate.wait(10)
-            SQ.asks(cfg, "Demo", [a], text=TEXT)
+            gate.wait(waits.WAIT_S)
+            SQ.asks(cfg, "Demo", [a], text=text)
         except Exception as e:                      # noqa: BLE001
             errors.append(e)
-    threads = [threading.Thread(target=run) for _ in range(2)]
+    texts = [TEXT, f"{TEXT} again"]
+    threads = [threading.Thread(target=run, args=(text,)) for text in texts]
     for th in threads:
         th.start()
     for th in threads:
-        th.join()
-    assert not errors and len(ESC.list_all(cfg)) == 1
+        waits.join(th)
+    assert not errors
+    rec, = asks_records(cfg)
+    assert sorted(rec["asked"].splitlines()) == [f"{ADDR} says: {text}" for text in texts]
 
 
 def test_yes_reply_does_not_duplicate_open_human_record(cfg):
@@ -861,3 +871,137 @@ def test_a_non_string_stored_campaign_is_ignored(cfg, bad):
     SQ.tick(cfg, later(5))
     rec, = asks_records(cfg)
     assert rec["campaigns"] == [a]
+
+
+def test_a_reply_by_re_alone_needs_the_flag(cfg):
+    a = park(cfg, "BW-0001")
+    q = ask(cfg, a)
+    base = ["send", "--to", "conductor", "--from", ADDR, "--re", q["id"]]
+    res = CliRunner().invoke(mailbox_group, [*base, "ok"], obj=cfg)
+    assert res.exit_code == 2 and "--needs-user yes" in res.output, res.output
+    assert not inbox(cfg) and not ESC.list_all(cfg)
+    res = CliRunner().invoke(mailbox_group, [*base, "--needs-user", "no", "ok"], obj=cfg)
+    assert res.exit_code == 0, res.output
+
+
+def test_another_projects_park_is_not_the_stewards(cfg):
+    other = park(cfg, "BW-0001", project="Other")
+    assert run_reply(cfg, "--campaign", other).exit_code == 0
+    res = run_reply(cfg, "--needs-user", "yes", "--campaign", other)
+    assert res.exit_code == 2 and len(inbox(cfg)) == 1 and not ESC.list_all(cfg)
+
+
+def test_yes_reply_lists_the_other_pending_parks_of_the_cause(cfg):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")
+    qa, qb = ask(cfg, a, cause="x"), ask(cfg, b, cause="x")
+    reply(cfg, "--campaign", a)
+    rec, = asks_records(cfg)
+    assert rec["campaigns"] == [a, b] and set(rec["parks"]) == {a, b}
+    assert rec["questions"] == [qa["id"], qb["id"]]
+
+
+def test_only_a_later_and_related_no_withdraws(cfg):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002", "the disk is full")
+    reply(cfg, "--campaign", a, needs="no", text="leave it")
+    reply(cfg, "--campaign", a)
+    SQ.tick(cfg, later(1))                              # the `no` came before the record
+    rec, = asks_records(cfg)
+    q = ask(cfg, b, cause="y")
+    reply(cfg, "--re", q["id"], needs="no", text="leave it")
+    SQ.tick(cfg, later(2))                              # another question, campaign and cause
+    assert [r["id"] for r in asks_records(cfg)] == [rec["id"]]
+
+
+def record(cfg, campaign=None, **kw):
+    """A human-only question already open: a campaign-less one, or `campaign`'s own."""
+    kw = kw if campaign else {"topic": "scope", "project": "Demo", **kw}
+    return ESC.apply_escalate(cfg, ESC.plan_escalate(
+        cfg, campaign, question=f"clean the checkout {campaign or kw.get('topic')}?", **kw))["id"]
+
+
+def test_naming_a_deferral_still_files_for_the_others(cfg):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002", "the disk is full")
+    deferral = record(cfg, a, defer=True, frm=ADDR)
+    got = reply(cfg, "--campaign", a, "--campaign", b, text=f"see {deferral}")
+    assert "covered_by" not in got
+    rec, = asks_records(cfg)
+    assert got["escalations"] == [rec["id"]] and rec["campaigns"] == [b]
+
+
+@pytest.mark.parametrize("kind", [SQ.ASKS, SQ.KIND, "judgment"])
+def test_these_records_cover_no_reply(cfg, kind):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002", "the disk is full")
+    if kind == SQ.ASKS:
+        named, = reply(cfg, "--campaign", a)["escalations"]
+    elif kind == SQ.KIND:
+        ask(cfg, a)
+        SQ.tick(cfg, later(601))
+        named = silent(cfg)[0]["id"]
+    else:                                               # not for the human only
+        named = record(cfg, topic="judgment")
+    got = reply(cfg, "--campaign", b, text=f"like {named}")
+    assert "covered_by" not in got
+    new, = got["escalations"]
+    assert new != named and ESC.read(cfg, new)["campaigns"] == [b]
+
+
+@pytest.mark.parametrize("how", ["answered", "re-parked"])
+def test_the_covering_mark_is_per_park(cfg, monkeypatch, how):
+    named = record(cfg)
+    a = park(cfg, "BW-0001")
+    ask(cfg, a)
+    assert reply(cfg, "--campaign", a, text=f"waits on {named}")["covered_by"] == named
+    if how == "answered":                               # still settles the park
+        ESC.apply_answer(cfg, ESC.plan_answer(cfg, named, text="done", by="human"))
+        SQ.tick(cfg, later(10_000))
+        assert not silent(cfg)
+    else:                                               # an old mark: the record is still open
+        clock_ahead(monkeypatch, 5)
+        resume(cfg, a)
+        Q._park(cfg, S.read_state(cfg, a), "implementer_blocked", "pcb updated again",
+                "IMPLEMENTING")
+        ask(cfg, a)
+        SQ.tick(cfg, later(700))
+        rec, = silent(cfg)
+        assert rec["campaigns"] == [a]
+
+
+@pytest.mark.parametrize("when", ["at send", "at tick"])
+def test_a_silent_record_drops_only_the_replaced_campaign(cfg, monkeypatch, when):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")
+    ask(cfg, a, b, cause="x")
+    SQ.tick(cfg, later(601))
+    old, = silent(cfg)
+    st = S.read_state(cfg, b)                           # held: the reply does not take b along
+    st["park"]["park_request"] = {"reason": "human", "detail": "d", "at": S.now_iso(),
+                                  "by": "human"}
+    S.write_state(cfg, b, st)
+    with monkeypatch.context() as m:
+        if when == "at tick":                           # as if the tick filed it concurrently
+            m.setattr(SQ, "_drop", lambda *args: None)
+        reply(cfg, "--campaign", a)
+    if when == "at tick":
+        assert silent(cfg)[0]["campaigns"] == [a, b]
+        SQ.tick(cfg, later(602))
+    rec, = silent(cfg)
+    assert rec["id"] == old["id"] and rec["campaigns"] == [b] and a not in rec["question"]
+    assert asks_records(cfg)[0]["campaigns"] == [a]
+
+
+def test_a_differing_recommendation_alone_replaces(cfg):
+    a = park(cfg, "BW-0001")
+    opts = ["--campaign", a, "--option", "pin", "--option", "wait", "--recommend"]
+    first, = reply(cfg, *opts, "1")["escalations"]
+    second, = reply(cfg, *opts, "2")["escalations"]
+    assert second != first and ESC.read(cfg, first)["status"] == "withdrawn"
+    assert ESC.read(cfg, second)["recommendation"] == 2
+
+
+def test_a_new_cause_key_keeps_the_listed_record(cfg):
+    a = park(cfg, "BW-0001")
+    got = reply(cfg, "--campaign", a)
+    cause = asks_records(cfg)[0]["cause_key"]
+    q = ask(cfg, a, cause="another-slug")
+    assert reply(cfg, "--re", q["id"])["escalations"] == got["escalations"]
+    rec, = asks_records(cfg)
+    assert rec["cause_key"] == cause and q["id"] in rec["questions"]
