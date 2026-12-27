@@ -58,6 +58,10 @@ since a rule now reads the answers.
   not built, and for an idea wait also each filed, unbuilt part split off its spec, and theirs in
   turn (SPEC-0744): `split_parts.of_spec(...).open` for a merged campaign, the filed lines (idea and
   spec) of the worktree spec's `## Split remainders` before the merge.
+  The parts follow `split_parts.holds`: none when X (the waiter) is itself in the split's `family`,
+  and never a part that waits for X, directly or through other work. A campaign has no edge to
+  itself. Both sources apply these exclusions; `split_parts` gives the held parts to `holds` and to
+  the facts from one function, so the two cannot differ.
 
 The cache is read with `ordering_scout.load`, without lock, call or write, also when the scout is
 off. An unreadable cache gives no files and no verdicts, and the problem is named.
@@ -112,10 +116,15 @@ disjoint, `needs` for (X, Y) is `no`, and X's text does not name Y as a split re
 2. **Lost** pairs are all (X, Y) where X waited for Y, directly or indirectly, before and not after.
    This covers campaigns that wait through T.
 3. For a lost pair that is not free, Y is added as a direct wait of T and the lost pairs are computed
-   again. There is no suggestion when Y is a direct node of e, is not a live campaign, or is one a
-   person removed from T (`edit_locked(..., "add_wait")`).
+   again. There is no suggestion when Y is a direct node of e, is not a live campaign, waits for T,
+   or is one a person removed from T (`edit_locked(..., "add_wait")`).
 4. Added waits that another added wait already implies are left out. There is no suggestion when no
    pair is lost.
+
+There is also no suggestion when removing e, before any addition, loses a pair (X, Y) that went
+through an idea wait (e or a later one) to an unmerged campaign Y whose worktree spec's
+`## Split remainders` has an unfiled line (no reference, also after `remainders.json`): that part has
+no footprint and would join the wait once filed.
 
 The result has `rule: "drop_wait"`, `target: T`, `other: <e's ref>` and
 `edit: {"drop_wait": {"campaign": T, "ref": <ref>, "add": [<campaign id>, …]}}`. Additions are
@@ -180,13 +189,19 @@ The record, events, `dismiss` and `stats` of SPEC-0751 take the new rule as it i
 - [ ] A still needed indirect prerequisite is added as a direct wait; one a person removed is never
       added, and then nothing is suggested.
 - [ ] A wait on an idea is compared with its unbuilt split parts, and the scout is asked about them.
+      As in the real wait, a waiter that is a part of the split has no edge to the parts, no waiter
+      has an edge to a part that waits for it, and no campaign has an edge to itself.
+- [ ] An unfiled split remainder of an unmerged prerequisite, reached through an idea wait that the
+      removal would lose, keeps the wait.
 - [ ] A removal of a wait a person set is marked `locked` and applied only when its id is named.
 - [ ] `apply` removes and adds in one edit and computes again before a later removal; a dry run
       reports the same outcome.
 - [ ] After a removal is applied, neither `add_wait` nor `incomplete_prereq` suggests it back on
       unchanged facts.
 - [ ] A removal has the SPEC-0749 estimate, and `list` prints its command.
-- [ ] The 2026-12-25 fixture ends with the `after` lists none, none, IDEA-1628, IDEA-1628, and its
+- [ ] The 2026-12-25 fixture ends with these `after` lists, in chain order: none (IDEA-1627); none
+      (IDEA-1628); the idea wait `IDEA-1628` (IDEA-1629, kept); a campaign wait on IDEA-1628's
+      campaign (IDEA-1606, added). Its
       schedule runs IDEA-1627 with IDEA-1628, then IDEA-1629 with IDEA-1606.
 
 ## Test plan
@@ -196,15 +211,18 @@ The record, events, `dismiss` and `stats` of SPEC-0751 take the new rule as it i
     including a diff of only spec and ledger, and each state including `WAITING` and `PARKED`; hub and
     `regenerate` files, a hub made by scout files; the shared rule; every reason to keep a wait; a
     pair lost downstream of the target; added indirect waits, the person-removed one, implied
-    additions; `depends_on` and met waits; idea waits with split parts, queued and not; a split part
-    the text names; `locked`; stable ids and dismissal; `with_edit`; two removals that are safe
+    additions; `depends_on` and met waits; idea waits with split parts, queued and not; a waiter that
+    is a part of the split and a part that waits for the waiter (no edge and no addition, before and
+    after the merge); an unfiled remainder of an unmerged prerequisite, direct and further along the
+    chain (the wait is kept); a split part the text names; `locked`; stable ids and dismissal; `with_edit`; two removals that are safe
     alone and not together; no wait suggested back on the facts after a removal; estimate with removals
     and unknown duration.
   - The 2026-12-25 replay in the same module, from `tests/fixtures/order_20261225.json`. The fixture
     states by hand: the original chain in order (IDEA-1627, IDEA-1628, IDEA-1629, IDEA-1606, each
     after the one before; the records keep only the corrected lists), disjoint files per campaign,
     the `needs` verdicts (IDEA-1629 and IDEA-1606 need IDEA-1628 only; every other pair `no`), 2
-    slots with equal durations, and the resulting `after` lists (none, none, IDEA-1628, IDEA-1628).
+    slots with equal durations, and the resulting `after` lists, in chain order: none; none; the idea
+    wait `IDEA-1628` (IDEA-1629, kept); a campaign wait on IDEA-1628's campaign (IDEA-1606, added).
     It asserts the two suggestions, the lists after applying both, and the two pairs in the schedule.
   - `tests/test_order_drop_wait_integration.py` (new, `pytestmark = pytest.mark.integration`): a
     temporary data dir and repo with the fixture queued and the scout cache written; `list` shows the
