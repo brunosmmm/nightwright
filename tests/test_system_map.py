@@ -573,8 +573,10 @@ def test_own_map_loads_and_holds_the_named_parts():
     outside = ["Claude, Cursor or Pi", "Test server", "Your repositories"]
     inner = ["Prompt builder", "Launcher", "Remote runs", "Sessions", "Run wrapper",
              "Private /tmp", "Run folder"]
-    assert set(by_name) == {*main, *outside, *inner, "Dependency cache", "Work suggestions"}
+    assert set(by_name) == {*main, *outside, *inner, "Dependency cache", "Work suggestions",
+                            "Post-merge checks"}
     assert by_name["Work suggestions"]["in"] == "Queue"
+    assert by_name["Post-merge checks"]["in"] == "Queue"
     assert by_name["Dependency cache"]["in"] == "Tests"
     for name in main:
         assert by_name[name]["kind"] == "part" and by_name[name]["in"] is None, name

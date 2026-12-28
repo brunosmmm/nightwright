@@ -297,6 +297,9 @@ spending counter of the runner, not a kind of record.
 - After the first gate, the key pin in `tests/test_agentic_dogfood_config.py` was updated for
   `post_merge_checks`; that file, `tests/test_postmerge_run_e2e.py` and
   `tests/test_postmerge_checks.py`: 191 passed.
+- After the second gate, the own-map pin in `tests/test_system_map.py` was updated for the
+  `Post-merge checks` part; that file and `tests/test_picture_notes.py`: 234 passed;
+  `tests/test_dashboard_layout.py` passed on a worker.
 - `python3 tools/test_tiers.py --check`, `python3 tools/spec_lint.py` and
   `python3 tools/system_map.py` pass. The affected tests were left to gating.
 - Two haiku calls of the real `claude` with the argv `build_argv` makes (a throwaway repository):
