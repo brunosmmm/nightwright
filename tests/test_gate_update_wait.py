@@ -34,7 +34,9 @@ pytestmark = pytest.mark.fast
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    for name in ("SLURM_JOB_ID", "NW_GATE_CPUS", "PYTEST_XDIST_AUTO_NUM_WORKERS"):
+    # a gate worker runs this inside a real Slurm job, whose allocation would win
+    for name in ("SLURM_JOB_ID", "SLURM_CPUS_ON_NODE", "SLURM_CPUS_PER_TASK", "SLURM_MEM_PER_NODE",
+                 "NW_GATE_CPUS", "PYTEST_XDIST_AUTO_NUM_WORKERS"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(GS, "POLL_S", 0.02)
 

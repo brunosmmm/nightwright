@@ -229,6 +229,8 @@ changes nothing. A command with a fixed process count is not changed. Worker job
 - The affected tests and the project's gates were left to gating.
 - After review: three tests added; `tests/test_gate_update_wait.py` alone, 58 passed. The new
   draining-tick test fails when the remote capacity is taken from `campaign_gate_pools`.
+- After gating: the test file also clears the Slurm allocation variables, which a gate worker sets;
+  58 passed with them set.
 
 Tests per criterion (`tests/test_gate_update_wait.py` unless named):
 
