@@ -2,6 +2,8 @@
 `workers.py`; `nw worker` (SPEC-0336) is the other side, run on the worker host."""
 from __future__ import annotations
 
+import time
+
 import click
 from rich.table import Table
 from rich.text import Text
@@ -32,6 +34,8 @@ def workers_group():
                                        install nw, the forced key line, register (SPEC-0354)
     nw workers list                    name, destination, slots, enabled, cooldown, held
     nw workers check [NAME]            probe over SSH
+    nw workers gc NAME [--keep-days N]
+                                       clean the worker box and show its free disk (SPEC-0833)
     nw workers set NAME [--slots N] [--kinds gate,persona] [--persona-slots N]
                                        gate slots (SPEC-0390) / job kinds / persona slots
     nw workers on|off NAME             enable (clears cooldown) / disable
@@ -118,7 +122,7 @@ def workers_add(cfg, name, dest, kinds, slots, nw_cmd, identity, no_check):
             raise click.ClickException(f"{name} failed its check; nothing registered "
                                        "(--no-check to register anyway)")
         if isinstance(res.get("info"), dict):   # SPEC-0341: the cached `info` (features)
-            rec["info"] = res["info"]
+            rec["info"], rec["info_at"] = res["info"], now_iso()
 
     def add(records):
         if any(r["name"] == name for r in records):
@@ -219,7 +223,9 @@ def workers_list(cfg, as_json):
              "updating": w["name"] in drain and bool(WK.update_pending(w)),
              "update_last": w.get("update_last"),
              "draining_jobs": jobs.get(w["name"], 0) if w["name"] in drain else None,
-             "capacity": caps.get(w["name"])}
+             "capacity": caps.get(w["name"]),
+             "free_bytes": _free_bytes(w.get("info")),
+             "info_at": w.get("info_at") if isinstance(w.get("info_at"), str) else None}
             for w in ws]
     if as_json:
         _dump_json({"schema": "nw.workers.list.v1", "workers": rows})
@@ -230,7 +236,7 @@ def workers_list(cfg, as_json):
     t = Table(title="Workers")
     for col in ("name", "ssh", "slots", "enabled", "cooldown", "held"):
         t.add_column(col, no_wrap=col == "enabled")
-    t.add_column("cpus load mem")               # SPEC-0508: one column, so 80 columns still fit
+    t.add_column("cpus load mem free")          # SPEC-0508: one column, so 80 columns still fit
     for r in rows:
         enabled = "yes" if r["enabled"] else "no"
         if r["draining"]:
@@ -238,7 +244,8 @@ def workers_list(cfg, as_json):
                        else f"draining ({r['draining_jobs']} jobs)")
         t.add_row(r["name"], r["ssh"], str(r["slots"]), enabled,
                   r["cooldown_until"] or "—", f"{r['held']}/{r['slots']}",
-                  " ".join(_capacity_cells(r["capacity"])))
+                  " ".join((*_capacity_cells(r["capacity"]),
+                            _free_cell(r["free_bytes"], r["info_at"]))))
     console.print(t)
 
 
@@ -255,6 +262,24 @@ def _cached_capacity(cfg) -> dict:
         if isinstance(cap, dict) and r.get("name"):
             out[r["name"]] = cap
     return out
+
+
+def _free_bytes(info) -> int | None:
+    """`free_bytes` of a worker's cached `info`, None when it has no number."""
+    free = info.get("free_bytes") if isinstance(info, dict) else None
+    return free if isinstance(free, int) and not isinstance(free, bool) else None
+
+
+def _free_cell(free: int | None, info_at: str | None) -> str:
+    """The free-disk `list` cell (SPEC-0833): the last known value and its age."""
+    if free is None:
+        return "-"
+    cell = f"{free / 2**30:.1f}G"
+    at = WK._parse_ts(info_at)
+    if at is None:
+        return cell
+    from ..digest import _age_text
+    return f"{cell} {_age_text(max(0, int(time.time() - at.timestamp())))}"
 
 
 def _pct(x) -> str:
@@ -340,6 +365,8 @@ def workers_check(cfg, name, as_json, auth, slurm=False):
                                 if isinstance(r.get("info"), dict) else None)
             if cap:
                 _say(f"  {cap}", "dim")
+            if (free := _free_bytes(r.get("info"))) is not None:
+                _say(f"  disk: {free / 2**30:.1f} GiB free", "dim")
             info = r.get("info")
             if isinstance(info, dict):
                 ex = info.get("executor")
@@ -356,6 +383,40 @@ def workers_check(cfg, name, as_json, auth, slurm=False):
                 except click.ClickException as e:
                     _say(f"{r['name']}: auto_update: {e.message}", "yellow")
     if not all(r["ok"] for r in results):
+        raise SystemExit(1)
+
+
+@workers_group.command("gc")
+@click.argument("name")
+@click.option("--keep-days", type=click.IntRange(min=0), default=None,
+              help="keep job dirs and cached commits used this recently (the worker's default "
+                   "is 2). 0 removes every finished job dir, so a result the coordinator has "
+                   "not yet fetched is lost")
+@click.option("--json", "as_json", is_flag=True, help="emit one nw.workers.gc.v1 object")
+@click.pass_obj
+def workers_gc(cfg, name, keep_days, as_json):
+    """Run `nw worker gc` on the worker over SSH, then show what it removed and the free disk
+    (SPEC-0833). Exits 1 when the SSH call fails or times out, the answer is unreadable, or gc
+    lists errors."""
+    res = WK.gc(cfg, _find(_load_or_fail(cfg), name), keep_days)
+    if as_json:
+        _dump_json({"schema": "nw.workers.gc.v1", **res})
+    else:
+        rec = res["record"]
+        if rec is not None:
+            _say(f"{name}: removed {len(rec['jobs_removed'])} job dir(s), "
+                 f"{rec['refs_removed']} ref(s), {len(rec.get('deps_removed') or [])} dependency "
+                 f"entries; pruned {len(rec['pruned'])} repo cache(s)")
+            for e in rec["errors"]:
+                what = ", ".join(f"{k}: {v}" for k, v in e.items() if v is not None) \
+                    if isinstance(e, dict) else str(e)
+                _say(f"  error: {what}", "red")
+        if res["error"]:
+            _say(f"{name}: gc failed: {res['error']}", "bold red")
+        if rec is not None:
+            free = res["free_bytes"]
+            _say("  free disk unknown" if free is None else f"  {free / 2**30:.1f} GiB free")
+    if not res["ok"]:
         raise SystemExit(1)
 
 

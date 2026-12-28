@@ -693,11 +693,12 @@ def submit(cfg, stdin, stdout) -> int:
     existing = None
     reclaim_error = claim_error = None
     retryable, claim_stage = False, "claim"
+    freed = W.make_room(cfg)                    # SPEC-0833
     with W.jobs_lock(cfg):
         if W.update_refusal(cfg):               # SPEC-0369: never start on a replaced install
             claim_error, retryable = W.UPDATING_ERROR, True
         elif (low := W.admission_refusal(cfg)):     # SPEC-0387: a nearly full disk takes no job
-            claim_error, claim_stage = low, "admission"
+            claim_error, claim_stage = W.refusal_after_gc(low, freed), "admission"
         else:
             W.jobs_dir(cfg).mkdir(parents=True, exist_ok=True)
             try:

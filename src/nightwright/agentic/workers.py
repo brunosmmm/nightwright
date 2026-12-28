@@ -30,6 +30,7 @@ MIN_SLOTS, MAX_SLOTS = 1, 16
 DEFAULT_KINDS = ["gate"]
 MODES = ("ssh",)                                # how the coordinator reaches it
 CHECK_TIMEOUT_S = 30.0
+GC_TIMEOUT_S = 600.0                            # `nw workers gc` (SPEC-0833)
 LOCAL = None                                    # the local pool's name in `gate_pools`/`acquire`
 
 
@@ -838,7 +839,7 @@ def _cache_info(cfg, name: str, info: dict) -> None:
     def fn(records):
         for r in records:
             if r.get("name") == name:
-                r["info"] = info
+                r["info"], r["info_at"] = info, now_iso()
     try:
         update(cfg, fn)
     except (OSError, ValueError):
@@ -898,6 +899,62 @@ def _check(cfg, w: dict, out: dict) -> bool:
     if err:
         out["errors"].append(err)
     return unbound
+
+
+def _gc_record(stdout: str) -> dict | None:
+    """The record `nw worker gc` printed: its last line of JSON with that shape."""
+    for line in reversed((stdout or "").splitlines()):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and isinstance(rec.get("refs_removed"), int) \
+                and all(isinstance(rec.get(k), list)
+                        for k in ("jobs_removed", "pruned", "errors")):
+            return rec
+    return None
+
+
+def gc(cfg, rec: dict, keep_days: int | None = None) -> dict:
+    """SPEC-0833: `nw worker gc` over the worker's registered SSH command, then a `check` for
+    its free disk (which refreshes the cached `info`): `{name, ok, record, free_bytes,
+    error}`. `record` is what gc printed and `free_bytes` is None when unknown. Enabled, drain
+    and cooldown states are neither read nor changed."""
+    w = normalize(cfg, rec)
+    out = {"name": w["name"], "ok": False, "record": None, "free_bytes": None, "error": None}
+    try:
+        ensure_record_ssh_dir(cfg, w)
+    except OSError as e:
+        out["error"] = f"ssh socket directory unusable: {e}"
+        return out
+    argv = w["ssh_argv"] + [w["ssh"], w["nw"], "worker", "gc"]
+    if keep_days is not None:
+        argv += ["--keep-days", str(keep_days)]
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=GC_TIMEOUT_S,
+                           stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        out["error"] = f"ssh timed out after {GC_TIMEOUT_S:g}s"
+        return out
+    except OSError as e:
+        out["error"] = f"ssh failed to start: {e}"
+        return out
+    out["record"] = record = _gc_record(p.stdout)
+    # gc itself exits 1 when its record lists errors: only that non-zero exit comes with one
+    if record is None or (p.returncode != 0 and not record["errors"]):
+        tail = (p.stderr or "").strip().splitlines()[-1:] or [""]
+        out["error"] = (f"ssh failed (exit {p.returncode}): {tail[0]}".rstrip(": ")
+                        if p.returncode != 0 else "`worker gc` gave unreadable output")
+    if record is None:
+        return out
+    try:
+        free = (check(cfg, rec).get("info") or {}).get("free_bytes")
+    except Exception:                           # gc ran: report it, the free disk unknown
+        free = None
+    if isinstance(free, int) and not isinstance(free, bool):
+        out["free_bytes"] = free
+    out["ok"] = out["error"] is None and not record["errors"]
+    return out
 
 
 FORCED_PROBE = "echo nw-forced-command-probe"

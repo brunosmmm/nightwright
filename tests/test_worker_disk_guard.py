@@ -1,4 +1,5 @@
 """SPEC-0388: worker disk guard. Offline, everything under tmp_path; never the real box."""
+import io
 import json
 import os
 import threading
@@ -8,6 +9,7 @@ from collections import namedtuple
 import pytest
 from click.testing import CliRunner
 
+from nightwright.agentic import executors as EX
 from nightwright.agentic import gates as G
 from nightwright.agentic import worker as W
 from nightwright.agentic import worker_job as WJ
@@ -206,3 +208,116 @@ def test_update_preflight_blocks_low_free_space(tmp_path, monkeypatch):
                 WU._preflight({}, {}, plan)
     monkeypatch.setattr(WK, "check", lambda cfg, rec: (_ for _ in ()).throw(OSError("x")))
     WU._preflight({}, {}, plan)
+
+
+# ---- SPEC-0833: a low disk is cleaned up before a job is refused ------------------------------
+
+class _Disk:
+    """Fake free space and `gc`: each gc runs the real one (which takes `jobs_lock`, so it
+    must be called outside it) and then adds `gain` GiB."""
+
+    def __init__(self, monkeypatch, free, gain=0.0, raises=False):
+        self.free, self.calls = free, 0
+        real = W.gc
+
+        def gc(cfg):
+            self.calls += 1
+            real(cfg)
+            print("gc noise")
+            self.free += gain
+            if raises:
+                raise RuntimeError("gc blew up")
+        monkeypatch.setattr(W, "gc", gc)
+        monkeypatch.setattr(W, "_free_bytes", lambda cfg: int(self.free * 2**30))
+
+
+def _claim(monkeypatch, cfg, verb):
+    """Send one job through `verb`'s claim; the job itself never runs. Returns the frames."""
+    def stop(*a, **k):
+        raise W.WorkerError("checkout", "claimed")
+
+    class Executor:
+        name = "local"
+
+        def start(self, *a):
+            return {"pid": 1}
+    monkeypatch.setattr(W, "_checkout", stop)
+    monkeypatch.setattr(W, "_start_gc", lambda cfg: None)
+    monkeypatch.setattr(EX, "get", lambda cfg: Executor())
+    h = _header("j-1", "a" * 40, "b" * 40, [_gate("unit", "true")], bundle_bytes=0)
+    stdin = io.BytesIO((json.dumps(h) + "\n").encode())
+    out = io.BytesIO()
+    (W._gate_job_local if verb == "gate-job" else WJ.submit)(cfg, stdin, out)
+    return [json.loads(ln) for ln in out.getvalue().splitlines()]
+
+
+def _accepted(verb, frames):
+    last = frames[-1]
+    if verb == "submit":
+        return last["type"] == "status" and last["state"] == "accepted"
+    return last.get("stage") == "checkout"              # past the claim
+
+
+VERBS = ("submit", "gate-job")
+
+
+@pytest.mark.parametrize("verb", VERBS)
+def test_claim_accepts_after_gc_frees_enough(tmp_path, monkeypatch, capsys, verb):
+    cfg = _cfg(tmp_path)
+    disk = _Disk(monkeypatch, free=1.0, gain=10.0)
+    frames = _claim(monkeypatch, cfg, verb)
+    assert _accepted(verb, frames), frames
+    assert disk.calls == 1 and (W.jobs_dir(cfg) / "j-1").is_dir()
+    got = capsys.readouterr()
+    assert got.out == "" and "gc noise" in got.err      # stdout carries the frames
+
+
+@pytest.mark.parametrize("verb", VERBS)
+def test_claim_refuses_when_gc_frees_too_little(tmp_path, monkeypatch, verb):
+    cfg = _cfg(tmp_path)
+    disk = _Disk(monkeypatch, free=1.0, gain=1.5)
+    frames = _claim(monkeypatch, cfg, verb)
+    err = frames[-1]
+    assert err["type"] == "error" and err["stage"] == "admission", frames
+    assert "2.5 GiB free" in err["error"] and "min_free_gb (5)" in err["error"]
+    assert "gc freed 1.5 GiB" in err["error"]
+    assert "nw workers gc NAME --keep-days 0" in err["error"]
+    assert disk.calls == 1 and not (W.jobs_dir(cfg) / "j-1").exists()
+
+
+@pytest.mark.parametrize("verb", VERBS)
+def test_claim_runs_no_gc_above_the_floor(tmp_path, monkeypatch, verb):
+    cfg = _cfg(tmp_path)
+    disk = _Disk(monkeypatch, free=5.0)
+    assert _accepted(verb, _claim(monkeypatch, cfg, verb))
+    assert disk.calls == 0 and W.make_room(cfg) is None
+
+
+@pytest.mark.parametrize("verb", VERBS)
+@pytest.mark.parametrize("gain,ok", [(10.0, True), (0.0, False)])
+def test_claim_checks_as_usual_when_gc_raises(tmp_path, monkeypatch, capsys, verb, gain, ok):
+    cfg = _cfg(tmp_path)
+    disk = _Disk(monkeypatch, free=1.0, gain=gain, raises=True)
+    frames = _claim(monkeypatch, cfg, verb)
+    assert disk.calls == 1 and "gc blew up" in capsys.readouterr().err
+    if ok:
+        assert _accepted(verb, frames), frames
+    else:
+        assert frames[-1]["stage"] == "admission" and "gc freed 0.0 GiB" in frames[-1]["error"]
+
+
+def test_refusal_text_is_unchanged_without_a_cleanup():
+    assert W.refusal_after_gc("low", None) == "low"
+
+
+def test_make_room_reports_nothing_freed_when_the_disk_cannot_be_measured(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    sizes = [2**30, 2**30]                              # the floor check, then before gc
+
+    def free(cfg):
+        if not sizes:
+            raise OSError("gone")
+        return sizes.pop()
+    monkeypatch.setattr(W, "_free_bytes", free)
+    monkeypatch.setattr(W, "gc", lambda cfg: None)
+    assert W.make_room(cfg) == 0

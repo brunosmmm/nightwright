@@ -483,7 +483,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0833](./specs/0833-no-coordinator-side-way-to-clean-a-worker-box-nw.md) | nw workers gc: clean a worker box from the coordinator, show its free disk, and clean up before refusing a job | feature | accepted | — | 2026-12-28 |
 
 ## Done
 
@@ -1234,6 +1233,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0830](./specs/0830-tell-a-session-that-a-skill-it-loaded-has-changed.md) | Tell a session that a skill it loaded has changed | feature | done (pending post-merge: AC10, AC11, AC12) | — | 2026-12-28 |
 | [SPEC-0831](./specs/0831-tests-test-worker-jobs-py-test-a-dead-job-process.md) | A worker job records each gate's process group as the gate starts | feature | done | — | 2026-12-28 |
 | [SPEC-0832](./specs/0832-a-close-held-by-a-red-episode-waits-for-the.md) | A close held by a red episode waits for the episode to change instead of restarting every 2 to 3 seconds | feature | done | — | 2026-12-28 |
+| [SPEC-0833](./specs/0833-no-coordinator-side-way-to-clean-a-worker-box-nw.md) | nw workers gc: clean a worker box from the coordinator, show its free disk, and clean up before refusing a job | feature | done | — | 2026-12-28 |
 | [SPEC-0834](./specs/0834-nw-queue-status-crashes-when-a-campaign-changes.md) | nw queue status does not crash when a queued item has no backlog entry | feature | done | — | 2026-12-28 |
 | [SPEC-0835](./specs/0835-worker-stale-warning-tells-the-user-to-run-nw.md) | Stale-worker messages say `nw workers update`, not `nw workers bootstrap --reinstall` | feature | done | — | 2026-12-28 |
 | [SPEC-0837](./specs/0837-automatic-ordering-adds-a-shared-file-wait-the.md) | A wait added by automatic ordering is not reported as unneeded, and a removed one is not re-added without a new shared file | feature | done | — | 2026-12-28 |

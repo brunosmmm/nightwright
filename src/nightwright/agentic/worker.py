@@ -27,7 +27,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, redirect_stdout
 from dataclasses import asdict
 from pathlib import Path
 
@@ -192,6 +192,33 @@ def admission_refusal(cfg) -> str | None:
         return (f"worker disk low: {free / 2**30:.1f} GiB free under {cfg['data_dir']}, below "
                 f"agentic.workers.min_free_gb ({floor:g})")
     return None
+
+
+def make_room(cfg) -> int | None:
+    """SPEC-0833: before a claim, when the disk is too low to take a job, run one default `gc`.
+    Returns the bytes freed, None when no gc was needed. Call it outside `jobs_lock`, which gc
+    takes. A gc that raises is reported, and the claim goes on to its check."""
+    if admission_refusal(cfg) is None:
+        return None
+    before = None
+    try:
+        with redirect_stdout(sys.stderr):       # stdout carries the frames
+            before = _free_bytes(cfg)
+            gc(cfg)
+    except Exception as e:
+        print(f"nw worker: gc before a job failed: {e}", file=sys.stderr)
+    try:
+        return 0 if before is None else max(0, _free_bytes(cfg) - before)
+    except OSError:
+        return 0
+
+
+def refusal_after_gc(low: str, freed: int | None) -> str:
+    """SPEC-0833: the `admission_refusal` text, plus what `make_room`'s cleanup freed."""
+    if freed is None:
+        return low
+    return (f"{low}; gc freed {freed / 2**30:.1f} GiB; `nw workers gc NAME --keep-days 0` "
+            "removes every finished job dir")
 
 
 def _cfg_float(cfg, key: str, default: float, minimum: float = 0.0) -> float:
@@ -1078,11 +1105,12 @@ def _gate_job_local(cfg, stdin, stdout) -> int:
             stop.check()
 
             state["stage"] = "claim"
+            freed = make_room(cfg)              # SPEC-0833
             with jobs_lock(cfg):
                 if update_refusal(cfg):         # SPEC-0369: never start on a replaced install
                     raise WorkerError("claim", UPDATING_ERROR, retryable=True)
                 if (low := admission_refusal(cfg)):     # SPEC-0387
-                    raise WorkerError("admission", low)
+                    raise WorkerError("admission", refusal_after_gc(low, freed))
                 jobs_dir(cfg).mkdir(parents=True, exist_ok=True)
                 try:
                     (jobs_dir(cfg) / h["job_id"]).mkdir()

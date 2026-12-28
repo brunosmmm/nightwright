@@ -82,7 +82,7 @@ def _preflight(cfg, rec: dict, plan: Plan) -> None:
         raise UpdateError(
             f"{plan.name}: not enough free disk for the update: {free / 2**20:.0f} MiB free, "
             f"need {HEADROOM} x the wheel ({HEADROOM * plan.size / 2**20:.0f} MiB); free space "
-            "on the worker (nw worker gc, finished jobs) and retry")
+            f"on the worker (nw workers gc {plan.name}, finished jobs) and retry")
 
 
 def send(cfg, rec: dict, force: bool, dry_run: bool = False):

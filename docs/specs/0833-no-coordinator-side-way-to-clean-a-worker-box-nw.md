@@ -2,7 +2,7 @@
 id: SPEC-0833
 title: "nw workers gc: clean a worker box from the coordinator, show its free disk, and clean up before refusing a job"
 short_title: "Clean a worker box from the coordinator"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -123,24 +123,24 @@ display and the cleanup before a refusal.
 
 ## Acceptance criteria
 
-- [ ] `nw workers gc NAME` sends `nw worker gc` through the worker's registered SSH command, with
+- [x] `nw workers gc NAME` sends `nw worker gc` through the worker's registered SSH command, with
       `--keep-days N` only when given, and the forced-command grammar accepts both shapes.
-- [ ] It prints what was removed and the free disk afterwards, refreshes the cached `info`, and
+- [x] It prints what was removed and the free disk afterwards, refreshes the cached `info`, and
       `--json` prints one `nw.workers.gc.v1` object.
-- [ ] It exits 1 for an unknown worker, an SSH failure, a timeout, an unparsable answer and a
+- [x] It exits 1 for an unknown worker, an SSH failure, a timeout, an unparsable answer and a
       record with `errors` (printed), and 0 otherwise. A failed probe afterwards shows the free
       disk as unknown and does not change the exit code.
-- [ ] It leaves `enabled`, `draining` and `cooldown_until` unchanged.
-- [ ] `nw workers check` prints each worker's free disk.
-- [ ] `nw workers list` shows the cached free disk with its age, `-` when unknown, and its JSON
+- [x] It leaves `enabled`, `draining` and `cooldown_until` unchanged.
+- [x] `nw workers check` prints each worker's free disk.
+- [x] `nw workers list` shows the cached free disk with its age, `-` when unknown, and its JSON
       rows carry `free_bytes` and `info_at`.
-- [ ] A worker below `min_free_gb` whose gc frees enough accepts the job, on both `submit` and
+- [x] A worker below `min_free_gb` whose gc frees enough accepts the job, on both `submit` and
       `gate-job`.
-- [ ] A worker still below the floor after gc refuses with stage `admission`, and the message
+- [x] A worker still below the floor after gc refuses with stage `admission`, and the message
       says how much gc freed and names `nw workers gc NAME --keep-days 0`.
-- [ ] A worker above the floor runs no gc at claim time, and a gc that raises still ends in the
+- [x] A worker above the floor runs no gc at claim time, and a gc that raises still ends in the
       normal check.
-- [ ] The reference documentation and the update preflight message name `nw workers gc`.
+- [x] The reference documentation and the update preflight message name `nw workers gc`.
 
 ## Test plan
 
@@ -159,6 +159,40 @@ display and the cleanup before a refusal.
   `tests/test_worker_capacity.py`; `python3 tools/test_tiers.py --check` exits 0; the project's
   gates pass.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q` on `tests/test_workers_gc.py`, `test_worker_disk_guard.py`,
+`test_worker_infra_error.py`, `test_workers_update_cmd.py`, `test_worker_ssh_command.py`,
+`test_workers_registry.py`, `test_worker_capacity.py`, `test_workers_bootstrap.py`,
+`test_workers_update_schedule.py`, `test_worker_host_config.py` and
+`test_docs_product_reference.py`: all passed. `python3 tools/test_tiers.py --check` exits 0.
+The affected tests were left to gating.
+
+- AC1: `tests/test_workers_gc.py::test_argv_honors_identity_and_both_shapes_pass_the_grammar`,
+  `::test_real_forced_command_runs_gc_and_refreshes_info`
+- AC2: `::test_real_forced_command_takes_keep_days_and_json`, `::test_text_output_counts`,
+  `::test_real_forced_command_runs_gc_and_refreshes_info`
+- AC3: `::test_no_record_exits_1`, `::test_record_with_errors_is_printed_and_exits_1`,
+  `::test_unknown_worker_and_negative_keep_days`,
+  `::test_failed_probe_shows_unknown_and_keeps_exit_0`,
+  `::test_clean_record_with_a_failed_ssh_exit_exits_1`,
+  `::test_ssh_that_cannot_start_and_unusable_socket_dir`
+- AC4: `::test_worker_states_are_unchanged`
+- AC5: `::test_check_prints_free_disk_and_stamps_info_at`
+- AC6: `::test_list_shows_cached_free_disk_and_age_without_probing`,
+  `::test_list_free_disk_without_age_or_value`
+- AC7: `tests/test_worker_disk_guard.py::test_claim_accepts_after_gc_frees_enough`
+- AC8: `tests/test_worker_disk_guard.py::test_claim_refuses_when_gc_frees_too_little`
+- AC9: `tests/test_worker_disk_guard.py::test_claim_runs_no_gc_above_the_floor`,
+  `::test_claim_checks_as_usual_when_gc_raises`
+- AC10: `tests/test_workers_gc.py::test_reference_documents_the_command`,
+  `::test_update_preflight_names_the_coordinator_command`
+
+### As shipped
+
+As designed, with one addition: `nw workers add` and `bootstrap`, which store a new record's
+`info` themselves, also write `info_at`, so a newly registered worker shows an age.
+
 ## Rollout / migration
 
 `nw workers gc` and the free-disk display work against workers as installed today. The cleanup
@@ -171,11 +205,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
