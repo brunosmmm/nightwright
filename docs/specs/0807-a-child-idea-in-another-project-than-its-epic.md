@@ -19,9 +19,9 @@ IDEA-1896 (project boardwright) has `:EPIC: SPEC-0785`, a `kind: epic` spec in n
 `:EPIC: SPEC-0785 is not an epic spec`, so campaign IDEA-1896-20261227-c91d parked with
 `spec_write_failed`. Every later cross-project child parks the same way.
 
-A bare `parent: SPEC-0785` would not be enough: two repos can both have that number, and the
-child repo's `tools/spec_lint.py` rejects an id it does not have (rules 6 and 7). The identity index
-(`src/nightwright/identity.py`) already reads the specs of every registered project.
+A bare `parent: SPEC-0785` would not be enough: two repos can both have that number, and a copy of
+`tools/spec_lint.py` in the child repo rejects an id it does not have (rules 6 and 7). The identity
+index (`src/nightwright/identity.py`) already reads the specs of every registered project.
 
 ```nw-picture
 part: Ideas and specs
@@ -42,7 +42,8 @@ pictures:
 
 **Goals**
 - The spec writer finds an epic that lives in another project's repo and gets its text.
-- `parent:` names that epic together with its project, and the child repo's lint accepts it.
+- `parent:` names that epic together with its project, and `tools/spec_lint.py`, run on the child
+  repo's specs, accepts it.
 - The writer prompt, `validate_spec_change`, the link checks, the identity index and the
   dashboard's epic grouping read that value the same way.
 - A missing epic is reported with the repos that were looked in.
@@ -51,6 +52,8 @@ pictures:
 - Changing the `:EPIC:` idea property. It stays a bare id.
 - Changing how `nw spec new --from-idea` or outbound (outbox) specs fill `parent:`.
 - Reading another repo from `tools/spec_lint.py`. A lint run has one checkout.
+- `nw links repair` writing a qualified `parent:`. It keeps reporting such a missing line as
+  `unexpressible`.
 
 ## Decision
 
@@ -73,8 +76,9 @@ repo. The writer, which can, has already checked that the epic exists.
 
 ### Which epic an `:EPIC:` means
 
-One function in `identity.py`, used by the writer and by `_epic_sources` for a bare `:EPIC:`.
-For id E and an idea of project P, the first that applies:
+One function in `identity.py` resolves a bare `:EPIC:`. The writer, `_epic_sources`,
+`idea_epic_sources` (the link check of `nw queue add`, `nw spec new` and `nw spec reserve`) and
+`links_repair._idea_ref` all use it. For id E and an idea of project P, the first that applies:
 
 1. The epic with id E whose Breakdown names the idea (`existing IDEA-N`). If epics with id E in two
    projects both name it, the result is ambiguous.
@@ -95,6 +99,11 @@ child give the same `(project, id)` and do not report `conflicting_epic`.
 - `_prepare_spec_write` resolves the epic in every mode that resolves it today and records
   `state.spec_write.parent`: the bare id when the worktree has the epic, else
   `<epic project>/<id>`. `state.idea.epic` is not changed.
+- An idea with no `:EPIC:` that exactly one epic's Breakdown names, in another project, records
+  `<epic project>/<id>`. `_idea_record_epic` and `_amend_link_idea` take the epic from that
+  Breakdown (today `breakdown_epic` returns none for it), rule 1 above gives its project, and
+  `epic_context` reads it from that repo. `breakdown_epic` and `nw spec new --from-idea` stay
+  unchanged.
 - `epic_context` returns the epic's text from the repo where it was found. Its wording asks for
   `parent: <recorded value>` and, for another repo, says which project the epic is in. The listed
   children are the specs of the epic's repo with `parent: <id>` and those of the worktree with the
@@ -143,9 +152,11 @@ child give the same `(project, id)` and do not report `conflicting_epic`.
 ## Acceptance criteria
 
 - [ ] A campaign of an idea in another project than its epic gets through the spec writer: the
-      writer prompt holds the epic's text and asks for `parent: <Project>/<id>`.
-- [ ] A spec with that value passes `validate_spec_change` and `tools/spec_lint.py` in the child
-      repo. A bare or differently qualified `parent` is rejected by `validate_spec_change`.
+      writer prompt holds the epic's text and asks for `parent: <Project>/<id>`, with or without
+      `:EPIC:` when the epic's Breakdown names the idea.
+- [ ] A spec with that value passes `validate_spec_change` and this repo's `tools/spec_lint.py`,
+      run on the child repo's specs directory. A bare or differently qualified `parent` is rejected
+      by `validate_spec_change`.
 - [ ] When the child repo has an unrelated non-epic spec with the epic's number, the other repo's
       epic is used and lint does not report `is not kind 'epic'`.
 - [ ] When both repos have an epic with that number, the one whose Breakdown names the idea is
@@ -156,7 +167,8 @@ child give the same `(project, id)` and do not report `conflicting_epic`.
 - [ ] A same-repo epic gives the same `parent`, prompt children and lint result as before.
 - [ ] A worktree schema that rejects the qualified value parks before a writer run starts.
 - [ ] The identity index gives a child with a qualified `parent`, its `:EPIC:` and the Breakdown
-      line one epic and epic project, with no `conflicting_epic` finding.
+      line one epic and epic project, with no `conflicting_epic` finding, and `idea_epic_sources`
+      reports no fault for it when both repos have an epic with that number.
 - [ ] `tools/spec_lint.py` does not count a child with a qualified `parent` under a local epic of
       the same number.
 - [ ] The roadmap rows and the lanes group the child under the other project's epic, and order
@@ -180,13 +192,16 @@ child give the same `(project, id)` and do not report `conflicting_epic`.
       one, on neither, and on both;
     - epic missing: the message lists both repos and the non-epic match;
     - same-repo epic: bare value and child list unchanged;
+    - no `:EPIC:`, only a Breakdown line in the other repo: the campaign's idea record and an
+      amend both get the epic, and the writer asks for the qualified value;
     - worktree schema that rejects the qualified value;
     - a local epic with the same number does not count the child (done rule and rollup), and a
       local Breakdown naming the same idea is still a link conflict.
   - `tests/test_agentic_spec_writer.py`: a campaign in a second project with an internal epic
     writes its spec and does not park; update any assertion on the old message.
   - `tests/test_identity.py`: qualified `parent`, `:EPIC:` and Breakdown agree, with and without a
-    local spec of the same number.
+    local spec of the same number; with an epic of that number in both repos and the other one's
+    Breakdown naming the idea, `epic_fault` of `idea_epic_sources` is empty.
   - `tests/test_roadmap_view.py`: the row's `parent` holds the other project and title.
   - `tests/test_dashboard_page_logic.py`: lanes group and match by the parent's project.
   - `tests/test_orders.py`: the child is filed under the other project's epic.
@@ -199,12 +214,18 @@ child give the same `(project, id)` and do not report `conflicting_epic`.
 ## Rollout / migration
 
 No data moves. Existing bare `parent:` values keep their meaning. A repo with its own copy of
-`spec.schema.json` and an older `parent` pattern gets a park that names the file to widen. After the
-merge, resume IDEA-1896-20261227-c91d.
+`spec.schema.json` and an older `parent` pattern gets a park that names the file to widen. That check
+reads only the schema, not the repo's linter.
+
+Before resuming IDEA-1896-20261227-c91d, boardwright's copies of `spec.schema.json` and
+`tools/spec_lint.py` must accept the qualified form. On 2026-12-27 its main checkout has neither
+file, so nothing there needs a change unless one has been added. After the merge and that check,
+resume the campaign.
 
 ## Split remainders
 
 - Count children in other repos when an epic closes — the done rule and ledger rollup of `tools/spec_lint.py`, the dashboard's epic tally and closable mark, `nw spec verify` and the next hints see only same-repo children; count qualified-parent children wherever the other repos can be read (needs: this)
+- Accept a qualified parent in other repos' linters — widen the `parent` pattern in `docs/specs/spec.schema.json` and make rules 6 and 7 of `tools/spec_lint.py` skip a qualified value in each project that carries its own copy, boardwright first if it has one by then (needs: this)
 
 ## Definition of done
 
