@@ -454,6 +454,11 @@ test("past a row, ends under 12 px apart both take a free place under 12 px from
   assert.deepEqual(past(108, 8).lines, ["M100 40V49H116V180H116V195"]);        /* middle 104, 12 away */
 });
 
+test("past a row, ends 12 px or more apart do not both move for a free place near their middle", () => {
+  assert.deepEqual(past(120, 2).lines, ["M100 40V49H112V180H112V195"]);         /* 20 apart, middle 2 away */
+  assert.deepEqual(past(112, 8).lines, ["M100 40V49H116V180H116V195"]);         /* 12 apart, middle 10 away */
+});
+
 test("between neighboring rows a step under 12 px is drawn straight, a larger one is kept", () => {
   const next = (x) => xs(shaped([["A"], ["C"]], { A: [20, 0], C: [x, 100] }, [["A", "C", "ab"]]).lines[0]);
   assert.deepEqual(next(31), [81, 81]);

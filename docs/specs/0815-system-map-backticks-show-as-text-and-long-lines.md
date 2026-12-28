@@ -153,6 +153,8 @@ show the way around.
 - `uv run pytest -q tests/test_dashboard_page_logic.py`: one run before a fix to a new test's
   input (25 passed, `test_pictures_under_node` failed on it); after the fix, `-k "styled or
   map_view or pictures"`: 7 passed.
+- After review, one case added (ends 12 px or more apart): `node --test tests/js/pictures.test.js`,
+  29 passed. It fails with the `|x1 - x2| < 12` condition removed or made `<=`.
 - The affected tests and the no-regressions run are left to the queue's gates.
 
 | AC | Test |
@@ -161,7 +163,7 @@ show the way around.
 | AC2 | the same `map_view.test.js` test, and `::backtick text of the stored data is code: title, says, names, where, fields and links` |
 | AC3 | `pictures.test.js::codeRuns: pairs are code; a lone backtick and an empty pair stay as written; HTML is text` |
 | AC4 | `tests/test_dashboard_page_logic.py::test_map_code_text_is_styled` |
-| AC5 | `pictures.test.js::a line past a row with a free way is straight: down, up, and in the other lanes` |
+| AC5 | `pictures.test.js::a line past a row with a free way is straight: down, up, and in the other lanes`; `::past a row, ends 12 px or more apart do not both move for a free place near their middle` |
 | AC6 | `pictures.test.js::between neighboring rows a step under 12 px is drawn straight, a larger one is kept` |
 | AC7 | `pictures.test.js::a line that has to go around a box keeps both steps` |
 | AC8 | the label places asserted in the AC5 and AC7 tests, and the existing tests of both node files, unchanged |
