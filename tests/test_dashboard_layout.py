@@ -1862,7 +1862,7 @@ def test_the_stored_data_view_draws_every_link_and_never_scrolls_sideways(header
             got = measure(frame, max(width, 800), scrollbars=False)
             at = (scheme, width, got)
             assert got["scroll"] <= got["view"] and got["over"] <= 0, at
-            assert (got["lines"], got["tips"], got["boxes"]) == (len(links), len(links), 8), at
+            assert (got["lines"], got["tips"], got["boxes"]) == (len(links), len(links), 9), at
             assert got["labels"] == sorted(link[2] for link in links), at
             assert got["covering"] == 0 and got["buttons"] == 0, at
             assert got["radii"] == ["2px"], at

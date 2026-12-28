@@ -12,6 +12,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import waits
 from click.testing import CliRunner
 
 from nightwright import skill_note as SN
@@ -209,7 +210,7 @@ def test_concurrent_loads_wait_for_each_other(env):
         worker.start()
         worker.join(0.3)
         assert worker.is_alive()                            # blocked on the lock
-    worker.join(10)
+    waits.join(worker)
     assert sorted(e["name"] for e in _record("s-claude-1").values()) == ["demo", "two"]
 
 

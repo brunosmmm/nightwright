@@ -230,6 +230,9 @@ tests/test_no_settings_writes.py` passed. `python3 tools/test_tiers.py --check`,
 `python3 tools/system_map.py` and `python3 tools/spec_lint.py` exit 0. The affected tests and the
 suites are left to the queue's gates.
 
+After the first gate run: `tests/test_dashboard_layout.py` (on a worker), `tests/test_system_map.py`,
+`tests/test_rich_output_guard.py` and the four files above passed.
+
 Also run by hand, with a temporary home and data dir: the installed `nw-skill-note` and `nw` (the
 line once, stdout unchanged), and the Pi extension loaded by Node against a stub `pi` object, with
 and without `nw-skill-note` on the `PATH`. No real agent was driven; that is the post-merge checks.
@@ -263,6 +266,10 @@ and without `nw-skill-note` on the `PATH`. No real agent was driven; that is the
 - `nw skills list` counts the Claude Code, Cursor and Pi entries in its one `hooks` line and names
   an agent that was not found on its own line.
 - `--force` also applies to the Pi extension file.
+- The new record makes nine boxes in the stored data view, so the tests that pin this repository's
+  list of records (`tests/test_system_map.py`, `tests/test_dashboard_layout.py`) name it.
+- `tests/test_rich_output_guard.py` lists the two plain writes of `skill_note.py`: the notice line,
+  which Rich would wrap, and Cursor's JSON answer.
 - `tests/conftest.py` now clears `CURSOR_CONVERSATION_ID` and `PI_SESSION_ID` too, so a test run
   inside such a session reads no real record.
 

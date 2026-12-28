@@ -112,6 +112,9 @@ ALLOWED = {
     ("agentic/dep_cache.py", "_say"): "plain step-log lines on the worker, including the `nw-dep-cache:` status line that `nw gate test` parses (SPEC-0804)",
     ("agentic/git_guard.py", "_deny"): "PreToolUse hook decision: JSON on stdout for Claude Code, a light script that must not import rich (SPEC-0550)",
     ("agentic/chat_question_guard.py", "main"): "Stop hook decision: JSON on stdout for Claude Code, a light script that must not import rich (SPEC-0828)",
+    ("skill_note.py", "changed"): "SPEC-0830: the one exact notice line on stderr; Rich would wrap "
+                                  "it, and the module may not import rich",
+    ("skill_note.py", "main"): "SPEC-0830: Cursor's hook answer, JSON on stdout",
 }
 
 
