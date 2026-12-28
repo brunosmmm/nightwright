@@ -2,7 +2,7 @@
 id: SPEC-0808
 title: "Stored data view of the whole system"
 short_title: "Stored data view"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -266,6 +266,10 @@ still running the old code reads `_records.yaml` as an entry and lists format pr
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC11 — pending — IDEA-1930-20261227-17e0 — open "System map" on the running dashboard, choose "Stored data" and compare with the page built by `docs/design/spec-pictures/build.py`.
 
 ## Definition of done
 
