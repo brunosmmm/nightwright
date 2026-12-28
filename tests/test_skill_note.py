@@ -668,6 +668,22 @@ def test_a_disabled_plugin_is_skipped(env, files, noted):
     assert (_record("s-claude-1") is not None) is noted
 
 
+def test_the_settings_files_are_only_read(env, monkeypatch):
+    home, repo = env
+    old = _plugin(home) / "skills" / "demo" / "SKILL.md"
+    files = [home / ".claude" / "settings.json", repo / ".claude" / "settings.json",
+             repo / ".claude" / "settings.local.json"]
+    text = b'{ "enabledPlugins": {"kit@mkt": true},\n\n  "other": 1 }'    # a rewrite would differ
+    for path in files:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text)
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _claude_entry(old)
+    _plugin(home, version="2.0.0", text="v2")
+    assert len(_notices(_run(monkeypatch))) == 1
+    assert [path.read_bytes() for path in files] == [text] * 3
+
+
 def test_the_first_enabled_marketplace_with_the_skill_is_used(env):
     home, repo = env
     _plugin(home, market="a", skills=("other",))

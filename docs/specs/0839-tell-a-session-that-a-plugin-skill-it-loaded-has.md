@@ -213,6 +213,12 @@ Also run by hand, read-only, against this computer's installed plugins: `fronten
 their path, and the Cursor `google-drive` plugin's skill is listed. No real agent was driven; that
 is the post-merge checks.
 
+After the first gate run: `uv run pytest -q tests/test_no_settings_writes.py
+tests/test_skill_note.py` passed. The guard's exception is tested by
+`tests/test_no_settings_writes.py::test_the_read_only_exception_is_narrow`, and
+`tests/test_skill_note.py::test_the_settings_files_are_only_read` checks that a load and a check
+leave the settings files byte for byte.
+
 All in `tests/test_skill_note.py`:
 
 - AC1: `::test_a_plugin_skill_load_is_recorded`, `::test_declared_skills_are_found`,
@@ -259,6 +265,10 @@ Built to the Design. Points it did not spell out:
 - The newest Cursor revision is the one whose `.cache-complete` was modified last. A plugin of one
   name in two marketplaces counts as two for a bare name.
 - `tests/test_system_map.py`, which pins this repository's list of records, names the new field.
+- The SPEC-0424 guard (`tests/test_no_settings_writes.py`) flags a file that names `settings.json`
+  and writes any file. `skill_note.py` reads the settings for `enabledPlugins` and writes its skill
+  records, so the guard now lets it through by name, only while the settings files are named in
+  `_enabled` alone and `_enabled` calls no writer. Every other writer still fails it.
 
 ## Rollout / migration
 
