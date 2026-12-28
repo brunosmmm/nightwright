@@ -227,7 +227,7 @@ each worker install once more for entries it already holds.
 
 ## Split remainders
 
-- Turn on the dependency cache for nightwright — add `agent_tests.cache` for its `uv sync` and `.venv` to nightwright's `.nw/project.yaml`, once the workers run the new code (project: Meta-Tools) (needs: this)
+- IDEA-1964 — Turn on the dependency cache for nightwright — add `agent_tests.cache` for its `uv sync` and `.venv` to nightwright's `.nw/project.yaml`, once the workers run the new code (project: Meta-Tools) (needs: this)
 
 ## Post-merge checks
 
