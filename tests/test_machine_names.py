@@ -299,20 +299,6 @@ def test_the_rejection_notice_and_the_rerun_error_name_the_machine():
         assert "re-running on studio" in e.value.error and "locally" not in e.value.error
 
 
-@pytest.mark.parametrize("several", [False, True])
-def test_the_asked_for_run_detail(tmp_path, several):
-    from remote_support import World, _gate
-    world = World(tmp_path)
-    world.project["gates"] = [_gate("ok", "echo ok")]
-    world.cfg["machine_name"] = "studio"
-    if several:
-        _register(world.cfg, "alpha")
-    run = G.run_all(world.project, world.state, world.cfg, seq=1, local=True)
-    assert run.placement["where"] == "local"
-    assert run.placement["detail"] == ("the caller asked for a run on studio" if several
-                                       else "the caller asked for a run")
-
-
 # ---- `nw gate` help -----------------------------------------------------------------------------
 
 def _help_texts(command, path):

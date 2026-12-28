@@ -1727,3 +1727,16 @@ def test_plain_drain_refuses_the_held_job(world, remote, monkeypatch):
     assert run.worker is None and run.ok
     (ev,) = world.ledger(["worker_failed"])
     assert ev["stage"] == "registry" and "draining or disabled" in ev["error"]
+
+
+@pytest.mark.parametrize("several", [False, True])
+def test_the_asked_for_run_detail(world, several):
+    """SPEC-0862: the placement detail names the main machine only when there are several."""
+    world.project["gates"] = [_gate("ok", "echo ok")]
+    world.cfg["machine_name"] = "studio"
+    if several:
+        Remote(world).register(name="alpha")
+    run = G.run_all(world.project, world.state, world.cfg, seq=1, local=True)
+    assert run.worker is None and run.placement["where"] == "local"
+    assert run.placement["detail"] == ("the caller asked for a run on studio" if several
+                                       else "the caller asked for a run")

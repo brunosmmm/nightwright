@@ -155,6 +155,9 @@ wrapped fact needs more.
 - `python3 tools/test_tiers.py --check`: exit 0. The affected tests were left to gating.
 - After the first gate run (README over its line limit; a stale `ineligible` stub in `test_gate_update_wait.py`):
   `test_docs_readme_front_door.py` and `test_gate_update_wait.py`: 60 passed.
+- After the second gate run (`test_machine_names.py` imported `remote_support`, which makes it remote tier):
+  `test_the_asked_for_run_detail` moved to `test_remote_gates.py`. `test_test_tiers.py`, `test_machine_names.py`
+  and `test_remote_gates.py` passed.
 
 Tests for each criterion (`tests/` omitted):
 
