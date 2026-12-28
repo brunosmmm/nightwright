@@ -2,10 +2,11 @@
 id: SPEC-0822
 title: "Picture rules: arrows through the part that does the work, and exact words for conditions"
 short_title: "Picture rules: arrows and words"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-2003
 parent: SPEC-0785
 milestone: "M9: agentic workflow"
