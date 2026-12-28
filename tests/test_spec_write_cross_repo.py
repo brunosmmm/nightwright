@@ -255,6 +255,17 @@ def test_a_schema_that_rejects_the_qualified_value(store, rule):
     SW.check_parent_schema(store.board, VALUE)              # no `parent` rule: nothing rejects
 
 
+def test_a_repo_with_no_schema_takes_the_qualified_value(store):
+    """SPEC-0814: a project with no copy of the schema has no `parent` rule to widen."""
+    store.epic(EPIC, "existing IDEA-001: the child")
+    (here(store) / "spec.schema.json").unlink()
+    child_idea(store, epic=EPIC)
+    assert find(store)[0] == VALUE
+    SW.check_parent_schema(store.board, VALUE)
+    assert write_and_validate(store, VALUE) == []
+    assert any(f"parent must be {VALUE}" in p for p in write_and_validate(store, EPIC))
+
+
 def test_a_local_epic_of_the_same_number_does_not_count_the_child(store):
     directory = here(store)
     store.epic(EPIC, where=directory, status="done", owner="user", source_idea="none")

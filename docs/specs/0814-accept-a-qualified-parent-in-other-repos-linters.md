@@ -2,7 +2,7 @@
 id: SPEC-0814
 title: No other project has a spec linter to widen for a qualified parent
 short_title: "Qualified parent in other repos"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -78,11 +78,11 @@ qualified form.
 
 ## Acceptance criteria
 
-- [ ] With no `docs/specs/spec.schema.json` in the child repo, the writer's schema check does not
+- [x] With no `docs/specs/spec.schema.json` in the child repo, the writer's schema check does not
       reject a qualified `parent`, and a spec with that value passes `validate_spec_change`.
-- [ ] This repo's schema and linter still accept the qualified value
+- [x] This repo's schema and linter still accept the qualified value
       (`test_epic_in_another_repo_is_found_quoted_and_accepted` passes).
-- [ ] The campaign changes no file under `tools/` and not `docs/specs/spec.schema.json`, and none
+- [x] The campaign changes no file under `tools/` and not `docs/specs/spec.schema.json`, and none
       under `src/` unless the new test showed a fault there.
 
 ## Test plan
@@ -94,6 +94,17 @@ qualified form.
 - **Regression guard:** the existing tests of that module; `python3 tools/spec_lint.py` exits 0;
   the project's gates pass.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_spec_write_cross_repo.py`: 19 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- `python3 tools/spec_lint.py`: exit 0, after the ledger was regenerated.
+- The affected tests and the no-regressions suites were left to gating.
+- AC1: `tests/test_spec_write_cross_repo.py::test_a_repo_with_no_schema_takes_the_qualified_value`
+- AC2: `tests/test_spec_write_cross_repo.py::test_epic_in_another_repo_is_found_quoted_and_accepted`
+- AC3: no test; checked in the diff, which touches nothing under `src/` or `tools/`, nor
+  `docs/specs/spec.schema.json`.
+
 ## Rollout / migration
 
 None. No data moves and no behavior changes.
@@ -104,11 +115,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

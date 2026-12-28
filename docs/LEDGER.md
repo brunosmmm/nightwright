@@ -473,7 +473,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0814](./specs/0814-accept-a-qualified-parent-in-other-repos-linters.md) | No other project has a spec linter to widen for a qualified parent | feature | accepted | — | 2026-12-27 |
 
 ## Done
 
@@ -1203,6 +1202,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0808](./specs/0808-stored-data-view-of-the-whole-system.md) | Stored data view of the whole system | feature | done (pending post-merge: AC11) | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0810](./specs/0810-a-passed-post-merge-check-leaves-its-idea-open.md) | A passed post-merge check closes its idea and releases what waits for it | feature | done | — | 2026-12-27 |
 | [SPEC-0811](./specs/0811-turn-on-the-dependency-cache-for-nightwright.md) | Turn on the dependency cache for nightwright | feature | done (pending post-merge: AC5) | — | 2026-12-27 |
+| [SPEC-0814](./specs/0814-accept-a-qualified-parent-in-other-repos-linters.md) | No other project has a spec linter to widen for a qualified parent | feature | done | — | 2026-12-27 |
 
 ## Superseded / rejected
 
