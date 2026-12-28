@@ -2,7 +2,7 @@
 id: SPEC-0811
 title: Turn on the dependency cache for nightwright
 short_title: "Dependency cache on for nightwright"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -149,6 +149,10 @@ agent_tests:
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC5 — pending — IDEA-1964-20261227-2928 — in the Meta-Tools checkout run `nw gate test --cmd 'uv run pytest -q tests/test_agentic_dogfood_config.py'` until two runs report the same worker; the later one exits 0 and prints `dependencies: reused`. The evidence records the setup duration printed by a run that installed and by the run that reused.
 
 ## Definition of done
 
