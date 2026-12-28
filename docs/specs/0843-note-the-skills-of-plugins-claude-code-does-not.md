@@ -2,7 +2,7 @@
 id: SPEC-0843
 title: "Note the skills of plugins Claude Code does not list as installed"
 short_title: "Note skills of unlisted plugins"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-28
@@ -232,6 +232,10 @@ stay valid. A skill loaded before the merge was not noted and is not announced.
 ## Split remainders
 
 - Note the skills of a plugin loaded from a zip file or a URL — a `--plugin-dir` that names a `.zip`, and `--plugin-url`, unpack the plugin in a folder the command line does not name, so loads of its skills are still not noted (needs: this)
+
+## Post-merge checks
+
+- AC9 — pending — IDEA-2057-20261228-9e56 — (no person needed) run `claude -p --plugin-dir <scratch plugin with one skill>` once asking the model to use `<plugin>:<skill>` and once with the prompt `/<plugin>:<skill>`, and see the skill's entry in each session's record under `agentic/skill_loads/`; change the text, resume a session with `claude -p --resume <id> --plugin-dir <scratch plugin> --allowedTools 'Bash(nw *)'` asking it to run `nw next`, and see the line. Repeat with a plugin folder under `~/.claude/skills/`.
 
 ## Definition of done
 
