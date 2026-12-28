@@ -830,6 +830,7 @@ function createApp(env) {
                            updating: updating() ? builtAt() : null,
                            held: !!st.snap && st.snap.held === true,
                            asOf: st.lastOk === null ? null : clockS(asOfMs()) });
+    openQuestion();
   }
 
   /* ---- connection chrome: dot, reason, banner ---- */
@@ -2988,6 +2989,26 @@ function createApp(env) {
     try { return decodeURIComponent(m[1]); } catch (e) { return null; }
   }
 
+  /* SPEC-0848: `#/q/<ESC-id>` (a tapped notification) opens that question's preview */
+  var wantQuestion = null;
+  function routeQuestion() {
+    var m = /^#\/q\/([^&\/]+)$/.exec(String(env.location.hash || ""));
+    wantQuestion = null;
+    if (!m) return;
+    try { wantQuestion = decodeURIComponent(m[1]); } catch (e) { return; }
+    openQuestion();
+  }
+  /* Waits for a snapshot. An old one (`marked`) that lacks the question may only be behind: the
+     next one decides. The fragment is dropped, so a reload does not reopen it. */
+  function openQuestion() {
+    if (wantQuestion === null || !home.view()) return;
+    var key = "esc:" + wantQuestion;
+    if (marked() && homeLib.previewModel(key, home.view()).gone) return;
+    wantQuestion = null;
+    env.history.replaceState(null, "", env.location.pathname + env.location.search);
+    home.open(key, true, true);
+  }
+
   function showViews(cid, onIdeas) {
     var here = !cid && !rd.open && ag.filters === null && !onIdeas;
     if (doc.body) doc.body.classList.toggle("home", here);
@@ -3007,7 +3028,11 @@ function createApp(env) {
     var cid = routeCid();
     var onIdeas = ideas.route(env.location.hash);      /* SPEC-0780: before the run page's title */
     showViews(cid, onIdeas);
-    if (cid === dv.cid) return;
+    if (cid !== dv.cid) turnDrill(cid, onIdeas);
+    routeQuestion();                                  /* once the home page is the one shown */
+  }
+
+  function turnDrill(cid, onIdeas) {
     if (!onIdeas) doc.title = cid ? cid + " \u00b7 nightwright" : "nightwright";     /* SPEC-0692 */
     closeTail();
     dv.cid = cid;

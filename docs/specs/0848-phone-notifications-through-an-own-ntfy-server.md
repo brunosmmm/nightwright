@@ -2,7 +2,7 @@
 id: SPEC-0848
 title: "Phone notifications through an own ntfy server"
 short_title: Phone notices through ntfy
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -210,24 +210,24 @@ snapshot says "No longer applicable". No layout changes.
 
 ## Acceptance criteria
 
-- [ ] Without a successful setup, the watcher sends nothing to any ntfy server and `nw dashboard
+- [x] Without a successful setup, the watcher sends nothing to any ntfy server and `nw dashboard
       status` says the channel is not set up.
-- [ ] `nw dashboard ntfy setup` lists what it will install and changes nothing when the answer is
+- [x] `nw dashboard ntfy setup` lists what it will install and changes nothing when the answer is
       no or `--dry-run` is given. Without a tailnet address it exits 2. A checksum mismatch
       installs nothing and leaves the channel off.
-- [ ] After setup, the generated config listens only on the own tailnet address, denies anonymous
+- [x] After setup, the generated config listens only on the own tailnet address, denies anonymous
       access, has no `upstream-base-url`, and the unit restarts on failure. The output names the
       URL, topic and user to enter in the app.
-- [ ] With a real ntfy server: anonymous publish and read are refused, `nw`'s token can publish
+- [x] With a real ntfy server: anonymous publish and read are refused, `nw`'s token can publish
       and cannot read, `phone` can read and cannot publish.
-- [ ] Neither the phone's password nor the token appears in command output, logs, argv,
+- [x] Neither the phone's password nor the token appears in command output, logs, argv,
       `status`, `server.yml`, `channel.json` or `last.json`.
-- [ ] The watcher sends a due decision or stuck item to ntfy with SPEC-0836's hold, repeat and
+- [x] The watcher sends a due decision or stuck item to ntfy with SPEC-0836's hold, repeat and
       grouping, also while Web Push is off. A failed send is retried and not marked sent.
-- [ ] A decision message has priority 4 and a message with stuck work has priority 5.
-- [ ] `click` follows the rule in *Watcher and message*, and `#/q/<id>` opens that question's
+- [x] A decision message has priority 4 and a message with stuck work has priority 5.
+- [x] `click` follows the rule in *Watcher and message*, and `#/q/<id>` opens that question's
       preview, or says it is no longer applicable.
-- [ ] `nw dashboard ntfy test` sends one message and exits 1 when it cannot. `nw dashboard status`
+- [x] `nw dashboard ntfy test` sends one message and exits 1 when it cannot. `nw dashboard status`
       shows the channel as described. `nw dashboard ntfy remove` removes the unit and the files.
 
 ## Test plan
@@ -255,6 +255,59 @@ snapshot says "No longer applicable". No layout changes.
 - **Regression guard:** `tests/test_dashboard_notify.py` and `tests/test_dashboard_push.py`, and
   the project's gates pass.
 
+### Test record (2026-12-28)
+
+`tests/test_dashboard_ntfy.py`, `tests/test_dashboard_ntfy_page.py` and
+`tests/test_dashboard_ntfy_e2e.py` (with the real server) passed: 56 tests.
+`tests/test_dashboard_notify.py` and `tests/test_dashboard_push.py` passed.
+`python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests
+were left to gating.
+
+Manual verification: `ntfy_setup.download` fetched ntfy 2.40.0 for x86_64 into a temporary
+directory and checked SHA-256
+`bd35242484a6603988a1cde2a456275b7d28dabdf1ae2d87ef95e9bdc9555879`; the end-to-end file passed
+with `NW_TEST_NTFY` set to that binary (not skipped). The aarch64 checksum
+`0285621249b7e2539a7d0df96c34c73cc324dd7bbba2bb188883077832e37df8` is the digest GitHub's release
+API reports; that archive was not downloaded. `systemd-analyze --user verify` accepted the
+generated unit. Not exercised: `setup` against this computer's real systemd and tailnet address,
+and a phone.
+
+- AC1: `test_dashboard_ntfy.py::test_without_a_channel_nothing_is_sent_and_status_says_so`,
+  `::test_status_shows_the_channel_and_its_problems`
+- AC2: `::test_declined_or_dry_run_changes_nothing`, `::test_preflight_refusals_exit_2_and_change_nothing`,
+  `::test_checksum_mismatch_installs_nothing`, `::test_setup_installs_the_server_users_and_channel`
+- AC3: `::test_setup_installs_the_server_users_and_channel`,
+  `::test_setup_names_the_linger_command_without_running_it`
+- AC4: `test_dashboard_ntfy_e2e.py::test_permissions_and_one_watcher_pass_read_back_as_the_phone`
+- AC5: `test_dashboard_ntfy.py::test_setup_installs_the_server_users_and_channel`,
+  `::test_a_failed_step_exits_1_names_it_and_leaves_the_channel_off`,
+  `::test_a_failed_send_is_not_marked_sent_and_is_retried`, `::test_status_shows_the_channel_and_its_problems`
+- AC6: `::test_hold_grouping_priority_repeat_and_click_with_web_push_off`,
+  `::test_a_failed_send_is_not_marked_sent_and_is_retried`
+- AC7: `::test_hold_grouping_priority_repeat_and_click_with_web_push_off`,
+  `::test_stuck_alone_has_the_stuck_title_and_priority_5`
+- AC8: `::test_click_and_message_cap`, `::test_no_click_without_a_listening_tailnet_listener`,
+  all of `test_dashboard_ntfy_page.py`
+- AC9: `test_dashboard_ntfy.py::test_the_test_command`, `::test_status_shows_the_channel_and_its_problems`,
+  `::test_remove`, `::test_remove_reports_a_failed_systemctl_and_still_removes`
+
+### As shipped
+
+- ntfy 2.40.0. Its `user`, `access` and `token` commands work without a terminal
+  (`NTFY_PASSWORD`), so no `auth-users` provisioning is used. They need the server to have started
+  once, which setup's order already does.
+- `click` is built on the `url` of the `tailnet` item (state `listening`) in `server.json`'s
+  `listeners`, never the top-level `url`. A single undecided-park stuck item also opens its
+  campaign.
+- A message is cut at 4000 bytes and sent as unescaped JSON: ntfy refuses a longer one unless
+  attachments are on.
+- `#/q/<id>`: a restored or held snapshot that lacks the question waits for the next one before
+  saying "No longer applicable". A preview with nothing on the page to stand by is centered in the
+  window.
+- `status` also reports a problem when the computer has no tailnet address at all.
+- Setup's notices (linger command, dashboard not running) are printed as designed, and
+  `docs/WORKFLOW.md` documents the commands, phone steps and priorities.
+
 ## Rollout / migration
 
 1. Nothing changes until the human runs `nw dashboard ntfy setup`. No data migration.
@@ -268,11 +321,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

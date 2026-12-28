@@ -638,3 +638,34 @@ reminded.
 `nw dashboard push test` sends a test push to every subscribed device and prints the node and
 HTTP status per device. Turning `push.enabled` off keeps the subscriptions and sends nothing.
 Keys, certificate and subscriptions live in `<data_dir>/agentic/dashboard/push/`.
+
+### Phone notifications through your own ntfy server (SPEC-0848)
+
+For an Android phone on the tailnet. nw runs its own ntfy server on this computer's tailnet
+address only (never `ntfy.sh`), and the dashboard publishes to it. It is off until set up, needs
+no config key and works with `push.enabled: false`.
+
+```bash
+nw dashboard ntfy setup [--port N] [--yes] [--dry-run] [--new-phone-password]
+nw dashboard ntfy test      # one test notification; exit 1 if it cannot be sent
+nw dashboard ntfy remove    # the nw-ntfy unit and <data_dir>/agentic/dashboard/ntfy/
+```
+
+`setup` lists what it installs (a pinned, checksummed ntfy release and the `nw-ntfy.service`
+user unit, port 8793) and asks first, then asks for the phone's password, which nw never keeps.
+It needs Linux (x86_64 or aarch64), a systemd user manager and a tailnet IPv4 address.
+
+On the phone:
+
+1. Install the ntfy app.
+2. Add a subscription with "use another server": the URL setup printed, topic `nightwright`,
+   user `phone` and the password you typed.
+3. Keep "instant delivery" on and exclude ntfy from battery optimization.
+4. Keep Tailscale connected (turn on always-on VPN).
+5. Run `nw dashboard ntfy test`.
+
+Priorities: a waiting decision arrives with priority 4 (high), stuck work with 5 (max). The
+message names what waits (each question's first line); a tap opens it on the dashboard
+(`#/q/<ESC-id>` or `#/c/<campaign>`). Holds, repeats and grouping are those of the notices above.
+Only a running dashboard sends. `nw dashboard status` shows the channel, and reports a stopped
+`nw-ntfy` unit or a changed tailnet address (run `setup` again) as a problem.

@@ -1,13 +1,13 @@
 """SPEC-0836: the dashboard's one watcher. Each pass reads current state (never the event
-stream), decides what waits on the human or is stuck, and sends at most one push per device and
-one desktop notice for it (and one of each for new mail). It writes only under
-`agentic/dashboard/`.
+stream), decides what waits on the human or is stuck, and sends at most one push per device, one
+desktop notice and one ntfy message (SPEC-0848) for it (and one push and one desktop notice for
+new mail). It writes only under `agentic/dashboard/`.
 
-A channel (`phone`, `desktop`) has its own sent times. It sends only when one of its items is
+A channel (`phone`, `desktop`, `ntfy`) has its own sent times. It sends only when one of its items is
 due, and the message then describes all of its items that are past their hold.
 
-SPEC-0842: unread mail to `human` is a second notice of its own on each channel, sent once. Each
-channel keeps the highest inbox `seq` it has dealt with."""
+SPEC-0842: unread mail to `human` is a second notice of its own on the `phone` and `desktop`
+channels, sent once. Each of them keeps the highest inbox `seq` it has dealt with."""
 from __future__ import annotations
 
 import datetime as dt
@@ -23,6 +23,7 @@ from .. import store
 from ... import notify as NT
 from ...render import warn
 from . import notify_settings, push_settings
+from . import ntfy as NF
 from . import push_store as PS
 
 RETRY_S = 60
@@ -34,17 +35,25 @@ def _now():
     return dt.datetime.now().astimezone()
 
 
-def _decision(key, hold, line=None):
-    return {"key": key, "stuck": False, "hold": hold, "line": line, "desktop": line is not None}
+def _decision(key, hold, line=None, text=None):
+    """`line` is the desktop notice's (None: no desktop notice); `text` is ntfy's."""
+    return {"key": key, "stuck": False, "hold": hold, "line": line, "desktop": line is not None,
+            "text": text or line}
 
 
 def _stuck(key, hold, line):
-    return {"key": key, "stuck": True, "hold": hold, "line": line, "desktop": True}
+    return {"key": key, "stuck": True, "hold": hold, "line": line, "desktop": True, "text": line}
+
+
+def _question_line(rec) -> str:
+    first = next(iter(str(rec.get("question") or "").strip().splitlines()), "")
+    return f"{rec['id']} {rec.get('campaign') or '-'}: {first}"[:NF.TEXT_MAX]
 
 
 def _escalations(cfg, now, confirm_s):
     # `_live` only reads: a stale record is left for a follower to withdraw
-    return [_decision(f"esc:{r['id']}", 0) for r in ESC.list_all(cfg, "open") if ESC._live(cfg, r)]
+    return [_decision(f"esc:{r['id']}", 0, text=_question_line(r))
+            for r in ESC.list_all(cfg, "open") if ESC._live(cfg, r)]
 
 
 def _parks(cfg, now, confirm_s):
@@ -89,10 +98,13 @@ def desktop_on(cfg) -> bool:
     return notify_settings(cfg)["desktop"] and ESC.settings(cfg)["notify"] == "auto"
 
 
+def title_of(items) -> str:
+    return "nightwright: " + ("decision waiting" if any(not i["stuck"] for i in items)
+                              else "the queue is stuck")
+
+
 def desktop_text(items) -> tuple[str, str]:
-    title = "nightwright: " + ("decision waiting" if any(not i["stuck"] for i in items)
-                               else "the queue is stuck")
-    return title, "\n".join(i["line"] for i in sorted(items, key=lambda i: i["stuck"]))
+    return title_of(items), "\n".join(i["line"] for i in sorted(items, key=lambda i: i["stuck"]))
 
 
 def mail_text(msgs) -> tuple[str, str]:
@@ -127,7 +139,8 @@ class Watcher:
     def run_pass(self) -> None:
         phone = push_settings(self.cfg)["enabled"] and bool(PS.subscriptions(self.cfg))
         desktop = desktop_on(self.cfg)
-        if not (phone or desktop):
+        ntfy = NF.channel(self.cfg) is not None
+        if not (phone or desktop or ntfy):
             return
         d = PS.push_dir(self.cfg)
         fd = os.open(d / "watch.lock", os.O_WRONLY | os.O_CREAT, 0o600)
@@ -136,11 +149,11 @@ class Watcher:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return                                  # another dashboard is sending
-            self._locked_pass(d / "watch.json", phone, desktop)
+            self._locked_pass(d / "watch.json", phone, desktop, ntfy)
         finally:
             os.close(fd)
 
-    def _locked_pass(self, path, phone, desktop):
+    def _locked_pass(self, path, phone, desktop, ntfy):
         cfg, now = self.cfg, self.clock()
         stamp = now.timestamp()
         state = PS.read_json(path, {})
@@ -163,6 +176,8 @@ class Watcher:
         channels = [("phone", items, self._push)] if phone else []
         if desktop:
             channels.append(("desktop", [i for i in items if i["desktop"]], self._desktop))
+        if ntfy:
+            channels.append(("ntfy", items, self._ntfy))
         every = remind_s(cfg)
         for name, mine, send in channels:
             held = [i for i in mine if stamp - seen[i["key"]]["first"] >= i["hold"]]
@@ -171,7 +186,7 @@ class Watcher:
             if not due or stamp < new["retry"].get(name, 0):
                 continue
             try:
-                ok = send(held)
+                ok = send(held, due)
             except Exception as e:                      # noqa: BLE001 - keep serving
                 self._warn(f"{name} send failed: {type(e).__name__}: {e}")
                 ok = False
@@ -222,7 +237,7 @@ class Watcher:
             else:
                 new["retry"][key] = stamp + RETRY_S
 
-    def _push(self, held) -> bool:
+    def _push(self, held, due) -> bool:
         payload = {"v": 1, "waiting": sum(not i["stuck"] for i in held),
                    "stuck": any(i["stuck"] for i in held)}
         return self._send_push(payload)
@@ -238,7 +253,7 @@ class Watcher:
                 self._warn(f"push to {r['node']} failed: {r['error']}")
         return any(r["ok"] for r in results)
 
-    def _desktop(self, held) -> bool:
+    def _desktop(self, held, due) -> bool:
         return self._notice(*desktop_text(held))
 
     def _desktop_mail(self, unread) -> bool:
@@ -249,6 +264,12 @@ class Watcher:
         out = NT.run_argv(argv, via, error, runner=self.runner)
         if not out["ok"]:
             self._warn(f"desktop notice failed: {out['error']}")
+        return out["ok"]
+
+    def _ntfy(self, held, due) -> bool:
+        out = NF.publish(self.cfg, NF.message(title_of(held), held, due, NF.click_base(self.cfg)))
+        if not out["ok"]:
+            self._warn(f"ntfy send failed: {out['error']}")
         return out["ok"]
 
     def _run(self):

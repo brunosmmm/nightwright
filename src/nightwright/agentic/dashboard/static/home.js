@@ -629,7 +629,8 @@ function createHome(h) {
 
   function mark(on) { var a = triggers[pv.key]; if (a) a.classList.toggle("on", on); }
 
-  function open(key, pinned) {
+  /* `linked` (SPEC-0848): opened from the address, so a question that is already closed says so */
+  function open(key, pinned, linked) {
     stopTimer();
     if (!view) return;
     var inside = pv.key !== null && $("h-pv").contains(doc.activeElement);
@@ -638,7 +639,7 @@ function createHome(h) {
     pv.shown = key;
     pv.key = anchor;
     pv.pinned = !!pinned;
-    fill(false);
+    fill(false, linked === true);
     if (pv.shown === null) return;
     mark(true);
     place();
@@ -666,8 +667,15 @@ function createHome(h) {
 
   function place() {
     var box = $("h-pv"), a = triggers[pv.key];
-    if (phone() || !a || !a.getBoundingClientRect) return;
-    var r = a.getBoundingClientRect(), w = box.offsetWidth || 400, hh = box.offsetHeight || 300, m = 8;
+    if (phone()) return;
+    var w = box.offsetWidth || 400, hh = box.offsetHeight || 300, m = 8;
+    if (!a) {       /* SPEC-0848: nothing on the page to stand by: the middle of the window */
+      css(box, "left", Math.max(m, (width() - w) / 2) + "px");
+      css(box, "top", Math.max(m, (height() - hh) / 2) + "px");
+      return;
+    }
+    if (!a.getBoundingClientRect) return;
+    var r = a.getBoundingClientRect();
     var x = r.left, y = r.bottom + 6, W = width(), H = height();
     if (y + hh > H - m) {
       if (r.top - hh - 6 >= m) y = r.top - hh - 6;
@@ -712,7 +720,7 @@ function createHome(h) {
   function keyOf(n) { return escOf(n) + (n.nwKey || tagOf(n) + ":" + n.textContent); }
 
   /* (re)builds the open preview; `keep`: typed text, ticks, focus and scroll stay */
-  function fill(keep) {
+  function fill(keep, linked) {
     var box = $("h-pv");
     var held = null, opened = {}, scroll = box.scrollTop, listScroll = 0;
     var had = keep && box.textContent !== "";
@@ -731,7 +739,7 @@ function createHome(h) {
     if (model.gone) {
       var id = pv.shown.slice(pv.shown.indexOf(":") + 1);
       var said = h.flash().filter(function (f) { return f.id === id; })[0];
-      if (pv.shown.indexOf("esc:") === 0 && (had || said)) {
+      if (pv.shown.indexOf("esc:") === 0 && (had || said || linked)) {
         nodes = [el("p", said ? "msg " + said.cls : "msg", said ? said.text : "No longer applicable"), foot()];
       }
     } else nodes = DRAW[model.kind] ? DRAW[model.kind](model) : null;

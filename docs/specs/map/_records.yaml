@@ -25,6 +25,9 @@ records:
   - name: Phone subscription
     where: dashboard folder
     fields: [which device, where to send]
+  - name: Phone channel
+    where: dashboard folder
+    fields: [server address, key for sending]
   - name: Event
     where: one stream for all items
     fields: [what a person or agent should notice]
@@ -47,4 +50,4 @@ rows:
   - [Idea, Spec, Queue item, Work suggestion]
   - [Question, Agent run, Step, Test result]
   - [~, ~, Event]
-  - [Skill load note, Phone subscription]
+  - [Skill load note, Phone subscription, Phone channel]
