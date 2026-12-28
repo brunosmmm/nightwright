@@ -71,6 +71,9 @@ saved before the idea is touched. A record that already has `passed` is not read
 
 **Closing the idea.**
 
+- The idea is closed only if its heading contains `[postmerge <campaign> <key>]` of the record.
+  An idea with this id and no marker is not written to; the record gets `closed: true`. The
+  marker is checked on the same entry that `close_idea` would write, and on a retry too.
 - If the idea has a campaign that is not terminal, it is not closed yet. A later tick closes it
   once that campaign is terminal. The wait is released either way.
 - If the idea is open (an active idea state), call `explore.close_idea(cfg, idea_id,
@@ -119,7 +122,7 @@ Ids can be reused: if the idea is found and its heading does not contain
 - [ ] The wait stays met after the closed idea is archived, and for a check idea that has a live
       campaign; that idea is closed only after the campaign is terminal.
 - [ ] An idea whose id matches a passed record but whose heading lacks the record's marker is
-      judged by the ordinary rules.
+      not closed or rewritten, and its waits are judged by the ordinary rules.
 - [ ] A check idea already closed by hand is not rewritten, and its wait is released.
 - [ ] A failing close yields one `major` `bookkeeping` finding, does not stop the tick or other
       campaigns, and succeeds on a later tick with the reason written.
@@ -132,7 +135,8 @@ Ids can be reused: if the idea is found and its heading does not contain
   - `tests/test_postmerge_checks.py`: a temporary repository with a base branch, a merged campaign
     with records, and real idea files. Cases: passed (closed, reason, record marks, note event),
     pending, failed then passed, uncommitted, other branch, other campaign id, `origin/<base>`
-    only, live campaign on the check idea, closed by hand, close failure and retry, one
+    only, live campaign on the check idea, reused id without the marker (idea file unchanged),
+    closed by hand, close failure and retry, one
     campaign's error not stopping another, result present before the first pass, and a tick that
     releases a waiting item.
   - `tests/test_idea_after.py`: the wait rule with a passed record (no idea campaign, archived
