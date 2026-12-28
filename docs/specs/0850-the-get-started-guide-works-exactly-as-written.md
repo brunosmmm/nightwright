@@ -24,8 +24,8 @@ A new user who follows `docs/product/guides/get-started.md` cannot finish it. Wh
   reports as a leftover placeholder once the spec is `accepted`. The guide also asks the reader to
   fill in three sections only, which leaves the template's other placeholders in place.
 - The README's install steps require `agentic.conductor.prices` and launch a conductor. The guide
-  does neither. Neither mentions the dashboard, and neither says that agents run with
-  `permission_mode: bypassPermissions` by default.
+  does neither. Neither mentions the dashboard, and neither says that the agents that change code
+  run with `permission_mode: bypassPermissions` by default.
 - The product page advertises `nw spec verify`, which refuses every spec of an outside project
   (`src/nightwright/verify.py`, SPEC-0117).
 - No test runs the documented commands, so the guide can go stale unnoticed.
@@ -60,7 +60,7 @@ picture: none
 For an outside project a missing epic means "no epic": nothing is refused, warned or reported as
 missing. The spec templates no longer carry a line that fails lint. The guide gives complete file
 contents and every command, the README agrees with it, and both name the dashboard and state the
-agents' permission mode. `nw spec verify` accepts outside specs. A test reads the commands from the
+permission mode of the agents that change code. `nw spec verify` accepts outside specs. A test reads the commands from the
 guide and runs them in an isolated home.
 
 This replaces two earlier rules for outside projects only: the epic-link refusal of SPEC-0726 and
@@ -74,8 +74,10 @@ SPEC-0730, and SPEC-0117's refusal of outbound ids. The rest of those specs stan
   it) and the spec's `project` is an outside project, return `(None, [])`. Nothing is written to
   the idea, so a Breakdown line added later does not conflict with a stored `none`. The scaffolded
   spec gets `parent: none` as `specs._idea_parent` already does.
-- This covers `nw spec new --from-idea`, `nw spec reserve --from-idea` and `nw queue add` of an
-  idea, which share the function.
+- This covers `nw spec new --from-idea`, `nw spec reserve --specs-dir DIR --from-idea` and
+  `nw queue add` of an idea, which share the function.
+- Without `--specs-dir` the reserved number is one of nightwright's own specs, so the epic rule of
+  nightwright's own project still applies.
 - Unchanged for outside projects: a given or stored epic that does not exist, conflicting epics,
   and the `source_idea` / `parent` keys required in a spec's front matter.
 - `identity.py`, the link check behind `nw links check`: no `missing_epic` entry for a record whose
@@ -103,15 +105,20 @@ portable specs stays.
 Keep its five steps and change what stops a reader:
 
 - **Before you begin:** the repository has a GitHub remote (the `pr` policy pushes to it). A short
-  paragraph states that agents run with `permission_mode: bypassPermissions` by default, so they
-  can run any command as the reader's user without asking, and that `agents.permission_mode` in
-  `.nw/project.yaml` accepts `dontAsk` or `acceptEdits` instead.
-- **Setup:** commands for any directory the later steps need.
+  paragraph says: "The agents that change your code (such as the implementer) run with
+  `permission_mode: bypassPermissions` by default, so they can run any command as your user without
+  asking. `agents.permission_mode` in `.nw/project.yaml` accepts `dontAsk` or `acceptEdits` for
+  them instead. Reviewers are read-only and do not use this setting."
+- **Setup:** commands for any directory the later steps need. Setup says that `nw doctor` reports
+  `agentic.prices` until prices are set, and that this matters only for launching the conductor or
+  a steward.
 - **Spec:** the markdown block is the whole body below the front matter, with `Context`,
   `Decision`, `Acceptance criteria`, `Test plan` and `Definition of done`, and the reader replaces
   the scaffolded body with it. `nw spec lint ACME-0001` follows. One sentence says what to do when
   the review answers `revise`.
-- **Commit:** the `git` commands that commit `.nw/project.yaml` and the exported spec.
+- **Commit and push:** the `git` commands that commit `.nw/project.yaml` and the exported spec on
+  the main branch and push it to `origin`, because with the `pr` policy a campaign starts from
+  `origin/main`.
 - **Queue:** `nw queue add ACME-0001` (the dry run) before the `--yes` form.
 - **After the merge:** pull, then `nw spec verify ACME-0001`.
 - **Dashboard:** `nw dashboard install` for systems with systemd, and `nw serve --dashboard` run in
@@ -123,7 +130,8 @@ Keep its five steps and change what stops a reader:
 
 "Install and start working" uses the same configuration keys and the same order as the guide, lists
 the conductor and steward as optional with the prices requirement there, shows the two dashboard
-routes, states the permission mode as the guide does, and points to the guide.
+routes, states the permission mode with the same paragraph as the guide (limited to the agents
+that change code), and points to the guide.
 
 ### Guide test (`tests/test_get_started_guide_e2e.py`)
 
@@ -132,6 +140,10 @@ routes, states the permission mode as the guide does, and points to the guide.
   `~/src/acme` with a first commit, sets a git identity, and uses the fake persona runner
   (`NW_AGENTIC_FAKE_SCRIPT`) to answer `nw spec review` with `approve`. It needs no network,
   `claude` or `gh`.
+- The example repository has a local bare repository as `origin`, so the guide's `git push` runs
+  without network.
+- `nw doctor --fix-hints` is run, and its exit status is not checked, because it reports on the
+  host's tools and on optional settings; the test fails only if it crashes.
 - It reads the fenced blocks of the guide: `yaml` blocks become the config file and the edited keys
   of `.nw/project.yaml`, the `markdown` block becomes the spec body, and every command line of the
   `bash` blocks is run in the guide's order with the worktree's `nightwright`. Setting
@@ -157,13 +169,17 @@ routes, states the permission mode as the guide does, and points to the guide.
 
 ## Acceptance criteria
 
-- [ ] In an isolated home, the guide's commands and file contents, used in order, succeed up to and
-      including `nw queue add ACME-0001` (a dry run) and `nw queue add ACME-0001 --yes`.
+- [ ] In an isolated home, the guide's commands and file contents, used in order, succeed
+      (`nw doctor` may report findings) up to and including `nw queue add ACME-0001` (a dry run) and
+      `nw queue add ACME-0001 --yes`, and after the guide's commit and push, `origin/main` holds
+      `.nw/project.yaml` with the guide's gate and the exported spec.
 - [ ] A new idea of an outside project with no epic is promoted by `nw spec new --from-idea` and
-      `nw spec reserve --from-idea`, and queued by `nw queue add`, with no epic refusal or warning.
+      `nw spec reserve --specs-dir DIR --from-idea`, and queued by `nw queue add`, with no epic
+      refusal or warning.
       The spec has `parent: none` and the idea gets no `:EPIC:`.
-- [ ] The same idea in nightwright's own project is still refused, and an outside idea with an
-      unknown or conflicting epic is still refused.
+- [ ] The same idea in nightwright's own project is still refused, as is an outside idea with an
+      unknown or conflicting epic, and `nw spec reserve --from-idea` without `--specs-dir` for an
+      outside idea with no epic.
 - [ ] `nw links check` reports no `missing_epic` for an outside project, and still reports it for
       nightwright's own.
 - [ ] A spec scaffolded from either template has no `# milestone: "M?` line, and the guide's
@@ -171,8 +187,10 @@ routes, states the permission mode as the guide does, and points to the guide.
 - [ ] `nw spec verify ACME-0001` audits the copy in the project's repo, or the outbox copy when
       there is none, and `--strict` exits 1 when a mechanical check fails.
 - [ ] The guide and the README both show `nw dashboard install` and `nw serve --dashboard`, state
-      that agents run with `bypassPermissions` by default and how to change it, and describe the
-      conductor as optional with `agentic.conductor.prices` needed to launch it.
+      that the agents that change code run with `bypassPermissions` by default and how to change it,
+      and describe the conductor as optional with `agentic.conductor.prices` needed to launch it.
+- [ ] The guide says that `nw doctor` reports `agentic.prices` until prices are set, and that this
+      matters only for launching the conductor or a steward.
 - [ ] The test fails when the guide gains a command that is neither run nor listed, or the README's
       install section gains an `nw` command that the guide and the list lack.
 
@@ -182,9 +200,12 @@ routes, states the permission mode as the guide does, and points to the guide.
   - New `tests/test_get_started_guide_e2e.py`, with `pytestmark = pytest.mark.integration`: the
     guide walk and README check of *Design*; the finished spec passes `nw spec lint`; the
     dashboard answers on loopback; assertions on the permission mode, dashboard and conductor
-    statements in both files; the check of unlisted commands, exercised on a sample text.
+    statements in both files and on the `agentic.prices` sentence in the guide; the check of
+    unlisted commands, exercised on a sample text; `.nw/project.yaml` and the exported spec on
+    `origin/main` of the bare repository.
   - `tests/test_queue_add_links.py`: outside and own project with no epic, through `queue add`,
-    `spec new` and `spec reserve`; unknown and conflicting epics still refused.
+    `spec new` and `spec reserve --specs-dir`; unknown and conflicting epics, and an outside idea
+    through `spec reserve` without `--specs-dir`, still refused.
   - `tests/test_links_check.py`: `missing_epic` by project.
   - `tests/test_verify.py`: replace `test_verify_outbound_refused` with tests of the repo copy, the
     outbox fallback, an unknown outbound id and `--strict`.
