@@ -306,7 +306,7 @@ hooks. Sessions started afterwards are noted. No data moves.
 
 ## Split remainders
 
-- Tell a session that a plugin skill it loaded has changed — a skill that comes from an agent plugin (`plugin:skill`) has no file in a user or project skill folder, so its loads are not noted (needs: this)
+- IDEA-2039 — Tell a session that a plugin skill it loaded has changed — a skill that comes from an agent plugin (`plugin:skill`) has no file in a user or project skill folder, so its loads are not noted (needs: this)
 
 ## Post-merge checks
 
