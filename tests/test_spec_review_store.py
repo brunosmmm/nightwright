@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 
 from test_agentic_e2e import SPEC_ACCEPTED, make_cfg, make_repo, run_cli, script, write_review
+from nightwright.agentic import runproc as RP
 from nightwright.agentic import spec_review as SR
+from nightwright.agentic.runner import RunResult, parse_result
 
 pytestmark = pytest.mark.fast
 
@@ -432,3 +434,115 @@ def test_check_admissible_revise_unapplied_outbound_still_refused(tmp_path):
     write_review(cfg, spec, "PROJ-0001", "revise")
     with pytest.raises(ValueError, match=r"PROJ-0001: .*not applied yet \(the text is unchanged"):
         SR.check_admissible(cfg, spec, "PROJ-0001")
+
+
+# ---- SPEC-0854: a failed review says why and what to do next ------------------------------------
+
+class _Ran:
+    """A runner whose run ended as these streams say, parsed as a real run's are."""
+
+    def __init__(self, stdout="", stderr="", *, exit_code=1, timed_out=False):
+        self.stdout, self.stderr = stdout, stderr
+        self.exit_code, self.timed_out = exit_code, timed_out
+
+    def run(self, req):
+        self.req = req
+        req.run_dir.mkdir(parents=True, exist_ok=True)
+        if self.stderr is not None:                  # None: no stderr.log to read
+            (req.run_dir / "stderr.log").write_text(self.stderr)
+        parsed = parse_result(self.stdout, req.json_schema, exit_code=self.exit_code)
+        if self.timed_out:
+            parsed["is_error"] = True
+        return RunResult(exit_code=self.exit_code, timed_out=self.timed_out, interrupted=False,
+                         duration_s=1.0, raw_path=req.run_dir / "result.json", **parsed)
+
+
+def _failed(tmp_path, monkeypatch, ran):
+    repo, cfg = _setup(tmp_path, [])
+    monkeypatch.setattr(SR, "select_runner", lambda cfg, runner=None: ran)
+    r = run_cli(cfg, monkeypatch, ["spec", "review", "SPEC-0001"])
+    assert r.exit_code != 0, r.output
+    assert SR.latest_review(cfg, "SPEC-0001", _spec(repo)) is None      # nothing stored
+    said = " ".join(r.output.split())
+    assert f"(run folder: {ran.req.run_dir})" in "".join(r.output.split("\n"))
+    return said
+
+
+def _result_event(text, **kw):
+    return json.dumps({"type": "result", "is_error": True, "result": text, **kw})
+
+
+AGAIN = "Next: run `nw doctor`, then `nw spec review SPEC-0001` again"
+
+
+def test_missing_claude_names_the_reason_and_the_install_step(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(home)}
+    if RP.resolve_claude(env):
+        pytest.skip("a claude is installed system-wide")
+    repo, cfg = _setup(tmp_path, [])
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("NW_AGENTIC_RUNNER", "claude")
+    r = run_cli(cfg, monkeypatch, ["spec", "review", "SPEC-0001"])
+    assert r.exit_code != 0, r.output
+    said = " ".join(r.output.split())
+    assert "spec review of SPEC-0001 failed: " in said and "claude not found" in said
+    assert ("Next: install Claude Code (https://docs.anthropic.com/en/docs/claude-code), run "
+            "`nw doctor`, then `nw spec review SPEC-0001`") in said
+
+
+def test_launch_error_result_gets_the_install_step(tmp_path, monkeypatch):
+    said = _failed(tmp_path, monkeypatch,
+                   _Ran(_result_event("claude not found on PATH or in the standard install dirs")))
+    assert "claude not found" in said
+    assert ("Next: install Claude Code (https://docs.anthropic.com/en/docs/claude-code), run "
+            "`nw doctor`, then `nw spec review SPEC-0001` (run folder: ") in said
+
+
+def test_failed_review_prints_the_runs_reason(tmp_path, monkeypatch):
+    said = _failed(tmp_path, monkeypatch, _Ran(_result_event("API Error: quota exceeded.\n\n")))
+    assert f"spec review of SPEC-0001 failed: API Error: quota exceeded. {AGAIN}" in said
+
+
+def test_timed_out_review_prints_the_limit_not_the_cut_stream(tmp_path, monkeypatch):
+    stream = '{"type": "system"}\n{"type": "assistant", "mess'
+    ran = _Ran(stream, "noise on stderr", exit_code=-15, timed_out=True)
+    said = _failed(tmp_path, monkeypatch, ran)
+    assert f"timed out: no result within {ran.req.timeout_s} s. {AGAIN}" in said
+    assert '"type"' not in said and "noise" not in said
+
+
+def test_stream_without_a_result_falls_back_to_stderr(tmp_path, monkeypatch):
+    # longer than the tail: its first line is an event cut at its start
+    stream = '{"type": "assistant", "text": "' + "CUTEVENT " * 300 + '"}\n{"type": "user", "x'
+    said = _failed(tmp_path, monkeypatch, _Ran(stream, "Error: not logged in\n"))
+    assert f"failed: Error: not logged in. {AGAIN}" in said
+    assert "CUTEVENT" not in said and '"type"' not in said
+
+
+def test_stderr_only_failure_shows_that_text(tmp_path, monkeypatch):
+    said = _failed(tmp_path, monkeypatch, _Ran("", "boom: bad settings file\n"))
+    assert f"failed: boom: bad settings file. {AGAIN}" in said
+
+
+@pytest.mark.parametrize("stderr", ["", None])
+def test_failure_without_any_text_has_no_reason_part(tmp_path, monkeypatch, stderr):
+    said = _failed(tmp_path, monkeypatch, _Ran("", stderr))
+    assert f"spec review of SPEC-0001 failed. {AGAIN}" in said
+
+
+def test_long_reason_keeps_its_last_500_characters_on_one_line(tmp_path, monkeypatch):
+    said = _failed(tmp_path, monkeypatch,
+                   _Ran(_result_event("HEAD " + "x\n" * 600 + "the end")))
+    reason = said.split("failed: ", 1)[1].split(". Next:")[0]
+    assert reason.endswith("the end") and "HEAD" not in reason and len(reason) <= 500
+
+
+def test_schema_mismatch_has_no_reason_part(tmp_path, monkeypatch):
+    out = json.dumps({"type": "result", "is_error": False, "result": "prose",
+                      "structured_output": {"nope": 1}})
+    said = _failed(tmp_path, monkeypatch, _Ran(out, "stderr text", exit_code=0))
+    assert f"returned a verdict that does not match the schema. {AGAIN}" in said
+    assert "stderr text" not in said

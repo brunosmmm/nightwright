@@ -2272,7 +2272,7 @@ def spec_release_cmd(cfg, number, yes, specs_dir):
 @click.option("--to", type=click.Path(file_okay=False),
               help="destination repo path (default: configured outbox_targets[...])")
 @click.option("--force", is_flag=True,
-             help="overwrite existing owned/spliced content that differs")
+             help="overwrite content that differs from what nw wrote; export an unfinished spec")
 @click.option("--task-id", "task_id",
               help="pin allocated task id X.Y.Z when the scheme supports it (overrides frontmatter task_id)")
 @click.pass_obj
@@ -2316,7 +2316,8 @@ def spec_lint_cmd(cfg, outbound_ids, project, as_json, strict):
 
     No ids lints the whole outbox (narrow with --project). Errors exit 1; warnings only with
     --strict. Includes the resolved export scheme's own validation, so a spec that passes is
-    one a non-forced export accepts. Read-only. Internal SPEC-NNNN ids: tools/spec_lint.py.
+    one a non-forced export accepts, unless it has the `unfinished` warning (a spec before
+    `accepted` that still holds template text; export refuses it). Read-only. Internal SPEC-NNNN ids: tools/spec_lint.py.
 
     \b
     nw spec lint                      every outbound spec

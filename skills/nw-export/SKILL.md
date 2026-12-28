@@ -26,8 +26,12 @@ and ready to become a real artifact in the target project's own repo. When scaff
    (`--scheme`, `--emit`, `--to`, `--force`).
 5. Successful export advances the linked idea to **EXPORTED** (not PROMOTED — that is the
    internal generate path). Do **not** run `nw spec generate` on outbound ids.
-6. If the destination already has content this export owns, don't blindly pass `--force` —
-   understand why it diverged first (see SPEC-0016's non-clobbering guardrail below).
+6. Exporting again after an edit of the outbox spec needs no `--force` while the copy in the
+   target is exactly what `nw` last wrote there (SPEC-0854). `--force` is still needed for a copy
+   somebody changed (body or status), for a copy exported before `nw` recorded its hash in
+   `PROVENANCE.md`, and for an unfinished spec (a leftover template placeholder or prompt, or an
+   empty `- [ ] …` criterion), which export refuses. Don't pass it blindly — understand why the
+   copy diverged first (see SPEC-0016's non-clobbering guardrail below).
 
 ## Conventions / guardrails
 

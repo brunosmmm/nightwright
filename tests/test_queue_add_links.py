@@ -2,6 +2,7 @@
 Temporary repo, idea store and data dir; dates are set on both sides of the rule's day."""
 import json
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ import test_agentic_remainders as REM
 from nightwright import org as ORG
 from nightwright import org_write as OW
 from nightwright import spec_links
+from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import idea_actions as IA
@@ -383,3 +385,63 @@ def test_a_reserve_without_a_specs_dir_is_nightwrights_own(ctx, acme):
     r = run_cli(ctx.cfg, ctx.monkeypatch, ["spec", "reserve", "--from-idea", iid])
     assert r.exit_code != 0 and f"{iid} has no epic link" in flat(r), r.output
     assert ctx.epic_of(iid) is None
+
+
+# ---- SPEC-0854: a pull-request project without its git remote -----------------------------------
+
+def _merge(ctx, policy, remote=None):
+    path = ctx.repo / ".nw" / "project.yaml"
+    text = path.read_text()
+    assert "policy: merge" in text and "remote: origin" in text
+    path.write_text(text.replace("policy: merge", f"policy: {policy}")
+                    .replace("remote: origin", f"remote: {remote or 'origin'}"))
+
+
+@pytest.mark.parametrize("policy,remote", [("pr", None), ("draft-pr", "upstream")])
+@pytest.mark.parametrize("kind", ["spec", "idea"])
+@pytest.mark.parametrize("yes", [(), ("--yes",)])
+def test_add_without_the_remote_is_refused(ctx, policy, remote, kind, yes):
+    item = ctx.spec(2, LINKS) if kind == "spec" else ctx.idea(created=OLD)
+    _merge(ctx, policy, remote)
+    before = ctx.ideas_text() if kind == "idea" else None
+    r = ctx.add(item, *yes)
+    name = remote or "origin"
+    assert r.exit_code != 0, r.output
+    assert (f"`Meta-Tools` merges by `{policy}` but its repository has no git remote `{name}`; "
+            f"add it (`git remote add {name} <url>`) or set `merge.policy: merge` in "
+            "`.nw/project.yaml`") in flat(r)
+    assert ctx.campaigns() == []
+    if kind == "idea":
+        assert ctx.ideas_text() == before
+
+
+def test_add_refuses_each_item_of_a_batch_without_the_remote(ctx):
+    sid, iid = ctx.spec(2, LINKS), ctx.idea(created=OLD)
+    _merge(ctx, "pr")
+    r = ctx.add(sid, iid, "--yes", "--skip-invalid")
+    assert flat(r).count("no git remote `origin`") == 2, r.output
+    assert ctx.campaigns() == []
+
+
+@pytest.mark.parametrize("policy,remote", [("pr", "origin"), ("draft-pr", "upstream"),
+                                           ("merge", None)])
+@pytest.mark.parametrize("kind", ["spec", "idea"])
+def test_add_with_the_remote_or_merge_policy_is_accepted(ctx, policy, remote, kind):
+    item = ctx.spec(2, LINKS) if kind == "spec" else ctx.idea(created=OLD)
+    if remote:
+        _merge(ctx, policy, remote)
+        subprocess.run(["git", "-C", str(ctx.repo), "remote", "add", remote,
+                        "https://example.invalid/x.git"], check=True)
+    r = ctx.add(item)
+    assert r.exit_code == 0, r.output
+    r = ctx.add(item, "--yes")
+    assert r.exit_code == 0, r.output
+    assert len(ctx.campaigns()) == 1
+
+
+@pytest.mark.parametrize("error", [OSError("no git"), subprocess.TimeoutExpired("git", 10)])
+def test_a_remote_that_cannot_be_asked_counts_as_missing(tmp_path, monkeypatch, error):
+    def fail(*a, **k):
+        raise error
+    monkeypatch.setattr(P.subprocess, "run", fail)
+    assert P.missing_remote(tmp_path, {"merge": {"policy": "pr"}}) == "origin"

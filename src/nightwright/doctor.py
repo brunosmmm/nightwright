@@ -332,7 +332,8 @@ def check_completion(shell_env=None) -> dict:
 # ---- agentic -------------------------------------------------------------------------------
 
 def check_prices(cfg) -> dict:
-    """`agentic.prices`: every launch model has a price (the launch commands exit 1 without)."""
+    """`agentic.prices`: every launch model has a price (the launch commands exit 1 without).
+    With no price configured at all, a warning: only a launch needs them (SPEC-0854)."""
     from .agentic import launch
     id = "agentic.prices"
     if cfg is None:
@@ -341,7 +342,11 @@ def check_prices(cfg) -> dict:
     if not missing:
         return check(id, "ok", "conductor and steward models are priced")
     models = sorted({m for _, m in missing})
-    return check(id, "fail", "unpriced launch model: " + ", ".join(models),
+    status, summary = "fail", "unpriced launch model: " + ", ".join(models)
+    if not (((cfg.get("agentic") or {}).get("conductor") or {}).get("prices")):
+        status = "warn"
+        summary += " (prices are needed only to launch a conductor or a steward)"
+    return check(id, status, summary,
                  detail="; ".join(f"{role}: {model}" for role, model in missing)
                         + " (conductor-launch / steward-launch exit 1)",
                  fix="; ".join(f"set agentic.conductor.prices.{m} (a model prefix) in config.yaml"
@@ -675,6 +680,27 @@ def check_project_config(cfg, name, root) -> dict:
     return check(id, "ok", f"{len(loop)} loop / {len(close)} close gates")
 
 
+def check_project_remote(cfg, name, root) -> dict | None:
+    """`project.<Name>.remote`: a project that merges by pull request has its git remote
+    (SPEC-0854). None for any other project, or when its config does not load (`.config` says)."""
+    from .agentic import project as P
+    if not P.config_path(root).is_file():
+        return None
+    try:
+        doc = P.project_config(cfg, name)
+    except ValueError:
+        return None
+    policy = doc["merge"].get("policy")
+    if policy not in PR_POLICIES:
+        return None
+    id = f"project.{name}.remote"
+    remote = P.missing_remote(root, doc)
+    if remote:
+        return check(id, "fail", f"merges by {policy} but has no git remote {remote}",
+                     detail=str(root), fix=P.remote_fix(remote))
+    return check(id, "ok", f"git remote {doc['merge'].get('remote') or 'origin'} exists")
+
+
 def check_project_profiles(cfg, name, root) -> dict:
     """`project.<Name>.profiles`: every visible profile and the default resolve (SPEC-0237)."""
     from .agentic import profiles
@@ -826,6 +852,9 @@ def run(cfg, *, project=None, config_error=None, which=None, run_cmd=None,
     for name, root in roots:
         out.append(_safe(f"project.{name}.config", check_project_config, cfg, name, root))
         out.append(_safe(f"project.{name}.profiles", check_project_profiles, cfg, name, root))
+        remote = _safe(f"project.{name}.remote", check_project_remote, cfg, name, root)
+        if remote:                              # only a pull-request project has the check
+            out.append(remote)
     for name, err in root_errors:
         out.append(check(f"project.{name}.config", "fail", "research root did not resolve",
                          detail=err, fix="see install.checkout / `nw projects`"))

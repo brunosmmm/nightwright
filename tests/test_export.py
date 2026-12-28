@@ -7,6 +7,7 @@ real docs/outbox/. A dedicated test also asserts the internal tools/spec_lint.py
 real docs/specs/ is unaffected by anything under docs/outbox/."""
 import importlib.util
 import pathlib
+import re
 import shutil
 import subprocess
 
@@ -15,9 +16,11 @@ from zoneinfo import ZoneInfo
 
 from nightwright import export as E
 from nightwright import org_write as W
+from nightwright import specmeta
 from nightwright import specs as S
 from nightwright.cli import cli
 from nightwright.org import load_tasks
+from outbound_fixtures import finish_text
 import pytest
 
 pytestmark = pytest.mark.fast
@@ -41,7 +44,8 @@ def _cfg(tmp_path, outbox_targets=None):
     data.mkdir()
     specs_dir = tmp_path / "specs"
     specs_dir.mkdir()
-    shutil.copy(REAL_SPECS / "TEMPLATE.md", specs_dir / "TEMPLATE.md")
+    # SPEC-0854: export refuses the bare template, so scaffold from a filled one
+    (specs_dir / "TEMPLATE.md").write_text(finish_text((REAL_SPECS / "TEMPLATE.md").read_text()))
     outbox = tmp_path / "outbox"
     return {"org_files": [str(org)], "org_todo_keywords": ["TODO", "|", "DONE"],
             "org_idea_keywords": ["IDEA", "INCUBATE", "SPECCED", "|", "PROMOTED", "EXPORTED",
@@ -771,3 +775,187 @@ def test_pull_status_raises_original_error_when_nowhere_to_be_found(tmp_path):
         assert False, "expected ValueError"
     except ValueError as e:
         assert "portable spec not found at" in str(e)
+
+
+# ---- SPEC-0854: an unfinished spec is not exported ----------------------------------------------
+
+def _real(tmp_path, **kw):
+    """A cfg that scaffolds from the real, unfilled template."""
+    cfg = _cfg(tmp_path, **kw)
+    shutil.copy(REAL_SPECS / "TEMPLATE.md", pathlib.Path(cfg["specs_dir"]) / "TEMPLATE.md")
+    return cfg
+
+
+def _new(cfg, project="acme"):
+    return S.scaffold_outbound(cfg, project, title="Adversarial reviewer")
+
+
+def _set_section(path, name, text):
+    new, n = re.subn(rf"(?ms)^(## {re.escape(name)}\n\n).*?(?=^## |\Z)",
+                     lambda m: m.group(1) + text + "\n\n", path.read_text(), count=1)
+    assert n == 1, name
+    path.write_text(new)
+
+
+@pytest.mark.parametrize("scheme", ["nw-native", "plain-md"])
+def test_export_refuses_a_fresh_scaffold_and_writes_nothing(tmp_path, scheme):
+    cfg = _real(tmp_path)
+    path, outbound_id = _new(cfg)
+    target = tmp_path / "target-repo"
+    with pytest.raises(ValueError, match=r"unfinished spec — line \d+ is"):
+        E.export_spec(cfg, outbound_id, scheme=scheme, to=str(target))
+    assert not target.exists()
+    assert not (path.parent / "PROVENANCE.md").exists()
+
+
+@pytest.mark.parametrize("section,text", [
+    ("Context", "<Why are we doing this?>"),
+    ("Decision", "<State it as a decision.>"),
+    ("Design", "<The how: modules, data shapes,\nfile_path:line where useful.>"),
+    ("Rollout / migration", "<Ordered steps. Data moves.>"),
+    ("Acceptance criteria", "- [ ] …"),
+    ("Goals / Non-goals", "- …"),
+])
+def test_export_refuses_one_leftover_in_a_section(tmp_path, section, text):
+    cfg = _cfg(tmp_path)
+    path, outbound_id = _new(cfg)
+    _set_section(path, section, text)
+    line = path.read_text().splitlines().index(text.splitlines()[0]) + 1
+    with pytest.raises(ValueError, match=f"line {line} is"):
+        E.export_spec(cfg, outbound_id, to=str(tmp_path / "target-repo"))
+    assert not (tmp_path / "target-repo").exists()
+
+
+def test_export_force_writes_an_unfinished_spec_with_a_warning(tmp_path, capsys):
+    cfg = _real(tmp_path)
+    _, outbound_id = _new(cfg)
+    dest_spec, _ = E.export_spec(cfg, outbound_id, to=str(tmp_path / "target-repo"), force=True)
+    assert dest_spec.exists()
+    assert "unfinished spec — line" in " ".join(capsys.readouterr().err.split())
+
+
+def test_export_accepts_a_finished_draft_keeping_clock_log_and_done_prompts(tmp_path):
+    cfg = _cfg(tmp_path)
+    path, outbound_id = _new(cfg)
+    text = path.read_text()
+    assert "status: draft" in text
+    assert "<Supplemental wall-time" in text and "<Loop-closure checklist" in text
+    dest_spec, _ = E.export_spec(cfg, outbound_id, to=str(tmp_path / "target-repo"))
+    assert dest_spec.exists()
+
+
+@pytest.mark.parametrize("body", [
+    "```\n<The how: modules.>\n- [ ] …\n```",     # fenced
+    "<br>",                                       # not a capital, no space
+    "<Details>",                                  # no space
+    "<div class=x>a</div>",                       # lowercase
+    "Text <Not a prompt here> and more.",         # not the whole paragraph
+    "- [ ] Lists … and more",
+])
+def test_unfinished_ignores_what_is_not_a_template_prompt(body):
+    assert specmeta.unfinished(f"## Acceptance criteria\n\n{body}\n") is None
+
+
+def test_unfinished_reports_the_earliest_line():
+    text = "## Design\n\n<The how: x.>\n\n## Acceptance criteria\n\n- …\n"
+    assert specmeta.unfinished(text)[0] == 3
+
+
+# ---- SPEC-0854: exporting again over nw's unedited copy -----------------------------------------
+
+def _exported(tmp_path):
+    cfg = _cfg(tmp_path)
+    src, outbound_id = _new(cfg)
+    target = str(tmp_path / "target-repo")
+    dest, _ = E.export_spec(cfg, outbound_id, to=target)
+    return cfg, src, outbound_id, target, dest
+
+
+def _edit_source(src, old="## Decision\n\nFilled in.", new="## Decision\n\nChanged."):
+    text = src.read_text()
+    assert old in text
+    src.write_text(text.replace(old, new, 1))
+
+
+def _provenance(src):
+    return src.parent / "PROVENANCE.md"
+
+
+def test_reexport_after_an_edit_overwrites_the_unedited_copy(tmp_path):
+    cfg, src, outbound_id, target, dest = _exported(tmp_path)
+    assert f"`{dest}` (sha256:" in _provenance(src).read_text()
+    _edit_source(src)
+    _edit_source(src, "status: draft", "status: accepted")
+    E.export_spec(cfg, outbound_id, to=target)
+    text = dest.read_text()
+    assert "Changed." in text and "status: accepted" in text
+    _edit_source(src, "Changed.", "Changed twice.")          # the new hash was recorded
+    E.export_spec(cfg, outbound_id, to=target)
+    assert "Changed twice." in dest.read_text()
+
+
+@pytest.mark.parametrize("old,new", [("Filled in.", "Target wrote this."),
+                                     ("status: draft", "status: in-progress")])
+def test_reexport_refuses_a_copy_the_target_changed_when_the_source_changed(tmp_path, old, new):
+    cfg, src, outbound_id, target, dest = _exported(tmp_path)
+    dest.write_text(dest.read_text().replace(old, new, 1))
+    edited = dest.read_text()
+    _edit_source(src)
+    with pytest.raises(ValueError, match="different provenance"):
+        E.export_spec(cfg, outbound_id, to=target)
+    assert dest.read_text() == edited
+
+
+def test_reexport_keeps_target_status_and_records_no_hash_for_it(tmp_path):
+    cfg, src, outbound_id, target, dest = _exported(tmp_path)
+    dest.write_text(dest.read_text().replace("status: draft", "status: in-progress", 1))
+    E.export_spec(cfg, outbound_id, to=target)
+    assert "status: in-progress" in dest.read_text()
+    assert f"`{dest}` (sha256:" not in _provenance(src).read_text().splitlines()[-1]
+    # the latest line naming the path has no hash, so the earlier one does not count
+    _edit_source(src)
+    with pytest.raises(ValueError, match="different provenance"):
+        E.export_spec(cfg, outbound_id, to=target)
+
+
+def test_reexport_refuses_a_copy_with_no_recorded_hash(tmp_path):
+    cfg, src, outbound_id, target, dest = _exported(tmp_path)
+    log = _provenance(src)
+    log.write_text(re.sub(r" \(sha256:[0-9a-f]{16}\)", "", log.read_text()))
+    _edit_source(src)
+    with pytest.raises(ValueError, match="different provenance"):
+        E.export_spec(cfg, outbound_id, to=target)
+    # written once more with a render equal to the file, it is recorded again
+    _edit_source(src, "Changed.", "Filled in.")
+    E.export_spec(cfg, outbound_id, to=target)
+    _edit_source(src)
+    E.export_spec(cfg, outbound_id, to=target)
+    assert "Changed." in dest.read_text()
+
+
+def test_reexport_ignores_another_specs_provenance_line(tmp_path):
+    cfg, src, outbound_id, target, dest = _exported(tmp_path)
+    log = _provenance(src)
+    log.write_text(log.read_text().replace(f"— {outbound_id} [", "— ACME-0099 ["))
+    _edit_source(src)
+    with pytest.raises(ValueError, match="different provenance"):
+        E.export_spec(cfg, outbound_id, to=target)
+
+
+def test_reexport_skips_a_later_line_that_does_not_name_the_path(tmp_path):
+    cfg, src, outbound_id, target, dest = _exported(tmp_path)
+    E.export_spec(cfg, outbound_id, to=target, emit=["contract"])
+    E._log_sweep_miss(cfg, "acme", outbound_id, f"portable spec not found at {dest}")
+    _edit_source(src)
+    E.export_spec(cfg, outbound_id, to=target)
+    assert "Changed." in dest.read_text()
+
+
+def test_cli_spec_export_refuses_an_unfinished_spec(tmp_path, monkeypatch):
+    cfg = _real(tmp_path)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    _, outbound_id = _new(cfg)
+    target = tmp_path / "target-repo"
+    r = CliRunner().invoke(cli, ["spec", "export", outbound_id, "--to", str(target)])
+    assert r.exit_code != 0 and "unfinished spec" in r.output, r.output
+    assert not target.exists()

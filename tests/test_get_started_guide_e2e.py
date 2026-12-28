@@ -328,6 +328,6 @@ def test_both_pages_state_permissions_dashboard_and_conductor(page):
 
 
 def test_the_guide_explains_the_doctor_prices_finding():
-    assert ("It reports `agentic.prices` until prices are set; that matters only for launching "
+    assert ("It warns about `agentic.prices` until prices are set; that matters only for launching "
             "the conductor or a steward") in flat(GUIDE)
     assert "`nw doctor` checks" in flat(GUIDE)

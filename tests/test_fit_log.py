@@ -5,6 +5,7 @@ import pytest
 from click.testing import CliRunner
 
 from nightwright import export as E
+from outbound_fixtures import finish_text
 from nightwright import explore as EX
 from nightwright import org_write as W
 from nightwright import specs as S
@@ -24,7 +25,8 @@ def _cfg(tmp_path):
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
     for name in ("TEMPLATE.md", "TEMPLATE-epic.md"):
-        (specs / name).write_text((root / "docs" / "specs" / name).read_text())
+        # SPEC-0854: export refuses the bare template, so scaffold from a filled one
+        (specs / name).write_text(finish_text((root / "docs" / "specs" / name).read_text()))
     return {
         "org_files": [str(org)],
         "org_todo_keywords": ["TODO", "|", "DONE"],

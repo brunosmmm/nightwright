@@ -475,3 +475,38 @@ def test_a_broken_picture_block_is_error_picture(outbox_cli):
     assert not OL.lint_outbox(tmp_path).ok
     r = _run("--project", "acme")
     assert r.exit_code == 1 and "error [picture]" in r.output
+
+
+# ---- SPEC-0854: unfinished ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("status,severity", [("draft", "warning"), ("proposed", "warning"),
+                                             ("accepted", "error"), ("in-progress", "error"),
+                                             ("done", "error")])
+def test_unfinished_is_a_warning_before_accepted_and_an_error_from_it(tmp_path, status, severity):
+    text = _edit("status: accepted", f"status: {status}")
+    text = _edit("How.", "<The how: modules and\ndata shapes.>", text)
+    problems = [p for p in OL.lint_file(_spec(tmp_path, text=text)) if p.code == "unfinished"]
+    assert [p.severity for p in problems] == [severity]
+    assert "template prompt" in problems[0].message
+
+
+@pytest.mark.parametrize("status,codes", [("accepted", ["placeholder"]),
+                                          ("draft", ["unfinished"])])
+def test_unfinished_is_not_repeated_where_placeholder_reports_the_line(tmp_path, status, codes):
+    text = _edit("status: accepted", f"status: {status}")
+    text = _edit("Do it.", "<The chosen approach in a few sentences.>", text)
+    found = _codes(OL.lint_file(_spec(tmp_path, text=text)))
+    assert [c for c in found if c in ("placeholder", "unfinished")] == codes
+
+
+def test_unfinished_is_reported_beside_a_placeholder_on_another_line(tmp_path):
+    text = _edit("How.", "<The how: modules.>")
+    text = _edit("- [ ] done", "- …", text)
+    found = _codes(OL.lint_file(_spec(tmp_path, text=text)), "error")
+    assert [c for c in found if c in ("placeholder", "unfinished")] == ["placeholder",
+                                                                        "unfinished"]
+
+
+def test_lint_help_names_the_unfinished_warning():
+    r = CliRunner().invoke(cli, ["spec", "lint", "--help"])
+    assert "`unfinished` warning" in " ".join(r.output.split())

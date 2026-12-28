@@ -12906,6 +12906,15 @@ def refuse_set_epic_on_spec(spec_id, set_epic) -> None:
                          f"`parent:` line")
 
 
+def _refuse_missing_remote(project, root, pcfg) -> None:
+    """SPEC-0854: a campaign of a pull-request project without its remote would park when it
+    opens (`_open_start`), so it is not queued. No override."""
+    remote = P.missing_remote(root, pcfg)
+    if remote:
+        raise ValueError(f"`{project}` merges by `{pcfg['merge']['policy']}` but its repository "
+                         f"has no git remote `{remote}`; {P.remote_fix(remote)}")
+
+
 def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False,
              priority=None, split_origin=None, after=(), runner=None,
              lean_request=None, cohort=None, why=None, for_human=False,
@@ -12942,6 +12951,7 @@ def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False
         project = project or "Meta-Tools"
     pcfg = P.project_config(cfg, project)
     root = Path(pcfg["_root"])
+    _refuse_missing_remote(project, root, pcfg)
     if outbound:
         target = fm.get("target_spec_path")
         if not target or not Path(target).is_file():
@@ -13371,7 +13381,8 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
                   set_epic=None, links_index=None, by="human") -> dict:
     """`plan_add` for an idea (SPEC-0209): no writes. Refusals, first match wins: unknown idea,
     idea with a `:SPEC:`, closed idea, open campaign for the idea, unloadable project, epic link
-    (SPEC-0726; `set_epic` is an epic spec id or `none`)."""
+    (SPEC-0726; `set_epic` is an epic spec id or `none`). SPEC-0854: a pull-request project
+    without its git remote is refused after the project loads."""
     idea_id = (idea_id or "").strip()
     given = _plan_provenance(priority, why, for_human)                 # SPEC-0669
     priority = check_priority(PRIORITY_DEFAULT if priority is None else priority)
@@ -13397,6 +13408,7 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
     project, source = work_project(cfg, task, project, option="`--project`")    # SPEC-0849
     pcfg = P.project_config(cfg, project)
     root = Path(pcfg["_root"])
+    _refuse_missing_remote(project, root, pcfg)
     from .. import identity as ID
     write_epic, link_warnings = check_idea_links(                      # SPEC-0726
         (links_index or ID.LinksIndex(cfg)).get(), task, set_epic=set_epic, project=project)

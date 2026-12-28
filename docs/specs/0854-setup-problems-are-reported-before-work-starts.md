@@ -2,7 +2,7 @@
 id: SPEC-0854
 title: Setup problems are reported before work starts
 short_title: "Setup problems reported early"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-28
 updated: 2026-12-28

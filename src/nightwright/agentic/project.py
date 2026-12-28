@@ -696,6 +696,27 @@ def gates_for(project_cfg, tier=None) -> list:
     return [g for g in gates if gate_when(g) in (tier, "always")]
 
 
+def missing_remote(root, doc) -> str | None:
+    """SPEC-0854: the git remote a `pr` / `draft-pr` project merges through when `root` does not
+    have it (`merge.remote`, else `origin`, as in the queue's open), else None. No network."""
+    mcfg = (doc or {}).get("merge") or {}
+    if mcfg.get("policy") not in ("pr", "draft-pr"):
+        return None
+    remote = mcfg.get("remote") or "origin"
+    try:
+        r = subprocess.run(["git", "-C", str(root), "remote", "get-url", remote],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return remote
+    return None if r.returncode == 0 else remote
+
+
+def remote_fix(remote) -> str:
+    """The two ways out of a `missing_remote`."""
+    return (f"add it (`git remote add {remote} <url>`) or set `merge.policy: merge` in "
+            f"`.nw/project.yaml`")
+
+
 def config_path(repo_root):
     return Path(repo_root) / CONFIG_RELPATH
 

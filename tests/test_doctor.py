@@ -556,10 +556,54 @@ def test_exit_codes_warn_only_then_missing_price(home, tmp_path, monkeypatch):
     doc = json.loads(r.output)
     assert doc["counts"]["warn"] > 0 and doc["counts"]["fail"] == 0, doc
     assert r.exit_code == 0
-    write_config(home, timezone=False, prices=False)
+    write_config(home, timezone=False, prices=False)                    # SPEC-0854: none priced
+    r = invoke("--json")
+    assert r.exit_code == 0, r.output
+    prices = by_id(json.loads(r.output)["checks"])["agentic.prices"]
+    assert prices["status"] == "warn" and "only to launch" in prices["summary"] and prices["fix"]
+    write_config(home, "agentic:\n  conductor:\n    prices: {}\n", timezone=False, prices=False)
+    r = invoke("--json")
+    assert r.exit_code == 0, r.output
+    assert by_id(json.loads(r.output)["checks"])["agentic.prices"]["status"] == "warn"
+    write_config(home, "agentic:\n  conductor:\n    prices:\n      other-: {input: 1, output: 2}\n",
+                 timezone=False, prices=False)                          # configured, and missed
     r = invoke("--json")
     assert r.exit_code == 1
     assert by_id(json.loads(r.output)["checks"])["agentic.prices"]["status"] == "fail"
+
+
+# ---- SPEC-0854: the git remote of a pull-request project ---------------------------------------
+
+@pytest.mark.parametrize("policy,remote", [("pr", None), ("draft-pr", "upstream")])
+def test_project_remote_fails_without_it_and_is_ok_with_it(home, tmp_path, policy, remote):
+    repo = tmp_path / "foo"
+    (repo / ".nw").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    extra = f", remote: {remote}" if remote else ""
+    (repo / ".nw" / "project.yaml").write_text(
+        project_yaml("Foo") + f"merge: {{policy: {policy}{extra}}}\n")
+    cfg = write_config(home, f"outbox_targets:\n  Foo: {{repo_path: {repo}}}\n")
+    name = remote or "origin"
+    t = Tools()
+    c = by_id(D.run(cfg, which=t.which, run_cmd=t.run))["project.Foo.remote"]
+    assert c["status"] == "fail" and name in c["summary"]
+    assert f"git remote add {name} <url>" in c["fix"] and "merge.policy: merge" in c["fix"]
+    subprocess.run(["git", "-C", str(repo), "remote", "add", name,
+                    "https://example.invalid/x.git"], check=True)
+    c = by_id(D.run(cfg, which=t.which, run_cmd=t.run))["project.Foo.remote"]
+    assert c["status"] == "ok" and name in c["summary"] and c["fix"] is None
+
+
+@pytest.mark.parametrize("merge", ["", "merge: {policy: merge}\n",
+                                   "merge: {policy: bogus}\n"])   # `.config` reports it
+def test_project_remote_is_not_checked_for_a_merge_project(home, tmp_path, merge):
+    repo = tmp_path / "foo"
+    (repo / ".nw").mkdir(parents=True)
+    (repo / ".nw" / "project.yaml").write_text(project_yaml("Foo") + merge)
+    cfg = write_config(home, f"outbox_targets:\n  Foo: {{repo_path: {repo}}}\n")
+    t = Tools()
+    ids = set(by_id(D.run(cfg, which=t.which, run_cmd=t.run)))
+    assert "project.Foo.config" in ids and "project.Foo.remote" not in ids
 
 
 def test_malformed_config_reported_not_raised(home):

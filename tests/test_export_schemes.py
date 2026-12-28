@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from nightwright import export as E
 from nightwright import export_schemes as ES
 from nightwright import specs as S
+from outbound_fixtures import finish
 
 pytestmark = pytest.mark.fast
 
@@ -92,6 +93,7 @@ def test_registry_get_returns_registered_scheme():
 def test_nw_native_is_default_and_matches_spec0015_shape(tmp_path):
     cfg = _cfg(tmp_path)
     src_path, outbound_id = _scaffold(cfg, "acme", "Adversarial reviewer")
+    finish(src_path)
     target = tmp_path / "target-repo"
 
     dest_spec, dest_contract = E.export_spec(cfg, outbound_id, to=str(target))
@@ -137,6 +139,7 @@ def _feature_fixture(cfg, tmp_path, task_base="1.2"):
         ["- **Automated tests:** `uv run pytest tests/test_review.py`",
          "- **Manual verification:** run `nw review --fix` and confirm no crash.",
          "- **Regression guard:** `uv run pytest` full suite green."])
+    finish(path)
     return path, outbound_id
 
 
@@ -181,6 +184,7 @@ def test_template_scheme_validate_blocks_missing_required_field(tmp_path):
 def test_nw_native_ignores_task_id(tmp_path):
     cfg = _cfg(tmp_path)
     path, outbound_id = _scaffold(cfg, "acme", "Native ignore pin")
+    finish(path)
     text = path.read_text()
     path.write_text(text.replace("---\n", "---\ntask_id: \"1.3.2\"\n", 1)
                     if "task_id:" not in text
@@ -526,3 +530,48 @@ def test_canonical_bullets_blank_line_resets_continuation():
     goals, non_goals = _split_goals(text)
     assert goals == ["First goal."]
     assert non_goals == ["First non-goal."]
+
+
+# ---- SPEC-0854: exporting again over nw's unedited owned file and spliced block -----------------
+
+class _SpliceScheme:
+    """No shipped scheme emits `splice`, so the test brings one."""
+    name = "splice-test"
+    artifacts = ("plan",)
+
+    def validate(self, spec):
+        return []
+
+    def render(self, ctx, target_cfg, emit=None):
+        content = f"### Deliverable 1.1\n\n{ctx.canonical.decision}\n"
+        return [ES.OutputFile(relpath="plan.md", content=content, artifact="plan",
+                              mode="splice", splice_id="1.1")]
+
+
+@pytest.mark.parametrize("scheme,refusal", [("plain-md", "refusing to overwrite"),
+                                            ("splice-test", "refusing to splice")])
+def test_reexport_of_an_owned_file_and_a_spliced_block(tmp_path, monkeypatch, scheme, refusal):
+    monkeypatch.setitem(ES._REGISTRY, "splice-test", _SpliceScheme())
+    cfg = _cfg(tmp_path)
+    path, outbound_id = _feature_fixture(cfg, tmp_path)
+    target = str(tmp_path / "target")
+    [dest] = E.export_spec(cfg, outbound_id, scheme=scheme, to=target)
+
+    def change(new):
+        text, n = re.subn(r"(## Context\n\n|## Decision\n\n)[^\n]+", rf"\g<1>{new}",
+                          path.read_text())
+        assert n == 2
+        path.write_text(text)
+
+    change("Second wording.")
+    E.export_spec(cfg, outbound_id, scheme=scheme, to=target)
+    assert "Second wording." in dest.read_text()
+
+    edited = dest.read_text().replace("Second wording.", "The target's own words.")
+    dest.write_text(edited)
+    change("Third wording.")
+    with pytest.raises(ValueError, match=refusal):
+        E.export_spec(cfg, outbound_id, scheme=scheme, to=target)
+    assert dest.read_text() == edited
+    E.export_spec(cfg, outbound_id, scheme=scheme, to=target, force=True)
+    assert "Third wording." in dest.read_text()

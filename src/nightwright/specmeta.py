@@ -450,3 +450,44 @@ def first_placeholder(text):
             if rx.search(line):
                 return n, what
     return None
+
+
+# A finished spec may keep the template prompts of these sections (SPEC-0854).
+_PROMPTS_KEPT = frozenset({"Clock Log", "Definition of done"})
+_PROMPT_RE = re.compile(r"<[A-Z](?=.* ).*>", re.S)
+_EMPTY_TASK_RE = re.compile(r"^\s*-\s*\[[ xX]\]\s*…\s*$")
+
+
+def unfinished(text):
+    """(line number, description) of the first sign that a spec file still is the template, or
+    None (SPEC-0854): what `first_placeholder` finds, a paragraph that is a template prompt
+    (outside `Clock Log` and `Definition of done`), or an empty `- [ ] …` acceptance criterion.
+    Fenced blocks are ignored."""
+    hits = [hit] if (hit := first_placeholder(text)) else []
+    fenced, section = False, None
+    para = []                       # [(line number, stripped line)]
+
+    def close():
+        joined = "\n".join(line for _, line in para)
+        if para and section not in _PROMPTS_KEPT and _PROMPT_RE.fullmatch(joined):
+            hits.append((para[0][0], "a template prompt '<…>'"))
+        para.clear()
+
+    for n, line in enumerate(text.splitlines(), 1):
+        if _FENCE_LINE_RE.match(line):
+            close()
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        heading = re.match(r"^(#{1,6})\s+(.*?)\s*$", line)
+        if heading or not line.strip():
+            close()
+            if heading and len(heading.group(1)) == 2:
+                section = heading.group(2)
+            continue
+        if section == "Acceptance criteria" and _EMPTY_TASK_RE.match(line):
+            hits.append((n, "an empty acceptance criterion '- [ ] …'"))
+        para.append((n, line.strip()))
+    close()
+    return min(hits) if hits else None

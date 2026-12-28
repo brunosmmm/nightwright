@@ -132,6 +132,8 @@ def make_repo(tmp_path, *, spec_id="SPEC-0001", policy="merge", lint_required="t
                        env={**os.environ, **ENV})
         _git(repo, "remote", "add", "origin", str(origin))
         _git(repo, "push", "-q", "-u", "origin", "main")
+    elif policy != "merge":       # SPEC-0854: a PR project has its remote (here, never reachable)
+        _git(repo, "remote", "add", "origin", str(tmp_path / "no-such-origin.git"))
     return repo
 
 

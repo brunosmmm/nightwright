@@ -31,7 +31,7 @@ nw doctor --fix-hints
 
 Install it editable (the `.` is the current directory), so a later `git pull` updates it.
 `nw doctor` checks your tools and config without changing anything and prints the fix for each
-problem. It reports `agentic.prices` until prices are set; that matters only for launching the
+problem. It warns about `agentic.prices` until prices are set; that matters only for launching the
 conductor or a steward (both optional, see the end of this page). If `nw --help` talks about static
 sites, you have a different tool also named `nw`.
 

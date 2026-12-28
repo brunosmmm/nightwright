@@ -31,7 +31,7 @@ from . import project as P
 from . import store
 from .gates import tmp_env
 from .profiles import SIZING_VERDICTS, resolve_profile, select_profile
-from .runner import select_runner
+from .runner import _TAIL_CHARS, select_runner
 
 SCHEMA = "nw.spec.review.v1"
 PERSONA = "spec_reviewer"
@@ -603,6 +603,41 @@ def _no_key_text(cfg) -> str:
             "status")
 
 
+_REASON_CHARS = 500
+_INSTALL_CLAUDE = "install Claude Code (https://docs.anthropic.com/en/docs/claude-code)"
+
+
+def _reason_lines(text: str) -> str:
+    """The non-empty lines of a run's output tail on one line, without raw stream JSON: no line
+    that starts with `{`, nor the first line of a full tail (an event cut at its start)."""
+    lines = (text or "").splitlines()
+    if len(text or "") >= _TAIL_CHARS:
+        lines = lines[1:]
+    kept = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("{")]
+    return " ".join(kept)[-_REASON_CHARS:].strip()
+
+
+def _failure_text(spec_id, why, result, req) -> str:
+    """SPEC-0854: what failed, the run's own reason and the next step."""
+    if result.timed_out:
+        reason = f"no result within {req.timeout_s} s"
+    elif result.is_error:
+        reason = _reason_lines(result.result_text)
+        if not reason:
+            try:
+                err = (req.run_dir / "stderr.log").read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                err = ""
+            reason = _reason_lines(err[-_TAIL_CHARS:])
+    else:                                       # a schema mismatch has no reason part
+        reason = ""
+    step = (f"{_INSTALL_CLAUDE}, run `nw doctor`, then `nw spec review {spec_id}`"
+            if "claude not found" in reason
+            else f"run `nw doctor`, then `nw spec review {spec_id}` again")
+    said = f": {reason.rstrip('.')}" if reason else ""
+    return f"spec review of {spec_id} {why}{said}. Next: {step} (run folder: {req.run_dir})"
+
+
 def run_spec_review(cfg, spec_path, spec_id, *, profile=None, idea_text=None,
                     origin=None, resolved=None) -> dict:
     """Run the spec reviewer on the spec file, store the review and journal the run. A run
@@ -698,7 +733,7 @@ def run_spec_review(cfg, spec_path, spec_id, *, profile=None, idea_text=None,
         if result.timed_out or result.is_error or not result.verdict_ok:
             why = ("timed out" if result.timed_out else "failed" if result.is_error
                    else "returned a verdict that does not match the schema")
-            raise ValueError(f"spec review of {spec_id} {why} (see {req.run_dir})")
+            raise ValueError(_failure_text(spec_id, why, result, req))
         payload = review_payload(spec_id, sha, model=req.model, cost_usd=result.cost_usd,
                                  verdict=result.verdict, root=root, spec_path=path,
                                  origin=origin, reviewer_profile=prof.get("name"))

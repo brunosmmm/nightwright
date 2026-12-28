@@ -9,8 +9,12 @@ SPEC-0041: successful export advances `source_idea` to EXPORTED; nw-native re-ex
 dest portable `status`/`updated` when the body hash matches; `pull_status` mirrors portable
 status back into the outbox.
 
+SPEC-0854: an unfinished spec is refused, and a copy that is still exactly what nw last wrote
+there (its hash is on the path's `PROVENANCE.md` line) is overwritten without `--force`.
+
 File-drop only (no live sync / MCP back-channel — see SPEC-0015's Non-goals)."""
 import datetime as dt
+import hashlib
 import os
 import re
 import subprocess
@@ -55,7 +59,48 @@ def _find_outbound_spec(cfg, outbound_id):
     return matches[0]
 
 
-def _append_provenance(cfg, project, outbound_id, dest_paths, scheme_name, now, forced):
+def _digest(text) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+_WRITTEN_RE = re.compile(r"`([^`]+)`(?: \(sha256:([0-9a-f]{16})\))?")
+
+
+def _recorded_hashes(cfg, project, outbound_id, dest_path) -> set:
+    """The hashes of what nw wrote at `dest_path`, from the latest `PROVENANCE.md` export line of
+    `outbound_id` that names it (SPEC-0854). Empty when that line holds none for the path."""
+    path = outbox_dir(cfg) / project / "PROVENANCE.md"
+    if not path.exists():
+        return set()
+    export_line = re.compile(r"^- .+? — " + re.escape(outbound_id) + r" \[[^\]]*\] -> (.*)$")
+    for line in reversed(path.read_text().splitlines()):
+        m = export_line.match(line)
+        if not m:
+            continue
+        here = [h for p, h in _WRITTEN_RE.findall(m.group(1)) if p == str(dest_path)]
+        if here:
+            return {h for h in here if h}
+    return set()
+
+
+def _deliverable_re(splice_id):
+    return re.compile(r"^### Deliverable " + re.escape(splice_id) + r"\b.*?(?=^### Deliverable |\Z)",
+                      re.M | re.S)
+
+
+def _written_digest(dest_path, f):
+    """The hash to record for `f` at `dest_path`: only when the file (or, for a splice, the
+    block) on disk equals this export's render; else None."""
+    on_disk = dest_path.read_text()
+    want = f.content
+    if f.mode == "splice":
+        m = _deliverable_re(f.splice_id).search(on_disk)
+        on_disk, want = (m.group(0).rstrip() if m else None), want.rstrip()
+    return _digest(want) if on_disk == want else None
+
+
+def _append_provenance(cfg, project, outbound_id, dest_paths, scheme_name, now, forced,
+                       digests):
     path = outbox_dir(cfg) / project / "PROVENANCE.md"
     header = (f"# Provenance — {project}\n\n"
               "Append-only record of `nw spec export` runs for this project's outbound "
@@ -65,7 +110,8 @@ def _append_provenance(cfg, project, outbound_id, dest_paths, scheme_name, now, 
     if not existing.endswith("\n"):
         existing += "\n"
     forced_note = " (--force)" if forced else ""
-    paths_str = ", ".join(f"`{p}`" for p in dest_paths)
+    paths_str = ", ".join(f"`{p}` (sha256:{h})" if h else f"`{p}`"
+                          for p, h in zip(dest_paths, digests))
     line = f"- {now} — {outbound_id} [{scheme_name}] -> {paths_str}{forced_note}\n"
     _atomic_write(path, existing + line)
     return path
@@ -84,16 +130,22 @@ def _rewrite_frontmatter(text, updates):
     return f"---\n{fm_text}\n---\n{body}"
 
 
-def _write_native_spec(dest_path, content, force):
+def _write_native_spec(dest_path, content, force, recorded=frozenset()):
     """nw-native's own non-clobber guard (SPEC-0015): compares the embedded provenance
     frontmatter (source_outbound_id/source_content_hash) rather than raw bytes, so a
     byte-identical re-render of the same source is always a no-op.
 
     SPEC-0041: when the hash matches and `--force` is not set, preserve the dest portable
     file's `status` / `updated` so a foreign agent's build progress is not clobbered.
+
+    SPEC-0854: nw's unedited copy (its hash is in `recorded`) takes the new render as it is.
     """
     if dest_path.exists():
         existing_text = dest_path.read_text()
+        if _digest(existing_text) in recorded:
+            if content != existing_text:
+                _atomic_write(dest_path, content)
+            return
         existing_fm, _ = split_frontmatter(existing_text)
         existing_fm = existing_fm or {}
         new_fm, _ = split_frontmatter(content)
@@ -118,35 +170,35 @@ def _write_native_spec(dest_path, content, force):
     _atomic_write(dest_path, content)
 
 
-def _write_owned(dest_path, content, force):
+def _write_owned(dest_path, content, force, recorded=frozenset()):
     """Generic non-clobber guard for a file a scheme fully owns: write if absent, no-op if
-    byte-identical, refuse a divergent overwrite without --force."""
+    byte-identical, refuse a divergent overwrite without --force unless the file is nw's
+    unedited copy (its hash is in `recorded`)."""
     if dest_path.exists():
         existing = dest_path.read_text()
         if existing == content:
             return
-        if not force:
+        if not force and _digest(existing) not in recorded:
             raise ValueError(
                 f"refusing to overwrite {dest_path} — it already exists with different "
                 f"content; use --force to overwrite")
     _atomic_write(dest_path, content)
 
 
-def _splice(dest_path, splice_id, block_content, force):
+def _splice(dest_path, splice_id, block_content, force, recorded=frozenset()):
     """Merge `block_content` (a '### Deliverable <splice_id>' fragment) into a shared file:
     replace an existing same-id deliverable block in place, append if absent, and leave
     everything else in the file untouched. Refuses to overwrite a divergent existing block
-    without --force; re-splicing identical content is a no-op."""
-    header_re = re.compile(
-        r"^### Deliverable " + re.escape(splice_id) + r"\b.*?(?=^### Deliverable |\Z)",
-        re.M | re.S)
+    without --force unless it is nw's unedited block (its hash is in `recorded`); re-splicing
+    identical content is a no-op."""
+    header_re = _deliverable_re(splice_id)
     existing = dest_path.read_text() if dest_path.exists() else "# Project plan\n\n"
     m = header_re.search(existing)
     if m:
         old_block = m.group(0)
         if old_block.rstrip() == block_content.rstrip():
             return
-        if not force:
+        if not force and _digest(old_block.rstrip()) not in recorded:
             raise ValueError(
                 f"refusing to splice {dest_path} — Deliverable {splice_id} already exists "
                 f"with different content; use --force to overwrite")
@@ -496,6 +548,9 @@ def export_spec(cfg, outbound_id, *, scheme=None, emit=None, to=None, force=Fals
     `emit`, if given, is an iterable of artifact names (e.g. `["task-spec"]`) narrowing the
     run to a subset of what the scheme would otherwise emit.
 
+    An unfinished spec (`specmeta.unfinished`) is refused for every scheme; `force` exports it
+    with a warning (SPEC-0854).
+
     `task_id` (SPEC-0037) is an optional `X.Y.Z` pin from CLI `--task-id` when a scheme allocates ids.
     """
     source_path = _find_outbound_spec(cfg, outbound_id)
@@ -522,6 +577,13 @@ def export_spec(cfg, outbound_id, *, scheme=None, emit=None, to=None, force=Fals
         raise ValueError(f"{scheme_obj.name}: spec {outbound_id} fails validation: "
                          + "; ".join(problems))
 
+    left = specmeta.unfinished(text)
+    if left:
+        what = f"{outbound_id}: unfinished spec — line {left[0]} is {left[1]} ({source_path})"
+        if not force:
+            raise ValueError(f"{what}; finish it, or pass --force")
+        warn(f"  ! {what}")
+
     dest_root = Path(to).expanduser() if to else None
     if dest_root is None:
         repo_path = target_cfg.get("repo_path")
@@ -542,24 +604,26 @@ def export_spec(cfg, outbound_id, *, scheme=None, emit=None, to=None, force=Fals
         extra = f" for --emit {sorted(emit_set)}" if emit_set else ""
         raise ValueError(f"{scheme_obj.name}: nothing to emit{extra}")
 
-    written = []
+    written, digests = [], []
     for f in files:
         if f.mode in ("native-spec", "contract"):
             dest_path = dest_root / spec_dir_rel / f.relpath
         else:
             dest_path = dest_root / f.relpath
 
+        recorded = _recorded_hashes(cfg, project, outbound_id, dest_path)
         if f.mode == "native-spec":
-            _write_native_spec(dest_path, f.content, force)
+            _write_native_spec(dest_path, f.content, force, recorded)
         elif f.mode == "contract":
             _atomic_write(dest_path, f.content)
         elif f.mode == "splice":
-            _splice(dest_path, f.splice_id, f.content, force)
+            _splice(dest_path, f.splice_id, f.content, force, recorded)
         else:
-            _write_owned(dest_path, f.content, force)
+            _write_owned(dest_path, f.content, force, recorded)
         written.append(dest_path)
+        digests.append(_written_digest(dest_path, f))
 
-    _append_provenance(cfg, project, outbound_id, written, scheme_obj.name, now, force)
+    _append_provenance(cfg, project, outbound_id, written, scheme_obj.name, now, force, digests)
     _advance_source_idea_exported(cfg, fm)
 
     if scheme_obj.name == "nw-native":

@@ -7,7 +7,8 @@ PyYAML only (no `jsonschema`, a dev-only dependency) so the installed `nw` can i
 `specs.validate_outbound` stays the light scaffold-time presence check; this is the full
 validator: frontmatter/ids/statuses, required sections, a real Test plan, placeholders, duplicate
 ids, and the resolved export scheme's own `validate` (so a spec that passes here is never one a
-non-forced `nw spec export` rejects). Rule numbers in the comments below are SPEC-0561's.
+non-forced `nw spec export` rejects, save for the `unfinished` warning of a spec that is not yet
+`accepted`, SPEC-0854). Rule numbers in the comments below are SPEC-0561's.
 """
 import datetime as dt
 import re
@@ -235,6 +236,15 @@ def lint_file(path, *, cfg=None, siblings=None):
         if hit:
             add("error", "placeholder",
                 f"status '{status}' but line {hit[0]} is a template placeholder: {hit[1]}")
+
+    # SPEC-0854: what export refuses, at any status
+    left = specmeta.unfinished(text)
+    if left:
+        final = status in PLACEHOLDER_STATUSES
+        hit = specmeta.first_placeholder(text) if final else None
+        if not (hit and hit[0] == left[0]):         # `placeholder` already reports that line
+            add("error" if final else "warning", "unfinished",
+                f"line {left[0]} is {left[1]}; a non-forced `nw spec export` refuses this spec")
 
     # 8 unchecked boxes. A warning, not an error: `nw spec pull-status` mirrors only the target
     # repo's frontmatter status into the outbox copy, never its ticked boxes, so every real
