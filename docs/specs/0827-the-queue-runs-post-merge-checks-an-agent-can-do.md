@@ -85,14 +85,15 @@ Settings, read per project like `auto_decisions.effective`:
 | `attempts` | 5 | counted runs per check |
 | `run_usd` | 1.0 | budget of one run |
 | `check_usd` | 3.0 | total spend of one check |
-| `daily_usd` | 10.0 | total spend of all checks in one day |
+| `daily_usd` | 10.0 | total spend of all checks of all projects in one day |
 | `timeout_s` | 900 | wall time of one run |
 | `retry_hours` | 6 | first retry delay |
 | `allowed_tools` | `[]` | tool rules added to the built-in allow list |
 | `model` | unset | else the Claude `judge` tier model |
 
 The keys live in user config under `agentic.post_merge_checks`, with a per-project overlay
-`agentic.project_post_merge_checks.<Project>`. `.nw/project.yaml` accepts only
+`agentic.project_post_merge_checks.<Project>`. `daily_usd` is the exception: it is read only
+from `agentic.post_merge_checks`, and the overlay cannot set it. `.nw/project.yaml` accepts only
 `post_merge_checks: {enabled: <bool>}`, because campaign agents can edit that file and must not
 raise limits or tools. A value of `enabled` in user config wins over the project file. This
 repo's `.nw/project.yaml` sets it to `true`, which turns the feature on for Meta-Tools. A bad
@@ -119,7 +120,7 @@ A record that cannot be read is skipped and journaled.
 
 At the end of a tick the runner that owns the lease starts a check only if it admits new work,
 no queued or waiting item was left wanting a slot, a slot is free, usage is not paused, no check
-is already running and `daily_usd` leaves room for `run_usd`. The run has its own seat in
+is already running and `daily_usd` leaves room for the run's budget. The run has its own seat in
 `StepPool` and takes no campaign slot. A runner stop, drain or re-exec terminates it instead of
 waiting for it; that run is not counted. Any exception in this step is journaled and never
 reaches the rest of the tick.
@@ -133,12 +134,20 @@ campaign step.
 - The prompt holds the spec path, the criterion text, its `Check:` wording, the merged commit,
   the runner's `code_sha` and the `code_sha` in the dashboard's server record (or that no
   dashboard runs).
-- `permission_mode="dontAsk"`, `read_only=True`. The allow list holds `Read`, `Grep`, `Glob` and
-  Bash rules for reading only: `git log|show|diff|status`, the `nw` commands that only read
-  (`campaign show|list|export --stdout`, `queue list|events`, `idea show|list`, `spec lint`,
-  `workers list`, `doctor`), `journalctl --user`, `systemctl --user status`, and
-  `uv run pytest` on test files. `allowed_tools` adds to it. Edit and write tools are not
-  allowed. Anything else is denied without asking a person.
+- `permission_mode="dontAsk"`, `read_only=False` (no `--restricted`, which by itself removes
+  Bash). The request
+  limits the built-in tools to `Read`, `Grep`, `Glob` and `Bash` (`--tools`), loads no user or
+  project settings that could add allow rules (`--setting-sources` with no source), and loads no
+  MCP server (`--strict-mcp-config`). `RunRequest` (`runner.py`) gains the fields for this:
+  `build_argv` turns them into those flags, they are saved and loaded with the other request
+  fields, and their defaults leave every other run's argv unchanged.
+- The allow list holds `Read`, `Grep`, `Glob` and these Bash rules: `git log|show|diff|status`,
+  `git merge-base`, the `nw` commands that only read (`campaign show|list|export --stdout`,
+  `queue list|events`, `idea show|list`, `spec lint`, `workers list`, `doctor`),
+  `journalctl --user`, `systemctl --user status`, and `uv run pytest` on test files.
+  `allowed_tools` adds to it. No edit or write tool exists in the run. Apart from these rules and
+  the read-only commands Claude Code itself always permits, a command is denied without asking a
+  person.
 - The system text says: carry out the check as worded; change no file, record, service or
   repository; do not run `nw spec postmerge`; never report `failed` for something that has not
   happened yet, a denied command or your own error.
@@ -153,7 +162,8 @@ The verdict schema is `{outcome, evidence, reason, retry_after_hours?}`, with `o
 
 ### State and limits
 
-Each record gains `check: {state, reason, next_at, attempts, cost_usd, run_dir, result}`, with
+Each record gains
+`check: {state, reason, next_at, attempts, cost_usd, reserved_usd, run_dir, result}`, with
 `state` one of `waiting`, `running`, `not_yet`, `error`, `person_only`, `stopped`, `recording`.
 `reason` is one line.
 
@@ -164,7 +174,14 @@ Each record gains `check: {state, reason, next_at, attempts, cost_usd, run_dir, 
 - When attempts or `check_usd` are used up, the state is `stopped` with the last reason.
 - A run cut by the runner, a usage limit or a backend that did not start counts no attempt.
   Any reported cost is still added.
-- A record left `running` by a runner that died is reset to `waiting` with one attempt counted.
+- A record left `running` by a runner that died is reset to `waiting` with one attempt counted,
+  and its `reserved_usd` is added to `check.cost_usd`.
+- A run's budget is the smaller of `run_usd` and what is left of `check_usd`.
+- Daily spend is kept per date in `<data_dir>/postcheck/spend.json`. `daily_usd` is one cap
+  across all projects. The run's budget is reserved there (and in `check.reserved_usd`) before the
+  run starts, and replaced by the reported cost afterwards. A run that started and reports no cost
+  (a timeout or a kill included) keeps the reservation, and the same amount is added to
+  `check.cost_usd`. A backend that did not start releases it.
 
 Every run is journaled as `postmerge_check`, and the campaign gets one `note` event with the
 outcome. No run writes a park, a finding, an escalation or a queued idea.
@@ -201,14 +218,15 @@ dropped. A commit of this kind is not counted as a merge by the cadence.
 - `Post-merge checks`: Runs pending checks and records the result (new part, `in: Queue`,
   `owns: src/nightwright/agentic/postcheck.py`).
 
-`_records.yaml` is unchanged: the check state is part of the queue item.
+`_records.yaml` is unchanged: the check state is part of the queue item, and `spend.json` is a
+spending counter of the runner, not a kind of record.
 
 ## Alternatives considered
 
 - **Queue each check idea as a normal campaign** — it pays for a spec, a review and a merge for
   something that changes no code, and competes with real work.
 - **Let the agent run `nw spec postmerge` and commit** — the agent would need write access to
-  the repository; a verdict recorded by the queue keeps it read-only.
+  the repository; with the queue recording the verdict it needs none.
 - **A cadence job** — cadence jobs run commands per project, not an agent per pending record.
 
 ## Acceptance criteria
@@ -227,20 +245,23 @@ dropped. A commit of this kind is not counted as a merge by the cadence.
       without a second agent run.
 - [ ] A check is not run before its merged commit is in the base branch and, for the runner's
       own repository, in the runner's running code, nor while its idea has a live campaign.
-- [ ] The checker request is read-only with `dontAsk`, holds no edit or write tool, and runs in a
+- [ ] The checker request uses `dontAsk`, has no `--restricted`, holds only `Read`, `Grep`,
+      `Glob` and `Bash` with the listed rules, loads no user or project allow rules, and runs in a
       throwaway worktree that is removed afterwards.
 - [ ] `not_yet` leaves the line `pending` with a reason and a next time; `person_only` leaves it
       `pending`, marked, and never runs it again.
 - [ ] A timeout, agent error or invalid verdict records no failed check; attempts, `check_usd`
-      and `daily_usd` are enforced, and cut or usage-limited runs count no attempt.
+      and `daily_usd` (one cap across projects, stored per date) are enforced, a started run with
+      no reported cost counts its reservation, and cut or usage-limited runs count no attempt.
 - [ ] Settings resolve per project as described, `.nw/project.yaml` can set only `enabled`, the
       default is off and this repo's file turns it on.
 - [ ] `nw campaign show`, the idea reader and the run page show each pending check's state and
       reason inside existing areas.
 - [ ] (post-merge) The live queue runs at least one real Meta-Tools pending check and records its
       outcome. Check: `nw campaign show` of a merged campaign with a pending or recorded check
-      lists a counted run with its outcome and cost, and a `postmerge_check` line is in the
-      runner journal.
+      lists a counted run with its outcome and cost, a `postmerge_check` line is in the
+      runner journal, and the run's log under its `run_dir` shows at least one allowed Bash command
+      that ran.
 
 ## Test plan
 
@@ -255,7 +276,11 @@ dropped. A commit of this kind is not counted as a merge by the cadence.
   - `not_yet`, `person_only`, timeout, invalid verdict, empty evidence, backoff, attempt and
     spend limits, a `running` record left by a dead runner;
   - an exception inside the step leaves the rest of the tick and every campaign state unchanged;
-  - the request's permission mode, tools and worktree removal;
+  - the request's worktree removal, and the argv `runner.build_argv` makes of it: `dontAsk`, no
+    `--restricted`, `--tools` with exactly `Read`, `Grep`, `Glob` and `Bash`, the listed
+    `--allowedTools` rules, no setting source and `--strict-mcp-config`; also that the new fields
+    survive saving and loading the request, and that a default request's argv has none of them;
+  - the daily cap across two projects, the reservation, and a run that reports no cost;
   - settings precedence and the rejected extra keys in `.nw/project.yaml`;
   - the `show_lines` text, the `postmerge_check` field in the idea and campaign documents, and
     that `ideas_reader.js` and `runpage.js` read that field.
