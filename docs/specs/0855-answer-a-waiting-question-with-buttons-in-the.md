@@ -359,6 +359,10 @@ Stored data view, which now has 13 with `Phone answer code`. The expected count 
 change. Run on a worker: `-k "stored_data or repositorys"` and then the whole module passed, and
 `-k stored_data` again with no test skipped.
 
+After the second gate run: the concurrency test in `test_dashboard_ntfy_buttons.py` now waits
+with `waits.join`, as the guard in `test_test_waits.py` asks; its assertions are unchanged.
+`tests/test_test_waits.py` and that module passed here, and `-m tree_guard` passed on a worker.
+
 ### As shipped (2026-12-28)
 
 Built to the Design and its picture. Details it did not fix:

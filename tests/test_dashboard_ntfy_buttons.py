@@ -8,6 +8,7 @@ import threading
 
 import pytest
 
+import waits
 from nightwright.agentic import cli_constants as K
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import store as S
@@ -303,7 +304,7 @@ def test_two_concurrent_taps_record_one_answer(cfg, monkeypatch):
     for t in threads:
         t.start()
     for t in threads:
-        t.join(30)
+        waits.join(t, 30)
     assert sorted(got) == [200, 409]
     assert not ESC.read(cfg, rec["id"]).get("answer_history")
 
