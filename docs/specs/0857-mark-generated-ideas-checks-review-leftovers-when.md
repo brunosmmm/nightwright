@@ -232,6 +232,10 @@ The second gate run failed the lock guard of `tests/test_org_write_race.py`, whi
 bare decorator name. `idea_origin.py` now writes `@org_writer`; that file and
 `tests/test_idea_origin.py` pass (47 tests).
 
+The third gate run failed `tests/test_rich_output_guard.py`: `nw ideas backfill-origin` printed with
+`click.echo`. It now prints through `console.print`; that file and `tests/test_idea_origin.py` pass
+(41 tests).
+
 - AC1: `tests/test_postmerge_checks.py::test_followups_are_captured_once_and_retried`,
   `::test_a_failed_line_on_base_files_one_bug_and_holds_nothing`,
   `tests/test_ideas_group_followups.py::test_a_group_with_a_replaced_title_takes_its_campaigns_further_findings`,

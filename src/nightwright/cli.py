@@ -1777,9 +1777,10 @@ def ideas_backfill_origin_cmd(cfg):
     except (OSError, ValueError) as e:
         raise click.ClickException(str(e))
     if marked is None:
-        click.echo("the :ORIGIN: backfill already ran")
+        console.print("the :ORIGIN: backfill already ran", markup=False, highlight=False)
     else:
-        click.echo(f"marked {marked} idea{'' if marked == 1 else 's'} with :ORIGIN:")
+        console.print(f"marked {marked} idea{'' if marked == 1 else 's'} with :ORIGIN:",
+                      markup=False, highlight=False)
 
 
 @ideas_group.command("export")
