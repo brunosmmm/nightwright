@@ -27,7 +27,7 @@ from .journey import INFRA_LABELS
 
 PERSONAS = ("implementer", "conflict_resolver")
 ALLOWED_TOOL = "Bash(nw gate test*)"
-RUN_HERE = "not run on a worker: run the command on this computer instead"
+RUN_HERE = "not run on a worker: run the command directly instead"
 DEFAULT_TIMEOUT_S = 1200
 DEFAULT_BLOCK_S = 540.0
 TAIL_LINES = 200

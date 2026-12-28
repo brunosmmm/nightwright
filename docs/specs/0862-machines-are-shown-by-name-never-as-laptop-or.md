@@ -158,6 +158,10 @@ wrapped fact needs more.
 - After the second gate run (`test_machine_names.py` imported `remote_support`, which makes it remote tier):
   `test_the_asked_for_run_detail` moved to `test_remote_gates.py`. `test_test_tiers.py`, `test_machine_names.py`
   and `test_remote_gates.py` passed.
+- After the review: `test_machine_names.py`, `test_gate_jobs.py`, `test_agentic_agent_tests.py`,
+  `test_remote_agent_tests.py` and `test_gate_docs.py` passed. `test_dashboard_page_logic.py` and
+  `test_dashboard_layout.py` passed on a worker (GATEJOB-5450); on this computer, under load, the former had
+  timeouts.
 
 Tests for each criterion (`tests/` omitted):
 
@@ -176,8 +180,8 @@ Tests for each criterion (`tests/` omitted):
 - AC8: `test_machine_names.py::test_the_out_of_memory_park_text`, `::test_the_queue_parks_with_the_machine_name`,
   `::test_ineligible_titles`, `::test_the_recorded_finding_names_the_machine`,
   `::test_the_rejection_notice_and_the_rerun_error_name_the_machine`
-- AC9: `test_machine_names.py::test_no_gate_help_says_box_or_locally`; errors and waiting reasons in
-  `test_gate_jobs.py`
+- AC9: `test_machine_names.py::test_no_gate_help_says_box_or_locally`, `::test_the_adhoc_cap_errors`; errors and
+  waiting reasons in `test_gate_jobs.py`
 - AC10: `test_machine_names.py::test_show_json_keeps_the_stored_local_values`,
   `::test_gate_pools_carry_the_name_and_are_absent_without_a_worker`
 
@@ -191,6 +195,9 @@ Tests for each criterion (`tests/` omitted):
 - `docs/product/reference/index.md` (`gate` row) is updated with `skills/nw-orient/SKILL.md`.
 - `nw campaign timeline` (`history.py`) is unchanged: it shows recorded text as it is.
 - On a desktop the checks button has 4 px of padding above and below, so that its wrapped lines stay inside the strip.
+- `nw gate test`'s help and its last line on exit 2, 3 or 4 no longer say "this computer", and the `--cpus`, `--mem` and
+  `--licenses` cap errors say `on <name>` (nothing with one machine) instead of "on this host".
+- `nw campaign log` prints the raw ledger and is unchanged; it does not use `timeline.py`.
 
 ## Rollout / migration
 

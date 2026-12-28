@@ -13,6 +13,8 @@ from test_agentic_e2e import make_cfg, make_repo, run_cli, script
 from test_agentic_queue import _apply, _gating, opened  # noqa: F401  (opened is a fixture)
 from nightwright import config as CFG
 from nightwright.agentic import cli_queue as CQ
+from nightwright.agentic import gate_agent_tests as AT
+from nightwright.agentic import gate_jobs as GJ
 from nightwright.agentic import gates as G
 from nightwright.agentic import queue as Q
 from nightwright.agentic import remote_gates as RG
@@ -309,9 +311,26 @@ def _help_texts(command, path):
             yield from _help_texts(command.get_command(ctx, name), f"{path} {name}")
 
 
+NOT_SHOWN = r"\bbox|locally|this (computer|machine|host)|laptop"
+
+
 def test_no_gate_help_says_box_or_locally():
     gate = cli.get_command(click.Context(cli), "gate")
     texts = dict(_help_texts(gate, "nw gate"))
     assert {"nw gate", "nw gate run", "nw gate test", "nw gate status"} <= set(texts)
     for path, text in texts.items():
-        assert not re.search(r"\bbox|locally", " ".join(text.split()), re.I), (path, text)
+        assert not re.search(NOT_SHOWN, " ".join(text.split()), re.I), (path, text)
+    assert not re.search(NOT_SHOWN, AT.RUN_HERE, re.I), AT.RUN_HERE
+
+
+@pytest.mark.parametrize("several", [False, True])
+@pytest.mark.parametrize("flags", [{"cpus": 10 ** 6}, {"mem": "999999G"}, {"licenses": ("nope:1",)}],
+                         ids=["cpus", "mem", "licenses"])
+def test_the_adhoc_cap_errors(cfg, flags, several):
+    if several:
+        _register(cfg, "alpha")
+    with pytest.raises(GJ.JobError) as e:
+        GJ.adhoc_resources(cfg, **flags)
+    said = e.value.message
+    assert not re.search(NOT_SHOWN, said, re.I), said
+    assert re.search(r"agentic\.gate_jobs\.adhoc\.\w+" + (" on studio$" if several else "$"), said), said

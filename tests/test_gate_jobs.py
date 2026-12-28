@@ -195,6 +195,8 @@ def test_report_reads_a_record_whose_rows_have_no_infra_key(gw, capsys):
 def test_no_placeable_worker_exits_3_and_never_runs_locally(gw, monkeypatch):
     r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD)
     assert r.exit_code == 3 and "worker unavailable" in r.output
+    said = " ".join(r.output.split())                   # SPEC-0862
+    assert "run only on workers" in said and "locally" not in said, said
     assert gw["calls"] == []
     _workers(gw["cfg"], ("box", 2))
     monkeypatch.setattr(WK, "gate_pools", lambda c, *a, **k: [(WK.LOCAL, 2)])

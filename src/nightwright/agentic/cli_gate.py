@@ -193,7 +193,7 @@ def gate_test(cfg, cmds, attach, project, worktree, base, wait_s, timeout_s, blo
     """Run heavy tests of this worktree's current files on a worker (SPEC-0798).
 
     Uncommitted and untracked files are included; the worktree is not changed. Runs the
-    project's `agent_tests.setup` first. Never runs anything on this computer.
+    project's `agent_tests.setup` first. The tests run only on workers.
 
     \b
     Exit 0 passed, 1 failed, 2 cannot start, 3 no worker or slot, 4 transport failure,

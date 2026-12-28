@@ -4327,13 +4327,15 @@ test("home strip and dock: heading, facts, checks per machine, rows and more lin
     delivered: Array.from({ length: 30 }, (_, i) => drow(i + 1)),  // more than fit
     totals: { spend_today_usd: 12.5, finished_by_state: { MERGED: 29, HANDED_OFF: 1 } },
     main: { red: [], projects: [prow("P", "passing", { checked_at: at(60) })] } });
-  const t = await homePage(body);
+  const t = await homePage({ ...body, active: [item("A", { gate_hold: { pool: "local" } })] });
   const strip = t.text("h-strip");
   for (const words of ["1 running", "1 waiting", "90 queued", "30 delivered today", "\u2713 main: 1 passing", "runner",
     "slots  1/4", "checks 1/2", "today $12.50"]) assert.ok(strip.includes(words), words + " in " + strip);
   assert.ok(!/laptop|server|local/.test(strip), "one machine: no place named");
   t.trigger("gates:", "h-strip").click();
   assert.ok(t.text("h-pv").includes("Where checks run1 of 2"), "an empty name cell: " + t.text("h-pv"));
+  assert.deepEqual(t.cls("h-pv", "wname").map((e) => e.textContent), ["", ""],
+    "neither the main machine's row nor the running item names a place");
   const dock = t.text("h-body");
   assert.ok(dock.includes("Queued 1") && dock.includes("Done 1") && /\d+ more/.test(dock), dock);
   t.trigger("list:q").click();

@@ -136,18 +136,20 @@ def adhoc_resources(cfg, cpus=None, mem=None, licenses=()) -> dict | None:
     if problems:
         raise JobError(2, "; ".join(problems))
     caps = settings(cfg)["adhoc"]
+    place = WK.shown_place(cfg, None)                    # SPEC-0862
+    on = f" on {place}" if place else ""
     if cpus is not None and cpus > caps["max_cpus"]:
         raise JobError(2, f"--cpus {cpus} is over the ad-hoc cap of {caps['max_cpus']} cpus; "
-                          f"raise agentic.gate_jobs.adhoc.max_cpus on this host")
+                          f"raise agentic.gate_jobs.adhoc.max_cpus{on}")
     if mem is not None and GR.mem_mb(mem) > GR.mem_mb(caps["max_mem"]):
         raise JobError(2, f"--mem {mem} is over the ad-hoc cap of {caps['max_mem']}; "
-                          f"raise agentic.gate_jobs.adhoc.max_mem on this host")
+                          f"raise agentic.gate_jobs.adhoc.max_mem{on}")
     for lic in licenses:
         if lic.split(":", 1)[0] not in caps["licenses"]:
             raise JobError(2, f"--licenses {lic}: license {lic.split(':', 1)[0]!r} is not "
                               f"allowed for ad-hoc gates (allowed: "
                               f"{', '.join(caps['licenses']) or 'none'}); list it under "
-                              f"agentic.gate_jobs.adhoc.licenses on this host")
+                              f"agentic.gate_jobs.adhoc.licenses{on}")
     return res
 
 
