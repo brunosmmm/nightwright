@@ -77,7 +77,16 @@ class Server:
             {"calls": [], "users": {}, "access": {}, "tokens": [], "made": 0}))
         self.log.write_text("")
         stand_in(self.bin, "ntfy", NTFY)
-        stand_in(self.bin, "systemctl", LOG)
+        # ntfy starting: it creates its databases, readable by all as under a plain umask
+        stand_in(self.bin, "systemctl", LOG + """
+if args == ["restart", "ntfy"]:
+    conf = os.environ["NW_NTFY_ROOT"] + "/etc/ntfy/server.yml"
+    for line in open(conf):
+        if line.startswith(("auth-file:", "cache-file:")):
+            path = line.split('"')[1]
+            if not os.path.exists(path):
+                os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o644))
+                os.chmod(path, 0o644)""")
         stand_in(self.bin, "firewall-cmd", LOG)
         stand_in(self.bin, "tailscale", LOG + f"""
 up = os.environ["LOG"] + ".up"
@@ -281,3 +290,28 @@ def test_a_failing_step_ends_the_script(server, env, says):
     code, out = server.run(answers=[PW, PW], **env)
     assert code == 1 and says in out, out
     assert "The server is ready." not in out
+
+
+def mode(path):
+    return path.stat().st_mode & 0o777
+
+
+def test_the_databases_are_closed_to_other_users(server):
+    code, out = server.run(answers=[PW, PW])
+    assert code == 0, out
+    lib, cache = server.root / "var/lib/ntfy", server.root / "var/cache/ntfy"
+    assert mode(lib) == 0o750 and mode(cache) == 0o750          # made by the script
+    assert mode(lib / "user.db") == 0o640 and mode(cache / "cache.db") == 0o640
+    dropin = server.root / "etc/systemd/system/ntfy.service.d/nightwright.conf"
+    assert "UMask=0077" in dropin.read_text().split("[Service]")[1].splitlines()
+
+    lib.chmod(0o755)                                            # a package's own directory
+    parts = [d / f"{name}{suffix}" for d, name in ((lib, "user.db"), (cache, "cache.db"))
+             for suffix in ("", "-wal", "-shm", "-journal")]
+    for part in parts:
+        part.touch()
+        part.chmod(0o666)
+    code, out = server.run()
+    assert code == 0, out
+    assert [mode(p) for p in parts] == [0o660] * len(parts)     # owner and group keep theirs
+    assert mode(lib) == 0o755                                   # not the script's to change

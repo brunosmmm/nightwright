@@ -319,7 +319,7 @@ a topic is a free name on the human's server.
 - AC3: `::test_enroll_stores_the_encrypted_key_and_prints_the_phone_steps`,
   `::test_a_failed_check_exits_1_and_changes_nothing`, `::test_status_shows_the_channel`,
   `test_dashboard_ntfy_script.py::test_first_run_then_reruns`,
-  `::test_the_key_goes_to_the_terminal_only`
+  `::test_the_key_goes_to_the_terminal_only`, `::test_the_databases_are_closed_to_other_users`
 - AC4: `test_dashboard_ntfy.py::test_a_key_that_cannot_be_decrypted_sends_nothing`,
   `::test_status_reports_each_problem_with_its_fix`
 - AC5: `test_dashboard_ntfy_script.py::test_first_run_then_reruns`,
@@ -348,6 +348,9 @@ a topic is a free name on the human's server.
 - The script keeps the `auth-file` and `cache-file` of the `server.yml` it replaces, so users
   survive. `--new-key` removes and re-creates the user `nw`, which keeps keys out of arguments.
   `NW_NTFY_ROOT` and `NW_NTFY_PORT` exist for tests.
+- Because of that, the script closes ntfy's databases to other users of the server: the drop-in
+  sets `UMask=0077`, existing database files lose world access, and a directory the script
+  creates for them is 0750.
 - A request without a login is probed with an impossible priority: ntfy refuses it or rejects it,
   and delivers nothing. `status` asks `<topic>/auth` whether the key is still known.
 - A message is cut at 4000 bytes and sent as unescaped JSON (ntfy refuses a longer one).

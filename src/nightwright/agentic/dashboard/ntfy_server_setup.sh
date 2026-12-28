@@ -67,6 +67,7 @@ fi
 for dir in "$(dirname "$auth_file")" "$(dirname "$cache_file")"; do
   if [ ! -d "$dir" ]; then
     mkdir -p "$dir"
+    chmod 0750 "$dir"
     if id ntfy >/dev/null 2>&1; then chown ntfy:ntfy "$dir"; fi
   fi
 done
@@ -83,7 +84,8 @@ web-root: "disable"
 CONF
 chmod 0644 "$conf"
 
-# after a boot ntfy keeps trying until Tailscale has given this computer its address
+# after a boot ntfy keeps trying until Tailscale has given this computer its address;
+# what it creates (its databases hold the key and the messages) is for itself only
 cat >"$dropin" <<'UNIT'
 [Unit]
 StartLimitIntervalSec=0
@@ -91,6 +93,7 @@ StartLimitIntervalSec=0
 [Service]
 Restart=always
 RestartSec=10
+UMask=0077
 UNIT
 chmod 0644 "$dropin"
 
@@ -109,6 +112,13 @@ for _ in $(seq 30); do
   sleep 1
 done
 [ "$healthy" = 1 ] || stop_and_die "ntfy does not answer on $url; see: journalctl -u ntfy"
+
+# ntfy keeps keys in plain text: databases that were there before are closed to other users
+for file in "$auth_file" "$cache_file"; do
+  for part in "$file" "$file-wal" "$file-shm" "$file-journal"; do
+    [ ! -e "$part" ] || chmod o-rwx "$part" || stop_and_die "cannot close $part to other users"
+  done
+done
 
 addresses="$(ss -Hltnp | awk '/"ntfy"/ {print $4}')"
 [ -n "$addresses" ] || stop_and_die "cannot see where ntfy listens"

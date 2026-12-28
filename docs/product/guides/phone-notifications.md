@@ -39,7 +39,8 @@ sudo bash nw-ntfy-server.sh
 
 It installs and connects Tailscale if needed, keeps your old `server.yml` once as
 `server.yml.before-nw`, makes ntfy listen on the server's tailnet address only (port 2586) with
-no anonymous access, opens that port in firewalld if it is running, and creates two users: `nw`
+no anonymous access, keeps ntfy's databases closed to other users of that computer, opens that
+port in firewalld if it is running, and creates two users: `nw`
 (may only send) and `phone` (may only read). It asks you to choose the phone's password. It ends
 like this, showing the key once:
 

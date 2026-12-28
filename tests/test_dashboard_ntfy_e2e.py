@@ -131,6 +131,10 @@ def test_script_enrollment_permissions_and_a_watcher_pass(server, tmp_path, monk
     code, out, key = server.script(answers=[PW, PW])
     assert code == 0 and key, out
     assert PW not in out
+    databases = list((server.root / "var").rglob("*.db*"))      # the real ntfy's own files
+    assert {"user.db", "cache.db"} <= {p.name for p in databases}
+    for path in databases:
+        assert path.stat().st_mode & 0o007 == 0, path
 
     post, read = f"{server.url}/nw-alerts", f"{server.url}/nw-alerts/json?poll=1"
     publisher, phone = f"Bearer {key}", basic(PW)
