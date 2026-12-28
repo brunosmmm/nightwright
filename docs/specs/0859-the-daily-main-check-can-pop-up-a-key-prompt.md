@@ -2,7 +2,7 @@
 id: SPEC-0859
 title: "Background git never asks for a key, and main status says why a project is unchecked"
 short_title: "No key prompts from background git"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -357,6 +357,10 @@ sets `agentic.background_git.use_key_store: true`.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC12 — pending — IDEA-2117-20261228-7fdc — `nw queue main-status --json` and the queue journal, one day after the runner runs the merged code.
 
 ## Definition of done
 
