@@ -234,7 +234,7 @@ With `pictures: true` the prompts of the spec writer, spec reviewer, implementer
 reviewer hold the picture rules ([SPEC-0791](./0791-pictures-in-specs-step-4-agents-write-check-and.md));
 any other value than `true` or `false` is a format problem and counts as off.
 
-Every other `*.yaml` file in the folder is one entry; unknown keys are errors:
+Every other `*.yaml` file in the folder, except `_records.yaml`, is one entry; unknown keys are errors:
 
 ```yaml
 name: Run wrapper                      # 1 to 40 characters, unique
@@ -263,6 +263,28 @@ unless `--no-map`) judges the working tree against the merge base and fails only
 
 Anything else only warns, and smaller new files are listed as not placed yet. `--unplaced` lists
 every unplaced file.
+
+`_records.yaml`, optional, lists the kinds of records the project stores and how they relate; the
+dashboard draws it on the map's "Stored data" tab
+([SPEC-0808](./0808-stored-data-view-of-the-whole-system.md)). It is no entry. Unknown keys, at the
+top and in a record, are problems:
+
+```yaml
+title: "nightwright: what is stored"   # optional, 1 to 70 characters
+says: Records live in plain files.     # optional, 1 to 120 characters
+records:                               # 1 to 24
+  - name: Idea                         # 1 to 40 characters, unique
+    where: ideas file (org)            # optional, 1 to 60
+    fields: [title and summary]        # optional, at most 6 of 1 to 60; plain words
+links:                                 # optional, at most 40: [from, to] or [from, to, label]
+  - [Idea, Spec, becomes]              # two different records; label: at most 4 words, 40 characters
+rows:                                  # optional: where the boxes stand
+  - [Idea, Spec, ~]                    # a row of at most 4 places: a record's name or ~
+```
+
+It has no `mark`: the list says what exists. Its problems fail or warn as those of the other map
+files do. Keep it true when a kind of record, its place, what it holds or how records relate changes.
+
 
 ## Kinds
 

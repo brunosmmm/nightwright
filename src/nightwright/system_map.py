@@ -1,7 +1,8 @@
 """SPEC-0788: a project's system map (`docs/specs/map/`) and its check.
 
 One `_map.yaml` says which files the map is about (`covers`); every other `*.yaml` file is one
-part, store or outside thing, and `owns` the files its patterns match. `check` fails only on what
+part, store or outside thing, and `owns` the files its patterns match; `_records.yaml` (SPEC-0808)
+lists the kinds of stored records and is no entry. `check` fails only on what
 an item caused, against the merge base. Stdlib and PyYAML only (`yamlio` when importable), so
 `tools/spec_lint.py` can load it by path."""
 import os
@@ -19,12 +20,16 @@ except ImportError:                                      # loaded by path, outsi
 
 MAP_DIR = "docs/specs/map"
 MAP_FILE = "_map.yaml"
+RECORDS_FILE = "_records.yaml"                           # SPEC-0808: what is stored
 BIG = 400                                                # lines: an unplaced new file that fails
 KINDS = ("part", "store", "outside")
 SYSTEM = "system"                                        # the view of the whole system in `rows`
 ACROSS = 4                                               # places in a row of `rows`
 _MAP_KEYS = ("title", "covers", "pictures", "rows", "quiet")
 _ENTRY_KEYS = ("name", "does", "in", "kind", "uses", "owns")
+_RECORDS_KEYS = ("title", "says", "records", "links", "rows")
+_RECORD_KEYS = ("name", "where", "fields")
+RECORDS_MAX, RECORD_LINKS_MAX, FIELDS_MAX = 24, 40, 6
 
 
 def pattern_re(pattern: str):
@@ -145,6 +150,115 @@ def _quiet(value, named, bad):
     return out
 
 
+def _records(data: bytes, bad):
+    """SPEC-0808: `_records.yaml` as `{title, says, records, links, rows}`, holding only what could
+    be used, or None with no usable record; what cannot be used is reported."""
+    doc, why = _mapping(data)
+    if why:
+        bad(why)
+        return None
+
+    def unknown(found, keys, where=""):
+        for key in found:
+            if key not in keys:
+                bad(f"{where}unknown key '{key}' (allowed: {', '.join(keys)})")
+
+    def text(found, key, limit, where=""):
+        value = found.get(key)
+        if value is None:
+            return None
+        if _text(value, limit):
+            return value
+        bad(f"{where}'{key}' must be 1 to {limit} characters")
+        return None
+
+    def listed(value, limit, what):
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            bad(f"{what} must be a list")
+            return []
+        if len(value) > limit:
+            bad(f"{what} has more than {limit} entries")
+        return value[:limit]
+
+    unknown(doc, _RECORDS_KEYS)
+    title, says = text(doc, "title", 70), text(doc, "says", 120)
+    records, named = [], set()
+    found = listed(doc.get("records"), RECORDS_MAX, "'records'")
+    if not found:
+        bad(f"'records' is required: 1 to {RECORDS_MAX} records")
+    for n, item in enumerate(found, 1):
+        if not isinstance(item, dict):
+            bad(f"record {n} is not a mapping of keys to values")
+            continue
+        at = f"record {n}: "
+        unknown(item, _RECORD_KEYS, at)
+        name = item.get("name")
+        if not _text(name, 40):
+            bad(f"{at}'name' is required: 1 to 40 characters")
+            continue
+        if name in named:
+            bad(f"{at}duplicate name '{name}'")
+            continue
+        named.add(name)
+        fields = []
+        for field in listed(item.get("fields"), FIELDS_MAX, f"{at}'fields'"):
+            if _text(field, 60):
+                fields.append(field)
+            else:
+                bad(f"{at}each of 'fields' must be 1 to 60 characters of text")
+        records.append({"name": name, "where": text(item, "where", 60, at), "fields": fields})
+
+    links = []
+    for n, link in enumerate(listed(doc.get("links"), RECORD_LINKS_MAX, "'links'"), 1):
+        at = f"link {n}: "
+        if not (isinstance(link, list) and len(link) in (2, 3)
+                and all(isinstance(end, str) for end in link[:2])):
+            bad(f"{at}must be [from, to] or [from, to, label]")
+            continue
+        start, end, label = link[0], link[1], link[2] if len(link) == 3 else ""
+        missing = [x for x in (start, end) if x not in named]
+        if missing:
+            bad(f"{at}names no record: '{missing[0]}'")
+            continue
+        if start == end:
+            bad(f"{at}'{start}' is linked to itself")
+            continue
+        if not (isinstance(label, str) and len(label) <= 40 and len(label.split()) <= 4):
+            bad(f"{at}the label must be at most 4 words and 40 characters")
+            label = ""
+        links.append([start, end, label])
+
+    rows, seen = [], set()
+    shape = "'rows' must be a list of rows, each a list of names and ~"
+    given = [] if doc.get("rows") is None else doc["rows"]
+    if not isinstance(given, list):
+        bad(shape)
+        given = []
+    for row in given:
+        if not isinstance(row, list):
+            bad(shape)
+            continue
+        if len(row) > ACROSS:
+            bad(f"'rows': a row has more than {ACROSS} places")
+        places = []
+        for name in row[:ACROSS]:
+            if name is not None and not (isinstance(name, str) and name in named):
+                bad(f"'rows' names no record: '{name}'")
+                name = None
+            elif name in seen:
+                bad(f"'rows' names '{name}' twice")
+                name = None
+            if name:
+                seen.add(name)
+            places.append(name or "")
+        rows.append(places)
+    if not records:
+        return None
+    return {"title": title, "says": says, "records": records, "links": links, "rows": rows}
+
+
 def _parse(files):
     """The map in `files`, `{file name: bytes}` of the `*.yaml` files of the map folder."""
     title, covers, entries, problems = None, [], [], []
@@ -178,7 +292,7 @@ def _parse(files):
                 bad(MAP_FILE, "'covers' must be a non-empty list of patterns")
 
     for name in sorted(files):
-        if name == MAP_FILE:
+        if name in (MAP_FILE, RECORDS_FILE):
             continue
         doc, why = _mapping(files[name])
         if why:
@@ -243,8 +357,11 @@ def _parse(files):
             bad(e["file"], "a part needs 'owns', or other entries 'in' it")
     rows = _rows(drawing.get("rows"), named, inner, lambda m: bad(MAP_FILE, m))
     quiet = _quiet(drawing.get("quiet"), named, lambda m: bad(MAP_FILE, m))
+    records = None
+    if RECORDS_FILE in files:
+        records = _records(files[RECORDS_FILE], lambda m: bad(RECORDS_FILE, m))
     return {"title": title, "covers": covers, "entries": entries, "rows": rows, "quiet": quiet,
-            "problems": problems}
+            "records": records, "problems": problems}
 
 
 def _map_files(root):
@@ -255,8 +372,8 @@ def _map_files(root):
 
 
 def load_map(root):
-    """The project's map (`title`, `covers`, `entries`, `rows`, `quiet`, `problems`), or None when
-    it has none."""
+    """The project's map (`title`, `covers`, `entries`, `rows`, `quiet`, `records`, `problems`), or
+    None when it has none."""
     files = _map_files(root)
     return _parse(files) if files else None
 

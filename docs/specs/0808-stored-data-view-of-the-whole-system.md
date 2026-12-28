@@ -2,7 +2,7 @@
 id: SPEC-0808
 title: "Stored data view of the whole system"
 short_title: "Stored data view"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -164,23 +164,23 @@ entry. No part's `does` becomes untrue.
 
 ## Acceptance criteria
 
-- [ ] `load_map` gives `records` as *Reading and checking* says for a good file, `None` without one, and does not read the
+- [x] `load_map` gives `records` as *Reading and checking* says for a good file, `None` without one, and does not read the
       file as an entry.
-- [ ] Each rule of *The file* that is broken gives a problem naming `_records.yaml`; the check fails on it when a map file
+- [x] Each rule of *The file* that is broken gives a problem naming `_records.yaml`; the check fails on it when a map file
       changed and only warns otherwise; the usable records are still given.
-- [ ] The map document's `data` is as described, `"none"` for a map without the file, and editing, adding or removing the
+- [x] The map document's `data` is as described, `"none"` for a map without the file, and editing, adding or removing the
       file changes the watermark.
-- [ ] With data, the whole system and the inside of a part show the two tabs, and "Stored data" shows the title, the `says`
+- [x] With data, the whole system and the inside of a part show the two tabs, and "Stored data" shows the title, the `says`
       line, the records, their links and the problems, placed by `rows` when given, with no button among the boxes.
-- [ ] Without data there are no tabs and the parts view is as before; the records address then shows what *The view* says.
-- [ ] The records address opens its view directly and after a reload, and Back and `Escape` leave it, also for a project
+- [x] Without data there are no tabs and the parts view is as before; the records address then shows what *The view* says.
+- [x] The records address opens its view directly and after a reload, and Back and `Escape` leave it, also for a project
       that has a part named `data` or `records`.
-- [ ] Record text holding HTML shows as characters, the new code uses no `innerHTML`, `insertAdjacentHTML` or `style`
+- [x] Record text holding HTML shows as characters, the new code uses no `innerHTML`, `insertAdjacentHTML` or `style`
       attribute, and the content security policy is unchanged.
-- [ ] In a browser, at desktop and phone widths and in both themes, each link of the fixture list has its arrow, record
+- [x] In a browser, at desktop and phone widths and in both themes, each link of the fixture list has its arrow, record
       boxes have square corners and the page does not scroll sideways.
-- [ ] With `pictures: true`, the spec writer's, implementer's and spec reviewer's notes hold the records rule.
-- [ ] `docs/specs/map/_records.yaml` of this repository holds the records, links and rows of *nightwright's list* (with any
+- [x] With `pictures: true`, the spec writer's, implementer's and spec reviewer's notes hold the records rule.
+- [x] `docs/specs/map/_records.yaml` of this repository holds the records, links and rows of *nightwright's list* (with any
       corrections listed under As shipped), loads with no problem, and `SCHEMA.md` describes the file.
 - [ ] (post-merge) The live dashboard's "Stored data" tab for nightwright looks like the mockup's in light and dark, on a
       desktop and a phone, with readable arrows and labels. Check: open "System map" on the running dashboard, choose
@@ -204,6 +204,58 @@ entry. No part's `does` becomes untrue.
 - **Manual verification:** none before merge. The post-merge criterion compares the live view with the mockup.
 - **Regression guard:** the tests above keep their existing cases unchanged, and the project's gates pass.
 
+### Test record (2026-12-27)
+
+Run and passing:
+
+- `uv run pytest -q tests/test_system_map.py tests/test_dashboard_ideas_integration.py -n 4` (238 passed)
+- `uv run pytest -q tests/test_picture_notes.py tests/test_dashboard_page_logic.py tests/test_dashboard_assets.py -n 4`
+  (129 passed; `test_dashboard_page_logic.py` runs the `tests/js` files)
+- `uv run pytest -q tests/test_dashboard_layout.py -n 4` on a worker (GATEJOB-5263); the stored data and repository map
+  cases also here with Chromium (6 passed, none skipped)
+- `python3 tools/spec_lint.py`, `python3 tools/system_map.py`, `python3 tools/test_tiers.py --check`
+
+The affected tests were left to gating.
+
+By criterion:
+
+- AC1: `tests/test_system_map.py::test_a_good_list_of_records_is_read_and_is_no_entry`,
+  `::test_a_map_without_the_list_has_no_records`, `::test_only_the_names_are_needed`
+- AC2: `tests/test_system_map.py::test_each_broken_rule_is_a_problem_and_the_rest_is_kept`,
+  `::test_a_list_with_no_usable_record_gives_none_and_says_why`,
+  `::test_a_broken_list_fails_only_when_the_map_changed`, `::test_the_limits_themselves_are_accepted`,
+  `::test_the_limits_shared_with_picture_blocks_are_equal`
+- AC3: `tests/test_dashboard_ideas_integration.py::test_the_map_document_carries_the_stored_data`,
+  `::test_the_watermark_moves_with_the_list_of_records`
+- AC4: `tests/js/map_view.test.js`: "with data the whole system and the inside of a part show the two tabs", "the stored
+  data view: title, says, problems and the records by their rows, no button among them", "without rows the records are
+  placed automatically; a `says` of none is not drawn"; `tests/js/pictures.test.js`: "SPEC-0808: the records of a
+  project: a `where` of none is not drawn, empty rows place automatically"
+- AC5: `tests/js/map_view.test.js`: "without data there are no tabs, and the records address says so with the way to the
+  whole system", "the records address of a project without a map says what the map address says"
+- AC6: `tests/js/map_view.test.js`: "the records address is written and read back, and is no part's address", "the records
+  address opens directly and reloads, and Back and Escape leave it", "a list load keeps the stored data view and its
+  sideways scroll; another view starts at the left"
+- AC7: `tests/js/map_view.test.js`: "record text holding HTML shows as characters", "the script writes no markup and sets
+  no style attribute"; `tests/test_dashboard_assets.py` (unchanged)
+- AC8: `tests/test_dashboard_layout.py::test_the_stored_data_view_draws_every_link_and_never_scrolls_sideways` (its
+  fixture list is this repository's own)
+- AC9: `tests/test_picture_notes.py::test_the_role_texts_ask_for_what_the_design_says`
+- AC10: `tests/test_system_map.py::test_the_repositorys_own_list_of_records`,
+  `::test_the_schema_describes_the_list_of_records`
+
+### As shipped (2026-12-27)
+
+- Built to the Design. `ideas.js` and `app.css` needed no change: the map view recognizes the new address itself, and the
+  existing tab and record box rules style the view. `tests/js/ideas.test.js` is unchanged for the same reason; the address,
+  Back and `Escape` cases are in `tests/js/map_view.test.js`, which drives `ideas.js`.
+- nightwright's records, checked against the code, needed no correction to *nightwright's list*.
+- A link label over its limit is left out and the link kept. `rows` has no limit on the number of rows.
+- "Square corners" is the 2px radius of `.bx.ent`. A `says` or `where` of "none" is not drawn, and empty `rows` means
+  automatic placing.
+- The post-merge check needs no built mockup page: the mockup's records, places and links are the `data` entry of
+  `docs/design/spec-pictures/pictures.js`, and its box styles are in `pictures.css`.
+
 ## Clock Log
 
 ## Rollout / migration
@@ -218,10 +270,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

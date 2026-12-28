@@ -233,6 +233,16 @@ def _built_time(stamp) -> float:
         return float("-inf")
 
 
+def _data_doc(project, found):
+    """SPEC-0808: the stored data of a map document, `NONE` without a usable list."""
+    if found is None:
+        return NONE
+    return {"title": found["title"] or f"{project}: what is stored", "says": found["says"] or NONE,
+            "records": [{"name": r["name"], "where": r["where"] or NONE, "fields": r["fields"]}
+                        for r in found["records"]],
+            "links": found["links"], "rows": found["rows"]}
+
+
 def _map_doc(project, found, unplaced, rows, details) -> dict:
     """SPEC-0800: the map document of one project. `rows` are the list's, in its order."""
     entries: dict = {}
@@ -262,6 +272,7 @@ def _map_doc(project, found, unplaced, rows, details) -> dict:
                      "file": _owned_file(e["owns"]), "ideas": ideas(name)}
                     for name, e in entries.items()],
         "rows": found.get("rows", {}), "quiet": found.get("quiet", []),
+        "data": _data_doc(project, found.get("records")),
         "unplaced": {"total": len(unplaced),
                      "files": [{"path": p, "lines": NONE if n is None else n} for p, n in largest]},
         "problems": found["problems"],

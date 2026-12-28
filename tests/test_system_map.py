@@ -1,5 +1,6 @@
 """SPEC-0788: the system map, its check and the three places that run it."""
 import importlib.util
+import json
 import shutil
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import pytest
 from click.testing import CliRunner
 
 from nightwright import cli as CLI
+from nightwright import pictures
 from nightwright import system_map as SM
 from nightwright.agentic import project as P
 
@@ -728,3 +730,187 @@ def test_nightwrights_own_map_turns_pictures_on():
     assert "src/nightwright/agentic/picture_notes.py" in builder["owns"]
     schema = (root / "docs" / "specs" / "SCHEMA.md").read_text(encoding="utf-8")
     assert "pictures: true                         # optional boolean" in schema
+
+
+# ---- SPEC-0808: the list of stored records --------------------------------------------------
+
+RECORDS = """title: What is kept
+says: Plain files.
+records:
+  - name: Idea
+    where: ideas file
+    fields: [title, summary]
+  - name: Spec
+links:
+  - [Idea, Spec, becomes]
+  - [Spec, Idea]
+rows:
+  - [Idea, ~, Spec]
+"""
+
+
+def records_of(tmp_path, text):
+    for name, body in (("_map.yaml", BASE_MAP), ("_records.yaml", text)):
+        put(tmp_path, f"{MAP}/{name}", body)
+    found = SM.load_map(tmp_path)
+    assert all(p.startswith(f"{MAP}/_records.yaml: ") for p in found["problems"]), found["problems"]
+    return found
+
+
+def test_a_good_list_of_records_is_read_and_is_no_entry(tmp_path):
+    found = records_of(tmp_path, RECORDS)
+    assert found["problems"] == [] and found["entries"] == []
+    assert found["records"] == {
+        "title": "What is kept", "says": "Plain files.",
+        "records": [{"name": "Idea", "where": "ideas file", "fields": ["title", "summary"]},
+                    {"name": "Spec", "where": None, "fields": []}],
+        "links": [["Idea", "Spec", "becomes"], ["Spec", "Idea", ""]],
+        "rows": [["Idea", "", "Spec"]]}
+
+
+def test_a_map_without_the_list_has_no_records(tmp_path):
+    put(tmp_path, f"{MAP}/_map.yaml", BASE_MAP)
+    assert SM.load_map(tmp_path)["records"] is None
+
+
+def test_only_the_names_are_needed(tmp_path):
+    found = records_of(tmp_path, "records: [{name: A}]")
+    assert found["problems"] == []
+    assert found["records"] == {"title": None, "says": None, "links": [], "rows": [],
+                                "records": [{"name": "A", "where": None, "fields": []}]}
+
+
+@pytest.mark.parametrize("text", [
+    "{", "- a list", "title: t", "records: []", "records: no", "records: [{where: w}]",
+    "records: [just text]"])
+def test_a_list_with_no_usable_record_gives_none_and_says_why(tmp_path, text):
+    found = records_of(tmp_path, text)
+    assert found["records"] is None and found["problems"]
+
+
+TWO = "records: [{name: A}, {name: B}]\n"
+
+
+@pytest.mark.parametrize("text,needle,key,left", [
+    (TWO + "mark: new", "unknown key 'mark'", "links", []),
+    ("records: [{name: A, mark: new}, {name: B}]", "unknown key 'mark'", "records", ["A", "B"]),
+    (TWO + f"title: {'t' * 71}", "'title'", "title", None),
+    (TWO + "title: ''", "'title'", "title", None),
+    (TWO + f"says: {'s' * 121}", "'says'", "says", None),
+    (f"records: [{{name: {'n' * 41}}}, {{name: B}}]", "'name' is required", "records", ["B"]),
+    ("records: [{name: A}, {name: A}, {name: B}]", "duplicate name 'A'", "records", ["A", "B"]),
+    (f"records: [{{name: A, where: {'w' * 61}}}]", "'where'", "where", None),
+    (f"records: [{{name: A, fields: [ok, {'f' * 61}, 3]}}]", "each of 'fields'", "fields", ["ok"]),
+    ("records: [{name: A, fields: text}]", "must be a list", "fields", []),
+    ("records: [{name: A, fields: [a, b, c, d, e, f, g]}]", "more than 6", "fields",
+     list("abcdef")),
+    ("records: [" + ", ".join(f"{{name: R{n}}}" for n in range(25)) + "]", "more than 24",
+     "records", [f"R{n}" for n in range(24)]),
+    (TWO + "links: {A: B}", "must be a list", "links", []),
+    (TWO + "links: [[A], [A, B]]", "[from, to]", "links", [["A", "B", ""]]),
+    (TWO + "links: [[A, 3]]", "[from, to]", "links", []),
+    (TWO + "links: [[A, C]]", "names no record: 'C'", "links", []),
+    (TWO + "links: [[C, A]]", "names no record: 'C'", "links", []),
+    (TWO + "links: [[A, A]]", "linked to itself", "links", []),
+    (TWO + "links: [[A, B, a b c d e]]", "at most 4 words", "links", [["A", "B", ""]]),
+    (TWO + f"links: [[A, B, {'l' * 41}]]", "at most 4 words", "links", [["A", "B", ""]]),
+    (TWO + "links: [[A, B, 3]]", "at most 4 words", "links", [["A", "B", ""]]),
+    (TWO + "links: [" + ", ".join(["[A, B]"] * 41) + "]", "more than 40", "links",
+     [["A", "B", ""]] * 40),
+    (TWO + "rows: A", "must be a list of rows", "rows", []),
+    (TWO + "rows: [A, [B]]", "list of rows", "rows", [["B"]]),
+    (TWO + "rows: [[A, ~, ~, ~, B]]", "more than 4 places", "rows", [["A", "", "", ""]]),
+    (TWO + "rows: [[C, B]]", "names no record: 'C'", "rows", [["", "B"]]),
+    (TWO + "rows: [[[A], B]]", "names no record", "rows", [["", "B"]]),
+    (TWO + "rows: [[A], [A, B]]", "names 'A' twice", "rows", [["A"], ["", "B"]]),
+])
+def test_each_broken_rule_is_a_problem_and_the_rest_is_kept(tmp_path, text, needle, key, left):
+    found = records_of(tmp_path, text)
+    assert any(needle in p for p in found["problems"]), found["problems"]
+    kept = found["records"]
+    if key in ("where", "fields"):
+        value = kept["records"][0][key]
+    else:
+        value = kept[key]
+    if key == "records":
+        value = [r["name"] for r in value]
+    assert value == left
+
+
+def test_the_limits_themselves_are_accepted(tmp_path):
+    name, label = "n" * 40, "l" * 40
+    found = records_of(tmp_path, f"title: {'t' * 70}\nsays: {'s' * 120}\n"
+                       f"records: [{{name: {name}, where: {'w' * 60}, fields: [{'f' * 60}]}}, "
+                       f"{{name: B}}]\nlinks: [[{name}, B, {label}], [B, {name}, a b c d]]")
+    assert found["problems"] == [] and len(found["records"]["links"]) == 2
+
+
+@pytest.mark.parametrize("field,limit", [("name", 40), ("where", 60), ("fields", 60),
+                                         ("label", 40), ("words", 4)])
+def test_the_limits_shared_with_picture_blocks_are_equal(tmp_path, field, limit):
+    """SPEC-0808: the reader does not import `pictures.py`, so both are asked."""
+    for over in (0, 1):
+        value = " ".join(["w"] * (limit + over)) if field == "words" else "x" * (limit + over)
+        a, b = {"name": "A"}, {"name": "B"}
+        link = ["A", "B"]
+        if field == "name":
+            a["name"] = link[0] = value
+        elif field == "where":
+            a["where"] = value
+        elif field == "fields":
+            a["fields"] = [value]
+        else:
+            link.append(value)
+        block = {"part": "P", "pictures": [{"type": "stored data", "title": "t",
+                                            "records": [a, b], "links": [link]}]}
+        block_refused = bool(pictures._check(json.dumps(block), 1)[1])
+        root = tmp_path / str(over)
+        root.mkdir()
+        list_refused = bool(records_of(root, json.dumps(
+            {"records": [a, b], "links": [link]}))["problems"])
+        assert (block_refused, list_refused) == (bool(over), bool(over)), (field, over)
+
+
+@pytest.mark.parametrize("change", ["map", "records", "none"])
+def test_a_broken_list_fails_only_when_the_map_changed(tmp_path, change):
+    repo = make(tmp_path, maps={"_records.yaml": "records: []"})
+    if change == "map":
+        put(repo, f"{MAP}/_map.yaml", BASE_MAP + "# edited\n")
+    elif change == "records":
+        put(repo, f"{MAP}/_records.yaml", "records: []\n# edited\n")
+    found = SM.check(repo)
+    hit = [e for e in found["errors"] if "_records.yaml" in e]
+    warned = [w for w in found["warnings"] if "_records.yaml" in w]
+    assert (bool(hit), bool(warned)) == ((False, True) if change == "none" else (True, False))
+
+
+def test_the_repositorys_own_list_of_records():
+    found = SM.load_map(ROOT)
+    assert found["problems"] == []
+    data = found["records"]
+    assert [r["name"] for r in data["records"]] == [
+        "Idea", "Spec", "Queue item", "Question", "Agent run", "Step", "Test result", "Event"]
+    assert data["title"] == "nightwright: what is stored"
+    assert data["says"] == "Records live in plain files. Each box is one kind of record."
+    assert {r["name"]: (r["where"], r["fields"]) for r in data["records"]} == {
+        "Idea": ("ideas file (org)", ["title and summary", "project, epic", "open questions, log"]),
+        "Spec": ("docs/specs, in the project", ["design", "acceptance criteria", "status"]),
+        "Queue item": ("campaign folder", ["state and priority", "branch", "cost so far"]),
+        "Question": ("escalations folder", ["options", "answer, and who gave it"]),
+        "Agent run": ("in the item's folder", ["role, model", "verdict", "cost"]),
+        "Step": ("the item's ledger", ["what happened", "when, and by whom"]),
+        "Test result": ("in the item's folder", ["command", "passed or failed"]),
+        "Event": ("one stream for all items", ["what a person or agent should notice"])}
+    assert data["links"] == [
+        ["Idea", "Spec", "becomes"], ["Spec", "Queue item", "is built by"],
+        ["Queue item", "Question", "may ask many"], ["Queue item", "Agent run", "has many"],
+        ["Queue item", "Step", "has many"], ["Queue item", "Test result", "has many"],
+        ["Step", "Event", "some become"]]
+    assert data["rows"] == [["Idea", "Spec", "Queue item"],
+                            ["Question", "Agent run", "Step", "Test result"], ["", "", "Event"]]
+
+
+def test_the_schema_describes_the_list_of_records():
+    text = (ROOT / "docs" / "specs" / "SCHEMA.md").read_text(encoding="utf-8")
+    section = text.split("## System map", 1)[1].split("\n## ", 1)[0]
+    assert "`_records.yaml`" in section and "except `_records.yaml`, is one entry" in section

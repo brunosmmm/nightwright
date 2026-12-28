@@ -1796,6 +1796,74 @@ def test_the_system_map_draws_every_link_and_never_scrolls_sideways(header_snaps
     assert all(a != b for a, b in zip(colors["light"], colors["dark"])), colors
 
 
+RECORDS_MEASURE = """
+setTimeout(function () {
+  var d = document.documentElement, reader = document.querySelector("#ideas .reader");
+  var view = document.querySelector("#ideas .mapv"), frame = view.querySelector(".frame");
+  var meets = function (a, b) {
+    return a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+  };
+  var nodes = Array.from(view.querySelectorAll(".bx"));
+  var boxes = nodes.map(function (b) { return b.getBoundingClientRect(); });
+  var labels = Array.from(view.querySelectorAll(".lb"));
+  var got = { view: d.clientWidth, scroll: d.scrollWidth, over: reader.scrollWidth - reader.clientWidth,
+    lines: view.querySelectorAll("path.w").length, tips: view.querySelectorAll("path.tp").length,
+    boxes: boxes.length, buttons: view.querySelectorAll("button.bx").length,
+    radii: Array.from(new Set(nodes.map(function (b) { return getComputedStyle(b).borderTopLeftRadius; }))),
+    labels: labels.map(function (l) { return l.textContent; }).sort(),
+    covering: labels.filter(function (l) {
+      var r = l.getBoundingClientRect();
+      return boxes.some(function (b) { return meets(r, b); });
+    }).length,
+    across: getComputedStyle(frame).overflowX, at: frame.scrollLeft,
+    left: Math.min.apply(null, boxes.map(function (b) { return b.left; })) - frame.getBoundingClientRect().left,
+    tabs: Array.from(view.querySelectorAll(".tabs button"), function (b) {
+      return [b.textContent, b.getAttribute("aria-pressed"), b.getBoundingClientRect().height];
+    }),
+    colors: [getComputedStyle(nodes[0]).backgroundColor, getComputedStyle(nodes[0]).borderTopColor,
+             getComputedStyle(nodes[0]).color] };
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify(got);
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+def test_the_stored_data_view_draws_every_link_and_never_scrolls_sideways(header_snapshot, tmp_path):
+    """SPEC-0808: with this repository's own list, at phone and desktop widths, in both themes."""
+    listing, doc = own_map()
+    links = doc["data"]["links"]
+    colors = {}
+    for scheme in ("light", "dark"):
+        folder = tmp_path / scheme
+        folder.mkdir()
+        (folder / "map.html").write_text(
+            page(header_snapshot, RECORDS_MEASURE, stored=scheme,
+                 idea=(listing, {**doc, "id": "records/nightwright"})), encoding="utf-8")
+        for width in (1440, 390):
+            frame = folder / f"frame{width}.html"
+            frame.write_text(
+                '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+                'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+                'p.textContent = e.data; });</script>'
+                f'<iframe src="map.html" style="border:0;width:{width}px;height:844px"></iframe></body>',
+                encoding="utf-8")
+            got = measure(frame, max(width, 800), scrollbars=False)
+            at = (scheme, width, got)
+            assert got["scroll"] <= got["view"] and got["over"] <= 0, at
+            assert (got["lines"], got["tips"], got["boxes"]) == (len(links), len(links), 8), at
+            assert got["labels"] == sorted(link[2] for link in links), at
+            assert got["covering"] == 0 and got["buttons"] == 0, at
+            assert got["radii"] == ["2px"], at
+            assert got["across"] == "auto" and got["at"] == 0 and 0 <= got["left"] <= 9, at
+            assert [t[:2] for t in got["tabs"]] == [["Parts", "false"], ["Stored data", "true"]], at
+            if width < 760:
+                assert all(t[2] >= 44 for t in got["tabs"]), at
+            colors[scheme] = got["colors"]
+    assert all(a != b for a, b in zip(colors["light"], colors["dark"])), colors
+
+
 # SPEC-0801: at most two boxes in a row. The labels of four words are close to the 40-character limit.
 def _change(title, links):
     names = dict.fromkeys(n for link in links for n in link[:2])

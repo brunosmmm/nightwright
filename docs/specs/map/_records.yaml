@@ -1,0 +1,39 @@
+title: "nightwright: what is stored"
+says: Records live in plain files. Each box is one kind of record.
+records:
+  - name: Idea
+    where: ideas file (org)
+    fields: [title and summary, "project, epic", "open questions, log"]
+  - name: Spec
+    where: docs/specs, in the project
+    fields: [design, acceptance criteria, status]
+  - name: Queue item
+    where: campaign folder
+    fields: [state and priority, branch, cost so far]
+  - name: Question
+    where: escalations folder
+    fields: [options, "answer, and who gave it"]
+  - name: Agent run
+    where: in the item's folder
+    fields: ["role, model", verdict, cost]
+  - name: Step
+    where: the item's ledger
+    fields: [what happened, "when, and by whom"]
+  - name: Test result
+    where: in the item's folder
+    fields: [command, passed or failed]
+  - name: Event
+    where: one stream for all items
+    fields: [what a person or agent should notice]
+links:
+  - [Idea, Spec, becomes]
+  - [Spec, Queue item, is built by]
+  - [Queue item, Question, may ask many]
+  - [Queue item, Agent run, has many]
+  - [Queue item, Step, has many]
+  - [Queue item, Test result, has many]
+  - [Step, Event, some become]
+rows:
+  - [Idea, Spec, Queue item]
+  - [Question, Agent run, Step, Test result]
+  - [~, ~, Event]

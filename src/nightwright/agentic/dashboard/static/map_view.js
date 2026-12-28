@@ -2,11 +2,14 @@
 /* SPEC-0800: one project's system map (GET /api/ideas/map/<project>) in place of the reader, to
    the mockup in docs/design/spec-pictures. The top holds the rules, pure: the addresses, what an
    address shows and what a view draws. createMapView asks for the document and draws it; the boxes
-   and arrows are pictures.js. Map text is only ever written as text nodes. */
+   and arrows are pictures.js. Map text is only ever written as text nodes.
+   SPEC-0808: the second tab, "Stored data", at its own address: a part may have any name. */
 
 (function () {
   var BUILT = 5;
   var ADDRESS = /^#\/ideas\/map\/([^&/]*)(?:\/([^&/]*)(\/inside)?)?$/;
+
+  var RECORDS = /^#\/ideas\/records\/([^&/]*)$/;
 
   function drawer() { return typeof window !== "undefined" ? window.nwPictures : require("./pictures.js"); }
   function decode(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
@@ -16,8 +19,12 @@
       (part ? "/" + encodeURIComponent(part) + (inside ? "/inside" : "") : "");
   }
 
-  /* {project, part, inside} of a map address, else null */
+  function recordsHref(project) { return "#/ideas/records/" + encodeURIComponent(project); }
+
+  /* {project, part, inside} of a map address, `records` too for the stored data's; else null */
   function address(hash) {
+    var r = RECORDS.exec(String(hash || ""));
+    if (r) return { project: decode(r[1]), part: null, inside: false, records: true };
     var f = ADDRESS.exec(String(hash || ""));
     return f && { project: decode(f[1]), part: f[2] ? decode(f[2]) : null, inside: !!f[3] };
   }
@@ -182,6 +189,40 @@
       return fold;
     }
 
+    function tab(text, name, pressed, hash, keeper) {
+      var b = button("", text, name, hash, keeper);
+      b.setAttribute("aria-pressed", String(pressed));
+      return b;
+    }
+
+    /* the title, and the two tabs when the project lists what it stores */
+    function header(title, data, stored, keeper) {
+      var head = add(el("div", "mt"), el("h1", "", title));
+      if (data) add(head, add(el("div", "tabs"), tab("Parts", "parts", !stored, href(cur.project), keeper),
+                              tab("Stored data", "records", stored, recordsHref(cur.project), keeper)));
+      return head;
+    }
+
+    function problems(list) {
+      if (!list.length) return null;
+      return add.apply(null, [el("ul", "problems")].concat(list.map(function (p) { return el("li", "", p); })));
+    }
+
+    /* SPEC-0808: the stored data of the whole system; no box is a button */
+    function storedData(box, d, data, keeper) {
+      if (!data) {
+        add(box, el("p", "muted", "No stored data listed for " + cur.project + "."),
+            button("more", "Whole system", "whole", href(cur.project), keeper));
+        return box;
+      }
+      add(box, header(data.title, data, true, keeper));
+      if (data.says !== "none") add(box, el("p", "muted", data.says));
+      if (cur.error) add(box, el("p", "problem", cur.error));
+      add(box, problems(d.problems));
+      made = pictures.records(data.records, data.links || [], data.rows || []);
+      return add(box, add(el("div", "pic"), made.node));
+    }
+
     /* the view of the selected address; `m` is the list's model, `keeper(node, key)` keeps focus */
     function nodes(m, keeper) {
       var box = el("div", "mapv"), had = cur && cache.get(cur.project), d = had && had.doc;
@@ -192,18 +233,19 @@
         return add(box, el("p", "muted", cur.gone ? "No system map for " + cur.project + "." : cur.error || "loading"));
       }
       var at = shown(d, cur.at), whole = at.inside === null;
-      key = cur.project + "/" + (at.inside || "");
+      var data = d.data && d.data !== "none" ? d.data : null;    /* a saved document has no `data` */
+      key = cur.at.records ? "records\n" + cur.project : cur.project + "/" + (at.inside || "");
       frameLeft = key === before ? across : 0;
+      if (cur.at.records) return storedData(box, d, data, keeper);
       var part = whole ? null : find(d, at.inside);
-      var head = add(el("div", "mt"), el("h1", "", whole ? d.title : "Inside " + part.name));
+      var head = header(whole ? d.title : "Inside " + part.name, data, false, keeper);
       add(box, head);
       if (!whole) {
         add(head, button("more", "Whole system", "whole", href(cur.project), keeper));
         if (part.does !== "none") add(box, el("p", "muted", part.does));
       }
       if (cur.error) add(box, el("p", "problem", cur.error));
-      if (d.problems.length)
-        add(box, add.apply(null, [el("ul", "problems")].concat(d.problems.map(function (p) { return el("li", "", p); }))));
+      add(box, problems(d.problems));
       var what = drawn(d, at.inside, at.selected);
       if (!what.entries.length) return box;
       var items = what.entries.map(function (x) {
@@ -232,7 +274,8 @@
              key: function () { return key; } };
   }
 
-  var api = { createMapView: createMapView, address: address, href: href, shown: shown, drawn: drawn };
+  var api = { createMapView: createMapView, address: address, href: href, recordsHref: recordsHref,
+              shown: shown, drawn: drawn };
   if (typeof window !== "undefined") window.nwMapView = api;
   else module.exports = api;
 })();

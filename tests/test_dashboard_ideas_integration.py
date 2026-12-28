@@ -1177,6 +1177,43 @@ def test_the_map_document_carries_rows_and_quiet(tmp_path):
     assert found["quiet"] == [["Queue", "Store"]]
 
 
+def test_the_map_document_carries_the_stored_data(tmp_path):
+    """SPEC-0808: `data`, "none" without the list; a part may be named `data`."""
+    cfg = _map_cfg(tmp_path)
+    folder = tmp_path / "jerome-repo" / "docs" / "specs" / "map"
+    _map_file(folder, "data", name="data", does="a part", kind="outside")
+    found = IB.build(cfg)["maps"]["jerome"]
+    assert found["data"] == "none" and "data" in [e["name"] for e in found["entries"]]
+    _map_file(folder, "_records", records=[{"name": "Idea"},
+                                           {"name": "Spec", "where": "docs", "fields": ["design"]}],
+              links=[["Idea", "Spec"]])
+    found = IB.build(cfg)["maps"]["jerome"]
+    assert found["problems"] == [] and "data" in [e["name"] for e in found["entries"]]
+    assert found["data"] == {
+        "title": "jerome: what is stored", "says": "none",
+        "records": [{"name": "Idea", "where": "none", "fields": []},
+                    {"name": "Spec", "where": "docs", "fields": ["design"]}],
+        "links": [["Idea", "Spec", ""]], "rows": []}
+    _map_file(folder, "_records", title="Kept", says="Files.", records=[{"name": "Idea"}],
+              rows=[[None, "Idea"]])
+    data = IB.build(cfg)["maps"]["jerome"]["data"]
+    assert (data["title"], data["says"], data["links"], data["rows"]) == (
+        "Kept", "Files.", [], [["", "Idea"]])
+
+
+def test_the_watermark_moves_with_the_list_of_records(tmp_path):
+    cfg = _map_cfg(tmp_path)
+    path = tmp_path / "jerome-repo" / "docs" / "specs" / "map" / "_records.yaml"
+    marks = [I.watermark(cfg)]
+    path.write_text("records: [{name: Idea}]\n")
+    marks.append(I.watermark(cfg))
+    path.write_text("records: [{name: Idea}, {name: Spec}]\n")
+    marks.append(I.watermark(cfg))
+    assert marks[0] != marks[1] != marks[2]
+    path.unlink()
+    assert I.watermark(cfg) != marks[2]
+
+
 @pytest.mark.parametrize("owns,file", [
     (["a/b.py"], "b.py"), (["b.py"], "b.py"), ([], "none"), (["a/b.py", "c.py"], "none"),
     (["tools/x/**"], "none"), (["tools/x/"], "none"), (["a/*.py"], "none"), (["a/b?.py"], "none")])

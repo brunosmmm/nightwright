@@ -80,6 +80,14 @@ def test_the_role_texts_ask_for_what_the_design_says():
     for needle in ("`### Map changes`", "`owns`", "`### As shipped`",
                    "Never edit the block outside it"):
         assert needle in implementer
+    # SPEC-0808: the records rule
+    for text in (writer, implementer, reviewer):
+        assert "When the project has `docs/specs/map/_records.yaml`" in text
+        assert "adds, removes or renames a kind of stored record" in text
+        assert "changes where one is kept" in text and "how records relate" in text
+    assert "`### Map changes`" in writer.split("_records.yaml`:", 1)[1]
+    assert "apply that to `_records.yaml` in the same change" in implementer
+    assert "holds that change under `### Map changes`" in reviewer
     conformance = _flat(_read("pictures_conformance_reviewer.md"))
     for needle in ("A false fact in a picture, or a part description that is no longer true, is "
                    "`must_fix`", "`### As shipped`", "not findings",

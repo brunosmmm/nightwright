@@ -391,3 +391,149 @@ test("one request at a time, asked again when a list load came meanwhile; a late
   assert.equal(p.env.location.hash, "#/elsewhere");
   assert.ok(!p.host.textContent.includes("gone"));
 });
+
+/* ---- SPEC-0808: the stored data of the whole system ---- */
+
+const DATA = { title: "What is kept", says: "Plain files.", rows: [["Idea", "", "Spec"], ["", "Run"]],
+  records: [{ name: "Idea", where: "ideas file", fields: ["title", "summary"] },
+            { name: "Spec", where: "none", fields: [] }, { name: "Run", where: "none", fields: [] }],
+  links: [["Idea", "Spec", "becomes"], ["Spec", "Run", ""]] };
+const stored = (more) => mapDoc({ data: DATA, ...more });
+const RECORDS = "#/ideas/records/Meta-Tools";
+const tabButtons = (p) => (p.one("tabs", p.one("mapv")) ? p.tags("button", p.one("tabs", p.one("mapv"))) : []);
+const tabsOf = (p) => tabButtons(p)
+  .map((b) => [b.textContent, b.getAttribute("aria-pressed")]);
+const heading = (p) => p.tags("h1", p.one("mapv"))[0].textContent;
+const at = (p, name) => {
+  const b = p.by("bx").find((x) => p.tags("b", x)[0].textContent === name);
+  return [b.style.gridColumn, b.style.gridRow];
+};
+
+test("the records address is written and read back, and is no part's address", () => {
+  assert.equal(M.recordsHref("a b/c"), "#/ideas/records/a%20b%2Fc");
+  assert.deepEqual(M.address("#/ideas/records/a%20b%2Fc"),
+                   { project: "a b/c", part: null, inside: false, records: true });
+  assert.equal(M.address("#/ideas/map/p/records").records, undefined);
+  assert.equal(M.address("#/ideas/map/p/data").part, "data");
+  assert.equal(M.address("#/ideas/records/p/x"), null);
+});
+
+test("with data the whole system and the inside of a part show the two tabs", async () => {
+  const p = page({ map: stored() });
+  for (const hash of ["#/ideas/map/Meta-Tools", "#/ideas/map/Meta-Tools/Queue/inside"]) {
+    await p.go(hash);
+    assert.deepEqual(tabsOf(p), [["Parts", "true"], ["Stored data", "false"]], hash);
+  }
+  tabButtons(p)[1].click();
+  await p.settle();
+  assert.equal(p.env.location.hash, RECORDS);
+  assert.deepEqual(tabsOf(p), [["Parts", "false"], ["Stored data", "true"]]);
+  tabButtons(p)[0].click();
+  await p.settle();
+  assert.equal(p.env.location.hash, "#/ideas/map/Meta-Tools");
+  assert.equal(heading(p), "The parts");
+});
+
+test("the stored data view: title, says, problems and the records by their rows, no button among them", async () => {
+  const p = page({ map: stored({ problems: ["docs/specs/map/_records.yaml: bad"],
+                                 unplaced: { total: 1, files: [{ path: "src/x", lines: 1 }] } }) });
+  await p.go(RECORDS);
+  const view = p.one("mapv");
+  assert.equal(heading(p), "What is kept");
+  assert.deepEqual(p.tags("p", view).map((e) => e.textContent), ["Plain files."]);
+  assert.deepEqual(p.tags("li", p.one("problems")).map((e) => e.textContent), ["docs/specs/map/_records.yaml: bad"]);
+  assert.deepEqual(p.by("bx").map((b) => [b.tag, b.classList.contains("ent"), b.textContent]),
+                   [["div", true, "Ideaideas filetitlesummary"], ["div", true, "Spec"], ["div", true, "Run"]]);
+  assert.deepEqual([at(p, "Idea"), at(p, "Spec"), at(p, "Run")],
+                   [["1 / span 2", "1"], ["5 / span 2", "1"], ["3 / span 2", "2"]]);
+  assert.deepEqual(said(p), ["becomes"]);
+  assert.equal(p.tags("path").filter((e) => e.getAttribute("class") === "w").length, 2);
+  assert.equal(p.by("bx").flatMap((b) => p.tags("button", b)).length, 0);
+  assert.equal(p.by("pw").length + p.by("unplaced").length, 0);
+});
+
+test("without rows the records are placed automatically; a `says` of none is not drawn", async () => {
+  for (const rows of [[], undefined]) {
+    const p = page({ map: stored({ data: { ...DATA, says: "none", rows, links: undefined } }) });
+    await p.go(RECORDS);
+    assert.equal(p.tags("p", p.one("mapv")).length, 0);
+    const auto = require(path.join(STATIC, "pictures.js")).layout(["Idea", "Spec", "Run"], []);
+    assert.deepEqual(at(p, "Run"), [auto.at.get("Run")[0] + " / span 2", String(auto.at.get("Run")[1])]);
+    assert.equal(at(p, "Run")[1], at(p, "Idea")[1]);
+  }
+});
+
+test("without data there are no tabs, and the records address says so with the way to the whole system", async () => {
+  for (const data of ["none", undefined]) {          /* a saved document has no `data` */
+    const p = page({ map: mapDoc({ data }) });
+    await p.go("#/ideas/map/Meta-Tools");
+    assert.deepEqual(tabsOf(p), []);
+    assert.equal(p.by("bx").length > 0, true);
+    await p.go(RECORDS);
+    assert.match(p.one("mapv").textContent, /^No stored data listed for Meta-Tools\./);
+    assert.equal(p.by("bx").length, 0);
+    const back = p.tags("button", p.one("mapv"));
+    assert.deepEqual(back.map((b) => b.textContent), ["Whole system"]);
+    back[0].click();
+    await p.settle();
+    assert.equal(p.env.location.hash, "#/ideas/map/Meta-Tools");
+  }
+});
+
+test("the records address of a project without a map says what the map address says", async () => {
+  const p = page();
+  await p.go("#/ideas/records/other");
+  assert.equal(p.one("mapv").textContent, "No system map for other.");
+});
+
+test("the records address opens directly and reloads, and Back and Escape leave it", async () => {
+  const world = { map: stored({ entries: [entry("data", {}), entry("records", {})] }) };
+  for (let load = 0; load < 2; load++) {             /* a reload is a new page at the same address */
+    const p = page(world);
+    await p.go(RECORDS);
+    assert.equal(heading(p), "What is kept");
+    assert.equal(p.one("back").href, "#/ideas");
+    p.press("Escape");
+    await p.settle();
+    assert.equal(p.env.location.hash, "#/ideas");
+    assert.equal(p.by("mapv").length, 0);
+  }
+  const p = page(world);
+  await p.go("#/ideas/IDEA-002");
+  for (const part of ["data", "records"]) {
+    await p.go("#/ideas/map/Meta-Tools/" + part);
+    assert.equal(heading(p), "The parts", part);
+    assert.equal(p.tags("h2", p.one("pw"))[0].textContent, part);
+  }
+  await p.go(RECORDS);
+  assert.equal(p.one("back").href, "#/ideas/IDEA-002");
+  p.press("Escape");
+  await p.settle();
+  assert.equal(p.env.location.hash, "#/ideas/IDEA-002");
+});
+
+test("a list load keeps the stored data view and its sideways scroll; another view starts at the left", async () => {
+  const p = page({ map: stored() });
+  await p.go(RECORDS);
+  p.one("frame").scrollLeft = 70;
+  Object.assign(p.w, { map: stored({ title: "Newer" }), tag: "m2", rev: "b" });
+  await p.tick();
+  assert.equal(heading(p), "What is kept");
+  assert.equal(p.one("frame").scrollLeft, 70);
+  await p.go("#/ideas/map/Meta-Tools");
+  assert.equal(p.one("frame").scrollLeft, 0);
+});
+
+test("record text holding HTML shows as characters", async () => {
+  const p = page({ map: stored({ data: { title: HTML, says: HTML, rows: [],
+    records: [{ name: HTML, where: HTML, fields: [HTML] }, { name: "B", where: "none", fields: [] }],
+    links: [[HTML, "B", HTML]] } }) });
+  await p.go(RECORDS);
+  assert.equal(heading(p), HTML);
+  assert.equal(p.tags("p", p.one("mapv"))[0].textContent, HTML);
+  assert.equal(p.tags("b", p.by("bx")[0])[0].textContent, HTML);
+  assert.equal(p.tags("i", p.by("bx")[0])[0].textContent, HTML);
+  assert.equal(p.tags("li", p.by("bx")[0])[0].textContent, HTML);
+  assert.deepEqual(said(p), [HTML]);
+  assert.equal(p.tags("img").length, 0);
+});

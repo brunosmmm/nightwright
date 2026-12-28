@@ -199,6 +199,16 @@
                    { show: show || links, rows: rows });
     }
 
+    /* SPEC-0808: every kind of stored record of a project: the box of a `stored data` picture, in
+       the system map's grid, placed by `rows` when the list has them: {node, wire} */
+    function records(items, links, rows) {
+      var names = items.map(function (i) { return i.name; });
+      return board(names, links, new Set(), false, function (i, at) {
+        var item = items[i], where = item.where === "none" ? "" : item.where;
+        return box({ name: item.name, where: where, fields: item.fields }, true, false, at);
+      }, { show: links, rows: rows && rows.length ? rows : null });
+    }
+
     /* boxes placed by `layout`, or by a map's rows, with their arrows, in a frame that scrolls
        sideways; `sys` is what only the system map says. All of `links` count for places and classes */
     function board(names, links, changed, marked, boxAt, sys) {
@@ -413,7 +423,7 @@
       return { node: out, wire: wire };
     }
 
-    return { section: section, drawing: drawing, map: map };
+    return { section: section, drawing: drawing, map: map, records: records };
   }
 
   var api = { createPictures: createPictures, layout: layout, placeRows: placeRows, stamp: stamp };

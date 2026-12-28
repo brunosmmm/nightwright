@@ -340,3 +340,16 @@ test("a narrow screen gets the occupied columns, each box's place in them and th
   const wide = narrow(links("ab", "ac", "ad"));
   assert.deepEqual([wide.u, wide.c, wide.cls], ["3", "3 1 3 5", ""]);
 });
+
+test("SPEC-0808: the records of a project: a `where` of none is not drawn, empty rows place automatically", () => {
+  const items = ["A", "B", "C"].map((name) => ({ name, where: "none", fields: [] }));
+  const spots = (rows) => {
+    const made = P.createPictures(doc()).records(items, [["A", "B", "x"]], rows);
+    return made.node.find(has("bx")).map((b) => [b.textContent, b.style.gridColumn, b.style.gridRow]);
+  };
+  const auto = P.layout(["A", "B", "C"], [["A", "B", "x"]]).at;
+  const placed = ["A", "B", "C"].map((n) => [n, auto.get(n)[0] + " / span 2", String(auto.get(n)[1])]);
+  assert.deepEqual(spots([]), placed);
+  assert.deepEqual(spots(undefined), placed);
+  assert.deepEqual(spots([["", "", "C"], ["B"]]), [["A", "1 / span 2", "3"], ["B", "1 / span 2", "2"], ["C", "5 / span 2", "1"]]);
+});
