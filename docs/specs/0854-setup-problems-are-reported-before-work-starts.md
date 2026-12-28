@@ -2,9 +2,10 @@
 id: SPEC-0854
 title: Setup problems are reported before work starts
 short_title: "Setup problems reported early"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2070
 parent: SPEC-0844
 kind: feature
