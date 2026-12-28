@@ -58,9 +58,9 @@ picture: none
 
 The three readers and the close audit use the `OtherRepos` reader of SPEC-0813 and add what it
 returns to what they already count. `nw spec verify` and the close audit fail a `done` epic on an
-unfinished other-repo child or open remainder, and warn about what they could not read. The close
-audit gets the config so that it can do this. The Roadmap looks up a foreign idea's spec in that
-idea's project.
+unfinished other-repo child or open remainder. `nw spec verify` warns about what it could not read,
+and a failing close audit names it. The close audit gets the config so that it can do this. The
+Roadmap looks up a foreign idea's spec in that idea's project.
 
 ## Design
 
@@ -93,8 +93,10 @@ the epic. It audits the spec as it stands.
 `spec_dod(worktree, spec_rel_path, state=None, base_lines=(), cfg=None)` passes `cfg` to
 `verify_spec_file`. The close step passes its `cfg` as the fifth positional argument (existing
 tests replace `spec_dod` with a `*args` stub). A failing `epic_children` or `epic_remainders` check
-goes the way of any other Definition-of-Done failure. The audit reads the checkouts of the machine
-that runs the close. `split_check` and `auto_decisions._accepted` keep calling without `cfg`.
+goes the way of any other Definition-of-Done failure. When the audit fails, `spec_dod` also puts
+the `epic_repos` detail in the gate's tail. When the audit passes, the close step does not report
+it. The audit reads the checkouts of the machine that runs the close. `split_check` and
+`auto_decisions._accepted` keep calling without `cfg`.
 
 ### Next hints (`workflow.py`)
 
@@ -136,8 +138,8 @@ Two additions to `OtherRepos`:
 the dashboard tallies still count same-repo children only." with: `nw spec verify`, the campaign
 close audit, the next hints and the dashboard tallies count other-repo children and remainders too;
 verify and the close audit fail a `done` epic on an unfinished one or an open remainder, whether or
-not the change closes it; they warn (`epic_repos`) about what they could not read; and an idea's
-`:SPEC:` is looked up in the specs of the idea's own project.
+not the change closes it; verify warns (`epic_repos`) about what it could not read, and a failing
+close audit names it; and an idea's `:SPEC:` is looked up in the specs of the idea's own project.
 
 ## Alternatives considered
 
@@ -161,7 +163,8 @@ not the change closes it; they warn (`epic_repos`) about what they could not rea
 - [ ] `nw spec verify SPEC-NNNN` and `nw spec verify SPEC-NNNN --file PATH`, with PATH in a linked
       worktree, both report the other-repo findings.
 - [ ] The campaign close step does not pass an epic set to `done` while an other-repo child is
-      unfinished or an other-repo remainder is open.
+      unfinished or an other-repo remainder is open, and a failing close names each unreadable
+      project.
 - [ ] The next hint for an idea whose epic is `done` or accepted with all local work finished is
       `/nw-rework` when an other-repo child is unfinished or has an open remainder, and not when the
       only children are delivered ones in another repo and the Breakdown is ticked.
@@ -183,7 +186,8 @@ not the change closes it; they warn (`epic_repos`) about what they could not rea
     and its absence otherwise, `verify_spec` and `verify_spec_copy` from a linked worktree, and the
     CLI `--file` form passing the config.
   - `tests/test_agentic_close.py`: `spec_dod` with a config fails a `done` epic on an unfinished
-    other-repo child and on an open remainder, and the close step passes its config to `spec_dod`.
+    other-repo child and on an open remainder, a failing audit's tail names each unreadable project
+    (a passing one reports nothing), and the close step passes its config to `spec_dod`.
   - `tests/test_workflow.py`: the next hint cases of the criteria.
   - `tests/test_roadmap_view.py`: tally, progress, open scope and closable; the idea lookup with
     equal spec numbers in both repos, a locally claimed foreign idea, and an unreadable project.
