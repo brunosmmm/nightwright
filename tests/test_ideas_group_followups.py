@@ -95,7 +95,8 @@ def test_yes_creates_one_group_per_spec_and_folds_the_singles(cfg):
     assert g1.heading == f"nwfug:legacy-{S1} [{S1}] review follow-ups (2 findings)"
     assert g1.project == "Meta-Tools" and g1.epic == "SPEC-0169"   # lowest-numbered single's
     assert g1.properties["KIND"] == "improvement"
-    assert g2.heading.endswith("(1 finding)") and g2.project != "Meta-Tools" and g2.epic is None   # none inherited
+    assert g2.heading.endswith("(1 finding)") and g2.epic is None   # none inherited
+    assert g2.properties["PROJECT"] == "Meta-Tools"    # SPEC-0849: a source with no project
     lines = EX.read_idea_enrichment(cfg, g1)["summary"].splitlines()
     assert lines == [f"- [ ] nwfu:{K1} test_reviewer/AC 1: first - detail (was IDEA-001)",
                      f"- [ ] nwfu:{K2} test_reviewer/AC 1: second - detail (was IDEA-002)"]
@@ -222,6 +223,15 @@ def _append(cfg, cid, events):
     from nightwright.agentic import store as S
     for etype, payload in events:
         S.append_event(cfg, cid, etype, payload)
+
+
+def test_a_group_filed_for_a_campaign_with_no_project_is_meta_tools(cfg):    # SPEC-0849
+    st = _oos_campaign(cfg)
+    del st["project"]                                  # an old record: it means `Meta-Tools`
+    FU.file_out_of_scope(cfg, st, {"review": {"followups": True, "followups_max": 10}},
+                         _oos("old parser"))
+    [g] = groups(cfg)
+    assert g.properties["PROJECT"] == "Meta-Tools"
 
 
 def test_out_of_scope_filed_into_the_group_once_across_loops_and_close(cfg):

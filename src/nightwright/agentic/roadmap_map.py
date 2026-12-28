@@ -11,6 +11,7 @@ from .. import identity as ID
 from .. import project_colors
 from ..explore import explored_count
 from ..spec_links import link_value
+from ..spec_scope import idea_project
 from . import followups as FU
 from . import project as P
 from . import queue as Q
@@ -96,8 +97,13 @@ class _Map:
         Cheap facts only; admission is checked when the preview is asked for."""
         task = self.open_ideas.get(iid)         # open ideas have no spec
         if (task is None or not Q._IDEA_ID_RE.match(iid) or not Q.idea_is_open(task)
-                or ("idea", iid) in self.live or iid in self.live_ideas
-                or not self._config_loads(Q.idea_queue_project(task))):
+                or ("idea", iid) in self.live or iid in self.live_ideas):
+            return {}
+        try:
+            project = Q.idea_queue_project(self.cfg, task)
+        except ValueError:                      # an unregistered `default_project`
+            return {}
+        if not project or not self._config_loads(project):     # SPEC-0849: no project, no add
             return {}
         return {"action": {"kind": "add", "idea": iid}}
 
@@ -324,7 +330,7 @@ def _ideas(m: _Map, items: list) -> list[dict]:
         title = task.title[:TITLE_MAX].rstrip() or iid
         updated = (task.properties.get("UPDATED") or "").strip() \
             or (task.properties.get("CREATED") or "").strip()
-        out.append({"id": iid, "project": link_value(task.properties, "PROJECT") or ID.UNKNOWN,
+        out.append({"id": iid, "project": idea_project(task) or ID.UNKNOWN,
                     "title": title,
                     "explored": explored_count(task) >= 1 or task.state == "INCUBATE",
                     "follow_up": FU.is_follow_up(task.title), "updated": updated,

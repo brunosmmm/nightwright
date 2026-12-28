@@ -38,6 +38,7 @@ def _cfg(tmp_path, outbox_targets=None):
             "data_dir": str(data), "org_capture_file": str(org / "inbox.org"),
             "org_ideas_file": str(org / "ideas.org"), "specs_dir": str(specs_dir),
             "outbox_dir": str(outbox), "outbox_targets": outbox_targets or {},
+            "default_project": "Meta-Tools",          # SPEC-0849
             "config_dir": str(data)}  # for load_mappings (known_projects) permissive check
 
 

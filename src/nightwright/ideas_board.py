@@ -12,7 +12,7 @@ keeps mirrored from the target repo), never guessed from the idea's own state.
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .spec_links import link_value
@@ -357,12 +357,15 @@ def build_board(pairs, specs: dict[str, SpecInfo], *, now: dt.datetime) -> Board
     """
     from .org_write import parse_inactive_stamp
     from .rules import INTERNAL_PROJECT
+    from .spec_scope import idea_project
 
     now = now.replace(tzinfo=None)
     items: list[BoardItem] = []
     for row, task in pairs:
         props = getattr(task, "properties", None) or {}
-        internal = (row.project or INTERNAL_PROJECT) == INTERNAL_PROJECT
+        if not (row.project or "").strip():                 # SPEC-0849: the one project rule
+            row = replace(row, project=idea_project(task))
+        internal = row.project == INTERNAL_PROJECT
         link = resolve_link(props.get("SPEC") or "", specs, idea_id=row.id, internal=internal)
         bucket = classify(row.state, link)
         created = parse_inactive_stamp(props.get("CREATED"))

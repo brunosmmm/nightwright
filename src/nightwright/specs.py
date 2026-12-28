@@ -364,13 +364,13 @@ def _scaffold_allocated(cfg, task, rec, specs_dir, epic, title):
 
 
 def promote_idea(cfg, selector, *, internal=False, target=None, epic=False, title=None,
-                  force=False, before_scaffold=None):
+                  force=False, before_scaffold=None, on_project=None):
     """Routing dispatcher in front of scaffold_from_idea/scaffold_outbound (SPEC-0020).
 
     Resolves `selector` to an idea (must be an idea; honors the already-promoted `:SPEC:`
     guard, same as `scaffold_from_idea`/`scaffold_outbound`), then decides where it lands:
-      - `internal`, no project (from `target` or the idea's `:PROJECT:`) or the internal
-        project Meta-Tools (SPEC-0189) -> an internal
+      - `internal`, or the project (`spec_scope.work_project`: `target`, the idea's own, else
+        `default_project`) is the internal project Meta-Tools (SPEC-0189) -> an internal
         `SPEC-NNNN` via `scaffold_from_idea` (kind "internal").
       - the project is a configured `outbox_targets` key -> an outbound `<PROJ>-NNNN` via
         `scaffold_outbound` (kind "outbound").
@@ -379,6 +379,9 @@ def promote_idea(cfg, selector, *, internal=False, target=None, epic=False, titl
 
     `before_scaffold(task, project)` runs once the routing is settled, before any number
     or file is taken; what it raises stops the promotion (SPEC-0730).
+
+    `on_project(project, note)` is called after the scaffold with the project used; `note` says
+    that `:PROJECT:` was written, else None (SPEC-0849).
 
     Returns (spec_path, spec_id, kind) where kind is "internal" or "outbound"."""
     task = resolve_selector(cfg, selector)
@@ -391,19 +394,37 @@ def promote_idea(cfg, selector, *, internal=False, target=None, epic=False, titl
                          f"(use --force to re-promote)")
     _refuse_closed_idea(cfg, task, force)
 
-    project = target or task.properties.get("PROJECT")
-
     from .rules import INTERNAL_PROJECT
-    to_internal = internal or project is None or project == INTERNAL_PROJECT
+    from .spec_scope import work_project
+    if internal:
+        project, source = INTERNAL_PROJECT, "named"
+    else:
+        project, source = work_project(cfg, task, target, option="`--target` / `--internal`")
+    to_internal = project == INTERNAL_PROJECT
+    had_project = bool((task.properties.get("PROJECT") or "").strip())
+
+    def used():
+        """SPEC-0849: write the project used onto an idea that named none, and report it."""
+        note = None
+        if not had_project:
+            W.set_idea_project(cfg, task.id, project)
+            flag = "--internal" if internal else "--target"
+            origin = {"named": f"from `{flag}`", "default": "from `default_project` in config.yaml",
+                      "idea": "where its work already is"}[source]
+            note = f"{task.id} had no project: set :PROJECT: {project}, {origin}"
+        if on_project:
+            on_project(project, note)
     if before_scaffold and (to_internal or project in (cfg.get("outbox_targets") or {})):
         before_scaffold(task, INTERNAL_PROJECT if to_internal else project)
     if to_internal:
         path, spec_id = scaffold_from_idea(cfg, selector, epic=epic, title=title, force=force)
+        used()
         return path, spec_id, "internal"
 
     if project in (cfg.get("outbox_targets") or {}):
         path, spec_id = scaffold_outbound(cfg, project, from_idea=selector, title=title,
                                           force=force, epic=epic)
+        used()
         return path, spec_id, "outbound"
 
     raise ValueError(
@@ -1073,13 +1094,13 @@ def _sole_claimant(ideas, spec_id, project=None, cfg=None, claims=None):
     idea also counts when wt's spec names it as `source_idea` (`spec_scope.owns_idea`; `claims` is
     a precomputed `_spec_claims(cfg)` for callers that loop)."""
     from .rules import INTERNAL_PROJECT
-    from .spec_scope import idea_project, owns_idea
+    from .spec_scope import idea_namespace, owns_idea
     from .workflow import _is_outbound_id
     if _is_outbound_id(spec_id):
         project = None
 
     def mine(t):
-        if project is None or idea_project(t) == project:
+        if project is None or idea_namespace(t) == project:
             return True
         return project == INTERNAL_PROJECT and cfg is not None \
             and owns_idea(cfg, t, claims=claims)
@@ -1316,7 +1337,7 @@ def reconcile_ideas(cfg, *, apply=False, spec_ids=None, backlinks=True):
     from .workflow import _is_outbound_id, _load_spec_fm
 
     from .rules import INTERNAL_PROJECT
-    from .spec_scope import idea_project, is_internal_idea, owns_idea
+    from .spec_scope import idea_namespace, idea_project, owns_idea
 
     scope = None if spec_ids is None else set(spec_ids)
     every_idea = filter_tasks(load_tasks(cfg), is_idea=True)
@@ -1444,7 +1465,7 @@ def reconcile_ideas(cfg, *, apply=False, spec_ids=None, backlinks=True):
 
         if not link_value(fm, "source_idea") and not is_none(fm, "source_idea"):
             sole = _sole_claimant(ideas, spec_id, project=INTERNAL_PROJECT, cfg=cfg, claims=claims)
-            if sole is not None and not _is_outbound_id(spec_id) and not is_internal_idea(sole):
+            if sole is not None and not _is_outbound_id(spec_id) and idea_namespace(sole) != INTERNAL_PROJECT:
                 sole = None             # the write pass refuses a foreign idea: same guard here
             plan.append((idea_id, spec_id, "flag-no-backlink",
                          "spec has no source_idea" if sole
@@ -1533,7 +1554,7 @@ def _write_source_idea(cfg, spec_id, idea_id, ideas=None):
     must not re-parse every org file for each); omitted, the org files are loaded fresh."""
     from .org import filter_tasks, invalidate_tasks_cache, load_tasks
     from .rules import INTERNAL_PROJECT
-    from .spec_scope import idea_project, is_internal_idea
+    from .spec_scope import idea_namespace, idea_project
     from .workflow import _is_outbound_id, _resolve_spec_path
 
     path = _resolve_spec_path(cfg, spec_id)
@@ -1556,7 +1577,7 @@ def _write_source_idea(cfg, spec_id, idea_id, ideas=None):
         if not cands:
             raise ValueError(f"{idea_id}: idea not found; {spec_id} not linked")
         # a foreign id-twin must not decide the pick (the plan pass only weighs owned ideas)
-        internal = [t for t in cands if is_internal_idea(t)]
+        internal = [t for t in cands if idea_namespace(t) == INTERNAL_PROJECT]
         if not internal:
             raise ValueError(f"{idea_id} belongs to {idea_project(cands[0])}, not {INTERNAL_PROJECT}; "
                              f"{spec_id} is wt's own spec and is left unchanged")

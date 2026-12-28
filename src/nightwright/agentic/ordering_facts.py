@@ -10,6 +10,7 @@ import yaml
 
 from .. import explore as EX
 from .. import specmeta as SM
+from ..spec_scope import idea_namespace
 from . import forecast as FC
 from . import gitops as git
 from . import order_hand as OH
@@ -74,7 +75,7 @@ def _spec_ideas(cfg) -> dict:
     for task in Q._ideas(cfg):
         spec = (task.properties.get("SPEC") or "").strip().upper()
         if spec:
-            project = (task.properties.get("PROJECT") or "").strip() or Q.INTERNAL_PROJECT
+            project = idea_namespace(task)
             out.setdefault((project, spec), []).append(
                 str(task.properties.get("ID") or task.id).strip())
     return out

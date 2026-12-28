@@ -218,6 +218,8 @@ def make_cfg(tmp_path, repo, script_path, *, profile=None, outbox=None):
         "nw_checkout": str(repo),
         "outbox_dir": str(tmp_path / "outbox"),
         "outbox_targets": outbox or {},
+        # SPEC-0849: these fixtures queue ideas captured with no project as wt's own
+        "default_project": "Meta-Tools",
         "agentic": {"runner": "fake", "fake_script": str(script_path), "default_profile": "balanced",
                     "poll_interval_s": 0.01, "lease_ttl_s": 120,
                     "profiles": {"balanced": {"reviewers": ["conformance_reviewer"], **(profile or {})}}},

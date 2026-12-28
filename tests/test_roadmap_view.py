@@ -239,14 +239,14 @@ def test_summary(cfg, tmp_path):
     (tmp_path / "ideas.org").write_text(
         "#+TODO: IDEA INCUBATE SPECCED | DONE_IDEA\n"
         "* IDEA open one\n* INCUBATE two\n:PROPERTIES:\n:PROJECT: Meta-Tools\n:END:\n"
-        "** Summary\nbody\n* SPECCED no spec yet\n"
+        "** Summary\nbody\n* SPECCED no spec yet\n:PROPERTIES:\n:PROJECT: Meta-Tools\n:END:\n"
         "* SPECCED has one\nSCHEDULED: <2026-01-01>\n:PROPERTIES:\n:SPEC: SPEC-0001\n:END:\n"
         "* IDEA elsewhere\n:PROPERTIES:\n:PROJECT: other\n:END:\n* DONE_IDEA closed\n")
     total = Q.slots_for(cfg)
     summary = RV.build(cfg)["summary"]
     assert summary == {"running": 2, "parked": 1, "queued": 2,
                        "slots": {"total": total, "busy": 1, "free": max(0, total - 1)},
-                       "finished": 1, "ideas": 3}
+                       "finished": 1, "ideas": 2}      # SPEC-0849: "open one" has no project
     assert sum(t.is_idea and Q.idea_is_open(t) for t in Q._ideas(cfg)) == 4   # 3 + `other`
     (tmp_path / "ideas.org").unlink()
     assert RV.build(cfg)["summary"]["ideas"] is None

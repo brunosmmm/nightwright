@@ -13,8 +13,93 @@ SPEC_DIR_REL = "docs/specs"      # the fixed per-repo convention (spec_review.py
 
 
 def idea_project(task) -> str:
-    """The idea's `:PROJECT:`, or `INTERNAL_PROJECT` when empty."""
-    return ((task.properties.get("PROJECT") or "").strip()) or INTERNAL_PROJECT
+    """The idea's project (SPEC-0849): its `:PROJECT:`; else `INTERNAL_PROJECT` when work was
+    already made from it as wt's (a `SPEC-` `:SPEC:` or a `:CAMPAIGN:`); else `""`, no project."""
+    props = task.properties
+    if named := (props.get("PROJECT") or "").strip():
+        return named
+    if is_bare_spec_id(props.get("SPEC")) or (props.get("CAMPAIGN") or "").strip():
+        return INTERNAL_PROJECT
+    return ""
+
+
+def idea_namespace(task) -> str:
+    """The namespace a bare id written on the idea resolves in: looking one up is not choosing a
+    project, so no project means `INTERNAL_PROJECT` here."""
+    return idea_project(task) or INTERNAL_PROJECT
+
+
+def default_project(cfg) -> str:
+    """The `default_project` config key, `""` when unset. ValueError when it names no registered
+    project. Only the choice of a project for new work reads it, never a display."""
+    name = str(cfg.get("default_project") or "").strip()
+    if not name:
+        return ""
+    from .rules import registered_projects
+    if name not in registered_projects(cfg):
+        raise ValueError(f"`default_project` in config.yaml is {name!r}, which is not a registered "
+                         f"project (see `nw projects`)")
+    return name
+
+
+def no_project_error(idea_id, option=None) -> ValueError:
+    """The refusal for new work on an idea with no project; `option` is how the command names one
+    (None: the command cannot)."""
+    named = f"name it in the command ({option}), " if option else ""
+    return ValueError(f"{idea_id} has no project. Set one with `nw idea project {idea_id} --set "
+                      f"NAME`, {named}or set `default_project` in config.yaml.")
+
+
+def work_project(cfg, task, named=None, *, option=None) -> tuple[str, str]:
+    """`(project, source)` for new work from the idea: `named`, else `idea_project`, else
+    `default_project`; `source` is "named", "idea" or "default". ValueError when there is none."""
+    if named:
+        return named, "named"
+    if project := idea_project(task):
+        return project, "idea"
+    if project := default_project(cfg):
+        return project, "default"
+    raise no_project_error(task.id, option)
+
+
+def reserve_project(cfg, task, specs_dir) -> tuple[str, str]:
+    """`(project, where it came from)` of `nw spec reserve --from-idea` (SPEC-0849): the idea's,
+    else the project holding `specs_dir`, else `default_project`. Without `specs_dir` the number
+    is wt's own, so a project other than `INTERNAL_PROJECT` that the idea did not name is
+    refused."""
+    if project := idea_project(task):
+        source = "where its work already is"
+    elif specs_dir and (project := project_holding(cfg, specs_dir)):
+        source = "the project of --specs-dir"
+    elif project := default_project(cfg):
+        source = "from `default_project` in config.yaml"
+    else:
+        raise no_project_error(task.id)
+    named = (task.properties.get("PROJECT") or "").strip()
+    if not specs_dir and not named and project != INTERNAL_PROJECT:
+        raise ValueError(f"{task.id} would be of project {project} ({source}), but without "
+                         f"`--specs-dir` the number comes from wt's own specs directory. Pass "
+                         f"`--specs-dir` with {project}'s spec directory, or set the idea's "
+                         f"project with `nw idea project {task.id} --set NAME`.")
+    return project, source
+
+
+def project_holding(cfg, path) -> str | None:
+    """The registered project whose checkout or linked worktree holds `path` (which may not exist
+    yet); wt's own repository is `INTERNAL_PROJECT`. None when neither."""
+    from . import specs as SP
+
+    at = Path(path).expanduser().resolve()
+    while not at.is_dir() and at != at.parent:
+        at = at.parent
+    if found := project_checkout_for_cwd(cfg, at):
+        return found[0]
+    cur = SP._git_checkout(at)
+    try:
+        own = SP._git_checkout(SP._specs_dir(cfg))
+    except (ValueError, OSError):    # no internal specs directory configured
+        own = None
+    return INTERNAL_PROJECT if cur and own and cur[1] == own[1] else None
 
 
 def is_internal_idea(task) -> bool:
@@ -23,14 +108,14 @@ def is_internal_idea(task) -> bool:
 
 def owns_idea(cfg, task, spec_id=None, claims=None) -> bool:
     """Does the idea belong to wt's store (matches its bare `SPEC-NNNN` ids)? True when the idea
-    is internal, or when wt's spec at `spec_id` (default: the idea's own `:SPEC:`) already names
+    is internal or has no project (a lookup, not a choice of project: SPEC-0849), or when wt's spec at `spec_id` (default: the idea's own `:SPEC:`) already names
     it as `source_idea`: an explicit claim, e.g. an idea promoted `--internal` from another
     project's `:PROJECT:`. The claim must also pass the SPEC-0267 identity rule (the idea's
     `:CREATED:` on or before the spec's `created`): a reused `:ID:` that merely matches wt's
     `source_idea` string is not that spec's idea. Anything else is foreign (SPEC-0327 rule 1).
     `claims` is a precomputed
     `specs._spec_claims(cfg)`: callers walking many ideas pass it so wt's specs are parsed once."""
-    if is_internal_idea(task):
+    if idea_namespace(task) == INTERNAL_PROJECT:
         return True
     from .workflow import _is_outbound_id, _load_spec_fm
     sid = (spec_id or task.properties.get("SPEC") or "").strip()

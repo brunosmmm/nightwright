@@ -43,7 +43,7 @@ from ..spec_links import NONE, link_value, missing_link_keys, raw_value
 from .. import specs as SP
 from .. import worknames as WN
 from ..rules import INTERNAL_PROJECT, registered_projects
-from ..spec_scope import idea_project
+from ..spec_scope import default_project, idea_namespace, idea_project, work_project
 from ..specmeta import split_frontmatter
 from .. import yamlio
 from . import auto_decisions as AD
@@ -3936,7 +3936,7 @@ def _amend_link_idea(cfg, state: dict, worktree: Path) -> dict:
             created = SP._as_date(fm.get("created"))
             claims = [t for t in _ideas(cfg)
                       if (t.properties.get("SPEC") or "").strip() == spec["id"]
-                      and idea_project(t) == project      # a bare id is per project (SPEC-0327)
+                      and idea_namespace(t) == project    # a bare id is per project (SPEC-0327)
                       and SP._idea_predates_spec(t, created)[0]]
             if len(claims) > 1:
                 return {"unknown": True}
@@ -11904,7 +11904,7 @@ def graph_view(cfg, project=None, include_terminal=False) -> dict:
 
 UNQUEUED_STATUSES = ("accepted", "proposed", "draft")
 _UNQUEUED_ORDER = ("ready", "deps-unmet", "previous-campaign", "not-accepted", "spec-missing",
-                   "no-spec")
+                   "no-project", "no-spec")
 
 
 def _spec_reasons(cfg, specs_dir, fm: dict, status: str, prev, project=None) -> list[dict]:
@@ -12007,7 +12007,7 @@ def unqueued_view(cfg, project=None, statuses=None, idea_states=None) -> dict:
         if state not in idea_states:
             continue
         iid = (t.properties.get("ID") or "").strip() or t.id
-        iproj = idea_project(t)          # no :PROJECT: = INTERNAL_PROJECT (spec_scope)
+        iproj = idea_project(t)          # "" = no project (SPEC-0849)
         if project and iproj != project:
             continue
         spec_ref = (t.properties.get("SPEC") or "").strip()
@@ -12028,9 +12028,18 @@ def unqueued_view(cfg, project=None, statuses=None, idea_states=None) -> dict:
             reasons.insert(0, {"code": "previous-campaign",
                                "text": f"campaign {prev.get('id')} {prev.get('state')} "
                                        f"{str(prev.get('updated_at') or '')[:10]}".strip()})
+        step = f"nw queue add {iid}"
+        if not iproj:
+            try:
+                usable = default_project(cfg)
+            except ValueError:           # an unregistered default cannot queue it either
+                usable = ""
+            if not usable:
+                reasons.append({"code": "no-project", "text": "idea has no project"})
+                step = f"nw idea project {iid} --set NAME"
         rows.append({"kind": "idea", "id": iid, "title": t.heading, "state": state,
                      "project": iproj, "idea_id": iid, "depends_on": [], "reasons": reasons,
-                     "next": f"nw queue add {iid}", "previous_campaign": (prev or {}).get("id")})
+                     "next": step, "previous_campaign": (prev or {}).get("id")})
 
     def order(r):
         codes = [x["code"] for x in r["reasons"]]
@@ -13291,10 +13300,10 @@ _IDEA_ID_RE = re.compile(r"^IDEA-\d+$")
 _ANY_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\d+$")
 
 
-def idea_queue_project(task) -> str:
-    """The project an idea is queued under when none is named: its `:PROJECT:`, else
-    `Meta-Tools`."""
-    return (task.properties.get("PROJECT") or "").strip() or "Meta-Tools"
+def idea_queue_project(cfg, task) -> str:
+    """The project an idea is queued under when none is named: `spec_scope.idea_project`, else
+    `default_project`, else "" (SPEC-0849). ValueError on an unregistered default."""
+    return idea_project(task) or default_project(cfg)
 
 
 def _open_idea_campaign(cfg, idea_id) -> dict | None:
@@ -13334,7 +13343,7 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
     agreed = IL.load_agreed_request(cfg, task)
     if agreed and agreed.spec:
         raise ValueError(f"{agreed.req_id} already cites {agreed.spec}")
-    project = project or idea_queue_project(task)
+    project, source = work_project(cfg, task, project, option="`--project`")    # SPEC-0849
     pcfg = P.project_config(cfg, project)
     root = Path(pcfg["_root"])
     from .. import identity as ID
@@ -13377,6 +13386,7 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
            if after_plan else {}),
         **({"after_left_out": left_out} if left_out else {}),          # SPEC-0818
         "kind": "idea", "idea_id": idea_id, "campaign": cid, "project": project,
+        **({"project_from": "default_project"} if source == "default" else {}),
         "profile": prof["name"], "priority": priority, "base": base, "repo_root": str(root),
         "worktree": str(worktree), "branch": f"nw/{cid}",
         "cap_usd": prof.get("campaign_cap_usd"), "loop_max": prof.get("loop_max"),
@@ -13464,6 +13474,10 @@ def apply_add_idea(cfg, plan: dict, *, by="human", links_index=None) -> dict:
             store.append_event(cfg, state["id"], "note", {"text": text, "author": "queue"},
                                by=by)
         OW.set_property(cfg, task, "CAMPAIGN", plan["campaign"])
+        if not (task.properties.get("PROJECT") or "").strip():         # SPEC-0849
+            from .. import org as ORG
+            ORG.invalidate_tasks_cache()
+            OW.set_property(cfg, _idea_task(cfg, idea_id), "PROJECT", plan["project"])
     return state
 
 

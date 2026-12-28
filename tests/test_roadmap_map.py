@@ -572,7 +572,8 @@ def projects(monkeypatch):
 
 
 def test_an_open_idea_that_can_be_queued_is_offered_add(store, projects):
-    store.idea("IDEA-1001")                                  # no project: `Meta-Tools`
+    store.cfg["default_project"] = MT                        # SPEC-0849
+    store.idea("IDEA-1001")                                  # no project: the default
     store.idea("IDEA-1002", state="INCUBATE", project=BW)
     store.idea("IDEA-1003", state="SPECCED", project=BW)
     store.idea("IDEA-1004", after="IDEA-1002", project=BW)   # an unmet wait: both are map items

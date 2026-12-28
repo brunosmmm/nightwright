@@ -2046,14 +2046,15 @@ def spec_new_cmd(cfg, from_idea, target, internal, epic, title, set_epic, no_epi
         _write_idea_epic(cfg, task, _check_idea_links(                 # SPEC-0738: `outbound`
             cfg, task, set_epic, spec_project, outbound=spec_project != INTERNAL_PROJECT))
 
+    used = []                                                          # SPEC-0849
     try:
         if from_idea:
             idea = resolve_selector(cfg, from_idea)
-            if project is None and not internal:
-                project = idea.properties.get("PROJECT")
             path, spec_id, kind = promote_idea(cfg, from_idea, internal=internal, target=target,
                                                epic=epic, title=title, force=force,
-                                               before_scaffold=None if epic else link_idea)
+                                               before_scaffold=None if epic else link_idea,
+                                               on_project=lambda *a: used.append(a))
+            project = used[0][0]
         elif target:
             path, spec_id = scaffold_outbound(cfg, target, from_idea=from_idea, title=title)
             kind = "outbound"
@@ -2070,6 +2071,9 @@ def spec_new_cmd(cfg, from_idea, target, internal, epic, title, set_epic, no_epi
     # SPEC-0167: name the idea's heading so a wrong id is visible at a glance.
     src = f"<- {idea.id or from_idea} {escape(repr(idea.heading))}" if from_idea else ""
     console.print(f"[green]✓[/] {spec_id}  [white]{path}[/]  [dim]{routed} {src}[/]")
+    for _, note in used:
+        if note:
+            console.print(note, markup=False, highlight=False, soft_wrap=True)
 
 
 def _spec_by():
@@ -2113,7 +2117,7 @@ def spec_reserve_cmd(cfg, for_, as_json, specs_dir, from_idea, set_epic, no_epic
     `parent:` lines are printed on stderr (SPEC-0730)."""
     from . import spec_numbers as SN
     from .rules import INTERNAL_PROJECT
-    from .spec_scope import idea_project
+    from .spec_scope import reserve_project
     from .specs import _idea_parent
     set_epic = _epic_flags(set_epic, no_epic, from_idea)
     links = None
@@ -2122,12 +2126,17 @@ def spec_reserve_cmd(cfg, for_, as_json, specs_dir, from_idea, set_epic, no_epic
             task = resolve_selector(cfg, from_idea)
             if not task.is_idea:
                 raise ValueError(f"{from_idea!r} is not an idea")
-            project = idea_project(task) if specs_dir else INTERNAL_PROJECT
+            used, source = reserve_project(cfg, task, specs_dir)        # SPEC-0849
+            project = used if specs_dir else INTERNAL_PROJECT
+            had_project = bool((task.properties.get("PROJECT") or "").strip())
             write = _check_idea_links(cfg, task, set_epic, project)
         rec = SN.allocate(cfg, by=_spec_by(), note=for_, specs_dir=specs_dir,
                           idea=task.id if from_idea else None)
         if from_idea:
             _write_idea_epic(cfg, task, write)
+            if not had_project:
+                set_idea_project(cfg, task.id, used)
+                click.echo(f"{task.id} had no project: set :PROJECT: {used}, {source}", err=True)
             links = {"source_idea": task.id,
                      "parent": _idea_parent(cfg, resolve_selector(cfg, task.id), project)}
     except ValueError as e:
@@ -2177,15 +2186,24 @@ def spec_reservations_cmd(cfg, all_keys, as_json, specs_dir):
 @click.pass_obj
 def spec_check_numbers_cmd(cfg, as_json, specs_dir):
     """Check this checkout's spec numbers against other worktrees, local and remote-tracking
-    refs and live reservations (SPEC-0569). Exit 1 on a collision. Read-only."""
+    refs and live reservations (SPEC-0569). Exit 1 on a collision. Read-only. In a registered
+    project's checkout, that project's `docs/specs` is checked (SPEC-0849)."""
     from . import spec_numbers as SN
+    from pathlib import Path
+    from .spec_scope import SPEC_DIR_REL, project_checkout_for_cwd
+    checked = None
+    if specs_dir is None and (here := project_checkout_for_cwd(cfg, Path.cwd())):
+        checked = specs_dir = str(here[1] / SPEC_DIR_REL)
     try:
-        found = SN.collisions(cfg, specs_dir=specs_dir)
+        found = [] if checked and not Path(checked).is_dir() \
+            else SN.collisions(cfg, specs_dir=specs_dir)
     except ValueError as e:
         raise click.ClickException(str(e))
+    if checked and not as_json:
+        click.echo(f"checked {checked}" + ("" if Path(checked).is_dir() else " (no such directory)"))
     if as_json:
-        click.echo(json.dumps({"schema": "nw.spec.collisions.v1", "collisions": found},
-                              indent=2))
+        click.echo(json.dumps({"schema": "nw.spec.collisions.v1", "collisions": found,
+                               **({"specs_dir": checked} if checked else {})}, indent=2))
     elif not found:
         click.echo("no spec-number collisions")
     else:
@@ -2195,7 +2213,8 @@ def spec_check_numbers_cmd(cfg, as_json, specs_dir):
                            f" on {', '.join(c['other'])}")
             else:
                 click.echo(f"{c['id']}: {c['file']} is reserved by campaign {c['other'][0]}")
-        click.echo("renumber one of them: nw spec reserve")
+        click.echo("renumber one of them: nw spec reserve"
+                   + (f" --specs-dir {checked}" if checked else ""))
     if found:
         raise SystemExit(1)
 

@@ -26,7 +26,7 @@ from .org_write import PERSONA_ENV, _normalize_selector, parse_after_refs
 from .rules import INTERNAL_PROJECT, registered_projects, resolve_research_context
 from .spec_links import NONE, is_none, link_value, raw_value, split_ref
 from .spec_links import breakdown_ideas, id_key
-from .spec_scope import SPEC_DIR_REL, campaign_spec_path, idea_project
+from .spec_scope import SPEC_DIR_REL, campaign_spec_path, idea_namespace, idea_project
 from .specmeta import read_spec, sections
 from .specs import (_as_date, _bullet_items, _idea_created, _idea_predates_spec, _pick_idea,
                     _specs_dir, outbox_dir, parse_breakdown_existing)
@@ -396,7 +396,7 @@ class Index:
         if own is not None and _canon(link_value(own.fm, "source_idea")) == _canon(task.id) \
                 and _idea_predates_spec(task, _as_date(own.fm.get("created")))[0]:
             return own.key
-        return self._find_key(sid, idea_project(task))
+        return self._find_key(sid, idea_namespace(task))
 
     def _claimed(self, task):
         """The key of the spec the idea's `:SPEC:` validly claims (date rule), or None."""
@@ -528,14 +528,14 @@ class Index:
         out = []
         listing = self._breakdowns_of(task) if task is not None else []
         if spec is not None and raw_value(spec.fm, "parent"):
-            home = idea_project(task) if spec.outbox and task is not None else spec.project
+            home = idea_namespace(task) if spec.outbox and task is not None else spec.project
             out.append(self._epic_ref(raw_value(spec.fm, "parent"), home, "parent",
                                       idea_rule=spec.outbox, listing=listing))
         if task is not None:
             out += [{"value": e.id, "project": e.project, "source": f"breakdown {e.id}"}
                     for e in listing]
             if epic := raw_value(task.properties, "EPIC"):
-                out.append(self._epic_ref(epic, idea_project(task), ":EPIC:", idea_rule=True,
+                out.append(self._epic_ref(epic, idea_namespace(task), ":EPIC:", idea_rule=True,
                                           listing=listing))
         return out
 
@@ -579,7 +579,7 @@ class Index:
         depend on the `waiter`, the `(idea id, spec id)` that waits: a part does not wait for its
         siblings."""
         from .agentic import queue as Q, store
-        project, key = idea_project(task), self._idea_spec_key(task)
+        project, key = idea_namespace(task), self._idea_spec_key(task)
         try:
             if key and not self.specs[key].branch_only:
                 directory = self.specs[key].path.parent
@@ -639,7 +639,7 @@ class Index:
                     met, parts = self._met["idea", ref, waiter]
                     if parts:
                         entry["open_parts"] = parts
-                entry.update(project=link_value(task.properties, "PROJECT") or UNKNOWN,
+                entry.update(project=idea_project(task) or UNKNOWN,
                              idea_id=ref, spec_id=self._idea_spec_id(task),
                              met=met)
         else:
@@ -720,9 +720,9 @@ class Index:
         if states is None:
             states = self._live(lambda st: st.get("kind") == "idea"
                                 and _canon((st.get("idea") or {}).get("id")) == iid)
-        return _record(project=link_value(task.properties, "PROJECT") or UNKNOWN, idea_id=iid,
+        return _record(project=idea_project(task) or UNKNOWN, idea_id=iid,
                        spec_id=UNKNOWN if link_value(task.properties, "SPEC") else NONE,
-                       waits=self._waits(idea_project(task), task=task, states=states),
+                       waits=self._waits(idea_namespace(task), task=task, states=states),
                        **self._epic(self._epic_sources(None, task)))
 
     def of_spec(self, project, spec_id) -> dict:
@@ -1372,7 +1372,7 @@ def idea_epic_sources(index, task, epic) -> list:
     listing = _listing_epics(index, task)
     out = [{"value": e.id, "project": e.project, "source": f"breakdown {e.id}"} for e in listing]
     if epic:
-        out.append(index._epic_ref(epic, idea_project(task), ":EPIC:", idea_rule=True,
+        out.append(index._epic_ref(epic, idea_namespace(task), ":EPIC:", idea_rule=True,
                                    listing=listing))
     return out
 
@@ -1419,7 +1419,7 @@ def breakdown_epic(index, task, project, *, outbound=False) -> str | None:
         return None
     epic = epics[0]
     if outbound:
-        same = index._epic_ref(epic.id, idea_project(task), "", idea_rule=True)["project"] \
+        same = index._epic_ref(epic.id, idea_namespace(task), "", idea_rule=True)["project"] \
             == epic.project
     else:
         same = epic.project == project and not epic.outbox

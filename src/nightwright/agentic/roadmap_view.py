@@ -20,7 +20,7 @@ from ..identity import idea_heads
 from ..rules import INTERNAL_PROJECT
 from ..spec_children import OtherRepos
 from ..spec_links import link_value, split_ref
-from ..spec_scope import campaign_spec_path, idea_project, is_internal_idea, owns_idea
+from ..spec_scope import campaign_spec_path, idea_namespace, is_internal_idea, owns_idea
 from ..specmeta import DECIDED_CHILD, epic_tally, open_remainders, sections, split_frontmatter
 from . import followups as FU
 from . import forecast as FC
@@ -485,7 +485,7 @@ def _unbuilt_ideas(cfg, epic_id: str, body: str, specs: dict,
         spec = str(task.properties.get("SPEC") or "").strip()
         if not spec:
             return ""
-        project = idea_project(task)
+        project = idea_namespace(task)
         if project in repos.own or owns_idea(cfg, task):
             return str((specs.get(spec) or ({},))[0].get("status") or "")
         return repos.status(project, spec)

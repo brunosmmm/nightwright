@@ -383,7 +383,9 @@ def candidates(cfg, settings: dict, now: dt.datetime) -> list[dict]:
     epics = _open_epics(specs, ideas, lines)
     out, members = [], []
     for row in rows:
-        if row.get("previous_campaign") or row["project"] not in allowed or any(
+        # SPEC-0849: a row with no project is not work to suggest, with or without a default
+        if row.get("previous_campaign") or not row["project"] \
+                or row["project"] not in allowed or any(
                 r["code"] == "deps-unmet" for r in row["reasons"]):
             continue
         if row["kind"] == "idea":

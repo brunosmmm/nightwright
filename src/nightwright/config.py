@@ -66,6 +66,10 @@ DEFAULT_CONFIG = {
     # Per-project idea extension schema (SPEC-0120): `{ "<project>": { required: [], properties: {} } }`.
     # No entry ⇒ freeform Ext under `** Ext <Project>` (SPEC-0119).
     "idea_extensions": {},
+    # SPEC-0849: the project for new work (promote, reserve, queue add) from an idea that has no
+    # `:PROJECT:` and no work yet. A registered project name; empty refuses and says how to set
+    # one. Never used to display an idea.
+    "default_project": "",
     # Entity association on capture (SPEC-0018): which mappings.yaml facet axis is treated
     # as "project". Known projects = distinct values of this axis across load_mappings(cfg).
     "project_axis": "bucket",

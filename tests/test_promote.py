@@ -43,7 +43,9 @@ def _cfg(tmp_path):
             "org_idea_keywords": ["IDEA", "INCUBATE", "SPECCED", "|", "PROMOTED", "DROPPED"],
             "timezone": "America/New_York", "_tz": ZoneInfo("America/New_York"),
             "data_dir": str(data), "org_capture_file": str(org / "inbox.org"),
-            "org_ideas_file": str(org / "ideas.org"), "specs_dir": str(specs_dir)}
+            "org_ideas_file": str(org / "ideas.org"), "specs_dir": str(specs_dir),
+            "config_dir": str(tmp_path / "cfg"),
+            "default_project": "Meta-Tools"}          # SPEC-0849: ideas here name no project
 
 
 def _seed_idea(cfg, heading="instant review agent", notes=None, tags=()):

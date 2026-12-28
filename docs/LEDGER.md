@@ -458,8 +458,8 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0817](./specs/0817-the-system-map-is-hard-to-find-on-the-ideas-page.md) The system map link stands at the right end of the ideas page's project row — done
   - [x] [SPEC-0822](./specs/0822-picture-rules-arrows-through-the-part-that-does.md) Picture rules: arrows through the part that does the work, and exact words for conditions — done (pending post-merge: AC8)
   - _In boardwright:_ 1/1 done — SPEC-0003 (done)
-- **[SPEC-0844](./specs/0844-nw-ready-for-other-people.md) — nw ready for other people** · accepted · (1/2 done · 9 breakdown open)
-  - [ ] [SPEC-0849](./specs/0849-an-idea-without-a-project-is-not-nw-s-own-work.md) An idea without a project is not nw's own work — accepted
+- **[SPEC-0844](./specs/0844-nw-ready-for-other-people.md) — nw ready for other people** · accepted · (2/2 done · 9 breakdown open)
+  - [x] [SPEC-0849](./specs/0849-an-idea-without-a-project-is-not-nw-s-own-work.md) An idea without a project is not nw's own work — done
   - [x] [SPEC-0850](./specs/0850-the-get-started-guide-works-exactly-as-written.md) The Get started guide works exactly as written — done
 
 ## Active & planned
@@ -494,7 +494,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0849](./specs/0849-an-idea-without-a-project-is-not-nw-s-own-work.md) | An idea without a project is not nw's own work | feature | accepted | — | 2026-12-28 |
 
 ## Done
 
@@ -1260,6 +1259,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0843](./specs/0843-note-the-skills-of-plugins-claude-code-does-not.md) | Note the skills of plugins Claude Code does not list as installed | feature | done (pending post-merge: AC9) | — | 2026-12-28 |
 | [SPEC-0845](./specs/0845-dashboard-loses-the-project-idea-and-spec-labels.md) | One bad wait must not drop the dashboard's identity records for a whole list | feature | done | — | 2026-12-28 |
 | [SPEC-0848](./specs/0848-phone-notifications-through-an-own-ntfy-server.md) | Phone notifications through an own ntfy server | feature | done | M9: agentic workflow | 2026-12-28 |
+| [SPEC-0849](./specs/0849-an-idea-without-a-project-is-not-nw-s-own-work.md) | An idea without a project is not nw's own work | feature | done | — | 2026-12-28 |
 | [SPEC-0850](./specs/0850-the-get-started-guide-works-exactly-as-written.md) | The Get started guide works exactly as written | feature | done | — | 2026-12-28 |
 | [SPEC-0851](./specs/0851-runner-parks-every-campaign-config-invalid-when.md) | A runner behind its own code holds campaigns on a project config it cannot load, and does not park them | feature | done | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0853](./specs/0853-note-the-skills-of-a-plugin-loaded-from-a-zip.md) | Note the skills of a plugin loaded from a zip file or a URL | feature | done (pending post-merge: AC9) | — | 2026-12-28 |

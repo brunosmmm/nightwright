@@ -77,8 +77,12 @@ COLUMNS=200 nw ideas | less -S    # piping: Rich falls back to 80 cols without C
 
 | Association | Where the spec lands | After `accepted` |
 |-------------|----------------------|------------------|
-| No project, or Meta-Tools / this repo | `docs/specs/SPEC-NNNN` | `nw spec generate` → **PROMOTED** → implement here |
+| Meta-Tools / this repo (`:PROJECT:`, `--internal` or `default_project`) | `docs/specs/SPEC-NNNN` | `nw spec generate` → **PROMOTED** → implement here |
 | `:PROJECT:` with `outbox_targets` entry | `<data_dir>/outbox/<project>/…` | `nw spec export` → **EXPORTED** → implement in target (portable working copy); `pull-status`/`sweep` when portable `done` → **SHIPPED** |
+
+An idea with no `:PROJECT:` and no work yet has no project (SPEC-0849). Promoting, reserving or
+queueing it needs one: named in the command, or the `default_project` config key; otherwise the
+command refuses and says to run `nw idea project IDEA-N --set NAME`.
 
 `outbox_targets[project].repo_path` is also the **explore research root** for that project
 (`nw idea show` → `research`; SPEC-0042). Meta-Tools is internal — explore uses this nightwright repo.

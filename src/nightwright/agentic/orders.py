@@ -19,6 +19,7 @@ import yaml
 from .. import specs as SP
 from ..rules import INTERNAL_PROJECT, registered_projects
 from ..spec_links import link_value, split_ref
+from ..spec_scope import idea_namespace
 from .. import specmeta as SM
 from ..specmeta import open_remainders, parse_remainders, sections, split_frontmatter
 from . import events as E
@@ -167,7 +168,7 @@ class _World:
             if end != iid:
                 target = _idea_node(end)
             elif into.startswith("SPEC-"):
-                target = _spec_node(task.properties.get("PROJECT") or INTERNAL_PROJECT, into)
+                target = _spec_node(idea_namespace(task), into)
         if target is None and not SPL.closed(task):
             return False, None
         self.set_aside.add(iid)
@@ -206,7 +207,7 @@ class _World:
         """SPEC-0760: the idea of `project` whose `:REMAINDER:` marker is one of `markers`."""
         return next((iid for iid, t in self.ideas().items()
                      if t.properties.get("REMAINDER") in markers
-                     and (t.properties.get("PROJECT") or INTERNAL_PROJECT).casefold()
+                     and idea_namespace(t).casefold()
                      == str(project).casefold()), None)
 
     def root(self, project):
@@ -876,8 +877,8 @@ def _resolve_ref(world: _World, ref: str, project=None) -> tuple[list, str, str]
     rid = Q._canon_id(cid)
     if rid in world.ideas() or rid in world.by_idea:
         task = world.ideas().get(rid)
-        owner = task.properties.get("PROJECT") if task is not None else None
-        return [_idea_node(rid)], rid, project or owner or INTERNAL_PROJECT
+        owner = idea_namespace(task) if task is not None else INTERNAL_PROJECT
+        return [_idea_node(rid)], rid, project or owner
     hits = [p for p, found in world.specs.items() if rid in found and project in (None, p)]
     if len(hits) > 1:
         raise ValueError(f"{rid} exists in {', '.join(hits)}; pass --project")

@@ -412,7 +412,8 @@ def _file(cfg, state, profile, events, summary, pending, items=None) -> None:
             group = own
             if group is None:
                 _, headline, group = OW.add_idea(
-                    cfg, group_title(cid, spec_id, 0), project=state.get("project"),
+                    cfg, group_title(cid, spec_id, 0),
+                    project=state.get("project") or INTERNAL_PROJECT,      # SPEC-0849
                     epic=bare_epic(cfg, parent_epic(state), state.get("project")) or NONE,
                     kind="improvement")
                 summary["idea_id"] = group
@@ -501,8 +502,10 @@ def _apply_group(cfg, g: dict) -> None:
     group = g["group_id"]
     if group is None and g["lines"]:
         first = g["_first"]
+        # SPEC-0849: `first.project` would fall back to the org file's name
+        own = (first.properties.get("PROJECT") or "").strip()
         _, _, group = OW.add_idea(cfg, group_title(token, spec_id, 0),
-                                  project=first.project or None, epic=first.epic or NONE,
+                                  project=own or INTERNAL_PROJECT, epic=first.epic or NONE,
                                   kind="improvement")
     if group is not None:                                   # also repairs a crashed retitle
         text = "\n".join([*g["_text"].splitlines(), *g["lines"]]).strip()

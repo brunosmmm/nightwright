@@ -119,7 +119,8 @@ def _effects(cfg, p, summary, slots) -> list[str]:
             waits.append(wait_line(e, why))
     return [f"The queue writes the spec first: a campaign for {p['idea_id']} is created and "
             "opens into spec writing.",
-            f"Project {p['project']}.",
+            f"Project {p['project']}"                                  # SPEC-0849
+            + (", from `default_project` in config.yaml." if p.get("project_from") else "."),
             *plan_lines(p),
             *(p.get("after_left_out") or []),                          # SPEC-0818
             *([*waits, "It is queued now and waits."] if waits else ["It waits for nothing."]),

@@ -600,7 +600,8 @@ def _queue_pending(cfg, doc: dict) -> None:
                 have = store.list_campaigns(cfg, include_terminal=True, idea_id=idea_id)
                 cid = have[0]["id"] if have else ""
             if not cid:
-                plan = Q.plan_add_idea(cfg, idea_id, project=project,
+                # SPEC-0849: a marker with no project means wt's own
+                plan = Q.plan_add_idea(cfg, idea_id, project=project or Q.INTERNAL_PROJECT,
                                        priority=Q.PRIORITY_DEFAULT, set_epic="none")
                 Q.apply_add_idea(cfg, plan, by="queue")
                 cid = plan["campaign"]

@@ -24,7 +24,7 @@ from . import org_write as OW
 from .identity import UNKNOWN, Index, _campaign_kind, _canon
 from .rules import INTERNAL_PROJECT
 from .spec_links import NONE, is_none, link_value, raw_value
-from .spec_scope import idea_project
+from .spec_scope import idea_namespace
 from .specmeta import sections
 from .specs import (_as_date, _bullet_items, _git_checkout, _idea_created, _pick_idea,
                     parse_breakdown_existing)
@@ -390,7 +390,7 @@ class Plan:
         return groups.values()
 
     def _home(self, task) -> str:
-        return self.planned_project.get(id(task)) or idea_project(task)
+        return self.planned_project.get(id(task)) or idea_namespace(task)
 
     def _parent_ref(self, spec, raw):
         tasks = self.spec_ideas[spec.key]

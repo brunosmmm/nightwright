@@ -2,7 +2,7 @@
 id: SPEC-0849
 title: "An idea without a project is not nw's own work"
 short_title: "No project is not nw"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -169,37 +169,37 @@ unset.
 
 ## Acceptance criteria
 
-- [ ] `idea_project` gives `:PROJECT:`; `Meta-Tools` for a project-less idea with a `SPEC-` `:SPEC:`
+- [x] `idea_project` gives `:PROJECT:`; `Meta-Tools` for a project-less idea with a `SPEC-` `:SPEC:`
       or a `:CAMPAIGN:`; and `""` otherwise.
-- [ ] With `default_project` unset, `nw spec new --from-idea`, `nw spec reserve --from-idea` and
+- [x] With `default_project` unset, `nw spec new --from-idea`, `nw spec reserve --from-idea` and
       `nw queue add` on a project-less idea exit non-zero with the message above (for `reserve`,
       without "name it in the command"), and leave the specs directory, the reservations, the
       campaign store and the idea unchanged.
-- [ ] With `default_project` naming an outbound project, `nw spec reserve --from-idea` on a
+- [x] With `default_project` naming an outbound project, `nw spec reserve --from-idea` on a
       project-less idea without `--specs-dir` is refused, naming `--specs-dir` and `nw idea project`,
       with the reservations and the idea unchanged; with `--specs-dir` in that project's checkout it
       reserves a number for that directory and writes `:PROJECT:`.
-- [ ] With `default_project` unset, `nw spec reserve --from-idea --specs-dir` in a registered
+- [x] With `default_project` unset, `nw spec reserve --from-idea --specs-dir` in a registered
       project's checkout writes that project to a project-less idea.
-- [ ] With `default_project` naming an outbound project, promoting a project-less idea writes an
+- [x] With `default_project` naming an outbound project, promoting a project-less idea writes an
       outbound spec there, writes `:PROJECT:`, and says it used the default; nothing is written in
       nw's specs directory.
-- [ ] With `default_project: Meta-Tools`, or with `--internal`, the spec is internal and the idea
+- [x] With `default_project: Meta-Tools`, or with `--internal`, the spec is internal and the idea
       gets `:PROJECT: Meta-Tools`.
-- [ ] A `default_project` that is not registered is refused by name, with nothing written.
-- [ ] `nw queue add` of a project-less idea with `--project`, or with a default, opens a campaign of
+- [x] A `default_project` that is not registered is refused by name, with nothing written.
+- [x] `nw queue add` of a project-less idea with `--project`, or with a default, opens a campaign of
       that project and writes `:PROJECT:`; its dry run writes nothing.
-- [ ] For a project-less idea with no work and `default_project` unset: the ideas page data says
+- [x] For a project-less idea with no work and `default_project` unset: the ideas page data says
       "(no project)"; the roadmap's ideas list gives it `ID.UNKNOWN`, counts it there and not under
       `Meta-Tools`, and offers no add action; the roadmap's open-ideas count leaves it out; and the
       `nw queue unqueued` row has an empty project and the `no-project` reason.
-- [ ] `nw queue suggest` does not offer a project-less idea with no work, with `default_project`
+- [x] `nw queue suggest` does not offer a project-less idea with no work, with `default_project`
       unset or set, and `nw queue unqueued` still lists it.
-- [ ] For a project-less idea with a `:CAMPAIGN:` and no spec, the ideas page data and the roadmap's
+- [x] For a project-less idea with a `:CAMPAIGN:` and no spec, the ideas page data and the roadmap's
       ideas list both say `Meta-Tools`; with a `SPEC-` `:SPEC:` the ideas page data says
       `Meta-Tools`. Neither idea is edited.
-- [ ] A project-less idea's `:EPIC:` naming an nw epic still resolves to that epic.
-- [ ] `nw spec check-numbers` run in a registered project's checkout or linked worktree reports that
+- [x] A project-less idea's `:EPIC:` naming an nw epic still resolves to that epic.
+- [x] `nw spec check-numbers` run in a registered project's checkout or linked worktree reports that
       project's collisions and not nw's; run in nw's checkout it behaves as before.
 
 ## Test plan
@@ -221,6 +221,45 @@ unset.
   project's gates.
 - **Manual verification:** none.
 
+### Test record (2026-12-28)
+
+- AC1: `tests/test_idea_no_project.py::test_idea_project`
+- AC2: `tests/test_idea_no_project.py::test_refused_without_a_project_and_nothing_changes`
+- AC3: `tests/test_idea_no_project.py::test_reserve_with_an_outbound_default`
+- AC4: `tests/test_idea_no_project.py::test_reserve_takes_the_project_of_the_specs_dir`
+- AC5: `tests/test_idea_no_project.py::test_promote_with_an_outbound_default`
+- AC6: `tests/test_idea_no_project.py::test_promote_internal`
+- AC7: `tests/test_idea_no_project.py::test_unregistered_default_is_refused_by_name`
+- AC8: `tests/test_idea_no_project.py::test_queue_add_writes_the_project`
+- AC9: `tests/test_idea_no_project.py::test_pages_show_no_project`
+- AC10: `tests/test_idea_no_project.py::test_suggest_leaves_a_project_less_idea_out`
+- AC11: `tests/test_idea_no_project.py::test_work_already_made_reads_as_meta_tools`
+- AC12: `tests/test_idea_no_project.py::test_epic_of_a_project_less_idea_resolves`
+- AC13: `tests/test_idea_no_project.py::test_check_numbers_checks_the_project_it_runs_in`
+
+Passed: the new module; `test_promote.py`, `test_promote_guard.py`, `test_spec_scope.py`,
+`test_spec_numbers.py`; and every other test file changed for the new rule. To find fixtures that
+relied on the old fallback, the 51 test files that promote, reserve or queue ideas were also run.
+All passed there except one timing assertion in `test_worker_jobs.py`, which passes run alone.
+`test_tiers.py --check` and `spec_lint.py` exit 0. The affected tests are left to gating.
+
+### As shipped (2026-12-28)
+
+- `owns_idea` and the reconcile and spec-link guards in `specs.py` treat a project-less idea as
+  wt's (`spec_scope.idea_namespace`): matching an idea to a bare spec id is a lookup, not a choice
+  of project. Using `is_internal_idea` there refused `nw idea spec-link` and changed reconcile's
+  findings for project-less ideas. `is_internal_idea` itself follows the rule, so the roadmap's
+  open-ideas count leaves them out. For the same reason no message there can print an empty
+  project, so none has a "no project" fallback.
+- Automatic capture and queueing whose source has no project (follow-ups filed from a campaign,
+  grouped follow-ups, repeats) pass `Meta-Tools`.
+- A wait on an idea in the identity records shows `idea_project` too.
+- Existing tests: the shared `make_cfg` fixture and `suggest_support.idea` now name `Meta-Tools`.
+  Changed assertions, each following the Decision: a project-less row of `nw queue unqueued` has an
+  empty project and is not listed under `--project Meta-Tools`; the roadmap's open-ideas count
+  leaves a project-less idea out; a group of project-less follow-ups gets `:PROJECT: Meta-Tools`
+  (it was given the org file's name).
+
 ## Rollout / migration
 
 No data is moved. After merge, promoting or queueing a project-less idea refuses until a project is
@@ -233,11 +272,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass and the project's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass and the project's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

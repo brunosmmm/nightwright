@@ -34,6 +34,7 @@ def spec(repo, num, *, status="accepted", extra="", body="", commit=True):
 
 
 def idea(cfg, title, *, summary="", **kw):
+    kw.setdefault("project", "Meta-Tools")      # SPEC-0849: a project-less idea is not suggested
     ref = OW.add_idea(cfg, title, **kw)[2]
     if summary:
         EX.set_summary(cfg, ref, summary)

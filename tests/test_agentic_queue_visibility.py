@@ -864,7 +864,7 @@ def test_unqueued_matches_campaigns_through_the_idea(unq, monkeypatch):
     assert codes["SPEC-0019"] == ["previous-campaign"]
     assert "HANDED_OFF" in rows["SPEC-0019"]["reasons"][0]["text"]
     assert rows["PROJ-0003"]["next"] == "nw queue add PROJ-0003"
-    assert rows[ideas["incubate"]]["project"] == "Meta-Tools"       # no :PROJECT: = internal
+    assert rows[ideas["incubate"]]["project"] == ""        # no :PROJECT:, no work (SPEC-0849)
     out = json.loads(run_cli(cfg, monkeypatch, ["queue", "unqueued", "--json", "--project",
                                                 "jerome"]).output)["items"]
     assert [i["id"] for i in out] == ["PROJ-0003"]                  # no projectless idea leaks
@@ -872,7 +872,7 @@ def test_unqueued_matches_campaigns_through_the_idea(unq, monkeypatch):
                                                 "Meta-Tools"]).output)["items"]
     ids = {i["id"] for i in out}
     assert "PROJ-0003" not in ids and {"SPEC-0010", "SPEC-0012", "SPEC-0019"} <= ids
-    assert {ideas["incubate"], gone} <= ids
+    assert not {ideas["incubate"], gone} & ids      # no project: not `Meta-Tools`'s (SPEC-0849)
 
 
 def test_unqueued_outbound_dep_with_merged_campaign_is_met(unq):

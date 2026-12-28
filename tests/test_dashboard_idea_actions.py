@@ -112,7 +112,7 @@ def test_a_plan_says_what_happens_and_writes_nothing(world):
     assert out["summary"] == f"Add {iid} to the queue: Add a thing" and out["plan_token"]
     p = Q.plan_add_idea(world["cfg"], iid)
     assert out["effects"] == [
-        SPEC_FIRST.format(iid), "Project Meta-Tools.",
+        SPEC_FIRST.format(iid), "Project Meta-Tools, from `default_project` in config.yaml.",
         f"Profile balanced, priority {p['priority']}.", *IA.plan_lines(p)[1:],
         "It waits for nothing.", "A slot is free.", NO_SUMMARY]
     assert "Base branch main." in out["effects"]
