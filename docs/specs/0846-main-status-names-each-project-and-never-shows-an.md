@@ -2,9 +2,10 @@
 id: SPEC-0846
 title: "Main status names each project and never shows an unchecked project as passing"
 short_title: "Main status per project"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2062
 parent: SPEC-0844
 kind: feature
