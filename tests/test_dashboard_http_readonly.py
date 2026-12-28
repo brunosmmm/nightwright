@@ -16,7 +16,9 @@ pytestmark = pytest.mark.fast
 ALLOWED = {"audit.jsonl", "audit.jsonl.1", "server.json", "server.lock",
            "secret",  # secret: SPEC-0434; server.lock: SPEC-0689
            "last-snapshot.json", "last-roadmap.json",  # SPEC-0705
-           "ideas-build.json"}  # SPEC-0715; SPEC-0797 builds it without a request
+           "ideas-build.json",  # SPEC-0715; SPEC-0797 builds it without a request
+           "push"}  # SPEC-0836: the watcher's folder
+PUSH_ALLOWED = {"watch.lock", "watch.json"}  # push off by default: no key, no subscriptions
 
 
 def outside(data):
@@ -80,3 +82,4 @@ def test_server_writes_nothing_outside_its_directory(tmp_path):
     finally:
         stop(proc)
     assert {p.name for p in dash(fx).iterdir()} <= ALLOWED - {"server.json"}
+    assert {p.name for p in (dash(fx) / "push").glob("*")} <= PUSH_ALLOWED

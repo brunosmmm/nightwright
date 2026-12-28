@@ -378,17 +378,23 @@ def push_test_cmd(cfg):
     Exit 1 if any send fails, no device is subscribed, or push is disabled (then nothing is
     sent). Never prints an endpoint or a key.
     """
+    from rich.text import Text
+
+    from ..console import console
     from .dashboard import push_settings
     from .dashboard import push_store as PS
+
+    def say(line):                              # `Text`: a node name is never markup
+        console.print(Text(line))
     if not push_settings(cfg)["enabled"]:
-        click.echo("phone push is off (agentic.dashboard.push.enabled); nothing sent")
+        say("phone push is off (agentic.dashboard.push.enabled); nothing sent")
         sys.exit(1)
     results = PS.send_all(cfg, {"v": 1, "waiting": 0, "stuck": False})
     if not results:
-        click.echo("no device is subscribed")
+        say("no device is subscribed")
         sys.exit(1)
     for r in results:
         status = f"HTTP {r['status']}" if r["status"] else r["error"]
-        click.echo(f"{r['node']}: {status}")
+        say(f"{r['node']}: {status}")
     if not all(r["ok"] for r in results):
         sys.exit(1)

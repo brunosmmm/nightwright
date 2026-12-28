@@ -291,6 +291,17 @@ worker (`nw gate test`). `tests/test_dashboard_server.py::test_snapshot_serves_f
 `::test_ledger_only_change_gives_a_new_etag_after_refresh` failed intermittently on a loaded
 machine, both here and with `main`'s source. The affected tests were left to gating.
 
+After the first gate run, on a worker (`nw gate test`), every `tests/test_dashboard_*.py` and
+`tests/test_system_map.py` passed, the layout tests included. The tree guards,
+`tests/test_rich_output_guard.py` and `tests/test_federation_channel.py` passed locally.
+Existing tests updated for this change, with no assertion removed:
+
+- `test_dashboard_server_assets.py`: the `check_host_origin` stub takes the new `scheme`.
+- `test_dashboard_layout.py` and `test_system_map.py`: the list of records has the new
+  `Phone subscription` (Map changes).
+- `test_dashboard_http_readonly.py`: the dashboard folder may hold `push/`, where the watcher
+  keeps `watch.json` and `watch.lock`. A new assertion allows nothing else there with push off.
+
 ### As shipped
 
 - The HTTPS listener is its own module, `dashboard/https.py`, part of the Web server.
@@ -302,6 +313,9 @@ machine, both here and with `main`'s source. The affected tests were left to gat
 - The 60 s retry delay applies to a failed desktop notice too.
 - Both texts together read `nightwright: N decision(s) waiting; the queue is stuck`. A
   `push test` shows as `nightwright: test notification`.
+- `push test` and the watcher's messages print through the shared console helpers
+  (`tests/test_rich_output_guard.py`). The watcher's default log is tested by
+  `test_dashboard_notify.py::test_without_a_log_a_problem_goes_to_stderr`.
 - `app.js` keeps the bell's message in the banner while it has nothing of its own to say.
 - A TLS socket cannot be peeked, so over HTTPS any readable byte on a live stream ends it and
   the page reconnects. A test shows an idle stream stays open.

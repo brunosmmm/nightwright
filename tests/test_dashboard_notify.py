@@ -260,3 +260,9 @@ def test_the_thread_survives_a_failing_pass_and_says_it_once(tmp_path, monkeypat
     assert waits.until(lambda: len(calls) >= 3)
     w.stop()
     assert lines == ["notify: pass failed: RuntimeError: disk full"]
+
+
+def test_without_a_log_a_problem_goes_to_stderr(tmp_path, capsys):
+    W.Watcher(cfg_for(tmp_path))._warn("desktop notice failed: [no bus]")
+    out = capsys.readouterr()
+    assert out.out == "" and "notify: desktop notice failed: [no bus]" in out.err

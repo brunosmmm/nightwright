@@ -129,7 +129,7 @@ def test_static_behind_host_and_origin(s, monkeypatch):
     st, _, b = s.req(path="/app.js", headers={"Host": f"localhost:{port}"})
     assert st == 200 and b == asset_bytes("/app.js")
     assert len(s.audit()) == len(cases)
-    monkeypatch.setattr(A, "check_host_origin", lambda headers, allowed: "bad_host")
+    monkeypatch.setattr(A, "check_host_origin", lambda headers, allowed, scheme="http": "bad_host")
     st, _, b = s.req(path="/")
     assert st == 403 and not any(a in b for a in served)
 

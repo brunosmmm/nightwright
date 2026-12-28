@@ -9,7 +9,6 @@ from __future__ import annotations
 import datetime as dt
 import fcntl
 import os
-import sys
 import threading
 
 from .. import escalations as ESC
@@ -17,6 +16,7 @@ from .. import events as EV
 from .. import queue as Q
 from .. import store
 from ... import notify as NT
+from ...render import warn
 from . import notify_settings, push_settings
 from . import push_store as PS
 
@@ -95,7 +95,7 @@ class Watcher:
 
     def __init__(self, cfg, *, log=None, clock=_now, poster=None, runner=None):
         self.cfg, self.clock, self.poster, self.runner = cfg, clock, poster, runner
-        self.log = log or (lambda line: print(line, file=sys.stderr))
+        self.log = log or warn
         self.interval_s = notify_settings(cfg)["interval_s"]
         self._stop = threading.Event()
         self._thread = None
