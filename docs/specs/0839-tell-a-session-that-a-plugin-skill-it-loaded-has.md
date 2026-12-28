@@ -2,7 +2,7 @@
 id: SPEC-0839
 title: "Tell a session that a plugin skill it loaded has changed"
 short_title: "Announce changed plugin skills"
-status: accepted
+status: in-progress
 owner: user
 kind: feature
 created: 2026-12-28
@@ -152,29 +152,29 @@ same holds for a second load made by name between an update and the next `nw` co
 
 ## Acceptance criteria
 
-- [ ] A Claude Code `Skill` payload and a typed `/plugin:skill` prompt for a skill of an installed
+- [x] A Claude Code `Skill` payload and a typed `/plugin:skill` prompt for a skill of an installed
       plugin write a record with that name, the file's path and fingerprint and the `plugin` key.
       Skills declared in `plugin.json` or in the marketplace entry are found too.
-- [ ] A project-scoped install is used only inside its project and wins there over a user install;
+- [x] A project-scoped install is used only inside its project and wins there over a user install;
       a plugin set to `false` in `enabledPlugins` is skipped.
-- [ ] `anthropic-skills:<skill>` notes the file in the newest synced bucket, and a later change of
+- [x] `anthropic-skills:<skill>` notes the file in the newest synced bucket, and a later change of
       that file is announced.
-- [ ] For Cursor, a read or an attachment of a plugin skill file, a typed `/plugin:skill` and a bare
+- [x] For Cursor, a read or an attachment of a plugin skill file, a typed `/plugin:skill` and a bare
       name that exactly one Cursor plugin has are noted. For Pi, a read of a plugin or synced skill
       file is noted.
-- [ ] After a plugin update that puts a changed skill in a new folder (old folder left in place), the
+- [x] After a plugin update that puts a changed skill in a new folder (old folder left in place), the
       next `nw` command prints exactly one line on stderr naming `plugin:skill` and the new path,
       stdout is unchanged and the command after it prints nothing. This holds for a Claude Code
       plugin and for a Cursor plugin.
-- [ ] No line when the new version has the same skill text, when the plugin or skill was removed, or
+- [x] No line when the new version has the same skill text, when the plugin or skill was removed, or
       for a change in another plugin with a skill of the same name. After the same-text update, a
       change of the new file is announced.
-- [ ] Loading the skill again after an update records the new text and leaves one entry for it.
-- [ ] An unknown plugin or skill, an unsafe name (`..:x`, `a:b:c`), a declared path that leaves the
+- [x] Loading the skill again after an update records the new text and leaves one entry for it.
+- [x] An unknown plugin or skill, an unsafe name (`..:x`, `a:b:c`), a declared path that leaves the
       plugin folder and a sub-agent payload write nothing. A broken `installed_plugins.json`,
       manifest or settings file leaves the hook at exit 0 with its usual output and the `nw`
       command's result unchanged.
-- [ ] The SPEC-0830 cases for user and project skills pass unchanged, and the hook still imports no
+- [x] The SPEC-0830 cases for user and project skills pass unchanged, and the hook still imports no
       `click`, `yaml`, `rich` or config.
 - [ ] (post-merge) A real Claude Code session is told about a plugin skill. Check: with a scratch
       local marketplace holding one plugin with one skill, install it, load the skill once through
@@ -200,6 +200,66 @@ same holds for a second load made by name between an update and the next `nw` co
   project's gates pass.
 - **Manual verification:** none before merge; the post-merge criteria cover the real agents.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q -n 4 tests/test_skill_note.py tests/test_system_map.py
+tests/test_rich_output_guard.py tests/test_skills.py tests/test_agent_permissions.py` passed, and
+`tests/test_dashboard_layout.py` passed on a worker (GATEJOB-5361). `python3 tools/test_tiers.py
+--check` and `python3 tools/system_map.py` exit 0. The affected tests and the suites are left to
+the queue's gates.
+
+Also run by hand, read-only, against this computer's installed plugins: `frontend-design`,
+`superdesign`, `ui-theme-designer` and the synced `docx` skill are found by name and again by
+their path, and the Cursor `google-drive` plugin's skill is listed. No real agent was driven; that
+is the post-merge checks.
+
+All in `tests/test_skill_note.py`:
+
+- AC1: `::test_a_plugin_skill_load_is_recorded`, `::test_declared_skills_are_found`,
+  `::test_a_declared_single_skill_is_named_by_its_front_matter`
+- AC2: `::test_a_project_install_is_used_only_inside_its_project_and_wins`,
+  `::test_the_nearest_of_two_project_installs_is_used`,
+  `::test_a_project_install_is_looked_up_again_for_its_project`,
+  `::test_a_disabled_plugin_is_skipped`,
+  `::test_the_first_enabled_marketplace_with_the_skill_is_used`
+- AC3: `::test_a_synced_skill_is_noted_in_the_newest_bucket_and_announced`,
+  `::test_a_skill_that_is_not_synced_comes_from_a_plugin_of_that_name`,
+  `::test_the_claude_folder_can_be_elsewhere`
+- AC4: `::test_cursor_loads_of_a_plugin_skill`, `::test_cursor_plugins_come_before_claude_plugins`,
+  `::test_a_bare_name_counts_only_for_cursor_and_exactly_one_plugin`,
+  `::test_a_bare_name_of_a_user_skill_wins_over_a_cursor_plugin`,
+  `::test_the_cursor_revision_and_marketplace`, `::test_cursor_plugin_json_declares_skills`,
+  `::test_pi_notes_a_read_of_a_plugin_or_synced_skill`, `::test_pi_notes_a_typed_plugin_skill`,
+  `::test_a_read_takes_the_project_of_the_install_it_is_in`
+- AC5: `::test_an_update_that_moves_the_skill_is_announced_once`,
+  `::test_a_read_in_an_older_version_is_noted_with_the_text_read`
+- AC6: `::test_the_same_text_in_a_new_folder_is_silent_and_then_followed`,
+  `::test_no_line_for_a_removed_or_another_plugin`,
+  `::test_no_line_for_a_removed_cursor_plugin_or_skill`
+- AC7: `::test_loading_again_after_an_update_leaves_one_entry`
+- AC8: `::test_unknown_and_unsafe_plugin_names_write_nothing`,
+  `::test_a_sub_agent_loads_no_plugin_skill`,
+  `::test_a_declared_path_that_leaves_the_plugin_is_ignored`,
+  `::test_reads_that_are_no_skill_write_nothing`,
+  `::test_a_broken_installed_list_counts_as_absent`,
+  `::test_a_broken_manifest_or_settings_file_counts_as_absent`,
+  `::test_a_plugin_key_of_another_shape_is_silent`
+- AC9: the SPEC-0830 tests in the same file, unchanged but for the fixture also clearing
+  `CLAUDE_CONFIG_DIR`, among them `::test_the_script_runs_without_click_yaml_rich_or_the_config`
+
+### As shipped (2026-12-28)
+
+Built to the Design. Points it did not spell out:
+
+- A skill file that resolves outside its plugin folder is ignored, also one under `skills/`, not
+  only one at a declared path.
+- Of two project installs that both hold a working directory, the nearest project's is used.
+- A read file takes the `projectPath` of the install whose folder holds it, else of the install the
+  session would use. A plugin turned off in `enabledPlugins` is still noted when its file is read.
+- The newest Cursor revision is the one whose `.cache-complete` was modified last. A plugin of one
+  name in two marketplaces counts as two for a bare name.
+- `tests/test_system_map.py`, which pins this repository's list of records, names the new field.
+
 ## Rollout / migration
 
 None needed beyond the merge: the installed hooks call the new code. Records written before stay
@@ -213,10 +273,10 @@ valid. A plugin skill loaded before the merge was not noted and is not announced
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -1,5 +1,5 @@
-"""SPEC-0830: a session is told that a skill it loaded has changed. HOME, the data and config
-dirs and the Pi folder are all temporary."""
+"""SPEC-0830, SPEC-0839: a session is told that a skill it loaded has changed, also a plugin
+skill. HOME, the data and config dirs and the Pi folder are all temporary."""
 import hashlib
 import io
 import json
@@ -36,6 +36,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("NW_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("NW_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     for var in SN.SESSION_VARS:
         monkeypatch.delenv(var, raising=False)
     return home, repo
@@ -504,3 +505,540 @@ def test_the_script_runs_without_click_yaml_rich_or_the_config(env):
     assert list(_record("s-claude-1")) == [str(demo)]       # it did the work
     scripts = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]
     assert scripts["nw-skill-note"] == "nightwright.skill_note:main"
+
+
+# --- plugin and synced skills (SPEC-0839) ----------------------------------------------------
+
+def _write_json(path: Path, doc) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+    return path
+
+
+def _installed_file(home):
+    return home / ".claude" / "plugins" / "installed_plugins.json"
+
+
+def _plugin(home, plugin="kit", market="mkt", version="1.0.0", skills=("demo",), text="v1",
+            project=None, keep=False):
+    """An installed Claude Code plugin in its version folder. The install replaces the earlier
+    ones of the same plugin, as an update does; with `keep` it is added to them."""
+    root = home / ".claude" / "plugins" / "cache" / market / plugin / version
+    root.mkdir(parents=True, exist_ok=True)
+    for skill in skills:
+        _skill(root / "skills", skill, text)
+    path = _installed_file(home)
+    doc = json.loads(path.read_text()) if path.exists() else {"version": 2, "plugins": {}}
+    entry = {"scope": "project" if project else "user", "installPath": str(root)}
+    if project:
+        entry["projectPath"] = str(project)
+    key = f"{plugin}@{market}"
+    doc["plugins"][key] = (doc["plugins"].get(key, []) if keep else []) + [entry]
+    _write_json(path, doc)
+    return root
+
+
+def _cursor_plugin(home, plugin="kit", market="pub", revision="r1", skills=("demo",), text="v1",
+                   at=1000, complete=True):
+    root = home / ".cursor" / "plugins" / "cache" / market / plugin / revision
+    root.mkdir(parents=True, exist_ok=True)
+    for skill in skills:
+        _skill(root / "skills", skill, text)
+    if complete:
+        (root / ".cache-complete").write_text("")
+        os.utime(root / ".cache-complete", (at, at))
+    return root
+
+
+def _synced_skill(home, bucket="acct", skill="docs", text="v1", at=1000):
+    folder = home / ".claude" / "skills" / "synced" / bucket
+    path = _skill(folder, skill, text)
+    manifest = _write_json(folder / "manifest.json", {})
+    os.utime(manifest, (at, at))
+    return path
+
+
+def _claude_entry(path, name="kit:demo", ident="kit@mkt", project="", text="v1"):
+    return {str(path): {"name": name, "sha256": _sha(text),
+                        "plugin": {"source": "claude", "id": ident, "project": project}}}
+
+
+def _cursor_entry(path, name="kit:demo", ident="pub/kit", text="v1"):
+    return {str(path): {"name": name, "sha256": _sha(text),
+                        "plugin": {"source": "cursor", "id": ident, "project": ""}}}
+
+
+def _cursor_say(home, repo, prompt):
+    SN.note("cursor", _payload("cursor_prompt", home, repo, prompt=prompt, attachments=[]))
+
+
+def _cursor_read(home, repo, path):
+    SN.note("cursor", _payload("cursor_read", home, repo, file_path=str(path)))
+
+
+def _forget():
+    for path in SN.records_dir().glob("*.json"):
+        path.unlink()
+
+
+@pytest.mark.parametrize("fixture,over", [
+    ("claude_skill", {"tool_input": {"skill": "kit:demo"}}),
+    ("claude_prompt", {"prompt": "/kit:demo do the thing"})])
+def test_a_plugin_skill_load_is_recorded(env, fixture, over):
+    home, repo = env
+    root = _plugin(home)
+    SN.note("claude", _payload(fixture, home, repo, **over))
+    assert _record("s-claude-1") == _claude_entry(root / "skills" / "demo" / "SKILL.md")
+
+
+@pytest.mark.parametrize("where", ["plugin.json", "marketplace.json"])
+@pytest.mark.parametrize("form", ["one skill", "a list", "a folder of skills"])
+def test_declared_skills_are_found(env, where, form):
+    home, repo = env
+    root = _plugin(home, skills=())
+    path = _skill(root / "extra", "tool")
+    declared = {"one skill": "./extra/tool", "a list": [7, "./extra/tool"],
+                "a folder of skills": "./extra"}[form]
+    if where == "plugin.json":
+        _write_json(root / ".claude-plugin" / "plugin.json", {"skills": declared})
+    else:
+        market = home / "markets" / "mkt"
+        _write_json(home / ".claude" / "plugins" / "known_marketplaces.json",
+                    {"mkt": {"installLocation": str(market)}})
+        _write_json(market / ".claude-plugin" / "marketplace.json",
+                    {"plugins": ["x", {"name": "other", "skills": "./nope"},
+                                 {"name": "kit", "skills": declared}]})
+    _load(home, repo, "kit:tool")
+    assert _record("s-claude-1") == _claude_entry(path, name="kit:tool")
+
+
+@pytest.mark.parametrize("front,name", [
+    ('---\nname: "renamed"\n---\nbody', "renamed"),
+    ("---\nname: a b\n---\n", "tool"),                      # unsafe: the folder's name
+    ("---\ndescription: d\n---\nname: late\n", "tool"),     # after the front matter
+    ("name: bare\n", "tool")])
+def test_a_declared_single_skill_is_named_by_its_front_matter(env, front, name):
+    home, repo = env
+    root = _plugin(home, skills=())
+    path = _skill(root / "extra", "tool", front)
+    _write_json(root / ".claude-plugin" / "plugin.json", {"skills": "./extra/tool"})
+    _load(home, repo, f"kit:{name}")
+    assert _record("s-claude-1") == _claude_entry(path, name=f"kit:{name}", text=front)
+
+
+def test_a_project_install_is_used_only_inside_its_project_and_wins(env, tmp_path):
+    home, repo = env
+    project = tmp_path / "proj"
+    (project / "sub").mkdir(parents=True)
+    scoped = _plugin(home, version="2.0.0", project=project, text="p")
+    _load(home, repo, "kit:demo")                           # outside it, and no user install
+    assert _record("s-claude-1") is None
+    user = _plugin(home, keep=True, text="u")
+    _load(home, repo, "kit:demo")
+    assert list(_record("s-claude-1")) == [str(user / "skills" / "demo" / "SKILL.md")]
+    _load(home, project / "sub", "kit:demo")
+    path = scoped / "skills" / "demo" / "SKILL.md"
+    assert _record("s-claude-1") == _claude_entry(path, project=str(project), text="p")
+
+
+def test_a_project_install_is_looked_up_again_for_its_project(env, monkeypatch):
+    home, repo = env
+    _plugin(home, project=repo)
+    _load(home, repo, "kit:demo")
+    _plugin(home, keep=False, version="9.0.0", text="user")             # only a user install
+    assert not _notices(_run(monkeypatch))
+    new = _plugin(home, version="2.0.0", project=repo, text="v2", keep=True)
+    assert str(new / "skills" / "demo" / "SKILL.md") in _notices(_run(monkeypatch))[0]
+
+
+@pytest.mark.parametrize("files,noted", [
+    ({"claude": False}, False),
+    ({"claude": False, "settings.json": True}, True),
+    ({"claude": True, "settings.json": False}, False),
+    ({"settings.json": False, "settings.local.json": True}, True),
+    ({"settings.json": True, "settings.local.json": False}, False)])
+def test_a_disabled_plugin_is_skipped(env, files, noted):
+    home, repo = env
+    _plugin(home)
+    for name, value in files.items():
+        path = (home / ".claude" / "settings.json" if name == "claude"
+                else repo / ".claude" / name)
+        _write_json(path, {"enabledPlugins": {"kit@mkt": value}})
+    _load(home, repo, "kit:demo")
+    assert (_record("s-claude-1") is not None) is noted
+
+
+def test_the_first_enabled_marketplace_with_the_skill_is_used(env):
+    home, repo = env
+    _plugin(home, market="a", skills=("other",))
+    _plugin(home, market="b")
+    third = _plugin(home, market="c")
+    second = home / ".claude" / "plugins" / "cache" / "b" / "kit" / "1.0.0"
+    _load(home, repo, "kit:demo")
+    assert list(_record("s-claude-1")) == [str(second / "skills" / "demo" / "SKILL.md")]
+    _forget()
+    _write_json(home / ".claude" / "settings.json", {"enabledPlugins": {"kit@b": False}})
+    _load(home, repo, "kit:demo")
+    assert list(_record("s-claude-1")) == [str(third / "skills" / "demo" / "SKILL.md")]
+
+
+def test_the_claude_folder_can_be_elsewhere(env, tmp_path, monkeypatch):
+    home, repo = env
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc" / ".claude"))
+    root = _plugin(tmp_path / "cc")
+    synced = _synced_skill(tmp_path / "cc")
+    _load(home, repo, "kit:demo")
+    _load(home, repo, "anthropic-skills:docs")
+    assert set(_record("s-claude-1")) == {str(root / "skills" / "demo" / "SKILL.md"), str(synced)}
+
+
+def test_a_synced_skill_is_noted_in_the_newest_bucket_and_announced(env, monkeypatch):
+    home, repo = env
+    _synced_skill(home, bucket="a-new", at=2000, text="v1")
+    _synced_skill(home, bucket="z-old", at=1000, text="other")
+    _skill(home / ".claude" / "skills" / "synced" / "no-manifest", "docs", "no")
+    path = home / ".claude" / "skills" / "synced" / "a-new" / "docs" / "SKILL.md"
+    _load(home, repo, "anthropic-skills:docs")
+    assert _record("s-claude-1") == {
+        str(path): {"name": "anthropic-skills:docs", "sha256": _sha("v1")}}
+    path.write_text("v2")
+    assert _notices(_run(monkeypatch)) == [
+        f"nw: the skill anthropic-skills:docs changed since this session loaded it; "
+        f"read {path} again"]
+
+
+def test_a_skill_that_is_not_synced_comes_from_a_plugin_of_that_name(env):
+    home, repo = env
+    _synced_skill(home, skill="other")
+    root = _plugin(home, plugin="anthropic-skills")
+    _load(home, repo, "anthropic-skills:demo")
+    path = root / "skills" / "demo" / "SKILL.md"
+    assert _record("s-claude-1") == _claude_entry(path, name="anthropic-skills:demo",
+                                                  ident="anthropic-skills@mkt")
+
+
+@pytest.mark.parametrize("how", ["read", "attachment", "typed", "bare"])
+def test_cursor_loads_of_a_plugin_skill(env, how):
+    home, repo = env
+    path = _cursor_plugin(home) / "skills" / "demo" / "SKILL.md"
+    if how == "read":
+        _cursor_read(home, repo, path)
+    elif how == "attachment":
+        SN.note("cursor", _payload("cursor_prompt", home, repo, prompt="hi",
+                                   attachments=[{"type": "file", "file_path": str(path)}]))
+    else:
+        _cursor_say(home, repo, "/kit:demo go" if how == "typed" else "/demo go")
+    assert _record("s-cursor-1") == _cursor_entry(path)
+
+
+def test_cursor_plugins_come_before_claude_plugins(env):
+    home, repo = env
+    claude = _plugin(home) / "skills" / "demo" / "SKILL.md"
+    _cursor_say(home, repo, "/kit:demo")
+    assert _record("s-cursor-1") == _claude_entry(claude)
+    _forget()
+    cursor = _cursor_plugin(home) / "skills" / "demo" / "SKILL.md"
+    _cursor_say(home, repo, "/kit:demo")
+    assert _record("s-cursor-1") == _cursor_entry(cursor)
+    _forget()
+    _load(home, repo, "kit:demo")                           # Claude Code never reads Cursor's
+    assert _record("s-claude-1") == _claude_entry(claude)
+
+
+def test_a_bare_name_counts_only_for_cursor_and_exactly_one_plugin(env):
+    home, repo = env
+    _cursor_plugin(home)
+    _load(home, repo, "demo")                               # not Claude Code
+    SN.note("pi", _payload("pi_input", home, repo))         # nor Pi
+    assert _record("s-claude-1") is None and _record("s-pi-1") is None
+    _cursor_plugin(home, plugin="two")
+    _cursor_say(home, repo, "/demo")
+    assert _record("s-cursor-1") is None                    # two plugins have it
+
+
+def test_a_bare_name_of_a_user_skill_wins_over_a_cursor_plugin(env):
+    home, repo = env
+    _cursor_plugin(home)
+    mine = _skill(home / ".cursor" / "skills", "demo")
+    _cursor_say(home, repo, "/demo")
+    assert list(_record("s-cursor-1")) == [str(mine)]
+
+
+def test_the_cursor_revision_and_marketplace(env):
+    home, repo = env
+    _cursor_plugin(home, market="a", skills=("other",))
+    _cursor_plugin(home, market="b", revision="old", at=1000)
+    new = _cursor_plugin(home, market="b", revision="new", at=2000)
+    _cursor_plugin(home, market="b", revision="unfinished", complete=False)
+    _cursor_plugin(home, market="c")
+    _cursor_say(home, repo, "/kit:demo")
+    assert _record("s-cursor-1") == _cursor_entry(new / "skills" / "demo" / "SKILL.md",
+                                                  ident="b/kit")
+
+
+@pytest.mark.parametrize("manifest", [".cursor-plugin", ".claude-plugin"])
+def test_cursor_plugin_json_declares_skills(env, manifest):
+    home, repo = env
+    root = _cursor_plugin(home, skills=())
+    path = _skill(root / "extra", "tool")
+    _write_json(root / manifest / "plugin.json", {"skills": ["./extra"]})
+    if manifest == ".cursor-plugin":                        # it is taken before Claude's
+        _write_json(root / ".claude-plugin" / "plugin.json", {"skills": "./nothing"})
+    _cursor_say(home, repo, "/kit:tool")
+    assert _record("s-cursor-1") == _cursor_entry(path, name="kit:tool")
+
+
+@pytest.mark.parametrize("kind", ["claude", "cursor", "synced"])
+def test_pi_notes_a_read_of_a_plugin_or_synced_skill(env, kind):
+    home, repo = env
+    if kind == "claude":
+        path = _plugin(home) / "skills" / "demo" / "SKILL.md"
+        expected = _claude_entry(path)
+    elif kind == "cursor":
+        path = _cursor_plugin(home) / "skills" / "demo" / "SKILL.md"
+        expected = _cursor_entry(path)
+    else:
+        path = _synced_skill(home)
+        expected = {str(path): {"name": "anthropic-skills:docs", "sha256": _sha("v1")}}
+    SN.note("pi", _payload("pi_read", home, repo, path=str(path)))
+    assert _record("s-pi-1") == expected
+
+
+def test_pi_notes_a_typed_plugin_skill(env):
+    home, repo = env
+    path = _plugin(home) / "skills" / "demo" / "SKILL.md"
+    SN.note("pi", _payload("pi_input", home, repo, prompt="/skill:kit:demo now"))
+    assert _record("s-pi-1") == _claude_entry(path)
+
+
+def test_a_read_in_an_older_version_is_noted_with_the_text_read(env, monkeypatch):
+    home, repo = env
+    old = _plugin(home) / "skills" / "demo" / "SKILL.md"
+    new = _plugin(home, version="2.0.0", text="v2") / "skills" / "demo" / "SKILL.md"
+    _cursor_read(home, repo, old)
+    assert _record("s-cursor-1") == _claude_entry(old)
+    lines = _notices(_run(monkeypatch, session="s-cursor-1", var="CURSOR_CONVERSATION_ID"))
+    assert len(lines) == 1 and str(new) in lines[0]
+
+
+def test_a_read_takes_the_project_of_the_install_it_is_in(env):
+    home, repo = env
+    user = _plugin(home) / "skills" / "demo" / "SKILL.md"
+    scoped = _plugin(home, version="2.0.0", project=repo, keep=True) / "skills" / "demo" / "SKILL.md"
+    _cursor_read(home, repo, user)
+    assert _record("s-cursor-1") == _claude_entry(user)
+    _cursor_read(home, repo, scoped)
+    assert _record("s-cursor-1") == _claude_entry(scoped, project=str(repo))
+
+
+def test_reads_that_are_no_skill_write_nothing(env, tmp_path):
+    home, repo = env
+    root = _plugin(home)
+    outside = _skill(tmp_path / "elsewhere", "demo")
+    (root / "skills" / "linked").symlink_to(outside.parent)
+    other = root / "skills" / "demo" / "notes.md"
+    other.write_text("x")
+    reads = [other, _skill(root / "docs", "loose"), root / "skills" / "linked" / "SKILL.md",
+             _skill(home / ".claude" / "plugins" / "cache", "mkt"),
+             _skill(home / ".claude" / "skills" / "synced" / "acct" / "docs", "deeper"),
+             _skill(_cursor_plugin(home) / "docs", "loose"),
+             _plugin(home, plugin="a b") / "skills" / "demo" / "SKILL.md",   # unsafe: the names
+             _synced_skill(home, skill="c d")]                       # go into the notice
+    for path in reads:
+        _cursor_read(home, repo, path)
+        assert _record("s-cursor-1") is None, path
+
+
+@pytest.mark.parametrize("source", ["claude", "cursor"])
+def test_an_update_that_moves_the_skill_is_announced_once(env, monkeypatch, source):
+    home, repo = env
+    if source == "claude":
+        old = _plugin(home)
+        _load(home, repo, "kit:demo")
+        session, var = "s-claude-1", "CLAUDE_CODE_SESSION_ID"
+    else:
+        old = _cursor_plugin(home)
+        _cursor_say(home, repo, "/kit:demo")
+        session, var = "s-cursor-1", "CURSOR_CONVERSATION_ID"
+    before = _run(monkeypatch, session=session, var=var)
+    assert not _notices(before)
+    new = (_plugin(home, version="2.0.0", text="v2") if source == "claude"
+           else _cursor_plugin(home, revision="r2", text="v2", at=2000))
+    assert (old / "skills" / "demo" / "SKILL.md").read_text() == "v1"
+    path = new / "skills" / "demo" / "SKILL.md"
+    first = _run(monkeypatch, session=session, var=var)
+    assert first.stderr == (f"nw: the skill kit:demo changed since this session loaded it; "
+                            f"read {path} again\n")
+    assert first.stdout == before.stdout and before.stdout
+    assert _run(monkeypatch, session=session, var=var).stderr == ""
+    assert list(_record(session)) == [str(path)]
+
+
+@pytest.mark.parametrize("source", ["claude", "cursor"])
+def test_the_same_text_in_a_new_folder_is_silent_and_then_followed(env, monkeypatch, source):
+    home, repo = env
+    if source == "claude":
+        _plugin(home)
+        _load(home, repo, "kit:demo")
+        new = _plugin(home, version="2.0.0")
+        session, var = "s-claude-1", "CLAUDE_CODE_SESSION_ID"
+    else:
+        _cursor_plugin(home)
+        _cursor_say(home, repo, "/kit:demo")
+        new = _cursor_plugin(home, revision="r2", at=2000)
+        session, var = "s-cursor-1", "CURSOR_CONVERSATION_ID"
+    path = new / "skills" / "demo" / "SKILL.md"
+    assert not _notices(_run(monkeypatch, session=session, var=var))
+    assert list(_record(session)) == [str(path)]
+    path.write_text("v2")
+    assert len(_notices(_run(monkeypatch, session=session, var=var))) == 1
+
+
+@pytest.mark.parametrize("gone", ["plugin", "skill", "another plugin's change"])
+def test_no_line_for_a_removed_or_another_plugin(env, monkeypatch, gone):
+    home, repo = env
+    old = _plugin(home) / "skills" / "demo" / "SKILL.md"
+    other = _plugin(home, plugin="two") / "skills" / "demo" / "SKILL.md"
+    _load(home, repo, "kit:demo")
+    if gone == "plugin":
+        doc = json.loads(_installed_file(home).read_text())
+        del doc["plugins"]["kit@mkt"]
+        _write_json(_installed_file(home), doc)
+        old.write_text("v2")                                # the old folder is not looked at
+    elif gone == "skill":
+        _plugin(home, version="2.0.0", skills=("else",))
+        old.write_text("v2")
+    other.write_text("v2")
+    result = _run(monkeypatch)
+    assert result.exit_code == 0 and result.stderr == ""
+    assert _record("s-claude-1") == _claude_entry(old)      # the entry stays
+
+
+@pytest.mark.parametrize("plugin", ["x", {}, {"source": "other", "id": "kit@mkt", "project": ""}])
+def test_a_plugin_key_of_another_shape_is_silent(env, monkeypatch, plugin):
+    home, repo = env
+    path = _plugin(home) / "skills" / "demo" / "SKILL.md"
+    entry = {str(path): {"name": "kit:demo", "sha256": "old", "plugin": plugin}}
+    _write_json(SN.records_dir() / "s-claude-1.json", {"skills": entry})
+    result = _run(monkeypatch)
+    assert result.exit_code == 0 and result.stderr == ""
+    _load(home, repo, "kit:demo")                           # and a load still works
+    assert _record("s-claude-1") == _claude_entry(path)
+
+
+def test_loading_again_after_an_update_leaves_one_entry(env, monkeypatch):
+    home, repo = env
+    _plugin(home)
+    _plugin(home, plugin="two")
+    _load(home, repo, "kit:demo")
+    _load(home, repo, "two:demo")
+    path = _plugin(home, version="2.0.0", text="v2") / "skills" / "demo" / "SKILL.md"
+    _load(home, repo, "kit:demo")
+    record = _record("s-claude-1")
+    assert sorted(e["name"] for e in record.values()) == ["kit:demo", "two:demo"]
+    assert record[str(path)]["sha256"] == _sha("v2")
+    assert not _notices(_run(monkeypatch))
+
+
+@pytest.mark.parametrize("name", ["kit:nope", "nope:demo", "..:demo", "kit:..", ".:demo",
+                                  "kit:", ":demo", "a:b:c", "kit:demo:x", "k t:demo"])
+def test_unknown_and_unsafe_plugin_names_write_nothing(env, name):
+    home, repo = env
+    _plugin(home)
+    _cursor_plugin(home)
+    _load(home, repo, name)
+    SN.note("claude", _payload("claude_prompt", home, repo, prompt=f"/{name}"))
+    _cursor_say(home, repo, f"/{name}")
+    assert not SN.records_dir().exists() or not list(SN.records_dir().iterdir())
+
+
+def test_a_sub_agent_loads_no_plugin_skill(env):
+    home, repo = env
+    _plugin(home)
+    SN.note("claude", _payload("claude_skill", home, repo, agent_id="sub-1",
+                               tool_input={"skill": "kit:demo"}))
+    assert _record("s-claude-1") is None
+
+
+@pytest.mark.parametrize("declared", ["../outside", "../outside/tool", "{outside}", "./link",
+                                      "a" * 5000, "nul\0"])
+def test_a_declared_path_that_leaves_the_plugin_is_ignored(env, declared):
+    home, repo = env
+    root = _plugin(home)
+    _skill(root.parent / "outside", "tool")
+    (root / "link").symlink_to(root.parent / "outside")
+    declared = declared.replace("{outside}", str(root.parent / "outside"))
+    _write_json(root / ".claude-plugin" / "plugin.json", {"skills": [declared]})
+    _load(home, repo, "kit:tool")
+    assert _record("s-claude-1") is None
+    _load(home, repo, "kit:demo")                           # the rest of the plugin is found
+    assert [e["name"] for e in _record("s-claude-1").values()] == ["kit:demo"]
+
+
+_BROKEN = ["{nope", "[]", '"text"', '{"plugins": 3}', '{"plugins": {"kit@mkt": 3}}',
+           '{"plugins": {"kit@mkt": [3, {"installPath": 3}, {"installPath": "rel"}]}}',
+           '{"plugins": {"kit@mkt": [{"installPath": "/x", "projectPath": 3}]}}']
+
+
+@pytest.mark.parametrize("text", _BROKEN)
+def test_a_broken_installed_list_counts_as_absent(env, monkeypatch, capsys, text):
+    home, repo = env
+    _plugin(home)
+    clean = _run(monkeypatch)
+    _load(home, repo, "kit:demo")
+    _write_json(_installed_file(home), text)
+    payload = _payload("claude_skill", home, repo, session_id="s-new",
+                       tool_input={"skill": "kit:demo"})
+    assert _main(monkeypatch, capsys, ["claude"], json.dumps(payload)) == ""
+    assert _record("s-new") is None
+    after = _run(monkeypatch)
+    assert (after.exit_code, after.stdout, after.stderr) == (0, clean.stdout, clean.stderr)
+
+
+@pytest.mark.parametrize("broken", [
+    "settings.json", "plugin.json", "known_marketplaces.json", "marketplace.json"])
+@pytest.mark.parametrize("text", ["{nope", "[]", '{"enabledPlugins": 3, "skills": 3, '
+                                  '"plugins": 3, "mkt": 3}', '{"mkt": {"installLocation": 3}}'])
+def test_a_broken_manifest_or_settings_file_counts_as_absent(env, monkeypatch, capsys, broken,
+                                                             text):
+    home, repo = env
+    root = _plugin(home)
+    market = home / "markets" / "mkt"
+    known = home / ".claude" / "plugins" / "known_marketplaces.json"
+    _write_json(known, {"mkt": {"installLocation": str(market)}})
+    _write_json({"settings.json": home / ".claude" / "settings.json",
+                 "plugin.json": root / ".claude-plugin" / "plugin.json",
+                 "known_marketplaces.json": known,
+                 "marketplace.json": market / ".claude-plugin" / "marketplace.json"}[broken], text)
+    clean = _run(monkeypatch)
+    payload = _payload("claude_skill", home, repo, tool_input={"skill": "kit:demo"})
+    assert _main(monkeypatch, capsys, ["claude"], json.dumps(payload)) == ""
+    assert _record("s-claude-1") == _claude_entry(root / "skills" / "demo" / "SKILL.md")
+    after = _run(monkeypatch)
+    assert (after.exit_code, after.stdout, after.stderr) == (0, clean.stdout, clean.stderr)
+
+
+def test_the_nearest_of_two_project_installs_is_used(env, tmp_path):
+    home, _ = env
+    outer, inner = tmp_path / "outer", tmp_path / "outer" / "inner"
+    inner.mkdir(parents=True)
+    path = _plugin(home, version="2.0.0", project=inner) / "skills" / "demo" / "SKILL.md"
+    _plugin(home, project=outer, keep=True)
+    _load(home, inner, "kit:demo")
+    assert _record("s-claude-1") == _claude_entry(path, project=str(inner))
+
+
+@pytest.mark.parametrize("gone", ["plugin", "skill"])
+def test_no_line_for_a_removed_cursor_plugin_or_skill(env, monkeypatch, gone):
+    home, repo = env
+    old = _cursor_plugin(home) / "skills" / "demo" / "SKILL.md"
+    _cursor_say(home, repo, "/kit:demo")
+    if gone == "plugin":
+        (old.parents[2] / ".cache-complete").unlink()       # no complete revision is left
+        old.write_text("v2")
+    else:
+        _cursor_plugin(home, revision="r2", skills=("else",), at=2000)
+        old.write_text("v2")
+    result = _run(monkeypatch, session="s-cursor-1", var="CURSOR_CONVERSATION_ID")
+    assert result.exit_code == 0 and result.stderr == ""
+    assert _record("s-cursor-1") == _cursor_entry(old)

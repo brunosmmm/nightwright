@@ -27,7 +27,7 @@ records:
     fields: [what a person or agent should notice]
   - name: Skill load note
     where: one file per session
-    fields: [skill, "its text, as a fingerprint"]
+    fields: [skill, "its text, as a fingerprint", "its plugin, if it has one"]
   - name: Work suggestion
     where: data folder
     fields: [verdict and evidence, "hidden until, and by whom", spend today]

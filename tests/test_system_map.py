@@ -922,7 +922,8 @@ def test_the_repositorys_own_list_of_records():
         "Step": ("the item's ledger", ["what happened", "when, and by whom"]),
         "Test result": ("in the item's folder", ["command", "passed or failed"]),
         "Event": ("one stream for all items", ["what a person or agent should notice"]),
-        "Skill load note": ("one file per session", ["skill", "its text, as a fingerprint"]),
+        "Skill load note": ("one file per session", ["skill", "its text, as a fingerprint",
+                                                    "its plugin, if it has one"]),
         "Work suggestion": ("data folder", ["verdict and evidence", "hidden until, and by whom",
                                             "spend today"])}
     assert data["links"] == [
