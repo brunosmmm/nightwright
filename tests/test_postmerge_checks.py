@@ -1275,6 +1275,9 @@ OPEN = {"SPEC-0791": {"AC8"}}
     "Start only after SPEC-0791 AC8 passed.",
     "Do not start, and not before the post-merge check of SPEC-0791.",
     "Once SPEC-0791's AC8 passes, build the page.",
+    "Build it only when SPEC-0791 AC8 holds.",
+    "The page waits: not until SPEC-0791 AC8.",
+    "Wait until SPEC-0791 AC8 has passed.",
     "- [ ] the page is wired\n  only if SPEC-0791 AC8 holds",
 ])
 def test_a_gating_sentence_is_found(sentence):
@@ -1322,6 +1325,10 @@ def test_lint_errors_on_a_new_unfinished_spec_and_warns_on_the_rest(monkeypatch)
     assert "SPEC-0001 depends on SPEC-0791 AC8" in errors[0]
     errors, warnings = lint.gating_findings(specs)              # no base: warnings only
     assert errors == [] and len(warnings) == 4
+    failed = checked.replace("pending —", "failed 2026-12-27 —").replace(
+        "watch", "watch — evidence: it broke")
+    errors, _warnings = lint.gating_findings([one("0791", "done", failed), specs[1]], "abc")
+    assert [e.split(":")[0] for e in errors] == ["0001-x.md"]
     passed = checked.replace("pending —", "passed 2026-12-27 —").replace(
         "watch", "watch — evidence: ok")
     assert lint.gating_findings([one("0791", "done", passed), specs[1]], "abc") == ([], [])

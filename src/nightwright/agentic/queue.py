@@ -3795,10 +3795,11 @@ def _prepare_spec_write(ctx: _Ctx, state: dict) -> dict:
         if mode == "write":                                     # SPEC-0423
             sw["must_depend_on"] = _must_depend_on(ctx.cfg, state)
         if mode == "revise" and not state.get("idea"):
-            # SPEC-0818: a spec campaign has no idea to ask; its spec keeps its own links
+            # SPEC-0818: a spec campaign has no idea to ask; its spec keeps its own front matter
             fm, _ = split_frontmatter(git.git(worktree, "show", f"HEAD:{path}").stdout)
             sw["own_links"] = {k: raw_value(fm or {}, k)
-                               for k in ("source_idea", "source_request", "parent")}
+                               for k in ("source_idea", "source_request", "parent", "owner",
+                                         "kind")}
         if mode == "split":
             sw.update(split_sw)
         sw.update(parent=parent)                                # SPEC-0807
@@ -4156,8 +4157,10 @@ def _spec_review_precheck(ctx: _Ctx, state: dict, step: Step) -> StepResult | No
 
 
 def _last_review_event(cfg, state: dict) -> dict | None:
-    """This campaign's last `spec_review` ledger event, or None."""
-    evs = [e for e in store.read_ledger(cfg, state["id"], types=["spec_review"])
+    """This campaign's last `spec_review` ledger event, or None. SPEC-0818: for a reopened spec
+    only the reviews since it was reopened count."""
+    since = (state.get("spec_reopened") or {}).get("reviews_before", 0)
+    evs = [e for e in store.read_ledger(cfg, state["id"], types=["spec_review"])[since:]
            if e.get("spec_sha256")]
     return evs[-1] if evs else None
 
@@ -14850,8 +14853,10 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
             _cost(st)["cap_usd"] = float(plan["raise_cap"])
         if (st.get("park") or {}).get("reason") == "implementer_blocked" \
                 and plan["to"] == "SPEC_WRITING":
-            # SPEC-0818: the accepted spec is rewritten, so its review may accept it again
-            st["spec_reopened"] = True
+            # SPEC-0818: the accepted spec is rewritten, so it is reviewed once more and may be
+            # accepted again; the reviews the ledger already holds were of the old text
+            st["spec_reopened"] = {"reviews_before": len(
+                store.read_ledger(cfg, cid, types=["spec_review"]))}
         if (st.get("park") or {}).get("reason") in SPEC_PHASE_PARKS:
             _reset_spec_write(cfg, st)
         if (st.get("park") or {}).get("reason") == "round_budget" \

@@ -227,11 +227,11 @@ def _front_matter_problems(fm, spec_id, idea, must_depend_on=(), spec_write=None
         elif "source_request" in fm:
             out.append("front matter: source_request must be absent (the idea has no :REQ:), "
                        f"got {fm.get('source_request')!r}")
-    if fm.get("owner") != "user":
-        out.append(f"front matter: owner must be user, got {fm.get('owner')!r}")
-    if fm.get("kind", "feature") != "feature":
-        out.append(f"front matter: kind must be absent or feature, got {fm.get('kind')!r}")
     if own is None:
+        if fm.get("owner") != "user":
+            out.append(f"front matter: owner must be user, got {fm.get('owner')!r}")
+        if fm.get("kind", "feature") != "feature":
+            out.append(f"front matter: kind must be absent or feature, got {fm.get('kind')!r}")
         epic = _parent_of(spec_write, idea)
         if epic and _link_text(fm, "parent") != epic:
             out.append(f"front matter: parent must be {epic} (the idea's :EPIC:), "

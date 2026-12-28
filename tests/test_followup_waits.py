@@ -1,5 +1,6 @@
 """SPEC-0818: a follow-up idea never blocks earlier or planned work. Uses the SPEC-0176 harness
 (temp repo + temp org) for the queue, and the pure order rules for the suggestions."""
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,14 +24,14 @@ from nightwright.agentic import steward_questions as SQ
 from nightwright.agentic import store
 from nightwright.cli import cli
 
-from test_agentic_e2e import make_cfg, make_repo, script
+from test_agentic_e2e import make_cfg, make_repo, script, write_review
 from test_agentic_remainders import CID as RCID
 from test_agentic_remainders import World as RemainderWorld
-from test_order_drop_wait import camp, facts
+from test_order_drop_wait import camp, facts, part
 from test_park_judge import CID as PCID
 from test_park_judge import _commit
 from test_park_judge import REL as PREL
-from test_park_rework import W, review, write
+from test_park_rework import Scripted, W, review, write
 
 pytestmark = pytest.mark.fast
 
@@ -304,6 +305,27 @@ def test_no_suggestion_proposes_a_wait_on_a_follow_up():
     assert removal(["C1"]) == []
 
 
+def test_an_unbuilt_part_that_is_a_follow_up_is_not_proposed():
+    def proposed(follow_ups):
+        f = facts(camp(1, remainders=[part()]),
+                  camp(2, after=["C1"], text="It needs the Slow path estimate."),
+                  camp(50, follow_ups=follow_ups))
+        return [r["edit"]["add_wait"]["ref"] for r in O.compute(f)["suggestions"]
+                if r["rule"] == "incomplete_prereq"]
+
+    assert proposed([]) == ["IDEA-50"]
+    assert proposed(["IDEA-50"]) == []
+
+
+def test_the_order_facts_name_every_ref_that_leads_to_a_follow_up(env):
+    cfg, follow, plain = env
+    fc = follow_campaign(cfg, follow)
+    other = queued(cfg, plain)["id"]
+    campaigns = F.gather(cfg)[0]["campaigns"]
+    assert campaigns[fc]["follow_ups"] == [follow, "SPEC-0001", fc]
+    assert "follow_ups" not in campaigns[other]
+
+
 def test_the_personas_and_the_conductor_hold_the_rules():
     personas = ROOT / "src" / "nightwright" / "agentic" / "personas"
     writer = " ".join((personas / "spec_writer.md").read_text().split())
@@ -365,11 +387,9 @@ None.
 """
 
 
-@pytest.mark.parametrize("kind", ["spec", "idea"])
-def test_a_blocked_campaign_resumes_to_spec_writing_and_the_new_text_is_accepted(
-        tmp_path, monkeypatch, kind):
-    monkeypatch.delenv("NW_MAILBOX_ADDR", raising=False)
-    world = W(tmp_path, monkeypatch)
+def rewrite_of_a_blocked_spec(world, kind="spec", earlier=None):
+    """Park an accepted spec `implementer_blocked` and resume it to SPEC_WRITING with a note;
+    returns the note and the writer's edit. `earlier` is the verdict of an older review."""
     full = FULL if kind == "spec" else FULL.replace("parent: SPEC-0000", "parent: none")
     _commit(world.wt, PREL, full)
     cdir = store.campaign_dir(world.cfg, PCID)
@@ -382,6 +402,10 @@ def test_a_blocked_campaign_resumes_to_spec_writing_and_the_new_text_is_accepted
         extra = {"kind": "idea", "spec_id": "SPEC-0001",
                  "idea": {"id": "IDEA-1", "heading": "planned"}}
         store.append_event(world.cfg, PCID, "spec_accepted", {"spec_id": "SPEC-0001", "round": 1})
+    if earlier:
+        store.append_event(world.cfg, PCID, "spec_review", {
+            "verdict": earlier, "spec_sha256": "0" * 64, "round": 1, "counts": {},
+            "run_id": "000-spec_reviewer"})
     world.park(reason="implementer_blocked", spec=meta, **extra)
     note = "Remove the condition on SPEC-0009 AC1: work never waits on a follow-up (SPEC-0818)"
     Q.apply_resume(world.cfg, Q.plan_resume(world.cfg, PCID, to="SPEC_WRITING", note=note,
@@ -391,21 +415,84 @@ def test_a_blocked_campaign_resumes_to_spec_writing_and_the_new_text_is_accepted
         return text.replace("status: in-progress", "status: proposed").replace(
             "Start only after SPEC-0009 AC1 passed.", "Build on what is merged.")
 
-    runner = world.play(write(remove), review())
+    return note, remove
+
+
+@pytest.mark.parametrize("earlier", [None, "revise", "approve"])
+@pytest.mark.parametrize("kind", ["spec", "idea"])
+def test_a_blocked_campaign_resumes_to_spec_writing_and_the_new_text_is_accepted(
+        tmp_path, monkeypatch, kind, earlier):
+    monkeypatch.delenv("NW_MAILBOX_ADDR", raising=False)
+    world = W(tmp_path, monkeypatch)
+    note, remove = rewrite_of_a_blocked_spec(world, kind, earlier)
+    runner = world.play(write(remove), review())            # the reviewer runs again
     assert note in runner.requests[0].prompt
     assert world.state()["state"] == "IMPLEMENTING", world.state().get("park")
     assert world.guard() == world.spec() and "Build on what is merged." in world.spec()
-    assert not world.state().get("spec_reopened")
+    assert not world.state().get("spec_reopened") and not world.state().get("pending_brief")
     ok, gate, _events = CL.spec_guard(world.cfg, world.state())
     assert ok, gate
 
 
-def test_a_spec_campaigns_add_is_refused_and_a_human_or_for_human_is_not(env):
+def test_a_failed_accept_of_the_rewrite_resumes_without_a_second_review(tmp_path, monkeypatch):
+    monkeypatch.delenv("NW_MAILBOX_ADDR", raising=False)
+    world = W(tmp_path, monkeypatch)
+    _note, remove = rewrite_of_a_blocked_spec(world, "idea", "revise")
+    real = Q._commit_accept
+
+    def broken(*args, **kw):
+        raise ValueError("disk full")
+
+    monkeypatch.setattr(Q, "_commit_accept", broken)
+    world.play(write(remove), review())
+    assert world.parked()["reason"] == "spec_review_exhausted"
+    monkeypatch.setattr(Q, "_commit_accept", real)
+    Q.apply_resume(world.cfg, Q.plan_resume(world.cfg, PCID, to="SPEC_REVIEW", by="human"))
+    world.tick(Scripted(world, []))                         # no reviewer run is left to take
+    assert world.state()["state"] == "IMPLEMENTING", world.state().get("park")
+    assert world.guard() == world.spec() and not world.state().get("spec_reopened")
+
+
+def second_spec(cfg):
+    specs = Path(cfg["specs_dir"])
+    text = (specs / "0001-trivial.md").read_text().replace("SPEC-0001", "SPEC-0002")
+    (specs / "0002-other.md").write_text(text)
+    write_review(cfg, specs / "0002-other.md", "SPEC-0002")
+
+
+def test_a_spec_campaigns_add_is_refused_on_the_command_line(env):
     cfg, follow, _plain = env
-    with pytest.raises(ValueError, match="follow-up"):
-        Q.plan_add(cfg, "SPEC-0001", after=[follow], by="conductor")
-    assert Q.plan_add(cfg, "SPEC-0001", after=[follow])["after"]
-    assert Q.plan_add(cfg, "SPEC-0001", after=[follow], by="conductor", for_human=True)["after"]
+    second_spec(cfg)
+    message = (f"--after {follow}: {follow} is a post-merge check, an automatic follow-up; no "
+               "work waits on a follow-up (SPEC-0818)")
+    for extra in ((), ("--yes",)):
+        got = nw("add", "SPEC-0001", "--after", follow, "--by", "conductor", *extra)
+        assert got.exit_code == 1 and message in got.output, got.output
+        got = nw("add", "SPEC-0001", "SPEC-0002", "--after", follow, "--by", "conductor",
+                 "--json", *extra)
+        items = json.loads(got.output)["items"]
+        assert len(items) == 2 and all(message in it["error"] for it in items), got.output
+        assert got.exit_code == (1 if extra else 0)         # a batch dry run lists its errors
+    assert store.list_campaigns(cfg, include_terminal=True) == []
+
+
+@pytest.mark.parametrize("who", [{"by": "human"}, {"by": "conductor", "for_human": True}])
+def test_a_spec_campaigns_ordered_wait_is_stored_and_holds(env, who):
+    cfg, follow, _plain = env
+    plan = Q.plan_add(cfg, "SPEC-0001", after=[follow], **who)
+    Q.apply_add(cfg, plan, by=who["by"])
+    st = store.read_state(cfg, plan["campaign"])
+    [entry] = Q.after_entries(st)
+    assert entry["ref"] == follow and Q.ignored_wait(cfg, st, entry) is None
+    assert not ready(cfg, st["id"])
+
+
+def test_a_relayed_order_after_add_holds(env):
+    cfg, follow, _plain = env
+    waiter = queued(cfg, idea(cfg))["id"]
+    got = nw("after", waiter, "--add", follow, "--by", "conductor", "--for-human", "--yes")
+    assert got.exit_code == 0, got.output
+    assert refs(cfg, waiter) == [follow] and not ready(cfg, waiter)
 
 
 def test_the_dashboard_add_says_what_was_left_out(env):
@@ -425,15 +512,18 @@ def test_only_a_blocked_rewrite_reopens_the_accepted_spec(tmp_path, monkeypatch,
     assert not world.state().get("spec_reopened")
 
 
-def test_a_spec_campaigns_revision_keeps_its_own_links():
-    fm = {"id": "SPEC-0002", "status": "proposed", "owner": "user", "source_idea": "IDEA-1",
+def test_a_spec_campaigns_revision_keeps_its_own_front_matter():
+    fm = {"id": "SPEC-0002", "status": "proposed", "owner": "t", "source_idea": "IDEA-1",
           "parent": "SPEC-0001"}
-    sw = {"own_links": {"source_idea": "IDEA-1", "source_request": "", "parent": "SPEC-0001"}}
+    sw = {"own_links": {"source_idea": "IDEA-1", "source_request": "", "parent": "SPEC-0001",
+                        "owner": "t", "kind": ""}}
     assert SW._front_matter_problems(fm, "SPEC-0002", None, (), sw) == []
-    changed = {**fm, "parent": "none", "source_request": "REQ-1"}
+    changed = {**fm, "parent": "none", "source_request": "REQ-1", "owner": "user",
+               "kind": "epic"}
     del changed["source_idea"]
     got = SW._front_matter_problems(changed, "SPEC-0002", None, (), sw)
-    assert [p.split()[2] for p in got] == ["source_idea", "source_request", "parent"]
+    assert [p.split()[2] for p in got] == ["source_idea", "source_request", "parent", "owner",
+                                           "kind"]
 
 
 @pytest.mark.parametrize("ref,kind", [("IDEA-999", "idea"), ("SPEC-0001", "spec"),

@@ -231,7 +231,7 @@ no queued campaign, no wait and no priority. A failure to file is retried on a l
 ### Test record (2026-12-27)
 
 Run: `uv run pytest -q -n 4 tests/test_postmerge_checks.py tests/test_followup_waits.py
-tests/test_idea_after.py tests/test_agentic_remainders.py` (247 passed).
+tests/test_idea_after.py tests/test_agentic_remainders.py` (260 passed, after the review fixes).
 `python3 tools/spec_lint.py` and `python3 tools/test_tiers.py --check` exit 0. The affected tests
 were left to gating.
 
@@ -240,8 +240,10 @@ In `tests/test_followup_waits.py` unless named otherwise:
 - AC1: `::test_the_kinds`;
   `tests/test_postmerge_checks.py::test_a_failed_line_on_base_files_one_bug_and_holds_nothing`
 - AC2: `::test_an_agent_is_refused_and_a_human_or_for_human_is_not`,
-  `::test_a_spec_campaigns_add_is_refused_and_a_human_or_for_human_is_not`
-- AC3: the two above, `::test_the_commands_after_wins_over_the_ideas_own`,
+  `::test_a_spec_campaigns_add_is_refused_on_the_command_line` (single and batch)
+- AC3: `::test_an_agent_is_refused_and_a_human_or_for_human_is_not`,
+  `::test_a_spec_campaigns_ordered_wait_is_stored_and_holds`,
+  `::test_a_relayed_order_after_add_holds`, `::test_the_commands_after_wins_over_the_ideas_own`,
   `::test_an_ordinary_wait_is_as_before`
 - AC4: `::test_a_follow_up_in_the_ideas_after_is_left_out_and_said`,
   `::test_a_batch_is_not_refused_for_an_ideas_after`,
@@ -254,15 +256,18 @@ In `tests/test_followup_waits.py` unless named otherwise:
   `::test_a_target_nothing_can_be_read_of_is_no_follow_up`; split-off part waits:
   `tests/test_agentic_remainders.py`
 - AC6: `::test_no_suggestion_proposes_a_wait_on_a_follow_up`,
-  `::test_the_order_facts_leave_an_ignored_wait_out`
+  `::test_the_order_facts_leave_an_ignored_wait_out`,
+  `::test_an_unbuilt_part_that_is_a_follow_up_is_not_proposed`,
+  `::test_the_order_facts_name_every_ref_that_leads_to_a_follow_up`
 - AC7: `::test_the_personas_and_the_conductor_hold_the_rules`
 - AC8: `tests/test_postmerge_checks.py::test_a_gating_sentence_is_found`,
   `::test_no_gating_sentence`, `::test_lint_errors_on_a_new_unfinished_spec_and_warns_on_the_rest`,
   `::test_the_lint_run_reports_a_gating_spec`
 - AC9: `::test_the_personas_and_the_conductor_hold_the_rules`,
   `::test_a_blocked_campaign_resumes_to_spec_writing_and_the_new_text_is_accepted`,
+  `::test_a_failed_accept_of_the_rewrite_resumes_without_a_second_review`,
   `::test_only_a_blocked_rewrite_reopens_the_accepted_spec`,
-  `::test_a_spec_campaigns_revision_keeps_its_own_links`
+  `::test_a_spec_campaigns_revision_keeps_its_own_front_matter`
 - AC10: `tests/test_postmerge_checks.py::test_a_failed_line_on_base_files_one_bug_and_holds_nothing`,
   `::test_a_bug_whose_log_failed_is_logged_later_and_not_filed_twice`
 
@@ -278,11 +283,12 @@ Built to the Design, with these additions.
 - **A resume to `SPEC_WRITING` did not work as the Design assumed.** An already accepted spec is
   never reviewed again, so the campaign parked `spec_review_exhausted` and the drift check kept the
   old copy. A resume of an `implementer_blocked` park to `SPEC_WRITING` now records
-  `spec_reopened`: the rewritten spec is reviewed, and the accept replaces the copy and clears it.
-  No other resume sets it.
+  `spec_reopened`: the rewritten spec gets one new review, and the accept replaces the copy and
+  clears it. No other resume sets it. The record holds how many reviews the ledger had then, and
+  only later ones count, so an older `revise` or `approve` cannot accept the rewrite unreviewed.
 - **A spec campaign has no idea**, so the check of its rewritten spec refused its own
-  `source_idea` and `parent` lines. Its revision now has to keep `source_idea`, `source_request`
-  and `parent` as committed.
+  `source_idea` and `parent` lines. Its revision now has to keep `source_idea`, `source_request`,
+  `parent`, `owner` and `kind` as committed.
 - `steward_questions` also skips ignored waits, and an idea's `:AFTER:` follow-up orders nothing
   inside a batch add.
 - Two tests in `tests/test_postmerge_checks.py` assumed the old behavior and were changed. A wait
