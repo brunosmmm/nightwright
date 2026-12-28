@@ -153,6 +153,8 @@ wrapped fact needs more.
 - After the last added assertions: `test_remote_gates.py` 143 passed, `test_machine_names.py` 33 passed.
 - `nw gate test --cmd 'uv run pytest -q -n 4 tests/test_dashboard_layout.py'` on a worker: 119 passed (GATEJOB-5428).
 - `python3 tools/test_tiers.py --check`: exit 0. The affected tests were left to gating.
+- After the first gate run (README over its line limit; a stale `ineligible` stub in `test_gate_update_wait.py`):
+  `test_docs_readme_front_door.py` and `test_gate_update_wait.py`: 60 passed.
 
 Tests for each criterion (`tests/` omitted):
 

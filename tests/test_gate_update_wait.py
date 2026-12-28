@@ -165,7 +165,7 @@ def camp(cfg, tmp_path, monkeypatch):
         return G.GateRun(seq, True, (), S.now_iso(), 0.0)
 
     monkeypatch.setattr(RG, "run", remote)
-    monkeypatch.setattr(RG, "ineligible", lambda pcfg, wt: (
+    monkeypatch.setattr(RG, "ineligible", lambda pcfg, wt, machine=None: (
         {"title": "t", "detail": "not remote", "files": []}
         if pcfg.get("project") == "home-only" else None))
     monkeypatch.setattr(RG, "header_refusal", lambda *a: None)

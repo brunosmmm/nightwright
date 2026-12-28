@@ -58,10 +58,8 @@ mkdir -p ~/.config/nightwright ~/org      # then create ~/.config/nightwright/co
 ```yaml
 org_files: [~/org]
 org_ideas_file: ~/org/ideas.org
-timezone: Europe/Lisbon
+timezone: Europe/Lisbon   # optional machine_name: what nw calls this computer once a worker exists (default: short host name)
 ```
-`machine_name` (optional) is the name nw shows for this computer once a worker is registered; unset or blank,
-it is the short host name.
 ```bash
 nw projects add Acme --repo ~/src/acme --yes && nw projects init Acme --yes   # then set your tests in .nw/project.yaml
 nw dashboard install                      # http://127.0.0.1:8791 (systemd); or run in a terminal:
