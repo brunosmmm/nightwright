@@ -65,7 +65,7 @@ pictures:
       - {at: Ordering, says: adds a wait for shared files}
       - {from: Late check, to: Ordering, says: "asks: is this wait yours, and are you on?", mark: new}
       - {at: Late check, says: "if so, does not report it as unneeded", mark: new}
-      - {at: Ordering, says: removes it once nothing is shared, mark: new}
+      - {at: Ordering, says: removes its own wait once nothing calls for it, mark: new}
       - {at: Conductor, says: if it removes a wait for another reason}
       - {at: Ordering, says: adds it again only for a new shared file, mark: new}
 ```
@@ -124,8 +124,21 @@ without the map reads as an empty one.
 either direction between the two campaigns (matched by every id either goes by, as `_removed` does)
 has a baseline and the current pair files are a subset of it. This covers the shared-file, the
 named-file and the `incomplete_prereq` rules. Locked records are handled by `_removed` as today.
-`_allowed` also refuses an `add_wait` when the campaign state holds such a removal record that the
-facts did not have, so a removal made during a pass is not overwritten.
+
+The same test applies to each wait in the `add` list of a `drop_wait` result: when a removal baseline
+covers the pair and the pair files have not grown, `_drop_wait` returns no result, as it does for a
+locked removal.
+
+An `add_wait` result between two campaigns that have a removal baseline includes each matching
+removal record's `at` and the current pair files in its `deciding` value, for the shared-file,
+named-file and `incomplete_prereq` rules. It therefore has a new id, and `_eligible` does not refuse
+it because an earlier change added the same wait. Without this, a named-file or `incomplete_prereq`
+result would keep the id of the change the conductor reversed, and the automatic pass would never
+apply it again.
+
+`_allowed` also refuses an `add_wait`, and a `drop_wait` with such an added ref, when the campaign
+state holds a removal record for the pair that the facts did not have, so a removal made during a
+pass is not overwritten.
 
 ## Alternatives considered
 
@@ -151,8 +164,10 @@ facts did not have, so a removal made during a pass is not overwritten.
       text names a part of the other, the scout says it needs it, or a footprint is unknown.
 - [ ] After the conductor removes a shared-file wait, later ticks do not add it again, in either
       direction, while the pair files do not grow, also when the set shrinks or the spec text
-      changes.
-- [ ] After such a removal, a new file in common brings the wait back.
+      changes. A `drop_wait` does not add it back either.
+- [ ] After such a removal, a new file in common brings the wait back. In `auto` mode it is applied
+      again under the shared-file, named-file and `incomplete_prereq` rules, unless the result is
+      never automatic (a parked other).
 - [ ] A wait a person removed is not added again, also after a new shared file.
 - [ ] A removal made between the facts and the write of an automatic pass is not overwritten.
 - [ ] An order record without `removed` loads, and its existing removal records get a baseline at the
@@ -170,7 +185,10 @@ facts did not have, so a removal made during a pass is not overwritten.
     then files that move apart, after which ordering removes it with no conductor action.
   - `tests/test_order_auto.py`: lapsed removal in `auto` and `suggest`, hand-placed target, undo,
     each keep condition, the removal baseline (subset, growth, reverse direction, person's removal,
-    record without `removed`, removal during a pass).
+    record without `removed`, removal during a pass). It includes: in `auto` mode, a named-file wait
+    that the conductor removed is applied again after a new file in common, and so is an
+    `incomplete_prereq` wait; a `drop_wait` whose `add` list holds a removed pair gives no result
+    while the pair files have not grown.
   - `tests/test_order_late.py`: `by: ordering` in each mode, and another agent's wait unchanged.
   - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** N/A — the integration test runs both rules together.
