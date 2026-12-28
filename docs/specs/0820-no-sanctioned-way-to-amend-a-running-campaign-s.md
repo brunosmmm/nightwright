@@ -2,7 +2,7 @@
 id: SPEC-0820
 title: "nw queue amend: accept a human-ordered edit of a campaign's accepted spec"
 short_title: "Amend a campaign's accepted spec"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -148,29 +148,29 @@ an agent's edit.
 
 ## Acceptance criteria
 
-- [ ] On a `PARKED` campaign whose worktree spec has a changed criterion, `nw queue amend` with
+- [x] On a `PARKED` campaign whose worktree spec has a changed criterion, `nw queue amend` with
       `--yes` leaves the campaign resumed to `IMPLEMENTING`, the change committed,
       `spec_at_open.md` and `sha256_at_open` equal to the committed spec, and `spec_guard`
       passing.
-- [ ] It works for an uncommitted and for an already committed edit, and the commit holds only
+- [x] It works for an uncommitted and for an already committed edit, and the commit holds only
       the spec and regenerated files.
-- [ ] Without `--yes` the command prints the diff and writes nothing: no commit, state, event or
+- [x] Without `--yes` the command prints the diff and writes nothing: no commit, state, event or
       decision record.
-- [ ] Each refusal under *Refusals* exits non-zero with its reason and writes nothing.
-- [ ] Ticked new or reworded criteria are unticked and unchanged ones keep their ticks; a
+- [x] Each refusal under *Refusals* exits non-zero with its reason and writes nothing.
+- [x] Ticked new or reworded criteria are unticked and unchanged ones keep their ticks; a
       `done` status with an unticked box becomes `in-progress`.
-- [ ] A campaign parked for a reason whose `RESUME_ALLOWLIST` excludes `IMPLEMENTING`, and one
+- [x] A campaign parked for a reason whose `RESUME_ALLOWLIST` excludes `IMPLEMENTING`, and one
       parked `spec_review_exhausted`, can both be amended, while `nw queue resume` still refuses
       the former.
-- [ ] After an amend the brief holds no earlier fix brief or `must_fix` entry, keeps earlier
+- [x] After an amend the brief holds no earlier fix brief or `must_fix` entry, keeps earlier
       human notes and carries the reason and diff; `human_notes` has the reason; loop counters
       and `review_rounds` are reset; `revise_pending` admission is `after_revision`.
-- [ ] The history has a `spec_amend` event with both hashes, the reason, the unticked criteria
+- [x] The history has a `spec_amend` event with both hashes, the reason, the unticked criteria
       and the actor; a conductor's amend also has a decision record.
-- [ ] A failure while writing the copy, or after it, leaves the campaign `PARKED` with the
+- [x] A failure while writing the copy, or after it, leaves the campaign `PARKED` with the
       previous trusted copy.
-- [ ] An edit made after an amend still fails `spec-changed`.
-- [ ] `skills/nw-conduct/SKILL.md` describes when and how to run the command.
+- [x] An edit made after an amend still fails `spec-changed`.
+- [x] `skills/nw-conduct/SKILL.md` describes when and how to run the command.
 
 ## Test plan
 
@@ -192,11 +192,48 @@ an agent's edit.
   `tests/test_queue_resume_worktree.py` pass, and `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none.
 
+### Test record (2026-12-27)
+
+Ran `uv run pytest -q` on `tests/test_agentic_spec_amend.py`, `tests/test_agentic_spec_drift.py`,
+`tests/test_queue_resume_worktree.py`, `tests/test_completion.py`, `tests/test_advisory_waiver.py`,
+`tests/test_test_waits.py`, the TUI campaign model tests, the conductor guard, brief and decision
+tests: all pass. `python3 tools/test_tiers.py --check` exits 0 and `python3 tools/spec_lint.py`
+passes. The affected tests were left to the queue's gates.
+
+All in `tests/test_agentic_spec_amend.py`:
+
+- AC1: `::test_an_uncommitted_edit_is_committed_alone_and_trusted`
+- AC2: the same test and `::test_an_already_committed_edit`
+- AC3: `::test_the_dry_run_shows_the_change_and_writes_nothing`
+- AC4: `::test_every_refusal_writes_nothing`, `::test_a_spec_edited_after_planning_is_refused`
+- AC5: `::test_new_and_reworded_criteria_are_unticked_and_done_becomes_in_progress`,
+  `::test_done_stays_only_with_every_box_ticked`
+- AC6: `::test_the_park_allowlist_does_not_apply`
+- AC7, AC8: `::test_the_brief_counters_event_and_decision` (cut diff:
+  `::test_a_long_diff_is_cut_in_the_note`)
+- AC9: `::test_a_failure_leaves_the_previous_trusted_copy`,
+  `::test_a_failed_commit_puts_the_files_back`
+- AC10: `::test_a_later_unamended_edit_still_fails_the_guard`
+- AC11: `::test_the_conductor_skill_says_when_and_how`
+
 ## Rollout / migration
 
 No data moves. It works on campaigns opened before this change, since they already have the copy
 and hash. A campaign already stranded this way, such as SPEC-0537's, can be amended once this is
 merged if it is still `PARKED` and its worktree holds the amended spec with an accepted status.
+
+### As shipped
+
+- The regenerate step also runs the implicit ledger entry of
+  [SPEC-0399](./0399-pr-mode-with-auto-merge-merge-policy-pr-opens-a.md), as close does. It commits only the spec
+  and the declared generated files. A command that changes another, until then clean, file refuses
+  the amend and that file is put back. Other uncommitted work is left alone.
+- `done` becomes `in-progress` when any Acceptance criteria box is unticked, including a new one
+  added unticked.
+- An amend that makes a commit also records a `commit` event, before `spec_amend`.
+- A campaign the human parked is held by the human
+  ([SPEC-0631](./0631-a-request-to-hold-a-campaign-must-always-win.md)), so the conductor cannot
+  amend it. The skill row has the conductor park under its own name when it parks for an amend.
 
 ## Split remainders
 
@@ -204,11 +241,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

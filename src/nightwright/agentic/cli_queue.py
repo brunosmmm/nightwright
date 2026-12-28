@@ -2911,6 +2911,36 @@ def attach(queue_group):
         _print_plan(f"resume {campaign}", plan)
         console.print(f"[green]✓[/] {campaign} → {plan['to']}" if do_write else _NOT_WRITTEN)
 
+    @queue_group.command("amend")
+    @click.argument("campaign", shell_complete=C.complete_campaign_id)
+    @click.option("--reason", required=True, help="the human's decision (recorded on the campaign)")
+    @click.option("--rule", default=None,
+                  help="the /nw-conduct decision-table row id (conductor: parked.amend)")
+    @click.option("--by", default=None, shell_complete=C.complete_actor,
+                  help="who amends: human or conductor (default: $NW_MAILBOX_ADDR, then human)")
+    @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
+    @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.amend.v1 JSON")
+    @click.pass_obj
+    def queue_amend(cfg, campaign, reason, rule, by, do_write, as_json):
+        """Accept the edited spec in a PARKED campaign's worktree as its new accepted text and
+        resume it to IMPLEMENTING (SPEC-0820). Only on the human's order."""
+        try:
+            plan = Q.plan_amend(cfg, campaign, reason=reason, by=_actor(cfg, by), rule=rule)
+            if do_write:
+                Q.apply_amend(cfg, plan)
+        except (ValueError, OSError, GitError) as e:
+            raise click.ClickException(str(getattr(e, "tail", None) or e))
+        shown = {k: plan[k] for k in ("campaign", "from_sha", "diff", "unticked", "to", "by")}
+        if as_json:
+            _dump_json({"schema": "nw.queue.amend.v1", **shown, "written": bool(do_write)})
+            return
+        diff = shown.pop("diff")
+        shown["unticked"] = "; ".join(shown["unticked"]) or "none"
+        _print_plan(f"amend {campaign}", shown)
+        console.print(Text(diff), highlight=False)
+        console.print(f"[green]✓[/] {campaign} amended → {plan['to']}" if do_write
+                      else _NOT_WRITTEN)
+
     @queue_group.command("waive-advisory")
     @click.argument("campaign", shell_complete=C.complete_campaign_id)
     @click.option("--by", default="conductor", shell_complete=C.complete_actor,

@@ -262,6 +262,7 @@ UNCOMPLETED_EXEMPT: dict[str, str] = {
     "queue abandon:decision": _CLOSED,
     "queue abandon:rule": _CLOSED,
     "queue abandon:kind": _CLOSED,
+    "queue amend:rule": _CLOSED,
     "queue add:after": _CLOSED,
     "queue add:lean_flags": _CLOSED,
     "queue add:cohort": _CLOSED,

@@ -569,6 +569,12 @@ class _Builder:
         self._line(f"Spec {ev.get('spec_id') or ''} accepted (round {ev.get('round')})".replace("  ", " "),
                    "transitions", [ev["seq"]], kind="spec_accepted", tone="ok")
 
+    def _ev_spec_amend(self, ev):
+        text = f"Spec amended by {ev.get('by') or '?'}: {_clip(ev.get('reason'), 140)}"
+        if ev.get("unticked"):
+            text += f" (unticked: {len(ev['unticked'])})"
+        self._line(text, "transitions", [ev["seq"]], kind="spec_amend", tone="warn")
+
     # --- runs ------------------------------------------------------------------------------
 
     def _last_line(self, kind, *, persona_like=None, ended=False):

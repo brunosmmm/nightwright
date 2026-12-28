@@ -159,6 +159,7 @@ EVENT_KEYS: dict[str, tuple[str, ...]] = {
     "loop_divergence": ("loop", "signals", "rounds"),
     "spec_review": ("verdict", "spec_sha256", "round", "counts", "run_id"),
     "spec_accepted": ("spec_id", "round"),
+    "spec_amend": ("from_sha", "to_sha", "reason", "unticked"),       # SPEC-0820
     "followup": ("persona", "severity", "title", "key", "idea_id", "origin"),
     "human_decision": ("escalation", "kind"),                  # SPEC-0235
     # SPEC-0408: one applied triager verdict. Review triager: `waive` = [{id, key, severity,

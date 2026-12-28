@@ -418,6 +418,8 @@ def _event_text(ev: dict) -> str:
     if t == "resume":
         note = _clip(ev.get("note"), 60)
         return f"resumed → {short(ev.get('to'))}" + (f": {note}" if note else "")
+    if t == "spec_amend":
+        return f"spec amended: {_clip(ev.get('reason'), 60)}"
     if t == "spec_written":
         return f"spec {ev.get('mode') or 'written'}: {ev.get('spec_id')}"
     if t == "spec_review":

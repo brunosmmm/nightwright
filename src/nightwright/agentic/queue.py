@@ -37,6 +37,7 @@ from pathlib import Path
 import yaml
 
 from .. import pictures
+from .. import postmerge as PM
 from .. import spec_links as SL
 from ..spec_links import NONE, link_value, missing_link_keys, raw_value
 from .. import specs as SP
@@ -14782,7 +14783,7 @@ def _refuse_broken_worktree(state: dict, target: str, *, allow=()) -> None:
 
 def plan_resume(cfg, campaign, *, to=None, note=None, raise_cap=None, reset_loops=False,
                 by="human", auto_rule=None, event_note=None, decision=None,
-                skip_allowlist=False) -> dict:
+                skip_allowlist=False, any_target=False) -> dict:
     st = store.read_state(cfg, campaign)
     if st.get("state") != "PARKED":
         raise ValueError(f"{campaign} is {st.get('state')}, not PARKED")
@@ -14791,7 +14792,8 @@ def plan_resume(cfg, campaign, *, to=None, note=None, raise_cap=None, reset_loop
         decision = _require_decision(cfg, st, by, decision)
     park = st.get("park") or {}
     target = to or park.get("resume_to") or "IMPLEMENTING"
-    if not skip_allowlist:                  # SPEC-0719: only apply-judgement skips it
+    # SPEC-0719: apply-judgement skips it; SPEC-0820: so does an amend, a new design basis
+    if not (skip_allowlist or any_target):
         reject_resume_target(campaign, park.get("reason"), target)
     if not to and park.get("reason") == "spec_review_unavailable":
         target = "SPEC_WRITING" if note else "SPEC_REVIEW"     # SPEC-0214: the note is addressed first
@@ -14823,7 +14825,7 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
     _write_decision(cfg, cid, plan.get("decision"))
     if plan.get("expect_park"):
         plan["decision_written"] = bool(plan.get("decision"))
-    with store.item_lock(cfg, cid):
+    with store.item_lock(cfg, cid), _on_failure(plan.get("on_failure")):
         if plan.get("expect_park"):
             _check_same_park(cfg, cid, plan["expect_park"], decided=plan.get("decision"))
         st = store.read_state(cfg, cid)
@@ -14900,6 +14902,17 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
         return st
 
 
+@contextmanager
+def _on_failure(undo):
+    """Run `undo` (if any) when the body raises; the error still propagates."""
+    try:
+        yield
+    except BaseException:
+        if undo:
+            undo()
+        raise
+
+
 def _request_base_update(st: dict, to: str) -> None:
     """SPEC-0775: a resume of an opened campaign into `to` brings its branch onto the base
     first. A record left by a parked attempt keeps its `from_head` and gets fresh resolver
@@ -14956,6 +14969,222 @@ def _reset_spec_write(cfg, st: dict) -> None:
                 if old.get("summary") is not None and "source_request" in old:
                     fresh["summary"] = old["summary"]
         st["idea"] = fresh
+
+
+# ---- amend a campaign's accepted spec (SPEC-0820) ------------------------------------------
+
+_AMEND_ACTORS = ("human", "conductor")
+_AMEND_COPY_STATUSES = ("accepted", "in-progress")
+_AMEND_SPEC_STATUSES = ("accepted", "in-progress", "done")
+
+
+def _amend_who(by, reason) -> None:
+    """The refusals of an amend that need no campaign. The environment check stops accidents and
+    is not a security boundary."""
+    for var in ("NW_PERSONA_RUN", "NW_PERSONA"):
+        if var in os.environ:
+            raise ValueError(f"{var} is set: an agent run may not accept its own spec")
+    if by not in _AMEND_ACTORS:
+        raise ValueError(f"only the human, or the conductor on the human's order, may amend a "
+                         f"spec, not {by!r}")
+    if not (reason or "").strip():
+        raise ValueError("an amend needs a --reason: the human's decision")
+
+
+def _amend_spec_text(cid: str, label: str, data: bytes) -> tuple[str, dict]:
+    try:
+        text = _spec_bytes_as_text(data)
+        fm, _ = split_frontmatter(text)
+    except (ValueError, yaml.YAMLError) as e:
+        raise ValueError(f"{cid}: {label} is unreadable: {e}") from e
+    if not isinstance(fm, dict):
+        raise ValueError(f"{cid}: {label}: front matter is not a mapping")
+    return text, fm
+
+
+def _amend_read(cfg, st: dict, by) -> dict:
+    """The refusals of an amend that depend on the campaign, and what it works on: the trusted
+    copy (`old`, `old_bytes`), the worktree spec (`data`, `status`) and the drift (`hunks`)."""
+    cid = st["id"]
+    if st.get("state") != "PARKED":
+        raise ValueError(f"{cid} is {st.get('state')}, not PARKED; park it first (nw queue park)")
+    _refuse_held(cid, st, by)
+    _refuse_rework_target(cid, st, "IMPLEMENTING")
+    _refuse_broken_worktree(st, "IMPLEMENTING")
+    spec = st.get("spec") or {}
+    cdir = store.campaign_dir(cfg, cid)
+    want = spec.get("sha256_at_open")
+    old_bytes, err = _read_spec_at_open_snapshot_bytes(cdir, cdir / CL.SPEC_AT_OPEN)
+    if not want or err or old_bytes is None \
+            or not _spec_snapshot_bytes_match_hash(old_bytes, want):
+        raise ValueError(f"{cid}: there is no trusted copy of an accepted spec; nothing has been "
+                         f"accepted yet")
+    old, old_fm = _amend_spec_text(cid, "the trusted copy", old_bytes)
+    if old_fm.get("status") not in _AMEND_COPY_STATUSES:
+        raise ValueError(f"{cid}: the trusted copy's status is {old_fm.get('status')!r}; nothing "
+                         f"has been accepted yet")
+    path = (st.get("repo") or {}).get("worktree")
+    rel = spec.get("rel_path")
+    data, err = _read_worktree_spec_bytes(Path(path), rel) if path and rel else (None, None)
+    if err:
+        raise ValueError(f"{cid}: the worktree spec is unreadable: {err}")
+    if data is None:
+        raise ValueError(f"{cid}: the worktree spec is missing: {rel}")
+    text, fm = _amend_spec_text(cid, "the worktree spec", data)
+    for key in ("id", "size", "tone"):
+        if fm.get(key) != old_fm.get(key):
+            raise ValueError(f"{cid}: the worktree spec's `{key}` is {fm.get(key)!r}, the accepted "
+                             f"one's {old_fm.get(key)!r}; an amend may not change it")
+    if fm.get("status") not in _AMEND_SPEC_STATUSES:
+        raise ValueError(f"{cid}: the worktree spec's status is {fm.get('status')!r}, not one of "
+                         f"{', '.join(_AMEND_SPEC_STATUSES)}")
+    from . import remainders as RMD
+    hunks = CL.spec_drift(old, text, stamped=RMD.stamped_lines(cfg, st))
+    if not hunks:
+        raise ValueError(f"{cid}: there is nothing to amend: the worktree spec has no governing "
+                         f"change")
+    return {"old": old, "old_bytes": old_bytes, "data": data, "status": fm.get("status"),
+            "hunks": hunks}
+
+
+def _amend_untick(data: bytes, old: str) -> tuple[bytes, list]:
+    """`data` with every ticked criterion whose text the accepted copy lacks unticked (new or
+    reworded text has not been verified), and those criteria's texts."""
+    text = data.decode("utf-8")
+    lines = text.splitlines(keepends=True)
+    known = {c["text"] for c in PM.criteria(old)}
+    unticked = []
+    for c in PM.criteria(text):
+        if c["ticked"] and c["text"] not in known:
+            lines[c["index"]] = re.sub(r"\[[xX]\]", "[ ]", lines[c["index"]], count=1)
+            unticked.append(c["text"])
+    return "".join(lines).encode("utf-8"), unticked
+
+
+def plan_amend(cfg, campaign, *, reason, by="human", rule=None) -> dict:
+    """The dry run of `nw queue amend`: every refusal, and nothing written."""
+    _amend_who(by, reason)
+    st = store.read_state(cfg, campaign)
+    found = _amend_read(cfg, st, by)
+    request = None
+    if DEC.needs_decision(by):
+        if not rule:
+            raise ValueError(f"as {by}, pass --rule ID (parked.amend)")
+        request = DEC.validate_request("resume", rule, reason, by)
+    elif rule:
+        raise ValueError("a human's amend needs no decision record: drop --rule")
+    resume = plan_resume(cfg, campaign, to="IMPLEMENTING", reset_loops=True, by=by,
+                         decision=request, any_target=True)
+    resume["decision"] = request        # an automatic park too: a conductor's amend is on record
+    return {"campaign": campaign, "reason": reason.strip(), "by": by, "to": "IMPLEMENTING",
+            "from_sha": st["spec"]["sha256_at_open"],
+            "diff": "\n".join(found["hunks"]),
+            "unticked": _amend_untick(found["data"], found["old"])[1],
+            "planned": found["data"], "resume": resume}
+
+
+def _amend_commit(ctx: _Ctx, st: dict, data: bytes, status: str, reason: str) -> tuple:
+    """Write `data` (status `in-progress` for a `done` spec with an unticked box), run the merge
+    `regenerate` entries and commit only the spec and the regenerated files. Returns the new
+    commit, or None when all of it was committed already, and its message. On failure the spec
+    and the generated files are put back; other uncommitted work is never touched."""
+    worktree = Path(st["repo"]["worktree"])
+    rel = st["spec"]["rel_path"]
+    regen = CL.effective_regenerate(ctx.project(st).get("merge") or {}, worktree)
+    before = {p: (worktree / p).read_bytes() if (worktree / p).is_file() else None
+              for p in (rel, *regen)}
+    spec_id = st.get("spec_id") or st["spec"].get("id")
+    message = f"nw({st['id']}): amend {spec_id} — {reason.splitlines()[0]}"
+    trailer = ((ctx.project(st).get("agents") or {}).get("commit_trailer") or "").strip()
+    try:
+        if data != before[rel]:
+            err = _write_worktree_spec_bytes(worktree, rel, data)
+            if err:
+                raise ValueError(err)
+        if status == "done" and any(not c["ticked"] for c in PM.criteria(data.decode("utf-8"))):
+            SP.set_spec_status(worktree / rel, "in-progress")
+        dirty = set(SW.changed_paths(worktree, "HEAD", ()))
+        for cmd in regen.values():
+            git.run_regenerate(worktree, cmd)
+        changed = set(SW.changed_paths(worktree, "HEAD", ()))
+        stray = sorted(changed - dirty - set(regen) - {rel})
+        if stray:
+            for p in stray:                     # clean before the commands ran
+                git.git(worktree, "reset", "-q", "HEAD", "--", p, check=False)
+                if git.git(worktree, "checkout", "HEAD", "--", p, check=False).returncode:
+                    (worktree / p).unlink(missing_ok=True)
+            raise ValueError("regenerate commands changed undeclared files: "
+                             + ", ".join(stray[:10]))
+        paths = [rel, *sorted(p for p in regen if p != rel and p in changed)]
+        git.git(worktree, "add", "--", *paths)
+        if git.git(worktree, "diff", "--cached", "--quiet", "HEAD", "--", *paths,
+                   check=False).returncode == 0:
+            return None, message
+        full = f"{message}\n\n{trailer}" if trailer else message
+        git.git(worktree, "commit", "-q", "-m", full, "--", *paths)
+    except (GitError, ValueError, OSError) as e:
+        for p, was in before.items():
+            git.git(worktree, "reset", "-q", "HEAD", "--", p, check=False)
+            if was is None:
+                (worktree / p).unlink(missing_ok=True)
+            else:
+                (worktree / p).write_bytes(was)
+        raise ValueError(f"amend commit failed: {getattr(e, 'tail', None) or e}") from e
+    return git.rev_parse(worktree), message
+
+
+def apply_amend(cfg, plan: dict, *, busy=None, slots=None) -> dict:
+    """Commit the amended spec, make it the trusted copy and resume to IMPLEMENTING, in the one
+    state write of `apply_resume` (SPEC-0820)."""
+    cid, by, reason = plan["campaign"], plan["by"], plan["reason"]
+    _amend_who(by, reason)
+    _amend_read(cfg, store.read_state(cfg, cid), by)        # before a decision is recorded
+    ctx = _Ctx(cfg)
+    cdir = store.campaign_dir(cfg, cid)
+    snap = cdir / CL.SPEC_AT_OPEN
+    previous = {}
+    resume = dict(plan["resume"])
+
+    def amend(st):
+        from . import park_apply as PA
+        _amend_who(by, reason)
+        found = _amend_read(cfg, st, by)
+        if found["data"] != plan["planned"]:
+            raise ValueError(f"{cid}: the worktree spec changed after the amend was planned; "
+                             f"run it again")
+        data, unticked = _amend_untick(found["data"], found["old"])
+        sha, message = _amend_commit(ctx, st, data, found["status"], reason)
+        spec = st["spec"]
+        committed = git.git(st["repo"]["worktree"], "show", f"HEAD:{spec['rel_path']}",
+                            binary=True).stdout
+        from_sha = spec["sha256_at_open"]
+        previous["copy"] = found["old_bytes"]
+        err = _replace_spec_at_open_snapshot(cdir, snap, committed, spec)
+        if err:
+            raise ValueError(err)
+        st["repo"]["head"] = git.rev_parse(st["repo"]["worktree"])
+        # an old fix brief ("revert the spec") must not reach the implementer
+        st["pending_brief"] = {"source": "human", "fix_brief": None, "must_fix": [],
+                               "human_notes": PA.other_notes(st)}
+        if st.get("admission") == "revise_pending":
+            st["admission"] = "after_revision"          # no writer amends it again
+        _counters(st)["review_rounds"] = 0
+        resume["extra_events"] = [
+            *([("commit", {"sha": sha, "message": message})] if sha else []),
+            ("spec_amend", {"from_sha": from_sha, "to_sha": spec["sha256_at_open"],
+                            "reason": reason, "unticked": unticked})]
+
+    def restore():
+        # a campaign that left PARKED holds the new hash, and keeps the new copy
+        if "copy" in previous and store.read_state(cfg, cid).get("state") == "PARKED":
+            _replace_spec_at_open_snapshot(cdir, snap, previous["copy"], {})
+
+    note = (f"The accepted spec was amended by {by}. Reason: {reason}\n"
+            f"Check the changed acceptance criteria and work to the spec as it is now. The "
+            f"change:\n{CL.drift_tail([plan['diff']])}")
+    resume.update(note=note, human_note=reason, human_note_by=by, under_lock=amend,
+                  on_failure=restore)
+    return apply_resume(cfg, resume, busy=busy, slots=slots)
 
 
 def plan_abandon(cfg, campaign, *, keep_worktree=False, by="human", decision=None) -> dict:

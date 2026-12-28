@@ -261,6 +261,14 @@ def spec_drift(old: str, new: str, *, drop: tuple[str, ...] = (), stamped=()) ->
     return hunks
 
 
+def drift_tail(hunks: list[str]) -> str:
+    """`spec_drift`'s hunks as one text, cut at `_DRIFT_TAIL_LINES` lines."""
+    diff = "\n".join(hunks).splitlines()
+    return "\n".join(diff[:_DRIFT_TAIL_LINES]
+                     + ([f"... ({len(diff) - _DRIFT_TAIL_LINES} more lines)"]
+                        if len(diff) > _DRIFT_TAIL_LINES else []))
+
+
 def _spec_at_open_trusted(cfg, state: dict, copy: Path) -> bool:
     """True when the campaign-dir snapshot is a regular file matching ``sha256_at_open``."""
     want = (state.get("spec") or {}).get("sha256_at_open")
@@ -355,10 +363,7 @@ def spec_guard(cfg, state: dict) -> tuple[bool, dict | None, list]:
     hunks = spec_drift(old, new, drop=drop, stamped=RMD.stamped_lines(cfg, state))
     if not hunks:
         return True, None, []
-    diff = "\n".join(hunks).splitlines()
-    tail = "\n".join(diff[:_DRIFT_TAIL_LINES]
-                     + ([f"... ({len(diff) - _DRIFT_TAIL_LINES} more lines)"]
-                        if len(diff) > _DRIFT_TAIL_LINES else []))
+    tail = drift_tail(hunks)
     gate = {"name": "spec-changed", "required": True, "ok": False, "exit_code": None,
             "timed_out": False, "duration_s": 0.0, "log": "", "tail": tail}
     return False, gate, [("finding", {
