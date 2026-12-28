@@ -2,9 +2,10 @@
 id: SPEC-0847
 title: "Check every project's main once a day when it changed"
 short_title: "Daily check of every main"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2063
 parent: SPEC-0844
 kind: feature
