@@ -284,8 +284,8 @@ valid. A plugin skill loaded before the merge was not noted and is not announced
 
 ## Split remainders
 
-- Tell a Pi session that a skill from a Pi package it loaded has changed — a skill that a Pi package brings, outside the user and project skill folders and the plugin folders above, is still not noted (needs: this)
-- Note the skills of plugins Claude Code does not list as installed — a plugin started with `--plugin-dir`, or one synced from claude.ai under `plugins/synced`, is not in `installed_plugins.json`, so loads of its skills are not noted (needs: this)
+- IDEA-2056 — Tell a Pi session that a skill from a Pi package it loaded has changed — a skill that a Pi package brings, outside the user and project skill folders and the plugin folders above, is still not noted (needs: this)
+- IDEA-2057 — Note the skills of plugins Claude Code does not list as installed — a plugin started with `--plugin-dir`, or one synced from claude.ai under `plugins/synced`, is not in `installed_plugins.json`, so loads of its skills are not noted (needs: this)
 
 ## Post-merge checks
 
