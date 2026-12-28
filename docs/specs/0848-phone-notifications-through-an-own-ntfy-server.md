@@ -2,9 +2,10 @@
 id: SPEC-0848
 title: "Phone notifications through an own ntfy server"
 short_title: Phone notices through ntfy
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 kind: feature
 parent: SPEC-0400
 source_idea: IDEA-2081
