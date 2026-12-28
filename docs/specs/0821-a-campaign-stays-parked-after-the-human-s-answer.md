@@ -2,9 +2,10 @@
 id: SPEC-0821
 title: "The conductor applies every answer on a campaign, and is reminded while the campaign stays parked"
 short_title: "Answered parks get applied"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1875
 parent: none
 kind: feature
