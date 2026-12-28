@@ -64,7 +64,7 @@ pictures:
       - {from: Questions, to: Steward, says: "mails: the conductor applies it", mark: changed}
       - {at: Questions, says: if still parked after 5 minutes, mark: new}
       - {from: Questions, to: Conductor, says: reminds it again, mark: new}
-      - {from: Conductor, to: Questions, says: applies the answer and the campaign moves}
+      - {at: Conductor, says: applies the answer and moves the campaign}
 ```
 
 ## Design
@@ -131,9 +131,16 @@ refused for its status, as records without a campaign are.
   campaign always has `data.carrier` `conductor`, that you apply it also when a steward asked
   (`by`, `data.askers`), and that `no_action` for that reason is wrong. The steward-carrier rule
   stays inside the part for events without a campaign.
-- Same skill, *Answered escalations*: a record with a campaign stays unapplied while the campaign
-  is parked on it; the reminder is answered by applying it, or by `applied` when the answer keeps
-  it parked.
+- Same skill, *Answered escalations*: limit "When you are the carrier … record the result, also
+  when there was nothing to do" and "record that as the result" to records without a campaign. The
+  phrases that `tests/test_skills.py` requires stay.
+  - For a record with a campaign, add: move the campaign and record nothing; run
+    `nw escalations applied` only when the answer keeps the campaign parked, and do so while it is
+    still parked on that record; `applied` is refused once the campaign left the park or a newer
+    question was opened.
+  - The `info` reminder bullet names both `apply_remind_s` (no campaign) and
+    `park_apply_remind_s` (campaign), and ends with `applied` for a campaign record only when the
+    answer keeps it parked.
 - `skills/nw-steward/SKILL.md`: a record with a campaign says `carried out by: conductor`; the
   steward does not apply it, also when it asked.
 
@@ -170,7 +177,8 @@ refused for its status, as records without a campaign are.
       is not waiting for the answer.
 - [ ] A reversed answer starts over: `park_remind` and `apply` from the earlier answer are gone.
 - [ ] The `nw-conduct` `escalation_answered` row and the `nw-steward` skill state that the
-      conductor applies an answer on a campaign, also when a steward asked.
+      conductor applies an answer on a campaign, also when a steward asked, and *Answered
+      escalations* does not tell the conductor to run `applied` for a campaign it moved.
 
 ## Test plan
 
@@ -184,8 +192,9 @@ refused for its status, as records without a campaign are.
     accepted and refused cases. Update the `"campaign"` refusal case.
   - `tests/test_dashboard_inbox.py`: a still-parked answered record is in `awaiting_apply` and
     leaves it after a resume.
-  - `tests/test_skills.py`: the new statements in the `escalation_answered` row and in
-    `nw-steward`; the existing order and phrase assertions still hold.
+  - `tests/test_skills.py`: the new statements in the `escalation_answered` row, in the
+    conductor's *Answered escalations* (the record-the-result bullets are limited to records
+    without a campaign) and in `nw-steward`; the existing order and phrase assertions still hold.
 - **Manual verification:** none; the CLI and event behavior is covered by the tests above.
 - **Regression guard:** the named test files pass, the project's gates pass, and
   `python3 tools/test_tiers.py --check` exits 0.
