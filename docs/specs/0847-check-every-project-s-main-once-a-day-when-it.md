@@ -1,0 +1,276 @@
+---
+id: SPEC-0847
+title: "Check every project's main once a day when it changed"
+short_title: "Daily check of every main"
+status: proposed
+owner: user
+created: 2026-12-28
+source_idea: IDEA-2063
+parent: SPEC-0844
+kind: feature
+milestone: "M9: agentic workflow"
+---
+
+## Context
+
+The sentinel ([SPEC-0359](./0359-close-tier-reuse-of-a-green-loop-gate-with-a-full.md)) runs a
+project's close gates on its base branch, and
+[SPEC-0379](./0379-time-based-sentinel-on-worker-slots.md) added a clock. Neither reaches every
+project:
+
+- The runner only considers projects with a `gate_reuse.json` (`sentinel.projects`) or with
+  `cadence:` in `.nw/project.yaml`. A project that never merged through nw, or merges by pull
+  request, is never checked.
+- A project with no close gate passes: `sentinel._outcome` sets `ok` to true when there are no
+  results, and a run whose gates are all optional passes too.
+- The check reads the local base branch. A project that merges by pull request changes on the
+  remote, so the local branch can stay old.
+- A red or failed run at an unmoved base is repeated every hour (`sentinel.RETRY_S`).
+- Finding the breaking merge (`redmain.localize`) runs `uv run pytest` on the failing test ids. In
+  a project without pytest there are no ids, and it gives up when two or more merges are suspects.
+
+## Goals / Non-goals
+
+**Goals**
+
+- Every registered project with close gates has its changed main checked within a day.
+- A project with no tests never passes.
+- The check of a project that merges by pull request is about the remote's main.
+- A main that stays red is run twice, then left until it changes.
+- The breaking merge is found in a project that does not use pytest.
+
+**Non-goals**
+
+- How main state is shown on the dashboard and the command line, including the words "not set up"
+  there: IDEA-2062 (SPEC-0846).
+- Guessing whether a gate command really runs tests. "Tests" means a required close gate.
+- Updating the local base branch or the human's checkout. A fetch updates remote-tracking refs
+  only.
+- Changing how red-main fix campaigns are branched, or what a red episode holds.
+- Changing the reuse triggers (`after_reuses`, `max_age_s`) or the cadence triggers.
+
+## Decision
+
+The sentinel becomes the daily check of every registered project that has a required close gate and
+no `cadence:`. It runs when main has moved since the last result and that result is at least 24
+hours old. A merge whose full close gates passed on the commit counts as a result.
+
+A project without a required close gate is not set up: nothing runs and nothing is recorded as
+passing. For projects that merge by pull request the check fetches first and tests the remote
+branch. A red commit is run once more and then waits for main to move. The search for the breaking
+merge re-runs the failed gates unless they report pytest results.
+
+```nw-picture
+part: Tests
+picture: none
+```
+
+## Design
+
+### Which projects are candidates
+
+`sentinel.candidates(cfg)` returns the union of `sentinel.projects(cfg)` and the registered
+projects whose `.nw/project.yaml` loads. Projects whose last result is oldest come first, never
+checked before all. `queue._sentinel_step` walks it instead of `SN.projects`. `_awaited_start`
+keeps its own rules. A project whose repository or config cannot be read is skipped, with the
+existing once-per-reason journal line, and does not stop the others.
+
+`sentinel.enabled: false` in the project turns every automatic sentinel run of it off, as today.
+
+### Set up
+
+`sentinel.set_up(project_cfg)` is true when `gates_for(project_cfg, "close")` holds at least one
+gate with `required` not false.
+
+- The runner starts no sentinel run for a project that is not set up, whether the reason is the
+  clock, reuses or a red episode.
+- `sentinel.run` on such a project returns `ok: None` and `not_set_up: True`. It does not call
+  `settle` and writes no `.last.json`. With `confirm_episode`, the cadence job of an open cadence
+  episode still runs.
+- `nw queue sentinel run` prints `sentinel NAME: not set up (no required close gate)` and exits 1.
+  Its JSON carries `ok: null` and `not_set_up: true`. When a cadence episode job ran, its result
+  is printed too, as today.
+- The `results`-empty pass in `_outcome` is removed.
+
+### Once a day
+
+The **last result** of a project is the newest of these, each a commit and a time:
+
+- the sentinel's `.last.json` when `ok` is true or false;
+- `last_green_sha` / `last_green_at` in `gate_reuse.json`;
+- the merge record (below).
+
+A run that did not finish (`ok` None) or was interrupted is no result.
+
+For a project that is set up, has no `cadence:` and has the clock on, the daily check is due when
+the tip of the checked ref is the commit of none of the three records, and there is no last result
+or it is at least `interval_hours` old. `sentinel.time_due` implements this.
+
+`agentic.sentinel.interval_hours` keeps its name and meaning. Its default changes from 6 to 24. A
+stored value is not changed, and 0, `false` or null still turns the clock off. Documentation that
+states the old default is updated.
+
+The reuse triggers, `redmain` due reasons and the `base_moved` rule for held merges stay as they
+are and need no day to pass. The runner still starts one sentinel or cadence run at a time, and
+only when no campaign waits for a gate slot (unless a red episode waits on it).
+
+### A merge counts
+
+The merge record is the one SPEC-0846 defines:
+`<agentic>/projects/<project>/main_check.json`, `{"sha": <merged commit>, "at": <iso>}`. `close.py`
+writes it atomically when the gate run was not interrupted, `gate_run.head == merged`, and every
+close-tier gate has a result that ran and passed in this run (none reused, skipped or missing),
+with at least one of them required. A write error is a minor finding, never a park.
+
+If the writer already exists when this spec is built, it is reused and gains only the "at least
+one required gate" condition. If it does not, this spec adds it in that shape, and SPEC-0846 reuses
+it.
+
+### Projects that merge by pull request
+
+`sentinel.check_ref(project_cfg)` returns `<merge.remote>/<base>` when `merge.policy` is `pr` or
+`draft-pr`, else the local base. The sentinel's due check, backoff and run, and the cadence jobs'
+due check and run, resolve their commit through it. The name passed to gates as `NW_BASE` and used
+for red-main merges stays the base branch name. Any code that reads "the commit the sentinel
+tests" (such as `main_state`, when present) calls `check_ref`.
+
+Fetching is `git fetch <remote> <base>` with a 60 s timeout:
+
+- The runner fetches on a background thread, one project at a time, so a slow remote does not stop
+  the tick. It takes no gate slot and no run lock.
+- It fetches only when a check could become due: the daily check when the last result is at least
+  `interval_hours` old (at any age with no result), and a cadence or retry run when its time has
+  come. At most one fetch per project per hour.
+- The due check uses the remote ref only after a fetch of that project succeeded within the last
+  hour. Until then nothing is due for it.
+- A failed fetch is journalled `sentinel_failed` once per reason. The old local branch is never
+  checked in its place.
+- `nw queue sentinel run` and a manual cadence run fetch first in the foreground, and fail with
+  git's error when the fetch fails.
+
+### One retry of a red commit
+
+`.last.json` gains `red_tries`: the number of finished red runs at `sha`. A run at another commit
+starts again, a green run sets 0, and a run that did not finish keeps the count.
+
+`sentinel.backoff` at an unmoved commit:
+
+- last run red, `red_tries` 1: retry after `RETRY_S`;
+- `red_tries` 2 or more: no automatic run until the commit changes. The reason reads
+  `red twice at <sha>; waiting for the base to move`. This holds for awaited runs too.
+
+After one red run the retry is due for every set-up project without `cadence:`, whether or not a
+reuse or a red episode asks for it. A manual `nw queue sentinel run` ignores the backoff, so an
+environment fault that was repaired can be re-checked without a new commit.
+
+A run that did not finish (infrastructure or setup error) is not a failing main and keeps today's
+retry (`RETRY_S`, or `AWAITED_RETRY_S` when awaited).
+
+Cadence rows follow the same rule: `red_tries` in the row, maintained by `cadence._consume`, and
+`cadence.due` returns no `retry` at the same commit once it is 2. `forced` still wins.
+
+### Finding the breaking merge without pytest
+
+`redmain.on_red` also takes `gates`, the names of the required gates (or the cadence job) that
+failed, and stores them in `red.json` (`gates`, and `pending_gates` / `deferred_reds` beside the
+matching failing lists, so a promoted episode keeps them).
+
+`redmain.localize` picks its probe:
+
+- **pytest probe**, as today, when there are failing test ids and every gate in `gates` declares
+  `results.format: pytest`. An episode written before this spec (no `gates`) with test ids also
+  uses it.
+- **gate probe** otherwise: at each probed commit, prepare the worktree and run the gates named in
+  `gates` with `run_gate_with_retries`, placed like a sentinel run (a worker when one is
+  placeable). The commit passes when every one passes; a non-zero exit or a timeout fails it.
+
+`bisect` is unchanged, including its check that the culprit's base passes. With no test ids and no
+known gate name, the result is `no failing gate to probe`. A gate that no longer exists in the
+config, or a probe that cannot run, gives `probe failed: …` and names no culprit.
+
+### Map changes
+
+- `_records.yaml`, only if `Main check` is not yet in it: new record `Main check` (where:
+  `project folder`; fields: `commit that passed`, `when`) and the link
+  `[Queue item, Main check, may leave]`.
+
+## Alternatives considered
+
+- **A separate daily scheduler** — the sentinel already has the lock, placement, settling and red
+  handling; a second path would need all of them again.
+- **A check every 24 hours whether or not main moved** — spends worker time on an unchanged commit.
+- **Pulling the local base branch** — changes the human's checkout.
+- **Applying the retry limit to unfinished runs too** — a short worker outage would leave a project
+  unchecked until its next commit.
+- **A configured probe command per project for bisecting** — the gates that failed are already
+  configured and are the thing to reproduce.
+
+## Acceptance criteria
+
+- [ ] A registered project with a required close gate, no `cadence:` and no `gate_reuse.json` gets
+      a sentinel run from the runner, and its last result is recorded.
+- [ ] No daily run starts while the tip equals the last result's commit, or while the last result is
+      younger than 24 hours; both conditions met, one run starts.
+- [ ] With `interval_hours` unset the interval is 24; a stored value is used as is; 0, `false` and
+      null start no daily run.
+- [ ] A close whose gates all ran and passed on the merged commit writes the merge record, and no
+      daily run starts for that commit. A close with a reused or skipped gate writes none.
+- [ ] A project with `cadence:` gets no daily run, and `sentinel.enabled: false` gets no automatic
+      run.
+- [ ] A project with no required close gate gets no run; a manual run reports `not set up`, exits 1
+      and records no green result.
+- [ ] For `pr` and `draft-pr` policies the tested commit is the remote branch's after a fetch; a
+      failed fetch records nothing and the local branch is unchanged throughout.
+- [ ] A red commit is run at most twice by the runner, awaited or not, for sentinel and cadence
+      runs alike; a new commit or a manual run runs again. Unfinished runs keep today's retry.
+- [ ] With two or more suspect merges and a failing gate without pytest results, `localize` names
+      the first merge at which that gate fails.
+- [ ] A pytest episode is still localized with the pytest probe.
+- [ ] One unreadable or broken project does not stop the checks of the others.
+
+## Test plan
+
+- **Automated tests:** new `tests/test_daily_main_check.py` with the module-level marker
+  `pytestmark = pytest.mark.fast`, on temporary repositories and an isolated data directory with an
+  injected `now`:
+  - candidates and their order; a project with no state is run; a broken project beside it;
+  - the due table (moved or not, 23 h and 24 h, default and stored interval, off, cadence,
+    disabled);
+  - the merge record written or not by a close, and its effect on due;
+  - no close gate and only optional gates, through the runner check, `sentinel.run` and the command;
+  - a `pr` project with a local bare remote that is ahead: tested commit, local branch unchanged,
+    removed remote records nothing;
+  - `red_tries` across red, unfinished, new commit, green and manual runs, awaited and not, and the
+    cadence row;
+  - `localize` with a shell-script gate over three merges, and the probe choice for a pytest
+    episode.
+- **Changed tests:** existing assertions of the 6 h default, hourly repeat of a red run or a pass
+  with no close gates are updated in `tests/test_agentic_sentinel.py`,
+  `tests/test_agentic_cadence.py`, `tests/test_agentic_cadence_run.py`,
+  `tests/test_redmain_localize.py` and `tests/test_redmain.py`; these five files and the new one
+  pass.
+- **Tier check:** `python3 tools/test_tiers.py --check` exits 0.
+- **Manual verification:** none before merge; the temporary repositories cover the behavior.
+- **Regression guard:** the queue's gates pass after the implementer returns.
+
+## Rollout / migration
+
+No data moves. `.last.json` files and cadence rows without `red_tries` read as 0, and `red.json`
+without `gates` keeps the pytest probe. The first ticks after the runner reloads may find several
+projects due; they run one at a time, behind waiting campaigns.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass; manual steps performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
