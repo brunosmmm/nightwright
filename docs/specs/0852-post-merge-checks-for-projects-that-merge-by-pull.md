@@ -2,9 +2,10 @@
 id: SPEC-0852
 title: "Post-merge checks for projects that merge by pull request"
 short_title: "Post-merge checks with pull requests"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2079
 parent: SPEC-0552
 kind: feature
