@@ -85,13 +85,21 @@ In the tick, before it looks for a due check, the runner does two things for ena
 projects, both at most once per `agentic.pr_sweep.interval_s` (0 turns both off):
 
 - when such a project has a `HANDED_OFF` campaign with `deferrals`, it calls the shared
-  `events._maybe_sweep_prs`, with a sweep budget of 30 seconds. The stamp it shares with the
-  followers keeps the sweep from running twice;
+  `events._maybe_sweep_prs`, which gains a `budget_s` argument (passed to `sweep_handed_off`,
+  30 here) and returns the sweep's rows, or an `error` row for an exception it caught; the runner
+  journals each `error` row as `postmerge_check_sweep_failed`. Followers ignore the return value.
+  The stamp it shares with the followers keeps the sweep from running twice;
 - for each repository with a `MERGED` campaign that has a check without a result, or a result
   still to be proposed, it runs `gitops.fetch` of the base branch. This changes only the
   remote-tracking ref.
 
-A failure of either is journaled and never reaches the rest of the tick.
+A failure of either is journaled (a failed fetch as `postmerge_check_fetch_failed`) and never
+reaches the rest of the tick.
+
+Every network call the runner makes for this (fetch, the remote-tip read and push of
+`push_leased`, `gh pr view`, `gh pr create`) has a timeout of at most 60 seconds; `gitops.fetch`
+and `gitops.gh_pr_create` gain a `timeout_s` argument whose default is unchanged. A timeout is a
+failure like any other.
 
 ### Taking the verdict
 
@@ -112,29 +120,37 @@ The records to propose are those with `check.propose` whose line on `base_ref` i
 `pending`; one whose line is no longer `pending` loses the flag. A new `publish(cfg)` in
 `postcheck.py` runs right after a verdict and then at the fetch interval, per repository and base:
 
-1. It reads the stored pull request, if any, with `gitops.gh_pr_view`.
-   - `CLOSED`: a person declined it. The records it held lose `check.propose`, get
-     `check.declined: true` and are not proposed again. Each campaign gets a `note` event.
-   - `MERGED`: the stored address is cleared, and the remote branch's tip counts as the queue's
-     own.
-2. When there are records to propose and the set or the base tip differs from the last build, it
+1. It reads the stored pull request, if any, with `gitops.gh_pr_view`. If that fails, it does
+   nothing more for this repository and base until the next interval.
+   - `CLOSED`: a person declined it. The stored address and record keys are cleared; the records
+     it held lose `check.propose`, get `check.declined: true` and are not proposed again. Each
+     campaign gets a `note` event.
+   - `MERGED`: the stored address, record keys and base tip are cleared, and the remote branch's
+     tip counts as the queue's own.
+2. Before it chooses the records to propose, `publish` fetches the remote base branch. If the
+   fetch fails it builds and pushes nothing, journals `postmerge_check_publish_failed` and tries
+   again at the next interval.
+3. When there are records to propose and the set or the base tip differs from the last build, it
    builds the branch `nw/postcheck-results/<base>` anew in a temporary worktree of `base_ref`:
    `record_result` for each record, the project's ledger command, one commit
    `nw: post-merge check results`. A record that `record_result` refuses is journaled and skipped.
-3. It pushes the branch. A missing remote branch is created. An existing one is overwritten only
-   with `--force-with-lease` against the queue's last pushed commit (new
-   `gitops.push_leased`). Any other tip, such as a commit a person added, is left alone, and the
-   records wait with that reason.
-4. Without an open pull request it calls `gitops.gh_pr_create` as the close step does (title
+4. It pushes the branch with the new `gitops.push_leased`. A missing remote branch is created. An
+   existing one is overwritten only with `--force-with-lease` against the queue's last pushed
+   commit. Any other tip, such as a commit a person added, is left alone, and the records wait with
+   that reason.
+5. Without an open pull request it calls `gitops.gh_pr_create` as the close step does (title
    prefix, labels, draft for `draft-pr`). The title is `post-merge check results`; the body lists
    spec, criterion, result and evidence.
-5. It removes the worktree and the local branch.
+6. It removes the worktree and the local branch.
 
-The address, the last pushed commit, the base tip, the record keys of the last build and the time
-of the last fetch are kept per repository and base in `<data_dir>/postcheck/results.json`. A
-failed push or `gh` call is journaled as `postmerge_check_publish_failed`, keeps the records to
-propose and is retried at the next interval, without a new agent run. No publish step parks,
-escalates or queues anything, and none pushes the base branch.
+`<data_dir>/postcheck/results.json` keeps, per repository and base, the pull request address, the
+last pushed commit, the base tip and record keys of the last build, the time of the last fetch and
+the reason of the last failure. The last pushed commit is stored as soon as a push succeeds. The
+last build's record keys and base tip are stored only once the branch is pushed and an open pull
+request exists, so a failed or refused push and a failed `gh pr create` are done again at the next
+interval. A failed push or `gh` call is journaled as `postmerge_check_publish_failed`, keeps the
+records to propose and is retried then, without a new agent run. No publish step parks, escalates
+or queues anything, and none pushes the base branch.
 
 ### What people see
 
@@ -175,8 +191,9 @@ page through the existing lines. No panel or column is added.
 - [ ] A closed, unmerged result pull request is not reopened and its results are not proposed
       again.
 - [ ] A results branch with a tip the queue did not push is not overwritten.
-- [ ] A failed fetch, push or `gh` call is journaled, parks, holds or delays no campaign, order or
-      idea, and is retried without a second agent run.
+- [ ] A failed or timed-out fetch, push or `gh` call that the runner makes is journaled, parks or
+      holds no campaign, order or idea, and is retried without a second agent run. Each of these
+      network calls has a timeout of at most 60 seconds.
 - [ ] `nw campaign show`, the idea reader and the run page show the result pull request, why a
       result is not proposed yet, or that it was declined, in the existing check line.
 - [ ] A `merge` project's checks behave as before.
@@ -194,7 +211,13 @@ page through the existing lines. No panel or column is added.
   - a second result joins the open pull request; a moved base rebuilds the branch; merged, closed
     and `draft-pr` cases; a result recorded by hand is dropped, with a remote not named `origin`;
   - a foreign commit on the results branch survives; a failing fetch, push and `gh` call change no
-    campaign state and are retried without a second run;
+    campaign state, are journaled (the sweep's `gh pr view` included) and are retried without a
+    second run;
+  - a verdict that follows a merged result pull request, with no fetch in between, proposes only
+    the new result;
+  - `gh_pr_create` fails after a successful push and the next interval opens the pull request;
+  - each network call the runner makes is passed a timeout of at most 60 seconds, and a timeout is
+    handled as a failure;
   - the `view` / `show_lines` text for an open, a waiting and a declined result;
   - the existing `merge policy` expectation is replaced, and the `merge` tests pass otherwise
     unchanged.
