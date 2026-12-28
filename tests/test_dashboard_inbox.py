@@ -310,7 +310,8 @@ def test_awaiting_apply_lists_unapplied_answers_outside_needs_you(tmp_path):
                                                     frm="conductor"))
     ESC.apply_answer(cfg, ESC.plan_answer(cfg, rec["id"], text="go", by="human"))
     doc = SN.build(cfg)
-    (row,) = doc["inbox"]["awaiting_apply"]
+    parked, row = doc["inbox"]["awaiting_apply"]
+    assert (parked["id"], parked["carrier"]) == ("ESC-0007", "conductor")   # SPEC-0821
     assert set(row) == {"id", "subject", "question", "answer", "answered_by", "answered_at",
                         "carrier"}
     assert (row["id"], row["question"], row["answer"], row["answered_by"], row["carrier"]) == (
@@ -318,4 +319,16 @@ def test_awaiting_apply_lists_unapplied_answers_outside_needs_you(tmp_path):
     assert rec["id"] not in {e["id"] for e in doc["inbox"]["escalations"]}
     assert [r["campaign"] for r in doc["needs_you"]] == before
     ESC.apply_applied(cfg, ESC.plan_applied(cfg, rec["id"], result="done", env={}))
+    assert [r["id"] for r in IB.build_inbox(cfg, [])["awaiting_apply"]] == ["ESC-0007"]
+
+
+def test_awaiting_apply_lists_a_still_parked_campaign_answer(tmp_path):
+    """SPEC-0821: the seeded `Answered one?` campaign is still parked on its answer."""
+    cfg = seed_inbox(tmp_path)["cfg"]
+    (row,) = IB.build_inbox(cfg, [])["awaiting_apply"]
+    assert (row["id"], row["carrier"], row["answer"]) == ("ESC-0007", "conductor", "text: go")
+    cid = ESC.read(cfg, "ESC-0007")["campaign"]
+    decision = {"kind": "resume", "rule": "escalation_answered", "rationale": "applied",
+                "by": "conductor"}
+    Q.apply_resume(cfg, Q.plan_resume(cfg, cid, by="conductor", decision=decision))
     assert IB.build_inbox(cfg, [])["awaiting_apply"] == []

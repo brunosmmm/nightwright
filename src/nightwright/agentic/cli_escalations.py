@@ -88,7 +88,7 @@ def _print_work(cfg, namer, rec, label: str = "") -> None:
 @escalations_group.command("list")
 @click.option("--all", "show_all", is_flag=True, help="every status, not only open")
 @click.option("--unapplied", "only_unapplied", is_flag=True,
-              help="only the answered ones without a campaign that are not yet applied")
+              help="only the answered ones that are not yet applied")
 @click.option("--json", "as_json", is_flag=True, help="emit nw.escalation.list.v1 JSON")
 @click.pass_obj
 def escalations_list(cfg, show_all, only_unapplied, as_json):
@@ -96,13 +96,13 @@ def escalations_list(cfg, show_all, only_unapplied, as_json):
     (--all for every status; --json without --all or --unapplied has the open ones only)."""
     recs = ESC.list_all(cfg)
     if only_unapplied:
-        recs = [r for r in recs if ESC.unapplied(r)]
+        recs = [r for r in recs if ESC.unapplied(cfg, r)]
     elif not show_all:
         recs = [r for r in recs if r.get("status") == "open"
-                or (not as_json and ESC.unapplied(r))]
+                or (not as_json and ESC.unapplied(cfg, r))]
 
     def status(r):
-        return "answered, not yet applied" if ESC.unapplied(r) else r.get("status", "?")
+        return "answered, not yet applied" if ESC.unapplied(cfg, r) else r.get("status", "?")
 
     if as_json:
         _dump_json({"schema": "nw.escalation.list.v1",
@@ -128,7 +128,7 @@ def escalations_list(cfg, show_all, only_unapplied, as_json):
             _print_work(cfg, namer, r)
             if cid:
                 console.print(cid, markup=False, highlight=False)
-            if ESC.unapplied(r):
+            if ESC.unapplied(cfg, r):
                 console.print(f"carried out by: {ESC.carrier_of(r)}", markup=False,
                               highlight=False)
             console.print(Text(str(r.get("question", ""))))
@@ -146,7 +146,7 @@ def escalations_list(cfg, show_all, only_unapplied, as_json):
         else:                                           # campaign gone: the record's own
             own = WN.tag_and_name(WN.record_names(cfg, r))
             work = Text(" ").join([own, Text(cid)]) if own else Text(cid)
-        shown = status(r) + (f"\n{ESC.carrier_of(r)}" if ESC.unapplied(r) else "")
+        shown = status(r) + (f"\n{ESC.carrier_of(r)}" if ESC.unapplied(cfg, r) else "")
         table.add_row(r["id"], _age(r, now), work, shown,
                       ESC.topic_of(r) or "-", ESC.auto_marker(r, now),
                       r.get("question", ""), str(len(r.get("options") or [])))
@@ -199,15 +199,13 @@ def escalations_show(cfg, esc_id, as_json):
     console.print(Text(f"\nhuman decision: {'yes' if counts else 'no'} — {why}"), highlight=False)
     if rec.get("answer"):
         console.print(Text(f"answered from: {ESC.answered_from(rec)}"), highlight=False)
-    carrier = ESC.carrier_of(rec)
-    if carrier:
-        console.print(f"carried out by: {carrier}", highlight=False)
-        done = rec.get("apply")
-        if ESC.unapplied(rec):
-            console.print("answered, not yet applied", highlight=False)
-        elif rec.get("status") == "answered" and isinstance(done, dict):
-            console.print(Text(f"applied by {done.get('applied_by')} at {done.get('applied_at')}: "
-                               f"{done.get('result')}"), highlight=False)
+    console.print(f"carried out by: {ESC.carrier_of(rec)}", highlight=False)
+    done = rec.get("apply")
+    if ESC.unapplied(cfg, rec):
+        console.print("answered, not yet applied", highlight=False)
+    elif rec.get("status") == "answered" and isinstance(done, dict):
+        console.print(Text(f"applied by {done.get('applied_by')} at {done.get('applied_at')}: "
+                           f"{done.get('result')}"), highlight=False)
     auto = rec.get("auto") if isinstance(rec.get("auto"), dict) else None
     console.print(f"\ntopic: {ESC.topic_of(rec) or '-'}  auto: "
                   + (f"{'eligible' if auto['eligible'] else 'not eligible'} ({auto.get('why')})"
@@ -327,7 +325,8 @@ def escalations_answer(cfg, esc_id, choose, text, waive, attest, reason, note, b
 @click.option("--json", "as_json", is_flag=True, help="emit nw.escalation.applied.v1 JSON")
 @click.pass_obj
 def escalations_applied(cfg, esc_id, result, by, do_write, as_json):
-    """Record that the answer of a question without a campaign was carried out (SPEC-0766)."""
+    """Record that an answer was carried out (SPEC-0766); for a record with a campaign only one
+    that leaves it parked, while it is still parked on it (SPEC-0821)."""
     try:
         plan = ESC.plan_applied(cfg, esc_id, result=result, by=by)
         if do_write:

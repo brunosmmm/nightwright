@@ -211,13 +211,13 @@ def escalation_entries(cfg, rows: dict) -> list[dict]:
 
 
 def awaiting_apply_entries(cfg) -> list[dict]:
-    """SPEC-0766: answered records without a campaign that nobody has recorded as carried out.
-    A read-only list; not part of "Needs you"."""
+    """SPEC-0766: answered records that nobody has carried out (SPEC-0821: also one whose
+    campaign is still parked on the answer). A read-only list; not part of "Needs you"."""
     out = [{"id": r.get("id"), "subject": ESC.subject(cfg, r),
             "question": _first_line(r.get("question")), "answer": ESC.answer_summary(r),
             "answered_by": r.get("answered_by"), "answered_at": r.get("answered_at"),
             "carrier": ESC.carrier_of(r)}
-           for r in ESC.list_all(cfg, "answered") if ESC.unapplied(r)]
+           for r in ESC.list_all(cfg, "answered") if ESC.unapplied(cfg, r)]
     return sorted(out, key=lambda r: (str(r["answered_at"] or ""), str(r["id"] or "")))
 
 

@@ -195,6 +195,13 @@ shows as `answered, not yet applied` in `nw escalations list` and on the dashboa
 until the carrier (or you) records the result with `nw escalations applied` (a dry run without
 `--yes`). While it is unapplied the queue mails the carrier again every
 `agentic.escalations.apply_remind_s` seconds (default 1800; 0 disables). It never reminds you.
+
+The conductor applies every answer on a campaign, whoever asked (`carried out by: conductor`).
+Such a record is unapplied while the campaign stays parked `human_decision` on it (and you do not
+hold it), and the conductor is reminded every `agentic.escalations.park_apply_remind_s` seconds
+(default 300; 0 disables). Moving the campaign ends this with nothing to record;
+`nw escalations applied` is for an answer that leaves it parked.
+
 `--json` without `--all` or `--unapplied` still lists only the open records.
 
 ## Costs and profiles

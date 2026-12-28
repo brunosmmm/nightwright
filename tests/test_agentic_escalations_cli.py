@@ -423,7 +423,8 @@ def test_applied_defaults_to_the_steward_session(tmp_path, monkeypatch, plain):
 
 @pytest.mark.parametrize("setup,env,args,msg", [
     ("open", {}, [], "not answered"),
-    ("campaign", {}, [], "has a campaign"),
+    ("moved", {}, [], "has a campaign that is not waiting"),
+    ("parked", {"NW_MAILBOX_ADDR": "steward:Meta-Tools"}, [], "carried out by conductor"),
     ("old", {}, [], "no apply block"),
     ("answered", {}, ["--result", "  "], "empty --result"),
     ("answered", {}, ["--by", "steward:Meta-Tools"], "carried out by conductor"),
@@ -434,13 +435,16 @@ def test_applied_defaults_to_the_steward_session(tmp_path, monkeypatch, plain):
 def test_applied_refusals_write_nothing(tmp_path, monkeypatch, plain, setup, env, args, msg):
     cfg = _cfg(tmp_path)
     cfg["outbox_targets"] = {"Meta-Tools": {"repo_path": str(tmp_path)}}
-    if setup == "campaign":
+    if setup in ("moved", "parked"):
         _parked(cfg)
         _ok(cfg, monkeypatch, *ESCALATE, "--yes")
     else:
         _asked(cfg, monkeypatch)
     if setup != "open":
         _ok(cfg, monkeypatch, "escalations", "answer", "ESC-0001", "--choose", "1", "--yes")
+    if setup == "moved":
+        st = S.read_state(cfg, CID)
+        S.write_state(cfg, CID, {**st, "state": "IMPLEMENTING", "park": None})
     if setup == "old":
         ESC._mutate(cfg, "ESC-0001", lambda r: r.pop("apply"))
     for k, v in env.items():
@@ -473,6 +477,29 @@ def test_list_shows_the_unapplied_until_applied(tmp_path, monkeypatch, plain):
     _ok(cfg, monkeypatch, "escalations", "applied", "ESC-0001", "--result", "done", "--yes")
     assert "ESC-0001" not in _ok(cfg, monkeypatch, "escalations", "list")
     assert ids("--unapplied") == []
+
+
+def test_a_parked_campaign_answer_is_shown_listed_and_applied(tmp_path, monkeypatch, plain):
+    """SPEC-0821."""
+    cfg = _cfg(tmp_path)
+    _parked(cfg)
+    _ok(cfg, monkeypatch, *ESCALATE, "--yes")
+    assert "carried out by: conductor" in _ok(cfg, monkeypatch, "escalations", "show",
+                                              "ESC-0001")
+    _ok(cfg, monkeypatch, "escalations", "answer", "ESC-0001", "--choose", "1", "--yes")
+    out = _ok(cfg, monkeypatch, "escalations", "show", "ESC-0001")
+    assert "carried out by: conductor" in out and "answered, not yet applied" in out
+    monkeypatch.setenv("COLUMNS", "100")
+    for args in ((), ("--unapplied",)):
+        out = _ok(cfg, monkeypatch, "escalations", "list", *args)
+        for part in ("ESC-0001", "answered, not yet applied", "carried out by: conductor"):
+            assert part in out, part
+    monkeypatch.setenv("NW_MAILBOX_ADDR", "conductor")
+    _ok(cfg, monkeypatch, "escalations", "applied", "ESC-0001", "--result", "stays", "--yes")
+    assert ESC.read(cfg, "ESC-0001")["apply"]["applied_by"] == "conductor"
+    out = _ok(cfg, monkeypatch, "escalations", "show", "ESC-0001")
+    assert "applied by conductor at " in out and "not yet applied" not in out
+    assert "ESC-0001" not in _ok(cfg, monkeypatch, "escalations", "list", "--unapplied")
 
 
 def test_the_carrier_completer_offers_no_human(tmp_path, monkeypatch):

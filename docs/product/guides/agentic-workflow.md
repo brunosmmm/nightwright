@@ -182,7 +182,10 @@ is your decision: nobody asks you again in chat. A question without a campaign s
 `answered, not yet applied` until its carrier (the asking steward or the conductor; chosen with
 `nw queue escalate … --carrier`) records the result with `nw escalations applied ID --result "…"
 --yes`, and is mailed again after `agentic.escalations.apply_remind_s` (default 30 minutes; 0
-disables). Never edit the main checkout while the loop runs:
+disables). The conductor applies every answer on a campaign: while the campaign stays parked on
+it, the answer counts as unapplied and the conductor is reminded after
+`agentic.escalations.park_apply_remind_s` (default 300 seconds; 0 disables). Never edit the main
+checkout while the loop runs:
 work on a branch in its own worktree and ask the conductor to merge it.
 
 ## Parks, resumes and merges

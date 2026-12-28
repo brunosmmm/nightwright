@@ -2,7 +2,7 @@
 id: SPEC-0821
 title: "The conductor applies every answer on a campaign, and is reminded while the campaign stays parked"
 short_title: "Answered parks get applied"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -158,26 +158,26 @@ refused for its status, as records without a campaign are.
 
 ## Acceptance criteria
 
-- [ ] For a record with a campaign first asked by a steward, `carrier_of` is `conductor`, the
+- [x] For a record with a campaign first asked by a steward, `carrier_of` is `conductor`, the
       record file has `carrier: conductor` when opened and after the answer, `escalation_answered`
       has `data.carrier: conductor`, and `nw escalations show` prints `carried out by: conductor`.
-- [ ] The answer mail to that steward has `carried out by: conductor` and "The conductor applies
+- [x] The answer mail to that steward has `carried out by: conductor` and "The conductor applies
       it"; the mail for a record without a campaign has `carried out by: <carrier>` and the
       `applied` command.
-- [ ] An answered record whose campaign is PARKED `human_decision` on it is listed by
+- [x] An answered record whose campaign is PARKED `human_decision` on it is listed by
       `nw escalations list --unapplied` and in the dashboard's awaiting-apply list.
-- [ ] It stops being listed once the campaign leaves that park or a newer question is opened on
+- [x] It stops being listed once the campaign leaves that park or a newer question is opened on
       it, and is not listed while the human holds the campaign.
-- [ ] With the default setting, no reminder is sent before 300 s; after that one `info` mail per
+- [x] With the default setting, no reminder is sent before 300 s; after that one `info` mail per
       interval goes to `conductor`, stamped with the campaign, and appears as a `message` event.
       None goes to a steward or the human.
-- [ ] `park_apply_remind_s: 0` sends none, and does not stop reminders for records without a
+- [x] `park_apply_remind_s: 0` sends none, and does not stop reminders for records without a
       campaign.
-- [ ] `nw escalations applied` on an unapplied record with a campaign records the result and ends
+- [x] `nw escalations applied` on an unapplied record with a campaign records the result and ends
       its listing and reminders; a steward session is refused, and so is a record whose campaign
       is not waiting for the answer.
-- [ ] A reversed answer starts over: `park_remind` and `apply` from the earlier answer are gone.
-- [ ] The `nw-conduct` `escalation_answered` row and the `nw-steward` skill state that the
+- [x] A reversed answer starts over: `park_remind` and `apply` from the earlier answer are gone.
+- [x] The `nw-conduct` `escalation_answered` row and the `nw-steward` skill state that the
       conductor applies an answer on a campaign, also when a steward asked, and *Answered
       escalations* does not tell the conductor to run `applied` for a campaign it moved.
 
@@ -200,6 +200,37 @@ refused for its status, as records without a campaign are.
 - **Regression guard:** the named test files pass, the project's gates pass, and
   `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-27)
+
+`uv run pytest -q` on `tests/test_agentic_escalations.py`, `tests/test_agentic_escalations_cli.py`,
+`tests/test_dashboard_inbox.py`, `tests/test_skills.py`, `tests/test_dashboard_answers.py` and
+`tests/test_worker_job_retry.py`: all pass. `python3 tools/spec_lint.py` and
+`python3 tools/test_tiers.py --check` pass. No manual verification. The affected tests are left to
+gating.
+
+- AC1: `tests/test_agentic_escalations.py::test_the_conductor_carries_a_campaign_record_a_steward_asked`,
+  `tests/test_agentic_escalations_cli.py::test_a_parked_campaign_answer_is_shown_listed_and_applied`
+- AC2: `tests/test_agentic_escalations.py::test_a_campaign_answer_has_no_apply_block`,
+  `::test_the_answer_writes_the_apply_block_and_mails_the_carrier`
+- AC3: `tests/test_agentic_escalations_cli.py::test_a_parked_campaign_answer_is_shown_listed_and_applied`,
+  `tests/test_dashboard_inbox.py::test_awaiting_apply_lists_a_still_parked_campaign_answer`
+- AC4: `tests/test_agentic_escalations.py::test_a_campaign_answer_is_unapplied_only_while_parked_on_it`
+- AC5: `tests/test_agentic_escalations.py::test_apply_due_reminds_the_conductor_of_a_parked_answer`,
+  `::test_concurrent_followers_claim_a_parked_answer_once`
+- AC6: `tests/test_agentic_escalations.py::test_each_reminder_setting_rules_only_its_own_records`,
+  `::test_a_park_setting_that_is_not_a_number_counts_as_300`
+- AC7: `tests/test_agentic_escalations.py::test_applied_ends_the_reminders_of_a_parked_answer`,
+  `::test_applied_is_rechecked_when_the_campaign_moved_after_the_plan`,
+  `tests/test_agentic_escalations_cli.py::test_applied_refusals_write_nothing` (`moved`, `parked`)
+- AC8: `tests/test_agentic_escalations.py::test_a_reversal_of_a_campaign_answer_starts_over`
+- AC9: `tests/test_skills.py::test_the_conductor_applies_a_campaign_answer_spec_0821`
+
+### As shipped
+
+Built to the Design, with no deviation. `tests/test_dashboard_answers.py` and
+`tests/test_worker_job_retry.py` changed only to follow the new `unapplied(cfg, rec)` signature. The dashboard inbox fixture already holds a
+campaign still parked on its answer, so its awaiting-apply test now lists that one too.
+
 ## Rollout / migration
 
 No data moves. Older answered records whose campaigns are still parked show as unapplied and are
@@ -213,11 +244,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

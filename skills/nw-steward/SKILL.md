@@ -94,7 +94,7 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    `nw escalations answer <id> --choose <n> --human-said "<their words>" --by steward:<P>
    --yes` (or `--text "…"`). When mail says the record was answered (on the dashboard, say),
    follow *Answered escalations* (an answer that counts: do not ask again): without a campaign its carrier applies it; with one, the
-   conductor does. When the question no longer applies, run `nw escalations withdraw <id> --reason "…"
+   conductor does (`carried out by: conductor`): you do not apply it, also when you asked. When the question no longer applies, run `nw escalations withdraw <id> --reason "…"
    --from steward:<P> --yes`.
    **Deferring a parked campaign:** when a parked campaign needs the human, run
    `nw queue escalate <cid> --defer --question "…" --fact "…" --from steward:<P> --yes`
@@ -167,6 +167,8 @@ the `--resume` command it names, once; never relaunch or stop yourself.
   nothing to do: `nw escalations applied <id> --by <you> --result "…" --yes`. If it cannot be
   done, open a new escalation and record that as the result. A part that only the conductor may
   do is sent to it as a `request` naming the ESC id.
+- A record with a campaign says `carried out by: conductor` (SPEC-0821): the conductor applies
+  it, and you do not, also when you asked.
 
 ## Orders you own (SPEC-0760)
 

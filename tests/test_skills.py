@@ -796,6 +796,36 @@ def test_who_carries_out_an_answer_spec_0766():
     assert "reminder" in conduct and "apply_remind_s" in conduct
 
 
+def test_the_conductor_applies_a_campaign_answer_spec_0821():
+    steward, conduct = map(_skill, ("nw-steward", "nw-conduct"))
+    raw = (REPO_SKILLS_DIR / "nw-conduct" / "SKILL.md").read_text(encoding="utf-8")
+    (row,) = [r for r in raw.splitlines() if _ev(r).startswith("| `escalation_answered`")]
+    first, rest = row.split("**An event without a campaign (SPEC-0704)**", 1)
+    for part in ("**An event with a campaign**", "always has `data.carrier` `conductor`",
+                 "also when a steward asked (`by`, `data.askers`)",
+                 "`no_action` for that reason is wrong"):
+        assert part in first, part
+    assert "A `steward:<P>` carrier: do nothing" in rest
+    answered = raw.split("## Answered escalations (SPEC-0766)")[1].split("\n## ")[0]
+    flat = " ".join(answered.split())
+    for part in (
+            "when you are the carrier of a record without a campaign, record that as the result",
+            "(`carried out by:` names you) of a record without a campaign, record the result",
+            "A record **with a campaign** (SPEC-0821) is always yours: move the campaign and "
+            "record nothing",
+            "`nw escalations applied` only when the answer keeps the campaign parked",
+            "while it is still parked on that record",
+            "refused once the campaign left the park or a newer question was opened",
+            "`agentic.escalations.apply_remind_s` without a campaign, `park_apply_remind_s` "
+            "with one",
+            "for a campaign record only when the answer keeps it parked"):
+        assert part in flat, part
+    flat = " ".join(steward.split())
+    for part in ("`carried out by: conductor`", "you do not apply it, also when you asked",
+                 "the conductor applies it, and you do not, also when you asked"):
+        assert part in flat, part
+
+
 def test_explore_skill_describes_the_sketch_and_its_example_is_valid():      # SPEC-0791
     text = (REPO_SKILLS_DIR / "nw-explore" / "SKILL.md").read_text(encoding="utf-8")
     flat = " ".join(text.split())

@@ -1735,7 +1735,7 @@ def test_the_answer_writes_the_apply_block_and_mails_the_carrier(subj):
     cfg = subj
     _loose(cfg, frm="conductor", project="Meta-Tools", carrier="steward:Meta-Tools")
     _, rec = _answer(cfg, choose="1", origin=_DASH)
-    assert rec["answer"]["origin"] == _DASH and ESC.unapplied(rec)
+    assert rec["answer"]["origin"] == _DASH and ESC.unapplied(cfg, rec)
     assert rec["apply"] == {"raised": 0, "raised_at": None, "applied_at": None,
                             "applied_by": None, "result": None}
     (mail,) = M.read_inbox(cfg, "steward:Meta-Tools")          # the carrier did not ask
@@ -1743,6 +1743,7 @@ def test_the_answer_writes_the_apply_block_and_mails_the_carrier(subj):
     assert ('nw escalations applied ESC-0001 --by steward:Meta-Tools --result "…" --yes'
             in mail["text"])
     assert "steward that asked applies it" not in mail["text"]
+    assert "carried out by: steward:Meta-Tools\n" in mail["text"]                 # SPEC-0821
     (ev,) = E.read_since(cfg, 0, types=["escalation_answered"])
     assert ev["data"]["carrier"] == "steward:Meta-Tools"
 
@@ -1752,10 +1753,209 @@ def test_a_campaign_answer_has_no_apply_block(subj):
     _parked(cfg)
     _esc(cfg, frm="steward:Meta-Tools")
     _, rec = _answer(cfg, choose="1")
-    assert "apply" not in rec and "carrier" not in rec and ESC.carrier_of(rec) is None
+    assert "apply" not in rec and rec["carrier"] == "conductor"
     (mail,) = M.read_inbox(cfg, "steward:Meta-Tools")
-    assert "The conductor applies it." in mail["text"] and "applied ESC" not in mail["text"]
+    assert "carried out by: conductor\nThe conductor applies it; you do not need to." \
+        in mail["text"]
+    assert "applied ESC" not in mail["text"]
     assert mail["text"].endswith("check: nw escalations show ESC-0001")
+
+
+# ---- a campaign's answer (SPEC-0821) -----------------------------------------------------
+
+def _parked_answer(cfg, **answer):
+    """A steward-asked campaign record, answered; the campaign stays parked."""
+    _parked(cfg)
+    _esc(cfg, frm=STEWARD)
+    return _answer(cfg, **(answer or {"choose": "1"}))[1]
+
+
+def _stored(cfg, esc_id="ESC-0001"):
+    return json.loads((ESC.escalations_dir(cfg) / f"{esc_id}.json").read_text())
+
+
+def _after(rec, seconds):
+    return dt.datetime.fromisoformat(rec["answered_at"]) + dt.timedelta(seconds=seconds)
+
+
+def test_the_conductor_carries_a_campaign_record_a_steward_asked(subj):
+    cfg = subj
+    _parked(cfg)
+    opened = _esc(cfg, frm=STEWARD)
+    assert ESC.carrier_of(opened) == "conductor" == _stored(cfg)["carrier"]
+    assert ESC.carrier_of({**opened, "carrier": STEWARD}) == "conductor"
+    assert ESC.actor(opened) == "the conductor"
+    _, rec = _answer(cfg, choose="1")
+    assert _stored(cfg)["carrier"] == "conductor"
+    (ev,) = _events(cfg, "escalation_answered")
+    assert ev["data"]["carrier"] == "conductor" and ev["data"]["askers"] == [STEWARD]
+
+
+def test_an_older_campaign_record_gets_the_carrier_and_counts(subj):
+    cfg = subj
+    _parked(cfg)
+    _esc(cfg, frm=STEWARD)
+    ESC._mutate(cfg, "ESC-0001", lambda r: r.pop("carrier"))
+    assert ESC.read(cfg, "ESC-0001")["carrier"] == "conductor"       # still open
+    _answer(cfg, choose="1")
+    path = ESC.escalations_dir(cfg) / "ESC-0001.json"
+    path.write_text(json.dumps({k: v for k, v in _stored(cfg).items() if k != "carrier"}))
+    old = ESC.read(cfg, "ESC-0001")
+    assert "carrier" not in old and ESC.carrier_of(old) == "conductor"
+    assert ESC.unapplied(cfg, old)
+
+
+def _resume(cfg):
+    st = _state(cfg)
+    st.update(state="IMPLEMENTING", park=None)
+    S.write_state(cfg, CID, st)
+
+
+def _other_reason(cfg):
+    st = _state(cfg)
+    st["park"]["reason"] = "loop_exhausted"
+    S.write_state(cfg, CID, st)
+
+
+def _later_park(cfg):
+    st = _state(cfg)
+    st["park"]["since"] = "2999-01-01T00:00:00+00:00"
+    S.write_state(cfg, CID, st)
+
+
+def _hold(cfg, by):
+    st = _state(cfg)
+    st["park"]["park_request"] = {"reason": "human", "detail": "mine", "at": S.now_iso(),
+                                  "by": by}
+    S.write_state(cfg, CID, st)
+
+
+def _garble(cfg):
+    (S.campaign_dir(cfg, CID) / "state.json").write_text("{nope")
+
+
+@pytest.mark.parametrize("move", [
+    _resume, _other_reason, _later_park, lambda c: _hold(c, "human"),
+    lambda c: _esc(c, question="and now?"), _garble,
+], ids=["resumed", "other-reason", "parked-again", "human-hold", "newer-question",
+        "unreadable"])
+def test_a_campaign_answer_is_unapplied_only_while_parked_on_it(subj, calls, move):
+    cfg = subj
+    rec = _parked_answer(cfg)
+    assert ESC.unapplied(cfg, rec)
+    move(cfg)
+    assert not ESC.unapplied(cfg, ESC.read(cfg, "ESC-0001"))
+    assert ESC.apply_due(cfg, _after(rec, 3600)) == []
+    with pytest.raises(ValueError, match="not waiting for this answer"):
+        ESC.plan_applied(cfg, "ESC-0001", result="done", by="conductor", env={})
+
+
+def test_an_agents_hold_does_not_hide_the_answer(subj):
+    cfg = subj
+    rec = _parked_answer(cfg)
+    _hold(cfg, "conductor")
+    assert ESC.unapplied(cfg, rec)
+
+
+def test_apply_due_reminds_the_conductor_of_a_parked_answer(subj, calls):
+    cfg = subj
+    rec = _parked_answer(cfg)
+    before = {a: len(M.read_inbox(cfg, a)) for a in ("human", STEWARD, "conductor")}
+    events, notified = len(_events(cfg, "message")), len(calls)
+    assert ESC.apply_due(cfg, _after(rec, 299)) == []
+    due = _after(rec, 300)
+    assert ESC.apply_due(cfg, due) == [{"id": "ESC-0001", "carrier": "conductor"}]
+    assert ESC.apply_due(cfg, due) == []
+    assert ESC.apply_due(cfg, due + dt.timedelta(seconds=299)) == []
+    assert len(ESC.apply_due(cfg, due + dt.timedelta(seconds=300))) == 1
+    mails = M.read_inbox(cfg, "conductor")[before["conductor"]:]
+    assert len(mails) == 2
+    assert (mails[0]["kind"], mails[0]["from"], mails[0]["campaign"]) == (
+        "info", "conductor", CID)
+    for part in ("ESC-0001", "chose 1 (yes)", "still parked human_decision",
+                 "nw escalations show ESC-0001", "leaves it parked",
+                 "nw escalations applied ESC-0001 --by conductor"):
+        assert part in mails[0]["text"], part
+    new = _events(cfg, "message")[events:]
+    assert [e["campaign"] for e in new] == [CID, CID]
+    assert _stored(cfg)["park_remind"]["raised"] == 2 and "apply" not in _stored(cfg)
+    for a in ("human", STEWARD):
+        assert len(M.read_inbox(cfg, a)) == before[a], a
+    assert len(calls) == notified
+
+
+def test_concurrent_followers_claim_a_parked_answer_once(subj, monkeypatch):
+    cfg = subj
+    rec = _parked_answer(cfg)
+    due = _after(rec, 300)
+    stale = ESC.list_all(cfg, "answered")           # both followers listed it before a claim
+    monkeypatch.setattr(ESC, "list_all", lambda c, status=None: stale)
+    assert len(ESC.apply_due(cfg, due)) == 1 and ESC.apply_due(cfg, due) == []
+
+
+@pytest.mark.parametrize("settings,campaign,loose", [
+    ({"park_apply_remind_s": 0}, 0, 1),
+    ({"apply_remind_s": 0}, 1, 0),
+    ({"park_apply_remind_s": "soon"}, 1, 1),
+    ({"apply_remind_s": "soon", "park_apply_remind_s": 0}, 0, 1),
+])
+def test_each_reminder_setting_rules_only_its_own_records(subj, settings, campaign, loose):
+    cfg = subj
+    cfg["agentic"]["escalations"] = settings
+    rec = _parked_answer(cfg)
+    _loose(cfg, frm="conductor")
+    _answer(cfg, "ESC-0002", choose="1")
+    got = [r["id"] for r in ESC.apply_due(cfg, _after(rec, 7200))]
+    assert got.count("ESC-0001") == campaign and got.count("ESC-0002") == loose
+
+
+def test_a_park_setting_that_is_not_a_number_counts_as_300(subj):
+    cfg = subj
+    cfg["agentic"]["escalations"] = {"park_apply_remind_s": "soon"}
+    rec = _parked_answer(cfg)
+    assert ESC.apply_due(cfg, _after(rec, 299)) == []
+    assert len(ESC.apply_due(cfg, _after(rec, 300))) == 1
+
+
+def test_applied_ends_the_reminders_of_a_parked_answer(subj):
+    cfg = subj
+    rec = _parked_answer(cfg)
+    ESC.apply_applied(cfg, ESC.plan_applied(cfg, "ESC-0001", result="stays", by="conductor",
+                                            env={}))
+    block = _stored(cfg)["apply"]
+    assert (block["applied_by"], block["result"]) == ("conductor", "stays")
+    assert block["applied_at"] and not ESC.unapplied(cfg, ESC.read(cfg, "ESC-0001"))
+    assert ESC.apply_due(cfg, _after(rec, 7200)) == []
+    with pytest.raises(ValueError, match="already applied"):
+        ESC.plan_applied(cfg, "ESC-0001", result="again", by="conductor", env={})
+
+
+def test_applied_is_rechecked_when_the_campaign_moved_after_the_plan(subj):
+    cfg = subj
+    _parked_answer(cfg)
+    plan = ESC.plan_applied(cfg, "ESC-0001", result="stays", by="conductor", env={})
+    _resume(cfg)
+    before = _stored(cfg)
+    with pytest.raises(ValueError, match="not waiting for this answer"):
+        ESC.apply_applied(cfg, plan)
+    assert _stored(cfg) == before
+
+
+def test_a_reversal_of_a_campaign_answer_starts_over(subj):
+    cfg = subj
+    _parked(cfg)
+    _esc(cfg, recommend=1, topic="judgment")
+    later = ESC._until_s(ESC.read(cfg, "ESC-0001")["auto"]["due_at"], T0)
+    plan = ESC.plan_answer(cfg, "ESC-0001", auto=True, by="conductor",
+                           now=T0 + dt.timedelta(seconds=later + 1))
+    rec = ESC.apply_answer(cfg, plan)
+    assert len(ESC.apply_due(cfg, _after(rec, 300))) == 1
+    ESC.apply_applied(cfg, ESC.plan_applied(cfg, "ESC-0001", result="stays", by="conductor",
+                                            env={}))
+    assert {"park_remind", "apply"} <= set(_stored(cfg))
+    _, rec = _answer(cfg, choose="2")
+    assert not {"park_remind", "apply"} & set(_stored(cfg))
+    assert ESC.unapplied(cfg, rec)
 
 
 def test_a_reversal_makes_the_record_unapplied_again(subj):
@@ -1765,11 +1965,11 @@ def test_a_reversal_makes_the_record_unapplied_again(subj):
     when = T0 + dt.timedelta(seconds=later + 1)
     plan = ESC.plan_answer(cfg, "ESC-0001", auto=True, by="conductor", now=when)
     rec = ESC.apply_answer(cfg, plan)
-    assert rec["answer"]["origin"] == {"via": "auto"} and ESC.unapplied(rec)
+    assert rec["answer"]["origin"] == {"via": "auto"} and ESC.unapplied(cfg, rec)
     ESC.apply_applied(cfg, ESC.plan_applied(cfg, "ESC-0001", result="done", env={}))
-    assert not ESC.unapplied(ESC.read(cfg, "ESC-0001"))
+    assert not ESC.unapplied(cfg, ESC.read(cfg, "ESC-0001"))
     _, rec = _answer(cfg, choose="2")
-    assert ESC.unapplied(rec) and rec["apply"]["result"] is None
+    assert ESC.unapplied(cfg, rec) and rec["apply"]["result"] is None
 
 
 def test_apply_due_raises_to_the_carrier_once_per_interval(subj, calls):
@@ -1804,16 +2004,12 @@ def test_apply_due_mails_the_conductor_carrier(subj):
     assert M.read_inbox(cfg, "conductor")[-1]["from"] == "conductor"
 
 
-@pytest.mark.parametrize("case", ["campaign", "old", "disabled"])
+@pytest.mark.parametrize("case", ["old", "disabled"])
 def test_apply_due_mails_nobody(subj, case):
     cfg = subj
     if case == "disabled":
         cfg["agentic"]["escalations"] = {"apply_remind_s": 0}
-    if case == "campaign":
-        _parked(cfg)
-        _esc(cfg)
-    else:
-        _loose(cfg, frm="conductor")
+    _loose(cfg, frm="conductor")
     _answer(cfg, choose="1")
     if case == "old":
         ESC._mutate(cfg, "ESC-0001", lambda r: r.pop("apply"))

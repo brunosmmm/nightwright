@@ -339,7 +339,7 @@ def test_a_dashboard_answer_stores_its_origin_and_names_the_carrier(world):
     got = ESC.read(s.cfg, rec["id"])
     origin = got["answer"]["origin"]
     assert origin["via"] == "dashboard" and set(origin) == {"via", "login", "node", "node_ip"}
-    assert origin["login"] == "local" and ESC.human_decision(got)[0] and ESC.unapplied(got)
+    assert origin["login"] == "local" and ESC.human_decision(got)[0] and ESC.unapplied(s.cfg, got)
     (ev,) = [e for e in E.read_since(s.cfg, 0, types=["escalation_answered"])
              if e["data"]["escalation_id"] == rec["id"]]
     assert ev["data"]["carrier"] == "conductor"

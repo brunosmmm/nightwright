@@ -331,7 +331,7 @@ def test_after_an_answer_and_an_hour_three_new_losses_raise_a_second(two):
     ESC.apply_answer(aw.cfg, ESC.plan_answer(aw.cfg, esc["id"], choose="keep"))
     WK.apply_answered_escalations(aw.cfg)      # SPEC-0766: the queue records it as carried out
     done = ESC.read(aw.cfg, esc["id"])
-    assert not ESC.unapplied(done) and done["apply"]["applied_by"] == "queue"
+    assert not ESC.unapplied(aw.cfg, done) and done["apply"]["applied_by"] == "queue"
     _lose(aw, CID, 3, at=T0 + 1800)            # answered, but within the hour of escalated_at
     assert len(_worker_escalations(aw)) == 1
     _lose(aw, CID2, 3, at=T0 + 3700)           # past the hour: a second one
@@ -446,7 +446,7 @@ def test_off_disables_the_worker_once(two):
     assert all(w["enabled"] for w in WK.load(aw.cfg) if w["name"] != "b1")
     rec = ESC.read(aw.cfg, esc_id)
     assert rec["applied"] == "off" and rec["applied_at"]
-    assert not ESC.unapplied(rec) and rec["apply"]["applied_by"] == "queue"      # SPEC-0766
+    assert not ESC.unapplied(aw.cfg, rec) and rec["apply"]["applied_by"] == "queue"      # SPEC-0766
     before = WK.path(aw.cfg).read_bytes()
     mtime = WK.path(aw.cfg).stat().st_mtime_ns
     _tick(aw)                                   # applied once: the registry is not rewritten
@@ -517,7 +517,7 @@ def test_free_text_answer_is_skipped_with_a_note(two):
     assert len([n for n in EV.read_since(aw.cfg, types=["note"])
                 if esc["id"] in n["data"]["text"]]) == 1
     # SPEC-0766: nobody has acted on the text, so the carrier still has it to carry out
-    assert ESC.unapplied(ESC.read(aw.cfg, esc["id"]))
+    assert ESC.unapplied(aw.cfg, ESC.read(aw.cfg, esc["id"]))
     ESC.apply_applied(aw.cfg, ESC.plan_applied(aw.cfg, esc["id"], result="done",
                                                by="conductor", env={}))
     assert ESC.read(aw.cfg, esc["id"])["apply"]["applied_by"] == "conductor"
