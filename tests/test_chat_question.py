@@ -203,6 +203,37 @@ def test_one_record_covers_one_request_and_ids_come_first():
     assert _left(f"Should I ship (ESC-0002)?", [_rec("ESC-0001", "x", sessions=[])]) != []
 
 
+@pytest.mark.parametrize("closer", [
+    "Let me know which you prefer.", "Please confirm.", "Your call.", "That is up to you.",
+    "I need your answer.", "I am waiting for your reply.", "Please choose one.",
+    "Let me know whether to proceed.", "Tell me which option."])
+@pytest.mark.parametrize("gap", [" ", "\n\n"])
+def test_a_closer_is_part_of_the_question_it_closes(closer, gap):
+    ask = "Should I restart the runner tonight?"
+    assert [r.quote for r in CQ.find_requests(f"{ask}{gap}{closer}")] == [ask, closer]
+    assert _left(f"{ask}{gap}{closer}", [_rec("ESC-0001", "Restart the runner?")]) == []
+    assert _left(f"{ask} (ESC-0001){gap}{closer}", [_rec("ESC-0001", "x", sessions=[])]) == []
+    assert _left(f"{ask}{gap}{closer}", []) == [ask]           # only the question is quoted
+
+
+def test_closers_that_lead_name_an_id_or_stand_alone():
+    ask = "Should I restart the runner tonight?"
+    named = [_rec("ESC-0001", "x", sessions=[])]
+    assert _left(f"Please confirm. {ask} (ESC-0001)", named) == []
+    assert _left(f"{ask}\n\nPlease confirm ESC-0001.", named) == []       # its id goes along
+    assert _left("Please confirm (ESC-0001). Your call.", named) == []
+    assert _left("Your call. Please confirm.", named) == ["Your call."]   # alone: one question
+    assert CQ.uncovered([], named, SID) == []
+
+
+@pytest.mark.parametrize("second", [
+    "Should I tag?", "Can I go?", "Please confirm the tag.", "Please confirm `rm -r build`.",
+    "Let me know whether to push."])
+def test_a_short_second_question_is_no_closer(second):
+    ask = "Should I restart the runner tonight?"
+    assert _left(f"{ask} {second}", [_rec("ESC-0001", "Restart the runner?")]) == [second]
+
+
 # ---- the guard -------------------------------------------------------------------------------
 
 def test_the_clear_question_blocks_and_the_printed_command_files_it(env, monkeypatch, capsys):
@@ -254,6 +285,15 @@ def test_of_two_questions_with_one_filed_only_the_other_is_quoted(env, monkeypat
     file("Keep showing finished epics on the roadmap after a week?")
     reason = guard(monkeypatch, capsys, payload(env, "two_questions"))
     assert quoted(reason) == ["Do you want the conductor to restart the runner tonight?"]
+
+
+@pytest.mark.parametrize("message", [
+    "Should I ship A or B? (ESC-0001) Let me know which you prefer.",
+    "Should I ship the rename or keep the old name?\n\nPlease confirm."])
+def test_a_filed_question_with_a_closer_is_silent(env, monkeypatch, capsys, message):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
+    file("Ship the rename or keep the old name?")
+    assert guard(monkeypatch, capsys, payload(env, last_assistant_message=message)) is None
 
 
 def test_an_overlapping_record_of_another_session_or_a_closed_one_covers_nothing(

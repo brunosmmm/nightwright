@@ -133,6 +133,14 @@ def find_requests(message: str) -> list[Request]:
     return out
 
 
+# a sentence made of these alone ("Please confirm.") only asks for the answer to another one
+_ASKING = frozenset("""
+a am and answer are before call choice choose confirm decide decision do either first for go i if
+is it know let like me my need of ok okay on one option or please prefer proceed reply so tell
+that the then this to up waiting want way what whether which with would you your
+""".split())
+
+
 def content_words(text: str) -> set[str]:
     return {w for w in _WORD.findall(str(text or "").lower()) if w not in _STOP}
 
@@ -154,10 +162,27 @@ def _assign(edges: dict, taken: dict) -> None:
         place(i, set())
 
 
+def _is_closer(request: Request) -> bool:
+    return all(w in _ASKING for w in re.findall(r"[^\W_]+", _ESC.sub(" ", request.quote).lower()))
+
+
+def _fold(requests: list) -> list[Request]:
+    """A closer is no question of its own: it is part of the one before it (of the first one when
+    it leads), which takes the ids it names. Closers alone are one question."""
+    heads = [i for i, q in enumerate(requests) if not _is_closer(q)] or [0][:len(requests)]
+    out = {i: requests[i] for i in heads}
+    for i, q in enumerate(requests):
+        if i not in out:
+            head = max((h for h in heads if h < i), default=heads[0])
+            out[head] = out[head]._replace(ids=out[head].ids | q.ids)
+    return [out[h] for h in heads]
+
+
 def uncovered(requests: list, records: list, session_id: str) -> list[Request]:
     """The requests no open record covers. A record covers a request whose block names its id,
     or, when this session filed it, one with at least half of its content words in the record's
     question and options. One record covers at most one request, ids first."""
+    requests = _fold(requests)
     ids = {str(r.get("id")) for r in records}
     taken: dict = {}
     _assign({i: sorted(q.ids & ids) for i, q in enumerate(requests) if q.ids & ids}, taken)

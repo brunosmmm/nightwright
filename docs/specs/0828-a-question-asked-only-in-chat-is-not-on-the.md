@@ -285,7 +285,9 @@ pass (261 tests).
 - AC2: `::test_the_recorded_endings_without_a_request_are_silent`, `::test_a_courtesy_closer_is_silent`
 - AC3: `::test_a_record_named_by_id_covers_and_a_closed_one_does_not`,
   `::test_of_two_questions_with_one_filed_only_the_other_is_quoted`,
-  `::test_an_overlapping_record_of_another_session_or_a_closed_one_covers_nothing`
+  `::test_an_overlapping_record_of_another_session_or_a_closed_one_covers_nothing`,
+  `::test_a_filed_question_with_a_closer_is_silent`, `::test_a_closer_is_part_of_the_question_it_closes`,
+  `::test_closers_that_lead_name_an_id_or_stand_alone`, `::test_a_short_second_question_is_no_closer`
 - AC4: `::test_payloads_that_are_left_alone`, `::test_a_session_is_told_once_per_sentence`,
   `::test_agent_runs_and_the_conductor_address_are_silent`, `::test_the_registered_conductor_is_silent`,
   `::test_only_a_registered_project_is_checked_and_a_linked_worktree_is_one`
@@ -315,6 +317,11 @@ Built to the Design, with these details settled:
   `git_guard` (for the conductor registry). It reads the record files itself instead of loading
   `escalations`.
 - A folder outside any git repository belongs to no project.
+- A closer, a request made of asking words alone ("Please confirm.", "Let me know which you
+  prefer."), is no question of its own. It is part of the request before it, or of the first one
+  when it leads, which takes the ids it names; closers alone count as one question. Without this a
+  filed question followed by a closer would still block. A short sentence with any other word
+  ("Should I tag?") stays a question of its own.
 - The guard writes its decision straight to stdout, so it is listed as an exception in the rich
   output guard (`tests/test_rich_output_guard.py`, SPEC-0185).
 - `docs/specs/map/_records.yaml` is unchanged: the file of told sentences is bookkeeping of one
