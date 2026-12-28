@@ -573,7 +573,8 @@ def test_own_map_loads_and_holds_the_named_parts():
     outside = ["Claude, Cursor or Pi", "Test server", "Your repositories"]
     inner = ["Prompt builder", "Launcher", "Remote runs", "Sessions", "Run wrapper",
              "Private /tmp", "Run folder"]
-    assert set(by_name) == {*main, *outside, *inner, "Dependency cache"}
+    assert set(by_name) == {*main, *outside, *inner, "Dependency cache", "Work suggestions"}
+    assert by_name["Work suggestions"]["in"] == "Queue"
     assert by_name["Dependency cache"]["in"] == "Tests"
     for name in main:
         assert by_name[name]["kind"] == "part" and by_name[name]["in"] is None, name
@@ -909,7 +910,7 @@ def test_the_repositorys_own_list_of_records():
     data = found["records"]
     assert [r["name"] for r in data["records"]] == [
         "Idea", "Spec", "Queue item", "Question", "Agent run", "Step", "Test result", "Event",
-        "Skill load note"]
+        "Skill load note", "Work suggestion"]
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
     assert {r["name"]: (r["where"], r["fields"]) for r in data["records"]} == {
@@ -921,13 +922,15 @@ def test_the_repositorys_own_list_of_records():
         "Step": ("the item's ledger", ["what happened", "when, and by whom"]),
         "Test result": ("in the item's folder", ["command", "passed or failed"]),
         "Event": ("one stream for all items", ["what a person or agent should notice"]),
-        "Skill load note": ("one file per session", ["skill", "its text, as a fingerprint"])}
+        "Skill load note": ("one file per session", ["skill", "its text, as a fingerprint"]),
+        "Work suggestion": ("data folder", ["verdict and evidence", "hidden until, and by whom",
+                                            "spend today"])}
     assert data["links"] == [
         ["Idea", "Spec", "becomes"], ["Spec", "Queue item", "is built by"],
         ["Queue item", "Question", "may ask many"], ["Queue item", "Agent run", "has many"],
         ["Queue item", "Step", "has many"], ["Queue item", "Test result", "has many"],
-        ["Step", "Event", "some become"]]
-    assert data["rows"] == [["Idea", "Spec", "Queue item"],
+        ["Step", "Event", "some become"], ["Idea", "Work suggestion", "may be offered as"]]
+    assert data["rows"] == [["Idea", "Spec", "Queue item", "Work suggestion"],
                             ["Question", "Agent run", "Step", "Test result"], ["", "", "Event"],
                             ["Skill load note"]]
 

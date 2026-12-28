@@ -1,0 +1,22 @@
+{
+ "commits": [
+  {"subject": "Add the task store", "paths": ["pyproject.toml", "todo/__init__.py", "todo/store.py"]},
+  {"subject": "SPEC-0001: add, list and done commands", "paths": ["docs/specs/0001-add-and-list.md"]},
+  {"subject": "SPEC-0002: export the list as CSV", "paths": ["todo/export.py", "todo/cli.py", "docs/specs/0002-export-csv.md"]},
+  {"subject": "Draft SPEC-0003 on due dates", "paths": ["docs/specs/0003-due-dates.md"]}
+ ],
+ "ideas": [
+  {"id": "IDEA-1", "expect": "already_built", "title": "Add a task from the command line", "summary": "I want to type `todo add \"buy milk\"` and have the task saved."},
+  {"id": "IDEA-2", "expect": "already_built", "title": "Export the tasks to a spreadsheet", "summary": "A command that writes every task as CSV, so it opens in a spreadsheet."},
+  {"id": "IDEA-3", "expect": "already_built", "title": "Mark a task as done", "summary": "`todo done 3` should mark task 3 as finished and keep it in the list."},
+  {"id": "IDEA-4", "expect": "still_wanted", "title": "Delete a task", "summary": "`todo remove 3` removes a task that was added by mistake."},
+  {"id": "IDEA-5", "expect": "still_wanted", "title": "Due dates on tasks", "summary": "`todo add --due 2030-01-01` stores a due date and `list` shows it."},
+  {"id": "IDEA-6", "expect": "still_wanted", "title": "Search tasks by a word", "summary": "`todo find milk` prints only the tasks whose title holds the word."},
+  {"id": "IDEA-7", "expect": "partly_built", "title": "Filter the list by state", "summary": "`todo list --done` shows only finished tasks and `todo list --open` only unfinished ones."},
+  {"id": "IDEA-8", "expect": "partly_built", "title": "Export as CSV or JSON", "summary": "`todo export --format csv` and `todo export --format json`."},
+  {"id": "IDEA-9", "expect": "partly_built", "title": "Refuse bad task titles", "summary": "Adding a task is refused when the title is empty and when it is longer than 80 characters."},
+  {"id": "IDEA-10", "expect": "unclear", "title": "Make it nicer for the team", "summary": "It should work better for how we do things."},
+  {"id": "IDEA-11", "expect": "unclear", "title": "Fix the thing from the call", "summary": "Sam mentioned it; sort it out the way we discussed."},
+  {"id": "IDEA-12", "expect": "unclear", "title": "Improve it", "summary": "Some of this could be better."}
+ ]
+}

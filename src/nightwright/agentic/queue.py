@@ -8926,6 +8926,12 @@ def _refresh_ordering(cfg, pool: StepPool, progress) -> None:
     ordering_store.on_tick(cfg, pool, progress)
 
 
+def _suggest_tick(cfg, pool: StepPool) -> None:
+    """SPEC-0829: the idle clock of the work suggestions and, when idle, one backlog check."""
+    from . import suggest
+    suggest.on_tick(cfg, pool)
+
+
 def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, own: bool,
           draining: bool = False):
     if not pool.adopted:
@@ -8934,6 +8940,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     _harvest(pool, report)            # finished steps first: their slots are free this tick
     ctx.progress()
     _refresh_ordering(cfg, pool, ctx.progress)      # SPEC-0751: before admission and any slot grant
+    _suggest_tick(cfg, pool)                        # SPEC-0829
     flying = pool.ids()
     agent = pool.slot_flights()                  # SPEC-0772: the flights that hold a slot
     window = draining and pool.restart_window_open()             # SPEC-0678: asked once a tick
@@ -11824,13 +11831,15 @@ def _spec_reasons(cfg, specs_dir, fm: dict, status: str, prev, project=None) -> 
     return reasons or [{"code": "ready", "text": "accepted, dependencies met, never queued"}]
 
 
-def unqueued_view(cfg, project=None, statuses=None) -> dict:
+def unqueued_view(cfg, project=None, statuses=None, idea_states=None) -> dict:
     """SPEC-0356 `nw.queue.unqueued.v1`: accepted/proposed/draft specs (internal and outbound, no
     epics or policies) and SPECCED/INCUBATE ideas that no campaign references in a non-terminal
     state or MERGED, each with the reasons it is not queued and the command that would queue it.
     A SPECCED idea collapses into its spec's row, is omitted when its spec exists but is not a
-    candidate, and is listed `spec-missing` only when its spec is not found."""
+    candidate, and is listed `spec-missing` only when its spec is not found. `idea_states`
+    (SPEC-0829) replaces the idea states listed."""
     statuses = tuple(statuses or UNQUEUED_STATUSES)
+    idea_states = tuple(idea_states or ("SPECCED", "INCUBATE"))
     sts = store.list_campaigns(cfg, include_terminal=True)
     by_spec: dict = {}
     by_idea: dict = {}
@@ -11894,7 +11903,7 @@ def unqueued_view(cfg, project=None, statuses=None) -> dict:
         listed[sid] = row
     for t in _ideas_or_empty(cfg):
         state = t.state or ""
-        if state not in ("SPECCED", "INCUBATE"):
+        if state not in idea_states:
             continue
         iid = (t.properties.get("ID") or "").strip() or t.id
         iproj = idea_project(t)          # no :PROJECT: = INTERNAL_PROJECT (spec_scope)

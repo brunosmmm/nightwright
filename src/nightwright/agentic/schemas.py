@@ -202,7 +202,10 @@ RUNNER_KINDS = {"start": ("pid", "argv", "interval_s"),
                 "restart": ("id", "phase"),                       # SPEC-0375
                 "ordering_scout": ("project", "asked", "files", "needs", "cost_usd", "status",
                                    "error"),                      # SPEC-0757
-                "ordering_scout_failed": ("error",)}
+                "ordering_scout_failed": ("error",),
+                "suggest_check": ("candidate", "project", "verdict", "cost_usd", "status",
+                                  "error"),                        # SPEC-0829
+                "suggest_failed": ("error",)}
 
 
 def required_keys(etype: str, payload: dict | None = None) -> tuple[str, ...]:

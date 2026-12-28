@@ -82,6 +82,7 @@ class RunRequest:
     session_backend: str | None = None          # the backend the session belongs to
     private_tmp: bool = False                   # SPEC-0713: mount `env["TMPDIR"]` over /tmp
     no_tools: bool = False                      # SPEC-0757: claude: no built-in or MCP tool
+    tools: tuple = ()                           # SPEC-0829: claude: only these, and no MCP tool
 
 
 # SPEC-0556: backends whose persona sessions may be resumed, each only after a real resume was
@@ -233,6 +234,8 @@ def build_argv(req: RunRequest, stream: bool = True) -> list[str]:
         argv.append("--restricted")
     if req.no_tools:                            # SPEC-0757: `read_only` leaves the file tools on
         argv += ["--tools", "", "--strict-mcp-config"]
+    elif req.tools:                             # SPEC-0829: `allowed_tools` only grants
+        argv += ["--tools", ",".join(req.tools), "--strict-mcp-config"]
     return argv
 
 

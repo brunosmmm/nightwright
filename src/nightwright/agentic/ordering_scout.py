@@ -7,7 +7,6 @@ held, without waiting, for a whole call. The scout never takes the ordering lock
 from __future__ import annotations
 
 import datetime as dt
-import fcntl
 import hashlib
 import json
 import math
@@ -15,9 +14,9 @@ import os
 import posixpath
 import secrets
 import threading
-from contextlib import contextmanager
 from pathlib import Path
 
+from . import metered as M
 from . import ordering as O
 from . import queue as Q
 from . import runner as R
@@ -158,32 +157,8 @@ def _save(cfg, doc: dict) -> None:
     store._atomic_write(cache_path(cfg), json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
 
 
-def _acquire(cfg, name: str, wait: bool = True) -> int | None:
-    """The held lock's fd of `<data_dir>/<name>`; None when not `wait` and it is held. Closing
-    the fd releases the lock."""
-    path = Path(cfg["data_dir"]) / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-    except BlockingIOError:
-        os.close(fd)
-        return None
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
-
-
-@contextmanager
-def _flock(cfg, name: str, wait: bool = True):
-    """Hold the lock; yields False, without it, when not `wait` and it is held."""
-    fd = _acquire(cfg, name, wait)
-    try:
-        yield fd is not None
-    finally:
-        if fd is not None:
-            os.close(fd)
+_acquire = M.acquire
+_flock = M.flock
 
 
 def text_key(entry: dict) -> str:
@@ -344,20 +319,12 @@ def _today() -> str:
     return dt.date.today().isoformat()                  # the local day
 
 
-def _spent(doc: dict, today: str) -> float:
-    return float(doc["spend"]["usd"]) if doc["spend"].get("date") == today else 0.0
+_spent = M.spent
 
 
 def _reserve(cfg, settings: dict, today: str) -> bool:
     """Add `call_usd` to today's spend, unless that would pass `daily_usd`."""
-    with _flock(cfg, LOCK):
-        doc = load(cfg)
-        total = round(_spent(doc, today) + settings["call_usd"], 6)
-        if total > settings["daily_usd"]:
-            return False
-        doc["spend"] = {"date": today, "usd": total}
-        _save(cfg, doc)
-    return True
+    return M.reserve(cfg, LOCK, load, _save, settings["call_usd"], settings["daily_usd"], today)
 
 
 def _current(cfg) -> dict:
@@ -374,9 +341,7 @@ def _record(cfg, settings, today, work, cost, files, needs, release=None) -> Non
         if release:
             release()
         doc = load(cfg)
-        if cost is not None and doc["spend"].get("date") == today:
-            doc["spend"]["usd"] = round(
-                max(0.0, _spent(doc, today) - settings["call_usd"] + cost), 6)
+        M.settle(doc, settings["call_usd"], cost, today)
         if files or needs:
             live = work["live"]
             doc["files"] = {k: v for k, v in {**doc["files"], **files}.items() if k in live}

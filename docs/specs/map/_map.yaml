@@ -14,6 +14,8 @@ rows:              # view -> rows of entry names, ~ for an empty place (SPEC-080
     - [Prompt builder, Launcher, Remote runs]
     - [Sessions, Run wrapper, Test server]
     - ["Private /tmp", "Claude, Cursor or Pi", Run folder]
+  Queue:
+    - [Ideas and specs, Work suggestions, Launcher]
 quiet:             # uses [from, to] drawn only when one of the two is selected
   - [Agent runs, Command line and terminal app]
   - [Command line and terminal app, Tests]

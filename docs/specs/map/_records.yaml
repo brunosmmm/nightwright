@@ -28,6 +28,9 @@ records:
   - name: Skill load note
     where: one file per session
     fields: [skill, "its text, as a fingerprint"]
+  - name: Work suggestion
+    where: data folder
+    fields: [verdict and evidence, "hidden until, and by whom", spend today]
 links:
   - [Idea, Spec, becomes]
   - [Spec, Queue item, is built by]
@@ -36,8 +39,9 @@ links:
   - [Queue item, Step, has many]
   - [Queue item, Test result, has many]
   - [Step, Event, some become]
+  - [Idea, Work suggestion, may be offered as]
 rows:
-  - [Idea, Spec, Queue item]
+  - [Idea, Spec, Queue item, Work suggestion]
   - [Question, Agent run, Step, Test result]
   - [~, ~, Event]
   - [Skill load note]

@@ -18,6 +18,7 @@ owns:
   - src/nightwright/agentic/provenance.py
   - src/nightwright/agentic/ordering*.py
   - src/nightwright/agentic/order_*.py
+  - src/nightwright/agentic/metered.py
   - src/nightwright/agentic/orders.py
   - src/nightwright/agentic/spec_review.py
   - src/nightwright/agentic/spec_write.py

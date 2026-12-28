@@ -2,7 +2,7 @@
 id: SPEC-0829
 title: "Suggest what to queue when the system is idle"
 short_title: "Suggest work when idle"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -233,6 +233,20 @@ pictures:
   hidden until and by whom, spend today), with the link `[Idea, Work suggestion, may be offered
   as]` and a place in the first row.
 
+### As shipped (2026-12-28)
+
+Built to the Design; the picture above holds. Where the Design left a point open:
+
+- "The queue is paused" means the account usage pause or temp-disk pressure; there is no other
+  queue-wide pause.
+- The shared lock and spend helpers are in `agentic/metered.py`, used by the order scout too.
+- A `needs:` note on the source idea of an accepted spec also leaves that spec out. An unclosed
+  note is unmet. A note that names no id, in a summary with no `Split from`, blocks nothing.
+- The command also names projects that cannot be checked (no repository, another runner).
+- A tick that fails journals `suggest_failed` once until the error changes, not every tick.
+- A check checkout whose git registration is gone is made again.
+- `tests/test_system_map.py` lists the new part and record the Map changes add.
+
 ## Alternatives considered
 
 - **Show candidates unchecked, marked so** — most old ideas would be offered, built ones included.
@@ -245,29 +259,29 @@ pictures:
 
 ## Acceptance criteria
 
-- [ ] `nw queue suggest` leaves the queue, the ideas, the specs and the store unchanged and calls no
+- [x] `nw queue suggest` leaves the queue, the ideas, the specs and the store unchanged and calls no
       model; its text and `nw.queue.suggest.v1` JSON show the idle state, at most five entries with
       reasons, verdict, evidence and next command, the counts and the problems.
-- [ ] Idle needs 10 minutes of: a free campaign slot, no admissible `QUEUED` campaign, no `WAITING`
+- [x] Idle needs 10 minutes of: a free campaign slot, no admissible `QUEUED` campaign, no `WAITING`
       campaign and no pause; any of these, or an unwatched gap over 5 minutes, restarts the clock.
-- [ ] Candidates are exactly those of §5: post-merge checks, review follow-ups, items with a past or
+- [x] Candidates are exactly those of §5: post-merge checks, review follow-ups, items with a past or
       live campaign, an unmet dependency or `needs:` note or an open question, and accepted specs of
       a closed source idea are absent; `nw queue unqueued` output is unchanged.
-- [ ] No unchecked, stale or `unclear` candidate is listed; `already_built` with no commit on the
+- [x] No unchecked, stale or `unclear` candidate is listed; `already_built` with no commit on the
       base and no `done` spec other than the candidate is treated as `unclear`; already built
       candidates appear only as close.
-- [ ] A check's argv carries `--tools Read,Grep,Glob` and `--strict-mcp-config`, it runs in a
+- [x] A check's argv carries `--tools Read,Grep,Glob` and `--strict-mcp-config`, it runs in a
       detached checkout of the base with the per-call budget and timeout, and the argv of other
       requests is unchanged.
-- [ ] A verdict is reused until the candidate's text or a named or cited file changes on the base.
-- [ ] No check starts while not idle or past `daily_usd`; a call of unknown cost counts as
+- [x] A verdict is reused until the candidate's text or a named or cited file changes on the base.
+- [x] No check starts while not idle or past `daily_usd`; a call of unknown cost counts as
       `call_usd`; `daily_usd: 0` makes none; a failed check is not retried that day; the tick does
       not wait for a check and survives its errors.
-- [ ] Order follows the five facts of §8 and then age, with at most five entries and three per
+- [x] Order follows the five facts of §8 and then age, with at most five entries and three per
       project; only projects with queue work in the last 30 days or switched `on` appear.
-- [ ] `hide` removes an entry for 14 days, `hide --never` until its text changes, `unhide` restores
+- [x] `hide` removes an entry for 14 days, `hide --never` until its text changes, `unhide` restores
       it; `hide` and `unhide` are refused inside an agent run.
-- [ ] On the labeled sample the real model marks no already built item as still wanted or partly
+- [x] On the labeled sample the real model marks no already built item as still wanted or partly
       built, matches at least 10 of the 12 labels and stays within `call_usd` on each.
 
 ## Test plan
@@ -299,6 +313,43 @@ pictures:
 - **Regression guard:** `tests/test_order_scout.py`, `tests/test_order_scout_integration.py`,
   `tests/test_agentic_runner.py` and the existing tests of `unqueued_view` pass unchanged.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q` on `tests/test_queue_suggest.py`, `tests/test_queue_suggest_integration.py`,
+`tests/test_order_scout.py`, `tests/test_order_scout_integration.py`,
+`tests/test_agentic_runner.py`, `tests/test_agentic_queue_visibility.py`,
+`tests/test_system_map.py` and `tests/test_test_waits.py` passed; `python3 tools/test_tiers.py
+--check` and `python3 tools/system_map.py` exit 0. The affected tests were left to gating.
+
+- AC1: `tests/test_queue_suggest_integration.py::test_checks_only_when_idle_and_lists_without_writing`
+- AC2: `tests/test_queue_suggest.py::test_idle_clock`, `::test_busy_causes`
+- AC3: `tests/test_queue_suggest.py::test_candidate_filters`,
+  `::test_need_that_names_another_line_is_unmet_until_done`
+- AC4: `tests/test_queue_suggest.py::test_already_built_needs_proof`,
+  `::test_limits_and_next_to_check`,
+  `tests/test_queue_suggest_integration.py::test_stale_entry_leaves_the_list`,
+  `::test_close_entry_and_its_command`
+- AC5: `tests/test_queue_suggest.py::test_request_and_argv`,
+  `::test_check_checkout_follows_the_base_and_is_made_again`, and the first test of AC1
+- AC6: `tests/test_queue_suggest.py::test_cache_staleness`
+- AC7: `tests/test_queue_suggest_integration.py::test_no_check_past_the_daily_limit_or_with_a_bad_setting`,
+  `::test_failed_check_is_not_retried_that_day`,
+  `::test_one_check_at_a_time_without_blocking_and_not_while_busy`,
+  `::test_tick_survives_errors_and_queue_tick_calls_it`,
+  `tests/test_queue_suggest.py::test_spend_limit`
+- AC8: `tests/test_queue_suggest.py::test_rank_order`, `::test_ranking_facts_from_the_repository`,
+  `::test_unblocks_counts_dependants_waits_and_remainder_lines`, `::test_open_epic_members`,
+  `::test_limits_and_next_to_check`, `::test_suggested_projects`
+- AC9: `tests/test_queue_suggest.py::test_hide_never_and_unhide`,
+  `tests/test_queue_suggest_integration.py::test_hide_commands_and_refusal_inside_an_agent_run`
+- AC10: `uv run python tests/fixtures/queue_suggest/run_sample.py`, model `sonnet`
+  (claude-sonnet-5-6): 12 of 12 labels matched, no already built item marked wanted, total $0.26,
+  highest call $0.028. Every run's init event listed `Glob`, `Grep`, `Read`, `StructuredOutput` and
+  no MCP server. A first run matched 11 of 12: the sample repository had no packaging file, so the
+  model rightly found no `todo` command; the file was added and all 12 ran again.
+  Verdicts per item: IDEA-1 to 3 `already_built`, 4 to 6 `still_wanted`, 7 to 9 `partly_built`,
+  10 to 12 `unclear`.
+
 ## Rollout / migration
 
 No migration. Checking starts with the first runner running the new code, at most `daily_usd` per
@@ -319,11 +370,11 @@ day, and only after 10 idle minutes. `agentic.suggest.daily_usd: 0` turns it off
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; the live sample run performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; the live sample run performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 
