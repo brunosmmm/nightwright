@@ -59,6 +59,17 @@ def registered_projects(cfg) -> list[str]:
     return sorted(set(known_projects(cfg)) | set(outbox.keys()) | {INTERNAL_PROJECT})
 
 
+def develops_nw(cfg) -> bool:
+    """SPEC-0861: only the YAML boolean `true` says so. With `project_shown`, the one reader."""
+    return cfg.get("develops_nw") is True
+
+
+def project_shown(cfg, name) -> bool:
+    """SPEC-0861: whether listings show the project: all but nightwright's own, which only its
+    developers see. For listings only: routing uses `registered_projects`."""
+    return name != INTERNAL_PROJECT or develops_nw(cfg)
+
+
 def _outbound_flag(entry) -> bool:
     """True when outbox entry has a non-empty repo_path (SPEC-0137)."""
     if not isinstance(entry, dict):

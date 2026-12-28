@@ -34,6 +34,7 @@ function snap(over = {}) {
   return {
     schema: "nw.dashboard.v1", generated_at: "2026-11-04T10:00:00+00:00", rev: "r1",
     health: {
+      develops_nw: true,                /* SPEC-0861: the code notices show */
       runner: { lease: { held: true, pid: 11, host: "box", stale: false, heartbeat_age_s: 4 }, runner_code: { stale: false }, draining: false },
       conductor: { pid: 22, lag: 0 }, stewards: [], herdr_watch: null,
     },
@@ -7049,4 +7050,97 @@ test("SPEC-0816 foldCalm and the page: parked cards over capacity are all drawn,
   const mixed = await homePage(hsnap({ active: busyItems(3), conductor_handling: parks }));
   assert.equal(cardIds(mixed).length, 40, "every parked card, no running one");
   assert.ok(mixed.text("h-body").includes("+ 3 more running"), mixed.text("h-body"));
+});
+
+/* ---- SPEC-0861: nw's own code notices are for its developers ---- */
+
+const UPDATE = "nw is updating; new work starts shortly";
+/* what the shared header, the home header and the runner details say for one `health` */
+async function notices(dev, runner, more = {}) {
+  const base = hsnap().health;
+  const health = { ...base, ...more, runner: runner === undefined ? base.runner : { ...base.runner, ...runner } };
+  if (dev === null) delete health.develops_nw;
+  else health.develops_nw = dev;
+  const body = hsnap({ health });
+  const home = await homePage(body);
+  const headline = home.text("reason");
+  const color = () => ["green", "amber", "red", "grey"].filter((c) => home.doc.getElementById("dot").classList.contains(c)).join();
+  const homeColor = color(), wraps = home.doc.getElementById("reason").classList.contains("whole");
+  home.trigger("runner:", "h-strip").click();
+  const details = home.text("h-pv");
+  home.location.hash = "#/flow";
+  home.app.route();
+  await home.clock.advance(1000, settle);
+  return { headline, homeColor, wraps, details, header: home.text("reason"), headerColor: color(),
+           level: APP.healthLevel(body, "ok") };
+}
+
+test("SPEC-0861: stale code, Code and herdr watch show to nw's developers only", async () => {
+  const stale = { runner_code: { stale: true } };
+  for (const dev of [false, null]) {
+    const n = await notices(dev, stale);
+    assert.deepEqual([n.headline, n.header, n.level, n.homeColor, n.headerColor],
+                     ["all good", "all good", "green", "green", "green"]);
+    assert.ok(n.details.includes("Runner is alive") && n.details.includes("Drainingno"), n.details);
+    assert.ok(!/Code|stale|up to date|herdr watch/.test(n.details), n.details);
+  }
+  const n = await notices(true, stale);
+  assert.deepEqual([n.headline, n.header, n.level], ["stale code", "stale code", "amber"]);
+  assert.ok(n.details.includes("Codestale") && n.details.includes("herdr watch"), n.details);
+});
+
+test("SPEC-0861: herdr watch in error counts for nw's developers only", async () => {
+  const hw = { herdr_watch: { error: "RuntimeError: no herdr" } };
+  const n = await notices(false, undefined, hw);
+  assert.deepEqual([n.headline, n.header, n.level], ["all good", "all good", "green"]);
+  assert.ok(!n.details.includes("herdr watch"), n.details);
+  const dev = await notices(true, undefined, hw);
+  assert.deepEqual([dev.headline, dev.header, dev.level], ["1 section in error", "1 section in error", "amber"]);
+  assert.ok(dev.details.includes("herdr watchunavailable"), dev.details);
+});
+
+test("SPEC-0861: a drain onto new nw code reads as an update and is not amber", async () => {
+  const draining = { draining: { reason: "code_changed" } };
+  const n = await notices(false, draining);
+  assert.deepEqual([n.headline, n.header, n.level, n.homeColor, n.headerColor],
+                   [UPDATE, UPDATE, "green", "green", "green"]);
+  assert.ok(n.wraps, "the sentence wraps instead of being cut");
+  assert.ok(n.details.includes(UPDATE) && !n.details.includes("Draining"), n.details);
+  /* other warnings and failures keep their level and words, and the sentence follows them */
+  const warned = await notices(false, { ...draining, lease: { held: true, pid: 1, stale: true } });
+  assert.deepEqual([warned.headerColor, warned.level], ["amber", "amber"]);
+  assert.equal(warned.header, "stale lease, " + UPDATE);
+  assert.ok(warned.headline.endsWith(", " + UPDATE), warned.headline);
+  const failed = await notices(false, draining, { conductor: { pid: null, cursor_age_s: 9 } });
+  assert.deepEqual([failed.headline, failed.header, failed.level],
+                   ["conductor down, " + UPDATE, "conductor down, " + UPDATE, "red"]);
+
+  const dev = await notices(true, draining);
+  assert.deepEqual([dev.headline, dev.header, dev.level, dev.wraps], ["draining", "draining", "amber", false]);
+  assert.ok(dev.details.includes("Drainingyes") && !dev.details.includes(UPDATE), dev.details);
+});
+
+test("SPEC-0861: another drain, runner down and conductor down read the same either way", async () => {
+  for (const dev of [false, true]) {
+    const other = await notices(dev, { draining: { reason: "stop" } });
+    assert.deepEqual([other.headline, other.header, other.level], ["draining", "draining", "amber"]);
+    assert.ok(other.details.includes("Drainingyes") && !other.details.includes(UPDATE), other.details);
+    const stale = await notices(dev, { lease: { held: true, pid: 1, stale: true } });
+    assert.deepEqual([stale.headline, stale.header, stale.level], ["runner down", "stale lease", "amber"]);
+    const conductor = await notices(dev, undefined, { conductor: { pid: null, cursor_age_s: 9 } });
+    assert.deepEqual([conductor.headline, conductor.header, conductor.level],
+                     ["conductor down", "conductor down", "red"]);
+    const down = hsnap().health;
+    const body = hsnap({ health: { ...down, develops_nw: dev, runner: { ...down.runner, lease: null } } });
+    const t = await homePage(body);
+    assert.deepEqual([t.text("reason"), APP.healthLevel(body, "ok")], ["runner down", "red"]);
+  }
+});
+
+test("SPEC-0861: a main list with no project renders", async () => {
+  const t = await homePage(hsnap({ health: { ...hsnap().health, develops_nw: false },
+    main: { red: [], projects: [] } }));
+  assert.ok(t.text("h-strip").includes("main: no projects"), t.text("h-strip"));
+  t.trigger("main:", "h-strip").click();
+  assert.ok(t.text("h-pv").includes("No projects are registered."), t.text("h-pv"));
 });

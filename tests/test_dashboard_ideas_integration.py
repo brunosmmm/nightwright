@@ -67,6 +67,7 @@ def _cfg(tmp_path):
         "org_capture_file": str(org / "inbox.org"),
         "org_ideas_file": str(org / "ideas.org"),
         "specs_dir": str(specs),
+        "develops_nw": True,                    # SPEC-0861: nw's own project is listed
         "config_dir": str(tmp_path / "config"),
         "outbox_targets": {"jerome": {"repo_path": str(tmp_path / "jerome-repo")}},
     }

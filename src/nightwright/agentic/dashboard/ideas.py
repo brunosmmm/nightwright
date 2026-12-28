@@ -66,6 +66,7 @@ def watermark(cfg) -> tuple:
     `PROVENANCE.md` files included), the campaign state files and each project's system map files.
     Under a project's root it only calls `stat()`."""
     from ...org import _iter_org_paths
+    from ...rules import develops_nw
     from ...specs import _specs_dir, outbox_dir
 
     paths = [Path(p) for p in _iter_org_paths(cfg)]
@@ -80,7 +81,7 @@ def watermark(cfg) -> tuple:
             paths += (root / system_map.MAP_DIR).glob("*.yaml")
         except OSError:
             pass
-    out = []
+    out = [("develops_nw", int(develops_nw(cfg)), 0)]     # SPEC-0861: it changes what is listed
     for path in paths:
         try:
             st = path.stat()

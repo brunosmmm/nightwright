@@ -67,9 +67,18 @@ function titleOf(r) {
 
 /* ---- trouble ---- */
 
+/* SPEC-0861: nw's own code notices are for its developers; a missing flag is false */
+var UPDATING = "nw is updating; new work starts shortly";
+function develops(snap) { return !!snap && !!snap.health && snap.health.develops_nw === true; }
+/* the runner is draining onto new nw code, which anyone else reads as an update */
+function nwUpdating(snap) {
+  var r = snap && snap.health && snap.health.runner;
+  return !develops(snap) && !!r && !isErr(r) && !!r.draining && r.draining.reason === "code_changed";
+}
+
 function errorList(snap) {
   var h = snap.health || {}, inbox = snap.inbox || {};
-  return [h.runner, h.conductor, h.stewards, h.herdr_watch, snap.totals, snap.slots, snap.gate_pools,
+  return [h.runner, h.conductor, h.stewards, develops(snap) ? h.herdr_watch : null, snap.totals, snap.slots, snap.gate_pools,
     snap.gate_slots, snap.spec_reviews, snap.main, snap.waits_today, snap.active, snap.needs_you, snap.conductor_handling,
     snap.waiting, snap.backlog, snap.delivered, snap.ordering, inbox.escalations, inbox.parks].filter(isErr);
 }
@@ -107,12 +116,14 @@ function troubleModel(snap, conn, needs) {
   /* SPEC-0816: parks as the shared header counts them (SPEC-0618) */
   var parks = list(snap.conductor_handling).length;
   if (parks) warn.push(parks + " parked");
-  if (runner && runner.draining) warn.push("draining");
-  if (runner && runner.runner_code && runner.runner_code.stale) warn.push("stale code");
+  var updating = nwUpdating(snap);
+  if (runner && runner.draining && !updating) warn.push("draining");
+  if (develops(snap) && runner && runner.runner_code && runner.runner_code.stale) warn.push("stale code");
   if (errors) warn.push(counted(errors, "section") + " in error");
   var lost = conn === "stale" ? "stale" : conn === "error" ? "offline" : conn === "denied" ? "denied" : null;
   return { dot: lost ? "g" : bad.length ? "r" : warn.length ? "w" : "ok",
-           msg: lost ? (lost === "denied" ? "no access" : lost) : bad.concat(warn).join(", ") || "all good",
+           msg: lost ? (lost === "denied" ? "no access" : lost)
+             : bad.concat(warn, updating ? UPDATING : []).join(", ") || "all good",
            lost: lost, loading: false, dead: dead, staleLease: !!(lease && lease.held && lease.stale),
            red: red, rechecking: rechecking, conductorDown: conductorDown, stewardDown: stewardDown, errors: errors };
 }
@@ -1310,16 +1321,18 @@ function createHome(h) {
       var hw = i.health.herdr_watch;
       /* a live runner's beat moves no `rev`, so this is measured in the data, not to now: an
          age would grow for ever on a quiet queue */
+      var dev = develops(view.snap), updating = nwUpdating(view.snap);
       var rows = [["Last heartbeat", i.beat === null ? "unknown" : dur(i.beat) + " before the last change"],
         ["Conductor", isErr(cond) ? "unavailable" : cond && cond.pid ? "on" :
           cond && num(cond.cursor_age_s) !== null ? "off" : "none"],
         ["Project steward", isErr(sts) ? "unavailable" : list(sts).filter(function (s) { return s.pid; }).length + " on"],
-        ["Code", code && code.stale ? "stale" : "up to date"],
-        ["Draining", i.runner.draining ? "yes" : "no"],
-        ["herdr watch", isErr(hw) ? "unavailable" : !hw ? "n/a" : hw.running ? "running" : "not running"]];
+        dev ? ["Code", code && code.stale ? "stale" : "up to date"] : null,
+        updating ? null : ["Draining", i.runner.draining ? "yes" : "no"],       /* SPEC-0861 */
+        dev ? ["herdr watch", isErr(hw) ? "unavailable" : !hw ? "n/a" : hw.running ? "running" : "not running"] : null]
+        .filter(Boolean);
       return [h3(isErr(i.runner) ? "Runner: unavailable" : "Runner is alive"), kv(rows.map(function (r) {
         return [el("span", "mu", r[0]), el("span"), typeof r[1] === "string" ? el("b", "", r[1]) : r[1]];
-      })), foot()];
+      })), updating ? el("div", "", UPDATING) : null, foot()].filter(Boolean);
     },
     /* SPEC-0846: one row per project, in the order of the snapshot (worst first) */
     main: function () {
@@ -1860,7 +1873,8 @@ function createHome(h) {
 
 var api = { homeView: homeView, gridLayout: gridLayout, dockLayout: dockLayout, cardModel: cardModel,
   queueWaits: queueWaits, foldCalm: foldCalm, troubleModel: troubleModel, previewModel: previewModel,
-  createHome: createHome, dur: dur, rowsBelow: rowsBelow, shortId: shortId };
+  createHome: createHome, dur: dur, rowsBelow: rowsBelow, shortId: shortId,
+  UPDATING: UPDATING, develops: develops, nwUpdating: nwUpdating };
 if (typeof window !== "undefined") window.nwHome = api;
 else module.exports = api;
 })();

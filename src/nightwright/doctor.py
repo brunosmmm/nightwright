@@ -207,8 +207,10 @@ def check_checkout(cfg) -> dict:
     found = rules.discover_nw_checkout()
     if found:
         return check(id, "ok", found, detail="editable / source install")
-    return check(id, "warn", "nightwright checkout not found",
-                 detail="skills, specs and the Meta-Tools project need it", fix=rules.CHECKOUT_HINT)
+    needs = ("skills, specs and the Meta-Tools project need it" if rules.develops_nw(cfg)
+             else "skills and specs need it")                              # SPEC-0861
+    return check(id, "warn", "nightwright checkout not found", detail=needs,
+                 fix=rules.CHECKOUT_HINT)
 
 
 def config_file() -> Path:
@@ -609,6 +611,10 @@ def check_dashboard(cfg, *, run_cmd=None) -> dict:
     if not b["installed"]:
         return check(id, "ok", f"dashboard running by hand at {b['url']} (pid {b['pid']})",
                      detail="not a service: nw dashboard install keeps it running")
+    from .rules import develops_nw
+    if not develops_nw(cfg):        # SPEC-0861: stale code is a notice for nightwright's developers
+        b = {**b, "problems": [p for p in b["problems"]
+                               if not p.startswith(LC.STALE_CODE_PREFIX)]}
     if b["problems"]:
         fix = (f"systemctl --user restart {LC.UNIT_NAME}.service; "
                f"{LC.logs_command()}") if b["active"] is not True else LC.logs_command()
@@ -625,12 +631,12 @@ def check_dashboard(cfg, *, run_cmd=None) -> dict:
 
 def project_roots(cfg, only=None) -> tuple:
     """`([(name, root)], [(name, error)])` for registered projects with a research root (`only`
-    limits to one). A project whose root fails to resolve (Meta-Tools under an invalid
+    limits to one; without it, the projects listings show, SPEC-0861). A project whose root fails to resolve (Meta-Tools under an invalid
     `nw_checkout:`) goes to the error list instead of failing the whole listing."""
-    from .rules import registered_projects, resolve_research_context
+    from .rules import project_shown, registered_projects, resolve_research_context
     roots, errors = [], []
     for name in registered_projects(cfg):
-        if only is not None and name != only:
+        if not (project_shown(cfg, name) if only is None else name == only):
             continue
         try:
             root = (resolve_research_context(cfg, name) or {}).get("root")

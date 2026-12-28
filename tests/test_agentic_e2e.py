@@ -220,6 +220,7 @@ def make_cfg(tmp_path, repo, script_path, *, profile=None, outbox=None):
         "nw_checkout": str(repo),
         "outbox_dir": str(tmp_path / "outbox"),
         "outbox_targets": outbox or {},
+        "develops_nw": True,                    # SPEC-0861: nw's own project is listed
         # SPEC-0849: these fixtures queue ideas captured with no project as wt's own
         "default_project": "Meta-Tools",
         "agentic": {"runner": "fake", "fake_script": str(script_path), "default_profile": "balanced",

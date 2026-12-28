@@ -20,6 +20,9 @@ DEFAULT_CONFIG = {
     "transcripts_root": "~/.claude/projects",
     "cursor_transcripts_root": "~/.cursor/projects",  # set to null to disable
     "work_root": "~/work",
+    # SPEC-0861: true only for someone who develops nightwright itself. Until then its own project
+    # is not listed and its code notices are not shown.
+    "develops_nw": False,
     # SPEC-0166: path to this nightwright checkout (skills/, docs/specs, Meta-Tools research root).
     # Only needed for a non-editable install; `uv tool install --editable .` resolves it.
     "nw_checkout": None,

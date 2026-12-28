@@ -17,10 +17,10 @@ import yaml
 from .. import org as ORG
 from .. import specs as SP
 from ..identity import idea_heads
-from ..rules import INTERNAL_PROJECT
+from ..rules import INTERNAL_PROJECT, project_shown
 from ..spec_children import OtherRepos
 from ..spec_links import link_value, split_ref
-from ..spec_scope import campaign_spec_path, idea_namespace, is_internal_idea, owns_idea
+from ..spec_scope import campaign_spec_path, idea_namespace, idea_project, owns_idea
 from ..specmeta import DECIDED_CHILD, epic_tally, open_remainders, sections, split_frontmatter
 from . import followups as FU
 from . import forecast as FC
@@ -267,8 +267,8 @@ def _campaign_fields(cfg, st: dict, backlog: dict) -> tuple[dict, dict]:
 
 
 def _open_ideas(cfg) -> int | None:
-    """Open internal ideas over the org corpus; None when the ideas file (or another org source)
-    is missing or cannot be read, never a false 0."""
+    """The open ideas of the shown projects and of none (SPEC-0861) over the org corpus; None
+    when the ideas file (or another org source) is missing or cannot be read, never a false 0."""
     path = cfg.get("org_ideas_file")
     if not path and not cfg.get("org_files"):
         return None
@@ -284,7 +284,7 @@ def _open_ideas(cfg) -> int | None:
         for source in ORG._iter_org_paths(cfg):
             text = Path(source).read_text(encoding="utf-8")
             count += sum(1 for t in idea_heads(text, states)
-                         if Q.idea_is_open(t) and is_internal_idea(t))
+                         if Q.idea_is_open(t) and project_shown(cfg, idea_project(t)))
     except (OSError, ValueError):
         return None
     return count
@@ -394,6 +394,13 @@ def _collect(cfg, specs_dir, specs: dict, campaigns: list) -> tuple[dict, dict, 
                          short_title=_short_title(rv["title"]), kind=st.get("kind") or "spec",
                          project=st.get("project") or INTERNAL_PROJECT, **fields)
     return rows, live, newest
+
+
+def _finished(cfg, idx) -> int:
+    """SPEC-0861: the finished specs of every shown project, one per `(project, id)`; one that is
+    `done` only on a live branch is not finished."""
+    return sum(str(spec.fm.get("status") or "") in ("done", "shipped") and not spec.branch_only
+               and project_shown(cfg, spec.project) for spec in idx.specs.values())
 
 
 def _frees(rows: dict, deps_of: dict, spec_keys: set) -> None:
@@ -629,6 +636,9 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
             return ""
     campaigns = store.list_campaigns(cfg, include_terminal=True)
     rows, live, newest = _collect(cfg, specs_dir, specs, campaigns)
+    if not project_shown(cfg, INTERNAL_PROJECT):    # SPEC-0861: only its rows with live work
+        rows = {k: row for k, row in rows.items()
+                if k in live or row["project"] != INTERNAL_PROJECT}
     spec_keys = {k for k in rows if k in specs}
 
     index: dict = {(INTERNAL_PROJECT, k): k for k in spec_keys}
@@ -712,6 +722,12 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
         if key in live:
             row["forecast"] = forecast["campaigns"].get(row["campaign"])
     states = [s.get("state") for s in campaigns]
+    from .. import identity as ID
+    try:                                        # one for the count and the map (SPEC-0861)
+        idx = ID.Index(cfg, breakdowns=with_map)
+    except (Exception, SystemExit):             # noqa: BLE001 - the sections still serve
+        log.warning("the roadmap's spec index could not be built", exc_info=True)
+        idx = None
     doc = {
         "schema": SCHEMA,
         "summary": {
@@ -719,7 +735,7 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
             "parked": states.count("PARKED"),
             "queued": states.count("QUEUED") + states.count("WAITING"),
             "slots": Q.slot_counts(cfg, campaigns),
-            "finished": sum(str(fm.get("status") or "") == "done" for fm, _ in specs.values()),
+            "finished": _finished(cfg, idx) if idx else 0,
             "ideas": _open_ideas(cfg),
         },
         "sections": [{"key": k, "title": t, "rows": found[k]} for k, t in SECTIONS if k in found],
@@ -728,7 +744,7 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
     if with_map:
         from . import roadmap_map                       # it imports this module
         try:
-            doc.update(roadmap_map.build(cfg, rows, save_colors))
+            doc.update(roadmap_map.build(cfg, rows, save_colors, idx))
         except (Exception, SystemExit):                 # noqa: BLE001 - the sections still serve
             log.warning("the roadmap map could not be built", exc_info=True)
     return doc

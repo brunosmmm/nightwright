@@ -76,7 +76,7 @@ def test_unconfigured_project_still_refuses_promotion(tmp_path):
 
 
 def test_cli_projects_table_lists_every_registered_project(tmp_path, monkeypatch):
-    cfg = _with_outbox(tmp_path, mappings={"repoA": "Logging"})
+    cfg = {**_with_outbox(tmp_path, mappings={"repoA": "Logging"}), "develops_nw": True}
     monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
     r = CliRunner().invoke(cli, ["projects"])
     assert r.exit_code == 0, r.output

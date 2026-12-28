@@ -26,6 +26,7 @@ from ...identity import CONFLICT, NONE, UNKNOWN, Index
 from ...org import load_tasks
 from ...org_markup import from_org_body
 from ...report import _idea_freshness_key
+from ...rules import project_shown
 from ...workflow import one_other_repos
 from .ideas import BUILD_SCHEMA, DETAIL_SCHEMA, LIST_SCHEMA, MAP_SCHEMA, map_roots
 
@@ -316,6 +317,8 @@ def _maps(cfg, rows, details) -> dict:
 
     out = {}
     for project, root in map_roots(cfg, failed):
+        if not project_shown(cfg, project):                     # SPEC-0861
+            continue
         try:
             found = system_map.load_map(root)
             if found is not None:
@@ -365,14 +368,22 @@ def build(cfg) -> dict:
         search[item.id] = {"key": list(_idea_freshness_key(item.task)),
                            "heading": item.task.heading or "", "summary": facts["summary"],
                            "questions": facts["questions"], "log": facts["log"]}
+    # SPEC-0861: a project that is not shown leaves the list and every count; each of its ideas
+    # keeps its details, so its own page still opens from a direct link
+    shown = B.build_board([(i.row, i.task) for i in board.items
+                           if project_shown(cfg, i.row.project)],
+                          board.specs, now=dt.datetime.now(tz=cfg.get("_tz")))
+    listed = {i.id for i in shown.items}
+    ideas = [r for r in ideas if r["id"] in listed]
+    search = {iid: s for iid, s in search.items() if iid in listed}
     maps = _maps(cfg, ideas, details)
     built_at = dt.datetime.now().astimezone(cfg.get("_tz")).isoformat(timespec="seconds")
     listing = {
-        "schema": LIST_SCHEMA, "built_at": built_at, "ideas": ideas, "projects": _projects(board),
+        "schema": LIST_SCHEMA, "built_at": built_at, "ideas": ideas, "projects": _projects(shown),
         "activity": [{"when": a.when.isoformat(), "kind": a.kind,
                       "id": a.item.id if (a.item.task.properties or {}).get("ID") else NONE,
-                      "text": a.text} for a in board.activity],
-        "unaddressable": len(board.items) - len(items),
+                      "text": a.text} for a in shown.activity],
+        "unaddressable": sum(not (i.task.properties or {}).get("ID") for i in shown.items),
         "specs": {sid: {"title": info.title or UNKNOWN, "status": info.status or UNKNOWN,
                         "kind": info.kind or UNKNOWN} for sid, info in board.specs.items()},
         "project_slots": _project_slots(cfg, ideas),

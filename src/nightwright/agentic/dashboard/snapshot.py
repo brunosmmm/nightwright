@@ -13,6 +13,7 @@ import threading
 import time
 
 from ...render import warn
+from ...rules import INTERNAL_PROJECT, develops_nw, project_shown
 from .. import escalations as ESC
 from .. import events as E
 from .. import gate_slots as GS
@@ -292,7 +293,8 @@ def _stewards(rows) -> list[dict]:
 
 def _main_red(cfg) -> dict:
     """SPEC-0661: the open red-main episodes, one per project; SPEC-0846: `projects`, the state
-    of every project's main."""
+    of every project's main. SPEC-0861: a project listings do not show is left out of both,
+    unless its main is failing while it has a live campaign or an open escalation."""
     from .. import main_state as MS
     from .. import redmain as RM
     out = []
@@ -306,7 +308,21 @@ def _main_red(cfg) -> dict:
                     "failing": list(rec.get("failing") or []),
                     "recheck": RM.recheck(rec),             # SPEC-0686
                     "nobody": RM.nobody_working(cfg, p.parent.name, rec)})     # SPEC-0856
-    return {"red": out, "projects": MS.statuses(cfg)}
+    projects = MS.statuses(cfg)
+    failing = {r["project"] for r in projects if r["state"] == "failing"}
+    failing |= {r["project"] for r in out}
+    listed = {p: project_shown(cfg, p) or (p in failing and _has_live_work(cfg, p))
+              for p in failing | {r["project"] for r in projects}}
+    return {"red": [r for r in out if listed[r["project"]]],
+            "projects": [r for r in projects if listed[r["project"]]]}
+
+
+def _has_live_work(cfg, project) -> bool:
+    """A live campaign or an open escalation of the project; one that names none is nw's own."""
+    return any((r.get("project") or INTERNAL_PROJECT) == project
+               for r in (*(st for st in store.list_campaigns(cfg)
+                           if st.get("state") not in store.TERMINAL_STATES),
+                         *ESC.open_live(cfg)))
 
 
 def _spec_reviews(dp) -> list[dict]:
@@ -448,7 +464,8 @@ def _build(cfg, now) -> dict:
     doc = {
         "schema": SCHEMA, "generated_at": now.astimezone(dt.timezone.utc).isoformat(
             timespec="seconds"), "rev": None,
-        "health": {"runner": _dp_section(dp, runner),
+        "health": {"develops_nw": develops_nw(cfg),                  # SPEC-0861
+                   "runner": _dp_section(dp, runner),
                    "conductor": _safe(_conductor, cfg, rows),
                    "stewards": _safe(_stewards, rows),
                    "herdr_watch": _safe(_herdr_watch, cfg)},

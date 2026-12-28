@@ -565,7 +565,8 @@ def header(snapshot, tmp_path, width, stored=None, long_reason=False, drill=None
     wide, as a headless window may not get so narrow; `drill` opens that campaign."""
     runner = {"lease": {"held": True, "stale": long_reason}, "draining": long_reason,
               "runner_code": {"stale": long_reason}}
-    doc = {**snapshot, "inbox": {}, "health": {"runner": runner, "conductor": {"pid": 1}}}
+    doc = {**snapshot, "inbox": {}, "health": {"runner": runner, "conductor": {"pid": 1},
+                                              "develops_nw": True}}    # SPEC-0861: "stale code"
     if long_reason:
         doc["inbox"] = {"escalations": {"error": "unreadable"}, "parks": [{}, {}, {}]}
         doc["health"]["stewards"] = {"error": "unreadable"}
@@ -591,6 +592,28 @@ def header(snapshot, tmp_path, width, stored=None, long_reason=False, drill=None
 def test_a_stored_theme_colours_the_page(header_snapshot, tmp_path, stored, background):
     got = header(header_snapshot, tmp_path, 1280, stored)
     assert (got["background"], got["theme"]) == (background, stored)
+
+
+@pytest.mark.parametrize("amber", [False, True])
+def test_the_update_sentence_is_whole_on_a_phone(header_snapshot, tmp_path, amber):
+    """SPEC-0861: the home page's header, and its runner fact, at 390 px."""
+    runner = {"lease": {"held": True, "stale": False}, "draining": {"reason": "code_changed"}}
+    doc = {**header_snapshot, "inbox": {"parks": [{}]} if amber else {},
+           "health": {"runner": runner, "conductor": {"pid": 1}}}
+    (tmp_path / "header.html").write_text(page(doc, HEADER_MEASURE), encoding="utf-8")
+    frame = tmp_path / "frame.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        '<iframe src="header.html" style="border:0;width:390px;height:800px"></iframe></body>',
+        encoding="utf-8")
+    got = measure(frame, 800)
+    words = "nw is updating; new work starts shortly"
+    assert got["reason"] == (f"1 need you, {words}" if amber else words), got
+    assert got["view"] <= 390 and got["scroll"] <= got["view"], got
+    assert not got["cut"], got
+    assert got["text"]["left"] >= 0 and got["text"]["right"] <= got["view"], got
 
 
 def one_line(a, b):

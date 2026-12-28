@@ -39,6 +39,7 @@ def _cfg(tmp_path, *, with_outbox=True):
         "project_axis": "bucket",
         "outbox_targets": outbox,
         "specs_dir": str(tmp_path / "specs"),
+        "develops_nw": True,                    # SPEC-0861: nw's own project is listed
     }
 
 

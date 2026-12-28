@@ -10,6 +10,7 @@ import re
 from .. import identity as ID
 from .. import project_colors
 from ..explore import explored_count
+from ..rules import project_shown
 from ..spec_links import link_value
 from ..spec_scope import idea_project
 from . import followups as FU
@@ -68,6 +69,13 @@ class _Map:
         self.resolved: dict = {}                # piece -> its records, set by `_items`
         self.pieces: dict = {}                  # `map.items` key -> piece
         self._members: dict = {}                # (project, epic id) -> its members, None: failed
+
+    def shown(self, piece, records: list) -> bool:
+        """SPEC-0861: a piece of a project that is not shown is on the map only for its live
+        campaign."""
+        if piece in self.live or piece[0] == "idea" and piece[1] in self.live_ideas:
+            return True
+        return project_shown(self.cfg, piece[1] if piece[0] == "spec" else records[0]["project"])
 
     def specs_of(self, task) -> list:
         return self.idx.specs_of(task)
@@ -242,9 +250,14 @@ def _items(m: _Map, rows: dict) -> list[dict]:
     ideas = {("idea", iid) for iid in m.open_ideas}
     candidates = specs | ideas | set(m.live)
     records = m.resolved = {piece: m.records(piece) for piece in candidates}
+    # SPEC-0861: before waits are resolved, so that a wait on a hidden piece is `not on the map`
+    candidates = {piece for piece in candidates if m.shown(piece, records[piece])}
+    ideas &= candidates
     found: dict = {}                            # piece -> [(wait, target pieces, why)]
     joined = set()                              # either end of a wait between two pieces
     for piece, recs in records.items():
+        if piece not in candidates:
+            continue
         unmet = {(w["ref_kind"], w["project"], w["ref"]): w
                  for r in recs if isinstance(r["waits"], list)
                  for w in r["waits"] if not w["met"]}
@@ -257,7 +270,7 @@ def _items(m: _Map, rows: dict) -> list[dict]:
             for target in targets:
                 joined |= {piece, target}
     on_map = set(m.live) | joined
-    on_map |= {p for p in specs if not _is_epic(m, p)}
+    on_map |= {p for p in specs & candidates if not _is_epic(m, p)}
     # SPEC-0725: an idea that names an unfinished epic is part of it (the resolver names only
     # `kind: epic` specs, so `none`, `not recorded` and `conflict` never match). SPEC-0731: not
     # an automatic review follow-up, which stays in the folded ideas list
@@ -303,6 +316,8 @@ def _epics(m: _Map, items: list, rows: dict) -> list[dict]:
     named |= {key for key in m.unfinished if m.idx._is_epic(key)}
     out = []
     for project, sid in sorted(named):
+        if not (project_shown(m.cfg, project) or ("spec", project, sid) in m.live):
+            continue                                    # SPEC-0861: an item may still name it
         states = [member["state"] for member in m.members(project, sid) or []]
         dropped = states.count("dropped")
         left = len(states) - dropped - states.count("finished")
@@ -325,7 +340,8 @@ def _ideas(m: _Map, items: list) -> list[dict]:
     listed = {i["id"] for i in items}
     out = []
     for iid, task in m.open_ideas.items():
-        if iid in listed:
+        if iid in listed or not (project_shown(m.cfg, idea_project(task))
+                                 or iid in m.live_ideas):               # SPEC-0861
             continue
         title = task.title[:TITLE_MAX].rstrip() or iid
         updated = (task.properties.get("UPDATED") or "").strip() \
@@ -414,10 +430,10 @@ def _identify(m: _Map, doc: dict, rows: dict) -> None:
         entry[key] = value
 
 
-def build(cfg, rows: dict, save_colors: bool = True) -> dict:
+def build(cfg, rows: dict, save_colors: bool = True, idx: ID.Index | None = None) -> dict:
     """The added keys; `rows` are `roadmap_view`'s, which `row` points into. Each row also gains
-    its `identity` (SPEC-0729)."""
-    m = _Map(cfg, ID.Index(cfg))
+    its `identity` (SPEC-0729). `idx` is the caller's index, with breakdowns."""
+    m = _Map(cfg, idx or ID.Index(cfg))
     items = _items(m, rows)
     ideas = _ideas(m, items)
     doc = {"projects": _projects(cfg, items, ideas, save_colors),

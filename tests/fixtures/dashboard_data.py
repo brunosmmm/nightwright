@@ -36,7 +36,8 @@ def _iso(now, minutes_ago=0):
 
 def make_cfg(data_dir: Path, config_dir: Path) -> dict:
     return {"data_dir": str(data_dir), "config_dir": str(config_dir),
-            "agentic": dict(AGENTIC), "outbox_targets": {}, "specs_dir": str(data_dir / "specs")}
+            "agentic": dict(AGENTIC), "outbox_targets": {}, "specs_dir": str(data_dir / "specs"),
+            "develops_nw": True}                          # SPEC-0861: nw's own project is listed
 
 
 def _campaign(cfg, cid, state, now, *, updated_min=1, created_min=30, **extra):

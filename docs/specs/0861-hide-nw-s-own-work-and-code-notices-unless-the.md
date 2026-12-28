@@ -2,7 +2,7 @@
 id: SPEC-0861
 title: "Hide nw's own work and code notices unless the user develops nw"
 short_title: "Hide nw's own work"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -134,25 +134,25 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] With `develops_nw` unset, the roadmap document and `nw queue roadmap` list no `Meta-Tools` spec, idea, epic or
+- [x] With `develops_nw` unset, the roadmap document and `nw queue roadmap` list no `Meta-Tools` spec, idea, epic or
       project that has no live campaign.
-- [ ] With `develops_nw` unset, a `Meta-Tools` campaign that is running, queued, waiting or parked still appears on the
+- [x] With `develops_nw` unset, a `Meta-Tools` campaign that is running, queued, waiting or parked still appears on the
       roadmap and the home page.
-- [ ] With `develops_nw` unset, the ideas document has no `Meta-Tools` idea, project entry, activity line or map, and its
+- [x] With `develops_nw` unset, the ideas document has no `Meta-Tools` idea, project entry, activity line or map, and its
       All counts leave them out.
-- [ ] With `develops_nw` unset, the snapshot's `main` has no `Meta-Tools` entry, and an empty project list renders.
-- [ ] With `develops_nw` unset, `nw projects` (text and `--json`) and `nw doctor` do not name `Meta-Tools`, and
+- [x] With `develops_nw` unset, the snapshot's `main` has no `Meta-Tools` entry, and an empty project list renders.
+- [x] With `develops_nw` unset, `nw projects` (text and `--json`) and `nw doctor` do not name `Meta-Tools`, and
       `nw doctor` does not report stale code.
-- [ ] With `develops_nw` unset, the header, home headline and runner details show no "stale code", `Code` or
+- [x] With `develops_nw` unset, the header, home headline and runner details show no "stale code", `Code` or
       `herdr watch`.
-- [ ] With `develops_nw` unset, a `code_changed` drain reads "nw is updating; new work starts shortly" and is not amber;
+- [x] With `develops_nw` unset, a `code_changed` drain reads "nw is updating; new work starts shortly" and is not amber;
       a drain with another reason reads "draining" and is amber.
-- [ ] Runner down, conductor down and stale lease show the same with either value of the setting.
-- [ ] With `develops_nw: true`, every listing and notice above is as before this spec.
-- [ ] With either value, "finished" and "open ideas" count all shown projects: an outside project's done spec and open
+- [x] Runner down, conductor down and stale lease show the same with either value of the setting.
+- [x] With `develops_nw: true`, every listing and notice above is as before this spec.
+- [x] With either value, "finished" and "open ideas" count all shown projects: an outside project's done spec and open
       idea raise them.
-- [ ] `registered_projects` and `projects_payload` return `Meta-Tools` with either value.
-- [ ] At phone width the header and home page show the update sentence without horizontal scrolling.
+- [x] `registered_projects` and `projects_payload` return `Meta-Tools` with either value.
+- [x] At phone width the header and home page show the update sentence without horizontal scrolling.
 - [ ] (post-merge) The owner's install has `develops_nw: true`, so their view is unchanged. Check: `nw projects --json`
       on the owner's main machine lists `Meta-Tools`.
 
@@ -174,6 +174,50 @@ picture: none
 - **Manual verification:** none. The epic's new-user walk covers the whole.
 - **Regression guard:** the `develops_nw: true` cases above, and the project's gates pass.
 
+### Test record (2026-12-28)
+
+Ran, all passing: `uv run pytest -q` on `tests/test_develops_nw_integration.py`, `test_dashboard_page_logic.py` (with the
+node tests), `test_dashboard_snapshot.py`, `test_roadmap_view.py`, `test_roadmap_map.py`, `test_doctor.py`,
+`test_projects_json.py`, `test_project_registry.py` and `test_dashboard_ideas_integration.py`;
+`test_dashboard_layout.py` on a worker (`nw gate test`); `python3 tools/test_tiers.py --check`. The two phone-width cases
+fail without the wrap rule. The affected tests and the other tiers are left to the queue's gates.
+
+`I` is `tests/test_develops_nw_integration.py`, `J` is `tests/js/page_logic.test.js` (run by
+`test_dashboard_page_logic.py`), `L` is `tests/test_dashboard_layout.py`.
+
+- AC1: `I::test_the_roadmap_lists_nw_to_its_developers_only`.
+- AC2: `I::test_live_nw_work_is_never_hidden`, `I::test_a_live_idea_or_epic_campaign_stays_on_the_map`.
+- AC3: `I::test_the_ideas_document_leaves_nw_out_and_keeps_its_pages`.
+- AC4: `I::test_the_snapshot_main_leaves_nw_out`, `J::"SPEC-0861: a main list with no project renders"`; the exception:
+  `I::test_a_failing_nw_main_shows_while_it_has_live_work` and `..._an_open_escalation`.
+- AC5: `I::test_nw_projects_lists_nw_to_its_developers_only`,
+  `I::test_doctor_names_nw_and_its_stale_code_to_its_developers_only`,
+  `I::test_doctor_keeps_the_dashboards_other_problems`, `I::test_doctors_missing_checkout_names_nw_to_its_developers_only`.
+- AC6: `J::"SPEC-0861: stale code, Code and herdr watch ..."`, `J::"SPEC-0861: herdr watch in error ..."`.
+- AC7: `J::"SPEC-0861: a drain onto new nw code ..."`, `J::"SPEC-0861: another drain, runner down ..."`.
+- AC8: `J::"SPEC-0861: another drain, runner down and conductor down ..."`.
+- AC9: the `true` cases of the `I` tests above and of the `J` tests.
+- AC10: `I::test_the_totals_count_every_shown_project`, `I::test_a_project_with_unreadable_specs_adds_nothing`,
+  `tests/test_roadmap_view.py::test_summary`.
+- AC11: `I::test_nw_projects_lists_nw_to_its_developers_only`.
+- AC12: `L::test_the_update_sentence_is_whole_on_a_phone`.
+- Setting and rebuild: `I::test_the_setting_is_only_the_yaml_boolean`, `I::test_a_build_made_with_the_other_value_is_rebuilt`.
+
+### As shipped
+
+- A failing `Meta-Tools` main shows in `main.red` and `main.projects` while the project has a live campaign or an open
+  escalation, so that what needs an answer stays in sight (a spec review finding).
+- On the map, hidden pieces leave before waits are resolved: a wait on one is listed in `other_waits` as
+  `not on the map`. A shown item may still name a hidden epic, which has no `map.epics` entry. A `Meta-Tools` idea with a
+  live idea campaign stays.
+- A shown roadmap row still names an unmet dependency by its id, and its parent epic, when those are hidden.
+- The ideas search leaves out hidden ideas too. The document's `specs` lookup table is unchanged.
+- After a change of the setting, a saved ideas build is served until the startup rebuild ends.
+- The update sentence wraps in the header on a phone instead of being cut.
+- `develops_nw: True` went into the shared test fixtures (`identity_fixtures.Store`, `dashboard_data.make_cfg`,
+  `test_agentic_e2e.make_cfg`). Two assertions changed with the behavior: `test_summary` counts 4 open ideas, not 2,
+  because the total now covers every shown project; the snapshot's `health` keys include `develops_nw`.
+
 ## Rollout / migration
 
 1. The owner's `config.yaml` needs `develops_nw: true` before the merge or with it. Code without this spec ignores the
@@ -190,10 +234,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

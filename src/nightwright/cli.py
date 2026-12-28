@@ -1517,23 +1517,25 @@ def projects_group():
 def projects_list_cmd(cfg, as_json):
     """List every registered project (mapping buckets, outbox targets, Meta-Tools — SPEC-0189):
     a table, or the full routing map with --json."""
+    from .rules import project_shown, projects_payload
+    payload = projects_payload(cfg)
+    payload["projects"] = [p for p in payload["projects"]
+                           if project_shown(cfg, p["name"])]          # SPEC-0861
     if as_json:
         import json
         import sys
-        from .rules import projects_payload
-        json.dump(projects_payload(cfg), sys.stdout, indent=2, ensure_ascii=False)
+        json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
         sys.stdout.write("\n")
         return
     from rich.text import Text
 
     from . import render as R
-    from .rules import projects_payload
     table = R.section_table("Projects")
     table.add_column("project", no_wrap=True)
     table.add_column("topics", justify="right")
     table.add_column("outbound", justify="center")
     table.add_column("research root", overflow="fold")
-    for p in projects_payload(cfg)["projects"]:
+    for p in payload["projects"]:
         research = p.get("research") or {}
         root = research.get("root")
         where = (Text(root) if root else Text(research.get("note") or "—", style="dim"))

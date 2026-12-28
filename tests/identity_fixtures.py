@@ -23,6 +23,7 @@ class Store:
                                   "RESEARCHED"],
             "data_dir": str(root / "data"), "config_dir": str(root / "cfg"),
             "specs_dir": str(self.specs), "nw_checkout": str(self.repo),
+            "develops_nw": True,                    # SPEC-0861: nw's own project is listed
             "outbox_dir": str(self.outbox),
             "outbox_targets": {"boardwright": {"repo_path": str(self.board)}},
         }

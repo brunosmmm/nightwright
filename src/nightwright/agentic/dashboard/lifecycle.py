@@ -526,6 +526,9 @@ def _int(v):
         return None
 
 
+STALE_CODE_PREFIX = "running code "      # `status`'s stale code problem, which `doctor` picks out
+
+
 def status(cfg, *, name=None, run=None, code_root=CW.AUTO,
            query_unit=None) -> dict:
     """`nw.dashboard.status.v1`: the unit (installed / enabled / active, pid, restarts), the
@@ -604,7 +607,7 @@ def status(cfg, *, name=None, run=None, code_root=CW.AUTO,
                         f"{what}; or run `nw dashboard install` for the default loopback + "
                         f"tailnet bind")
     if code["current"] is False:
-        problems.append(f"running code {str(code['running_sha'])[:7]} is not the checkout's "
+        problems.append(f"{STALE_CODE_PREFIX}{str(code['running_sha'])[:7]} is not the checkout's "
                         f"{str(code['head_sha'])[:7]} (a code change restarts it within "
                         f"code_check_s; if it persists, the code watch is stuck)")
     return {"schema": "nw.dashboard.status.v1", "unit": unit, "running": live,

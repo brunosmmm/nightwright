@@ -122,10 +122,14 @@ function needCount(snap) {
   return n;
 }
 
+/* SPEC-0861: home.js words the code notices for the header and the home page alike */
+function noticeLib() { return typeof window !== "undefined" && window.nwHome ? window.nwHome : require("./home.js"); }
+
 function errorSections(snap) {
   var h = snap.health || {};
   var inbox = snap.inbox || {};
-  var cands = [["stewards", h.stewards], ["herdr watch", h.herdr_watch]];
+  var cands = [["stewards", h.stewards]];
+  if (noticeLib().develops(snap)) cands.push(["herdr watch", h.herdr_watch]);
   ["totals", "slots", "gate_pools", "gate_slots", "spec_reviews", "main", "active", "needs_you", "conductor_handling", "waiting",
     "backlog", "delivered", "recent_events"].forEach(function (k) { cands.push([k, snap[k]]); });
   cands.push(["inbox.escalations", inbox.escalations], ["inbox.parks", inbox.parks]);
@@ -226,11 +230,15 @@ function assess(snap, conn) {
   else if (!runner || !runner.lease || !runner.lease.held) red.push("runner down");
   if (isErr(cond)) red.push("conductor error");
   else if (cond && !cond.pid && num(cond.cursor_age_s) !== null) red.push("conductor down");  /* SPEC-0661 */
-  if (red.length) return { level: "red", reason: red.join(", ") };
+  var lib = noticeLib(), updating = lib.nwUpdating(snap);
+  function said(level, words) {
+    return { level: level, reason: words.concat(updating ? lib.UPDATING : []).join(", ") };
+  }
+  if (red.length) return said("red", red);
   var amber = [];
   if (runner.lease.stale) amber.push("stale lease");
-  if (runner.draining) amber.push("draining");
-  if (runner.runner_code && runner.runner_code.stale) amber.push("stale code");
+  if (runner.draining && !updating) amber.push("draining");
+  if (lib.develops(snap) && runner.runner_code && runner.runner_code.stale) amber.push("stale code");
   /* SPEC-0618: a park shows whoever owns it; needs_you only when the inbox counts nothing */
   var need = needCount(snap) || (Array.isArray(snap.needs_you) ? snap.needs_you.length : 0);
   if (need) amber.push(need + " need you");
@@ -238,8 +246,8 @@ function assess(snap, conn) {
   if (parked) amber.push(parked + " parked");
   var errs = errorSections(snap);
   if (errs.length) amber.push(errs.length + " section" + (errs.length === 1 ? "" : "s") + " in error");
-  if (amber.length) return { level: "amber", reason: amber.join(", ") };
-  return { level: "green", reason: "all good" };
+  if (amber.length) return said("amber", amber);
+  return { level: "green", reason: updating ? lib.UPDATING : "all good" };
 }
 
 function healthLevel(snap, conn) {
@@ -872,6 +880,8 @@ function createApp(env) {
       st.shown.dot = a.level;
     }
     setText("reason", a.reason);
+    /* SPEC-0861: the update sentence wraps on a phone instead of being cut */
+    $("reason").classList[a.reason.indexOf(homeLib.UPDATING) >= 0 ? "add" : "remove"]("whole");
     $("reason").title = a.reason;      /* SPEC-0647: a long reason is ellipsized */
     var msg = "";
     if (updating()) {

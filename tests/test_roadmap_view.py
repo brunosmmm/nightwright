@@ -246,7 +246,7 @@ def test_summary(cfg, tmp_path):
     summary = RV.build(cfg)["summary"]
     assert summary == {"running": 2, "parked": 1, "queued": 2,
                        "slots": {"total": total, "busy": 1, "free": max(0, total - 1)},
-                       "finished": 1, "ideas": 2}      # SPEC-0849: "open one" has no project
+                       "finished": 1, "ideas": 4}      # SPEC-0861: every shown project and none
     assert sum(t.is_idea and Q.idea_is_open(t) for t in Q._ideas(cfg)) == 4   # 3 + `other`
     (tmp_path / "ideas.org").unlink()
     assert RV.build(cfg)["summary"]["ideas"] is None

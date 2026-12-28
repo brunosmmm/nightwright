@@ -86,6 +86,7 @@ def write_config(home, extra="", *, timezone=True, prices=True):
     text = f"nw_checkout: {home.parent / 'checkout'}\n"
     text += f"org_ideas_file: {home / 'ideas.org'}\n"
     text += f"specs_dir: {home.parent / 'specs'}\n"          # SPEC-0079: never the live docs/specs
+    text += "develops_nw: true\n"                          # SPEC-0861: nw's own project is checked
     if timezone:
         text += "timezone: Europe/Lisbon\n"
     if prices:

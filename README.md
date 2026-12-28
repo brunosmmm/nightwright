@@ -60,6 +60,8 @@ org_files: [~/org]
 org_ideas_file: ~/org/ideas.org
 timezone: Europe/Lisbon   # optional machine_name: what nw calls this computer once a worker exists (default: short host name)
 ```
+The dashboard and listings show your projects, not nightwright's own development. If you develop nightwright itself, add
+`develops_nw: true` (then restart the dashboard) to see its project and its code notices too.
 ```bash
 nw projects add Acme --repo ~/src/acme --yes && nw projects init Acme --yes   # then set your tests in .nw/project.yaml
 nw dashboard install                      # http://127.0.0.1:8791 (systemd); or run in a terminal:
