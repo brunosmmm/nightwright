@@ -206,6 +206,8 @@ close audit names it; and an idea's `:SPEC:` is looked up in the specs of the id
 - `uv run pytest -q tests/test_spec_children.py tests/test_verify.py tests/test_agentic_close.py
   tests/test_workflow.py tests/test_roadmap_view.py tests/test_spec_lint_epic_children.py
   tests/test_speed_caches.py`: all passed.
+- After the gate's listing-budget failure, the same files plus `tests/test_spec_repository.py`: all
+  passed.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
 - The affected tests and the project's gates were left to gating.
 - AC1: `tests/test_verify.py::test_verify_other_repo_unfinished_child_and_remainder`
@@ -228,6 +230,9 @@ close audit names it; and an idea's `:SPEC:` is looked up in the specs of the id
 
 - "Once per pass" is `workflow.one_other_repos`, a per-thread cache around `nw next`, `nw ideas`,
   their row collectors and the Ideas dashboard build (which computes a hint for every idea).
+- `spec_children._directory` locates the internal specs directory without the listing probe of
+  `spec_write._repo_specs`, to keep the one-listing budget of SPEC-0696. That directory is listed
+  only when it is read, and it is then reported unreadable if the listing fails.
 
 ## Rollout / migration
 

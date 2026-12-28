@@ -39,6 +39,11 @@ def _main_tree(directory) -> Path:
 
 def _directory(cfg, project) -> tuple:
     """`(spec directory in the main working tree or None, readable)` of a project."""
+    if project == INTERNAL_PROJECT:
+        # not `_repo_specs`: its probe lists the directory, over the one-listing budget of
+        # `nw next` and `nw hub` (SPEC-0696), and `_read` lists what it reads anyway
+        from .specs import _specs_dir
+        return _main_tree(_specs_dir(cfg)), True
     from .agentic.spec_write import _repo_specs
     directory, readable = _repo_specs(cfg, project)
     if not readable or directory is None:

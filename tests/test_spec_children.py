@@ -244,3 +244,39 @@ def test_status_under_every_name_of_a_read_directory(store, tmp_path):
     assert repos.status("boardwright", "SPEC-0009") == ""          # no such spec
     assert repos.status("gone", "SPEC-0002") == ""                 # not read
     assert repos.status("never-registered", "SPEC-0002") == ""
+
+
+@pytest.mark.parametrize("project", ["Meta-Tools", "boardwright"])
+def test_the_internal_directory_is_listed_only_to_be_read(store, monkeypatch, project):
+    """SPEC-0696: the epic's own directory is never listed; another one is listed to be read."""
+    real, listed = os.listdir, []
+
+    def listdir(path="."):
+        listed.append(Path(path).resolve())
+        return real(path)
+
+    monkeypatch.setattr(os, "listdir", listdir)
+    repos = SC.OtherRepos.load(store.cfg, project)
+    assert (store.specs.resolve() in listed) is (project != "Meta-Tools")
+    assert "Meta-Tools" in repos.read and repos.unreadable == set()
+
+
+@pytest.mark.parametrize("fault", ["cannot be listed", "cannot be located"])
+def test_an_unreadable_internal_directory_is_listed_for_another_projects_epic(store, monkeypatch,
+                                                                             fault):
+    if fault == "cannot be listed":
+        real = os.listdir
+
+        def listdir(path="."):
+            if Path(path).resolve() == store.specs.resolve():
+                raise PermissionError(path)
+            return real(path)
+
+        monkeypatch.setattr(os, "listdir", listdir)
+    else:
+        def lost(cfg):
+            raise ValueError("cannot locate the internal specs directory")
+
+        monkeypatch.setattr("nightwright.specs._specs_dir", lost)
+    repos = SC.OtherRepos.load(store.cfg, "boardwright")
+    assert repos.unreadable == {"Meta-Tools"} and "Meta-Tools" not in repos.read
