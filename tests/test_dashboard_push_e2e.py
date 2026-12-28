@@ -41,9 +41,10 @@ def test_serve_pushes_an_open_escalation(tmp_path, monkeypatch):
     data = tmp_path / "data"
 
     def tree():
-        own = data / "agentic" / "dashboard"
+        # `cache/`: the identity caches the server's warm-up derives (SPEC-0682), not the watcher
+        skip = (data / "agentic" / "dashboard", data / "cache")
         return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in data.rglob("*")
-                if p.is_file() and own not in p.parents}
+                if p.is_file() and not any(s in p.parents for s in skip)}
     before = tree()
     env = {**os.environ, "NW_DATA_DIR": str(data), "NW_CONFIG_DIR": str(tmp_path / "config")}
     with open(tmp_path / "serve.log", "wb") as log:
@@ -89,7 +90,8 @@ def test_serve_pushes_mail_sent_to_the_human(tmp_path):
     data = tmp_path / "data"
 
     def tree():
-        skip = (data / "agentic" / "dashboard", data / "agentic" / "mailbox")
+        # `cache/`: the identity caches the server's warm-up derives (SPEC-0682), not the watcher
+        skip = (data / "agentic" / "dashboard", data / "agentic" / "mailbox", data / "cache")
         return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in data.rglob("*")
                 if p.is_file() and not any(s in p.parents for s in skip)}
 

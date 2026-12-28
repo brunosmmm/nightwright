@@ -185,6 +185,12 @@ what counts as unread, that mail already there at the first start is not reporte
 `tools/spec_lint.py` exit 0. The affected tests were left to gating. No real push service or phone
 was used.
 
+The integration gate then failed the mail e2e test: the server's own warm-up writes the derived
+identity caches under `<data_dir>/cache/` (SPEC-0682), whenever it gets there. Both push e2e tree
+comparisons now leave that folder out. The watcher's own writes are still checked without that
+exception by `test_mail_notices_write_only_under_the_dashboard_dir`. After the fix,
+`test_dashboard_push_e2e.py` passed three runs in a row (5 tests each).
+
 - AC1: `tests/test_dashboard_notify.py::test_mail_is_notified_once_and_history_never`,
   `::test_each_device_gets_the_mail_push_and_the_desktop_is_urgent`
 - AC2: `::test_read_mail_and_own_mail_are_not_notified`, `::test_several_messages_are_one_notice`,
