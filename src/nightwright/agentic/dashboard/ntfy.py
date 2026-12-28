@@ -1,21 +1,25 @@
-"""SPEC-0848: the watcher's `ntfy` channel: the channel record, the message, the send and the
-status of the own ntfy server. Everything lives under `agentic/dashboard/ntfy/`; the channel is
-on only while `channel.json` is there (`nw dashboard ntfy setup` writes it, see
-`ntfy_setup.py`). The access token is only ever read into the `Authorization` header."""
+"""SPEC-0848: the watcher's `ntfy` channel: the channel record, the key, the message, the send
+and the status, against the human's ntfy server on another computer of the tailnet. Everything
+lives under `agentic/dashboard/ntfy/`; the channel is on only while `channel.json` is there
+(`nw dashboard ntfy enroll` writes it, see `ntfy_enroll.py`). The send-only key is on disk only
+as `key.cred`, encrypted by `systemd-creds`; in plain text it is only in memory and in the
+`Authorization` header."""
 from __future__ import annotations
 
 import json
+import subprocess
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from .. import store
 from . import lifecycle as LC
 from . import push_store as PS
 
-UNIT = "nw-ntfy"
-TOPIC = "nightwright"
+TOPIC = "nw-alerts"
+CRED_NAME = "nw-ntfy-key"
+CREDS_TIMEOUT_S = 30
 TIMEOUT_S = 10
 HEALTH_TIMEOUT_S = 3
 MAX_LINES = 10
@@ -23,6 +27,31 @@ TEXT_MAX = 200
 MESSAGE_MAX_BYTES = 4000       # ntfy refuses more than 4096 without attachments
 PRIORITY_DECISION = 4
 PRIORITY_STUCK = 5
+# ntfy checks who may publish before it reads the message, so an impossible priority tells the two
+# apart without delivering anything: 401 / 403 refused, 400 accepted
+PROBE_HEADERS = {"X-Priority": "9"}
+REFUSED = (401, 403)
+
+# what `nw dashboard status` can report: (what is wrong, what to do); the guide lists each
+PROBLEMS = {
+    "unreachable": ("the ntfy server does not answer",
+                    "check that the server computer is on, that ntfy runs there and that "
+                    "Tailscale is connected on both computers"),
+    "key_refused": ("the ntfy server refuses the key",
+                    "get a new key on the server (`--new-key`), then enroll again with "
+                    "`nw dashboard ntfy enroll URL`"),
+    "key_locked": ("the stored key cannot be decrypted on this computer",
+                   "enroll again with `nw dashboard ntfy enroll URL`"),
+    "open": ("the ntfy server accepts messages without a login",
+             "run the server script on that computer again"),
+}
+
+
+class KeyLocked(Exception):
+    """`systemd-creds` cannot do its work here."""
+
+
+_keys: dict = {}            # path -> (what the file was, key): in memory only
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -48,11 +77,43 @@ def channel(cfg) -> dict | None:
     return rec if ok else None
 
 
-def token(cfg) -> str:
+def _creds(args, data: bytes) -> bytes:
+    """One `systemd-creds --user` call; the secret travels on standard input and output only."""
     try:
-        return (root(cfg) / "publisher.token").read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
+        p = subprocess.run(["systemd-creds", "--user", f"--name={CRED_NAME}", *args, "-", "-"],
+                           input=data, capture_output=True, timeout=CREDS_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise KeyLocked(f"systemd-creds: {type(e).__name__}") from None
+    if p.returncode != 0:
+        said = p.stderr.decode("utf-8", "replace").strip()[-300:]
+        raise KeyLocked(f"systemd-creds exited {p.returncode}: {said}")
+    return p.stdout
+
+
+def seal(secret: str, bound_to: str) -> bytes:
+    """`secret` encrypted for this user and computer; `bound_to` is `host+tpm2` or `host`."""
+    return _creds([f"--with-key={bound_to}", "encrypt"], secret.encode("utf-8"))
+
+
+def unseal(blob: bytes) -> str:
+    return _creds(["decrypt"], blob).decode("utf-8", "replace")
+
+
+def load_key(cfg) -> str:
+    """The key, decrypted when first needed and again when `key.cred` changes. `KeyLocked`."""
+    path = root(cfg) / "key.cred"
+    try:
+        st = path.stat()
+        mark = (st.st_ino, st.st_mtime_ns, st.st_size)
+        had = _keys.get(str(path))
+        if had and had[0] == mark:
+            return had[1]
+        blob = path.read_bytes()
+    except OSError as e:
+        raise KeyLocked(f"key.cred: {type(e).__name__}") from None
+    key = unseal(blob)
+    _keys[str(path)] = (mark, key)
+    return key
 
 
 def click_base(cfg) -> str | None:
@@ -101,32 +162,42 @@ def message(title, held, due, base) -> dict:
     return msg
 
 
+def request(url, *, key=None, data=None, headers=None, timeout=TIMEOUT_S) -> int:
+    """The HTTP status of one request (a POST when there is `data`). Raises when there is no
+    answer."""
+    h = dict(headers or {})
+    if key:
+        h["Authorization"] = f"Bearer {key}"
+    try:
+        with _open(urllib.request.Request(url, data=data, headers=h), timeout) as res:
+            return res.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def send(url, topic, key, msg) -> tuple[int | None, str | None]:
+    """One message as JSON to the server root: `(status, error)`; `error` never holds the key."""
+    try:
+        # unescaped: ntfy also limits the size of the JSON body
+        body = json.dumps({"topic": topic, **msg}, ensure_ascii=False).encode("utf-8", "replace")
+        status = request(url.rstrip("/") + "/", key=key, data=body,
+                         headers={"Content-Type": "application/json"})
+    except Exception as e:                      # noqa: BLE001 - the text could name the key
+        return None, type(e).__name__
+    return status, None if 200 <= status < 300 else f"HTTP {status}"
+
+
 def publish(cfg, msg) -> dict:
-    """Send one message as JSON to the server root: `{ok, status, error}`, also recorded in
-    `last.json`. `error` never holds the token."""
+    """Send `msg` through the enrolled channel: `{ok, status, error}`, also in `last.json`."""
     ch = channel(cfg)
     if ch is None:
-        return {"ok": False, "status": None, "error": "the ntfy channel is not set up"}
-    status, error = None, None
-    tok = token(cfg)
-    if not tok:
-        error = "no publisher token (run `nw dashboard ntfy setup` again)"
+        return {"ok": False, "status": None, "error": "the ntfy channel is not enrolled"}
+    try:
+        key = load_key(cfg)
+    except KeyLocked:
+        status, error = None, PROBLEMS["key_locked"][0]
     else:
-        try:
-            req = urllib.request.Request(
-                ch["url"].rstrip("/") + "/", method="POST",
-                # unescaped: ntfy also limits the size of the JSON body
-                data=json.dumps({"topic": ch["topic"], **msg},
-                                ensure_ascii=False).encode("utf-8", "replace"),
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {tok}"})
-            with _open(req, TIMEOUT_S) as res:
-                status = res.status
-        except urllib.error.HTTPError as e:
-            status = e.code
-        except Exception as e:                      # noqa: BLE001 - the text could name the token
-            error = type(e).__name__
-        if status is not None and not 200 <= status < 300:
-            error = f"HTTP {status}"
+        status, error = send(ch["url"], ch["topic"], key, msg)
     _record(cfg, error)
     return {"ok": error is None, "status": status, "error": error}
 
@@ -152,31 +223,54 @@ def healthy(url) -> bool:
         return False
 
 
+def anonymous(url, topic) -> tuple[int, int]:
+    """The statuses of a message and of a read without a login (nothing is delivered)."""
+    base = f"{url.rstrip('/')}/{quote(topic, safe='')}"
+    return (request(base, data=b"", headers=PROBE_HEADERS, timeout=HEALTH_TIMEOUT_S),
+            request(f"{base}/json?poll=1", timeout=HEALTH_TIMEOUT_S))
+
+
+def _is_open(url, topic) -> bool:
+    try:
+        post, read = anonymous(url, topic)
+    except Exception:                               # noqa: BLE001 - no answer: not known open
+        return False
+    return 200 <= post < 300 or post == 400 or 200 <= read < 300
+
+
+def _refuses(url, topic, key) -> bool:
+    """401 is an unknown key; a send-only key that is known is answered 403 here."""
+    try:
+        return request(f"{url.rstrip('/')}/{quote(topic, safe='')}/auth", key=key,
+                       timeout=HEALTH_TIMEOUT_S) == 401
+    except Exception:                               # noqa: BLE001
+        return False
+
+
 def status(cfg) -> dict:
     """The `ntfy` part of `nw dashboard status` (read-only): the record plus `problems`."""
-    out = {"set_up": False, "url": None, "topic": None, "unit": None, "healthy": None,
+    out = {"enrolled": False, "url": None, "topic": None, "key_bound_to": None, "healthy": None,
            "last_ok": None, "last_error": None, "problems": []}
     ch = channel(cfg)
     if ch is None:
         return out
-    from . import auth as A
-    name = ch.get("unit") or UNIT
-    show = LC.systemctl_show(name)
-    state = (show or {}).get("ActiveState")
+    url, topic = ch["url"], ch["topic"]
     last = PS.read_json(root(cfg) / "last.json", {})
-    out.update(set_up=True, url=ch["url"], topic=ch["topic"],
-               unit={"name": f"{name}.service", "state": state}, healthy=healthy(ch["url"]),
-               last_ok=last.get("last_ok"), last_error=last.get("last_error"))
-    if state != "active":
-        out["problems"].append(f"ntfy is set up but {name}.service is not active "
-                               f"({state or 'unknown'}); logs: {LC.logs_command(name)}")
+    out.update(enrolled=True, url=url, topic=topic, key_bound_to=ch.get("key_bound_to"),
+               healthy=healthy(url), last_ok=last.get("last_ok"),
+               last_error=last.get("last_error"))
+    found = []
     try:
-        ips = A.own_tailnet_ips(A.run_tailscale)
-    except A.TailnetMissing:
-        out["problems"].append("this computer has no tailnet address now (is Tailscale up?), "
-                               "so the phone cannot reach ntfy")
+        key = load_key(cfg)
+    except KeyLocked:
+        key = None
+        found.append("key_locked")
+    if not out["healthy"]:
+        found.append("unreachable")
     else:
-        if urlsplit(ch["url"]).hostname not in ips:
-            out["problems"].append(f"ntfy's address {ch['url']} is no longer this computer's; "
-                                   f"run `nw dashboard ntfy setup` again")
+        if (key and _refuses(url, topic, key)) or out["last_error"] in ("HTTP 401", "HTTP 403"):
+            found.append("key_refused")
+        if _is_open(url, topic):
+            found.append("open")
+    out["problems"] = [f"ntfy ({url}): {PROBLEMS[p][0]}; {PROBLEMS[p][1]}" for p in found]
     return out

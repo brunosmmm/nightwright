@@ -27,7 +27,7 @@ records:
     fields: [which device, where to send]
   - name: Phone channel
     where: dashboard folder
-    fields: [server address, key for sending]
+    fields: [server address, locked key for sending]
   - name: Event
     where: one stream for all items
     fields: [what a person or agent should notice]

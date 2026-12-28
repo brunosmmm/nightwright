@@ -83,6 +83,7 @@ nav:
           - guides/index.md
           - Quick tours: guides/tour.md
           - Daily ops: guides/daily-ops.md
+          - Phone notifications: guides/phone-notifications.md
           - Weekly ops: guides/weekly-ops.md
           - Idea → ship (by hand): guides/idea-to-ship.md
           - Track time: guides/track-time.md

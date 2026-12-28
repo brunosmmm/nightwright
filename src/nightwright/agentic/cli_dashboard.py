@@ -4,7 +4,8 @@ document, built in-process. No server, no tailscale, no token; writes nothing.
 `nw dashboard install | uninstall | status` (SPEC-0427): the `nw-dashboard.service` systemd user
 unit that keeps `nw serve --dashboard` running, and its status report.
 
-`nw dashboard ntfy setup | test | remove` (SPEC-0848): the own ntfy server that tells the phone."""
+`nw dashboard ntfy server-script | enroll | phone | test | remove` (SPEC-0848): phone notices
+through the human's ntfy server on another computer."""
 from __future__ import annotations
 
 import json
@@ -25,9 +26,11 @@ def dashboard_group():
     nw dashboard status                unit, URL, code freshness, linger, log command
     nw dashboard uninstall             stop, disable and remove the unit
     nw dashboard push test             send a test push to every subscribed phone
-    nw dashboard ntfy setup            install an own ntfy server for phone notices
+    nw dashboard ntfy server-script    print the script that sets up your ntfy server
+    nw dashboard ntfy enroll URL       check that server and store its send-only key
+    nw dashboard ntfy phone            print the steps for the phone
     nw dashboard ntfy test             send one test notification through it
-    nw dashboard ntfy remove           remove the ntfy server and its files
+    nw dashboard ntfy remove           forget the server and delete the stored key
     """
 
 
@@ -337,8 +340,9 @@ def _print_status(st):
     ntfy = st.get("ntfy")
     if ntfy:
         click.echo("ntfy     " + (
-            "not set up (nw dashboard ntfy setup)" if not ntfy["set_up"] else
-            f"{ntfy['url']} · {ntfy['unit']['name']} {ntfy['unit']['state'] or '?'} · "
+            "not enrolled (nw dashboard ntfy server-script, then enroll)"
+            if not ntfy["enrolled"] else
+            f"{ntfy['url']} · topic {ntfy['topic']} · key bound to {ntfy['key_bound_to']} · "
             f"healthy {_yn(ntfy['healthy'])} · last sent {ntfy['last_ok'] or 'never'}"
             + (f" · last error {ntfy['last_error']}" if ntfy["last_error"] else "")))
     click.echo(f"logs     {st['logs']}")
@@ -360,8 +364,9 @@ def status_cmd(cfg, as_json, unit):
     prints the exact command when linger is off. Shows each listener: `local` (no login) and
     `tailnet` (whois), or why the tailnet one is waiting and the fix. Exit 1 when there is a
     problem (installed but not active, active without a live server, nothing served, stale
-    code), else 0; a waiting tailnet next to a serving loopback is not a problem. A set-up ntfy
-    channel whose unit is not active, or whose address is no longer this computer's, is one too.
+    code), else 0; a waiting tailnet next to a serving loopback is not a problem. An enrolled ntfy
+    server that does not answer, refuses the key or accepts messages without a login is one too,
+    and so is a stored key that cannot be decrypted here.
     """
     from .dashboard import lifecycle as LC
     try:
@@ -417,101 +422,110 @@ def push_test_cmd(cfg):
         sys.exit(1)
 
 
-# ---- the own ntfy server (SPEC-0848) --------------------------------------------------------
+# ---- phone notices through the human's ntfy server (SPEC-0848) ------------------------------
+
+NTFY_GUIDE = "docs/product/guides/phone-notifications.md"
+
 
 @dashboard_group.group("ntfy")
 def ntfy_group():
-    """Phone notifications through nightwright's own ntfy server (SPEC-0848)."""
+    """Phone notifications through your own ntfy server on another computer (SPEC-0848).
 
-
-def _new_password(value: str) -> str:
-    if len(value) < 8:
-        raise click.UsageError("at least 8 characters")
-    return value
-
-
-def _phone_steps(cfg, url: str) -> None:
-    from .dashboard import lifecycle as LC
-    from .dashboard import ntfy as NF
-    click.echo(f"""
-ntfy is running. On the Android phone:
-  1. Install the ntfy app.
-  2. Add a subscription with "use another server":
-       server   {url}
-       topic    {NF.TOPIC}
-       user     phone
-       password the password you just typed
-  3. Keep "instant delivery" on.
-  4. Exclude ntfy from battery optimization.
-  5. Keep Tailscale connected (turn on always-on VPN).
-  6. Run: nw dashboard ntfy test""")
-    if LC.linger_enabled() is False:
-        click.echo(f"note: linger is off, so ntfy stops when you log out; run: "
-                   f"{LC.linger_fix()}")
-    rec = LC.read_server_record(cfg)
-    if rec is None or not LC.record_live(rec):
-        click.echo("note: the dashboard service is not running, and only a running dashboard "
-                   "sends: nw dashboard install")
-
-
-@ntfy_group.command("setup")
-@click.option("--port", type=click.IntRange(1, 65535), default=None,
-              help="port on the tailnet address (default 8793)")
-@click.option("--yes", is_flag=True, help="do not ask before installing")
-@click.option("--dry-run", is_flag=True, help="print what would be installed; change nothing")
-@click.option("--new-phone-password", is_flag=True, help="set the phone's password again")
-@click.pass_obj
-def ntfy_setup_cmd(cfg, port, yes, dry_run, new_phone_password):
-    """Install a pinned ntfy release as the `nw-ntfy` user unit, on this computer's tailnet
-    address only, with a publish-only user for nw and a read-only user for the phone.
-
-    Asks before it changes anything, then for the phone's password (never kept or printed).
-    Exit 2 when this computer cannot run it, 1 when a step fails. Safe to run again.
+    The guide: docs/product/guides/phone-notifications.md
     """
-    from .dashboard import lifecycle as LC
+
+
+def _is_tty() -> bool:
+    return sys.stdin.isatty()
+
+
+def _phone_steps(ch) -> None:
+    click.echo(f"""
+On the Android phone:
+  1. Connect Tailscale.
+  2. Install the ntfy app.
+  3. In its settings, under "Manage users", add the server {ch['url']}
+     with user phone and the password you chose on the server.
+  4. Subscribe to topic {ch['topic']} with "use another server": {ch['url']}
+  5. In the settings, choose WebSockets as the connection protocol.
+  6. Allow notifications and unrestricted battery use.
+  7. On this computer, run: nw dashboard ntfy test
+Guide: {NTFY_GUIDE}""")
+
+
+@ntfy_group.command("server-script")
+def ntfy_server_script_cmd():
+    """Print the script that sets up the ntfy server, and do nothing else. Copy it to the server
+    computer, read it, and run it there with `sudo bash`."""
+    from importlib import resources
+    path = resources.files("nightwright.agentic.dashboard") / "ntfy_server_setup.sh"
+    click.echo(path.read_text(encoding="utf-8"), nl=False)
+
+
+@ntfy_group.command("enroll")
+@click.argument("url")
+@click.option("--topic", default=None, help="the topic on the server (default nw-alerts)")
+@click.pass_obj
+def ntfy_enroll_cmd(cfg, url, topic):
+    """Check the ntfy server at URL (http://<tailnet IP>:<port>) and store its send-only key,
+    encrypted by `systemd-creds` for this computer.
+
+    The key is asked for on the terminal and never shown. Exit 2 when the address or this
+    computer cannot be used, 1 when the server or the key fails a check; nothing changes then.
+    Guide: docs/product/guides/phone-notifications.md
+    """
     from .dashboard import ntfy as NF
-    from .dashboard import ntfy_setup as NS
+    from .dashboard import ntfy_enroll as NE
+
+    def stop(e, code):
+        click.echo(f"nw dashboard ntfy enroll: {e}\nSee {NTFY_GUIDE}", err=True)
+        sys.exit(code)
     try:
-        info = NS.preflight()
-    except NS.Refused as e:
-        click.echo(f"nw dashboard ntfy setup: {e}", err=True)
-        sys.exit(2)
-    port = port or NS.DEFAULT_PORT
-    root = NF.root(cfg)
-    click.echo("This installs:\n"
-               f"  ntfy      {NS.VERSION}\n"
-               f"  download  {NS.asset_url(info['arch'])}\n"
-               f"  SHA-256   {info['sha256']}\n"
-               f"  directory {root}\n"
-               f"  unit      {LC.unit_path(NF.UNIT)}\n"
-               f"  address   http://{info['ip']}:{port}")
-    if dry_run:
-        click.echo("dry run: nothing changed")
-        return
-    if not yes and not click.confirm("Proceed?", default=False):
-        click.echo("nothing changed")
-        return
-    password = None
-    if new_phone_password or not NS.phone_exists(root):
-        password = click.prompt("Password for the phone (8 characters or more)",
-                                hide_input=True, confirmation_prompt=True,
-                                value_proc=_new_password)
+        url = NE.parse_url(url)
+        topic = NE.check_topic(NF.TOPIC if topic is None else topic)
+        bound_to = NE.creds_bound_to()
+    except NE.Refused as e:
+        stop(e, 2)
     try:
-        record = NS.install(cfg, info, port, password, _sh)
-    except NS.Failed as e:
-        click.echo(f"nw dashboard ntfy setup failed: {e}", err=True)
+        NE.check_server(url, topic)
+        if not _is_tty():
+            raise NE.Failed("the key is only asked for on a terminal; run this in one")
+        had = NF.channel(cfg)
+        if had and not click.confirm(f"Already enrolled with {had['url']} (topic "
+                                     f"{had['topic']}). Replace it?", default=False):
+            click.echo("nothing changed")
+            return
+        key = click.prompt("The key the server script showed (tk_...)", hide_input=True).strip()
+        base = NF.click_base(cfg)
+        NE.check_key(url, topic, key, f"{base}/" if base else None)
+        NE.store_enrollment(cfg, url, topic, key, bound_to)
+    except NE.Failed as e:
+        stop(e, 1)
+    click.echo(f"Enrolled with {url}, topic {topic}; the key is encrypted ({bound_to}). "
+               f"A test message was sent.")
+    _phone_steps(NF.channel(cfg))
+
+
+@ntfy_group.command("phone")
+@click.pass_obj
+def ntfy_phone_cmd(cfg):
+    """Print the steps for the phone, with the server's address and the topic."""
+    from .dashboard import ntfy as NF
+    ch = NF.channel(cfg)
+    if ch is None:
+        click.echo(f"ntfy is not enrolled (nw dashboard ntfy enroll URL); see {NTFY_GUIDE}")
         sys.exit(1)
-    _phone_steps(cfg, record["url"])
+    _phone_steps(ch)
 
 
 @ntfy_group.command("test")
 @click.pass_obj
 def ntfy_test_cmd(cfg):
-    """Send one test notification and print the HTTP status. Exit 1 if the channel is not set
-    up or the send fails."""
+    """Send one test notification and print the HTTP status. Exit 1 if not enrolled or the send
+    fails."""
     from .dashboard import ntfy as NF
     if NF.channel(cfg) is None:
-        click.echo("ntfy is not set up (nw dashboard ntfy setup); nothing sent")
+        click.echo("ntfy is not enrolled (nw dashboard ntfy enroll URL); nothing sent")
         sys.exit(1)
     msg = {"title": "nightwright: test", "message": "A test message from nightwright.",
            "priority": NF.PRIORITY_DECISION}
@@ -521,6 +535,7 @@ def ntfy_test_cmd(cfg):
     out = NF.publish(cfg, msg)
     click.echo(f"HTTP {out['status']}" if out["status"] else out["error"])
     if not out["ok"]:
+        click.echo(f"See {NTFY_GUIDE}")
         sys.exit(1)
 
 
@@ -528,28 +543,21 @@ def ntfy_test_cmd(cfg):
 @click.option("--yes", is_flag=True, help="do not ask")
 @click.pass_obj
 def ntfy_remove_cmd(cfg, yes):
-    """Disable and remove the `nw-ntfy` unit and delete `agentic/dashboard/ntfy/` (the binary,
-    the users, the token and the message cache)."""
+    """Delete `agentic/dashboard/ntfy/` (the encrypted key and the enrollment). The key stays
+    valid on the server until you cancel it there."""
     import shutil
 
-    from .dashboard import lifecycle as LC
     from .dashboard import ntfy as NF
-    root, path = NF.root(cfg), LC.unit_path(NF.UNIT)
-    if not root.exists() and not path.is_file():
-        click.echo("ntfy is not set up: nothing to remove")
+    root = NF.root(cfg)
+    if not root.exists():
+        click.echo("ntfy is not enrolled: nothing to remove")
         return
-    click.echo(f"This disables and removes {path}\nand deletes {root}")
+    click.echo(f"This deletes {root} (the stored key and the enrollment)")
     if not yes and not click.confirm("Proceed?", default=False):
         click.echo("nothing changed")
         return
-    rc = 0
-    if path.is_file():
-        for c in LC.uninstall_commands(NF.UNIT):
-            code = _sh(c)
-            if c[2:3] != ["reset-failed"]:          # nothing to reset is not an error
-                rc = rc or code
-    if root.exists():
-        shutil.rmtree(root)
-    click.echo("removed the ntfy channel")
-    if rc:
-        sys.exit(rc)
+    shutil.rmtree(root)
+    click.echo("removed. The key still works on the server; cancel it there with:\n"
+               "  sudo ntfy token list nw\n"
+               "  sudo ntfy token remove nw <the key listed>\n"
+               f"See {NTFY_GUIDE}")

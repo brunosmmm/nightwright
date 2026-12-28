@@ -2,7 +2,7 @@
 id: SPEC-0848
 title: "Phone notifications through an own ntfy server"
 short_title: Phone notices through ntfy
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -230,28 +230,28 @@ snapshot says "No longer applicable". No layout changes.
 
 ## Acceptance criteria
 
-- [ ] Without an enrollment, the watcher sends nothing to any ntfy server and `nw dashboard
+- [x] Without an enrollment, the watcher sends nothing to any ntfy server and `nw dashboard
       status` says the channel is not enrolled.
-- [ ] `enroll` refuses, without changing anything: an address outside the tailnet or a host name,
+- [x] `enroll` refuses, without changing anything: an address outside the tailnet or a host name,
       a computer where `systemd-creds` does not work, a server that accepts a message or a read
       without a login, a value that is not a `tk_` key, and a key that can read the topic.
-- [ ] No key or password is ever on disk in plain text, in command output, logs, process
+- [x] No key or password is ever on disk in plain text, in command output, logs, process
       arguments, the environment of a child process, `status`, `channel.json` or `last.json`. The
       server script alone shows a new key, once, on the terminal of the server.
-- [ ] A copied `key.cred` that cannot be decrypted makes `status` report it with the fix, and
+- [x] A copied `key.cred` that cannot be decrypted makes `status` report it with the fix, and
       nothing is sent.
-- [ ] The generated server config listens only on the tailnet address, denies anonymous access and
+- [x] The generated server config listens only on the tailnet address, denies anonymous access and
       has no `upstream-base-url`; a re-run of the script keeps the key and the phone's password;
       `--new-key` makes the old key stop working.
-- [ ] With a real ntfy server: anonymous publish and read are refused, `nw`'s key can publish and
+- [x] With a real ntfy server: anonymous publish and read are refused, `nw`'s key can publish and
       cannot read, `phone` can read and cannot publish.
-- [ ] The watcher sends a due decision or stuck item to ntfy with SPEC-0836's hold, repeat and
+- [x] The watcher sends a due decision or stuck item to ntfy with SPEC-0836's hold, repeat and
       grouping, also while Web Push is off. A failed send is retried and not marked sent.
-- [ ] A decision message has priority 4 and a message with stuck work has priority 5.
-- [ ] `click` follows the rule in *Watcher and message*, and `#/q/<id>` opens that question's
+- [x] A decision message has priority 4 and a message with stuck work has priority 5.
+- [x] `click` follows the rule in *Watcher and message*, and `#/q/<id>` opens that question's
       preview, or says it is no longer applicable.
-- [ ] `test`, `phone`, `remove` and `status` behave as described.
-- [ ] The guide exists with every section listed above, is linked as described, and a test checks
+- [x] `test`, `phone`, `remove` and `status` behave as described.
+- [x] The guide exists with every section listed above, is linked as described, and a test checks
       that each command and option it names exists and that every problem `status` can report is in
       it.
 
@@ -286,6 +286,92 @@ snapshot says "No longer applicable". No layout changes.
 - **Regression guard:** `tests/test_dashboard_notify.py` and `tests/test_dashboard_push.py`, and
   the project's gates pass.
 
+### Test record (2026-12-28)
+
+`tests/test_dashboard_ntfy.py`, `_docs.py`, `_page.py`, `_script.py` and `_e2e.py`, and
+`tests/test_dashboard_notify.py` and `tests/test_dashboard_push.py`, passed.
+`python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests
+were left to gating. `test_dashboard_ntfy_script.py` is `integration` (it runs over 20 s).
+
+Manual verification: ntfy 2.40.0 `linux_amd64` fetched into a temporary directory and checked
+against the release's `checksums.txt` (SHA-256
+`bd35242484a6603988a1cde2a456275b7d28dabdf1ae2d87ef95e9bdc9555879`); the end-to-end file passed
+with `NW_TEST_NTFY` set to it, nothing skipped. On systemd 262 `systemd-creds --user` encrypted
+and decrypted a dummy value with `host+tpm2` and with `host`, and decrypted one inside a
+transient user service. No agent used the human's server, key or passwords. Not exercised: a
+real server's systemd unit, firewalld and Tailscale, and a phone.
+
+The amendment replaced the local install: run 004's `ntfy_setup.py` and its setup tests are gone.
+
+- AC1: `test_dashboard_ntfy.py::test_without_an_enrollment_nothing_is_sent_and_status_says_so`,
+  `::test_status_shows_the_channel`
+- AC2: `::test_an_address_outside_the_tailnet_is_refused`,
+  `::test_a_bad_topic_or_no_systemd_creds_exits_2`, `::test_a_failed_check_exits_1_and_changes_nothing`
+- AC3: `::test_enroll_stores_the_encrypted_key_and_prints_the_phone_steps`,
+  `::test_a_failed_check_exits_1_and_changes_nothing`, `::test_status_shows_the_channel`,
+  `test_dashboard_ntfy_script.py::test_first_run_then_reruns`,
+  `::test_the_key_goes_to_the_terminal_only`
+- AC4: `test_dashboard_ntfy.py::test_a_key_that_cannot_be_decrypted_sends_nothing`,
+  `::test_status_reports_each_problem_with_its_fix`
+- AC5: `test_dashboard_ntfy_script.py::test_first_run_then_reruns`,
+  `::test_an_exposed_or_open_server_is_stopped`,
+  `test_dashboard_ntfy_e2e.py::test_script_enrollment_permissions_and_a_watcher_pass`
+- AC6: `test_dashboard_ntfy_e2e.py::test_script_enrollment_permissions_and_a_watcher_pass`
+- AC7: `test_dashboard_ntfy.py::test_hold_grouping_priority_repeat_and_click_with_web_push_off`,
+  `::test_a_failed_send_is_not_marked_sent_and_is_retried`,
+  `::test_an_unreachable_server_is_an_error_and_is_retried`
+- AC8: `::test_hold_grouping_priority_repeat_and_click_with_web_push_off`,
+  `::test_stuck_alone_has_the_stuck_title_and_priority_5`
+- AC9: `::test_click_and_message_cap`, `::test_no_click_without_a_listening_tailnet_listener`,
+  all of `test_dashboard_ntfy_page.py`
+- AC10: `test_dashboard_ntfy.py::test_the_test_command`,
+  `::test_phone_prints_the_address_and_topic_and_no_password`, `::test_remove`,
+  `::test_status_shows_the_channel`, `::test_status_reports_each_problem_with_its_fix`
+- AC11: all of `test_dashboard_ntfy_docs.py`
+
+### As shipped
+
+- **The server keeps the key in plain text.** ntfy stores every access key that way in its user
+  database (seen with 2.40.0); passwords are hashed. "No key or password on disk in plain text"
+  holds for what nw and its script write. The guide says who can read the database.
+- The script lets ntfy ask for the phone's password, so the script never holds it. `nw`'s random
+  password goes to ntfy on standard input.
+- The script keeps the `auth-file` and `cache-file` of the `server.yml` it replaces, so users
+  survive. `--new-key` removes and re-creates the user `nw`, which keeps keys out of arguments.
+  `NW_NTFY_ROOT` and `NW_NTFY_PORT` exist for tests.
+- A request without a login is probed with an impossible priority: ntfy refuses it or rejects it,
+  and delivers nothing. `status` asks `<topic>/auth` whether the key is still known.
+- A message is cut at 4000 bytes and sent as unescaped JSON (ntfy refuses a longer one).
+- `click` uses the `tailnet` item of `server.json`; a single undecided-park stuck item also opens
+  its campaign.
+- `#/q/<id>`: a restored or held snapshot that lacks the question waits for the next one. A
+  preview with nothing on the page to stand by is centered in the window.
+- The picture below adds the server script, and shows that enrollment reaches the server through
+  the message sender.
+
+```nw-picture
+part: Dashboard
+pictures:
+  - type: design change
+    title: Your own notification server can tell your phone what waits
+    inside: Dashboard
+    parts:
+      - {name: Waiting watcher, mark: changed, says: "Also tells ntfy, once a server is enrolled", file: watch.py}
+      - {name: Message sender, mark: new, says: "Writes the message and its link", file: ntfy.py}
+      - {name: Enrollment command, mark: new, says: "Checks the server and locks away the key", file: ntfy_enroll.py}
+      - {name: Server script, mark: new, says: "You run it on the server; nw never does", file: ntfy_server_setup.sh}
+      - {name: Dashboard page, mark: changed, says: "A link can open one question", file: static/app.js}
+      - {name: Notification server, says: "Your ntfy, on another computer"}
+      - {name: Your phone}
+    links:
+      - [Waiting watcher, Message sender, asks to send]
+      - [Enrollment command, Message sender, checks through]
+      - [Message sender, Notification server, publishes]
+      - [Server script, Notification server, sets up]
+      - [Your phone, Notification server, listens to]
+      - [Your phone, Dashboard page, tap opens]
+```
+
 ## Rollout / migration
 
 1. Nothing changes until the human enrolls. No data migration.
@@ -300,11 +386,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
