@@ -2,9 +2,10 @@
 id: SPEC-0856
 title: "Automatic repair of a failing main is set per project"
 short_title: "Main repair is set per project"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2110
 parent: SPEC-0844
 kind: feature
