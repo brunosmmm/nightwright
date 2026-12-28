@@ -2,7 +2,7 @@
 id: SPEC-0827
 title: "The queue runs the post-merge checks an agent can do"
 short_title: "Queue runs post-merge checks"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -418,6 +418,10 @@ new code by its own re-exec. Pending checks are then taken one at a time, oldest
 ## Split remainders
 
 - Post-merge checks for projects that merge by pull request — run and record checks where the queue may not commit to the base branch without a person (needs: this)
+
+## Post-merge checks
+
+- AC12 — pending — IDEA-2017-20261228-86c3 — `nw campaign show` of a merged campaign with a pending or recorded check lists a counted run with its outcome and cost, a `postmerge_check` line is in the runner journal, and the run's log under its `run_dir` shows at least one allowed Bash command that ran.
 
 ## Definition of done
 
