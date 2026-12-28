@@ -226,6 +226,20 @@ def test_closers_that_lead_name_an_id_or_stand_alone():
     assert CQ.uncovered([], named, SID) == []
 
 
+def test_a_closer_further_than_the_next_block_is_its_own_question():
+    ask, offer = "Should I restart the runner tonight?", "Want me to do that?"
+    filed = [_rec("ESC-0001", "Restart the runner?")]
+    report = "The logs also show two stale locks."
+    assert _left(f"{ask}\n\n{report}\n\n{offer}", filed) == [offer]
+    assert _left(f"{ask}\n\n{offer}", filed) == []                        # the next block
+    # leading, the same distance counts
+    assert _left(f"Your call.\n\n{report}\n\n{ask}", filed) == ["Your call."]
+    # what closes the far offer goes with it, not quoted again; its own id still covers it
+    far = f"{ask}\n\n{report}\n\n{offer} Please confirm."
+    assert _left(far, filed) == [offer]
+    assert _left(f"{far} (ESC-0002)", [*filed, _rec("ESC-0002", "x", sessions=[])]) == []
+
+
 @pytest.mark.parametrize("second", [
     "Should I tag?", "Can I go?", "Please confirm the tag.", "Please confirm `rm -r build`.",
     "Let me know whether to push."])

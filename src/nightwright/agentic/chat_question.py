@@ -167,15 +167,19 @@ def _is_closer(request: Request) -> bool:
 
 
 def _fold(requests: list) -> list[Request]:
-    """A closer is no question of its own: it is part of the one before it (of the first one when
-    it leads), which takes the ids it names. Closers alone are one question."""
+    """A closer in the same block as the question before it, or in the next one, is part of that
+    question (of the first one when it leads), which takes the ids it names. One further away is
+    a question of its own."""
     heads = [i for i, q in enumerate(requests) if not _is_closer(q)] or [0][:len(requests)]
     out = {i: requests[i] for i in heads}
     for i, q in enumerate(requests):
         if i not in out:
-            head = max((h for h in heads if h < i), default=heads[0])
-            out[head] = out[head]._replace(ids=out[head].ids | q.ids)
-    return [out[h] for h in heads]
+            head = max((h for h in out if h < i), default=heads[0])
+            if abs(q.block - out[head].block) <= 1:
+                out[head] = out[head]._replace(ids=out[head].ids | q.ids)
+            else:
+                out[i] = q
+    return [out[h] for h in sorted(out)]
 
 
 def uncovered(requests: list, records: list, session_id: str) -> list[Request]:
