@@ -464,7 +464,7 @@ def test_run_records_its_code_sha(tmp_path, monkeypatch):
 
     monkeypatch.setattr(L.Lease, "update_info", update_info)
     Q.run(cfg, once=True, code_root=repo)
-    assert {"code_sha": head} in seen
+    assert {"code_sha": head, "watched_sha": None} in seen
     start = [r for r in Q.read_journal(cfg) if r["kind"] == "start"][-1]
     assert start["code_sha"] == head
 

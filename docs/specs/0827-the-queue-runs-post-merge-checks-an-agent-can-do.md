@@ -305,6 +305,9 @@ spending counter of the runner, not a kind of record.
   haiku call of the real `claude`: `git log` ran, `git log --output=` was denied.
 - After the second review: a starting runner clears the adopted `watched_sha`;
   `tests/test_postmerge_run_e2e.py` with `tests/test_agentic_lease.py` passed.
+- After the next gate, the lease-write expectation in `tests/test_agentic_queue_restart.py` was
+  updated for `watched_sha`; that file, `tests/test_postmerge_run_e2e.py` and
+  `tests/test_agentic_lease.py`: 106 passed.
 - `python3 tools/test_tiers.py --check`, `python3 tools/spec_lint.py` and
   `python3 tools/system_map.py` pass. The affected tests were left to gating.
 - Two haiku calls of the real `claude` with the argv `build_argv` makes (a throwaway repository):
