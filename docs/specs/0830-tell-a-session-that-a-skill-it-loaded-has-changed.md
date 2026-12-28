@@ -233,6 +233,11 @@ suites are left to the queue's gates.
 After the first gate run: `tests/test_dashboard_layout.py` (on a worker), `tests/test_system_map.py`,
 `tests/test_rich_output_guard.py` and the four files above passed.
 
+After the second gate run: `tests/test_rename_nightwright.py`, which now expects the
+`skill_note_hook` key from `agent_permissions.sync`, passed, as did `tests/test_agent_permissions.py`,
+`tests/test_skills.py`, `tests/test_skill_note.py`, `tests/test_doctor.py`, `tests/test_nw_checkout.py`,
+`tests/test_no_settings_writes.py` and `tests/test_conductor_git_guard.py`.
+
 Also run by hand, with a temporary home and data dir: the installed `nw-skill-note` and `nw` (the
 line once, stdout unchanged), and the Pi extension loaded by Node against a stub `pi` object, with
 and without `nw-skill-note` on the `PATH`. No real agent was driven; that is the post-merge checks.
