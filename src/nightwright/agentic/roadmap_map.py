@@ -66,14 +66,20 @@ class _Map:
         self._loads: dict = {}                  # project -> its config loads
         self.resolved: dict = {}                # piece -> its records, set by `_items`
         self.pieces: dict = {}                  # `map.items` key -> piece
-        self._members: dict = {}                # (project, epic id) -> its members
+        self._members: dict = {}                # (project, epic id) -> its members, None: failed
 
     def specs_of(self, task) -> list:
         return self.idx.specs_of(task)
 
-    def members(self, project, sid) -> list[dict]:
+    def members(self, project, sid) -> list[dict] | None:
+        """The epic's members, None when the lookup fails: logged once (SPEC-0845)."""
         if (project, sid) not in self._members:
-            self._members[project, sid] = self.idx.epic_members(project, sid)
+            try:
+                self._members[project, sid] = self.idx.epic_members(project, sid)
+            except (Exception, SystemExit) as e:    # noqa: BLE001 - costs only this epic's
+                log.warning("members of epic %s/%s unavailable: %s: %s", project, sid,
+                            type(e).__name__, e)
+                self._members[project, sid] = None
         return self._members[project, sid]
 
     def _config_loads(self, project) -> bool:
@@ -107,7 +113,16 @@ class _Map:
         return "campaign", str(st.get("id"))
 
     def records(self, piece) -> list[dict]:
-        """The resolver's records of one piece; together they hold all its waits."""
+        """The resolver's records of one piece; together they hold all its waits. When that fails,
+        one record with every field `not recorded` (SPEC-0845)."""
+        try:
+            return self._records(piece)
+        except (Exception, SystemExit) as e:        # noqa: BLE001 - costs only this piece's
+            log.warning("identity records of %s unavailable: %s: %s", " ".join(piece),
+                        type(e).__name__, e)
+            return [ID._record()]
+
+    def _records(self, piece) -> list[dict]:
         idx, live = self.idx, self.live.get(piece, [])
         if piece[0] == "spec" and piece[1:] in self.unfinished:
             spec = idx.specs[piece[1:]]
@@ -282,7 +297,7 @@ def _epics(m: _Map, items: list, rows: dict) -> list[dict]:
     named |= {key for key in m.unfinished if m.idx._is_epic(key)}
     out = []
     for project, sid in sorted(named):
-        states = [member["state"] for member in m.members(project, sid)]
+        states = [member["state"] for member in m.members(project, sid) or []]
         dropped = states.count("dropped")
         left = len(states) - dropped - states.count("finished")
         started = sum(i["started"] for i in items if i["epic"] == f"{project}/{sid}")
@@ -361,23 +376,32 @@ def _unmerged_names(m: _Map, new: list) -> list:
 
 def _identify(m: _Map, doc: dict, rows: dict) -> None:
     """SPEC-0729: `identity` on every item, idea and section row (`rows` holds the nested ones
-    too) and `members` on epic rows. All are computed first and assigned only when all succeed."""
+    too) and `members` on epic rows. A lookup that fails leaves out only that entry's (SPEC-0845)."""
     new = []                                    # (entry, key, value)
     for item in doc["map"]["items"]:
         new.append((item, "identity", m.resolved[m.pieces[item["key"]]][0]))
     for idea in doc["ideas"]:
         new.append((idea, "identity", m.resolved["idea", idea["id"]][0]))
+    epics = []                                  # (entry, project, epic id)
     for row in rows.values():
         live = row["state"] and row["state"] not in store.TERMINAL_STATES
-        record = m.idx.of_item(campaign=row["campaign"] if live else None,
-                               project=row["project"],
-                               spec_id=row["id"] if row["spec_status"] else None)
+        try:
+            record = m.idx.of_item(campaign=row["campaign"] if live else None,
+                                   project=row["project"],
+                                   spec_id=row["id"] if row["spec_status"] else None)
+        except (Exception, SystemExit) as e:    # noqa: BLE001 - costs only this row's
+            log.warning("identity record of row %s/%s unavailable: %s: %s", row["project"],
+                        row["id"], type(e).__name__, e)
+            record = None
         if record:
             new.append((row, "identity", record))
         if row["kind"] == "epic":
-            new.append((row, "members", m.members(row["project"], row["id"])))
-    for epic in doc["map"]["epics"]:
-        new.append((epic, "members", m.members(epic["project"], epic["id"])))
+            epics.append((row, row["project"], row["id"]))
+    epics += [(epic, epic["project"], epic["id"]) for epic in doc["map"]["epics"]]
+    for entry, project, sid in epics:
+        members = m.members(project, sid)
+        if members is not None:
+            new.append((entry, "members", members))
     new += _unmerged_names(m, new)
     for entry, key, value in new:
         entry[key] = value

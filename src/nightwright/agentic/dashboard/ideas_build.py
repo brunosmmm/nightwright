@@ -120,6 +120,16 @@ def _waiting_on(prerequisites) -> str:
     return next((p["ref"] for p in listed if p["met"] is False), NONE)
 
 
+def _records(index, iid) -> list:
+    """`of_idea`, [] as for an unknown id when it fails: one bad record costs only its idea's
+    (SPEC-0845)."""
+    try:
+        return index.of_idea(iid)
+    except (Exception, SystemExit) as e:        # noqa: BLE001 - the page still serves
+        log.warning("identity records of %s unavailable: %s: %s", iid, type(e).__name__, e)
+        return []
+
+
 def _row(board, item, records, facts) -> dict:
     row, prerequisites, epic = item.row, _prerequisites(records), _epic(records)
     return {
@@ -341,7 +351,7 @@ def build(cfg) -> dict:
     index = Index(cfg)
     items = [i for i in board.items if (i.task.properties or {}).get("ID")]
     with index._read_once():
-        records = {i.id: index.of_idea(i.id) for i in items}
+        records = {i.id: _records(index, i.id) for i in items}
     waited = _waited_on_by(records, {i.id: i.row.heading or NONE for i in items})
     ideas, details, search = [], {}, {}
     # SPEC-0780: the terminal's order, the all-projects buckets one after another

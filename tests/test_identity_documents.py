@@ -16,6 +16,7 @@ from nightwright.agentic import roadmap_view as RV
 from nightwright.agentic import runner_jobs as RJ
 from nightwright.agentic import spec_review as SR
 from nightwright.agentic.dashboard import campaign as CA
+from nightwright.agentic.dashboard import ideas_build as IB
 from nightwright.agentic.dashboard import identity_doc as ID
 from nightwright.agentic.dashboard import snapshot as SN
 from nightwright.cli import cli
@@ -415,16 +416,212 @@ def test_a_raising_index_leaves_the_documents_as_they_were(store, monkeypatch, c
         assert "epic_project" not in json.dumps(doc), name
 
 
-def test_a_failing_record_leaves_the_map(store, monkeypatch, caplog):
+# ---- SPEC-0845: one failure costs one record ----------------------------------------------------
+
+def warnings_of(caplog, module) -> list:
+    return [r.getMessage() for r in caplog.records
+            if r.name == module.__name__ and r.levelno >= logging.WARNING]
+
+
+def backlog_records() -> dict:
+    return {i["campaign"]: i["identity"] for i in run("queue", "backlog", "--json")["items"]}
+
+
+@pytest.mark.parametrize("error", [AttributeError, SystemExit])
+def test_a_failing_wait_costs_only_that_records_waits(store, monkeypatch, caplog, error):
+    s = store
+    s.idea("IDEA-010", project="Meta-Tools", epic="SPEC-2000")
+    s.idea("IDEA-011", project="Meta-Tools")
+    for cid, iid, ref in (("c-waits", "IDEA-010", "IDEA-005"),
+                          ("c-other", "IDEA-011", "IDEA-008")):
+        campaign(s, cid, kind="idea", idea={"id": iid}, after=[{"ref": ref, "kind": "idea"}])
+    before = backlog_records()
+    assert [w["ref"] for w in before["c-waits"]["waits"]] == ["IDEA-005"]
+    real = Q.after_whys
+
+    def boom(cfg, state, ref, **kw):
+        if kw.get("idea_task") and ref["ref"] == "IDEA-005":    # only the resolver's own ask
+            raise error("no heading")
+        return real(cfg, state, ref, **kw)
+    monkeypatch.setattr(Q, "after_whys", boom)
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        after = backlog_records()
+    assert after == {**before, "c-waits": {**before["c-waits"], "waits": "not recorded"}}
+    assert after["c-waits"]["epic"] == "SPEC-2000" and after["c-waits"]["idea_id"] == "IDEA-010"
+    assert warnings_of(caplog, I) == [
+        f"waits of c-waits IDEA-010 not recorded (waiting on IDEA-005): {error.__name__}: "
+        "no heading"]
+    with Q.read_once(reuse_parsed=True):
+        assert I.Index(s.cfg).check()["summary"]["waits_not_recorded"] >= 1
+
+
+def test_waits_that_cannot_be_collected_are_not_recorded(store, monkeypatch, caplog):
+    store.idea("IDEA-010", project="Meta-Tools", after="IDEA-005")
+
+    def boom(value):
+        if value:
+            raise ValueError("bad :AFTER:")
+        return []
+    monkeypatch.setattr(I, "parse_after_refs", boom)
+    with caplog.at_level(logging.WARNING):
+        (record_,) = I.records_for(store.cfg, [{"idea_id": "IDEA-010"}])
+    assert record_["waits"] == "not recorded" and record_["project"] == "Meta-Tools"
+    assert warnings_of(caplog, I) == [
+        "waits of IDEA-010 not recorded: ValueError: bad :AFTER:"]
+
+
+@pytest.mark.parametrize("error", [RuntimeError, SystemExit])
+def test_a_failing_ask_costs_only_its_record(store, monkeypatch, caplog, error):
+    asks = [{"spec_id": "SPEC-2001"},
+            {"campaign": "gone", "spec_id": "SPEC-2002", "idea_id": "IDEA-002"}, None, {},
+            {"campaign": "c-bare"}]
+    want = I.records_for(store.cfg, asks)
+    assert want[1] and want[4]
+    real = I.Index.of_item
+
     def boom(self, **kw):
-        raise RuntimeError("no record")
+        if kw.get("spec_id") == "SPEC-2002":
+            raise error("no record")
+        return real(self, **kw)
     monkeypatch.setattr(I.Index, "of_item", boom)
-    doc = RV.build(store.cfg)
-    text = json.dumps(doc)
-    assert doc["map"]["items"] and '"identity"' not in text and '"members"' not in text
-    assert any(r.name == RM.__name__ for r in caplog.records)
-    four = SN.build(store.cfg, now=NOW)["backlog"]["rows"][0]["identity"]
-    assert set(four) - {"refs"} == EIGHT - set(MORE)
+    with caplog.at_level(logging.WARNING):
+        assert I.records_for(store.cfg, asks) == [want[0], None, None, None, want[4]]
+    assert warnings_of(caplog, I) == [
+        "identity record unavailable for campaign=gone spec_id=SPEC-2002 idea_id=IDEA-002: "
+        f"{error.__name__}: no record"]
+    bad, good = I.with_identity(store.cfg, [{"spec_id": "SPEC-2002"}, {"spec_id": "SPEC-2001"}])
+    assert bad == {"spec_id": "SPEC-2002"} and good["identity"] == want[0]
+    # a dashboard row whose ask failed reads `not recorded`; its neighbor keeps its record
+    rows = ID.annotate(store.cfg, {"needs_you": [
+        {"spec_id": "SPEC-2002", "project": "Meta-Tools"},
+        {"spec_id": "SPEC-2001", "project": "Meta-Tools"}]})["needs_you"]
+    failed, kept = (r["identity"] for r in rows)
+    assert {k: failed[k] for k in MORE} == UNRESOLVED and failed["spec_id"] == "SPEC-2002"
+    assert kept["epic"] == "SPEC-2000"
+
+
+def still(value):
+    """A document without what moves with the clock."""
+    if isinstance(value, list):
+        return [still(v) for v in value]
+    if isinstance(value, dict):
+        return {k: still(v) for k, v in value.items() if k not in CLOCK}
+    return value
+
+
+def test_a_failing_record_leaves_the_map(store, monkeypatch, caplog):
+    documents(store)                                        # warm the caches
+    want = still(RV.build(store.cfg))
+    of_item, spec_record_, idea_record = I.Index.of_item, I.Index._spec_record, I.Index._idea_record
+
+    def no_row(self, **kw):
+        if kw.get("spec_id") == "SPEC-2001":
+            raise RuntimeError("no row")
+        return of_item(self, **kw)
+
+    def no_spec_piece(self, spec, **kw):
+        if spec.id == "SPEC-2005" and kw.get("states") == []:      # `_Map.records`' own call
+            raise RuntimeError("no spec piece")
+        return spec_record_(self, spec, **kw)
+
+    def no_idea_piece(self, task, **kw):
+        if task.id == "IDEA-008" and kw.get("states") == []:
+            raise SystemExit("no idea piece")
+        return idea_record(self, task, **kw)
+    monkeypatch.setattr(I.Index, "of_item", no_row)
+    monkeypatch.setattr(I.Index, "_spec_record", no_spec_piece)
+    monkeypatch.setattr(I.Index, "_idea_record", no_idea_piece)
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        doc = still(RV.build(store.cfg))
+
+    assert "identity" not in by(section_rows(doc), "id", "SPEC-2001")
+    nothing = I._record()
+    assert set(nothing) == EIGHT and {nothing[k] for k in EIGHT - {"kind", "conflicts"}} \
+        == {"not recorded"}
+    assert by(doc["map"]["items"], "id", "SPEC-2005")["identity"] == nothing
+    assert by(doc["ideas"], "id", "IDEA-008")["identity"] == nothing
+    # the failed piece waits for nothing, so what it waited on holds nothing back
+    held = by(want["map"]["items"], "id", "SPEC-2004")
+    assert (held["holds"], by(doc["map"]["items"], "id", "SPEC-2004")["holds"]) == (1, 0)
+    held["holds"] = 0
+    # every other entry is as it was
+    for row in section_rows(doc):
+        if row["id"] != "SPEC-2001":
+            assert row.get("identity") == by(section_rows(want), "id", row["id"]).get("identity")
+    for key, rows_, hit in (("items", doc["map"]["items"], "SPEC-2005"),
+                            ("ideas", doc["ideas"], "IDEA-008")):
+        old = want["map"]["items"] if key == "items" else want["ideas"]
+        assert [r["id"] for r in rows_] == [r["id"] for r in old]
+        assert [r for r in rows_ if r["id"] != hit] == [r for r in old if r["id"] != hit]
+    assert doc["map"]["epics"] == want["map"]["epics"]
+    text = "\n".join(warnings_of(caplog, RM))
+    for named in ("SPEC-2001", "SPEC-2005", "IDEA-008"):
+        assert named in text
+    assert len(warnings_of(caplog, RM)) == 3
+
+
+@pytest.mark.parametrize("error", [RuntimeError, SystemExit])
+def test_a_failing_epic_costs_only_its_members(store, monkeypatch, caplog, error):
+    store.spec("SPEC-2009", parent="SPEC-2000", status="done")
+    store.spec("SPEC-2010", parent="SPEC-2000", status="rejected")
+    documents(store)
+    want = still(RV.build(store.cfg))
+    epic = by(want["map"]["epics"], "id", "SPEC-2000")
+    assert epic["finished"] and epic["dropped"] and epic["total"] and epic["members"]
+    real = I.Index.epic_members
+
+    def boom(self, project, sid):
+        if sid == "SPEC-2000":
+            raise error("no members")
+        return real(self, project, sid)
+    monkeypatch.setattr(I.Index, "epic_members", boom)
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        doc = still(RV.build(store.cfg))
+
+    got = by(doc["map"]["epics"], "id", "SPEC-2000")
+    assert got == {**{k: v for k, v in epic.items() if k != "members"},
+                   "finished": 0, "dropped": 0, "total": 0, "started": 0}
+    row = by(section_rows(doc), "id", "SPEC-2000")
+    assert "members" not in row and row["identity"]
+    # put back what was taken: nothing else differs
+    got.clear()
+    got.update(epic)
+    row["members"] = by(section_rows(want), "id", "SPEC-2000")["members"]
+    assert doc == want
+    (warning,) = warnings_of(caplog, RM)                    # looked up and reported once
+    assert "Meta-Tools/SPEC-2000" in warning and "no members" in warning
+
+
+@pytest.mark.parametrize("error", [AttributeError, SystemExit])
+def test_a_failing_idea_leaves_the_ideas_document(store, monkeypatch, caplog, error):
+    (store.repo / "src" / "nightwright").mkdir(parents=True)      # facts need a checkout
+    (store.repo / "pyproject.toml").touch()
+    path = store.org / "ideas.org"                                # the page reads parsed tasks
+    path.write_text("#+TODO: IDEA INCUBATE SPECCED | PROMOTED DROPPED\n" + path.read_text())
+    want = IB.build(store.cfg)
+    assert want["details"]["IDEA-005"]["epic"] == "SPEC-2000"
+    real = I.Index.of_idea
+
+    def boom(self, iid):
+        if iid == "IDEA-005":
+            raise error("no records")
+        return real(self, iid)
+    monkeypatch.setattr(I.Index, "of_idea", boom)
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        doc = IB.build(store.cfg)
+
+    got = doc["details"]["IDEA-005"]
+    assert (got["epic"], got["prerequisites"]) == ("not recorded", "not recorded")
+    assert [r["id"] for r in doc["list"]["ideas"]] == [r["id"] for r in want["list"]["ideas"]]
+    others = [i for i in want["details"] if i != "IDEA-005"]
+    assert others and {i: doc["details"][i] for i in others} == {i: want["details"][i]
+                                                                for i in others}
+    assert warnings_of(caplog, IB) == [
+        f"identity records of IDEA-005 unavailable: {error.__name__}: no records"]
 
 
 # ---- SPEC-0755: the campaign page waits for no rebuild of the index -----------------------------

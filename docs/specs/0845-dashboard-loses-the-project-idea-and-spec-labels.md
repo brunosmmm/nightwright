@@ -2,7 +2,7 @@
 id: SPEC-0845
 title: "One bad wait must not drop the dashboard's identity records for a whole list"
 short_title: "One bad wait drops no other labels"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -110,27 +110,27 @@ for an unknown id); every other idea keeps its records.
 
 ## Acceptance criteria
 
-- [ ] With a real `Index`, a campaign waiting on a built idea whose spec has a split remainder naming
+- [x] With a real `Index`, a campaign waiting on a built idea whose spec has a split remainder naming
       an idea with a passed post-merge check gets its record: the wait is met when that idea's
       heading carries the check's marker, and is not met (with the remainder in `open_parts`) when it
       does not. In both cases it agrees with `queue.backlog_readiness` and no warning is logged.
-- [ ] The same holds for a campaign that waits directly on such an idea.
-- [ ] For an idea heading with a priority cookie and tags, the `Index` object's `heading` equals the
+- [x] The same holds for a campaign that waits directly on such an idea.
+- [x] For an idea heading with a priority cookie and tags, the `Index` object's `heading` equals the
       `heading` of the parsed org task.
-- [ ] When reading one record's waits raises, that record has `waits` = `not recorded` and keeps its
+- [x] When reading one record's waits raises, that record has `waits` = `not recorded` and keeps its
       project, epic, idea and spec; every other record of the document is unchanged; the warning
       names the item and the waited-on ref.
-- [ ] When `of_item` raises for one ask, `records_for` returns None for that ask only, and the warning
+- [x] When `of_item` raises for one ask, `records_for` returns None for that ask only, and the warning
       names its ids.
-- [ ] A failure to build the `Index` still logs one warning and leaves the documents without the
+- [x] A failure to build the `Index` still logs one warning and leaves the documents without the
       records, as before.
-- [ ] On the roadmap, when `epic_members` raises for an epic that `map.epics` lists, the map is
+- [x] On the roadmap, when `epic_members` raises for an epic that `map.epics` lists, the map is
       built, that epic has `finished`, `dropped` and `total` 0 and no `members` (map and section
       row), every other entry is unchanged, and the warning names the epic.
-- [ ] On the roadmap, when the records of one piece raise, the map is built, that piece has a record
+- [x] On the roadmap, when the records of one piece raise, the map is built, that piece has a record
       with every field `not recorded`, and the warning names the piece. When `of_item` raises for one
       section row, only that row has no `identity`, and the warning names the row.
-- [ ] On the ideas page document, when `of_idea` raises for one idea, the document is built, only
+- [x] On the ideas page document, when `of_idea` raises for one idea, the document is built, only
       that idea has no records, and the warning names it.
 
 ## Test plan
@@ -160,6 +160,30 @@ for an unknown id); every other idea keeps its records.
 - **Regression guard:** `tests/test_identity.py`, `tests/test_identity_documents.py`,
   `tests/test_split_parts.py` and `tests/test_followup_waits.py` pass; the project's gates pass.
 
+### Test record (2026-12-28)
+
+- `uv run pytest -q tests/test_split_parts.py tests/test_identity_documents.py
+  tests/test_identity.py tests/test_followup_waits.py`: 124 passed.
+- With the `heading` field taken out again, the five new tests in `tests/test_split_parts.py` fail.
+- `python3 tools/test_tiers.py --check` exits 0.
+- Manual: `uv run nw dashboard snapshot --json >/dev/null` in the worktree wrote nothing to stderr
+  (no `identity records unavailable` line, no warning from `nightwright.identity`); the document
+  carries identity records.
+- The affected tests were left to gating.
+
+By criterion (SP = `tests/test_split_parts.py`, ID = `tests/test_identity_documents.py`):
+
+- AC1: SP::test_the_resolver_reads_a_passed_checks_idea (`direct=False`)
+- AC2: SP::test_the_resolver_reads_a_passed_checks_idea (`direct=True`)
+- AC3: SP::test_the_resolvers_heading_is_the_parsed_tasks
+- AC4: ID::test_a_failing_wait_costs_only_that_records_waits,
+  ID::test_waits_that_cannot_be_collected_are_not_recorded
+- AC5: ID::test_a_failing_ask_costs_only_its_record
+- AC6: ID::test_a_raising_index_leaves_the_documents_as_they_were
+- AC7: ID::test_a_failing_epic_costs_only_its_members
+- AC8: ID::test_a_failing_record_leaves_the_map
+- AC9: ID::test_a_failing_idea_leaves_the_ideas_document
+
 ## Rollout / migration
 
 No data moves. The running dashboard picks the fix up when it restarts on the merged code.
@@ -170,11 +194,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

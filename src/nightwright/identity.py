@@ -358,8 +358,8 @@ class Index:
                 self._flag(path)
                 continue
             for state, iid, title, properties in heads:
-                head = SimpleNamespace(state=state, id=iid, title=title,
-                                       properties=dict(properties))
+                head = SimpleNamespace(state=state, id=iid, title=title, heading=title,
+                                       properties=dict(properties))     # SPEC-0845: `heading`
                 if head.id:
                     head.file = str(path)
                     self.ideas[_canon(head.id)].append(head)
@@ -652,23 +652,30 @@ class Index:
 
     def _waits(self, project, *, spec=None, task=None, states=()):
         from .agentic import queue as Q
-        refs, decided_none = [], False
-        if spec is not None and "depends_on" in spec.fm:
-            raw = spec.fm["depends_on"]
-            decided_none = raw == []
-            refs += [(d, None) for d in (raw if isinstance(raw, list) else [raw]) if d]
-        for st in states:
-            refs += [(e["ref"], e.get("kind")) for e in Q.after_entries(st)]
-        if task is not None:
-            decided_none = decided_none or is_none(task.properties, "AFTER")
-            refs += [(r, None) for r in parse_after_refs(task.properties.get("AFTER"))]
-        own = next(iter(states), {})
-        waiter = (_canon(task.id) if task is not None else (own.get("idea") or {}).get("id"),
-                  spec.id if spec is not None else own.get("spec_id"))
-        out = {}
-        for raw, kind in refs:
-            entry = self._wait(raw, kind, project, waiter)
-            out.setdefault((entry["ref_kind"], entry["project"], entry["ref"]), entry)
+        refs, decided_none, out, raw = [], False, {}, None
+        try:
+            if spec is not None and "depends_on" in spec.fm:
+                deps = spec.fm["depends_on"]
+                decided_none = deps == []
+                refs += [(d, None) for d in (deps if isinstance(deps, list) else [deps]) if d]
+            for st in states:
+                refs += [(e["ref"], e.get("kind")) for e in Q.after_entries(st)]
+            if task is not None:
+                decided_none = decided_none or is_none(task.properties, "AFTER")
+                refs += [(r, None) for r in parse_after_refs(task.properties.get("AFTER"))]
+            own = next(iter(states), {})
+            waiter = (_canon(task.id) if task is not None else (own.get("idea") or {}).get("id"),
+                      spec.id if spec is not None else own.get("spec_id"))
+            for raw, kind in refs:
+                entry = self._wait(raw, kind, project, waiter)
+                out.setdefault((entry["ref_kind"], entry["project"], entry["ref"]), entry)
+        except (Exception, SystemExit) as e:    # noqa: BLE001 - SPEC-0845: costs only `waits`
+            st = next(iter(states), {})
+            ids = (st.get("id"), spec.id if spec is not None else st.get("spec_id"),
+                   task.id if task is not None else (st.get("idea") or {}).get("id"))
+            log.warning("waits of %s not recorded%s: %s: %s", " ".join(str(i) for i in ids if i),
+                        f" (waiting on {raw})" if raw else "", type(e).__name__, e)
+            return UNKNOWN
         return list(out.values()) or (NONE if decided_none else UNKNOWN)
 
     def _campaign_ids(self, st) -> tuple[str, str]:
@@ -923,8 +930,8 @@ _ASK_KEYS = ("campaign", "project", "spec_id", "idea_id", "spec_path")      # `o
 
 def records_for(cfg, asks: list) -> list | None:
     """`of_item` for each of one document's `asks` (its keyword arguments; None asks nothing),
-    through one `Index`, built for the first that names something. None, with one warning, when
-    the index or a record fails."""
+    through one `Index`, built for the first that names something. A record that fails is None,
+    with a warning naming its ids (SPEC-0845). None, with one warning, when the index fails."""
     from .agentic import queue as Q
     try:
         with Q.read_once(reuse_parsed=True):
@@ -933,7 +940,14 @@ def records_for(cfg, asks: list) -> list | None:
                 record = None
                 if ask and any(_given(ask.get(k)) for k in ("campaign", "spec_id", "idea_id")):
                     index = index or Index(cfg)
-                    record = index.of_item(**ask)
+                    try:
+                        record = index.of_item(**ask)
+                    except (Exception, SystemExit) as e:    # noqa: BLE001 - costs only this one
+                        ids = {k: ask[k] for k in ("campaign", "spec_id", "idea_id")
+                               if _given(ask.get(k))}
+                        log.warning("identity record unavailable for %s: %s: %s",
+                                    " ".join(f"{k}={v}" for k, v in ids.items()),
+                                    type(e).__name__, e)
                 out.append(record)
             return out
     except (Exception, SystemExit) as e:            # noqa: BLE001 - never fails a document

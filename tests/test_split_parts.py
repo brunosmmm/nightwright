@@ -1,4 +1,6 @@
 """SPEC-0744: a wait on an idea includes the parts split off its spec."""
+import logging
+
 import pytest
 
 from nightwright import identity as ID
@@ -206,3 +208,38 @@ def test_a_part_tracked_by_a_spec_holds_until_it_is_done(world):
     path = next(world.repo.glob(f"docs/specs/{child[5:]}-*.md"))
     path.write_text(path.read_text().replace("status: accepted", "status: done"))
     assert world.why(wc) == []
+
+
+# ---- SPEC-0845: the resolver's ideas carry what the wait rules read -----------------------------
+
+@pytest.mark.parametrize("marked", [True, False])
+@pytest.mark.parametrize("direct", [False, True])
+def test_the_resolver_reads_a_passed_checks_idea(world, caplog, marked, direct):
+    _holder, hc = world.idea("Holder of the check")
+    part = capture(world.cfg, f"The part [postmerge {hc} k1]" if marked else "The part")
+    # without a passed record the wait rules never read the heading
+    world.state(hc, "QUEUED", deferrals=[{"idea_id": part, "key": "k1", "passed": True}])
+    a, _sid, _ = world.built("Parent", f"- {part} — The part — the rest")
+    _w, wc = world.idea("Waiter", part if direct else a)
+    state = S.read_state(world.cfg, wc)
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        record = ID.Index(world.cfg).of_campaign(state)
+        listed = ID.records_for(world.cfg, [{"campaign": wc}])
+    assert not [r for r in caplog.records if r.name == ID.__name__]
+    assert listed == [record]
+    (wait,) = record["waits"]
+    assert wait["ref"] == (part if direct else a) and wait["met"] is marked
+    assert wait.get("open_parts") == (None if marked or direct else [part])
+    assert bool(world.why(wc)) is not marked
+
+
+def test_the_resolvers_heading_is_the_parsed_tasks(world):
+    capture(world.cfg, "First")                     # the file and its `#+TODO:` line
+    with open(world.cfg["org_ideas_file"], "a") as fh:
+        fh.write("\n* IDEA [#A] A heading with [brackets] and more   :alpha:beta:\n"
+                 ":PROPERTIES:\n:ID: IDEA-900\n:END:\n")
+    ORG.invalidate_tasks_cache()
+    (head,) = ID.Index(world.cfg).ideas["IDEA-900"]
+    assert head.heading == Q._idea_task(world.cfg, "IDEA-900").heading
+    assert head.heading == "A heading with [brackets] and more"
