@@ -2,10 +2,11 @@
 id: SPEC-0828
 title: "A question asked only in chat is caught when the turn ends"
 short_title: "Catch questions asked only in chat"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2018
 parent: none
 depends_on: [SPEC-0704]
