@@ -13,7 +13,8 @@ EXPORT_TABLES = ("campaigns", "runs", "findings")
 # mvp_report / decisions / gate_jobs / mailbox / worker / workers
 MVP_DEFAULT_WINDOW = 20
 DECISION_KINDS = ("resume", "abandon", "escalate", "ask_steward", "dispatch", "restart_runner",
-                  "wait", "reconcile", "apply_answer", "merge", "no_action", "other")
+                  "wait", "reconcile", "apply_answer", "merge", "no_action",
+                  "reorder", "other")
 GATE_DEFAULT_WAIT_S = 1800.0
 GATE_TIERS = ("loop", "close", "all")
 MAILBOX_KINDS = ("question", "answer", "request", "info")

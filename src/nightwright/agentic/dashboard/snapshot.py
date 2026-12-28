@@ -322,17 +322,20 @@ def _dp_section(dp, fn):
 
 
 def _ordering(cfg) -> dict:
-    """SPEC-0799: the open queue order suggestions whose target is queued, read from the order
-    record. Computes no ordering, takes no lock and writes nothing."""
+    """SPEC-0799: the open queue order suggestions whose target is queued, and (SPEC-0809) the
+    listed changes of the automatic mode, newest first, read from the order record. Computes no
+    ordering, takes no lock and writes nothing."""
     from .. import ordering as O
     from .. import ordering_facts as OF
     from .. import ordering_store as OS
     from .. import queue as Q
-    found = sorted(((rid, e) for rid, e in OS.load(cfg)["entries"].items()
+    rec = OS.load(cfg)
+    found = sorted(((rid, e) for rid, e in rec["entries"].items()
                     if e["status"] == "open" and e.get("kind") == "suggestion"),
                    key=lambda x: (str(x[1].get("first_seen") or ""), x[0]))
-    if not found:
-        return {"suggestions": []}
+    listed = OS.listed_changes(cfg, rec)
+    if not found and not listed:
+        return {"suggestions": [], "changes": []}
     states = OF.ref_states(cfg)
     campaigns = OF.ref_entries(cfg, states)
 
@@ -343,6 +346,9 @@ def _ordering(cfg) -> dict:
             out.update(campaign=cid, title=Q._spec_title(st) or Q.campaign_label(st))
         return out
 
+    def waited(ref, project, target) -> dict:
+        return work(ref, O.resolve(campaigns, ref, project, target))
+
     rows = []
     for rid, entry in found:
         result = entry["result"]
@@ -352,8 +358,7 @@ def _ordering(cfg) -> dict:
         ((edit, args),) = result["edit"].items()
         other = None
         if edit in OS.WAIT_EDITS:
-            ref = args["ref"]
-            other = work(ref, O.resolve(campaigns, ref, result["project"], target))
+            other = waited(args["ref"], result["project"], target)
         estimate = result.get("estimate")
         rows.append({"id": rid, "project": result["project"], "edit": edit,
                      "reason": result["reason"], "priority": args.get("priority"),
@@ -361,7 +366,13 @@ def _ordering(cfg) -> dict:
                      "saved_s": estimate["before_s"] - estimate["after_s"] if estimate else None,
                      "locked": bool(result.get("locked")),
                      "target": work(target, target), "other": other})
-    return {"suggestions": rows}
+    changes = [{**{k: c.get(k) for k in ("id", "project", "edit", "reason", "at", "from", "to",
+                                         "added")},
+                "target": work(c["campaign"], c["campaign"]),
+                "other": (waited(c["other"], c.get("project"), c["campaign"])
+                          if c.get("other") else None)}
+               for c in listed]
+    return {"suggestions": rows, "changes": changes}
 
 
 def _require_data_dir(cfg) -> None:

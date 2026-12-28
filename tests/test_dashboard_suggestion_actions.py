@@ -235,7 +235,7 @@ def test_a_failed_refresh_does_not_hide_the_refusal(world):
 
 @pytest.mark.parametrize("form", SA.FORMS)
 def test_an_unreadable_record_is_refused_without_a_refresh(world, form):
-    r = shared(world)
+    r = made(world) if form == "undo" else shared(world)
     plan = preview(world, r["id"], form)
     before = campaigns(world.cfg)
     ST.record_path(world.cfg).write_text("{nope")
@@ -291,7 +291,7 @@ def test_csrf_and_origin_are_required(world):
 def test_bad_requests_and_routes(world):
     r = shared(world)
     for step, body, words in (
-            ("plan", {"form": "undo"}, "form must be one of"),
+            ("plan", {"form": "redo"}, "form must be one of"),     # `undo`: SPEC-0809
             ("plan", ["apply"], "JSON object"),
             ("plan", {"form": "apply", "plan_token": "x"}, "fields not allowed"),
             ("apply", {"form": "apply", "plan_token": "x", "by": "nw"}, "fields not allowed")):
@@ -333,13 +333,13 @@ def test_dropping_a_wait_says_what_takes_its_place():
 
 @pytest.mark.parametrize("form", SA.FORMS)
 def test_a_record_that_turns_unreadable_at_the_write_is_a_409(world, form):
-    r = shared(world)
+    r = made(world) if form == "undo" else shared(world)
     plan = preview(world, r["id"], form)
 
     def broken(*a, **k):
         raise ST.RecordError("order record unreadable: torn")
 
-    world.mp.setattr(ST, "apply" if form == "apply" else "dismiss", broken)
+    world.mp.setattr(ST, form, broken)
     st, out = confirm(world, r["id"], plan, form)
     assert (st, out["error"], out["status"]) == (
         409, "order record unreadable: torn", "not_applied")
@@ -367,3 +367,60 @@ def test_gathering_the_facts_reads_the_org_once_for_the_whole_computation(world)
     assert {name for name, _ in seen} == {"_spec_ideas", "_entry"}
     assert all(memo is not None for _, memo in seen)
     assert all(memo is seen[0][1] for _, memo in seen)          # one view, not one per read
+
+
+# ---- SPEC-0809: the form `undo` ---------------------------------------------------------------
+
+def made(world):
+    """The automatic mode's one change: SPEC-0002 now waits."""
+    share_a_file(world.repo)
+    world.cfg["agentic"]["ordering"] = {"mode": "auto"}
+    ST.on_tick(world.cfg, SimpleNamespace(ordering_failed=None, runner_since=None))
+    (change,) = ST.load(world.cfg)["changes"]
+    return change
+
+
+def test_undo_takes_the_change_back_as_human(world):
+    rid = made(world)["id"]
+    plan = preview(world, rid, "undo")
+    assert plan["summary"].startswith("Undo the change to ") and plan["effects"]
+    assert waits(world.cfg, "SPEC-0002")                        # a plan edits nothing
+    st, out = confirm(world, rid, plan, "undo")
+    assert st == 200 and out["summary"] == f"Undone: {cid(world.cfg, 'SPEC-0002')}", out
+    assert waits(world.cfg, "SPEC-0002") == []
+    assert campaign(world.cfg, "SPEC-0002")["after_removed"][0]["by"] == "human"
+    assert status(world.cfg, rid) == "dismissed"
+    assert f"undid order change {rid}" in str(mails(world.cfg))
+    assert [(a["action"], a["form"], a["status"], a["suggestion_id"])
+            for a in world.srv.audit()] == [("plan", "undo", 200, rid), ("apply", "undo", 200, rid)]
+
+
+def test_undo_needs_the_token_of_this_form(world):
+    rid = made(world)["id"]
+    plan = preview(world, rid, "undo")
+    st, _ = confirm(world, rid, {"plan_token": "nope"}, "undo")
+    assert st != 200
+    st, _ = confirm(world, rid, plan, "dismiss")
+    assert st != 200 and waits(world.cfg, "SPEC-0002")
+
+
+@pytest.mark.parametrize("why", ["unknown", "started", "changed"])
+def test_undo_of_a_gone_or_started_change_is_refused(world, why):
+    rid = made(world)["id"]
+    plan = preview(world, rid, "undo")
+    reason = "unknown id"
+    if why == "unknown":
+        rid = "ffffffffffff"
+    elif why == "started":
+        set_state(world.cfg, "SPEC-0002", "IMPLEMENTING")
+        reason = "already started"
+    else:
+        nw("after", cid(world.cfg, "SPEC-0002"), "--remove", "SPEC-0001", "--yes")
+        reason = "changed since nw made it"
+    before = campaigns(world.cfg)
+    st, out = world.srv.post(url(rid, "plan"), {"form": "undo"})
+    assert st == 409 and reason in out["error"], out
+    if why != "unknown":
+        st, out = confirm(world, rid, plan, "undo")             # planned before it went
+        assert st == 409 and reason in out["error"], out
+    assert campaigns(world.cfg) == before and not mails(world.cfg)

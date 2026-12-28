@@ -1,6 +1,6 @@
 """SPEC-0741: `nw queue order` — the suggested queue order changes, with a time estimate
 (SPEC-0749): `list` computes and shows, writing nothing; `apply`, `dismiss` and `stats` work on
-the record (SPEC-0751)."""
+the record (SPEC-0751), and `undo` takes back what the automatic mode changed (SPEC-0809)."""
 from __future__ import annotations
 
 import json
@@ -18,6 +18,7 @@ SCHEMA = "nw.queue.order.v1"
 APPLY_SCHEMA = "nw.queue.order.apply.v1"
 SCOUT_SCHEMA = "nw.queue.order.scout.v1"
 DISMISS_SCHEMA = "nw.queue.order.dismiss.v1"
+UNDO_SCHEMA = "nw.queue.order.undo.v1"
 STATS_SCHEMA = "nw.queue.order.stats.v1"
 
 
@@ -35,6 +36,7 @@ def _view(cfg, project) -> dict:
     missing, scout_problems = SC.view(cfg, facts)   # SPEC-0757: no model call, no write
     problems += [p for p in scout_problems if p not in problems]
     out = {"schema": SCHEMA, "problems": problems,
+           "changes": ST.listed_changes(cfg, rec, project) if rec else [],
            **{key: [r for r in rows if not project or r["project"] == project]
               for key, rows in found.items()}}
     if missing and any(missing.values()):
@@ -98,6 +100,12 @@ def _show(cfg, project, as_json) -> None:
         _print("\nnotices:")
         for result in view["notices"]:
             _echo(result)
+    if view["changes"]:
+        _print("\nchanged by nw:")
+        for change in view["changes"]:
+            _print(f"{change['id']}  {ST.edit_text(change)}")
+            _print(f"    {change['reason']}")
+        _print("    (nw queue order undo ID)")
     if missing := view.get("scout_missing"):
         _print(f"\n{_missing_text(missing)} (nw queue order scout)")
 
@@ -148,6 +156,7 @@ def attach(queue_group):
         nw queue order [list] [--project P] [--json]    (writes nothing)
         nw queue order apply [ID...] [--yes]            (SPEC-0751, as are the next two)
         nw queue order dismiss ID...
+        nw queue order undo [ID...] [--all]             (SPEC-0809)
         nw queue order stats [--project P] [--json]
         nw queue order scout [--project P] [--json]     (SPEC-0757: calls a model)"""
         if ctx.invoked_subcommand is None:
@@ -212,6 +221,36 @@ def attach(queue_group):
         else:
             _echo_items(items)
         if any(item["status"] == "refused" for item in items):
+            raise SystemExit(1)
+
+    @queue_order.command("undo")
+    @click.argument("ids", nargs=-1, shell_complete=C.complete_order_change_id)
+    @click.option("--all", "all_", is_flag=True, help="every listed change, newest first")
+    @_options
+    @click.option("--by", default=None, shell_complete=C.complete_actor,
+                  help="who acts (default: $NW_MAILBOX_ADDR, then human)")
+    @click.option("--why", default=None, metavar="TEXT", help="why, recorded with the edit")
+    @click.option("--for-human", "for_human", is_flag=True,
+                  help="relaying a person's order: automatic reordering leaves it alone")
+    @click.pass_obj
+    def queue_order_undo(cfg, ids, all_, project, as_json, by, why, for_human):
+        """Undo changes the automatic mode made (SPEC-0809); without IDs, the newest one."""
+        if ids and all_:
+            raise click.UsageError("give IDs or --all, not both")
+        actor = _actor(cfg, by)
+        try:
+            out = ST.undo(cfg, ids, all_=all_, project=project, by=actor, why=why,
+                          for_human=for_human)
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        if as_json:
+            _dump_json({"schema": UNDO_SCHEMA, **out, "by": actor})
+        else:
+            _echo_problems(out["problems"])
+            _echo_items(out["items"])
+            if not out["items"]:
+                _print("there is no change to undo")
+        if not out["items"] or any(item["status"] == "refused" for item in out["items"]):
             raise SystemExit(1)
 
     @queue_order.command("stats")

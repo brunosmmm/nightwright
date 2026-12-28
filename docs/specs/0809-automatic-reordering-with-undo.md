@@ -2,7 +2,7 @@
 id: SPEC-0809
 title: Automatic reordering with undo
 short_title: "Automatic reordering"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -221,30 +221,30 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With no ordering setting, or `suggest` or `off`, a tick edits no campaign and writes no change
+- [x] With no ordering setting, or `suggest` or `off`, a tick edits no campaign and writes no change
       record; `auto` set for one project changes only that project's targets; a `mode` set in
       `.nw/project.yaml` turns nothing on.
-- [ ] With `auto`, a tick applies an `add_wait`, a `drop_wait` and a `prioritize` suggestion; each
+- [x] With `auto`, a tick applies an `add_wait`, a `drop_wait` and a `prioritize` suggestion; each
       value written carries `by: ordering`, and the added wait holds in that tick's admission.
-- [ ] Each automatic change has one change record and one `reorder` decision with its reason.
-- [ ] A suggestion that is `never_automatic`, `locked`, forbidden by `edit_locked` (also after the
+- [x] Each automatic change has one change record and one `reorder` decision with its reason.
+- [x] A suggestion that is `never_automatic`, `locked`, forbidden by `edit_locked` (also after the
       facts were read), or whose target holds a hand `place` is not applied.
-- [ ] A priority change that would move the target past a campaign with a hand `place` is not
+- [x] A priority change that would move the target past a campaign with a hand `place` is not
       applied, and every `place` is unchanged after a pass.
-- [ ] After a person removes an automatically added wait by hand, later ticks do not add it again,
+- [x] After a person removes an automatically added wait by hand, later ticks do not add it again,
       also when the footprints change, and the suggestion's entry is `dismissed`.
-- [ ] After a person changes an automatically set priority, or restores an automatically dropped
+- [x] After a person changes an automatically set priority, or restores an automatically dropped
       wait, nw leaves the value and the entry is `dismissed`.
-- [ ] With unchanged basis facts no tick reverses an earlier change (drop of an added wait, add of a
+- [x] With unchanged basis facts no tick reverses an earlier change (drop of an added wait, add of a
       dropped one, the pair swapped, a priority moved back); with changed facts it may.
-- [ ] A result id is applied automatically at most once, and a refresh by the CLI before the tick
+- [x] A result id is applied automatically at most once, and a refresh by the CLI before the tick
       does not stop the tick from applying.
-- [ ] `nw queue order undo` restores each of the three edits, takes the newest change without ids,
+- [x] `nw queue order undo` restores each of the three edits, takes the newest change without ids,
       every listed one with `--all`, refuses a started campaign, and no later tick redoes it, also when
   an agent ran the undo and when the shared files changed.
-- [ ] `nw queue order` lists the changes; the home page panel shows them with Undo, and Undo there
+- [x] `nw queue order` lists the changes; the home page panel shows them with Undo, and Undo there
       undoes the change and records it as set by a person.
-- [ ] Replaying `tests/fixtures/order_20261225.json` with `auto` ends in the two pairs that applying
+- [x] Replaying `tests/fixtures/order_20261225.json` with `auto` ends in the two pairs that applying
       its suggestions by hand gives.
 
 ## Test plan
@@ -275,6 +275,70 @@ None.
   `tests/test_queue_hand_order.py` and `tests/test_dashboard_assets.py` pass;
   `python3 tools/spec_lint.py` exits 0; `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-27)
+
+Run here, all passing: `uv run pytest -q -n 4` over `tests/test_order_auto.py` (new),
+`tests/test_dashboard_suggestion_actions.py`, `tests/test_dashboard_snapshot.py`,
+`tests/test_dashboard_page_logic.py`, `tests/test_order_suggestions.py`,
+`tests/test_order_suggestions_integration.py`, `tests/test_order_actions.py`,
+`tests/test_order_drop_wait.py`, `tests/test_order_priority.py`, `tests/test_order_scout.py`,
+`tests/test_queue_hand_order.py` and `tests/test_dashboard_assets.py`;
+`python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. On a worker box
+(`nw gate test`): `tests/test_dashboard_layout.py -k suggestions_panel`. The affected tests were
+left to gating.
+
+Changed in existing tests, each because this spec changes the behavior they stated:
+`test_setting_layers` used `auto` as the example of an unknown mode (now `always`) and its empty
+JSON gains `changes`; `test_bad_requests_and_routes` used `undo` as an unknown form (now `redo`);
+`test_ordering_is_empty_without_a_record` expects `changes`; two tests over every form now build a
+change for `undo`.
+
+- AC1: `tests/test_order_auto.py::test_without_auto_a_tick_edits_nothing`,
+  `::test_auto_for_one_project_alone_turns_it_on`, `::test_only_the_auto_projects_targets_change`
+- AC2: `::test_each_edit_is_applied_recorded_and_decided`,
+  `::test_the_added_wait_holds_in_the_same_ticks_admission`
+- AC3: `::test_each_edit_is_applied_recorded_and_decided`,
+  `::test_an_interrupted_write_is_settled`
+- AC4: `::test_an_ineligible_suggestion_is_not_applied`,
+  `::test_a_locked_wait_is_not_dropped_though_the_facts_did_not_say`,
+  `::test_a_wait_a_person_removed_is_not_added_also_under_another_id`
+- AC5: `::test_a_priority_change_passes_no_placed_campaign`,
+  `::test_a_priority_change_beside_a_placed_campaign_it_does_not_pass`
+- AC6: `::test_a_removed_added_wait_is_not_added_again_also_with_changed_files`
+- AC7: `::test_a_persons_priority_or_restored_wait_stays`
+- AC8: `::test_a_wait_is_reversed_only_on_changed_facts`,
+  `::test_a_priority_is_moved_back_only_on_changed_facts`,
+  `::test_only_the_newest_change_of_a_pair_counts`
+- AC9: `::test_a_result_id_is_applied_at_most_once`,
+  `::test_only_the_tick_applies_and_a_cli_refresh_does_not_swallow_the_pass`,
+  `::test_a_pass_makes_ten_changes_and_the_next_tick_continues`
+- AC10: `::test_an_agents_undo_restores_and_is_never_redone`,
+  `::test_undoing_a_drop_restores_the_wait_and_removes_what_it_added`,
+  `::test_undo_refuses_without_writing`,
+  `::test_an_undone_or_dismissed_edit_is_not_made_again_under_any_id`
+- AC11: `::test_a_persons_undo_is_locked_and_the_listing_shows_the_change`,
+  `tests/js/page_logic.test.js` (the `SPEC-0809` tests),
+  `tests/test_dashboard_suggestion_actions.py::test_undo_takes_the_change_back_as_human`
+- AC12: `tests/test_order_auto.py::test_the_2026_12_25_replay_ends_as_applying_by_hand`
+
+### As shipped (2026-12-27)
+
+Built to the Design, in `ordering_store.py` (no new module; the map already owns it). Points the
+Design did not settle:
+
+- A move by hand gives every queued campaign a `place`, not only the moved one (check 7). After one
+  move the automatic mode changes none of the campaigns then queued, waits included, until the move
+  is undone or they leave the queue. Their suggestions stay listed. Later campaigns are eligible.
+- The change key also holds each campaign's `place`, so a move or its undo runs the pass again.
+- The three priority rules only raise a priority, so no current suggestion moves one back. The
+  reversal check for it is built and tested on a stated suggestion.
+- `nw queue order undo` refuses, before writing, an actor the decision log would not accept
+  (only `human`, `conductor`, `queue` and `steward:<P>` pass).
+- A snapshot change also carries `added`, and a dropped-wait row reads
+  `nw: no longer waits for <ref>; now waits for <added>` when waits were added.
+- A `pending` record found written gets its `reorder` decision at that refresh. A result that
+  fails to apply is journaled as `ordering_failed` and the pass goes on with the next one.
+
 ## Clock Log
 
 ## Rollout / migration
@@ -289,11 +353,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass and the project's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass and the project's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

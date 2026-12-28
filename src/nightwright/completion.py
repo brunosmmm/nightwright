@@ -569,6 +569,16 @@ def complete_order_result_id(ctx, param, incomplete):
 
 
 @_soft
+def complete_order_change_id(ctx, param, incomplete):
+    """Ids of the changes `nw queue order undo` can take (SPEC-0809)."""
+    from .agentic import ordering_store
+    cfg = _cfg_from_ctx(ctx)
+    helps = {c["id"]: ordering_store.edit_text(c)
+             for c in ordering_store.listed_changes(cfg, ordering_store.load(cfg))}
+    return _items(list(helps), incomplete, helps=helps)
+
+
+@_soft
 def complete_campaign_state(ctx, param, incomplete):
     """Campaign state names (SPEC-0171/0176)."""
     states = ["QUEUED", "WAITING", "OPENING", "SPEC_WRITING", "SPEC_REVIEW", "IMPLEMENTING", "GATING", "TRIAGING",

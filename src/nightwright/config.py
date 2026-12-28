@@ -104,8 +104,9 @@ DEFAULT_CONFIG = {
         # read, never `.nw/project.yaml`, and only a literal boolean turns it on.
         "auto_decisions": {"accept_postmerge": False},
         "project_auto_decisions": {},
-        # SPEC-0741: queue order suggestions, `suggest` or `off`; `project_ordering` overrides it
-        # per project (`{Meta-Tools: {mode: off}}`). Only the user config is read.
+        # SPEC-0741: queue order suggestions, `suggest`, `auto` (SPEC-0809: the runner applies
+        # the safe ones) or `off`; `project_ordering` overrides it per project
+        # (`{Meta-Tools: {mode: off}}`). Only the user config is read.
         "ordering": {"mode": "suggest"},
         "project_ordering": {},
         # SPEC-0552/0553: the leaner campaign loop, one flag per phase, all off by default.

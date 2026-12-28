@@ -125,7 +125,7 @@ def _runners(cfg, projects) -> tuple[dict, list[str]]:
 
 
 def _suggesting(facts) -> list[str]:
-    return sorted(p for p, mode in (facts.get("modes") or {}).items() if mode == "suggest")
+    return sorted(p for p, mode in (facts.get("modes") or {}).items() if O.suggesting(mode))
 
 
 # ---- the cache --------------------------------------------------------------------------------

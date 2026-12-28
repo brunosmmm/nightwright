@@ -6729,3 +6729,55 @@ test("lanes: a child of an epic in another project is matched by the parent's pr
   assert.equal(m.blocks.get("boardwright/SPEC-0002").own, "Meta-Tools/SPEC-0785");
   assert.equal(m.blocks.get("boardwright/SPEC-0003").own, null);
 });
+
+// ---- SPEC-0809: the changes the automatic mode made -----------------------------------------
+
+const CHG = (id, over = {}) => ({ id, project: "P", edit: "add_wait", reason: `why ${id}`, at: "t", from: null, to: null,
+  added: ["IDEA-2"], target: sugWork("IDEA-1", "First thing"), other: { ref: "IDEA-2" }, ...over });
+const chgSnap = (suggestions, changes) => hsnap({ ordering: { suggestions, changes } });
+
+test("SPEC-0809 the trigger names suggestions, changes, both or neither", async () => {
+  for (const [sugs, chgs, words] of [[[SUG("a")], [], "1 suggestion"], [[SUG("a")], [CHG("x"), CHG("y")], "1 suggestion · 2 changed by nw"],
+    [[], [CHG("x")], "1 changed by nw"], [[], [], null]]) {
+    const t = await homePage(chgSnap(sugs, chgs));
+    const order = byClass(sugHead(t), "order");
+    assert.equal(order.length ? order[0].textContent : null, words);
+  }
+});
+
+test("SPEC-0809 one row per change after the cards, with its line, reason and Undo", async () => {
+  const t = await homePage(chgSnap([SUG("a")], [CHG("x"),
+    CHG("y", { edit: "drop_wait", added: [] }), CHG("z", { edit: "drop_wait", added: ["IDEA-3", "IDEA-4"] }),
+    CHG("w", { edit: "prioritize", from: 3, to: 2, other: null, added: [] })]));
+  t.trigger("order:").click();
+  const [card, x, y, z, w] = t.cls("h-pv", "sug").map((c) => c.textContent);
+  assert.match(card, /Let it wait/);
+  assert.match(x, /First thingnw: now waits for IDEA-2why xUndo$/);
+  assert.match(y, /nw: no longer waits for IDEA-2why yUndo$/);
+  assert.match(z, /nw: no longer waits for IDEA-2; now waits for IDEA-3, IDEA-4why zUndo$/);
+  assert.match(w, /nw: priority 3 → 2why wUndo$/);
+});
+
+test("SPEC-0809 Undo posts plan then apply with the form undo, and the row leaves", async () => {
+  const t = await homePage(chgSnap([], [CHG("x")]));
+  t.trigger("order:").click();
+  t.script.push(() => resp(200, { plan_token: "tok" }));
+  t.script.push(() => resp(200, { summary: "done" }));
+  t.script.push(ok({ ...chgSnap([], [CHG("x")]), rev: "r2" }, GEN + 6000));      // from before the write
+  t.cls("h-pv", "sug")[0].find((e) => e.tag === "button" && e.textContent === "Undo")[0].click();
+  await settled(t);
+  assert.deepEqual(posts(t).map((p) => [p.url, JSON.parse(p.opts.body)]),
+    [["/api/order/x/plan", { form: "undo" }], ["/api/order/x/apply", { form: "undo", plan_token: "tok" }]]);
+  assert.equal(t.cls("h-pv", "sug").length, 0);
+  assert.ok(t.text("h-pv").includes("None left."), t.text("h-pv"));
+});
+
+test("SPEC-0809 a refused Undo shows on its row", async () => {
+  const t = await homePage(chgSnap([], [CHG("x")]));
+  t.trigger("order:").click();
+  t.script.push(() => resp(409, { error: "IDEA-1 is IMPLEMENTING; it already started" }));
+  t.script.push(ok({ ...chgSnap([], [CHG("x")]), rev: "r2" }, GEN + 6000));
+  t.cls("h-pv", "sug")[0].find((e) => e.tag === "button" && e.textContent === "Undo")[0].click();
+  await settled(t);
+  assert.ok(t.cls("h-pv", "sug")[0].textContent.includes("already started"));
+});

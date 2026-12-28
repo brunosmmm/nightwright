@@ -22,7 +22,7 @@ from . import remainders as RM
 from . import split_parts as SPL
 from . import store
 
-MODES = ("suggest", "off")
+MODES = ("suggest", "auto", "off")
 _GONE = ("MERGED", "ABANDONED")
 _PATH_RE = re.compile(r"[A-Za-z0-9_.@+\-/]+")
 
@@ -354,7 +354,7 @@ def gather(cfg, *, progress=None) -> tuple:
     for project in sorted({_project_of(s) for s in live}):
         modes[project], found = mode_for(cfg, project)
         problems += [p for p in found if p not in problems]
-    if "suggest" not in modes.values():
+    if not any(map(O.suggesting, modes.values())):
         return {"campaigns": {}, "modes": modes, "generated": {}, "repo_files": {},
                 "problems": problems}, None
 

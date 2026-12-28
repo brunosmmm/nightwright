@@ -19,7 +19,7 @@ from . import store
 SCHEMA = "nw.conductor.decision.v1"
 _UNSET = object()
 KINDS = ("resume", "abandon", "escalate", "ask_steward", "dispatch", "restart_runner", "wait",
-         "reconcile", "apply_answer", "merge", "no_action", "other")
+         "reconcile", "apply_answer", "merge", "no_action", "reorder", "other")
 WAITS_ON = ("human", "steward", "conductor", "queue")      # SPEC-0704: whom a `wait` is for
 # up to two qualifier segments: the landed nw-conduct row `message.request.human_order` (SPEC-0382)
 RULE_RE = re.compile(r"^[a-z_]+(\.[a-z_]+){0,2}$")
@@ -125,8 +125,9 @@ def validate_request(kind, rule, rationale, by) -> dict:
     if not isinstance(rule, str) or not RULE_RE.match(rule):
         raise ValueError(f"bad rule id {rule!r}: expected <event>[.<qualifier>] matching "
                          f"{RULE_RE.pattern}")
-    # SPEC-0719: the park judge's apply and undo are a person's, and are on record
-    person = by == "human" and rule.startswith("park_judge.")
+    # SPEC-0719, SPEC-0809: the park judge's apply and undo and a queue order undo are a
+    # person's, and are on record
+    person = by == "human" and rule.startswith(("park_judge.", "ordering."))
     if not isinstance(by, str) or not (BY_RE.match(by) or person):
         raise ValueError(f"bad --by {by!r}: conductor, queue or steward:<P>")
     rationale = (rationale or "").strip()

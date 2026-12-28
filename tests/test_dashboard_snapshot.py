@@ -815,7 +815,32 @@ def test_ordering_leaves_out_what_is_not_an_open_suggestion_of_a_queued_campaign
 
 
 def test_ordering_is_empty_without_a_record(fx):
-    assert SN.build(fx["cfg"])["ordering"] == {"suggestions": []}
+    assert SN.build(fx["cfg"])["ordering"] == {"suggestions": [], "changes": []}
+
+
+def test_ordering_lists_the_made_changes_of_waiting_campaigns_newest_first(queued):
+    """SPEC-0809."""
+    def change(rid, campaign, edit="add_wait", status="made", other=Q2, added=(Q2,), **kw):
+        return {"id": rid, "campaign": campaign, "edit": edit, "status": status, "other": other,
+                "added": list(added), "project": "Meta-Tools", "reason": f"reason {rid}",
+                "at": "2026-12-01T00:00:00+00:00", "from": None, "to": None, **kw}
+
+    OS.record_path(queued).write_text(json.dumps({
+        "schema": OS.SCHEMA, "key": None, "watched": [], "entries": {}, "changes": [
+            change("a", Q1),
+            change("u", Q1, status="undone"), change("d", Q1, status="dismissed"),
+            change("r", Q1, status="replaced"), change("p", Q1, status="pending"),
+            change("s", ACTIVE), change("g", "SPEC-0999-20261103-zzzz"),
+            change("b", Q3, "prioritize", other=None, added=(), **{"from": 3, "to": 2}),
+            change("c", Q1, "drop_wait", other="IDEA-99999", added=(Q3,))]}))
+    section = SN.build(queued)["ordering"]
+    assert section["suggestions"] == []
+    assert [c["id"] for c in section["changes"]] == ["c", "b", "a"]
+    c, b, a = section["changes"]
+    assert (c["other"], c["added"], c["edit"]) == ({"ref": "IDEA-99999"}, [Q3], "drop_wait")
+    assert (b["other"], b["from"], b["to"], b["reason"]) == (None, 3, 2, "reason b")
+    assert a["target"]["campaign"] == Q1 and a["target"]["title"] and a["at"]
+    assert a["other"]["campaign"] == Q2 and a["project"] == "Meta-Tools"
 
 
 def test_a_ref_resolves_to_the_suggestions_own_project(queued):

@@ -1,6 +1,10 @@
 """SPEC-0751: the record of the queue order results, `<data_dir>/ordering.json`: what is open,
 applied, dismissed or expired; applying and dismissing them; and the tick's refresh.
 
+SPEC-0809: for the projects in mode `auto` the tick also applies the eligible suggestions, as
+`by: ordering`. `changes` lists what it changed; every refresh compares those with the campaigns,
+and `undo` takes them back.
+
 Every write is atomic and made while holding the exclusive `flock` on `<data_dir>/ordering.lock`,
 held from before the facts are read. That lock is taken before any item lock or the events lock,
 never inside them."""
@@ -13,8 +17,10 @@ import os
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
+from . import decisions as D
 from . import events as E
 from . import gitops as git
+from . import order_hand as OH
 from . import ordering as O
 from . import ordering_facts as F
 from . import ordering_scout as SC
@@ -30,6 +36,14 @@ EVENT = "order_suggested"
 WAIT_EDITS = ("add_wait", "drop_wait")
 STATUSES = ("open", "applied", "dismissed", "expired")
 UNREADABLE = "order record unreadable"
+CHANGE_STATUSES = ("pending", "made", "undone", "dismissed", "replaced")
+AUTO_BY = "ordering"
+MAX_CHANGES = 10                        # per automatic pass
+UNDOABLE = ("QUEUED", "PARKED")         # whose changes are listed and can be undone
+#: how the automatic mode writes: nothing it writes is locked (`provenance.locked`)
+_AUTO = {"named": False, "by": AUTO_BY, "why": None, "for_human": False}
+#: the facts of a campaign that decide a wait edit
+_WAIT_BASIS = ("spec_id", "text", "diff", "added", "named", "scout_files", "depends_on")
 
 
 class RecordError(ValueError):
@@ -56,7 +70,12 @@ def load(cfg) -> dict:
                 and isinstance(rec.get("entries"), dict)
                 and all(isinstance(e, dict) and e.get("status") in STATUSES
                         and isinstance(e.get("result"), dict)
-                        for e in rec["entries"].values())):
+                        for e in rec["entries"].values())
+                and isinstance(rec.get("changes", []), list)
+                and all(isinstance(c, dict) and c.get("status") in CHANGE_STATUSES
+                        and all(isinstance(c.get(k), str) for k in ("id", "campaign", "edit"))
+                        and isinstance(c.get("added"), list)
+                        for c in rec.get("changes", []))):
             raise ValueError(f"not an {SCHEMA} record")
     except FileNotFoundError:
         return {"schema": SCHEMA, "key": None, "watched": [], "entries": {}}
@@ -151,7 +170,7 @@ def change_key(cfg, watched=()) -> str:
                    str(merged_base[project] or repo.get("base") or "main")))
         rows.append([st["id"], st.get("state"), Q._priority(st), st.get("priority_set"),
                      st.get("after"), st.get("after_removed"), RM._spec_id(st),
-                     Q._idea_id_of(st)])
+                     Q._idea_id_of(st), st.get("place")])     # SPEC-0809: a move or its undo
     parts = []
     for cid in sorted({s["id"] for s in live} | {str(w) for w in watched}):
         try:
@@ -171,6 +190,7 @@ def _refresh_locked(cfg, progress=None) -> dict:
     repeats an event; none is lost). The caller holds the lock."""
     rec = load(cfg)
     key = change_key(cfg, rec["watched"])          # before the facts: a later change shows
+    recovered = _reconcile(cfg, rec)               # before computing: what it dismisses counts
     facts, found = compute(cfg, rec, progress=progress)
     rec["entries"], new = merge(rec["entries"], found, store.now_iso())
     rec["key"], rec["watched"] = key, sorted(facts["campaigns"])
@@ -183,6 +203,8 @@ def _refresh_locked(cfg, progress=None) -> dict:
                        "kind": rec["entries"][rid]["kind"], "other": result["other"],
                        "reason": result["reason"]})
     _save(cfg, rec)
+    for change in recovered:
+        _decide(cfg, change, "ordering.apply", "queue", change["reason"], edit_text(change))
     return {"record": rec, "found": found, "facts": facts,
             "problems": facts.get("problems") or [], "new": new}
 
@@ -195,24 +217,426 @@ def refresh(cfg, *, wait: bool = True, progress=None) -> dict | None:
 
 def on_tick(cfg, pool, progress=None) -> None:
     """The runner's refresh: only when the change key moved, never waiting for the lock, never
-    raising. A key that failed is kept on the pool and not tried again. After a refresh the
-    runner may start an order scout call (SPEC-0757), outside the lock."""
+    raising. A key that failed is kept on the pool and not tried again. While a project is in
+    mode `auto`, the automatic pass (SPEC-0809) runs under the same lock, and the tick also
+    refreshes until a pass is complete for this key. After a refresh the runner may start an
+    order scout call (SPEC-0757), outside the lock."""
     key = ""
     try:
         try:
             rec = load(cfg)
         except RecordError:
-            rec = None                              # `refresh` raises it, once per key
+            rec = None                              # the refresh raises it, once per key
         key = change_key(cfg, rec["watched"] if rec else ())
-        if key == pool.ordering_failed or (rec and key == rec.get("key")):
+        auto = _any_auto(cfg)
+        if key == pool.ordering_failed or (
+                rec and key == rec.get("key") and (not auto or key == rec.get("auto_key"))):
             return
-        done = refresh(cfg, wait=False, progress=progress)
+        with _locked(cfg, wait=False) as held:
+            done = _refresh_locked(cfg, progress) if held else None
+            if done and auto:
+                done = _auto_pass(cfg, done, progress)
         if done and pool.runner_since:              # a one-shot tick would not outlive the call
             SC.start(cfg, done["facts"])
     except Exception as e:                          # noqa: BLE001 — never let it cost the tick
         if key != pool.ordering_failed:
-            Q.journal(cfg, "ordering_failed", error=f"{type(e).__name__}: {e}")
+            _journal_failed(cfg, e)
         pool.ordering_failed = key
+
+
+def _journal_failed(cfg, e: Exception) -> None:
+    Q.journal(cfg, "ordering_failed", error=f"{type(e).__name__}: {e}")
+
+
+# ---- the automatic mode (SPEC-0809) -------------------------------------------------------
+
+def _any_auto(cfg) -> bool:
+    return any(F.mode_for(cfg, project)[0] == "auto" for project in
+               {st.get("project") or Q.INTERNAL_PROJECT for st in store.list_campaigns(cfg)})
+
+
+def _forms(campaigns: dict, ref, project, own) -> set[str]:
+    """Every id of the work `ref` means for campaign `own` of `project`, upper case."""
+    want = str(ref).upper()
+    out = {want}
+    for cid, entry in campaigns.items():
+        theirs = O.names(entry)
+        if cid != own and want in theirs and (entry.get("project") == project
+                                              or not O._SPEC_LIKE_RE.match(want)):
+            out |= theirs
+    return out
+
+
+def _waits_touched(edit: str, other, added) -> list[tuple]:
+    """`[("add"|"drop", ref)]` of a wait edit."""
+    return ([("drop", other)] if edit == "drop_wait" else []) + [("add", ref) for ref in added]
+
+
+def _basis(facts: dict, edit: str, campaign: str, project, other, added) -> str:
+    """A hash of the facts that decide this kind of edit."""
+    campaigns = facts["campaigns"]
+    if edit == "prioritize":
+        chain = O._chains(campaigns, O._graph(campaigns)).get(campaign, set()) - {campaign}
+        rows = [[c, campaigns[c].get("priority"), campaigns[c].get("for_human")]
+                for c in sorted(chain)]
+    else:
+        needs, rows = facts.get("needs") or {}, []
+        for ref in sorted({str(r) for _op, r in _waits_touched(edit, other, added)}):
+            theirs = O.resolve(campaigns, ref, project, campaign)
+            pair = [campaigns.get(c) or {} for c in (campaign, theirs)]
+            rows.append([ref, [[e.get(k) for k in _WAIT_BASIS] for e in pair],
+                         (needs.get(campaign) or {}).get(theirs),
+                         (needs.get(theirs) or {}).get(campaign)])
+    blob = json.dumps(rows, sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _edit_of(result: dict) -> tuple:
+    """`(kind, campaign, dropped ref, added refs)` of a suggestion."""
+    ((kind, args),) = result["edit"].items()
+    if kind == "add_wait":
+        return kind, args["campaign"], None, [args["ref"]]
+    if kind == "drop_wait":
+        return kind, args["campaign"], args["ref"], list(args["add"])
+    return kind, args["campaign"], None, []
+
+
+def _made_before(changes: list, facts: dict, result: dict) -> bool:
+    """Whether an undone or dismissed change made the same edit, whoever undid it."""
+    campaigns, project = facts["campaigns"], result["project"]
+    kind, cid, dropped, added = _edit_of(result)
+    mine = _waits_touched(kind, dropped, added)
+    for change in changes:
+        if change["status"] not in ("undone", "dismissed") or change["campaign"] != cid:
+            continue
+        if kind == "prioritize":
+            if change["edit"] == "prioritize":
+                return True
+            continue
+        for op, ref in _waits_touched(change["edit"], change.get("other"), change["added"]):
+            theirs = _forms(campaigns, ref, project, cid)
+            if any(o == op and theirs & _forms(campaigns, r, project, cid) for o, r in mine):
+                return True
+    return False
+
+
+def _reversed(changes: list, facts: dict, result: dict) -> list:
+    """The earlier changes `result` would reverse: of each pair it touches (for a priority, of
+    its campaign) only the newest change counts."""
+    campaigns, project = facts["campaigns"], result["project"]
+    kind, cid, dropped, added = _edit_of(result)
+    if kind == "prioritize":
+        newest = next((c for c in reversed(changes)
+                       if c["edit"] == "prioritize" and c["campaign"] == cid), None)
+        if newest is None:
+            return []
+        step = result["edit"][kind]["priority"] - campaigns[cid]["priority"]
+        return [newest] if step * (newest["to"] - newest["from"]) < 0 else []
+    own = O.names(campaigns[cid])
+    out = []
+    for op, ref in _waits_touched(kind, dropped, added):
+        forms = _forms(campaigns, ref, project, cid)
+        for change in reversed(changes):
+            theirs_own = O.names(campaigns.get(change["campaign"]) or {"id": change["campaign"]})
+            hits = []
+            for was, other in _waits_touched(change["edit"], change.get("other"),
+                                             change["added"]):
+                theirs = _forms(campaigns, other, project, change["campaign"])
+                if change["campaign"] == cid and forms & theirs:
+                    hits.append(was != op)
+                elif forms & theirs_own and own & theirs:          # the other way round
+                    hits.append(was == op == "add")
+            if hits:
+                if any(hits):
+                    out.append(change)
+                break
+    return out
+
+
+def _eligible(rec: dict, facts: dict, result: dict) -> bool:
+    """Checks 1 to 4 of SPEC-0809, from the record and the facts."""
+    changes = rec.get("changes") or []
+    if ((facts.get("modes") or {}).get(result["project"]) != "auto"
+            or result.get("never_automatic") or result.get("locked")
+            or any(c["id"] == result["id"] for c in changes)
+            or _made_before(changes, facts, result)):
+        return False
+    return all(_basis(facts, c["edit"], c["campaign"], c.get("project"), c.get("other"),
+                      c["added"]) != c.get("basis")
+               for c in _reversed(changes, facts, result))
+
+
+def _as_campaign(state: dict, aliases) -> dict:
+    """A campaign state as `ordering._removed` reads it."""
+    return {**state, "spec_id": RM._spec_id(state) or None,
+            "idea": {"id": Q._idea_id_of(state)}, "aliases": list(aliases or ())}
+
+
+def _allowed(cfg, facts: dict, result: dict) -> bool:
+    """Checks 5 to 8 of SPEC-0809, from the campaign state as it is now. The caller holds the
+    order lock and the target's item lock."""
+    campaigns, project = facts["campaigns"], result["project"]
+    kind, cid, dropped, added = _edit_of(result)
+    state = store.read_state(cfg, cid)
+    if state.get("state") != "QUEUED" or OH.place_of(state):
+        return False
+    if kind == "prioritize":
+        if PV.edit_locked(state, None, "priority"):
+            return False
+        then = {**state, "priority": result["edit"][kind]["priority"]}
+        now_key, then_key = Q.admission_key(state), Q.admission_key(then)
+        return all((now_key < Q.admission_key(s)) == (then_key < Q.admission_key(s))
+                   for s in store.list_campaigns(cfg)
+                   if s["id"] != cid and s.get("state") == "QUEUED" and OH.place_of(s))
+    target = _as_campaign(state, campaigns[cid].get("aliases"))
+
+    def waited(ref):
+        found = O.resolve(campaigns, ref, project, cid)
+        if found is None:
+            return {"id": str(ref), "spec_id": str(ref)}
+        return _as_campaign(store.read_state(cfg, found), campaigns[found].get("aliases"))
+
+    if dropped is not None and PV.edit_locked(target, dropped, "remove_wait"):
+        return False
+    return not any(O._removed(target, waited(ref)) for ref in added)
+
+
+def _apply_auto(cfg, rec: dict, facts: dict, result: dict) -> dict | None:
+    """Apply one eligible suggestion and record it: the change, or None when the state no longer
+    allows it. The record is `pending` while the campaign is edited."""
+    kind, cid, dropped, _added = _edit_of(result)
+    with store.order_lock(cfg), store.item_lock(cfg, cid):
+        if not _allowed(cfg, facts, result):
+            return None
+        plan, _write = _plan_edit(cfg, result, **_AUTO)
+        change = {"id": result["id"], "campaign": cid, "other": dropped,
+                  "project": result["project"], "edit": kind, "reason": result["reason"],
+                  "at": store.now_iso(), "from": None, "to": None, "added": [],
+                  "status": "pending", "by": None}
+        if kind == "prioritize":
+            change.update({"from": plan["from"], "to": plan["to"]})
+        else:
+            had = {e["ref"] for e in plan["from"]}
+            change["added"] = [e["ref"] for e in plan["to"] if e["ref"] not in had]
+            if kind == "add_wait":
+                if not change["added"]:
+                    return None                     # it already waits
+                change["other"] = change["added"][0]
+        change["basis"] = _basis(facts, kind, cid, result["project"], change["other"],
+                                 change["added"])
+        rec.setdefault("changes", []).append(change)
+        _save(cfg, rec)
+        _apply_one(cfg, result, write=True, **_AUTO)
+        change["status"] = "made"
+        rec["entries"][result["id"]].update(status="applied", by=AUTO_BY,
+                                            changed_at=store.now_iso())
+        _save(cfg, rec)
+    return change
+
+
+def _auto_pass(cfg, done: dict, progress=None) -> dict:
+    """Apply the first eligible suggestion, compute again, and repeat, at most `MAX_CHANGES`
+    times; `auto_key` marks a complete pass. The caller holds the record's lock."""
+    made, skipped = 0, set()
+    while True:
+        rec, facts = done["record"], done["facts"]
+        result = next((r for r in done["found"]["suggestions"]
+                       if r["id"] not in skipped and _eligible(rec, facts, r)), None)
+        if result is None:
+            rec["auto_key"] = rec["key"]
+            break
+        if made >= MAX_CHANGES:
+            rec.pop("auto_key", None)               # the next tick continues
+            break
+        skipped.add(result["id"])                   # one try for each result in a pass
+        try:
+            change = _apply_auto(cfg, rec, facts, result)
+        except (ValueError, OSError, KeyError) as e:
+            _journal_failed(cfg, e)                 # the refresh settles a `pending` record
+            done = _refresh_locked(cfg, progress)
+            continue
+        if change is None:
+            continue
+        made += 1
+        _decide(cfg, change, "ordering.apply", "queue", change["reason"], edit_text(change))
+        done = _refresh_locked(cfg, progress)
+    _save(cfg, rec)
+    return done
+
+
+def edit_text(change: dict) -> str:
+    cid = change["campaign"]
+    if change["edit"] == "prioritize":
+        return f"prioritize {cid} {change['from']} -> {change['to']}"
+    if change["edit"] == "add_wait":
+        return f"add_wait {cid} after {change['other']}"
+    added = f", add {', '.join(change['added'])}" if change["added"] else ""
+    return f"drop_wait {cid} after {change['other']}{added}"
+
+
+def _decide(cfg, change: dict, rule: str, by: str, rationale: str, action: str) -> None:
+    """The `reorder` decision of a change; called with no item lock held. A failure is
+    journaled and does not undo the change."""
+    try:
+        D.record(cfg, kind="reorder", rule=rule, rationale=rationale, by=by,
+                 campaign=change["campaign"], action=action)
+    except (ValueError, OSError) as e:
+        _journal_failed(cfg, e)
+
+
+def _judge(change: dict, state: dict, campaigns: dict) -> tuple:
+    """`(a person's record or None, whether the campaign still holds what nw wrote)`."""
+    if change["edit"] == "prioritize":
+        got = state.get("priority_set")
+        return (got if got and PV.locked(got) else None,
+                Q._priority(state) == change["to"] and (got or {}).get("by") == AUTO_BY)
+    after = Q.after_entries(state)
+    removed = state.get("after_removed") or []
+    by_ref = {e["ref"]: e for e in after}
+    project = state.get("project") or Q.INTERNAL_PROJECT
+
+    def of(records, ref):
+        return PV._naming(records, _forms(campaigns, ref, project, state["id"]))
+
+    ours = all((by_ref.get(ref) or {}).get("by") == AUTO_BY for ref in change["added"])
+    if change["edit"] == "add_wait":
+        hits = of(after, change["other"]) + of(removed, change["other"])
+    else:
+        hits = of(after, change["other"])
+        for ref in change["added"]:
+            hits += of(after, ref) + of(removed, ref)
+        ours = ours and change["other"] not in by_ref
+    return next((r for r in hits if PV.locked(r)), None), ours
+
+
+def _ref_campaigns(cfg) -> dict:
+    return F.ref_entries(cfg, F.ref_states(cfg))
+
+
+def _reconcile(cfg, rec: dict) -> list[dict]:
+    """Compare the `made` and `pending` changes with their campaigns, in `rec`; the `pending`
+    ones found written, which have no decision yet."""
+    open_ = [c for c in rec.get("changes") or [] if c["status"] in ("pending", "made")]
+    if not open_:
+        return []
+    campaigns, recovered = _ref_campaigns(cfg), []
+    for change in open_:
+        pending = change["status"] == "pending"
+        try:
+            state = store.read_state(cfg, change["campaign"])
+        except ValueError:
+            state = None
+        if not pending and (state is None or state.get("state") in F._GONE):
+            continue
+        person, ours = _judge(change, state, campaigns) if state else (None, False)
+        entry = rec["entries"].get(change["id"])
+        if pending:
+            if not ours:
+                rec["changes"].remove(change)
+                continue
+            change["status"] = "made"
+            recovered.append(change)
+            if entry:
+                entry.update(status="applied", by=AUTO_BY, changed_at=store.now_iso())
+        if person is not None:
+            by = person.get("by") or "human"
+            change.update(status="dismissed", by=by)
+            if entry:
+                entry.update(status="dismissed", by=by, changed_at=store.now_iso())
+        elif not ours:
+            change["status"] = "replaced"
+    return recovered
+
+
+def listed_changes(cfg, rec: dict, project=None) -> list[dict]:
+    """The `made` changes of campaigns still QUEUED or PARKED, newest first."""
+    out = []
+    for change in reversed(rec.get("changes") or []):
+        if change["status"] != "made" or (project and change.get("project") != project):
+            continue
+        try:
+            state = store.read_state(cfg, change["campaign"])
+        except ValueError:
+            continue
+        if state.get("state") in UNDOABLE:
+            out.append(change)
+    return out
+
+
+def _undoable(change: dict, state: dict, campaigns: dict) -> None:
+    """ValueError when `change` can no longer be undone."""
+    if state.get("state") not in UNDOABLE:
+        raise ValueError(f"{change['campaign']} is {state.get('state')}; it already started")
+    if change["status"] in ("replaced", "dismissed"):
+        raise ValueError("changed since nw made it")
+    if change["status"] != "made":
+        raise ValueError(f"it is {change['status']}")
+    person, ours = _judge(change, state, campaigns)
+    if person is not None or not ours:
+        raise ValueError("changed since nw made it")
+
+
+def _change(rec: dict, rid: str) -> dict:
+    found = next((c for c in rec.get("changes") or [] if c["id"] == rid), None)
+    if found is None:
+        raise ValueError("unknown id")
+    return found
+
+
+def check_undo(cfg, rid: str) -> dict:
+    """The change `rid` when it can be undone now; ValueError with the reason. Writes nothing."""
+    change = _change(load(cfg), rid)
+    _undoable(change, store.read_state(cfg, change["campaign"]), _ref_campaigns(cfg))
+    return change
+
+
+def _undo_one(cfg, change: dict, campaigns: dict, *, by, why, for_human) -> None:
+    """Write back what `change` replaced, as `by`; ValueError when it cannot be."""
+    cid = change["campaign"]
+    given = {"by": by, "why": why or f"undo of order change {change['id']}",
+             "for_human": for_human}
+    with store.order_lock(cfg), store.item_lock(cfg, cid):
+        _undoable(change, store.read_state(cfg, cid), campaigns)      # again, under the locks
+        if change["edit"] == "prioritize":
+            Q.apply_prioritize(cfg, Q.plan_prioritize(cfg, cid, change["from"], **given))
+            return
+        add = [change["other"]] if change["edit"] == "drop_wait" else []
+        Q.apply_after(cfg, Q.plan_after(cfg, cid, add=add, remove=change["added"], **given))
+
+
+def undo(cfg, ids=(), *, all_: bool = False, project=None, by="human", why=None,
+         for_human=False) -> dict:
+    """Undo the named changes; without ids the newest listed one, `all_` every listed one,
+    newest first. `{"items": [{id, status, …}], "problems": […]}`. ValueError, with nothing
+    written, for an actor the decision log refuses."""
+    D.validate_request("reorder", "ordering.undo", "undo", by)
+    with _locked(cfg):
+        state = _refresh_locked(cfg)
+        rec = state["record"]
+        listed = listed_changes(cfg, rec, project)
+        wanted = list(dict.fromkeys(ids)) or [c["id"] for c in (listed if all_ else listed[:1])]
+        campaigns = _ref_campaigns(cfg) if wanted else {}
+        items = []
+        for rid in wanted:
+            item = {"id": rid, "status": "refused"}
+            items.append(item)
+            try:
+                change = _change(rec, rid)
+                if project and change.get("project") != project:
+                    raise ValueError(f"not a change of {project}")
+                item.update(target=change["campaign"], other=change.get("other"))
+                _undo_one(cfg, change, campaigns, by=by, why=why, for_human=for_human)
+            except (ValueError, OSError, KeyError) as e:
+                item["reason"] = str(e)
+                continue
+            item["status"] = "undone"
+            change.update(status="undone", by=by)
+            if entry := rec["entries"].get(rid):
+                entry.update(status="dismissed", by=by, changed_at=store.now_iso())
+            _save(cfg, rec)
+            _decide(cfg, change, "ordering.undo", by, why or f"undo: {change['reason']}",
+                    f"undo {edit_text(change)}")
+    return {"items": items, "problems": state["problems"]}
 
 
 # ---- apply and dismiss --------------------------------------------------------------------

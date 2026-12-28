@@ -176,13 +176,13 @@ def test_setting_layers(env, tmp_path, monkeypatch):
     agentic["ordering"] = {"mode": False}               # a bare YAML `off`
     assert F.mode_for(cfg, "Meta-Tools") == ("off", [])
     assert listing() == {"schema": "nw.queue.order.v1", "problems": [], "suggestions": [],
-                         "notices": []}
+                         "notices": [], "changes": []}       # `changes`: SPEC-0809
     agentic["project_ordering"] = {"Meta-Tools": {"mode": "suggest"}}
     assert listing()["suggestions"]
     agentic["ordering"] = {"mode": "suggest"}
-    agentic["project_ordering"] = {"Meta-Tools": {"mode": "auto"}}
+    agentic["project_ordering"] = {"Meta-Tools": {"mode": "always"}}     # `auto` is a mode since SPEC-0809
     out = listing()
-    assert out["suggestions"] == [] and "'auto'" in out["problems"][0]
+    assert out["suggestions"] == [] and "'always'" in out["problems"][0]
     assert "setting: agentic.project_ordering.Meta-Tools.mode" in nw("order")
 
     agentic["ordering"] = {"mode": "off"}               # a non-mapping overrides nothing on

@@ -8784,7 +8784,8 @@ def _defer_for_restart(report: TickReport, found: dict, holder_rows: dict, st: d
 
 
 def _refresh_ordering(cfg, pool: StepPool, progress) -> None:
-    """SPEC-0751: refresh the order record when the queue changed. It edits no campaign."""
+    """SPEC-0751: refresh the order record when the queue changed. It edits a campaign only for
+    a project in mode `auto` (SPEC-0809), before admission reads the queue."""
     from . import ordering_store
     ordering_store.on_tick(cfg, pool, progress)
 

@@ -839,11 +839,21 @@ function createHome(h) {
     var o = view.snap.ordering;
     return o && !isErr(o) ? list(o.suggestions).filter(function (s) { return !sug.done[s.id]; }) : [];
   }
+  /* SPEC-0809: what the automatic mode changed, newest first */
+  function changes() {
+    var o = view.snap.ordering;
+    return o && !isErr(o) ? list(o.changes).filter(function (c) { return !sug.done[c.id]; }) : [];
+  }
+  function orderWords() {
+    var n = suggestions().length, m = changes().length;
+    return [n ? counted(n, "suggestion") : null, m ? m + " changed by nw" : null]
+      .filter(Boolean).join(" · ");
+  }
   /* a span around the trigger: `sayMore` removes a bare last button of the head */
   function orderHead() {
     if (isErr(view.snap.ordering)) return el("span", "order mu", "suggestions unavailable");
-    var n = suggestions().length;
-    return n ? el("span", "order", trig("", "order:", counted(n, "suggestion"))) : null;
+    var words = orderWords();
+    return words ? el("span", "order", trig("", "order:", words)) : null;
   }
   function answer(id, form) {
     if (sug.busy[id]) return;
@@ -1010,6 +1020,17 @@ function createHome(h) {
       sug.err[s.id] ? el("p", "msg err", sug.err[s.id]) : null,
       el("div", "r do", [sugButton(s.id, "apply", "btn pri", take),
                          sugButton(s.id, "dismiss", "btn", "Not this one")])]);
+  }
+
+  function changeRow(c) {
+    var ref = c.other && c.other.ref, added = list(c.added);
+    var say = c.edit === "add_wait" ? "nw: now waits for " + ref :
+      c.edit === "drop_wait" ? "nw: no longer waits for " + ref +
+        (added.length ? "; now waits for " + added.join(", ") : "") :
+      "nw: priority " + c.from + " → " + c.to;
+    return el("div", "sug", [workLine(c.target), el("div", "sm", say), el("div", "sm mu", c.reason),
+      sug.err[c.id] ? el("p", "msg err", sug.err[c.id]) : null,
+      el("div", "r do", [sugButton(c.id, "undo", "btn", "Undo")])]);
   }
 
   var DRAW = {
@@ -1240,9 +1261,9 @@ function createHome(h) {
       }), foot());
     },
     order: function () {
-      var open_ = suggestions();
-      if (!open_.length) return [h3("Suggestions"), el("div", "mu", "None left."), foot()];
-      return [h3(counted(open_.length, "suggestion")), el("div", "sugs", open_.map(sugCard)), foot()];
+      var open_ = suggestions(), made = changes();
+      if (!open_.length && !made.length) return [h3("Suggestions"), el("div", "mu", "None left."), foot()];
+      return [h3(orderWords()), el("div", "sugs", open_.map(sugCard).concat(made.map(changeRow))), foot()];
     },
     mine: function () {
       var snap = view.snap;
@@ -1717,7 +1738,7 @@ function createHome(h) {
       var o = snap && snap.ordering;
       if (o && !isErr(o)) {             /* an answered card that left the document is forgotten */
         var open_ = {};
-        list(o.suggestions).forEach(function (s) { open_[s.id] = true; });
+        list(o.suggestions).concat(list(o.changes)).forEach(function (s) { open_[s.id] = true; });
         [sug.done, sug.err].forEach(function (kept) {
           Object.keys(kept).forEach(function (id) { if (!open_[id]) delete kept[id]; });
         });

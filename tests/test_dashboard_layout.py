@@ -232,6 +232,13 @@ def suggested(count):
                              "target": work, "other": work} for i in range(count)]}
 
 
+def changed_by_nw(suggestions):
+    """SPEC-0809: one listed change per suggestion given, with long names."""
+    return [{**s, "id": f"c{s['id']}", "edit": "drop_wait", "at": "2026-12-27T00:00:00+00:00",
+             "from": None, "to": None, "added": ["IDEA-1601", "IDEA-1602", "IDEA-1603"]}
+            for s in suggestions]
+
+
 def moved(count):
     """SPEC-0802: a listed move for each of the first `count` queued rows of `crowded`."""
     return [{"campaign": f"Q{i}", "from": i + 2} for i in range(count)]
@@ -251,12 +258,15 @@ setTimeout(function () {
 """
 
 
+@pytest.mark.parametrize("changed", [False, True], ids=["suggestions", "with-changes"])
 @pytest.mark.parametrize("width,height", [(1280, 680), (1920, 1080), (390, 844)])
 def test_the_suggestions_panel_is_inside_the_window_and_its_list_scrolls(header_snapshot, tmp_path,
-                                                                        width, height):
-    """SPEC-0799."""
+                                                                        width, height, changed):
+    """SPEC-0799; with the changes of SPEC-0809."""
     snap = crowded(header_snapshot, 4, 0, 15)
     snap["ordering"] = suggested(12)
+    if changed:                                             # SPEC-0809: rows below the cards
+        snap["ordering"]["changes"] = changed_by_nw(snap["ordering"]["suggestions"][:5])
     (tmp_path / "home.html").write_text(page(snap, PANEL_MEASURE), encoding="utf-8")
     frame = tmp_path / "panel.html"
     frame.write_text(

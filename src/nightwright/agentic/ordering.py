@@ -2,7 +2,7 @@
 suggestions and notices out, and what the order scout is asked (SPEC-0757). No file, git, config or clock access; the schedule the estimates and
 `chain_first` read (SPEC-0749) is passed in.
 
-Facts: `{"campaigns": {id: entry}, "modes": {project: "suggest"|"off"}, "generated": {project:
+Facts: `{"campaigns": {id: entry}, "modes": {project: "suggest"|"auto"|"off"}, "generated": {project:
 [path]}, "dismissed": [result id]}`; a dismissed result is left out (SPEC-0751). An entry
 holds `id`,
 `state`, `kind`, `project`, `order` (the queue's admission key), `priority`, `created_at`, `spec_id`, `idea` (`{"id"}`),
@@ -40,7 +40,13 @@ HUB_OVER = 3                    # a hub file is in the diff, named or scout of m
 #: states after the build: the diff is the whole footprint (SPEC-0759)
 BUILT = ("GATING", "TRIAGING", "REVIEWING", "DIVERGENCE_TRIAGE", "CLOSING", "HANDED_OFF")
 FILES_SHOWN = 5
+#: the modes that compute suggestions; `auto` also applies them (SPEC-0809)
+SUGGESTING = ("suggest", "auto")
 _SPEC_LIKE_RE = re.compile(r"^(?!IDEA-)[A-Z][A-Z0-9]*-\d+$")
+
+
+def suggesting(mode) -> bool:
+    return mode in SUGGESTING
 
 
 # ---- the prerequisite graph -------------------------------------------------------------------
@@ -153,12 +159,12 @@ def wait_graph(campaigns: dict) -> dict:
 
 def wanted(facts: dict) -> dict:
     """What the order scout answers (SPEC-0757): `{"campaigns": [id], "pairs": [(waiting, waited
-    on)]}`, the live campaigns of the `suggest` projects and every pair of one such project where
+    on)]}`, the live campaigns of the `suggest` and `auto` projects and every pair of one such project where
     the first waits for the second, directly or indirectly, both in slot order."""
     campaigns = facts.get("campaigns") or {}
     modes = facts.get("modes") or {}
     ids = sorted((cid for cid, e in campaigns.items()
-                  if e.get("state") not in GONE and modes.get(e.get("project")) == "suggest"),
+                  if e.get("state") not in GONE and suggesting(modes.get(e.get("project")))),
                  key=lambda cid: (tuple(campaigns[cid].get("order") or ()), cid))
     graph = wait_graph(campaigns)
     pairs = []
@@ -687,7 +693,7 @@ def compute(facts: dict, schedule=None) -> dict:
     prints = {cid: footprint(campaigns[cid], parts) for cid, parts in files.items()}
     targets = sorted((e for e in campaigns.values()
                       if e.get("state") == QUEUED
-                      and (facts.get("modes") or {}).get(e.get("project"), "suggest") == "suggest"),
+                      and suggesting((facts.get("modes") or {}).get(e.get("project"), "suggest"))),
                      key=lambda e: tuple(e["order"]))
     found = []
     for entry in (e for e in targets if e.get("kind") not in NO_WAIT_KINDS):
