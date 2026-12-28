@@ -1245,7 +1245,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0825](./specs/0825-test-fails-across-campaigns-tests-test-order.md) | Tests start no background order scout unless they are the order scout's own | feature | done | — | 2026-12-28 |
 | [SPEC-0826](./specs/0826-repeated-failure-filer-files-one-cause-as-several.md) | The repeated-failure filer files one cause as one bug | feature | done | — | 2026-12-28 |
 | [SPEC-0827](./specs/0827-the-queue-runs-post-merge-checks-an-agent-can-do.md) | The queue runs the post-merge checks an agent can do | feature | done (pending post-merge: AC12) | — | 2026-12-28 |
-| [SPEC-0828](./specs/0828-a-question-asked-only-in-chat-is-not-on-the.md) | A question asked only in chat is caught when the turn ends | feature | done (pending post-merge: AC10) | — | 2026-12-28 |
+| [SPEC-0828](./specs/0828-a-question-asked-only-in-chat-is-not-on-the.md) | A question asked only in chat is caught when the turn ends | feature | done | — | 2026-12-28 |
 | [SPEC-0829](./specs/0829-suggest-what-to-queue-when-the-system-is-idle.md) | Suggest what to queue when the system is idle | feature | done | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0830](./specs/0830-tell-a-session-that-a-skill-it-loaded-has-changed.md) | Tell a session that a skill it loaded has changed | feature | done (pending post-merge: AC10, AC11, AC12) | — | 2026-12-28 |
 | [SPEC-0831](./specs/0831-tests-test-worker-jobs-py-test-a-dead-job-process.md) | A worker job records each gate's process group as the gate starts | feature | done | — | 2026-12-28 |

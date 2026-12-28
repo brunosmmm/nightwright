@@ -231,7 +231,7 @@ added to the map and no `does` changes.
       `nw skills list` reports it missing before and present after.
 - [x] `skills/nw-orient/SKILL.md` says the rule is checked at the end of a turn and which `--from`
       a session outside a steward uses.
-- [ ] (post-merge) In a real interactive Claude Code session of a registered project, a turn that
+- [x] (post-merge) In a real interactive Claude Code session of a registered project, a turn that
       ends with an unfiled question is blocked once. Check: after `nw skills install`, search the
       session transcripts for the guard's reason; note that the check finished within its timer with
       the real config, or record `failed` with what was seen.
@@ -341,11 +341,11 @@ uses for hooks. New sessions pick the hook up.
 
 ## Post-merge checks
 
-- AC10 — pending — IDEA-2018-20261228-a482 — after `nw skills install`, search the session transcripts for the guard's reason; note that the check finished within its timer with the real config, or record `failed` with what was seen.
+- AC10 — passed 2026-12-28 — IDEA-2018-20261228-a482 — after `nw skills install`, search the session transcripts for the guard's reason; note that the check finished within its timer with the real config, or record `failed` with what was seen. — evidence: ~/.claude/settings.json has a Stop hook, `nw-question-guard || true`. A real interactive session, with entrypoint "cli", cwd /home/bruno/work/boardwright and session 702ae554-4fa6-49a4-8810-38855d6d091d, ended a turn at 18:48:31.967Z with "May I plan the ATS board with `J3` ... ?". That question was not filed. The transcript then shows a `hook_blocking_error` attachment and a `stop_hook_summary` for command "nw-question-guard || true". Its text is the guard's reason: "nightwright: your last message asks for a decision that is not on the dashboard: - "May I plan the ATS board..." - File each question: `nw queue escalate --from steward:boardwright ...`". The reason quotes the question once and fills in `<addr>` as steward:boardwright. The summary has failedHookErrorIndexes [] and no timeout or error. It was logged at 18:48:32.382Z, about 0.4 s after the message and inside the 0.8 s timer, with the real config. The same reason appears in the nightwright project session 9c52df1d. Other mat
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; the named tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
