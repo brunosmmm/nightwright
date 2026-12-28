@@ -79,8 +79,9 @@ project's base ref (the one the sentinel uses). The first matching state wins:
 3. **`passing`**: at least one of these holds for `tip`:
    - the sentinel's `last_green_sha` is `tip`;
    - the merge record (below) is for `tip`;
-   - the project has cadence jobs whose `cmd` equals the `cmd` of a close gate with `cwd` `.`, and
-     every such job has `last_green_sha == tip` (`checked_at` is the oldest of their times).
+   - every close-tier gate of the project has `cwd` `.` and a cadence job with the same `cmd`, and
+     each of those jobs has `last_green_sha == tip` (`checked_at` is the oldest of their times). A
+     close gate that no job covers means this way does not apply.
 4. **`checking`**: a sentinel or cadence run of the project is going on.
 5. **`not_checked`**: some finished check is on record, but none of the above holds. `checked_at`
    is the newest finished check. `reason` is `main has changed`, `the last check did not finish`
@@ -191,8 +192,8 @@ sideways.
 - [ ] AC1: A project whose base tip has no passing check on record is never `passing`, including a
       project never checked, one without close gates, one whose main moved after a green check and
       one whose records cannot be read.
-- [ ] AC2: A project is `passing` when the sentinel's green, the merge record, or all close-gate
-      cadence jobs are at the base tip.
+- [ ] AC2: A project is `passing` when the sentinel's green, the merge record, or cadence jobs that
+      together cover every close-tier gate are all at the base tip.
 - [ ] AC3: An open red episode, or an uncleared red verdict at the tip, gives `failing` with its
       `since`.
 - [ ] AC4: A merge whose close-tier gates all ran and passed on the merged commit writes the merge
@@ -216,6 +217,7 @@ sideways.
   - New `tests/test_main_state.py`, with `pytestmark = pytest.mark.fast`: temporary git
     repositories and data dir. One case per state and reason, the order, an unregistered project
     with an open episode, a broken record, the three ways to pass, cadence jobs partly at the tip,
+    a close gate that no cadence job covers with every other job at the tip (not `passing`),
     `held` and `untouched_may_merge` (AC1–AC3, AC8); the close merge hook with complete, reused,
     skipped, missing and failed gate results (AC4); the lock probe with a held, released and stale
     lock and a standalone job (AC5); the `nw queue main-status` output (AC10).
@@ -235,8 +237,8 @@ sideways.
 ## Rollout / migration
 
 No migration. `main_check.json` appears with the first qualifying merge after the change; until
-then a project passes only through sentinel or cadence records. A project that reads `not checked`
-where it read `main green` is the intended result.
+then a project passes only through sentinel records, or cadence records that cover every close
+gate. A project that reads `not checked` where it read `main green` is the intended result.
 
 ## Split remainders
 
