@@ -253,6 +253,10 @@ a command check would read "not yet" as `failed`.
 - `uv run pytest -q -n 4 tests/test_postmerge_run_e2e.py tests/test_postmerge_checks.py
   tests/test_outbox_lint.py tests/test_agentic_personas.py`: 597 passed.
 - `python3 tools/spec_lint.py` and `python3 tools/test_tiers.py --check` exit 0.
+- After review (loop 1): `uv run pytest -q -n 4 tests/test_postmerge_checks.py
+  tests/test_postmerge_run_e2e.py tests/test_outbox_lint.py tests/test_agentic_personas.py`
+  passed, and `::test_spec_lint_reports_a_bad_command_check` fails with the `PM.audit` loop of
+  `tools/spec_lint.py` removed.
 - The affected tests and the other suites were left to gating.
 
 Tests by criterion (`checks` = `tests/test_postmerge_checks.py`, `e2e` =
@@ -288,10 +292,11 @@ Tests by criterion (`checks` = `tests/test_postmerge_checks.py`, `e2e` =
 
 Built to the Design, with these additions and choices:
 
-- `--force` is also refused for `nw`: `nw idea list --force` would capture an idea.
+- `nw idea list` is refused in the command form, though it stays on the agent's list: it is not a
+  subcommand, so a direct run is refused as an idea capture (and `--force` would capture one).
 - An abbreviation is judged by the name before `=`, with at least one character after `--`; a
   lone `--` is allowed. `-o` is refused for `nw` also with the value attached, and `-f` for
-  `journalctl` also inside a cluster such as `-fn`.
+  `journalctl` also inside a cluster such as `-fn` or `-If`.
 - A command check's run folder holds `command.json`, `stdout.log`, `stderr.log`, `child.json`
   and, when the runner ended it, `term.json`.
 - A worktree that cannot be made is an `error` with a counted attempt.

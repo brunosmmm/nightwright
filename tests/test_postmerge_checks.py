@@ -1420,7 +1420,7 @@ def test_parse_command_reports_a_malformed_text(how):
     "git status --short", "git merge-base --is-ancestor a b", "git log --grep 'a|b'",
     "nw campaign show X --json", "nw campaign list", "nw campaign export --stdout --format=csv",
     "nw queue list", "nw queue events --text --type merged", "nw idea show IDEA-1",
-    "nw idea list", "nw spec lint", "nw workers list", "nw doctor",
+    "nw spec lint", "nw workers list", "nw doctor",
     "journalctl --user -u nw --since today -o json --facility=user", "journalctl --user -ufoo",
     "systemctl --user status nw", "uv run pytest tests/test_a.py -k x",
     "uv run pytest -q tests/test_a.py",
@@ -1441,11 +1441,12 @@ def test_a_listed_command_is_allowed(command):
     "journalctl --user --smart-relinquish-var", "journalctl --user --setup-keys",
     "journalctl --user --update-catalog", "journalctl --user --cursor-file=c",
     "journalctl --user --cursor x", "journalctl --user --follow", "journalctl --user -f",
-    "journalctl --user -fn 5", "journalctl --user -qf", "journalctl --user --vacuum-size=1M",
+    "journalctl --user -fn 5", "journalctl --user -qf", "journalctl --user -If",
+    "journalctl --user -Nf", "journalctl --user --vacuum-size=1M",
     "journalctl --user --vac=1M", "journalctl --user --rot", "journalctl --user --fl",
     "nw queue events --for x", "nw queue events --for=x", "nw queue events --ack 3",
     "nw queue events --follow", "nw queue events --fo", "nw campaign export --stdout --out d",
-    "nw campaign export --stdout -o d", "nw campaign export --stdout -od", "nw idea list --force",
+    "nw campaign export --stdout -o d", "nw campaign export --stdout -od", "nw idea list", "nw idea list --force",
     "uv run pytest tests/a.py --junitxml=x", "uv run pytest tests/a.py --basetemp x",
     "uv run pytest tests/a.py --log-file=x", "uv run pytest tests/a.py --debug",
     "uv run pytest tests/a.py --pastebin=all", "uv run pytest tests/a.py -o log_file=x",
@@ -1480,9 +1481,20 @@ def test_audit_reports_a_bad_command_check(how, word):
     assert PM.audit(_body(_how("git log")))["problems"] == []
 
 
-def test_spec_lint_reports_a_bad_command_check(tmp_path):
-    lint = _lint_module()
-    assert any("refused" in p for p in lint.PM.audit(_body(_how("git push")))["problems"])
+@pytest.mark.parametrize("how,word", [
+    (_how("git push"), "refused"),
+    ("command `git log`", "malformed"),
+    (_how("git log"), None),
+])
+def test_spec_lint_reports_a_bad_command_check(tmp_path, monkeypatch, how, word):
+    """Through `tools/spec_lint.py`'s own `validate`, not the parser it calls."""
+    text = SPEC.replace("watch the next cadence job", how)
+    problems, _ledger = _lint(tmp_path, monkeypatch, text)
+    if word is None:
+        assert problems == []
+    else:
+        [problem] = problems
+        assert "AC2: " in problem and word in problem
 
 
 def _decide(how, code, out, **got):
@@ -1564,8 +1576,9 @@ def test_documents_ask_for_the_command_form(path):
         assert phrase in text
     if path.endswith("TEMPLATE.md"):
         return
-    for command in PM.COMMANDS:
+    for command in PM.COMMAND_FORM:
         assert f"`{command}`" in text
+    assert "`nw idea list`" not in text
     assert "no data and not as a mismatch" in text and "must not print secrets" in text
     if path.endswith("spec_reviewer.md"):
         assert "an agent-form check could be a command" in text

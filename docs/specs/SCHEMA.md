@@ -184,7 +184,7 @@ nothing after it:
 
 The allowed commands: `git log`, `git show`, `git diff`, `git status`, `git merge-base`,
 `nw campaign show`, `nw campaign list`, `nw campaign export --stdout`, `nw queue list`,
-`nw queue events`, `nw idea show`, `nw idea list`, `nw spec lint`, `nw workers list`, `nw doctor`,
+`nw queue events`, `nw idea show`, `nw spec lint`, `nw workers list`, `nw doctor`,
 `journalctl --user`, `systemctl --user status`, `uv run pytest tests/…` and
 `uv run pytest -q tests/…`. Options that write, delete or follow are refused.
 

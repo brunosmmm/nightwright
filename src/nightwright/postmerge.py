@@ -117,6 +117,8 @@ COMMANDS = ("git log", "git show", "git diff", "git status", "git merge-base",
             "nw campaign show", "nw campaign list", "nw campaign export --stdout",
             "nw queue list", "nw queue events", "nw idea show", "nw idea list", "nw spec lint",
             "nw workers list", "nw doctor", "journalctl --user", "systemctl --user status")
+# `nw idea list` is no subcommand: a direct run would be refused as an idea capture and exit 1
+COMMAND_FORM = tuple(c for c in COMMANDS if c != "nw idea list")
 PYTEST_RULES = ("Bash(uv run pytest tests/*)", "Bash(uv run pytest -q tests/*)")
 ALLOWED = ("Read", "Grep", "Glob", *(f"Bash({c}:*)" for c in COMMANDS), *PYTEST_RULES)
 # the flags of those commands that write or delete files or journals; a deny rule wins
@@ -131,13 +133,12 @@ _REFUSED = {
     "journalctl": ("--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush",
                    "--sync", "--relinquish-var", "--smart-relinquish-var", "--setup-keys",
                    "--update-catalog", "--cursor-file", "--follow"),
-    # `--force` makes `nw idea list` capture an idea
-    "nw": ("--for", "--ack", "--follow", "--out", "--force"),
+    "nw": ("--for", "--ack", "--follow", "--out"),
     "uv": ("--junit-xml", "--junitxml", "--junit-prefix", "--basetemp", "--log-file", "--debug",
            "--pastebin"),
 }
 # short options, also inside a cluster (`-fn`) or with the value attached (`-o/tmp/x`)
-_REFUSED_SHORT = {"journalctl": re.compile(r"-[abeklmqrx]*f"), "nw": re.compile(r"-o")}
+_REFUSED_SHORT = {"journalctl": re.compile(r"-[abeklmqrxIN]*f"), "nw": re.compile(r"-o")}
 _SHELL_WORDS = frozenset({"|", "||", "&&", ";", "&", "<", ">", ">>", "2>&1"})
 _COMMAND_RE = re.compile(r"command `(?P<command>[^`]*)` expects (?:exit (?P<exit>[0-9]+)"
                          r"|output contains `(?P<contains>[^`]+)`"
@@ -173,7 +174,7 @@ def command_problem(command) -> str | None:
         words = shlex.split(command or "")
     except ValueError as e:
         return f"the command cannot be split into words: {e}"
-    listed = any(words[:len(c)] == c for c in (name.split() for name in COMMANDS))
+    listed = any(words[:len(c)] == c for c in (name.split() for name in COMMAND_FORM))
     pytest = words[:3] == ["uv", "run", "pytest"]
     if pytest:
         rest = words[4:] if words[3:4] == ["-q"] else words[3:]
