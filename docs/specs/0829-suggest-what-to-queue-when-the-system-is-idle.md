@@ -372,7 +372,7 @@ day, and only after 10 idle minutes. `agentic.suggest.daily_usd: 0` turns it off
 ## Split remainders
 
 - IDEA-2021 — Home page: suggested next work when the queue is idle — the dashboard list from `nw.queue.suggest.v1`, with a person's clicks for queue, close this idea, Not now and Never (needs: this)
-- Offer review leftovers on the same files as one clean-up — group the eligible review follow-up
+- IDEA-2049 — Offer review leftovers on the same files as one clean-up — group the eligible review follow-up
   ideas of one project by the paths in the `(files: …)` part of their checklist lines (largest group
   first, one group per idea, at most 10), check each group as one candidate with a verdict per member
   (the `already_built` rule of this spec; a member missing from the answer is `unclear`), list one
