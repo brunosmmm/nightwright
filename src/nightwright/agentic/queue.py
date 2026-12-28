@@ -10996,7 +10996,8 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
         sha_root = watch_root or code_root or code_checkout()
         started_sha = code_sha or (_git_out(sha_root, "rev-parse", "HEAD") if sha_root else None)
         if started_sha:
-            lease.update_info(code_sha=started_sha)
+            # SPEC-0827: a re-exec adopts the old lease; its `watched_sha` is older than this code
+            lease.update_info(code_sha=started_sha, watched_sha=None)
         restart = {}
         draining = False                                  # a code change was detected (SPEC-0229)
         detached: list = []

@@ -578,6 +578,23 @@ def test_the_view_uses_the_watched_code(world, monkeypatch):
     assert PC.view(world.cfg, world.state())[0]["reason"] == ""
 
 
+def test_a_reexec_drops_the_old_images_watched_code(world, monkeypatch):
+    monkeypatch.setattr(PC.CW, "code_checkout", lambda: world.root)
+    first = _git(world.root, "rev-list", "--max-parents=0", "HEAD")
+    old = L.acquire(world.cfg)
+    old.update_info(code_sha=first, watched_sha=first)       # before the merge
+    monkeypatch.setenv(L.HANDOVER_ENV, old.handover()[L.HANDOVER_ENV])
+    seen = []
+
+    def on_tick(report):
+        lease = L.lease_status(world.cfg)
+        seen.append((lease["watched_sha"], lease["code_sha"],
+                     PC.view(world.cfg, world.state())[0]["reason"]))
+
+    Q.run(world.cfg, once=True, code_root=world.root, on_tick=on_tick)
+    assert seen == [(None, _git(world.root, "rev-parse", "HEAD"), "")]
+
+
 @pytest.mark.parametrize("moved, runs", [("src/nightwright/a.py", 0), ("notes.md", 1),
                                          (None, 0)], ids=["code", "docs", "diff_failed"])
 def test_no_check_starts_once_the_runners_code_has_moved(world, moved, runs):

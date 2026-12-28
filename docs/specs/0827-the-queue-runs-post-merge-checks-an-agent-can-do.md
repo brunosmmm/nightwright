@@ -303,6 +303,8 @@ spending counter of the runner, not a kind of record.
 - After the review, with its fixes and tests: `tests/test_postmerge_run_e2e.py` with
   `tests/test_postmerge_checks.py`, then with `tests/test_agentic_lease.py`, all passed. A third
   haiku call of the real `claude`: `git log` ran, `git log --output=` was denied.
+- After the second review: a starting runner clears the adopted `watched_sha`;
+  `tests/test_postmerge_run_e2e.py` with `tests/test_agentic_lease.py` passed.
 - `python3 tools/test_tiers.py --check`, `python3 tools/spec_lint.py` and
   `python3 tools/system_map.py` pass. The affected tests were left to gating.
 - Two haiku calls of the real `claude` with the argv `build_argv` makes (a throwaway repository):
@@ -333,7 +335,8 @@ Criteria (all in `tests/test_postmerge_run_e2e.py`):
   `test_this_repo_turns_it_on_and_the_default_is_off`,
   `test_a_bad_value_is_reported_and_counts_as_the_default`
 - AC11: `test_show_and_dashboard_carry_the_facts`, `test_the_pages_print_the_facts`,
-  `test_the_view_shows_a_result_over_an_older_state`
+  `test_the_view_shows_a_result_over_an_older_state`,
+  `test_a_reexec_drops_the_old_images_watched_code`
 - Order of due checks: `test_due_order_is_next_time_else_merge_time_then_number`; a record that
   cannot be read: `test_a_broken_record_is_skipped_and_journaled`
 
