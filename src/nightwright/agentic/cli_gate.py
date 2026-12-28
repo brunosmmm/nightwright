@@ -26,7 +26,7 @@ from .scoped_signals import stop_on_signals as _stop_on_signals
 
 @click.group("gate")
 def gate_group():
-    """Standalone remote gate jobs (SPEC-0381): run a project's gates on a worker box.
+    """Standalone remote gate jobs (SPEC-0381): run a project's gates on a worker.
 
     \b
     nw gate run                        gate this worktree's commit on a worker, wait
@@ -115,10 +115,10 @@ def _report(cfg, rec: dict, as_json: bool, reused: bool = False) -> int:
 @_in_session("gate")
 def gate_run(cfg, project, worktree, branch, base, tier, cmds, cpus, mem, licenses, by, wait,
              wait_s, gate_timeout_s, as_json):
-    """Gate a worktree or a branch on a worker box, without a campaign (SPEC-0381).
+    """Gate a worktree or a branch on a worker, without a campaign (SPEC-0381).
 
-    Exit 0 green, 1 red, 2 cannot start, 3 box unavailable (no placeable worker or no slot
-    within --wait-s), 4 transport failure, 130 cancelled. Never runs gates locally.
+    Exit 0 green, 1 red, 2 cannot start, 3 worker unavailable (no placeable worker or no slot
+    within --wait-s), 4 transport failure, 130 cancelled. Gates run only on workers.
 
     \b
     Example: nw gate run --project Meta-Tools --worktree . --tier close --json
@@ -143,8 +143,8 @@ def gate_run(cfg, project, worktree, branch, base, tier, cmds, cpus, mem, licens
         OT.record_exit(None, "adhoc" if cmds else tier, e.code)
         sys.exit(e.code)
     if not J.worker_pools(cfg):
-        console.print("box unavailable: no placeable gate worker (nw workers list); "
-                      "standalone gates never run locally", highlight=False)
+        console.print("worker unavailable: no placeable gate worker (nw workers list); "
+                      "standalone gates run only on workers", highlight=False)
         OT.record_exit(target["project"], OT.tier_label(target), 3)
         sys.exit(3)
     if wait_s is None:
@@ -190,7 +190,7 @@ def gate_run(cfg, project, worktree, branch, base, tier, cmds, cpus, mem, licens
 @click.pass_obj
 @_in_session("gate")
 def gate_test(cfg, cmds, attach, project, worktree, base, wait_s, timeout_s, block_s):
-    """Run heavy tests of this worktree's current files on a worker box (SPEC-0798).
+    """Run heavy tests of this worktree's current files on a worker (SPEC-0798).
 
     Uncommitted and untracked files are included; the worktree is not changed. Runs the
     project's `agent_tests.setup` first. Never runs anything on this computer.

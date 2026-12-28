@@ -645,7 +645,8 @@ def test_remote_gate_line_and_json(gated, monkeypatch):
         f"18m ago")
     rg = Q.remote_gate_view(cfg, st("fell"), now=now)
     assert rg["status"] == "fell_back" and rg["job_id"] == "j-a0" and rg["gate_seq"] == 5
-    assert Q.remote_gate_line(rg) == "remote gate #5 worker build-01 failed (stage bundle) → ran locally"
+    assert Q.remote_gate_line(rg, machine="studio") == (
+        "remote gate #5 worker build-01 failed (stage bundle) → ran on studio")
     assert Q.remote_gate_view(cfg, st("local"), now=now) is None
     for key in ("running", "finished", "fell"):
         out = run_cli(cfg, monkeypatch, ["campaign", "show", ids[key]]).output
@@ -899,8 +900,9 @@ def test_unqueued_outbound_dep_with_merged_campaign_is_met(unq):
 
 def test_campaign_show_prints_the_exact_remote_line(gated, monkeypatch):
     cfg, ids = gated
+    cfg["machine_name"] = "studio"
     out = run_cli(cfg, monkeypatch, ["campaign", "show", ids["fell"]]).output
-    assert "remote gate #5 worker build-01 failed (stage bundle) → ran locally" in out, out
+    assert "remote gate #5 worker build-01 failed (stage bundle) → ran on studio" in out, out
     out = run_cli(cfg, monkeypatch, ["campaign", "show", ids["finished"]]).output
     assert f"remote gate #6 on worker build-01  job {ids['finished']}-gate-006-a0  ok in 4m02s, " \
         in out, out

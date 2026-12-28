@@ -191,12 +191,12 @@ def _short_line(text) -> str:
     return out
 
 
-def _lines(events) -> list:
+def _lines(events, machine=None) -> list:
     """The story's lines, runs included, cleaned: what a time bar's preview quotes. Raw dumps of
     events the story has no words for are left out."""
     stamps = {e["seq"]: e.get("ts") for e in events if isinstance(e.get("seq"), int)}
     out = []
-    for _, _, line in TL.iter_lines(TL.story(events)):
+    for _, _, line in TL.iter_lines(TL.story(events, machine=machine)):
         seqs, text = line.get("seqs") or [], _clean(line.get("text"))
         kind = line.get("kind")
         if text and seqs and seqs[0] in stamps and kind not in ("event", "bookkeeping"):
@@ -204,11 +204,11 @@ def _lines(events) -> list:
     return out
 
 
-def _steps(events) -> list:
+def _steps(events, machine=None) -> list:
     """The story's lines that are steps, shortened; text no pattern matches is served as it is."""
     stamps = {e["seq"]: e.get("ts") for e in events if isinstance(e.get("seq"), int)}
     out = []
-    for _, _, line in TL.iter_lines(TL.story(events)):
+    for _, _, line in TL.iter_lines(TL.story(events, machine=machine)):
         kind, seqs = line.get("kind"), line.get("seqs") or []
         seq = seqs[0] if seqs else None
         if kind in _NOT_STEPS or seq not in stamps:
@@ -267,9 +267,10 @@ def _close(ev) -> dict:
     return out
 
 
-def facts(state, events, *, now, reviewers=()) -> dict:
+def facts(state, events, *, now, reviewers=(), machine=None) -> dict:
     """The facts of the campaign with `state` and ledger `events`; an open visit ends at `now`.
-    `reviewers` names further reviewer personas (project-declared ones)."""
+    `reviewers` names further reviewer personas (project-declared ones); `machine` is the main
+    machine's shown name (SPEC-0862), None to name no place."""
     events = [e for e in events if isinstance(e, dict)]
 
     def of(*types):
@@ -293,8 +294,8 @@ def facts(state, events, *, now, reviewers=()) -> dict:
                      "note": _text(e.get("note")), "cap_usd": e.get("cap_usd"),
                      "loops_reset": e.get("loops_reset")} for e in of("resume")],
         "commits": [_commit(e) for e in of("commit")],
-        "steps": _steps(events),
-        "lines": _lines(events),
+        "steps": _steps(events, machine),
+        "lines": _lines(events, machine),
         "spec_reviews": in_round("spec_review", _spec_review),
         "triages": in_round("triage", _triage),
         "divergences": in_round("loop_divergence", _divergence),

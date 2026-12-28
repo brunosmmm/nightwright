@@ -609,7 +609,7 @@ def _workers_line(p: dict) -> Text | None:
         t.append(dot, style=style)
         t.append(f" {state} {w['held']}/{w['slots']}  ")
     loc = gp["local"]
-    t.append(f"🏠 local {loc['held']}/{loc['slots']}")
+    t.append(f"🏠 {loc['name']} {loc['held']}/{loc['slots']}")
     if gp["campaigns"]:
         t.append("  │ ", style="dim")
         t.append("  ".join(f"{pool_marker(c['where'])} {c['campaign']}"

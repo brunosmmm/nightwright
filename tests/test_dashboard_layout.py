@@ -457,6 +457,101 @@ def test_the_main_fact_and_rows_do_not_scroll_sideways_on_a_phone(header_snapsho
     assert len(got["rows"]) == 6 and all(got["rows"]), got
 
 
+MACHINE_MEASURE = """
+setTimeout(function () {
+  var all = function (s) { return Array.from(document.querySelectorAll(s)); };
+  var strip = document.getElementById("h-strip"), root = document.documentElement;
+  var area = strip.getBoundingClientRect();
+  var inStrip = function (n) {
+    var r = n.getBoundingClientRect();
+    return r.width > 0 && r.left >= area.left - 0.5 && r.right <= area.right + 0.5 &&
+      r.right <= root.clientWidth + 0.5 && r.top >= area.top - 0.5 && r.bottom <= area.bottom + 0.5 &&
+      (!n.clientWidth || n.scrollWidth <= n.clientWidth + 1);
+  };
+  var facts = all("#h-strip button.fact");
+  var at = facts.findIndex(function (b) { return b.textContent.indexOf("checks") === 0; });
+  var checks = facts[at];
+  var got = { view: root.clientWidth, scroll: root.scrollWidth, strip: strip.textContent,
+    checks: checks.textContent, cards: all(".it").map(function (n) { return n.textContent; }),
+    names: all("#h-strip .mname").map(function (n) {
+      return { text: n.textContent, cut: n.clientWidth > 0 && n.scrollWidth > n.clientWidth,
+               ellipsis: getComputedStyle(n).textOverflow, inside: n.clientWidth > 0 ?
+               n.getBoundingClientRect().right <= root.clientWidth + 0.5 : inStrip(n) }; }),
+    counts: all("#h-strip .machines b").map(inStrip),
+    later: facts.slice(at).map(inStrip), after: facts.length - at - 1 };
+  checks.click();
+  var pv = document.getElementById("h-pv");
+  got.popover = pv.textContent;
+  got.full = all("#h-pv .wname").map(function (n) {
+    var r = n.getBoundingClientRect();
+    return n.scrollWidth <= n.clientWidth + 1 && r.right <= root.clientWidth + 0.5; });
+  got.popScroll = root.scrollWidth;
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify(got);
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+MAIN_MACHINE = "studio-desktop-in-the-back-room"
+WORKERS = ("alpha-build-server-in-the-rack1", "beta-build-server-in-the-rack-2")
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+@pytest.mark.parametrize("several", [False, True], ids=["one-machine", "long-names"])
+def test_the_strip_popover_and_running_item_name_the_machines(header_snapshot, tmp_path, several,
+                                                              width):
+    """SPEC-0862: no place with one machine; with several, every name and count stays visible."""
+    snap = crowded(header_snapshot, 2, 0, 1)
+    row = {**snap["active"][0], "activity": None, "reviews": []}
+    snap["active"] = [{**row, "gate_hold": {"pool": "local"}},
+                      {**snap["active"][1], "activity": None, "reviews": [],
+                       "gate_hold": {"pool": WORKERS[0] if several else "local"}}]
+    snap["gate_slots"] = {"total": 2, "held": ["a"], "waiting": []}
+    snap["gate_pools"] = None
+    if several:
+        workers = [{"name": n, "enabled": True, "slots": 16, "held": 6} for n in WORKERS]
+        workers.append({"name": "gamma-off", "enabled": False, "slots": 4, "held": 0})
+        snap["gate_pools"] = {"local": {"name": MAIN_MACHINE, "slots": 2, "held": 1},
+                              "workers": workers, "campaigns": [], "gate_jobs": []}
+    (tmp_path / "home.html").write_text(page(snap, MACHINE_MEASURE), encoding="utf-8")
+    target = tmp_path / "home.html"
+    if width == 390:
+        target = tmp_path / "phone.html"
+        target.write_text(
+            '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+            'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+            'p.textContent = e.data; });</script>'
+            '<iframe src="home.html" style="border:0;width:390px;height:844px"></iframe></body>',
+            encoding="utf-8")
+    got = measure(target, 800 if width == 390 else width)
+    assert got["view"] <= width and got["scroll"] <= got["view"], got
+    assert got["popScroll"] <= got["view"], got
+    for shown in (got["strip"], got["popover"], *got["cards"]):
+        # "server" is part of the worker names here, so only the words as the page wrote them
+        assert not re.search(r"laptop|\bserver \d|\blocal\b", shown), got
+    cards = " | ".join(got["cards"])
+    if not several:
+        assert got["checks"] == "checks 1/2" and not got["names"], got
+        assert "Checks" in cards and "Checks," not in cards, got
+        assert "Where checks run1 of 2" in got["popover"], got
+        return
+    assert got["checks"] == (f"checks: {MAIN_MACHINE} 1/2, {WORKERS[0]} 6/16, "
+                             f"{WORKERS[1]} 6/16"), got
+    assert f"Checks, {MAIN_MACHINE}" in cards and f"Checks, {WORKERS[0]}" in cards, got
+    assert all(n in got["popover"] for n in (MAIN_MACHINE, *WORKERS)), got
+    assert "Running" in got["popover"] and got["popover"].count(MAIN_MACHINE) == 2, got
+    assert len(got["full"]) >= 5 and all(got["full"]), got
+    assert [n["text"] for n in got["names"]] == [MAIN_MACHINE, *WORKERS], got
+    assert got["counts"] == [True, True, True], got
+    if width == 390:
+        assert all(n["cut"] and n["ellipsis"] == "ellipsis" and n["inside"]
+                   for n in got["names"]), got
+    else:
+        assert not any(n["cut"] for n in got["names"]), got
+        assert all(n["inside"] for n in got["names"]), got
+        assert got["after"] >= 1 and all(got["later"]), got
+
+
 @pytest.fixture(scope="module")
 def header_snapshot(tmp_path_factory):
     snapshot = SN.build(seed_flow(tmp_path_factory.mktemp("header") / "data")["cfg"])

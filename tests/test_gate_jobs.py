@@ -194,7 +194,7 @@ def test_report_reads_a_record_whose_rows_have_no_infra_key(gw, capsys):
 
 def test_no_placeable_worker_exits_3_and_never_runs_locally(gw, monkeypatch):
     r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD)
-    assert r.exit_code == 3 and "box unavailable" in r.output
+    assert r.exit_code == 3 and "worker unavailable" in r.output
     assert gw["calls"] == []
     _workers(gw["cfg"], ("box", 2))
     monkeypatch.setattr(WK, "gate_pools", lambda c, *a, **k: [(WK.LOCAL, 2)])
@@ -220,7 +220,7 @@ def test_slurm_pending_past_max_pending_exits_3_not_4(gw, monkeypatch):
     assert r.exit_code == 3
     out = json.loads(r.output)
     assert out["status"] == "unavailable"
-    assert out["error"].startswith("box busy on box: the job was still pending in Slurm")
+    assert out["error"].startswith("worker busy on box: the job was still pending in Slurm")
 
 
 @pytest.mark.parametrize("ignored", [False, True])
@@ -251,7 +251,7 @@ def test_slot_wait_timeout_exits_3(gw, monkeypatch):
                     "--wait-s", "0.3", "--json")
     assert r.exit_code == 3
     out = json.loads(r.output)
-    assert out["status"] == "unavailable" and "box unavailable" in out["error"]
+    assert out["status"] == "unavailable" and "worker unavailable" in out["error"]
     assert gw["calls"] == []
 
 
@@ -270,6 +270,7 @@ def test_project_gates_drop_remote_false_and_respect_remote_gates_false(gw, monk
     with pytest.raises(J.JobError) as e:
         J.resolve(gw["cfg"], project="demo", worktree=str(gw["repo"]))
     assert e.value.code == 2 and "remote_gates: false" in e.value.message
+    assert e.value.message.endswith("standalone gate jobs run only on workers")   # SPEC-0862
 
 
 def test_no_project_and_no_cmd_exits_2(gw, monkeypatch):
@@ -603,7 +604,7 @@ def test_gate_jobs_line_survives_a_long_campaign_marker():
     import io
     from rich.console import Console
     from nightwright.agentic import cli_queue as CQ
-    gp = {"local": {"slots": 2, "held": 1},
+    gp = {"local": {"name": "studio", "slots": 2, "held": 1},
           "workers": [{"name": "box", "enabled": True, "cooldown": False, "draining": False,
                        "slots": 6, "held": 2, "campaigns": []}],
           "campaigns": [{"campaign": "SPEC-0001-" + "x" * 80, "where": "box"}],
@@ -726,7 +727,7 @@ def test_requester_cap_does_not_block_other_requesters(gw):
         assert J.execute(cfg, late["id"], wait_s=5, poll_s=0.02)["status"] == "passed"
         third = _job(cfg, gw["repo"], "alice", 3)
         msg = J.execute(cfg, third["id"], wait_s=0.3, poll_s=0.02)["error"]
-        assert msg == ("box unavailable: no requester token within 0.3s: 1 job ahead in line "
+        assert msg == ("worker unavailable: no requester token within 0.3s: 1 job ahead in line "
                        "(cap 1 per requester alice)")
     finally:
         os.close(alice_fd)
@@ -804,8 +805,8 @@ def test_unavailable_message_names_line_and_cap(gw):
         second = _job(cfg, gw["repo"], "bob", 2)
         rec = J.execute(cfg, second["id"], wait_s=0.3, poll_s=0.02)
         assert rec["status"] == "unavailable" and rec["exit"] == 3
-        assert rec["error"] == ("box unavailable: no share token within 0.3s: 1 job ahead in "
-                                "line (cap 1 standalone jobs box-wide)")
+        assert rec["error"] == ("worker unavailable: no share token within 0.3s: 1 job ahead in "
+                                "line (cap 1 standalone jobs across all workers)")
         assert "no a " not in rec["error"]
     finally:
         stop.set()

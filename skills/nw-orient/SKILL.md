@@ -43,8 +43,8 @@ These apply to every session that touches nightwright — conductor, steward, bu
   or as you ask in chat, and close it with `nw escalations answer <id> … --human-said "…"`.
   A hook checks this at the end of a turn (SPEC-0828); a session outside a steward files with
   `--from steward:<P>`.
-- **Gating on the worker box (`nw gate run`, SPEC-0381).** To verify a worktree, branch or stash,
-  run the project's gates on a worker box instead of a heavy local pytest: the box has gate
+- **Gating on a worker (`nw gate run`, SPEC-0381).** To verify a worktree, branch or stash,
+  run the project's gates on a worker instead of a heavy local pytest: a worker has gate
   slots, the local machine must not run heavy suites. Forms (exact flags: `nw gate run --help`):
   `nw gate run --project <P> --worktree <path>` (HEAD, or a stash commit of a dirty tree),
   `nw gate run --branch B`, repeatable ad-hoc `--cmd '...'` (replaces the project gates; size its Slurm
@@ -52,7 +52,7 @@ These apply to every session that touches nightwright — conductor, steward, bu
   `agentic.gate_jobs.adhoc` `max_cpus` 8 / `max_mem` 16G / `licenses` allowlist, SPEC-0571),
   `--tier loop|close|all`, `--wait-s N` (wait for a slot; default `agentic.gate_jobs.wait_s`, 1800; waiters are served in arrival order), `--detach` (background), `--json`
   (`nw.gatejob.v1`). Follow a job with `nw gate status|logs|cancel GATEJOB-NNNN`. `nw gate list` takes no job id.
-  Exit codes: 0 green, 1 red, 2 cannot start, 3 box unavailable, 4 transport failure,
+  Exit codes: 0 green, 1 red, 2 cannot start, 3 worker unavailable, 4 transport failure,
   130 cancelled. Worker pools only: it never falls back to running locally, and campaigns get
   slots first. Needs gates in `.nw/project.yaml` or `--cmd`. Known limit: remote gates skip
   `worktrees.setup` (IDEA-800).

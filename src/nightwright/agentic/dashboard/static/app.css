@@ -921,7 +921,7 @@ body.home .top { flex: none; padding: 0 14px; }
 body.home #main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0; overflow: auto; }
 body.home button { font: inherit; color: inherit; cursor: pointer; text-align: left; border: 0; background: none; padding: 0; min-width: 0; min-height: 0; }
 body.home button:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
-body.home #h-strip { flex: none; height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 14px; white-space: nowrap; overflow: hidden; }
+body.home #h-strip { flex: none; min-height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 14px; white-space: nowrap; overflow: hidden; }
 body.home #h-strip h1 { font-size: 17px; margin: 0 14px 0 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 body.home #h-strip h1 span { color: var(--muted); font-weight: 500; }
 body.home button.fact { height: 28px; padding: 0 8px; border-radius: 6px; display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--muted); }
@@ -1087,6 +1087,15 @@ body.home .fact b.counts { min-width: 0; white-space: normal; text-align: left; 
 body.home:not(.phone) .fact b.counts { max-width: 19rem; font-size: 0.85em; line-height: 1.2; }
 body.home.phone button.fact:has(b.counts) { min-height: 44px; flex: 1 1 100%; }
 body.home.phone button.fact.warn { background: var(--c-wait); }
+/* SPEC-0862: the checks fact names each machine; it wraps between them where the strip is full */
+body.home button.fact:has(.machines) { height: auto; min-height: 28px; min-width: min-content; flex-shrink: 1; padding-block: 4px; }
+body.home .fact .machines { white-space: normal; text-align: left; }
+body.home:not(.phone) .fact .machines { max-width: 19rem; font-size: 0.85em; line-height: 1.2; }
+body.home .machines .mach { display: inline-block; max-width: 100%; overflow-wrap: break-word; }
+body.home .machines b { white-space: nowrap; }
+body.home.phone button.fact:has(.machines) { min-height: 44px; min-width: 0; flex: 1 1 100%; }
+body.home.phone .machines .mname { display: inline-block; max-width: 10ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+body.home #h-pv .wname { min-width: 0; overflow-wrap: anywhere; }
 /* SPEC-0846: the main fact and the project rows wrap, long names break */
 body.home button.fact.mfact { height: auto; min-height: 28px; min-width: 0; flex-shrink: 1; }
 body.home .mfact .mtext { min-width: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }

@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import stat
 import subprocess
 import time
@@ -292,6 +293,31 @@ def gate_pools(cfg, now=None) -> list[tuple]:
     pools = [(w["name"], w["slots"]) for w in load(cfg)
              if placeable(w) and not in_cooldown(w, now)]
     return pools or [(LOCAL, gate_slots.settings(cfg)["slots"])]
+
+
+def machine_name(cfg) -> str:
+    """SPEC-0862: the shown name of the main machine: `machine_name`, else the short host name."""
+    name = cfg.get("machine_name")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    return socket.gethostname().split(".", 1)[0] or "main"
+
+
+def _names_worker(event: dict) -> bool:
+    placement = event.get("placement")
+    names = [event.get("worker"), placement.get("worker") if isinstance(placement, dict) else None]
+    return any(n and n != "local" for n in names)
+
+
+def shown_place(cfg, place, record=()) -> str | None:
+    """SPEC-0862: the stored `place` as a reader sees it. A worker's name stays. `local` or no
+    value is `machine_name` with several machines (a worker is registered, or `record`, the
+    ledger events being shown, names one), and None with one: no place is named then."""
+    if place and place != "local":
+        return place
+    if load(cfg) or any(_names_worker(e) for e in record):
+        return machine_name(cfg)
+    return None
 
 
 def draining_jobs(cfg) -> dict:

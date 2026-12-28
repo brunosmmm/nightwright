@@ -4330,8 +4330,10 @@ test("home strip and dock: heading, facts, checks per machine, rows and more lin
   const t = await homePage(body);
   const strip = t.text("h-strip");
   for (const words of ["1 running", "1 waiting", "90 queued", "30 delivered today", "\u2713 main: 1 passing", "runner",
-    "slots  1/4", "checks: laptop 1/2", "today $12.50"]) assert.ok(strip.includes(words), words + " in " + strip);
-  assert.ok(!strip.includes("server"), "no worker, no server figure");
+    "slots  1/4", "checks 1/2", "today $12.50"]) assert.ok(strip.includes(words), words + " in " + strip);
+  assert.ok(!/laptop|server|local/.test(strip), "one machine: no place named");
+  t.trigger("gates:", "h-strip").click();
+  assert.ok(t.text("h-pv").includes("Where checks run1 of 2"), "an empty name cell: " + t.text("h-pv"));
   const dock = t.text("h-body");
   assert.ok(dock.includes("Queued 1") && dock.includes("Done 1") && /\d+ more/.test(dock), dock);
   t.trigger("list:q").click();
@@ -4339,15 +4341,28 @@ test("home strip and dock: heading, facts, checks per machine, rows and more lin
   t.trigger("list:d").click();
   assert.ok(t.text("h-pv").includes("30 delivered in the last 24 hours") && t.text("h-pv").includes("Done 30"));
 
-  const pools = { local: { slots: 2, held: 2 }, workers: [worker("w1"), worker("w2", { slots: 4, held: 4 }),
+  const pools = { local: { name: "studio", slots: 2, held: 2 }, workers: [worker("w1"), worker("w2", { slots: 4, held: 4 }),
     worker("off", { enabled: false }), worker("hot", { cooldown: true, enabled: false })],
     gate_jobs: [{ job: "7", project: "P", branch: "b", where: "w1" }] };
   const w = await homePage({ ...body, gate_pools: pools,
-    active: [item("A", { gate_hold: { pool: "w1", progress: { percent: 55 } } })] });
-  assert.ok(w.text("h-strip").includes("checks: laptop 2/2 server 5/7"), w.text("h-strip"));
+    active: [item("A", { gate_hold: { pool: "w1", progress: { percent: 55 } } }),
+      item("B", { gate_hold: { pool: "local" } })] });
+  assert.ok(w.text("h-strip").includes("checks: studio 2/2, w1 1/3, w2 4/4"), w.text("h-strip"));
+  assert.ok(!/laptop|server|local/.test(w.text("h-strip")), w.text("h-strip"));
   w.trigger("gates:", "h-strip").click();
-  for (const words of ["Where checks run", "This laptop2 of 2", "w11 of 3", "off (disabled)", "hot (disabled, cooldown)",
+  for (const words of ["Where checks run", "studio2 of 2", "w11 of 3", "off (disabled)", "hot (disabled, cooldown)",
     "55%", "gate job 7"]) assert.ok(w.text("h-pv").includes(words), words + " in " + w.text("h-pv"));
+  assert.ok(!/laptop|server|local/.test(w.text("h-pv")), w.text("h-pv"));
+});
+
+test("SPEC-0862 a running item's machine: named with several, none with one", () => {
+  const who = (pool, main) => HOME.cardModel(item("C", { activity: null, gate_hold: { pool } }), "active", { genMs: GEN, main }).now.who;
+  assert.equal(who("local", null), "Checks");
+  assert.equal(who(undefined, null), "Checks");
+  assert.equal(who("local", "studio"), "Checks, studio");
+  assert.equal(who(undefined, "studio"), "Checks, studio");
+  assert.equal(who("alpha", "studio"), "Checks, alpha");
+  assert.equal(who("alpha", null), "Checks, alpha");
 });
 
 test("SPEC-0686 fix merged, re-checking: strip, headline and Main panel", async () => {

@@ -175,26 +175,27 @@ def settings(cfg) -> dict:
 
 # ---- eligibility -----------------------------------------------------------------------------
 
-def ineligible(project_cfg: dict, worktree) -> dict | None:
+def ineligible(project_cfg: dict, worktree, machine: str | None = None) -> dict | None:
     """Why this run must stay local (`{title, detail, files}`), else None: the project or a
     gate opts out, or the worktree has untracked, non-ignored files (the bundle carries
-    commits only)."""
+    commits only). `machine` (SPEC-0862) is the name the title says the gates run on."""
+    run = "gates run" + (f" on {machine}" if machine else "")
     if project_cfg.get("remote_gates") is False:
-        return {"title": "the project sets remote_gates: false; gates run locally",
+        return {"title": f"the project sets remote_gates: false; {run}",
                 "detail": ".nw/project.yaml remote_gates: false", "files": []}
     opted = [g.get("name") for g in project_cfg.get("gates") or [] if g.get("remote") is False]
     if opted:
-        return {"title": f"gate {opted[0]} sets remote: false; gates run locally",
+        return {"title": f"gate {opted[0]} sets remote: false; {run}",
                 "detail": ", ".join(str(n) for n in opted), "files": []}
     p = subprocess.run(["git", "-C", str(worktree), "ls-files", "--others", "--exclude-standard",
                         "-z"], capture_output=True, encoding="utf-8", errors="replace")
     # errors="replace": a non-UTF-8 file name is still an untracked file, not an exception
     if p.returncode != 0:
-        return {"title": "cannot list the worktree's untracked files; gates run locally",
+        return {"title": f"cannot list the worktree's untracked files; {run}",
                 "detail": (p.stderr or "").strip()[-500:], "files": []}
     paths = [x for x in p.stdout.split("\0") if x]
     if paths:
-        return {"title": f"{len(paths)} untracked file(s) in the worktree; gates run locally",
+        return {"title": f"{len(paths)} untracked file(s) in the worktree; {run}",
                 "detail": "\n".join(paths[:5]), "files": paths[:5]}
     return None
 
@@ -230,11 +231,12 @@ def pools_for(cfg, project_cfg: dict, campaign_state: dict, *, seq: int,
     if all(name is WK.LOCAL for name, _n in pools):
         return None
     worktree = (campaign_state.get("repo") or {}).get("worktree")
-    why = ineligible(project_cfg, worktree)
+    machine = WK.machine_name(cfg)             # SPEC-0862: a remote pool exists here
+    why = ineligible(project_cfg, worktree, machine)
     if why is None:
         refusal = header_refusal(project_cfg, campaign_state, cfg, seq)
         if refusal is not None:
-            why = {"title": "the worker would refuse this job; gates run locally",
+            why = {"title": f"the worker would refuse this job; gates run on {machine}",
                    "detail": refusal, "files": []}
     if why is None:
         return pools
@@ -597,18 +599,20 @@ def _cancelled_on_worker() -> RemoteFailure:
                                       "cancel or nw worker cancel)", cooldown=False)
 
 
-def _check_changed(frame: dict, accept=None) -> tuple:
+def _check_changed(frame: dict, accept=None, machine: str | None = None) -> tuple:
     """`done`'s `changed`: the paths the gates wrote in the worker's checkout. Those writes
     never reach the coordinator's worktree (a regenerated ledger, a formatter's output), so a
     run that made any is re-run locally, without cooldown: the local run leaves the worktree
     as it always has. `null` (git could not tell in the worker's checkout) is treated as a
     change. A worker that does not say is a protocol failure.
     SPEC-0506: `accept(frame, changed)` (`_writes_acceptor`) brings declared, regenerated files
-    back to the worktree and returns None, or returns why it could not; then the run stands."""
+    back to the worktree and returns None, or returns why it could not; then the run stands.
+    `machine` (SPEC-0862) is the name the error says the gates run again on."""
+    again = "re-running" + (f" on {machine}" if machine else "")
     changed = frame.get("changed")
     if changed is None and "changed" in frame:
         raise RemoteFailure("tree", "the worker could not tell what the gates wrote in its "
-                                    "checkout; re-running locally", cooldown=False)
+                                    f"checkout; {again}", cooldown=False)
     if not isinstance(changed, list) or not all(isinstance(p, str) for p in changed):
         raise RemoteFailure("protocol", f"`done` frame: bad changed {changed!r} (the worker "
                                         f"cannot tell what the gates wrote)")
@@ -617,7 +621,7 @@ def _check_changed(frame: dict, accept=None) -> tuple:
         if why is not None:
             raise RemoteFailure("tree", f"the gates changed {len(changed)} file(s) in the "
                                         f"worker's checkout ({', '.join(changed[:5])}); "
-                                        f"re-running locally so the worktree gets those writes "
+                                        f"{again} so the worktree gets those writes "
                                         f"({why})", cooldown=False)
     return tuple(changed)
 
@@ -802,10 +806,10 @@ def set_cooldown(cfg, name: str, seconds: float = COOLDOWN_S) -> None:
         pass                                    # an unreadable registry is reported elsewhere
 
 
-def rejection_notice(name: str, f: RemoteFailure) -> str:
+def rejection_notice(name: str, f: RemoteFailure, machine: str) -> str:
     """The stderr line for a rejected remote gate job (SPEC-0367), printed on every one."""
     return (f"nw: worker {name} rejected the remote gate job ({f.stage}: {f.error[:200]}); "
-            f"running gates locally. The worker is probably stale: nw workers update "
+            f"running gates on {machine}. The worker is probably stale: nw workers update "
             f"{name} [--when-idle]")
 
 
@@ -1515,7 +1519,8 @@ class _Job:
                                           self.gates, wt, str(self.rec.get("tree") or ""))
             except (ValueError, KeyError):
                 pass
-        changed = _kept_changed(frame) if self.keep_changed else _check_changed(frame, accept)
+        changed = _kept_changed(frame) if self.keep_changed \
+            else _check_changed(frame, accept, WK.machine_name(self.cfg))
         if [r.name for r in self.results] != self.order:
             raise RemoteFailure("protocol", f"`done` after results for "
                                             f"{[r.name for r in self.results]}, not {self.order}")

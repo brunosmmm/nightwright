@@ -17,6 +17,7 @@ from nightwright.agentic import gate_slots as GS
 from nightwright.agentic import gates as G
 from nightwright.agentic import remote_gates as RG
 from nightwright.agentic import store as S
+from nightwright.agentic import workers as WK
 
 from remote_support import (INFO, CID, DISK_GUARD_OFF, Remote, World, _DATES, _IDENTITY,  # noqa: F401
                             _cfg, _commit, _gate, _git, _script, no_disk_guard)
@@ -757,6 +758,7 @@ def test_a_gate_that_writes_the_tree_is_rerun_locally(world, remote, tmp_path):
     assert run.worker is None and run.seq == 1 and run.ok
     (ev,) = world.ledger(["worker_failed"])
     assert ev["stage"] == "tree" and ev["cooldown"] is False and "a.txt" in ev["error"]
+    assert f"re-running on {WK.machine_name(world.cfg)} so" in ev["error"]       # SPEC-0862
     assert remote.record()["cooldown_until"] is None
     assert remote.frames()[-1]["changed"] == ["a.txt", "gen.txt"]
     assert _tree(world.repo) == _tree(twin.repo)
@@ -1356,6 +1358,7 @@ def test_a_validate_rejection_is_loud_and_deduplicated(world, remote, capfd):
     assert "unknown gate key" in f["detail"] and "nw workers check box" in f["detail"]
     assert "nw workers update box [--when-idle]" in f["detail"] and "bootstrap" not in f["detail"]
     assert "nw: worker box rejected the remote gate job (validate: unknown gate key" in err
+    assert f"running gates on {WK.machine_name(world.cfg)}. The worker" in err     # SPEC-0862
     assert "nw workers update box [--when-idle]" in err
     assert "bootstrap" not in err and "--reinstall" not in err
     run2 = G.run_all(world.project, world.state, world.cfg, seq=2)

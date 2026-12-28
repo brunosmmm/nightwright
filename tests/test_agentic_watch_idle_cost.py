@@ -82,6 +82,7 @@ def test_idle_watch_does_not_rebuild_the_payload(tmp_path, monkeypatch):
 
 def test_workers_strip_and_gate_markers(tmp_path, monkeypatch):
     cfg, repo, camp = _fixture(tmp_path)
+    cfg["machine_name"] = "studio"
     for cid in ("SPEC-0001-rem", "SPEC-0001-loc", "SPEC-0001-wait"):
         camp(cfg, repo, cid, "GATING")
     monkeypatch.setattr(WK, "load", lambda c: [
@@ -100,7 +101,7 @@ def test_workers_strip_and_gate_markers(tmp_path, monkeypatch):
     c = Console(width=200, file=io.StringIO(), force_terminal=False, color_system=None)
     c.print(CQ._dashboard(p, 200, 24, 60))
     out = c.file.getvalue()
-    for want in ("🖥️ box1", "box1 ● on 1/2", "box2 ○ off 0/4", "🏠 local 1/2",
+    for want in ("🖥️ box1", "box1 ● on 1/2", "box2 ○ off 0/4", "🏠 studio 1/2",
                  "🖥️ box1 SPEC-0001-rem", "🏠 SPEC-0001-loc", "⏳ SPEC-0001-wait"):
         assert want in out, (want, out)
     assert "🖥️ box1 · slot 1" in out or "🖥️ box1" in out

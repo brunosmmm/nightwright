@@ -25,6 +25,7 @@ from .. import store
 from .. import tail as TL
 from .. import timeline as STORY
 from .. import waits as WT
+from .. import workers as WK
 
 SCHEMA = "nw.dashboard.campaign.v1"
 TIMELINE_N = 40
@@ -94,10 +95,11 @@ def _timeline(cfg, cid) -> list[dict]:
             for ev in store.read_ledger(cfg, cid, tail=TIMELINE_N)]
 
 
-def _story_and_raw(cid, st, events) -> tuple[dict, dict]:
+def _story_and_raw(cfg, cid, st, events) -> tuple[dict, dict]:
     """SPEC-0433: `nw.campaign.story.v1` over the whole ledger (every text cleaned) and the
     raw `campaign_event` text of every event by seq."""
-    doc = STORY.story(events, campaign=cid, state=st, now=store.now_iso())
+    doc = STORY.story(events, campaign=cid, state=st, now=store.now_iso(),
+                      machine=WK.shown_place(cfg, None, events))
     for _, g, line in STORY.iter_lines(doc):
         line["text"] = clean(line.get("text"))
         for c in line.get("children") or []:
@@ -154,7 +156,8 @@ def build(cfg, cid, reader=None, records=None) -> dict | None:
     def facts():
         root = (st.get("repo") or {}).get("root")
         return _cleaned(RF.facts(st, ledger()[0], now=dt.datetime.now().astimezone(),
-                                 reviewers=FLR._reviewer_names(root)))
+                                 reviewers=FLR._reviewer_names(root),
+                                 machine=WK.shown_place(cfg, None, ledger()[0])))
 
     def handover():
         from . import parked as PK                  # SPEC-0629: it reads this module
@@ -186,7 +189,7 @@ def build(cfg, cid, reader=None, records=None) -> dict | None:
         except Exception as e:                           # noqa: BLE001 - one section fails alone
             doc[key] = _error(e)
     try:
-        doc["story"], doc["raw"] = _story_and_raw(cid, st, ledger()[0])
+        doc["story"], doc["raw"] = _story_and_raw(cfg, cid, st, ledger()[0])
     except Exception as e:                               # noqa: BLE001 - fails alone
         doc["story"] = doc["raw"] = _error(e)
     try:

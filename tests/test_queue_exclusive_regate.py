@@ -611,8 +611,7 @@ def test_loop_gate_yields_then_runs_locally(opened, monkeypatch):
         st = S.read_state(cfg, cid)
         assert st["state"] == "GATING" and st["gate_local"]["reason"] == "transport"
         assert st["counters"] == before and not _gate_events(cfg, cid)
-        assert _notes(cfg, cid) == ["remote gate fell back (transport); the local run waits for "
-                                    "exclusive re-gate(s) R"]
+        assert _notes(cfg, cid) == [_yield_note("R")]
         assert journaled.count("gate_fallback_yielded") == 1 and calls == ["box"]
         step()
         assert cid not in pool.flights and not _gate_events(cfg, cid)    # held, no spin
@@ -663,7 +662,7 @@ def test_remote_exclusive_fallback_regates_alone(opened, monkeypatch):
         step()
         st = S.read_state(cfg, cid)
         assert st["gate_exclusive"]["entered_at"] > old and st["gate_local"]
-        assert any("the local run re-gates alone" in t for t in _notes(cfg, cid))
+        assert any(f"the run on {WK.machine_name(cfg)} re-gates alone" in t for t in _notes(cfg, cid))
         step()
         assert cid not in pool.flights and not _gate_events(cfg, cid)
         del pool.flights["L"]
@@ -711,8 +710,8 @@ def _single_shot_close(opened, monkeypatch, finish=None):
 
 
 def _yield_note(holder):
-    return ("remote gate fell back (transport); the local run waits for exclusive re-gate(s) "
-            f"{holder}")
+    return (f"remote gate fell back (transport); the run on {WK.machine_name({})} waits for "
+            f"exclusive re-gate(s) {holder}")
 
 
 def test_single_shot_close_yields_to_a_pending_exclusive(opened, monkeypatch):

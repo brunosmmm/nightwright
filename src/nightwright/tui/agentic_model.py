@@ -35,6 +35,7 @@ from ..agentic import runs as RN
 from ..agentic import spec_review as SR
 from ..agentic import store
 from ..agentic import timeline as TLN
+from ..agentic import workers as WK
 from ..agentic.cli_queue import _ago, _dur
 
 ACTIONS = ("park", "resume", "prioritize", "abandon")
@@ -508,7 +509,8 @@ def load_campaign(cfg, cid) -> CampaignDetail:
         review=review_text(cfg, state),
         actions=allowed_actions(state.get("state"), bool(state.get("park_requested"))),
         signature=signature,
-        story=TLN.story(events, campaign=cid, state=state, now=store.now_iso()),
+        story=TLN.story(events, campaign=cid, state=state, now=store.now_iso(),
+                        machine=WK.shown_place(cfg, None, events)),
         events_by_seq={ev.get("seq"): ev for ev in events if isinstance(ev, dict)})
 
 

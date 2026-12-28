@@ -314,7 +314,7 @@ def resolve(cfg, *, project=None, worktree=None, branch=None, base=None, tier="l
     else:
         if pcfg.get("remote_gates") is False:
             raise JobError(2, f"project {name} sets remote_gates: false; standalone gate jobs "
-                              f"run only on worker boxes")
+                              f"run only on workers")
         every = P.gates_for(pcfg, None if tier == "all" else tier)
         skipped = [g["name"] for g in every if g.get("remote") is False]
         gates = [g for g in every if g.get("remote") is not False]
@@ -636,7 +636,7 @@ def execute(cfg, job_id: str, *, stop: threading.Event | None = None,
     pools = worker_pools(cfg)
     if not pools:
         return _finish(cfg, job_id, "unavailable",
-                       error="box unavailable: no placeable gate worker (nw workers list)")
+                       error="worker unavailable: no placeable gate worker (nw workers list)")
     by = rec.get("requester") or "cli"
     pcfg = {"project": rec.get("project"), "gates": rec["gate_cfg"]}
     state = _state(job_id, rec.get("project"), rec["repo"], rec["base"], rec["commit"])
@@ -654,7 +654,7 @@ def execute(cfg, job_id: str, *, stop: threading.Event | None = None,
             lines = (("requester", requester_tokens(cfg, by),
                       lambda: settings(cfg)["max_per_requester"], f"per requester {by}"),
                      ("share", share_tokens(cfg), lambda: max_slots(cfg),
-                      "standalone jobs box-wide"))
+                      "standalone jobs across all workers"))
         for what, d, cap, scope in lines:
             fd, ahead, n = _wait_token(cfg, rec, d, cap, wait_ev, poll_s)
             if fd is None:
@@ -685,7 +685,7 @@ def execute(cfg, job_id: str, *, stop: threading.Event | None = None,
             except RG.RemoteFailure as f:
                 if f.stage == "slurm_pending":  # SPEC-0513: a busy box, not a broken link
                     return _finish(cfg, job_id, "unavailable",
-                                   error=f"box busy on {hold.pool}: {f.error}"[:2000])
+                                   error=f"worker busy on {hold.pool}: {f.error}"[:2000])
                 return _finish(cfg, job_id, "transport_error",
                                error=f"transport failure on {hold.pool} ({f.stage}): "
                                      f"{f.error}"[:2000])
@@ -710,7 +710,7 @@ def _ended_waiting(cfg, job_id, stop, wait_s, what, why) -> dict:
     if stop.is_set():
         return _finish(cfg, job_id, "cancelled", error="cancelled while waiting")
     return _finish(cfg, job_id, "unavailable",
-                   error=f"box unavailable: no {what} within {wait_s:g}s{why}")
+                   error=f"worker unavailable: no {what} within {wait_s:g}s{why}")
 
 
 def follow(cfg, job_id: str, *, stop: threading.Event | None = None,

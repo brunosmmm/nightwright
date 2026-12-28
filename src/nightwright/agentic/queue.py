@@ -769,7 +769,8 @@ def suggested_mem_mb(mem_mb: int) -> int:
     return int(math.ceil(max(1, int(mem_mb)) * MEM_BOOST / 256.0) * 256)
 
 
-def decide_gate_infra(state: dict, mem_mb: int | None = None) -> Step:
+def decide_gate_infra(state: dict, mem_mb: int | None = None,
+                      place: str | None = None) -> Step:
     """Pure (SPEC-0515): the transition for an `infra_only` gate run (`state["last_gate"]`).
     `oom` first: re-gate with `MEM_BOOST` x memory while `oom_retries < OOM_RETRY_MAX`, else
     park `gate_oom` naming the gate, the request it outgrew (`mem_mb`, the boosted request)
@@ -787,8 +788,9 @@ def decide_gate_infra(state: dict, mem_mb: int | None = None) -> Step:
         local = _local_limit(oom)
         if local:                       # SPEC-0721: `resources.mem` does not size this limit
             return Step("park", reason="gate_oom", resume_to="GATING",
-                        detail=f"gate {names} ran out of memory on this machine twice (limit: "
-                               f"{LM.describe(local)}); fix what grows, or raise {LM.SETTING}")
+                        detail=f"gate {names} ran out of memory{f' on {place}' if place else ''} "
+                               f"twice (limit: {LM.describe(local)}); fix what grows, or raise "
+                               f"{LM.SETTING}")
         used = f"> {int(mem_mb)} MB" if mem_mb else "more memory than its request"
         tip = f"suggested: {suggested_mem_mb(mem_mb)}M; " if mem_mb else ""
         return Step("park", reason="gate_oom", resume_to="GATING",
@@ -5436,7 +5438,8 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                 return finish("CLOSING", "gates_green")
             return finish("REVIEWING", "gates_green")
         if infra:
-            decision = decide_gate_infra(state, _gate_mem_mb(ctx, state))
+            decision = decide_gate_infra(state, _gate_mem_mb(ctx, state),
+                                         workers.shown_place(ctx.cfg, None))
             if decision.kind == "park":
                 return finish("PARKED", decision.reason, park={
                     "reason": decision.reason, "detail": decision.detail,
@@ -5451,7 +5454,8 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             elif decision.reason == "gate_node_fail_local":
                 state["gate_local"] = {"reason": "node_fail",
                                        "detail": f"the worker's Slurm job ended {'/'.join(codes)} "
-                                                 f"twice; this run is local"}
+                                                 f"twice; this run is on "
+                                                 f"{workers.machine_name(ctx.cfg)}"}
             if decision.reason != "slurm_timeout":
                 events.append(("note", {
                     "text": f"gate infra outcome {'/'.join(codes)} "
@@ -7757,7 +7761,8 @@ def _note_yield(ctx: _Ctx, cid: str, step_kind: str, placement: dict, exclusive:
     then = "re-gates alone" if exclusive \
         else f"waits for exclusive re-gate(s) {_flight_list(blockers)}"
     reason = placement.get("reason")
-    events.append(("note", {"text": f"remote gate fell back ({reason}); the local run {then}",
+    events.append(("note", {"text": f"remote gate fell back ({reason}); the run on "
+                                    f"{workers.machine_name(ctx.cfg)} {then}",
                             "author": "queue"}))
     journal(ctx.cfg, "gate_fallback_yielded", campaign=cid, step=step_kind, reason=reason,
             exclusive=exclusive, waits_for=blockers)
@@ -11738,8 +11743,9 @@ def _ago(s) -> str:
     return f"{s // 3600}h{s % 3600 // 60:02d}m"
 
 
-def remote_gate_line(rg: dict | None, *, now=None) -> str | None:
-    """SPEC-0356: the one `nw campaign show` line for `remote_gate_view`'s object."""
+def remote_gate_line(rg: dict | None, *, now=None, machine: str | None = None) -> str | None:
+    """SPEC-0356: the one `nw campaign show` line for `remote_gate_view`'s object. `machine`
+    (SPEC-0862) is the shown name of the machine a run that fell back ran on."""
     if not rg:
         return None
     head = f"remote gate #{rg.get('gate_seq')}"
@@ -11748,7 +11754,7 @@ def remote_gate_line(rg: dict | None, *, now=None) -> str | None:
         return f"{head} on worker {rg.get('worker')}  job {job}  running {_ago(rg.get('elapsed_s'))}"
     if rg["status"] == "fell_back":
         return (f"{head} worker {rg.get('worker')} failed (stage {rg.get('stage') or '?'})"
-                f" → ran locally")
+                + (f" → ran on {machine}" if machine else ""))
     dur = rg.get("duration_s")
     took = _ago(dur) if isinstance(dur, (int, float)) else "?"
     ago = ""
@@ -12327,7 +12333,8 @@ def _gate_pools_view(cfg, occupancy, active_ids) -> dict | None:
     jobs += [{"job": w["job"], "by": w.get("by"), "project": w.get("project"),
               "branch": w.get("branch"), "where": "waiting"}
              for w in occupancy.get("waiting") or [] if w.get("job")]
-    return {"local": {"slots": occupancy.get("slots"), "held": len(occupancy.get("held") or [])},
+    return {"local": {"name": WK.machine_name(cfg),                     # SPEC-0862
+                      "slots": occupancy.get("slots"), "held": len(occupancy.get("held") or [])},
             "workers": workers,
             "campaigns": [{"campaign": c, "where": where[c]} for c in active_ids if c in where],
             "gate_jobs": jobs}

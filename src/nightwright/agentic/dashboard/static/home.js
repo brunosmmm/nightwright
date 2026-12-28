@@ -148,6 +148,14 @@ function parkLine(park, reason) {
   return first(note) || first(park.detail) || first(cap(String(reason || "parked").replace(/_/g, " ")));
 }
 
+/* SPEC-0862: the main machine's name, null with one machine (`gate_pools` is then absent) */
+function mainName(snap) {
+  var p = snap.gate_pools && !isErr(snap.gate_pools) ? snap.gate_pools : null;
+  return p && p.local && p.local.name || null;
+}
+/* a stored place as shown: a worker's name, else the main machine's; null names none */
+function placeName(place, main) { return place && place !== "local" ? place : main || null; }
+
 /* what one row of the grid says; `kind` is "active", "waiting" or "conductor" */
 function cardModel(row, kind, ctx) {
   ctx = ctx || {};
@@ -209,8 +217,9 @@ function cardModel(row, kind, ctx) {
     .map(function (r) { return PER[r.persona] || r.persona; });
   var run = live && a.kind === "run" ? a : null;
   var pct = live && hold && hold.progress ? num(hold.progress.percent) : null;
+  var where = hold ? placeName(hold.pool, ctx.main) : null;
   var who = live && reviewers.length > 1 ? reviewers.join(", ") : run ? PER[run.persona] || run.persona :
-    live && hold ? "Checks, " + (!hold.pool || hold.pool === "local" ? "this laptop" : hold.pool) :
+    live && hold ? "Checks" + (where ? ", " + where : "") :
     waitText ? waitText : "Between steps";
   var stateAge = since(row.state_since, ctx.genMs);
   var now = { who: who, run: null, pct: null, age: stateAge };
@@ -333,7 +342,7 @@ function homeView(snap, opts) {
   var genMs = Date.parse(snap.generated_at);
   var needs = needsOf(snap, opts.gone);
   var trouble = troubleModel(snap, opts.conn, needs.length);
-  var cards = cardsOf(snap, { genMs: genMs, dead: trouble.dead, red: trouble.red });
+  var cards = cardsOf(snap, { genMs: genMs, dead: trouble.dead, red: trouble.red, main: mainName(snap) });
   var queue = queueWaits(snap, trouble.dead);
   cards.forEach(function (c) { c.behind = queue.filter(function (q) { return q.on === c.campaign; }); });
   var delivered = list(snap.delivered);
@@ -426,7 +435,7 @@ function previewModel(key, view) {
     var item = need.e || need.p;
     var row = list(snap.needs_you).concat(list(snap.active))
       .filter(function (r) { return r.campaign === item.campaign; })[0] || null;
-    return { kind: kind, need: need, row: row, card: row ? cardModel(row, "active", { genMs: view.genMs }) : null,
+    return { kind: kind, need: need, row: row, card: row ? cardModel(row, "active", { genMs: view.genMs, main: mainName(view.snap) }) : null,
              behind: behind(item.campaign),
              age: row ? since(row.state_since, view.genMs) : since(item.created, view.genMs) };
   }
@@ -1252,12 +1261,13 @@ function createHome(h) {
     },
     gates: function () {
       var pools = pooled(), s = view.snap;
-      var rows = [[el("span", "", "This laptop"), pips(pools.local.held, pools.local.slots),
+      var main = mainName(s);
+      var rows = [[el("span", "wname", main || ""), pips(pools.local.held, pools.local.slots),
                    el("b", "", pools.local.held + " of " + pools.local.slots)]];
       pools.workers.forEach(function (w) {
         var marks = [!w.enabled && "disabled", w.cooldown && "cooldown", w.draining && "draining",
                      w.updating && "updating"].filter(Boolean).join(", ");
-        rows.push([el("span", "", w.name + (marks ? " (" + marks + ")" : "")), pips(w.held, w.slots),
+        rows.push([el("span", "wname", w.name + (marks ? " (" + marks + ")" : "")), pips(w.held, w.slots),
                    el("b", "", w.held + " of " + w.slots)]);
       });
       var out = [h3("Where checks run"), isErr(s.gate_pools) || isErr(s.gate_slots) ?
@@ -1267,7 +1277,7 @@ function createHome(h) {
         var prog = r.gate_hold.progress, pct = prog ? num(prog.percent) : null;
         out.push(el("div", "r hd", who(r.identity, shortId(r), "sm nw1", true).concat([
           el("span", "g", pct === null ? null : gauge(pct, "t wide")),
-          el("span", "sm", pct === null ? r.gate_hold.pool || "" : Math.round(pct) + "%")])));
+          el("span", "sm wname", pct === null ? placeName(r.gate_hold.pool, main) || "" : Math.round(pct) + "%")])));
       });
       var jobs = s.gate_pools && !isErr(s.gate_pools) ? list(s.gate_pools.gate_jobs) : [];
       jobs.forEach(function (j) {
@@ -1445,10 +1455,19 @@ function createHome(h) {
     else {
       var pools = pooled();
       var on = pools.workers.filter(function (w) { return w.enabled; });
-      var held = 0, total = 0;
-      on.forEach(function (w) { held += w.held; total += w.slots; });
-      fact("gates:", "", ["checks: laptop ", el("b", "", pools.local.held + "/" + pools.local.slots),
-                          on.length ? " server " : null, on.length ? el("b", "", held + "/" + total) : null]);
+      var main = mainName(snap);
+      var count = function (m) { return el("b", "", m.held + "/" + m.slots); };
+      if (!main) fact("gates:", "", ["checks ", count(pools.local)]);
+      else {
+        /* SPEC-0862: every machine by its own name; a name and its count wrap together */
+        var shown = [[main, pools.local]].concat(on.map(function (w) { return [w.name, w]; }));
+        var machines = ["checks: "];
+        shown.forEach(function (m, i) {
+          machines.push(i ? " " : null, el("span", "mach", [el("span", "mname", m[0]), " ", count(m[1]),
+                                                            i < shown.length - 1 ? "," : null]));
+        });
+        fact("gates:", "", el("span", "machines", machines));
+      }
     }
     var w = snap.waits_today;              /* an older server's document has none */
     if (isErr(w)) fact("waits:", "", "held up unavailable");

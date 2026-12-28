@@ -142,10 +142,10 @@ def test_the_gate_event_and_the_story_carry_it(world, remote):
     (ev,) = world.ledger(["gate"])
     assert ev["placement"]["reason"] == "no_placeable_worker"
     story = TL.story(S.read_ledger(world.cfg, CID), campaign=CID,
-                     state=S.read_state(world.cfg, CID), now=S.now_iso())
+                     state=S.read_state(world.cfg, CID), now=S.now_iso(), machine="studio")
     lines = _gate_lines(story)
     assert lines and lines[0]["placement"]["reason"] == "no_placeable_worker"
-    assert "· local: no_placeable_worker (no remote worker" in lines[0]["text"]
+    assert "· on studio: no_placeable_worker (no remote worker" in lines[0]["text"]
 
 
 def test_no_fixture_event_is_unknown(world, remote):

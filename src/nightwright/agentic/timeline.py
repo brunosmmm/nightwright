@@ -186,7 +186,8 @@ def findings_summary(children) -> str:
 # --- the builder ---------------------------------------------------------------------------
 
 class _Builder:
-    def __init__(self, campaign, state, now):
+    def __init__(self, campaign, state, now, machine=None):
+        self.machine = machine                 # SPEC-0862: None with one machine
         self.campaign = campaign
         self.state = state or {}
         self.now = now
@@ -803,7 +804,10 @@ class _Builder:
         results = [r for r in _list(ev.get("results")) if isinstance(r, dict)]
         ok = bool(ev.get("ok"))
         label = "Re-gate" if g["phase"] == "close" else "Gate"
-        where = f" on {ev['worker']}" if ev.get("worker") else ""
+        place = ev.get("worker")
+        if not place or place == "local":
+            place = self.machine
+        where = f" on {place}" if place else ""
         dur = fmt_duration(ev.get("duration_s"))
         if ok:
             text = f"{label} #{ev.get('gate_seq')}{where} — passed ({dur})"
@@ -813,9 +817,10 @@ class _Builder:
             names = ", ".join(str(r.get("name")) for r in failed) or "?"
             text = f"{label} #{ev.get('gate_seq')}{where} — FAILED after {dur} ({names})"
         pl = ev.get("placement") if isinstance(ev.get("placement"), dict) else None
-        if pl and pl.get("where") == "local":       # SPEC-0505: why it ran on the coordinator
+        # SPEC-0505: why it ran on the coordinator; SPEC-0862: not said with one machine
+        if pl and pl.get("where") == "local" and self.machine:
             detail = f" ({_clip(pl.get('detail'), 80)})" if pl.get("detail") else ""
-            text += f" · local: {pl.get('reason') or 'unknown'}{detail}"
+            text += f" · on {self.machine}: {pl.get('reason') or 'unknown'}{detail}"
         kids = []
         for r in results:
             mark = "✓" if r.get("ok") else "✗"
@@ -1150,15 +1155,16 @@ def loop_header(lp) -> str:
     return " · ".join(bits)
 
 
-def story(events, *, campaign=None, state=None, now=None) -> dict:
+def story(events, *, campaign=None, state=None, now=None, machine=None) -> dict:
     """`nw.campaign.story.v1` for a campaign's ledger events (any order; sorted by seq).
 
     `state` (the campaign's state.json, optional) only supplies the header; `now` (an ISO
-    timestamp) closes the open group of a live campaign. Never raises on odd events: an event
+    timestamp) closes the open group of a live campaign. `machine` is the shown name of the
+    main machine (SPEC-0862, `workers.shown_place`); None names no place. Never raises on odd events: an event
     it does not know becomes a short `type (by): k=v ...` line."""
     evs = sorted((e for e in events if isinstance(e, dict)),
                  key=lambda e: (e.get("seq") if isinstance(e.get("seq"), int) else 0))
-    b = _Builder(campaign, state, now)
+    b = _Builder(campaign, state, now, machine)
     for ev in evs:
         if ev.get("seq") is None:
             ev = {**ev, "seq": -(b.n + 1)}

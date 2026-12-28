@@ -32,6 +32,7 @@ from . import runs as RN
 from . import store
 from . import timeline as TL
 from . import waits as WT
+from . import workers as WK
 
 
 def _campaign_dir_exists(cfg, campaign) -> bool:
@@ -601,10 +602,12 @@ def attach(campaign_group):
         settings, problems = AD.effective(cfg, st.get("project"))       # SPEC-0675
         st["auto_decisions"] = {**settings, "problems": problems}
         st.setdefault("judgements", [])                                 # SPEC-0710
+        events = store.read_ledger(cfg, campaign)
+        machine = WK.shown_place(cfg, None, events)                     # SPEC-0862
         story = None
         if as_json or not raw:
-            story = TL.story(store.read_ledger(cfg, campaign), campaign=campaign, state=st,
-                             now=store.now_iso())
+            story = TL.story(events, campaign=campaign, state=st, now=store.now_iso(),
+                             machine=machine)
         if as_json:
             st["story"] = story
             ask = {"campaign": campaign, "project": st.get("project"),
@@ -623,10 +626,12 @@ def attach(campaign_group):
         cap = f" / ${r['cap_usd']:.2f}" if r["cap_usd"] else ""
         est = f" (~${r['estimated_usd']:.2f} est.)" if r["estimated_usd"] > 0 else ""
         console.print(f"  loops {r['loops']}  runs {r['runs']}  cost ${r['cost_usd']:.2f}{est}{cap}")
-        if st["cost_by_worker"]:
+        costs = st["cost_by_worker"]
+        if costs and (machine or set(costs) != {"local"}):             # SPEC-0862
             console.print("  cost by worker  " + "  ".join(
-                f"{k} ${v:.2f}" for k, v in sorted(st["cost_by_worker"].items())), highlight=False)
-        rg_line = Q.remote_gate_line(st["remote_gate"])
+                f"{machine if k == 'local' else k} ${v:.2f}" for k, v in sorted(costs.items())),
+                highlight=False)
+        rg_line = Q.remote_gate_line(st["remote_gate"], machine=machine)
         if rg_line:
             console.print(Text("  " + rg_line), highlight=False)
         sizing = st.get("sizing") or {}

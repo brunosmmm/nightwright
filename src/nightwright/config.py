@@ -14,6 +14,9 @@ from . import fileindex, paths
 from .specmeta import load_yaml
 
 DEFAULT_CONFIG = {
+    # SPEC-0862: the shown name of this computer, the one `local` stands for in stored data.
+    # null: the short host name.
+    "machine_name": None,
     "transcripts_root": "~/.claude/projects",
     "cursor_transcripts_root": "~/.cursor/projects",  # set to null to disable
     "work_root": "~/work",

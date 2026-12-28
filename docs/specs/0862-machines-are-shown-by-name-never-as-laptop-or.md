@@ -2,7 +2,7 @@
 id: SPEC-0862
 title: "Machines are shown by name, never as laptop or local"
 short_title: "Machines by name"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -109,21 +109,21 @@ wrapped fact needs more.
 
 ## Acceptance criteria
 
-- [ ] `machine_name` is used when set; unset, blank or not a string gives the short host name.
-- [ ] With no worker registered, the strip reads `checks N/M`, the popover row and the running items name no place, and
+- [x] `machine_name` is used when set; unset, blank or not a string gives the short host name.
+- [x] With no worker registered, the strip reads `checks N/M`, the popover row and the running items name no place, and
       `gate_pools` is absent from the dashboard data.
-- [ ] With workers registered, `gate_pools.local.name` is the machine name, and the strip, the popover (row and
+- [x] With workers registered, `gate_pools.local.name` is the machine name, and the strip, the popover (row and
       "Running") and the running item show machine names, never "laptop", "server" or "local".
-- [ ] The strip shows one name and count for each enabled worker.
-- [ ] At phone width, two long machine names are cut with an ellipsis, both counts stay visible, nothing scrolls
+- [x] The strip shows one name and count for each enabled worker.
+- [x] At phone width, two long machine names are cut with an ellipsis, both counts stay visible, nothing scrolls
       sideways, and the popover shows the full names.
-- [ ] At desktop width, with two long-named workers, every name and count in the strip and every later fact is fully
+- [x] At desktop width, with two long-named workers, every name and count in the strip and every later fact is fully
       visible.
-- [ ] `nw queue watch`, the campaign timeline and `nw campaign show` show the machine name where they showed "local",
+- [x] `nw queue watch`, the campaign timeline and `nw campaign show` show the machine name where they showed "local",
       and a one-machine campaign's timeline and show name no place.
-- [ ] The out-of-memory park text and the remote gate findings and notices follow the rule of *Design*.
-- [ ] No `nw gate` help, error or waiting reason contains "box" or "locally".
-- [ ] Stored values and JSON `local` keys and values are unchanged.
+- [x] The out-of-memory park text and the remote gate findings and notices follow the rule of *Design*.
+- [x] No `nw gate` help, error or waiting reason contains "box" or "locally".
+- [x] Stored values and JSON `local` keys and values are unchanged.
 
 ## Test plan
 
@@ -144,6 +144,49 @@ wrapped fact needs more.
 - **Test tiers:** `python3 tools/test_tiers.py --check` exits 0.
 - **Regression guard:** the project's gates pass.
 
+### Test record (2026-12-28)
+
+- `uv run pytest -q -n 4` on `tests/test_dashboard_page_logic.py`, `test_agentic_watch_idle_cost.py`,
+  `test_agentic_queue_visibility.py`, `test_gates_placement_reason.py`, `test_gate_jobs.py`, `test_gate_docs.py`,
+  `test_queue_exclusive_regate.py`, `test_remote_gates.py` and `test_machine_names.py`: 399 passed. An earlier run of
+  the same set without the last file failed `test_page_logic_under_node` once; it passed alone and in the repeat.
+- After the last added assertions: `test_remote_gates.py` 143 passed, `test_machine_names.py` 33 passed.
+- `nw gate test --cmd 'uv run pytest -q -n 4 tests/test_dashboard_layout.py'` on a worker: 119 passed (GATEJOB-5428).
+- `python3 tools/test_tiers.py --check`: exit 0. The affected tests were left to gating.
+
+Tests for each criterion (`tests/` omitted):
+
+- AC1: `test_machine_names.py::test_machine_name_setting_and_its_fallbacks`
+- AC2: `test_dashboard_layout.py::test_the_strip_popover_and_running_item_name_the_machines` (one machine);
+  `test_machine_names.py::test_gate_pools_carry_the_name_and_are_absent_without_a_worker`; `js/page_logic.test.js`
+  "home strip and dock" and "SPEC-0862 a running item's machine"
+- AC3: the same three, with workers
+- AC4: `test_dashboard_layout.py::…name_the_machines` (long names; the disabled worker is not named);
+  `js/page_logic.test.js` "home strip and dock"
+- AC5: `test_dashboard_layout.py::…name_the_machines[long-names-390]`
+- AC6: `test_dashboard_layout.py::…name_the_machines[long-names-1280]`
+- AC7: `test_agentic_watch_idle_cost.py::test_workers_strip_and_gate_markers`;
+  `test_machine_names.py::test_timeline_gate_rows_with_one_and_several_machines`, `::test_show_*`,
+  `::test_the_campaign_page_and_the_terminal_app_name_the_machine`
+- AC8: `test_machine_names.py::test_the_out_of_memory_park_text`, `::test_the_queue_parks_with_the_machine_name`,
+  `::test_ineligible_titles`, `::test_the_recorded_finding_names_the_machine`,
+  `::test_the_rejection_notice_and_the_rerun_error_name_the_machine`
+- AC9: `test_machine_names.py::test_no_gate_help_says_box_or_locally`; errors and waiting reasons in
+  `test_gate_jobs.py`
+- AC10: `test_machine_names.py::test_show_json_keeps_the_stored_local_values`,
+  `::test_gate_pools_carry_the_name_and_are_absent_without_a_worker`
+
+### As shipped (2026-12-28)
+
+- "Several machines" for `nw campaign show`, the campaign page, the terminal app's campaign view and the time bar's
+  steps counts the whole campaign ledger (a removed worker names the place on every row). Park texts and placement
+  details are written from the registry.
+- The node-failure placement detail reads `this run is on <name>`, the fall-back note `the run on <name> …`, and the
+  `--local` detail `the caller asked for a run on <name>` (no `on …` with one machine).
+- `docs/product/reference/index.md` (`gate` row) is updated with `skills/nw-orient/SKILL.md`.
+- `nw campaign timeline` (`history.py`) is unchanged: it shows recorded text as it is.
+- On a desktop the checks button has 4 px of padding above and below, so that its wrapped lines stay inside the strip.
+
 ## Rollout / migration
 
 No data moves. An install with no `machine_name` shows its short host name once a worker is registered.
@@ -154,11 +197,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

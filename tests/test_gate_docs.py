@@ -64,5 +64,5 @@ def test_cli_help_lists_gate_and_exit_codes():
     r = CliRunner().invoke(cli, ["--help"])
     assert any(ln.strip().startswith("gate ") for ln in r.output.splitlines())
     h = CliRunner().invoke(cli, ["gate", "run", "--help"]).output
-    for needle in ("130 cancelled", "box unavailable", "Example:"):
+    for needle in ("130 cancelled", "worker unavailable", "Example:"):
         assert needle in h

@@ -1101,7 +1101,10 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
                 if local and local_reason in LOCAL_REASONS:     # SPEC-0515: `node_fail`
                     why = local_placement(local_reason, local_detail or "")
                 elif local:
-                    why = local_placement("requested_local", "the caller asked for a local run")
+                    from . import workers as WK     # SPEC-0862
+                    place = WK.shown_place(cfg, None)
+                    why = local_placement("requested_local", "the caller asked for a run"
+                                          + (f" on {place}" if place else ""))
                 elif why_pools.get("ineligible"):
                     why = local_placement("ineligible", why_pools["ineligible"])
                 else:
@@ -1125,7 +1128,8 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
         if out.lost is not None:
             return _retry(out.lost, waited, head=head, tree=tree, **retry)
         if out.failure is not None and out.failure.rejected:    # SPEC-0367: say it loudly
-            render.warn(RG.rejection_notice(hold.pool, out.failure))
+            from . import workers as WK         # SPEC-0862
+            render.warn(RG.rejection_notice(hold.pool, out.failure, WK.machine_name(cfg)))
         return _fallback(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier,
                          announce, waited, head=head, tree=tree,
                          why=failure_placement(out.failure, hold.pool),
