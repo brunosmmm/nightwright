@@ -243,6 +243,13 @@ sideways.
   phone_preview"`: passed (GATEJOB-5374); `-k main_fact` again with a check that both cases ran and
   were not skipped: 2 passed (GATEJOB-5375).
 - `python3 tools/test_tiers.py --check` exit 0; `python3 tools/spec_lint.py` exit 0.
+- After the first gate run: three expectations made stale by this change were updated (the
+  watermark's new last element in `tests/test_dashboard_snapshot.py`, the 12th box of the stored
+  data view in `tests/test_dashboard_layout.py`, the `Main check` record in
+  `tests/test_system_map.py`). `uv run pytest -q tests/test_dashboard_snapshot.py
+  tests/test_dashboard_identity.py tests/test_system_map.py tests/test_skills.py
+  tests/test_completion.py tests/test_picture_notes.py`: 452 passed. All of
+  `tests/test_dashboard_layout.py` on a worker, none skipped: passed (GATEJOB-5376).
 - The affected tests and the other suites were left to gating.
 - AC1: `tests/test_main_state.py::test_main_moved_after_a_green_check`,
   `::test_never_checked_and_an_attempt_that_did_not_finish`,

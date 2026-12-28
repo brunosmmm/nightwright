@@ -939,7 +939,7 @@ def test_the_repositorys_own_list_of_records():
         ["Queue item", "Main check", "may leave"],
         ["Step", "Event", "some become"], ["Idea", "Work suggestion", "may be offered as"]]
     assert data["rows"] == [["Idea", "Spec", "Queue item", "Work suggestion"],
-                            ["Question", "Agent run", "Step", "Test result"], ["", "", "Event"],
+                            ["Question", "Agent run", "Step", "Test result"], ["Main check", "", "Event"],
                             ["Skill load note", "Phone subscription", "Phone channel"]]
 
 
