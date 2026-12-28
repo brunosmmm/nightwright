@@ -1,0 +1,273 @@
+---
+id: SPEC-0836
+title: "Notifications when a decision waits or the queue is stuck: Web Push to the phone over the tailnet, and the desktop"
+short_title: Phone and desktop notifications
+status: proposed
+owner: user
+created: 2026-12-28
+kind: feature
+parent: SPEC-0400
+source_idea: IDEA-878
+milestone: "M9: agentic workflow"
+tags: [agentic, dashboard, notify, web-push, tailscale]
+depends_on: [SPEC-0232, SPEC-0404, SPEC-0427, SPEC-0428, SPEC-0429, SPEC-0432, SPEC-0606]
+---
+
+## Context
+
+This is the last child of [SPEC-0400](./0400-remote-web-dashboard-live-view-of-active-queue.md)
+(goal G7: the phone is told when a decision is waiting). In ESC-0113 the human queued it together
+with IDEA-059 (desktop notifications): the spec covers both, with "a notification when a decision
+waits for the human or the queue is stuck".
+
+What exists today:
+
+- A new escalation runs the desktop notifier, and followers repeat it every `remind_s`
+  (`escalations.notify` / `remind_due`, SPEC-0232; sender in `nightwright/notify.py`, SPEC-0606).
+- A human-owned park with no escalation (for example `main_not_on_base`) notifies nobody.
+- A stuck queue (dead or stale runner, silent journal) is only an event for followers
+  (`events.watchdog_checks`, `events.py:1519`). Nobody tells the human.
+- The dashboard serves plain HTTP on loopback and the tailnet address (SPEC-0432). Web Push needs
+  a secure context, so a phone cannot subscribe over that address.
+- Python's standard library has no ECDH, ES256 or AES-GCM, and `cryptography` is not a dependency.
+
+## Goals / Non-goals
+
+**Goals**
+- A phone that opted in gets a content-free notification when a decision waits or the queue is
+  stuck. Tapping it opens the inbox over the tailnet.
+- The host desktop gets a notification for the cases that have none today: human-owned parks
+  without an escalation, and a stuck queue.
+- Phone push is off by default and enabled per device.
+
+**Non-goals**
+- Any public exposure of the dashboard. The only outside traffic is the push request to the
+  browser vendor's push service, and the certificate issued by `tailscale cert`.
+- Answering from the notification itself.
+- Changing the escalation desktop notice or its reminders (SPEC-0232).
+- Other channels (mail, SMS, chat).
+
+## Decision
+
+1. **One watcher in the dashboard server** decides what to notify. The dashboard is the
+   supervised, always-on process (SPEC-0427), so it still runs when the runner or the conductor is
+   down. It reads current state, not the event stream: watchdog events exist only while some
+   follower runs `events.sync`, and the dashboard must not call it. This replaces the epic's "own
+   `--for dashboard` events cursor", and relaxes the epic's "no queue reads with zero clients" for
+   the watcher only.
+2. **Web Push, opt-in:** `agentic.dashboard.push.enabled` (default `false`) plus an "Enable
+   notifications" tap on each device. The payload carries only a count and a stuck flag.
+3. **HTTPS is served by the dashboard itself** on a second tailnet listener (port 8792) with a
+   `tailscale cert` certificate. The plain HTTP listeners stay as they are. `tailscale serve` is
+   rejected: a proxy to loopback would skip the whois gate.
+4. **Desktop** notices are on while the dashboard runs, only for items that have no escalation
+   notice of their own.
+5. **New dependency `cryptography`** for RFC 8291 (`aes128gcm`, ECDH P-256) and RFC 8292 (VAPID,
+   ES256).
+
+## Design
+
+```nw-picture
+part: Dashboard
+pictures:
+  - type: design change
+    title: The dashboard can tell you a decision waits or the queue is stuck
+    inside: Dashboard
+    parts:
+      - {name: Queue}
+      - {name: History}
+      - {name: Questions}
+      - {name: Web server, mark: changed, says: "Adds HTTPS and turning a device on or off", file: server.py}
+      - {name: Waiting watcher, mark: new, says: "Looks for what waits on you or is stuck", file: watch.py}
+      - {name: Phone subscriptions, mark: new, says: "Which devices asked to be told", file: push_store.py}
+      - {name: Push sender, mark: new, says: "Used only if phone push is turned on", file: webpush.py}
+      - {name: Push service, mark: new, says: "Run by Apple, Google or Mozilla"}
+      - {name: Your phone}
+    links:
+      - [Waiting watcher, Queue, reads parks]
+      - [Waiting watcher, History, reads stuck signs]
+      - [Waiting watcher, Questions, reads and notifies]
+      - [Web server, Phone subscriptions, saves]
+      - [Waiting watcher, Phone subscriptions, reads and prunes]
+      - [Waiting watcher, Push sender, asks to send]
+      - [Push sender, Push service, sends a count]
+      - [Push service, Your phone, delivers]
+```
+
+### What is notified (`agentic/dashboard/watch.py`)
+
+| item | source | key | held before first notice |
+|---|---|---|---|
+| decision | each open escalation the inbox lists | `esc:<id>` | none |
+| decision | a `PARKED` campaign with `queue.park_owner(reason) == "human"` and reason other than `human_decision` | `park:<cid>:<park_seq>` | `confirm_s` |
+| stuck | `watchdog_checks` of type `runner_dead`, `lease_stale`, `runner_journal_silent` | `stuck:<type>` | `confirm_s` |
+| stuck | `park_undecided` with owner `conductor` while no conductor reader holds (`events.reader_holder`) | `stuck:park:<cid>` | `confirm_s` |
+
+- `watchdog_checks` gains `save_facts=True`; the watcher passes `False`, so it writes nothing
+  outside `agentic/dashboard/`. It does not call `dashboard_payload`.
+- The hold (`confirm_s`, default 120 s) keeps a runner restart from being reported as stuck.
+- An item is due when it is past its hold and either was never sent or was last sent at least
+  `agentic.escalations.remind_s` ago (`remind_s: 0` means never repeat). Gone items are dropped
+  from `push/watch.json`, so one that comes back is new.
+- Phone and desktop keep separate sent times. One pass sends at most one push per device and one
+  desktop notice, however many items are due. A push counts as sent when at least one device
+  accepted it. With no subscription, nothing is marked sent for the phone. A failed send is
+  retried no sooner than 60 s later.
+- A pass runs every `interval_s` (15 s), only if desktop notices are on or a subscription exists.
+  Every error is caught and logged; the server keeps serving.
+- A non-blocking lock `push/watch.lock` makes only one dashboard process send.
+- `nw serve --dashboard` starts the watcher; `make_server` does not.
+
+**Desktop** uses `notify.auto_argv` / `run_argv`. It is silent when
+`agentic.dashboard.notify.desktop` is false or `agentic.escalations.notify` is not `"auto"`
+(the human turned it off or replaced it). Escalation items are never sent to the desktop by the
+watcher. Titles: `nightwright: decision waiting` / `nightwright: the queue is stuck`; the body
+names the park or the condition.
+
+### Phone push (`webpush.py`, `push_store.py`)
+
+- Files under `agentic/dashboard/push/` (directory 0700, files 0600): `vapid.pem` (created on
+  first use), `subscriptions.json` (`endpoint, p256dh, auth, login, node, created, last_ok,
+  last_error`), `watch.json`, `tls.crt`, `tls.key`.
+- Payload: `{"v": 1, "waiting": N, "stuck": bool}`, no campaign, spec or question text. The
+  service worker shows `nightwright: N decision(s) waiting`, `nightwright: the queue is stuck`,
+  or both joined by `; `.
+- The request is a `POST` to the endpoint with `TTL: 86400`, `Urgency: high`, `Topic:
+  nightwright`, `Content-Encoding: aes128gcm` and `Authorization: vapid t=…, k=…`; 10 s timeout,
+  no redirects. The VAPID `sub` is `push.contact` (default `mailto:nightwright@example.com`; the
+  user's address is never used).
+- 404 or 410 removes the subscription. Any other failure keeps it and records `last_error`.
+- `cryptography` is added to `pyproject.toml` and `uv.lock`, and imported only by push code.
+
+### Server, HTTPS and page
+
+- Routes, behind the existing identity, Host, Origin and CSRF checks:
+  - `GET /api/push/key` → `{enabled, public_key, secure_url, reason}`.
+  - `POST /api/push/subscribe` `{subscription}` and `/unsubscribe` `{endpoint}`. Both write an
+    audit line (`subscribe` / `unsubscribe`, login, node, endpoint host only).
+- Subscribe refuses (400) an endpoint that is not `https` on `fcm.googleapis.com`,
+  `*.push.services.mozilla.com`, `*.push.apple.com` or `*.notify.windows.com`, a `p256dh` that is
+  not a P-256 point, or an `auth` that is not 16 bytes. A repeat endpoint replaces its entry. A
+  17th device gets 409. With push disabled both routes return 409.
+- **HTTPS listener** (only with push enabled and a tailnet address): gets the certificate with
+  `tailscale cert --cert-file … --key-file … <MagicDNS name>` in a background thread (90 s
+  timeout), refreshes daily, retries hourly on failure. It binds the own tailnet IP on
+  `push.https_port`, uses the same whois gate, snapshot cache and CSRF secret, accepts only the
+  MagicDNS `Host` and an `https://` Origin (`check_host_origin` / `check_same_origin` take the
+  scheme), and does the TLS handshake in the handler thread under the handler timeout. Its state
+  (or the failure reason) is a `listeners` entry named `https` in `server.json`.
+- **Static:** `sw.js` (push → notification; click → focus or open `/`), `manifest.webmanifest`,
+  original icons (192, 512, apple-touch) and `push.js`, added to `assets.ROUTES`. The CSP gains
+  `manifest-src 'self'; worker-src 'self'`.
+- **Page:** one small icon button in the header's existing status row, beside the theme picker,
+  hidden unless push is enabled. It toggles this device. On the plain-HTTP address it shows the
+  `secure_url` in the existing banner. On iOS outside a home-screen app it says to add the page to
+  the home screen first.
+
+### Settings, CLI, docs
+
+- `agentic.dashboard.push`: `{enabled: false, https_port: 8792, contact: …}`.
+  `agentic.dashboard.notify`: `{desktop: true, interval_s: 15, confirm_s: 120}`. A malformed
+  value falls back to its default, as other dashboard keys do. Changes apply on server restart.
+- `nw dashboard status [--json]` gains `push`: enabled, secure URL or reason, subscription count,
+  last successful send.
+- `nw dashboard push test` sends one test push to every subscribed device and prints node and
+  HTTP status per device, never the endpoint or keys. It exits 1 if any send fails or no device
+  is subscribed.
+- `docs/WORKFLOW.md` documents the settings and the one-time steps: enable MagicDNS and HTTPS
+  certificates in the Tailscale admin console (the host name then appears in public Certificate
+  Transparency logs), `tailscale set --operator=$USER`, open the HTTPS address, and on iPhone add
+  it to the home screen.
+
+### Map changes
+
+- `Dashboard`: The web pages and your notifications
+- `_records.yaml`: add record `Phone subscription`, where `dashboard folder`, fields `which
+  device`, `where to send`.
+
+## Alternatives considered
+
+- **Payload-less push.** Still needs ES256, and the service worker would have to reach the host
+  to say anything.
+- **`pywebpush`.** Pulls several more packages for two small standards.
+- **A notifier in the conductor follower or a new timer unit.** The first dies with the
+  conductor; the second adds a unit beside an always-on server.
+
+## Acceptance criteria
+
+- [ ] With default settings there is no HTTPS listener, the header button is hidden and nothing
+      is sent to a push service.
+- [ ] An open escalation, a human-owned park without an escalation, a dead or stale or silent
+      runner, and an overdue conductor park with no conductor each produce a notice as in the
+      table; holds, repeat after `remind_s`, coalescing and retry follow the Design.
+- [ ] A `human_decision` campaign counts once (its escalation), and an escalation produces no
+      second desktop notice from the watcher.
+- [ ] The desktop notice is silent with `notify.desktop: false` or a non-`auto`
+      `escalations.notify`.
+- [ ] The push body decrypts with the subscriber's keys to exactly `v`, `waiting`, `stuck`; the
+      encryption reproduces the RFC 8291 section 5 example; the VAPID JWT verifies with the
+      public key, with the endpoint's origin as `aud` and an expiry under 24 h.
+- [ ] A 404 or 410 removes the subscription; other failures keep it.
+- [ ] Subscribe and unsubscribe require the CSRF value and same origin, are audited without the
+      full endpoint, and refuse the invalid inputs listed in Design.
+- [ ] With push enabled, the HTTPS listener serves the page and API to an allowed tailnet peer,
+      refuses a denied peer or a wrong Host or Origin, and a failing `tailscale cert` leaves the
+      HTTP listeners working with the reason in `server.json` and `nw dashboard status`.
+- [ ] A running `nw serve --dashboard` process sends a push to a subscribed endpoint when an
+      escalation is open, and changes no file outside `agentic/dashboard/`.
+- [ ] The manifest, service worker and icons are served and packaged; the header has the same
+      height with the button shown as hidden at 390 px and 360 px widths.
+- [ ] `nw dashboard push test` and `status` behave as in Design.
+- [ ] `docs/WORKFLOW.md` and the system map carry the changes above;
+      `python3 tools/spec_lint.py` exits 0.
+
+## Test plan
+
+- **Automated tests** (no real network, desktop notifier or `tailscale`: fake executables and
+  injected senders):
+  - `tests/test_webpush.py` (`pytestmark = pytest.mark.fast`): RFC 8291 section 5 vector,
+    round trip with a generated subscriber key, VAPID JWT verification, request headers, key and
+    file modes, 404/410 pruning.
+  - `tests/test_dashboard_notify.py` (`pytestmark = pytest.mark.fast`): a seeded data dir and a
+    fixed clock cover every table row, hold, reminder, `remind_s: 0`, coalescing, retry,
+    no-subscription, desktop off modes, the lock, and no write outside `agentic/dashboard/`.
+  - `tests/test_dashboard_push.py` (`pytestmark = pytest.mark.fast`): in-process server with real
+    sockets: key, subscribe, unsubscribe, refusals, audit, defaults, assets and CSP, HTTPS
+    listener (self-signed certificate, injected whois gate and address, failing cert command),
+    `status` and `push test`.
+  - `tests/test_dashboard_push_e2e.py` (`pytestmark = pytest.mark.integration`): start
+    `nw serve --dashboard --bind 127.0.0.1:0` as a subprocess with push enabled, `interval_s`
+    small, desktop off, an open escalation and a seeded subscription pointing at a local fake push
+    server; receive the request and decrypt it. Waits use `tests/waits.py`.
+  - `tests/test_dashboard_layout.py` (extended): header height at 390 and 360 px with the button
+    shown and hidden.
+  - `tests/test_dashboard_assets.py` and `tests/test_dashboard_packaging.py` (extended): new
+    routes and files.
+- **Manual verification:** none required before merge. Delivery through a real push service needs
+  the human's tailnet settings and phone; `nw dashboard push test` checks it whenever wanted, and
+  `### As shipped` states that it was not exercised.
+- **Regression guard:** `tests/test_dashboard_auth.py`, `tests/test_dashboard_server.py`,
+  `tests/test_dashboard_readonly.py`, `tests/test_dashboard_imports.py` and
+  `tests/test_dashboard_e2e.py` pass; `python3 tools/test_tiers.py --check` exits 0.
+
+## Rollout / migration
+
+No data migration; `push/` is created on first use. After merge the dashboard restarts on the new
+code (SPEC-0404) with desktop notices on. The installed `nw` needs the new dependency (a normal
+reinstall). Phone push stays off until the settings and steps in `docs/WORKFLOW.md` are done.
+
+## Split remainders
+
+- Notify on mail addressed to the human — IDEA-059 also lists mail sent to `human`, which this spec does not notify; send the same desktop and phone notice for unread human mail (project: Meta-Tools) (needs: this)
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; the named tests and the queue's gates pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+_None._
