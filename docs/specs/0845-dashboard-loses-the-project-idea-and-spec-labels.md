@@ -2,9 +2,10 @@
 id: SPEC-0845
 title: "One bad wait must not drop the dashboard's identity records for a whole list"
 short_title: "One bad wait drops no other labels"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2060
 parent: SPEC-0651
 kind: feature
