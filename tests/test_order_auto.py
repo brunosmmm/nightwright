@@ -634,6 +634,8 @@ def test_a_priority_is_moved_back_only_on_changed_facts():
     assert ST._eligible({"changes": [change]}, f, onward)
     f["campaigns"]["C2"]["priority"] = 1
     assert ST._eligible({"changes": [change]}, f, back)
+    f["campaigns"]["C2"].update(priority=3, for_human=True)    # only `for_human` differs now
+    assert ST._eligible({"changes": [change]}, f, back)
 
 
 @pytest.mark.parametrize("status", ["undone", "dismissed"])

@@ -277,8 +277,8 @@ def _basis(facts: dict, edit: str, campaign: str, project, other, added) -> str:
     campaigns = facts["campaigns"]
     if edit == "prioritize":
         chain = O._chains(campaigns, O._graph(campaigns)).get(campaign, set()) - {campaign}
-        rows = [[c, campaigns[c].get("priority"), campaigns[c].get("for_human")]
-                for c in sorted(chain)]
+        rows = [{"id": c, "priority": campaigns[c].get("priority"),
+                 "for_human": campaigns[c].get("for_human")} for c in sorted(chain)]
     else:
         needs, rows = facts.get("needs") or {}, []
         for ref in sorted({str(r) for _op, r in _waits_touched(edit, other, added)}):

@@ -287,6 +287,10 @@ Run here, all passing: `uv run pytest -q -n 4` over `tests/test_order_auto.py` (
 (`nw gate test`): `tests/test_dashboard_layout.py -k suggestions_panel`. The affected tests were
 left to gating.
 
+After the first gate run, `tests/test_order_provenance.py` (the priority basis read `for_human`
+outside `provenance`) and `tests/test_order_auto.py` pass here, and
+`tests/test_dashboard_page_logic.py` passes on a worker box.
+
 Changed in existing tests, each because this spec changes the behavior they stated:
 `test_setting_layers` used `auto` as the example of an unknown mode (now `always`) and its empty
 JSON gains `changes`; `test_bad_requests_and_routes` used `undo` as an unknown form (now `redo`);
