@@ -484,7 +484,9 @@ def test_a_run_waiting_for_its_slot_is_cut_and_submits_nothing(runs, kind):
 
 
 def test_the_sentinel_step_starts_a_durable_run(runs, monkeypatch):
-    monkeypatch.setattr(SN, "projects", lambda cfg: ["demo"])
+    monkeypatch.setattr(SN, "candidates", lambda cfg: ["demo"])
+    # SPEC-0847: the reuse trigger is read only of a project that has reuse state
+    SN._write(SN.state_path(runs.cfg, "demo"), SN.empty_state())
     monkeypatch.setattr(SN, "check_due", lambda *a, **k: True)
     pool = Q.StepPool()
     try:

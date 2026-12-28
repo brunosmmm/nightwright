@@ -178,6 +178,9 @@ def make_cfg(tmp_path, repo, script_path, *, profile=None, outbox=None):
         "outbox_targets": outbox or {},
         "agentic": {"runner": "fake", "fake_script": str(script_path), "default_profile": "balanced",
                     "poll_interval_s": 0.01, "lease_ttl_s": 120,
+                    # SPEC-0847: no daily check of the test repo (its main is often red by
+                    # construction); a test about the sentinel turns the clock on itself
+                    "sentinel": {"interval_hours": 0},
                     "profiles": {"balanced": {"reviewers": ["conformance_reviewer"], **(profile or {})}}},
     }
     return cfg

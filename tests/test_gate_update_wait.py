@@ -529,7 +529,7 @@ def test_sentinel_start_check_and_held_waiters(cfg, stop, monkeypatch, held):
     _seed(cfg, _held())
     started = []
     monkeypatch.setattr(Q, "_awaited_start", lambda *a: None)
-    monkeypatch.setattr(SN, "projects", lambda c: ["demo"])
+    monkeypatch.setattr(SN, "candidates", lambda c: ["demo"])     # SPEC-0847: what it walks
     monkeypatch.setattr(Q, "_sentinel_due", lambda *a: {})
     monkeypatch.setattr(Q, "_sentinel_start",
                         lambda ctx, pool, project, pcfg, **k: started.append(project) or project)

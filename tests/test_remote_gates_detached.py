@@ -504,9 +504,14 @@ def test_a_signal_to_the_runner_cancels_its_sentinel_job(tmp_path, monkeypatch, 
         got.append(run)
         return {"project": project, "sha": box.w.base, "ok": False, "results": [],
                 "interrupted": run.interrupted, "suspects": [], "failing": []}
-    pcfg = {"project": "demo", "base": "main", "_root": str(box.w.repo), "gates": []}
+    # SPEC-0847: only a project with a required close gate is run, and the reuse trigger is read
+    # only of one with reuse state
+    pcfg = {"project": "demo", "base": "main", "_root": str(box.w.repo),
+            "gates": [{"name": "g", "cmd": "true", "required": True}]}
     monkeypatch.setattr(P, "project_config", lambda *a, **k: pcfg)
     monkeypatch.setattr(SN, "projects", lambda *a: ["demo"])
+    monkeypatch.setattr(SN, "candidates", lambda *a: ["demo"])
+    SN._write(SN.state_path(cfg, "demo"), SN.empty_state())
     monkeypatch.setattr(SN, "check_due", lambda *a, **k: not got)
     monkeypatch.setattr(SN, "time_due", lambda *a, **k: False)
     monkeypatch.setattr(SN, "running", lambda *a: False)

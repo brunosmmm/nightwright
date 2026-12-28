@@ -205,7 +205,34 @@ RUNNER_KINDS = {"start": ("pid", "argv", "interval_s"),
                 "ordering_scout_failed": ("error",),
                 "suggest_check": ("candidate", "project", "verdict", "cost_usd", "status",
                                   "error"),                        # SPEC-0829
-                "suggest_failed": ("error",)}
+                "suggest_failed": ("error",),
+                # SPEC-0847: the daily check makes these routine: the sentinel, its cadence jobs
+                # and the red-main records a red run leads to
+                "sentinel_started": ("project",),
+                "sentinel_done": ("project", "ok", "sha", "interrupted"),
+                "sentinel_adopted": ("project", "job", "job_id", "worker", "sha"),
+                "sentinel_adopt_failed": ("project", "job", "error"),
+                "sentinel_skipped": ("project", "reason"),
+                "sentinel_deferred": ("project", "reason"),
+                "sentinel_cut": ("project", "job"),
+                "sentinel_failed": ("error",),
+                "reexec_held": ("project", "job", "red_waits"),
+                "cadence_started": ("project", "job", "reason"),
+                "cadence_done": ("project", "job", "ok", "sha", "interrupted", "error",
+                                 "deferred"),
+                "cadence_failed": ("project", "error"),
+                "cadence_deferred": ("project", "source", "episode", "episode_source", "sha",
+                                     "pending_source"),
+                "cadence_unreadable": ("project",),
+                "red_main_adopted": ("project",),
+                "red_main_failed": ("error",),
+                "red_main_fix_opened": ("project", "campaign", "fix_kind", "episode"),
+                "red_main_fix_merged": ("project", "campaign", "merged_sha", "closed"),
+                "red_main_localize_started": ("project", "episode"),
+                "red_main_localize_deferred": ("project", "reason"),
+                "red_main_localized": ("project", "culprit", "why", "probes"),
+                "red_main_escalated": ("project", "escalation", "why"),
+                "red_stale": ("project", "source", "sha", "gate_cleared")}
 
 
 def required_keys(etype: str, payload: dict | None = None) -> tuple[str, ...]:

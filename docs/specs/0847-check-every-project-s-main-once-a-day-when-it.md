@@ -327,6 +327,20 @@ config, or a probe that cannot run, gives `probe failed: …` and names no culpr
 - Existing tests changed: the 6 h default expectations are 24 h; the sentinel fixture registers no
   extra project (the internal project is otherwise a candidate); one remote cadence fake returns a
   gate result, since a run without one is no longer green.
+- After the first gate run: the shared test configs (`make_cfg` in `tests/test_agentic_e2e.py` and
+  `tests/fanout_support.py`) turn the clock off, since a test repo's main is often red by
+  construction. In the spec-drift test the daily check found it red and the red-main fix-forward
+  campaign merged, which is what moved `main`. Four fixtures that drive the sentinel were updated:
+  the source assertion follows `gate_env`, two step tests stub `candidates` (one also writes the
+  reuse state its "due" stub implies), and the signal test's fake project has a required close gate
+  and reuse state.
+- Also passed: `tests/test_agentic_gates.py`, `test_agentic_detach.py`, `test_agentic_reexec.py`,
+  `test_agentic_logs.py`, `test_agentic_config_reload.py`, `test_agentic_spec_drift.py`,
+  `test_agentic_e2e.py`, `test_agentic_remainders.py`, `test_redmain_e2e.py`,
+  `test_gate_update_wait.py`, `test_remote_standalone_adopt.py`, `test_remote_gates_detached.py`,
+  `test_worker_job_retry.py` and `test_remote_persona_limits.py`.
+- Journal records: `test_every_sentinel_and_red_main_writer_matches_the_record_schema` and
+  `test_a_red_daily_check_journals_valid_records`.
 
 ### As shipped
 
@@ -342,6 +356,10 @@ config, or a probe that cannot run, gives `probe failed: …` and names no culpr
 - The gate probe runs with the sentinel's environment; for a cadence episode the recorded name is
   that job's command; a later red of the same source adds its gate names.
 - Gates of a `pr` or `draft-pr` project may see a local `NW_BASE` older than the tested commit.
+- The runner record schema now lists the sentinel, cadence and red-main journal kinds. They were
+  written before but not listed, and the daily check makes them routine.
+- A project newly covered by the check whose main is red gets a red episode like any other, so the
+  queue opens a fix-forward campaign for it.
 
 ## Rollout / migration
 

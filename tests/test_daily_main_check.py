@@ -1,7 +1,9 @@
 """SPEC-0847: the daily check of every project's main."""
+import ast
 import datetime as dt
 import json
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,6 +16,7 @@ from nightwright.agentic import gitops as git
 from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
 from nightwright.agentic import redmain as RM
+from nightwright.agentic import schemas as SC
 from nightwright.agentic import sentinel as SN
 from nightwright.cli import cli
 
@@ -614,3 +617,33 @@ def test_the_gate_probe_on_a_worker(env, monkeypatch, case):
         assert out["culprit"] is None and out["retry"] is True
     else:
         assert out["culprit"] is None and out["why"].startswith("probe failed:")
+
+
+# ---- the journal records the daily check makes routine ----------------------------------------
+
+def test_every_sentinel_and_red_main_writer_matches_the_record_schema():
+    prefixes = ("sentinel_", "cadence_", "red_main_", "red_stale", "reexec_held")
+    seen = set()
+    for path in Path(SC.__file__).parent.parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not (isinstance(node, ast.Call) and len(node.args) > 1
+                    and getattr(node.func, "id", getattr(node.func, "attr", None)) == "journal"
+                    and isinstance(node.args[1], ast.Constant)
+                    and str(node.args[1].value).startswith(prefixes)):
+                continue
+            kind = node.args[1].value
+            seen.add(kind)
+            assert kind in SC.RUNNER_KINDS, f"{path.name}:{node.lineno} {kind}"
+            missing = set(SC.RUNNER_KINDS[kind]) - {k.arg for k in node.keywords}
+            assert not missing, f"{path.name}:{node.lineno} {kind} lacks {missing}"
+    assert {"sentinel_started", "sentinel_done", "cadence_done", "red_main_fix_merged"} <= seen
+
+
+def test_a_red_daily_check_journals_valid_records(env):
+    _yaml(env, gates=("false",))
+    _tick(env)
+    _tick(env)
+    records = Q.read_journal(env.cfg)
+    assert {"sentinel_started", "sentinel_done", "sentinel_deferred"} \
+        <= {r["kind"] for r in records}
+    assert [p for r in records for p in SC.runner_problems(r)] == []

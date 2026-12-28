@@ -1147,12 +1147,14 @@ def test_all_tiers_env_local_sentinel_state(tmp_path):
 
 
 def test_sentinel_run_env_uses_a_sentinel_id():
-    """The local sentinel builds its state id as `sentinel-<project>` and merges all_tiers_env."""
+    """The local sentinel builds its state id as `sentinel-<project>` and `gate_env`, which it
+    passes that state to, merges all_tiers_env."""
     import inspect
     from nightwright.agentic import sentinel as SN
     src = inspect.getsource(SN._run_locked)
     assert 'owner = f"sentinel-' in src and '"id": owner' in src
-    assert "all_tiers_env(cfg, sent_state, header=True)" in src
+    assert "gate_env(cfg, project, wt, _base(pcfg), tmp, sent_state)" in src
+    assert "all_tiers_env(cfg, state, header=True)" in inspect.getsource(SN.gate_env)
 
 
 def test_heavy_retry_id_exit_5_is_unresolved(world, tmp_path, monkeypatch):
