@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from test_postmerge_checks import (CID, REL, SPEC, _commit, _git, _idea, _prepar
 from nightwright import org as ORG
 from nightwright import postmerge as PM
 from nightwright.agentic import auto_decisions as AD
+from nightwright.agentic import lease as L
 from nightwright.agentic import persona_gate as PG
 from nightwright.agentic import postcheck as PC
 from nightwright.agentic import project as P
@@ -123,8 +125,9 @@ class Stub:
     """A runner that returns `result`; with `block`, only once it is signalled."""
     detachable = False
 
-    def __init__(self, result=None, block=False):
+    def __init__(self, result=None, block=False, launched=True):
         self.result, self.reqs, self.signals = result, [], []
+        self.launched = launched                    # whether `claude` itself ever ran
         self.signalled = threading.Event()
         if not block:
             self.signalled.set()
@@ -132,6 +135,8 @@ class Stub:
     def run(self, req, *, hooks=None):
         self.reqs.append(req)
         self.cwd_existed = (req.cwd / REL).is_file()
+        if self.launched:
+            (req.run_dir / "child.json").write_text("{}")
         assert self.signalled.wait(30)
         return self.result or _result(interrupted=True, is_error=True, cost_usd=None)
 
@@ -447,7 +452,7 @@ def test_an_unreported_cost_counts_the_reservation(world):
              result_text="You've hit your 5-hour limit"), "usage limit"),
     (_result(interrupted=True, is_error=True, cost_usd=0.3), "ended the run")])
 def test_runs_that_count_no_attempt(world, result, reason):
-    _step(world, Stub(result))
+    _step(world, Stub(result, launched=reason != "did not start"))
     check = world.check()
     assert (check["state"], check["attempts"], check["reserved_usd"]) == ("waiting", 0, 0.0)
     assert reason in check["reason"]
@@ -465,6 +470,152 @@ def test_a_backend_that_raises_releases_the_reservation(world):
     assert (check["state"], check["attempts"], check["cost_usd"], _spent(world.cfg)) == \
         ("waiting", 0, 0.0, 0.0)
     assert "claude" in check["reason"] and check["next_at"]
+
+
+@pytest.mark.parametrize("result", [
+    _result(interrupted=True, is_error=True, cost_usd=None),
+    _result(exit_code=1, is_error=True, cost_usd=1.0,
+            result_text="You've hit your 5-hour limit")], ids=["cut", "usage_limit"])
+def test_uncounted_runs_that_use_up_check_usd_stop_the_check(world, result):
+    world.set_check(attempts=1, cost_usd=2.0)
+    _step(world, Stub(result))
+    check = world.check()
+    assert (check["state"], check["attempts"], check["cost_usd"], check["next_at"]) == \
+        ("stopped", 1, 3.0, None)
+    [line] = [x for x in AD.show_lines(world.cfg, world.state()) if x.startswith("check AC2")]
+    assert line.startswith("check AC2: stopped — ") and check["reason"] in line
+
+
+@pytest.mark.parametrize("launched, charged", [(False, 0.0), (True, 1.0)])
+def test_a_run_cut_before_claude_ran_costs_nothing(world, monkeypatch, launched, charged):
+    stub = Stub(block=True, launched=launched)
+    monkeypatch.setattr(PC, "_signal", stub.signal)
+    pool = Q.StepPool()
+    PC.step(world.cfg, pool, may_start=True, runner=stub)
+    deadline = time.monotonic() + 20
+    while not stub.reqs:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    PC.terminate(world.cfg, pool)
+    pool.shutdown()
+    check = world.check()
+    assert (check["state"], check["attempts"], check["cost_usd"], _spent(world.cfg)) == \
+        ("waiting", 0, charged, charged)
+
+
+def test_a_launched_run_that_vanished_is_charged(world):
+    _step(world, Stub(_result(exit_code=-1, is_error=True, cost_usd=None)))
+    check = world.check()
+    assert (check["state"], check["attempts"], check["cost_usd"]) == ("error", 1, 1.0)
+
+
+def _second(world, cid, keys, merged_at, **check):
+    """Another MERGED campaign with a pending line per key."""
+    rel = f"docs/specs/{cid[:9]}.md"
+    lines = "\n".join(PM.render_line(k, cid, "look") for k in keys)
+    _commit(world.root, rel, f"---\nstatus: done\n---\n\n## Post-merge checks\n\n{lines}\n")
+    store.campaign_dir(world.cfg, cid).mkdir(parents=True)
+    store.write_state(world.cfg, cid, {
+        "id": cid, "state": "MERGED", "project": "demo", "spec": {"rel_path": rel},
+        "repo": {"root": str(world.root), "base": "main"},
+        "close": {"merged_sha": world.merged, "at": merged_at},
+        "deferrals": [{"key": k, "text": "t", "how_to_check": "look", "idea_id": None,
+                       **({"check": dict(check)} if check else {})} for k in keys]})
+
+
+def test_two_due_records_start_one_run(world):
+    other = "SPEC-0002-20261226-beef"
+    _second(world, other, ["AC1"], "2026-01-01T00:00:00+00:00")
+    assert len(world.due()) == 2
+    pool, stub = Q.StepPool(), Stub(block=True)
+    PC.step(world.cfg, pool, may_start=True, runner=stub)
+    PC.step(world.cfg, pool, may_start=True, runner=stub)
+    running = pool.check["cid"]
+    stub.signalled.set()
+    pool.check["future"].exception()
+    pool.shutdown()
+    assert len(stub.reqs) == 1 and running == other
+    assert world.check() == {}
+
+
+def test_due_order_is_next_time_else_merge_time_then_number(world):
+    world.set(close={"merged_sha": world.merged, "at": "2026-01-09T00:00:00+00:00"})
+    _second(world, "SPEC-0002-20261226-beef", ["AC10", "AC2"], "2026-01-05T00:00:00+00:00")
+    _second(world, "SPEC-0003-20261226-cafe", ["AC1"], "2026-01-01T00:00:00+00:00",
+            next_at="2026-01-07T00:00:00+00:00")
+    _second(world, "SPEC-0004-20261226-f00d", ["AC1"], "2026-01-08T00:00:00+00:00",
+            next_at="2026-01-03T00:00:00+00:00")
+    assert [(s["id"][:9], r["key"]) for s, r, _c in world.due()] == [
+        ("SPEC-0004", "AC1"), ("SPEC-0002", "AC2"), ("SPEC-0002", "AC10"),
+        ("SPEC-0003", "AC1"), ("SPEC-0001", "AC2")]
+
+
+def test_a_broken_record_is_skipped_and_journaled(world):
+    bad = "SPEC-0002-20261226-beef"
+    _second(world, bad, ["AC1"], "2026-01-01T00:00:00+00:00", attempts="many")
+    assert [s["id"] for s, _r, _c in world.due()] == [CID]
+    [row] = _journal(world, "postmerge_check_skipped")
+    assert row["campaign"] == bad and "ValueError" in row["error"]
+
+
+def test_the_view_shows_a_result_over_an_older_state(world):
+    world.set_check(state="not_yet", reason="needs time", next_at="2027-01-01T00:00:00+00:00",
+                    attempts=1)
+    st = world.state()
+    st["deferrals"][0]["passed"] = {"date": "2026-12-28", "ref": "main"}
+    [fact] = PC.view(world.cfg, st)
+    assert (fact["state"], fact["reason"], fact["next_at"], fact["attempts"]) == \
+        ("recorded", "passed", None, 1)
+
+
+def test_the_view_uses_the_watched_code(world, monkeypatch):
+    monkeypatch.setattr(PC.CW, "code_checkout", lambda: world.root)
+    first = _git(world.root, "rev-list", "--max-parents=0", "HEAD")
+    lease = {"code_sha": first}
+    monkeypatch.setattr(PC.L, "lease_status", lambda cfg: lease)
+    assert PC.view(world.cfg, world.state())[0]["reason"] == "not live"
+    lease["watched_sha"] = world.merged
+    assert PC.view(world.cfg, world.state())[0]["reason"] == ""
+
+
+@pytest.mark.parametrize("moved, runs", [("src/nightwright/a.py", 0), ("notes.md", 1),
+                                         (None, 0)], ids=["code", "docs", "diff_failed"])
+def test_no_check_starts_once_the_runners_code_has_moved(world, moved, runs):
+    code = world.tmp / "code"
+    code.mkdir()
+    _git(code, "init", "-q", "-b", "main")
+    _commit(code, "src/nightwright/a.py", "1\n")
+    pool, stub = Q.StepPool(), Stub(_result(_says("not_yet")["verdict"]))
+    pool.watch_root, pool.code_sha = code, _git(code, "rev-parse", "HEAD")
+    if moved:
+        _commit(code, moved, "2\n")
+    else:
+        pool.code_sha = "0" * 40                            # a sha git cannot diff from
+    PC.step(world.cfg, pool, may_start=True, wait=True, runner=stub)
+    pool.shutdown()
+    assert len(stub.reqs) == runs and _spent(world.cfg) == 0.2 * runs
+
+
+def test_the_loop_starts_no_check_in_the_tick_that_moved_its_code(world, monkeypatch):
+    code = world.tmp / "code"
+    code.mkdir()
+    _git(code, "init", "-q", "-b", "main")
+    _commit(code, "src/nightwright/a.py", "1\n")
+    settle, moved = Q.AD.settle_postmerge, []
+
+    def merge_during_the_tick(cfg):
+        if not moved:
+            _commit(code, "src/nightwright/a.py", "2\n")
+            moved.append(True)
+        return settle(cfg)
+
+    monkeypatch.setattr(Q.AD, "settle_postmerge", merge_during_the_tick)
+    monkeypatch.setattr(Q, "_EXEC", lambda *a: None)
+    stub = Stub(block=True)
+    Q.run(world.cfg, max_ticks=50, poll_interval_s=0.05, runner=stub, reexec=True,
+          code_root=code)
+    assert moved and not stub.reqs
+    assert world.check() == {} and _spent(world.cfg) == 0.0
 
 
 def test_the_daily_cap_is_one_for_all_projects(world):
@@ -509,6 +660,17 @@ def test_an_exception_in_the_step_costs_the_tick_nothing(world, monkeypatch):
 
 # ---- the run's request -------------------------------------------------------------------------
 
+# the Design's list, spelled out: a rule added to the code fails the test
+RULES = [
+    "Read", "Grep", "Glob", "Bash(git log:*)", "Bash(git show:*)", "Bash(git diff:*)",
+    "Bash(git status:*)", "Bash(git merge-base:*)", "Bash(nw campaign show:*)",
+    "Bash(nw campaign list:*)", "Bash(nw campaign export --stdout:*)", "Bash(nw queue list:*)",
+    "Bash(nw queue events:*)", "Bash(nw idea show:*)", "Bash(nw idea list:*)",
+    "Bash(nw spec lint:*)", "Bash(nw workers list:*)", "Bash(nw doctor:*)",
+    "Bash(journalctl --user:*)", "Bash(systemctl --user status:*)",
+    "Bash(uv run pytest tests/*)", "Bash(uv run pytest -q tests/*)"]
+
+
 def test_the_request_is_limited_and_its_worktree_removed(world):
     world.cfg = world.configure({"allowed_tools": ["Bash(ls:*)"]})
     stub = Stub(_result(_says("not_yet")["verdict"]))
@@ -522,15 +684,19 @@ def test_the_request_is_limited_and_its_worktree_removed(world):
     assert argv[argv.index("--tools") + 1] == "Read,Grep,Glob,Bash"
     assert argv[argv.index("--setting-sources") + 1] == ""
     allowed = [argv[i + 1] for i, a in enumerate(argv) if a == "--allowedTools"]
-    assert allowed == [*PC.ALLOWED, "Bash(ls:*)"]
-    assert "Bash(git merge-base:*)" in allowed and "Bash" not in allowed
-    assert not [a for a in allowed if a.startswith(("Edit", "Write")) or "postmerge" in a]
+    assert allowed == [*RULES, "Bash(ls:*)"]
+    denied = [argv[i + 1] for i, a in enumerate(argv) if a == "--disallowedTools"]
+    assert denied == [
+        "Bash(git *--output*)", "Bash(journalctl *--vac*)", "Bash(journalctl *--rot*)",
+        "Bash(uv run pytest *--junit*)", "Bash(uv run pytest *--basetemp*)",
+        "Bash(uv run pytest *--log-file*)"]
     for text in (REL, "AC2", world.merged, "watch the next cadence job", "no dashboard runs"):
         assert text in req.prompt
     req.run_dir.mkdir(parents=True, exist_ok=True)
     (req.run_dir / "request.json").write_text(json.dumps(R._request_doc(req, "now")))
     again = R.rebuild_request(req.run_dir)
     assert (again.tools, again.setting_sources, again.strict_mcp) == (PC.TOOLS, "", True)
+    assert list(again.disallowed_tools) == denied
 
 
 def test_a_default_request_has_none_of_the_new_flags(tmp_path):
@@ -539,8 +705,10 @@ def test_a_default_request_has_none_of_the_new_flags(tmp_path):
                        read_only=False, allowed_tools=(), add_dirs=(), json_schema={}, env={},
                        run_dir=tmp_path)
     argv = R.build_argv(req)
-    assert not {"--tools", "--setting-sources", "--strict-mcp-config"} & set(argv)
-    assert not {"tools", "setting_sources", "strict_mcp"} & set(R._request_doc(req, "now"))
+    assert not {"--tools", "--setting-sources", "--strict-mcp-config",
+                "--disallowedTools"} & set(argv)
+    assert not {"tools", "setting_sources", "strict_mcp", "disallowed_tools"} \
+        & set(R._request_doc(req, "now"))
 
 
 # ---- the runner loop ---------------------------------------------------------------------------
@@ -595,16 +763,19 @@ def test_docs_only_commits_advance_the_running_code(world):
     world.cfg = world.configure({"enabled": False})
     head = []
 
+    published = []
+
     def on_tick(report):
         if not head:
             _commit(code, "notes.md", "x")
             head.append(_git(code, "rev-parse", "HEAD"))
         elif Q._LAST_POOL.code_sha == head[0]:
+            published.append(L.lease_status(world.cfg).get("watched_sha"))
             os.kill(os.getpid(), signal.SIGTERM)
 
     Q.run(world.cfg, max_ticks=50, poll_interval_s=0.05, reexec=True, code_root=code,
           on_tick=on_tick)
-    assert Q._LAST_POOL.code_sha == head[0]
+    assert Q._LAST_POOL.code_sha == head[0] and published[0] == head[0]
 
 
 def test_the_prompt_names_the_dashboards_code(world):
@@ -648,6 +819,16 @@ def test_this_repo_turns_it_on_and_the_default_is_off(tmp_path):
     path = tmp_path / "project.yaml"
     path.write_text(YAML)
     assert PC.effective({}, "demo", P.load_project_config(path))[0]["enabled"] is False
+
+
+@pytest.mark.parametrize("key, value", [
+    ("run_usd", 0), ("check_usd", -1), ("daily_usd", float("inf")), ("daily_usd", float("nan")),
+    ("timeout_s", True), ("retry_hours", "6"), ("attempts", 1.5), ("attempts", 0),
+    ("enabled", "yes"), ("allowed_tools", "Bash"), ("allowed_tools", [""]),
+    ("allowed_tools", [1]), ("model", ""), ("model", 3)])
+def test_a_bad_value_is_reported_and_counts_as_the_default(key, value):
+    got, problems = PC.effective({"agentic": {"post_merge_checks": {key: value}}}, "demo")
+    assert got[key] == PC.DEFAULTS[key] and len(problems) == 1 and key in problems[0]
 
 
 # ---- what people see ---------------------------------------------------------------------------

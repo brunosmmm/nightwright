@@ -87,6 +87,7 @@ class RunRequest:
     # SPEC-0827, claude: the settings sources the run loads ("" is none) and no MCP server
     setting_sources: str | None = None
     strict_mcp: bool = False
+    disallowed_tools: tuple[str, ...] = ()      # SPEC-0827: deny rules, over the allow rules
 
 
 # SPEC-0556: backends whose persona sessions may be resumed, each only after a real resume was
@@ -244,6 +245,8 @@ def build_argv(req: RunRequest, stream: bool = True) -> list[str]:
         argv += ["--setting-sources", req.setting_sources]
     if req.strict_mcp and "--strict-mcp-config" not in argv:
         argv.append("--strict-mcp-config")
+    for tool in req.disallowed_tools:
+        argv += ["--disallowedTools", tool]
     return argv
 
 
@@ -634,6 +637,8 @@ def _request_doc(req: RunRequest, started_at: str) -> dict:
         doc["setting_sources"] = req.setting_sources
     if req.strict_mcp:
         doc["strict_mcp"] = True
+    if req.disallowed_tools:
+        doc["disallowed_tools"] = list(req.disallowed_tools)
     return doc
 
 
@@ -660,7 +665,8 @@ def rebuild_request(run_dir, *, budget: float | None = None) -> RunRequest:
         effort_clamped_from=doc.get("effort_clamped_from"),
         fresh_prompt=_fresh_prompt(run_dir), **session_fields(doc),
         tools=tuple(doc.get("tools") or ()), setting_sources=doc.get("setting_sources"),
-        strict_mcp=bool(doc.get("strict_mcp")))
+        strict_mcp=bool(doc.get("strict_mcp")),
+        disallowed_tools=tuple(doc.get("disallowed_tools") or ()))
 
 
 def _fresh_prompt(run_dir: Path) -> str | None:

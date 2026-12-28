@@ -7276,6 +7276,7 @@ class StepPool:
         self.ordering_failed: str | None = None    # SPEC-0751: the change key that failed
         self.check: dict | None = None             # SPEC-0827: the post-merge check in flight
         self.code_sha: str | None = None           # SPEC-0827: the code the runner runs
+        self.watch_root = None                     # SPEC-0827: the checkout it re-execs on
         self.last_tick = False                     # SPEC-0827: the loop exits after this tick
 
     def hooks(self, run_dir=None, phase: str = "spawning") -> RunHooks:
@@ -11004,6 +11005,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
         exec_blocked = False                              # SPEC-0226: user config invalid this tick
         pool = StepPool()                                 # SPEC-0213: flights outlive ticks
         pool.code_sha = started_sha                       # SPEC-0827
+        pool.watch_root = watch_root if code_sha else None
         _LAST_POOL = pool
         watch = ConfigWatch(cfg, config_loader) if config_loader else None
         slots = _SlotWatch(cfg, pool)

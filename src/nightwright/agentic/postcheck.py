@@ -39,6 +39,10 @@ ALLOWED = ("Read", "Grep", "Glob", *(f"Bash({c}:*)" for c in (
     "nw queue list", "nw queue events", "nw idea show", "nw idea list", "nw spec lint",
     "nw workers list", "nw doctor", "journalctl --user", "systemctl --user status")),
     "Bash(uv run pytest tests/*)", "Bash(uv run pytest -q tests/*)")
+# the flags of those commands that write or delete files or journals; a deny rule wins
+DENIED = tuple(f"Bash({c})" for c in (
+    "git *--output*", "journalctl *--vac*", "journalctl *--rot*", "uv run pytest *--junit*",
+    "uv run pytest *--basetemp*", "uv run pytest *--log-file*"))
 OUTCOMES = ("passed", "failed", "not_yet", "person_only")
 VERDICT = {"type": "object", "additionalProperties": False,
            "required": ["outcome", "evidence", "reason"],
@@ -292,7 +296,8 @@ def request(cfg, state, record, settings, run_dir: Path, *, budget: float,
         env={"NW_DATA_DIR": str(cfg.get("data_dir") or ""),
              "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), "NW_PERSONA_RUN": "1",
              **tmp_env(tmp)},
-        run_dir=run_dir, tools=TOOLS, setting_sources="", strict_mcp=True)
+        run_dir=run_dir, tools=TOOLS, setting_sources="", strict_mcp=True,
+        disallowed_tools=DENIED)
 
 
 def _run(backend, req, root, base):
@@ -372,19 +377,23 @@ def harvest(cfg, pool, *, cut: bool = False) -> None:
                   if r["key"] == key), {})
     attempts, total = int(check.get("attempts") or 0), float(check.get("cost_usd") or 0)
     cost = result.cost_usd if result else None
-    unstarted = failure is not None or (result is not None and cost is None
+    launched = (job["run_dir"] / "child.json").is_file()        # `claude` itself ran
+    interrupted = result is not None and result.interrupted
+    unstarted = failure is not None or (result is not None and cost is None and not launched
                                         and result.exit_code in (-1, 126, 127)
-                                        and not result.timed_out and not result.interrupted)
+                                        and not result.timed_out and not interrupted)
     usage = result is not None and PG.is_usage_exhausted(result)
     if usage:
         PG.note_usage(cfg, result=result)
     cut = cut and (result is None or result.interrupted or not result.verdict_ok)
-    charged = cost if cost is not None else 0.0 if unstarted and not cut else job["budget"]
+    never = interrupted and not launched            # cut before there was anything to pay for
+    charged = cost if cost is not None else \
+        0.0 if never or (unstarted and not cut) else job["budget"]
     _add_spend(cfg, job["date"], charged - job["budget"])
     total = round(total + charged, 6)
     fields = {"cost_usd": total, "reserved_usd": 0.0, "result": None}
-    if cut or usage or unstarted or (result is not None and result.interrupted):
-        outcome = "cut" if cut or (result and result.interrupted) else \
+    if cut or usage or unstarted or interrupted:
+        outcome = "cut" if cut or interrupted else \
             "usage_limit" if usage else "not_started"
         fields.update(state="waiting", reason={
             "cut": "the runner ended the run", "usage_limit": "usage limit",
@@ -392,6 +401,8 @@ def harvest(cfg, pool, *, cut: bool = False) -> None:
         if outcome == "not_started":            # no attempt, but not again in the next tick
             fields["next_at"] = (_now() + dt.timedelta(
                 hours=settings["retry_hours"])).isoformat(timespec="seconds")
+        if total >= settings["check_usd"]:      # no attempt, but nothing left to run it with
+            fields.update(state="stopped", next_at=None)
     else:
         outcome, evidence, reason, hours = _verdict(result)
         attempts += 1
@@ -558,6 +569,10 @@ def step(cfg, pool, *, may_start: bool, wait: bool = False, runner=None) -> None
         record(cfg)
         if not may_start or pool.check or _paused(cfg):
             return
+        if pool.watch_root:     # the loop is about to drain and would end the run at once
+            _head, changed = CW.code_changes(pool.watch_root, pool.code_sha)
+            if changed is None or changed:
+                return
         code_root = CW.code_checkout()
         code_sha = pool.code_sha or (
             git.rev_parse(code_root) if code_root else None)
@@ -586,9 +601,9 @@ def view(cfg, state: dict, key: str | None = None) -> list[dict]:
         check = r.get("check") or {}
         what, reason = check.get("state") or "waiting", check.get("reason") or ""
         done = "passed" if r.get("passed") else "failed" if r.get("failed") else None
-        if done and not check:
-            what = "recorded"
-            reason = done
+        if done:                                # also over an older state: recorded by hand
+            if what != "recorded":
+                what, reason = "recorded", done
         elif what == "waiting":
             code_root = CW.code_checkout()
             try:
@@ -601,7 +616,7 @@ def view(cfg, state: dict, key: str | None = None) -> list[dict]:
                     "spec_id": state.get("spec_id"), "state": what,
                     "reason": PM.one_line(reason), "attempts": int(check.get("attempts") or 0),
                     "cost_usd": float(check.get("cost_usd") or 0),
-                    "next_at": check.get("next_at")})
+                    "next_at": None if done else check.get("next_at")})
     return out
 
 

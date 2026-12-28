@@ -22,6 +22,7 @@ HANDOVER_ENV = "NW_RUNNER_LEASE_FD"
 LOOP_KEYS = ("tick_at", "poll_interval_s", "in_flight", "slot_freed_at", "busy",
              "busy_ended_at", "slots_full_at", "agent_flights", "progress_at", "last_tick_s", "ticks",
              "code_sha",                                         # SPEC-0375
+             "watched_sha",                                      # SPEC-0827: docs-only advance
              "credentials")                      # SPEC-0487: {VAR: status}, never a value
 
 

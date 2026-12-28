@@ -300,6 +300,9 @@ spending counter of the runner, not a kind of record.
 - After the second gate, the own-map pin in `tests/test_system_map.py` was updated for the
   `Post-merge checks` part; that file and `tests/test_picture_notes.py`: 234 passed;
   `tests/test_dashboard_layout.py` passed on a worker.
+- After the review, with its fixes and tests: `tests/test_postmerge_run_e2e.py` with
+  `tests/test_postmerge_checks.py`, then with `tests/test_agentic_lease.py`, all passed. A third
+  haiku call of the real `claude`: `git log` ran, `git log --output=` was denied.
 - `python3 tools/test_tiers.py --check`, `python3 tools/spec_lint.py` and
   `python3 tools/system_map.py` pass. The affected tests were left to gating.
 - Two haiku calls of the real `claude` with the argv `build_argv` makes (a throwaway repository):
@@ -310,20 +313,29 @@ Criteria (all in `tests/test_postmerge_run_e2e.py`):
 - AC2: `test_failed_files_one_unqueued_bug`
 - AC3: `test_room_for_a_check`, `test_a_tick_that_may_not_start`,
   `test_a_stopping_runner_terminates_the_run`,
-  `test_a_draining_runner_terminates_the_run_before_the_exec`
+  `test_a_draining_runner_terminates_the_run_before_the_exec`,
+  `test_two_due_records_start_one_run`, `test_no_check_starts_once_the_runners_code_has_moved`,
+  `test_the_loop_starts_no_check_in_the_tick_that_moved_its_code`
 - AC4: `test_an_error_records_no_result`, `test_failed_files_one_unqueued_bug`,
   `test_an_exception_in_the_step_costs_the_tick_nothing`
 - AC5: `test_recording_waits_then_runs_no_second_agent`
-- AC6: `test_due_rules`, `test_docs_only_commits_advance_the_running_code`
+- AC6: `test_due_rules`, `test_docs_only_commits_advance_the_running_code`,
+  `test_the_view_uses_the_watched_code`
 - AC7: `test_the_request_is_limited_and_its_worktree_removed`,
   `test_a_default_request_has_none_of_the_new_flags`
 - AC8: `test_not_yet_backs_off_and_stops`, `test_person_only_never_runs_again`
 - AC9: `test_an_error_records_no_result`, `test_an_unreported_cost_counts_the_reservation`,
   `test_runs_that_count_no_attempt`, `test_the_daily_cap_is_one_for_all_projects`,
-  `test_a_running_record_of_a_dead_runner_is_reset`
+  `test_a_running_record_of_a_dead_runner_is_reset`,
+  `test_uncounted_runs_that_use_up_check_usd_stop_the_check`,
+  `test_a_run_cut_before_claude_ran_costs_nothing`, `test_a_launched_run_that_vanished_is_charged`
 - AC10: `test_settings_precedence`, `test_the_project_file_sets_only_enabled`,
-  `test_this_repo_turns_it_on_and_the_default_is_off`
-- AC11: `test_show_and_dashboard_carry_the_facts`, `test_the_pages_print_the_facts`
+  `test_this_repo_turns_it_on_and_the_default_is_off`,
+  `test_a_bad_value_is_reported_and_counts_as_the_default`
+- AC11: `test_show_and_dashboard_carry_the_facts`, `test_the_pages_print_the_facts`,
+  `test_the_view_shows_a_result_over_an_older_state`
+- Order of due checks: `test_due_order_is_next_time_else_merge_time_then_number`; a record that
+  cannot be read: `test_a_broken_record_is_skipped_and_journaled`
 
 ### As shipped (2026-12-28)
 
@@ -336,7 +348,14 @@ Criteria (all in `tests/test_postmerge_run_e2e.py`):
 - The runner publishes `watched_sha` in its lease when its code advances without a restart;
   `nw campaign show` and the dashboard compare with it.
 - The run page's lines are built in `runpage.js` and drawn by `app.js` in the header.
-- The allow list also holds `uv run pytest -q tests/*`.
+- The allow list also holds `uv run pytest -q tests/*`. Deny rules (`--disallowedTools`, a new
+  `RunRequest` field) refuse the flags of the allowed commands that write or delete:
+  `git ... --output`, `journalctl` `--vacuum-*` and `--rotate`, pytest `--junitxml`,
+  `--basetemp` and `--log-file`.
+- No check starts in a tick after which the runner's watched code has moved, or cannot be
+  compared: the drain would end the run at once.
+- A run cut before `claude` ran (no `child.json`) costs nothing and releases the reservation.
+- `watched_sha` is one of the lease status keys.
 - From the merge until the re-exec, the old runner does not know the `post_merge_checks` key in
   `.nw/project.yaml`: a Meta-Tools step in that time can park `config_invalid`, which resumes by
   itself once the new code loads it (SPEC-0194).
