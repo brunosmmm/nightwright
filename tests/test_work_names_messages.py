@@ -331,7 +331,7 @@ def test_json_outputs_carry_no_names(store):
     listed = json.loads(_run("escalations", "list", "--json"))["escalations"]
     assert all(r.pop("identity")["spec_id"] == "SPEC-0655" for r in listed)     # SPEC-0729
     assert listed == ESC.list_all(store.cfg, "open")                            # never stored
-    assert set(ESC.list_all(store.cfg, "open")[0]) == set(_esc(store))
+    assert set(ESC.list_all(store.cfg, "open")[0]) == set(_esc(store, carrier="conductor"))
 
 
 # ---- campaigns with no readable state ------------------------------------------------------------

@@ -204,7 +204,8 @@ refused for its status, as records without a campaign are.
 
 `uv run pytest -q` on `tests/test_agentic_escalations.py`, `tests/test_agentic_escalations_cli.py`,
 `tests/test_dashboard_inbox.py`, `tests/test_skills.py`, `tests/test_dashboard_answers.py` and
-`tests/test_worker_job_retry.py`: all pass. `python3 tools/spec_lint.py` and
+`tests/test_worker_job_retry.py`: all pass. After the first gate run,
+`tests/test_work_names_messages.py` (one outdated assertion fixed): all pass. `python3 tools/spec_lint.py` and
 `python3 tools/test_tiers.py --check` pass. No manual verification. The affected tests are left to
 gating.
 
@@ -228,7 +229,9 @@ gating.
 ### As shipped
 
 Built to the Design, with no deviation. `tests/test_dashboard_answers.py` and
-`tests/test_worker_job_retry.py` changed only to follow the new `unapplied(cfg, rec)` signature. The dashboard inbox fixture already holds a
+`tests/test_worker_job_retry.py` changed only to follow the new `unapplied(cfg, rec)` signature. One assertion in
+`tests/test_work_names_messages.py` now expects `carrier: conductor` on an older open campaign
+record, which `read` fills in. The dashboard inbox fixture already holds a
 campaign still parked on its answer, so its awaiting-apply test now lists that one too.
 
 ## Rollout / migration
