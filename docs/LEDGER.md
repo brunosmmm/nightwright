@@ -274,7 +274,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0430](./specs/0430-dashboard-campaign-drilldown-ledger-timeline.md) Dashboard campaign drilldown: ledger timeline, current run and live run tail from stream.jsonl — done
   - [x] [SPEC-0432](./specs/0432-dashboard-default-bind-loopback-always-plus-the.md) Dashboard default bind: loopback always plus the tailnet address whenever one exists — done
   - [x] [SPEC-0434](./specs/0434-dashboard-page-survives-restarts-answers-land.md) Dashboard page: answers land at once, the page survives server restarts, the data stamp is truthful — done
-  - [ ] [SPEC-0836](./specs/0836-phone-notifications-via-web-push-over-the-tailnet.md) Notifications when a decision waits or the queue is stuck: Web Push to the phone over the tailnet, and the desktop — proposed
+  - [ ] [SPEC-0836](./specs/0836-phone-notifications-via-web-push-over-the-tailnet.md) Notifications when a decision waits or the queue is stuck: Web Push to the phone over the tailnet, and the desktop — accepted
 - **[SPEC-0405](./specs/0405-rich-queue-tui-prioritized-live-queue-campaign.md) — Rich queue TUI: prioritized live queue, campaign detail popup, closed-campaign history and a cross-campaign findings and decisions browser over one shared history layer** · accepted · (14/15 done · 7 breakdown open)
   - [x] [SPEC-0406](./specs/0406-shared-campaign-history-data-layer-nw-campaign.md) Shared campaign history data layer: history.py derivation, read-side schemas, campaign_export reuse and the history/records CLIs — done
   - [x] [SPEC-0407](./specs/0407-campaign-detail-popup-timeline-phase-time-and.md) Campaign detail popup shell: opener, Timeline, queue actions, polling, retire SPEC-0246 — done
@@ -485,7 +485,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0836](./specs/0836-phone-notifications-via-web-push-over-the-tailnet.md) | Notifications when a decision waits or the queue is stuck: Web Push to the phone over the tailnet, and the desktop | feature | proposed | M9: agentic workflow | 2026-12-28 |
+| [SPEC-0836](./specs/0836-phone-notifications-via-web-push-over-the-tailnet.md) | Notifications when a decision waits or the queue is stuck: Web Push to the phone over the tailnet, and the desktop | feature | accepted | M9: agentic workflow | 2026-12-28 |
 
 ## Done
 
