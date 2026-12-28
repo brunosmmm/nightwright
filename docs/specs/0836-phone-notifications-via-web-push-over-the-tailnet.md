@@ -109,20 +109,31 @@ pictures:
 - An item is due when it is past its hold and either was never sent or was last sent at least
   `agentic.escalations.remind_s` ago (`remind_s: 0` means never repeat). Gone items are dropped
   from `push/watch.json`, so one that comes back is new.
-- Phone and desktop keep separate sent times. One pass sends at most one push per device and one
-  desktop notice, however many items are due. A push counts as sent when at least one device
+- The watcher sends to a push service only while `push.enabled` is true. Disabling push keeps
+  the stored subscriptions and sends nothing. `nw dashboard push test` with push disabled sends
+  nothing, says so and exits 1.
+- Phone and desktop are two channels with separate sent times. The phone channel covers every row
+  of the table; the desktop channel covers only the park and stuck rows, never `esc:` items.
+- One pass sends at most one push per device and one desktop notice. A channel sends only if at
+  least one of its items is due. The message then describes every current item of that channel
+  that is past its hold, due or not, and all of these items get the channel's new sent time. For
+  the phone, `waiting` is the number of decision items and `stuck` is true if there is any stuck
+  item.
+- A push counts as sent when at least one device
   accepted it. With no subscription, nothing is marked sent for the phone. A failed send is
   retried no sooner than 60 s later.
-- A pass runs every `interval_s` (15 s), only if desktop notices are on or a subscription exists.
+- A pass runs every `interval_s` (15 s), only if desktop notices are on, or push is enabled and a
+  subscription exists.
   Every error is caught and logged; the server keeps serving.
 - A non-blocking lock `push/watch.lock` makes only one dashboard process send.
 - `nw serve --dashboard` starts the watcher; `make_server` does not.
 
 **Desktop** uses `notify.auto_argv` / `run_argv`. It is silent when
 `agentic.dashboard.notify.desktop` is false or `agentic.escalations.notify` is not `"auto"`
-(the human turned it off or replaced it). Escalation items are never sent to the desktop by the
-watcher. Titles: `nightwright: decision waiting` / `nightwright: the queue is stuck`; the body
-names the park or the condition.
+(the human turned it off or replaced it). The title is `nightwright: decision waiting` when the
+message has any decision item (here a park), else `nightwright: the queue is stuck`. The body
+names every park and stuck condition in the message, one per line, parks first:
+`<cid>: parked (<reason>)`, the runner check type, or `<cid>: park undecided`.
 
 ### Phone push (`webpush.py`, `push_store.py`)
 
@@ -172,8 +183,8 @@ names the park or the condition.
 - `nw dashboard status [--json]` gains `push`: enabled, secure URL or reason, subscription count,
   last successful send.
 - `nw dashboard push test` sends one test push to every subscribed device and prints node and
-  HTTP status per device, never the endpoint or keys. It exits 1 if any send fails or no device
-  is subscribed.
+  HTTP status per device, never the endpoint or keys. It exits 1 if any send fails, no device
+  is subscribed or push is disabled (then it sends nothing).
 - `docs/WORKFLOW.md` documents the settings and the one-time steps: enable MagicDNS and HTTPS
   certificates in the Tailscale admin console (the host name then appears in public Certificate
   Transparency logs), `tailscale set --operator=$USER`, open the HTTPS address, and on iPhone add
@@ -195,19 +206,19 @@ names the park or the condition.
 
 ## Acceptance criteria
 
-- [ ] With default settings there is no HTTPS listener, the header button is hidden and nothing
-      is sent to a push service.
+- [ ] With default settings, or with `push.enabled: false` and stored subscriptions, there is no
+      HTTPS listener, the header button is hidden and nothing is sent to a push service
+      (including by `push test`).
 - [ ] An open escalation, a human-owned park without an escalation, a dead or stale or silent
       runner, and an overdue conductor park with no conductor each produce a notice as in the
-      table; holds, repeat after `remind_s`, coalescing and retry follow the Design.
-- [ ] A `human_decision` campaign counts once (its escalation), and an escalation produces no
-      second desktop notice from the watcher.
-- [ ] The desktop notice is silent with `notify.desktop: false` or a non-`auto`
-      `escalations.notify`.
+      table; holds, repeat after `remind_s`, coalescing, retry, `waiting`, `stuck`, title and body
+      follow the Design. A `human_decision` campaign counts once (its escalation), an escalation
+      produces no second desktop notice from the watcher, and the desktop notice is silent with
+      `notify.desktop: false` or a non-`auto` `escalations.notify`.
 - [ ] The push body decrypts with the subscriber's keys to exactly `v`, `waiting`, `stuck`; the
       encryption reproduces the RFC 8291 section 5 example; the VAPID JWT verifies with the
-      public key, with the endpoint's origin as `aud` and an expiry under 24 h.
-- [ ] A 404 or 410 removes the subscription; other failures keep it.
+      public key, with the endpoint's origin as `aud` and an expiry under 24 h. A 404 or 410
+      removes the subscription; other failures keep it.
 - [ ] Subscribe and unsubscribe require the CSRF value and same origin, are audited without the
       full endpoint, and refuse the invalid inputs listed in Design.
 - [ ] With push enabled, the HTTPS listener serves the page and API to an allowed tailnet peer,
@@ -217,6 +228,10 @@ names the park or the condition.
       escalation is open, and changes no file outside `agentic/dashboard/`.
 - [ ] The manifest, service worker and icons are served and packaged; the header has the same
       height with the button shown as hidden at 390 px and 360 px widths.
+- [ ] The header button subscribes and unsubscribes this device; on the plain-HTTP address it
+      shows `secure_url` in the banner and on iOS outside a home-screen app it shows the
+      add-to-home-screen message; `sw.js` shows the decision, stuck and joined texts for the three
+      payload shapes, and a click focuses or opens `/`.
 - [ ] `nw dashboard push test` and `status` behave as in Design.
 - [ ] `docs/WORKFLOW.md` and the system map carry the changes above;
       `python3 tools/spec_lint.py` exits 0.
@@ -230,11 +245,17 @@ names the park or the condition.
     file modes, 404/410 pruning.
   - `tests/test_dashboard_notify.py` (`pytestmark = pytest.mark.fast`): a seeded data dir and a
     fixed clock cover every table row, hold, reminder, `remind_s: 0`, coalescing, retry,
-    no-subscription, desktop off modes, the lock, and no write outside `agentic/dashboard/`.
+    no-subscription, desktop off modes, push disabled with stored subscriptions (nothing sent,
+    subscriptions kept), `waiting`, `stuck`, title and body for a pass with old and new items of
+    both kinds, the lock, and no write outside `agentic/dashboard/`.
   - `tests/test_dashboard_push.py` (`pytestmark = pytest.mark.fast`): in-process server with real
     sockets: key, subscribe, unsubscribe, refusals, audit, defaults, assets and CSP, HTTPS
     listener (self-signed certificate, injected whois gate and address, failing cert command),
-    `status` and `push test`.
+    `status` and `push test` (also with push disabled and stored subscriptions).
+  - `tests/test_dashboard_push_page.py` (`pytestmark = pytest.mark.fast`): runs `push.js` and
+    `sw.js` under node (as `tests/test_dashboard_page.py` runs page scripts) with stubbed browser
+    APIs: subscribe and unsubscribe, the `secure_url` banner, the add-to-home-screen message, the
+    three notification texts, and a click that focuses or opens `/`.
   - `tests/test_dashboard_push_e2e.py` (`pytestmark = pytest.mark.integration`): start
     `nw serve --dashboard --bind 127.0.0.1:0` as a subprocess with push enabled, `interval_s`
     small, desktop off, an open escalation and a seeded subscription pointing at a local fake push
