@@ -2,7 +2,7 @@
 id: SPEC-0853
 title: "Note the skills of a plugin loaded from a zip file or a URL"
 short_title: "Note skills of zip and URL plugins"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-28
@@ -234,6 +234,10 @@ valid. A skill loaded before the merge was not noted and is not announced.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC9 — pending — IDEA-2086-20261228-b16b — (no person needed) run `claude -p --plugin-dir <scratch>.zip` with the prompt `/<plugin>:<skill>` and see the entry with `source` `unpacked` in the session's record under `agentic/skill_loads/`; change the text, build the zip again, resume with `claude -p --resume <id> --plugin-dir <scratch>.zip --allowedTools 'Bash(nw *)'` asking it to run `nw next`, and see the line. Repeat with `--plugin-url` served by `python3 -m http.server` on `127.0.0.1`.
 
 ## Definition of done
 
