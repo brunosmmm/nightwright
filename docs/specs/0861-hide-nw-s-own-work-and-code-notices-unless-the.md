@@ -203,6 +203,11 @@ fail without the wrap rule. The affected tests and the other tiers are left to t
 - AC12: `L::test_the_update_sentence_is_whole_on_a_phone`.
 - Setting and rebuild: `I::test_the_setting_is_only_the_yaml_boolean`, `I::test_a_build_made_with_the_other_value_is_rebuilt`.
 
+After the first gate run: `tests/test_assoc.py` (its `test_cli_projects_empty` expects nw's project, so it now sets
+`develops_nw`), `test_docs_readme_front_door.py`, `test_docs_product_reference.py` and `test_get_started_guide_e2e.py`
+passed. The README note is a comment in its config block, which keeps the file within its 120 lines. Other test files
+were checked for the same pattern by reading them; the affected selection is left to the queue's gates.
+
 ### As shipped
 
 - A failing `Meta-Tools` main shows in `main.red` and `main.projects` while the project has a live campaign or an open
@@ -215,7 +220,7 @@ fail without the wrap rule. The affected tests and the other tiers are left to t
 - After a change of the setting, a saved ideas build is served until the startup rebuild ends.
 - The update sentence wraps in the header on a phone instead of being cut.
 - `develops_nw: True` went into the shared test fixtures (`identity_fixtures.Store`, `dashboard_data.make_cfg`,
-  `test_agentic_e2e.make_cfg`). Two assertions changed with the behavior: `test_summary` counts 4 open ideas, not 2,
+  `test_agentic_e2e.make_cfg`) and into the tests with their own config that expect nw's project. Two assertions changed with the behavior: `test_summary` counts 4 open ideas, not 2,
   because the total now covers every shown project; the snapshot's `health` keys include `develops_nw`.
 
 ## Rollout / migration

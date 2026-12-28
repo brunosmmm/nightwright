@@ -228,6 +228,7 @@ def test_cli_projects_lists_known_buckets(tmp_path, monkeypatch):
 
 def test_cli_projects_empty(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
+    cfg["develops_nw"] = True               # SPEC-0861: nw's own project is listed
     import nightwright.cli as cli_mod
     monkeypatch.setattr(cli_mod, "load_config", lambda: cfg)
     r = CliRunner().invoke(cli, ["projects"])
