@@ -2,9 +2,10 @@
 id: SPEC-0824
 title: "Order scout tests: a scout thread left by another test no longer fails them"
 short_title: "Stop the order scout tests flaking"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2008
 parent: none
 kind: feature
