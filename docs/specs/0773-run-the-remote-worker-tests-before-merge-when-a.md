@@ -145,7 +145,7 @@ sentence. No nightwright source changes, and no new config keys.
       excludes `remote`.
 - [x] `AGENTS.md` names `remote` among the suites that pass at the close gate, and only `perf` as
       cadence-only.
-- [ ] (post-merge) The first close of a code change after this merges runs `pytest-remote` green in
+- [x] (post-merge) The first close of a code change after this merges runs `pytest-remote` green in
       the worker job, and no suite in that job takes more than 260 s. Check: read that campaign's
       close `gate` event and compare the `duration_s` of each suite.
 
@@ -187,11 +187,11 @@ None.
 
 ## Post-merge checks
 
-- AC7 — pending — IDEA-1852-20261227-f983 — read that campaign's close `gate` event and compare the `duration_s` of each suite.
+- AC7 — passed 2026-12-28 — IDEA-1852-20261227-f983 — read that campaign's close `gate` event and compare the `duration_s` of each suite. — evidence: The spec's own campaign (IDEA-1852-20261227-f983) merged at 2026-12-27T09:51:15 and its close gate did not run pytest-remote. That gate was built from the pre-merge config, and its pytest-integration suite took 470 s. So the criterion points at the first later close of a code change. The first close after the merge is IDEA-1859-20261227-f9d7 (ledger seq 126, 2026-12-27T10:03:13). No other campaign closed between 09:51:15 and 10:03:13. Its close event has gates_seq 3 and target_sha b657c1937e4a90092a79189a2ccc3f8bc542ced4, which is this spec's merge commit. The code change is under src/ (src/nightwright/agentic/dashboard/static/theme.js). Gate event seq 125 (gate_seq 3, ok: true, started 09:59:39, after the merge) has these suite durations: - spec-lint: 2.3 s - docs-tests: 14.2 s - pytest: 174.2 s - pytest-tui: 150.2 s - pytest-integration: 204.8 s - pytest-remote: 185.9 s, ok: true, exit_code 0 The longest suite is 204.8 s, under 260 s, and pytest-remote passed.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
