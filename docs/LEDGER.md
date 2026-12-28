@@ -440,7 +440,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0800](./specs/0800-pictures-in-specs-step-3b-the-dashboard-shows-a.md) Pictures in specs, step 3b: the dashboard shows a project's system map — done
   - [x] [SPEC-0801](./specs/0801-pictures-on-a-phone-start-too-far-right-and-are.md) Pictures on a phone start at the left edge and are not cut off — done
   - [x] [SPEC-0805](./specs/0805-system-map-place-the-boxes-as-in-the-approved.md) System map: place the boxes as in the approved mockup — done
-  - [x] [SPEC-0808](./specs/0808-stored-data-view-of-the-whole-system.md) Stored data view of the whole system — done (pending post-merge: AC11)
+  - [x] [SPEC-0808](./specs/0808-stored-data-view-of-the-whole-system.md) Stored data view of the whole system — done
 
 ## Active & planned
 
@@ -1199,7 +1199,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0805](./specs/0805-system-map-place-the-boxes-as-in-the-approved.md) | System map: place the boxes as in the approved mockup | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0806](./specs/0806-dependency-cache-for-python-virtual-environments.md) | Dependency cache for Python virtual environments | feature | done (pending post-merge: AC9) | — | 2026-12-27 |
 | [SPEC-0807](./specs/0807-a-child-idea-in-another-project-than-its-epic.md) | A child idea in another project than its epic gets a spec | feature | done | — | 2026-12-27 |
-| [SPEC-0808](./specs/0808-stored-data-view-of-the-whole-system.md) | Stored data view of the whole system | feature | done (pending post-merge: AC11) | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0808](./specs/0808-stored-data-view-of-the-whole-system.md) | Stored data view of the whole system | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0810](./specs/0810-a-passed-post-merge-check-leaves-its-idea-open.md) | A passed post-merge check closes its idea and releases what waits for it | feature | done | — | 2026-12-27 |
 | [SPEC-0811](./specs/0811-turn-on-the-dependency-cache-for-nightwright.md) | Turn on the dependency cache for nightwright | feature | done (pending post-merge: AC5) | — | 2026-12-27 |
 | [SPEC-0814](./specs/0814-accept-a-qualified-parent-in-other-repos-linters.md) | No other project has a spec linter to widen for a qualified parent | feature | done | — | 2026-12-27 |

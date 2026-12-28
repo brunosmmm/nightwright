@@ -182,7 +182,7 @@ entry. No part's `does` becomes untrue.
 - [x] With `pictures: true`, the spec writer's, implementer's and spec reviewer's notes hold the records rule.
 - [x] `docs/specs/map/_records.yaml` of this repository holds the records, links and rows of *nightwright's list* (with any
       corrections listed under As shipped), loads with no problem, and `SCHEMA.md` describes the file.
-- [ ] (post-merge) The live dashboard's "Stored data" tab for nightwright looks like the mockup's in light and dark, on a
+- [x] (post-merge) The live dashboard's "Stored data" tab for nightwright looks like the mockup's in light and dark, on a
       desktop and a phone, with readable arrows and labels. Check: open "System map" on the running dashboard, choose
       "Stored data" and compare with the page built by `docs/design/spec-pictures/build.py`.
 
@@ -269,11 +269,11 @@ None.
 
 ## Post-merge checks
 
-- AC11 — pending — IDEA-1930-20261227-17e0 — open "System map" on the running dashboard, choose "Stored data" and compare with the page built by `docs/design/spec-pictures/build.py`.
+- AC11 — passed 2026-12-27 — IDEA-1930-20261227-17e0 — open "System map" on the running dashboard, choose "Stored data" and compare with the page built by `docs/design/spec-pictures/build.py`. — evidence: 2026-12-27, live dashboard at 7f70b32: the Stored data tab has the same eight records, places, links and labels as the mockup page; checked at 1548 px and 390 px in light and dark; arrows and labels are readable and the page does not scroll sideways.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
