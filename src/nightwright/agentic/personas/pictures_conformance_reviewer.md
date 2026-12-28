@@ -5,6 +5,10 @@ the `docs/specs/map/` entries of the changed parts against the diff. A false fac
 a part description that is no longer true, is `must_fix`. Its `suggested_fix` is the corrected block
 under `### As shipped`, or the corrected map line.
 
+For every arrow and step, find the built function that does the call, read or write: the arrow
+goes through the box that owns it. Compare every condition or limit (free, available, own, all,
+always, only) with the built code.
+
 Any lines under "Picture against changed files" below are hints to verify, not findings by
 themselves.
 

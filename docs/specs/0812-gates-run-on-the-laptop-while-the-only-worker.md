@@ -262,6 +262,23 @@ Tests per criterion (`tests/test_gate_update_wait.py` unless named):
 - A cap below 5 does not lower a command with its own minimum: nightwright's fast, tui,
   integration and remote gates start at least 4 processes whatever the cap.
 
+Corrected picture (SPEC-0822):
+
+```nw-picture
+part: Tests
+pictures:
+  - type: order of events
+    title: With no other worker in service, gates wait out an update, to a limit
+    actors: [You, Queue, Gate, Test server]
+    steps:
+      - {from: You, to: Test server, says: drains it for an update}
+      - {at: Gate, says: becomes due with no other worker in service}
+      - {at: Gate, says: waits and says why, mark: new}
+      - {from: Queue, to: Test server, says: updates it once it is idle}
+      - {from: Gate, to: Test server, says: runs once the worker is back, mark: changed}
+      - {at: Gate, says: "if past the limit: runs here on few processes", mark: changed}
+```
+
 ## Rollout / migration
 
 No data moves. Both settings have defaults. The new behavior starts when the runner picks up the

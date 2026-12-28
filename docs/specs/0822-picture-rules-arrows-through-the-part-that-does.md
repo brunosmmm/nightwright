@@ -2,7 +2,7 @@
 id: SPEC-0822
 title: "Picture rules: arrows through the part that does the work, and exact words for conditions"
 short_title: "Picture rules: arrows and words"
-status: accepted
+status: in-progress
 owner: user
 kind: feature
 created: 2026-12-27
@@ -101,16 +101,16 @@ Their other arrows already go to the part that does the work.
 
 ## Acceptance criteria
 
-- [ ] `picture_rules.md` tells the reader to find, for each arrow and each step between two actors, the function that does
+- [x] `picture_rules.md` tells the reader to find, for each arrow and each step between two actors, the function that does
       the call, read or write, and to route the arrow through the box of the picture that owns that function.
-- [ ] `picture_rules.md` tells the reader to compare each condition or limit in a title or text with the code or the spec,
+- [x] `picture_rules.md` tells the reader to compare each condition or limit in a title or text with the code or the spec,
       and names free, available, own, all, always and only.
-- [ ] `picture_rules.md` has at most 87 lines.
-- [ ] The spec reviewer's and the conformance reviewer's picture notes each ask for both checks.
-- [ ] The effective picture of SPEC-0804 has no arrow from Worker clean-up to Saved installs and has one from Worker
+- [x] `picture_rules.md` has at most 87 lines.
+- [x] The spec reviewer's and the conformance reviewer's picture notes each ask for both checks.
+- [x] The effective picture of SPEC-0804 has no arrow from Worker clean-up to Saved installs and has one from Worker
       clean-up to Dependency cache.
-- [ ] The effective picture of SPEC-0812 says "in service" in its title and in the step where the gate becomes due.
-- [ ] The effective picture of SPEC-0798 says that agent jobs get a limit and share the slots, not that they have own
+- [x] The effective picture of SPEC-0812 says "in service" in its title and in the step where the gate becomes due.
+- [x] The effective picture of SPEC-0798 says that agent jobs get a limit and share the slots, not that they have own
       slots.
 - [ ] (post-merge) Of the first 10 specs with pictures written and reviewed through the normal steps after this spec is
       merged, at least 8 need no correction after review. Check: a separate agent that did not write or review them checks
@@ -130,6 +130,21 @@ Their other arrows already go to the part that does the work.
   - `python3 tools/spec_lint.py` and `python3 tools/test_tiers.py --check` exit 0.
 - **Regression guard:** the existing tests of `tests/test_picture_notes.py` pass unchanged, and the project's gates pass.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_picture_notes.py`: 61 passed, the earlier tests unchanged.
+- `wc -l src/nightwright/agentic/personas/picture_rules.md`: 87. No line is longer than the longest one before.
+- `nightwright.pictures.read` on SPEC-0798, SPEC-0804 and SPEC-0812: no problem, and each returns the corrected picture.
+- `python3 tools/test_tiers.py --check`, `python3 tools/spec_lint.py --write-ledger` and
+  `python3 tools/spec_lint.py`: exit 0.
+- The affected tests were left to gating.
+- Tests per criterion, all in `tests/test_picture_notes.py`:
+  - AC1, AC2, AC3, AC4: `::test_the_rules_and_both_reviewers_ask_for_the_arrow_and_word_checks`
+  - AC5: `::test_the_effective_picture_of_spec_0804_trims_through_the_dependency_cache`
+  - AC6: `::test_the_effective_picture_of_spec_0812_says_in_service`
+  - AC7: `::test_the_effective_picture_of_spec_0798_says_agent_jobs_share_the_slots`
+  - AC8 is checked after merge.
+
 ## Rollout / migration
 
 No data moves. After merge, the prompts of projects with pictures on hold the new text. The first 10 specs with pictures
@@ -142,10 +157,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

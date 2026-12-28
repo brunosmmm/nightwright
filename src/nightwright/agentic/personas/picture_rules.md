@@ -31,9 +31,14 @@ one. The system map is in `docs/specs/map/`.
    but what is true ("The spec writer keeps working while nw restarts"). Check it against the
    Non-goals and the exceptions: "every", "always", "now" and "until" are usually too wide.
 6. Every fact is in the spec or in the code that was looked at. A picture draws what was built:
-   read "As shipped" if the spec has it.
+   read "As shipped" if the spec has it. Compare each condition or limit in a title or text (free,
+   available, own, all, always, only) with the one in the code or the spec: a busy worker is still
+   in service, but not free.
 7. Every part and step that the work adds or changes is marked. An arrow is a direct call, read or
-   write, not a shortcut past a part in between. One thing has one name in both pictures.
+   write, not a shortcut past a part in between. For each arrow, and each step from one actor to
+   another, find the function that does the call, read or write (for unbuilt work, the one the
+   spec's Design names). If it belongs to another box of the picture, the arrow goes through that
+   box. One thing has one name in both pictures.
 8. If the work is off by default, applies only to some cases or is not used yet, a text in the
    picture says so.
 9. Names and texts are plain words. A file name appears only in `file`, which may be a folder. No

@@ -351,3 +351,59 @@ def test_what_cannot_be_read_is_not_compared_and_does_not_raise(tmp_path, monkey
         args["spec_path"].write_bytes(b"\xff\xfe")
     note = PN.note("conformance_reviewer", tmp_path, **args)
     assert _listed(note) == [NOT_COMPARED]
+
+
+# ---- arrows and words (SPEC-0822) -----------------------------------------------------------
+
+WORDS = "(free, available, own, all, always, only)"
+
+
+def test_the_rules_and_both_reviewers_ask_for_the_arrow_and_word_checks():
+    text = _read("picture_rules.md")
+    rules = _flat(text)
+    assert ("For each arrow, and each step from one actor to another, find the function that does "
+            "the call, read or write (for unbuilt work, the one the spec's Design names). If it "
+            "belongs to another box of the picture, the arrow goes through that box.") in rules
+    assert (f"Compare each condition or limit in a title or text {WORDS} with the one in the code "
+            "or the spec") in rules
+    assert len(text.splitlines()) <= 87
+    reviewer = _flat(_read("pictures_spec_reviewer.md"))
+    assert ("For every arrow and step, find the function that does the call, read or write, and "
+            "check that the arrow goes through the box that owns it.") in reviewer
+    assert f"Compare every condition or limit {WORDS} with the one in the code or the spec" in reviewer
+    # the `major` sentence still closes the list, so it covers the new bullet
+    assert reviewer.index(WORDS) < reviewer.index("Each failure is a `major` finding")
+    conformance = _flat(_read("pictures_conformance_reviewer.md"))
+    assert ("For every arrow and step, find the built function that does the call, read or write: "
+            "the arrow goes through the box that owns it.") in conformance
+    assert f"Compare every condition or limit {WORDS} with the built code." in conformance
+
+
+def _effective(number):
+    specs = Path(__file__).resolve().parents[1] / "docs" / "specs"
+    [path] = specs.glob(f"{number}-*.md")
+    content, problems = PIC.read(path.read_text(encoding="utf-8"))
+    assert problems == []
+    [picture] = content["pictures"]
+    return picture
+
+
+def test_the_effective_picture_of_spec_0804_trims_through_the_dependency_cache():
+    links = [tuple(link) for link in _effective("0804")["links"]]
+    ends = [link[:2] for link in links]
+    assert ("Worker clean-up", "Saved installs") not in ends
+    assert ("Worker clean-up", "Dependency cache", "asks to trim") in links
+    assert ("Dependency cache", "Saved installs", "reads, writes, trims") in links
+
+
+def test_the_effective_picture_of_spec_0812_says_in_service():
+    picture = _effective("0812")
+    assert picture["title"] == "With no other worker in service, gates wait out an update, to a limit"
+    said = [step["says"] for step in picture["steps"]]
+    assert "becomes due with no other worker in service" in said
+    assert not any("free" in says for says in said)
+
+
+def test_the_effective_picture_of_spec_0798_says_agent_jobs_share_the_slots():
+    says = {part["name"]: part.get("says") for part in _effective("0798")["parts"]}
+    assert says["Tests"] == "Snapshots the files; agent jobs get a limit, share slots"

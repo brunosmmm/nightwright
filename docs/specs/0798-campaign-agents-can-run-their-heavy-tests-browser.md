@@ -339,6 +339,25 @@ Tests per criterion (`A` = `tests/test_agentic_agent_tests.py`, `R` =
   agent jobs hold worker slots, an official gate may run on this computer.
   `agentic.gate_jobs.agent.max_running` lowers the share.
 
+Corrected picture (SPEC-0822):
+
+```nw-picture
+part: Tests
+pictures:
+  - type: design change
+    title: Where turned on, coding agents can run heavy tests on the server
+    inside: system
+    parts:
+      - {name: Agent runs, mark: changed, says: "Told which tests to send, if turned on"}
+      - {name: Command line and terminal app, mark: changed, says: "New command for an agent's test run"}
+      - {name: Tests, mark: changed, says: "Snapshots the files; agent jobs get a limit, share slots"}
+      - {name: Test server}
+    links:
+      - [Agent runs, Command line and terminal app, asks to test]
+      - [Command line and terminal app, Tests, starts a job]
+      - [Tests, Test server, sends jobs]
+```
+
 ## Rollout / migration
 
 1. Merge. No project has the block, so nothing changes.

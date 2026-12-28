@@ -287,6 +287,25 @@ Details the Design did not fix:
   of the helper's step-log lines, and `tests/test_system_map.py` expects the `Dependency cache`
   part under `Tests`.
 
+Corrected picture (SPEC-0822):
+
+```nw-picture
+part: Tests
+pictures:
+  - type: design change
+    title: Where turned on, agent test jobs reuse a server's saved installs
+    inside: Tests
+    parts:
+      - {name: Agent test job, mark: changed, says: "Looks for saved packages before installing"}
+      - {name: Dependency cache, mark: new, says: "Restores, saves and removes saved installs", file: dep_cache.py}
+      - {name: Saved installs, mark: new, says: "Kept on each server, old ones removed"}
+      - {name: Worker clean-up, mark: changed, says: "Also has old saved installs removed"}
+    links:
+      - [Agent test job, Dependency cache, asks]
+      - [Dependency cache, Saved installs, "reads, writes, trims"]
+      - [Worker clean-up, Dependency cache, asks to trim]
+```
+
 ## Rollout / migration
 
 Off until a project adds `agent_tests.cache`. A runner or coordinator that predates the key
