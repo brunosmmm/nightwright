@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from click.testing import CliRunner
 
+from nightwright import completion as C_
 from nightwright.agentic import queue as Q
 from nightwright.agentic import runner as R
 from nightwright.agentic import schemas as SCH
@@ -273,3 +274,28 @@ def test_switched_off_project_is_named(env):
     assert out["suggestions"] == [] and out["counts"]["unchecked"] == 0
     assert out["problems"] == [f"{PROJECT} is not suggested for: switched off in "
                                "agentic.suggest.projects"]
+
+
+def test_key_completion_reads_only(env):
+    env.answers(answer())
+    make_idle(env.cfg)
+    tick(env)
+    ctx = SimpleNamespace(obj=env.cfg, parent=None)
+
+    def offered(completer, incomplete=""):
+        return [item.value for item in completer(ctx, None, incomplete)]
+
+    group = cli.commands["queue"].commands["suggest"]
+    for name, completer in (("hide", C_.complete_suggestion),
+                            ("unhide", C_.complete_hidden_suggestion)):
+        assert group.commands[name].params[0]._custom_shell_complete is completer
+    before = snapshot(env.tmp)
+    assert offered(C_.complete_suggestion) == [env.first]
+    assert offered(C_.complete_suggestion, "nope") == []
+    assert offered(C_.complete_hidden_suggestion) == []
+    assert snapshot(env.tmp) == before
+    S.hide(env.cfg, env.first, by="human")
+    assert offered(C_.complete_suggestion) == []
+    assert offered(C_.complete_hidden_suggestion) == [env.first]
+    S.store_path(env.cfg).write_text("{nope")
+    assert offered(C_.complete_hidden_suggestion) == []

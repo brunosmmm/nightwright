@@ -406,6 +406,22 @@ def complete_project(ctx, param, incomplete):
 
 
 @_soft
+def complete_suggestion(ctx, param, incomplete):
+    """The keys of the work suggestions listed now (SPEC-0829); reads only."""
+    from .agentic.suggest import view
+    listed = view(_cfg_from_ctx(ctx))["suggestions"]
+    return _items([e["key"] for e in listed], incomplete,
+                  helps={e["key"]: e["title"] for e in listed})
+
+
+@_soft
+def complete_hidden_suggestion(ctx, param, incomplete):
+    """The keys of the hidden work suggestions (SPEC-0829)."""
+    from .agentic.suggest import load
+    return _items(sorted(load(_cfg_from_ctx(ctx))["hidden"]), incomplete)
+
+
+@_soft
 def complete_actor(ctx, param, incomplete):
     """Who a queue command acts as: `conductor`, `human` or `steward:<Project>`."""
     from .agentic.mailbox import known_addresses

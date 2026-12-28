@@ -245,7 +245,9 @@ Built to the Design; the picture above holds. Where the Design left a point open
 - The command also names projects that cannot be checked (no repository, another runner).
 - A tick that fails journals `suggest_failed` once until the error changes, not every tick.
 - A check checkout whose git registration is gone is made again.
-- `tests/test_system_map.py` lists the new part and record the Map changes add.
+- `tests/test_system_map.py` lists the new part and record the Map changes add, and
+  `tests/test_dashboard_layout.py` draws 10 stored-data boxes instead of 9 for that record.
+- `hide` and `unhide` complete their KEY in the shell (listed and hidden keys), reading only.
 
 ## Alternatives considered
 
@@ -320,6 +322,12 @@ Built to the Design; the picture above holds. Where the Design left a point open
 `tests/test_agentic_runner.py`, `tests/test_agentic_queue_visibility.py`,
 `tests/test_system_map.py` and `tests/test_test_waits.py` passed; `python3 tools/test_tiers.py
 --check` and `python3 tools/system_map.py` exit 0. The affected tests were left to gating.
+
+After the first gate run, `tests/test_completion.py`, the two suggestion test files and
+`tests/test_system_map.py` passed here (288), and `tests/test_dashboard_layout.py` with
+`tests/test_dashboard_page_logic.py` passed on a worker (GATEJOB-5347). The gate's
+`test_page_logic_under_node` failure did not come back, here or there. The key completers are covered
+by `tests/test_queue_suggest_integration.py::test_key_completion_reads_only`.
 
 - AC1: `tests/test_queue_suggest_integration.py::test_checks_only_when_idle_and_lists_without_writing`
 - AC2: `tests/test_queue_suggest.py::test_idle_clock`, `::test_busy_causes`

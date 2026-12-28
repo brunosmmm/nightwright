@@ -67,7 +67,7 @@ def attach(queue_group):
             _echo(out)
 
     @queue_suggest.command("hide")
-    @click.argument("key")
+    @click.argument("key", shell_complete=C.complete_suggestion)
     @click.option("--never", is_flag=True, help="until the item's text changes, not 14 days")
     @click.pass_obj
     def queue_suggest_hide(cfg, key, never):
@@ -81,7 +81,7 @@ def attach(queue_group):
                + (f"until {out['until']}" if out["until"] else "until its text changes"))
 
     @queue_suggest.command("unhide")
-    @click.argument("key")
+    @click.argument("key", shell_complete=C.complete_hidden_suggestion)
     @click.pass_obj
     def queue_suggest_unhide(cfg, key):
         """Show a hidden suggestion again."""
