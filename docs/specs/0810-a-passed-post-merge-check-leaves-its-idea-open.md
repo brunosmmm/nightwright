@@ -2,10 +2,11 @@
 id: SPEC-0810
 title: A passed post-merge check closes its idea and releases what waits for it
 short_title: "Passed check closes its idea"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1959
 parent: none
 ---
