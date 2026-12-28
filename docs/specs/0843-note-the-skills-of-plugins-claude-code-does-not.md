@@ -2,10 +2,11 @@
 id: SPEC-0843
 title: "Note the skills of plugins Claude Code does not list as installed"
 short_title: "Note skills of unlisted plugins"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2057
 parent: none
 depends_on: [SPEC-0839]
