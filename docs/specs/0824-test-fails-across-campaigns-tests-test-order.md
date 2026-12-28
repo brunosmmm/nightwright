@@ -2,7 +2,7 @@
 id: SPEC-0824
 title: "Order scout tests: a scout thread left by another test no longer fails them"
 short_title: "Stop the order scout tests flaking"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -97,15 +97,15 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] With the shared fixtures of `tests/conftest.py`, `ordering_scout.start` returns `None` and
+- [x] With the shared fixtures of `tests/conftest.py`, `ordering_scout.start` returns `None` and
       starts no thread, even with `auto` at its default and entries missing.
-- [ ] `tests/test_order_scout_integration.py` still runs the real `start`: its tick tests that
+- [x] `tests/test_order_scout_integration.py` still runs the real `start`: its tick tests that
       expect a call pass.
-- [ ] While a thread named `nw-order-scout` that the test did not start is blocked, a test of
+- [x] While a thread named `nw-order-scout` that the test did not start is blocked, a test of
       that file does not count it, its own tick starts one call, and `finish` returns without
       waiting for the blocked thread.
-- [ ] The autouse fixture of that file joins no thread.
-- [ ] No file under `src/` changes.
+- [x] The autouse fixture of that file joins no thread.
+- [x] No file under `src/` changes.
 
 ## Test plan
 
@@ -128,17 +128,37 @@ picture: none
 - **Regression guard:** run `tests/test_order_scout.py`, `tests/test_order_scout_integration.py`
   and `tests/test_order_drop_wait_integration.py`; the project's gates pass.
 
+### Test record (2026-12-28)
+
+- `uv run pytest -q tests/test_order_scout.py tests/test_order_scout_integration.py
+  tests/test_order_drop_wait_integration.py`: 50 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- AC1: `tests/test_order_scout.py::test_the_shared_fixtures_start_no_background_scout` (fails with
+  the replacement in `conftest.py` removed).
+- AC2: `tests/test_order_scout_integration.py::test_tick_calls_off_its_thread_and_refreshes_on_the_answer`.
+- AC3: `tests/test_order_scout_integration.py::test_a_scout_left_running_elsewhere_is_not_counted`.
+- AC4: `tests/test_order_scout_integration.py::test_the_file_fixture_ignores_an_earlier_scout_without_joining_it`
+  (errors at setup with a join put back in the fixture).
+- AC5: `git diff --stat` lists only files under `tests/` and `docs/`.
+- The affected tests were left to gating.
+
+### As shipped
+
+As designed. Added beyond the Test plan:
+`test_the_file_fixture_ignores_an_earlier_scout_without_joining_it`, whose module-scoped fixture
+starts a blocked thread before the autouse fixtures run, as a leftover thread would.
+
 ## Split remainders
 
 None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

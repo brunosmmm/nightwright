@@ -147,6 +147,15 @@ def _no_local_memory_scope(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_background_scout(monkeypatch):
+    """SPEC-0824: `scout.auto` is on by default, so a tick of a runner in this process would start
+    a model call in a thread nobody waits for, which outlives its test.
+    `test_order_scout_integration.py` overrides this to run the real `start`."""
+    from nightwright.agentic import ordering_scout
+    monkeypatch.setattr(ordering_scout, "start", lambda cfg, facts: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_ambient_herdr_env(monkeypatch):
     """SPEC-0365: pytest run from a herdr pane inherits HERDR_*; a conductor follower under test
     would then auto-start a real `nw herdr watch` against the human's herdr. Tests that want a

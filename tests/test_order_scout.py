@@ -1,6 +1,7 @@
 """SPEC-0757: the order scout's settings, what it asks and keeps, what it spends, and the argv of
 its call."""
 import json
+import threading
 
 import pytest
 
@@ -170,6 +171,17 @@ def scripted(tmp_path, *entries):
     path.write_text(json.dumps([{"persona": SC.PERSONA, **e} for e in entries]))
     return {"data_dir": str(tmp_path / "data"),
             "agentic": {"runner": "fake", "fake_script": str(path)}}
+
+
+def test_the_shared_fixtures_start_no_background_scout(tmp_path, monkeypatch):
+    called = []
+    monkeypatch.setattr(SC, "call", lambda *a, **kw: called.append(a))
+    f, cfg = facts(campaign(1)), scripted(tmp_path)
+    assert SC.settings_for(cfg)[0]["auto"] is True and SC.missing(f, SC._empty())
+    before = set(threading.enumerate())
+    assert SC.start(cfg, f) is None                     # SPEC-0824: conftest.py replaced it
+    assert not [t for t in set(threading.enumerate()) - before if t.name == "nw-order-scout"]
+    assert called == []
 
 
 def test_spend_stops_at_the_daily_limit_and_starts_again_the_next_day(tmp_path):

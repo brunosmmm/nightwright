@@ -49,12 +49,19 @@ def nw(*args):
     return r.output
 
 
+@pytest.fixture
+def _no_background_scout():
+    """SPEC-0824: these tests run the real `ordering_scout.start`, which conftest.py replaces."""
+
+
+_earlier: set[threading.Thread] = set()        # the scout threads this test did not start
+
+
 @pytest.fixture(autouse=True)
 def _no_leftover_scout():
-    """`auto` is on by default, so a tick of an earlier test in this process may have left its
-    scout thread running; the thread counts here are of this test's own."""
-    for thread in scout_threads():
-        waits.join(thread)
+    """A scout thread may already be running in this process; the thread counts here are of this
+    test's own. It is not joined: it holds the call lock of another data dir."""
+    ignore_running_scouts()
 
 
 def cid(cfg, spec_id):
@@ -243,8 +250,17 @@ class Held:
         monkeypatch.setattr(R, "select_runner", select)
 
 
-def scout_threads():
+def running_scouts():
     return [t for t in threading.enumerate() if t.name == "nw-order-scout"]
+
+
+def ignore_running_scouts():
+    _earlier.clear()
+    _earlier.update(running_scouts())
+
+
+def scout_threads():
+    return [t for t in running_scouts() if t not in _earlier]
 
 
 def finish(held):
@@ -349,3 +365,43 @@ def test_tick_starts_none_without_auto_or_without_a_runner(env, monkeypatch, poo
     finally:
         once.shutdown()
     assert started == [] and not scout_threads()
+
+
+def blocked_scout():
+    """A thread named like a scout's that runs until the event is set."""
+    release = threading.Event()
+    thread = threading.Thread(target=release.wait, daemon=True, name="nw-order-scout")
+    thread.start()
+    return thread, release
+
+
+def test_a_scout_left_running_elsewhere_is_not_counted(env, monkeypatch, pool):
+    rescript(env, answer(env))
+    held = Held(monkeypatch)
+    thread, release = blocked_scout()
+    try:
+        ignore_running_scouts()
+        assert scout_threads() == []
+        try:
+            tick(env, pool)
+            assert len(scout_threads()) == 1
+        finally:
+            finish(held)                                 # does not wait for the blocked one
+        assert thread.is_alive()
+        assert held.started == 1 and len(calls(env)) == 1
+    finally:
+        release.set()
+        waits.join(thread)
+
+
+@pytest.fixture(scope="module")
+def left_running():
+    """Module scope: it starts before the function's autouse fixtures, as a leftover would."""
+    thread, release = blocked_scout()
+    yield thread
+    release.set()
+    waits.join(thread)
+
+
+def test_the_file_fixture_ignores_an_earlier_scout_without_joining_it(left_running):
+    assert left_running.is_alive() and scout_threads() == []

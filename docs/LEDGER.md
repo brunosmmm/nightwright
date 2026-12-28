@@ -480,7 +480,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0824](./specs/0824-test-fails-across-campaigns-tests-test-order.md) | Order scout tests: a scout thread left by another test no longer fails them | feature | accepted | — | 2026-12-28 |
 
 ## Done
 
@@ -1223,6 +1222,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0820](./specs/0820-no-sanctioned-way-to-amend-a-running-campaign-s.md) | nw queue amend: accept a human-ordered edit of a campaign's accepted spec | feature | done | — | 2026-12-27 |
 | [SPEC-0821](./specs/0821-a-campaign-stays-parked-after-the-human-s-answer.md) | The conductor applies every answer on a campaign, and is reminded while the campaign stays parked | feature | done | — | 2026-12-27 |
 | [SPEC-0822](./specs/0822-picture-rules-arrows-through-the-part-that-does.md) | Picture rules: arrows through the part that does the work, and exact words for conditions | feature | done (pending post-merge: AC8) | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0824](./specs/0824-test-fails-across-campaigns-tests-test-order.md) | Order scout tests: a scout thread left by another test no longer fails them | feature | done | — | 2026-12-28 |
 
 ## Superseded / rejected
 
