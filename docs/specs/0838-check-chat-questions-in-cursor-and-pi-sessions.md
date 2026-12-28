@@ -2,10 +2,11 @@
 id: SPEC-0838
 title: "Check chat questions in Cursor and Pi sessions"
 short_title: "Check Cursor and Pi chat questions"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2036
 parent: none
 depends_on: [SPEC-0828]
