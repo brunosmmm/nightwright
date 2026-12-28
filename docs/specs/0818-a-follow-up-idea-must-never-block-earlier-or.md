@@ -91,10 +91,15 @@ follow-up (SPEC-0818). Only a wait the human ordered is kept (--for-human).`
 - **`nw queue add --after` and `nw queue after --add`** (`plan_add`, `plan_add_idea`,
   `plan_after`): a `ValueError` with that message when the actor is not `human` and `--for-human`
   is not given. The dry run shows it. `human` is what `_actor` returns, as for all SPEC-0669
-  records. When a person adds a ref the campaign already has from `:AFTER:`, the entry gets
-  `source: option`.
-- **An idea's `:AFTER:`** read by `plan_add_idea`: the follow-up ref is left out of the plan and
-  the add goes on. The dry run and the campaign ledger say which ref was left out and why.
+  records.
+- **The human's `--after` wins over `:AFTER:`**: a follow-up ref given with `--after` by the human,
+  or with `--for-human`, is kept even when the idea's `:AFTER:` names it too. Its entry gets
+  `source: option` and the command's record, on `queue add` (`_stamp_provenance`) as on
+  `queue after --add`. Without this, `_stamp_provenance` would stamp it `idea_after`, and the
+  wait would count as not ordered.
+- **An idea's `:AFTER:`** read by `plan_add_idea`: a follow-up ref that comes from `:AFTER:` alone
+  is left out of the plan and the add goes on. The dry run and the campaign ledger say which ref
+  was left out and why.
 - **A split remainder's needs note** (`remainders._filed_after`, `_queue_one`): the follow-up ref is
   left out of the part's `:AFTER:` and of its waits, the part is still filed and queued, and the
   remainder report says why. Failing the part would leave scope unqueued.
@@ -104,11 +109,18 @@ follow-up (SPEC-0818). Only a wait the human ordered is kept (--for-human).`
 ### Existing waits
 
 `queue.ignored_wait(cfg, state, entry) -> str | None` returns the notice text for a stored entry
-whose target is a follow-up and that the human did not order. Every place that judges a campaign's
-stored wait entries for readiness or lateness skips such an entry: `_after_blocked`,
-`resolve_dependency_conflicts` (so no conductor mail), `order_late.py`, `split_parts.py`,
-`roadmap_view.py` and `dashboard/idea_actions.py`. `after_whys` itself does not change: it also
-answers whether an idea is built.
+whose target is a follow-up and that the human did not order. Every place that acts on a campaign's
+stored wait entries skips such an entry:
+
+- readiness and lateness: `_after_blocked`, `resolve_dependency_conflicts` (so no conductor mail),
+  `order_late.py`, `split_parts.py`, `roadmap_view.py` and `dashboard/idea_actions.py`;
+- the spec's dependencies: `queue._must_depend_on` skips an ignored entry, so the spec writer is
+  not told to put the follow-up's spec in `depends_on`, and a spec without it is accepted. This
+  also holds for the rewrite that the conductor rule below asks for;
+- ordering: the order facts (`ordering_facts.py`) leave ignored entries out of `after` and
+  `waits`, so no chain, inherited priority or for-human rule follows from one.
+
+`after_whys` itself does not change: it also answers whether an idea is built.
 
 The first time the runner skips an entry it writes one `note` event on the campaign's ledger,
 `wait on <ref> ignored: <kind>, an automatic follow-up (SPEC-0818)`, and records the ref in
@@ -176,13 +188,17 @@ no queued campaign, no wait and no priority. A failure to file is retried on a l
       without `--for-human` are refused, dry run included, with a message naming the ref, the kind
       and the reason, for an idea ref, a campaign ref and a spec ref that lead to a follow-up.
 - [ ] The same commands succeed for the human, and for another actor with `--for-human`; such a wait
-      holds the campaign. A wait on an ordinary idea behaves as before.
+      holds the campaign. This is also so when the idea's `:AFTER:` names the same ref:
+      `queue add IDEA-X --after IDEA-F` by the human, with the follow-up IDEA-F in IDEA-X's
+      `:AFTER:`, holds the campaign. A wait on an ordinary idea behaves as before.
 - [ ] A follow-up in an idea's `:AFTER:` or in a split remainder's needs note creates no wait: the
       idea or part is still queued, and the ledger or report says why.
 - [ ] A stored wait on a follow-up that the human did not order leaves the campaign ready, sends no
-      conductor mail and counts in none of the readers named under *Existing waits*; several ticks
-      write exactly one notice. A split-off part wait (SPEC-0744) behaves as before.
-- [ ] No order suggestion proposes a wait on a follow-up.
+      conductor mail, requires no `depends_on` on the follow-up's spec and counts in none of the
+      readers named under *Existing waits*; several ticks write exactly one notice. A split-off part
+      wait (SPEC-0744) behaves as before.
+- [ ] No order suggestion proposes a wait on a follow-up, and an ignored wait changes no order
+      suggestion (no inherited priority, no move ahead).
 - [ ] The spec writer and spec reviewer prompts hold the two rules.
 - [ ] `spec_lint` errors on a new or changed unfinished spec with a gating sentence about another
       spec's open check, warns on an unchanged or `done` one, and reports nothing for a plain mention,
@@ -198,9 +214,12 @@ no queued campaign, no wait and no priority. A failure to file is retried on a l
 - **Automated tests:**
   - New `tests/test_followup_waits.py`, with `pytestmark = pytest.mark.fast`: the kinds; refusal and
     acceptance per actor, ref kind and command; `:AFTER:` and needs notes; readiness, the single
-    notice, no conductor mail, the other readers; order suggestions; the split-off part wait; the
-    persona and conductor skill texts; the resume to `SPEC_WRITING` with a note and the drift check
-    on the revised spec.
+    notice, no conductor mail, the other readers; the human's `--after` on a ref that the idea's
+    `:AFTER:` names too; an ignored wait on a follow-up that has a spec, where `must_depend_on`
+    leaves the spec out and a spec without that `depends_on` is accepted; order suggestions, also
+    that an ignored wait gives the follow-up no inherited priority and no move ahead; the split-off
+    part wait; the persona and conductor skill texts; the resume to `SPEC_WRITING` with a note and
+    the drift check on the revised spec.
   - `tests/test_postmerge_checks.py`: the failed-check bug (once, retried after a filing error,
     queue unchanged) and `gating_mentions`, including errors against warnings in `spec_lint`.
   - `python3 tools/test_tiers.py --check` exits 0.
