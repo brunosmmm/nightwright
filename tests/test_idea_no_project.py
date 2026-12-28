@@ -450,3 +450,35 @@ def test_repeats_queueing_with_no_project_means_meta_tools(env, monkeypatch):
     repeats._queue_pending(env.cfg, doc)
     assert S.read_state(env.cfg, doc["markers"]["m"]["campaign"])["project"] == MT
     assert props(env, iid)["PROJECT"] == MT
+
+
+@pytest.mark.parametrize("given,want", [({}, MT), ({"project": "acme"}, "acme")])
+def test_post_merge_ideas_of_a_campaign_keep_its_project(env, monkeypatch, given, want):
+    """An old campaign state with no `project` means `Meta-Tools`."""
+    from nightwright.agentic import auto_decisions as AD
+    monkeypatch.setattr(AD, "_save", lambda *a: None)
+    env.cfg["default_project"] = "acme"                    # never what decides it
+    state = {"id": "c1", "spec_id": "SPEC-0001", **given,
+             "deferrals": [{"key": "AC1", "text": "t", "how_to_check": "h"}]}
+    events = []
+    ORG.invalidate_tasks_cache()
+    AD.capture_followups(env.cfg, state, events)
+    assert events == []
+    check = state["deferrals"][0]["idea_id"]
+    assert props(env, check)["PROJECT"] == want
+
+    bug = AD._file_check_bug(env.cfg, state, {
+        "key": "AC1", "idea_id": check, "text": "t",
+        "failed": {"date": "2026-12-28", "evidence": "e"}})
+    assert bug != check and props(env, bug)["PROJECT"] == want
+
+
+def test_seeding_one_of_nws_own_epics_gives_meta_tools(env):
+    (env.repo / "docs" / "specs" / "0002-epic.md").write_text(
+        "---\nid: SPEC-0002\ntitle: e\nkind: epic\nstatus: accepted\ncreated: 2026-12-01\n---\n\n"
+        "## Breakdown / sub-specs\n\n- [ ] plain child\n- [ ] their child (project: acme)\n")
+    env.cfg["default_project"] = "acme"
+    ORG.invalidate_tasks_cache()
+    plain, theirs = SP.seed_ideas_from_epic(env.cfg, "SPEC-0002")
+    assert props(env, plain)["PROJECT"] == MT
+    assert props(env, theirs)["PROJECT"] == "acme"

@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from .. import postmerge as PM
+from ..rules import INTERNAL_PROJECT
 from ..specmeta import sections, split_frontmatter
 from ..verify import verify_spec_file
 from . import decisions as DEC
@@ -402,7 +403,8 @@ def capture_followups(cfg, state: dict, events: list) -> None:
             if not idea_id:
                 _path, _headline, idea_id = OW.add_idea(
                     cfg, f"Run post-merge check {r['key']} of {spec_id} {marker}",
-                    project=state.get("project"), epic=parent_epic(state) or NONE)  # SPEC-0730
+                    project=state.get("project") or INTERNAL_PROJECT,          # SPEC-0849
+                    epic=parent_epic(state) or NONE)                           # SPEC-0730
             if log:
                 ORG.invalidate_tasks_cache()
                 EXPL.append_log(cfg, idea_id, f"Criterion: {r['text']}\n"
@@ -513,7 +515,8 @@ def _file_check_bug(cfg, state: dict, record: dict) -> str:
         epic = raw_value(task.properties, "EPIC") if task else None
         _path, _headline, idea_id = OW.add_idea(
             cfg, f"Post-merge check {record['key']} of {spec_id} failed {marker}",
-            project=state.get("project"), epic=epic or parent_epic(state) or NONE, kind="bug")
+            project=state.get("project") or INTERNAL_PROJECT,                  # SPEC-0849
+            epic=epic or parent_epic(state) or NONE, kind="bug")
     if log:
         ORG.invalidate_tasks_cache()
         EXPL.append_log(cfg, idea_id, f"Criterion: {record.get('text')}\n"

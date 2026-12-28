@@ -879,7 +879,8 @@ def seed_ideas_from_epic(cfg, epic_id, *, state="INCUBATE", tags=()):
     """Create INCUBATE ideas from an epic's Breakdown bullets (SPEC-0043 + SPEC-0097).
 
     Each new idea gets `:EPIC: <epic_id>`. `:PROJECT:` comes from an optional
-    `(project: Name)` annotation on the bullet, else outbound `target_project` when present.
+    `(project: Name)` annotation on the bullet, else outbound `target_project` when present,
+    else `Meta-Tools` for an epic of wt's own (a bare `SPEC-` id, SPEC-0849).
     Unknown annotated names hard-fail. Idempotent: skips headings that already exist under
     the same epic. A bullet containing `existing IDEA-NNN` (SPEC-0576) maps to that idea in
     any org file: nothing is created or changed for it, and an unknown id hard-fails before
@@ -898,7 +899,10 @@ def seed_ideas_from_epic(cfg, epic_id, *, state="INCUBATE", tags=()):
     if not items:
         return []
 
-    default_project = (fm.get("target_project") or "").strip() or None
+    from .rules import INTERNAL_PROJECT
+    from .spec_scope import is_bare_spec_id
+    default_project = (fm.get("target_project") or "").strip() \
+        or (INTERNAL_PROJECT if is_bare_spec_id(epic_id) else None)     # SPEC-0849: wt's own epic
     epic_tasks = [t for t in load_tasks(cfg)
                   if t.is_idea and link_value(t.properties, "EPIC") == epic_id]
     # heading key -> idea id; a heading carrying the dependency annotation still matches

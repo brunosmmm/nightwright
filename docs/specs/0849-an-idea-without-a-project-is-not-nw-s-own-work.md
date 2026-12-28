@@ -266,13 +266,23 @@ ETag refresh tests and one 60 s subprocess call failed; all three passed run alo
   open-ideas count leaves them out. For the same reason no message there can print an empty
   project, so none has a "no project" fallback.
 - Automatic capture and queueing whose source has no project (follow-ups filed from a campaign,
-  grouped follow-ups, repeats) pass `Meta-Tools`.
+  grouped follow-ups, repeats, post-merge check ideas and the bug filed for a failed check) pass
+  `Meta-Tools`.
+- Ideas seeded from one of nw's own epics (a bare `SPEC-` id) get `:PROJECT: Meta-Tools` when the
+  Breakdown line names no project and the epic has no `target_project`.
 - A wait on an idea in the identity records shows `idea_project` too.
 - Existing tests: the shared `make_cfg` fixture and `suggest_support.idea` now name `Meta-Tools`.
   Changed assertions, each following the Decision: a project-less row of `nw queue unqueued` has an
   empty project and is not listed under `--project Meta-Tools`; the roadmap's open-ideas count
   leaves a project-less idea out; a group of project-less follow-ups gets `:PROJECT: Meta-Tools`
   (it was given the org file's name).
+
+After review: `test_idea_no_project.py::test_post_merge_ideas_of_a_campaign_keep_its_project`
+(a post-merge check idea and a failed-check bug, with and without a project on the campaign) and
+`::test_seeding_one_of_nws_own_epics_gives_meta_tools` were added. Passed, by file name, with
+them: `test_seed_children.py`, `test_links_at_creation.py`, `test_postmerge_checks.py`,
+`test_followup_waits.py`, `test_idea_after.py`, `test_idea_ordering_e2e.py`,
+`test_queue_suggest.py`, `test_work_names.py` and `test_completion.py`.
 
 ## Rollout / migration
 
