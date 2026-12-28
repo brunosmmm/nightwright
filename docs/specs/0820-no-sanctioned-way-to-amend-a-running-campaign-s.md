@@ -2,9 +2,10 @@
 id: SPEC-0820
 title: "nw queue amend: accept a human-ordered edit of a campaign's accepted spec"
 short_title: "Amend a campaign's accepted spec"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1211
 parent: none
 kind: feature
