@@ -2,10 +2,11 @@
 id: SPEC-0825
 title: Tests start no background order scout unless they are the order scout's own
 short_title: "No stray order scout in tests"
-status: proposed
+status: accepted
 kind: feature
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2007
 parent: none
 tags: [tests, flaky]
