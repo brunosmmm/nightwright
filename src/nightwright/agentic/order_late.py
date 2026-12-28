@@ -16,6 +16,7 @@ from . import escalations as ESC
 from . import events as E
 from . import gate_slots
 from . import lease as L
+from . import ordering_facts as OF
 from . import orders as O
 from . import project as P
 from . import provenance as PV
@@ -230,7 +231,9 @@ def _blockers(run: _Run, st: dict) -> list[tuple[str, bool, str | None, str | No
         ref = entry["ref"] if entry["kind"] == "campaign" else Q._canon_id(entry["ref"])
         named = (run.states.get(ref) or {}).get("spec_id")
         needed = (ref in deps or (named and Q._canon_id(named) in deps)
-                  or PV.locked(entry) or entry.get("by") == "queue")
+                  or PV.locked(entry) or entry.get("by") == "queue"
+                  # SPEC-0837: ordering judges its own waits, and removes a lapsed one itself
+                  or OF.keeps_wait(run.cfg, st.get("project") or Q.INTERNAL_PROJECT, entry))
         # SPEC-0776: a needed wait on a built idea is a wait on the split-off parts still open; an
         # unneeded one keeps the idea, the ref `queue after --remove` takes
         parts = SPL.held_after_built(run.cfg, st, ref) if needed and entry["kind"] == "idea" else []

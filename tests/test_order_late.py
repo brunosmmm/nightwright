@@ -231,6 +231,27 @@ def test_unneeded_wait_and_declared_dependency(env):
     assert env.raised(20) == [("SPEC-0002", "unneeded_wait", a)]
 
 
+@pytest.mark.parametrize("agentic,judged_by_ordering", [
+    ({}, True),                                                 # the default is `suggest`
+    ({"ordering": {"mode": "suggest"}}, True),
+    ({"ordering": {"mode": "auto"}}, True),
+    ({"ordering": {"mode": "off"}}, False),
+    ({"ordering": {"mode": "off"}, "project_ordering": {P: {"mode": "auto"}}}, True),
+    ({"ordering": {"mode": "auto"}, "project_ordering": {P: {"mode": "off"}}}, False),
+])
+def test_orderings_own_wait_is_needed_while_ordering_is_on(env, agentic, judged_by_ordering):
+    env.cfg.setdefault("agentic", {}).pop("ordering", None)
+    env.cfg["agentic"].update(agentic)
+    env.spec("SPEC-0001")
+    a = env.camp(sid="SPEC-0001")
+    env.run(a)
+    queued_behind(env, a, "SPEC-0002", by="ordering")
+    queued_behind(env, a, "SPEC-0003", by="conductor")
+    queued_behind(env, a, "SPEC-0004", by="steward:Meta-Tools")
+    unneeded = sorted(sid for sid, reason, _ in env.raised(20) if reason == "unneeded_wait")
+    assert unneeded == ([] if judged_by_ordering else ["SPEC-0002"]) + ["SPEC-0003", "SPEC-0004"]
+
+
 def test_a_just_merged_blocker_restarts_the_clock(env):
     a = env.work("SPEC-0001", order=False)
     env.run(a)

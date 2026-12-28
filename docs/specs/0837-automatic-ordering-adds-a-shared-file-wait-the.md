@@ -2,7 +2,7 @@
 id: SPEC-0837
 title: "A wait added by automatic ordering is not reported as unneeded, and a removed one is not re-added without a new shared file"
 short_title: "No add and remove loop for waits"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -155,25 +155,25 @@ pass is not overwritten.
 
 ## Acceptance criteria
 
-- [ ] With ordering in mode `auto` or `suggest`, the lateness check reports no `unneeded_wait` for a
+- [x] With ordering in mode `auto` or `suggest`, the lateness check reports no `unneeded_wait` for a
       wait with `by: ordering`. In mode `off` it reports it as before, and an unlocked wait by the
       conductor or another agent without a dependency is still reported in every mode.
-- [ ] In `auto` and in `suggest` mode, a wait by `ordering` whose two campaigns are apart is removed
+- [x] In `auto` and in `suggest` mode, a wait by `ordering` whose two campaigns are apart is removed
       by the next ordering tick, also on a hand-placed campaign; the change is in the decision log
       and `nw queue order` can undo it.
-- [ ] A wait by `ordering` is kept while the two share a file, one names a file the other adds, its
+- [x] A wait by `ordering` is kept while the two share a file, one names a file the other adds, its
       text names a part of the other, the scout says it needs it, or a footprint is unknown.
-- [ ] After the conductor removes a shared-file wait, later ticks do not add it again, in either
+- [x] After the conductor removes a shared-file wait, later ticks do not add it again, in either
       direction, while the pair files do not grow, also when the set shrinks or the spec text
       changes. A `drop_wait` does not add it back either.
-- [ ] After such a removal, a new file in common brings the wait back. In `auto` mode it is applied
+- [x] After such a removal, a new file in common brings the wait back. In `auto` mode it is applied
       again under the shared-file, named-file and `incomplete_prereq` rules, unless the result is
       never automatic (a parked other).
-- [ ] A wait a person removed is not added again, also after a new shared file.
-- [ ] A removal made between the facts and the write of an automatic pass is not overwritten.
-- [ ] An order record without `removed` loads, and its existing removal records get a baseline at the
+- [x] A wait a person removed is not added again, also after a new shared file.
+- [x] A removal made between the facts and the write of an automatic pass is not overwritten.
+- [x] An order record without `removed` loads, and its existing removal records get a baseline at the
       first computation.
-- [ ] Running ordering and the lateness check in turn over the same campaigns for several rounds
+- [x] Running ordering and the lateness check in turn over the same campaigns for several rounds
       produces one `add_wait`, no `unneeded_wait` and no further wait edit.
 
 ## Test plan
@@ -197,6 +197,52 @@ pass is not overwritten.
   `tests/test_order_drop_wait_integration.py` and `tests/test_order_suggestions.py` pass; the
   project's gates pass.
 
+### Test record (2026-12-28)
+
+Run: `uv run pytest -q` on `tests/test_order_auto.py`, `tests/test_order_late.py`,
+`tests/test_order_wait_loop_integration.py`, `tests/test_order_drop_wait.py`,
+`tests/test_order_drop_wait_integration.py`, `tests/test_order_suggestions.py`,
+`tests/test_order_suggestions_integration.py`, `tests/test_order_scout.py`,
+`tests/test_order_actions.py` and `tests/test_order_priority.py`: 487 passed.
+`python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests
+were left to gating.
+
+- AC1: `tests/test_order_late.py::test_orderings_own_wait_is_needed_while_ordering_is_on`
+- AC2: `tests/test_order_auto.py::test_a_lapsed_own_wait_is_removed_logged_and_can_be_undone`,
+  `::test_a_tick_removes_a_lapsed_wait_a_cli_refresh_has_seen`,
+  `::test_suggest_mode_applies_only_the_lapsed_results`,
+  `::test_a_tick_keeps_a_wait_that_is_not_orderings_to_remove`
+- AC3: `tests/test_order_auto.py::test_an_own_wait_is_kept`,
+  `::test_a_wait_between_two_that_are_apart_has_lapsed`
+- AC4: `tests/test_order_auto.py::test_a_removed_wait_stays_removed_until_the_two_share_a_new_file`,
+  `::test_the_baseline_holds_named_files_in_both_directions`,
+  `::test_a_drop_does_not_add_a_removed_wait_back_until_the_two_share_a_new_file`
+- AC5: `tests/test_order_auto.py::test_auto_applies_a_removed_wait_again_after_a_new_file_in_common`,
+  `::test_a_parked_other_is_never_applied_automatically_after_new_files`
+- AC6: `tests/test_order_auto.py::test_a_wait_a_person_removed_stays_removed_also_after_a_new_file`
+- AC7: `tests/test_order_auto.py::test_a_removal_made_during_the_pass_is_not_overwritten`,
+  `::test_a_lapsed_result_removes_only_a_wait_that_is_still_orderings`
+- AC8: `tests/test_order_auto.py::test_an_old_record_gets_baselines_and_keeps_them_while_ordering_is_off`
+- AC9: `tests/test_order_wait_loop_integration.py::test_ordering_and_the_lateness_check_agree`
+  (with `::test_the_same_check_reports_a_conductors_wait` as the control)
+
+### As shipped
+
+- `keeps_wait` is in `ordering_facts.py`, beside `mode_for`, not in `ordering.py`: that module
+  reads no config (`test_ordering_does_no_io`). The `after`-entry half of the test is
+  `ordering.own_wait`. `AUTO_BY` is defined in `ordering.py` as designed.
+- A lapsed wait is removed at the next tick that recomputes: the change key moved, or no pass is
+  complete for it. A change of diffs, spec text or footprints alone does not move the key; the
+  removal follows at the next change that does.
+- An order record without `removed` is computed anew at the first tick, although its key has not
+  moved.
+- The automatic pass also skips a lapsed result when the wait is no longer ordering's own (another
+  actor replaced or removed it after the facts were read).
+- When every project's mode is `off` the facts hold no campaigns, so the `removed` map is kept as
+  it is.
+- As the Design says, `_made_before` still applies to a lapsed removal: after an undone or dismissed
+  drop of a campaign's wait on a ref, ordering does not remove a later own wait on that ref.
+
 ## Rollout / migration
 
 Takes effect when the runner runs the new code. Waits already written by `ordering` are judged by the
@@ -208,11 +254,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; `python3 tools/spec_lint.py` exits 0.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; `python3 tools/spec_lint.py` exits 0.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

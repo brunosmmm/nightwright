@@ -352,7 +352,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (47/49 done · 6 breakdown open · 1 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (48/49 done · 6 breakdown open · 1 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -401,7 +401,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0802](./specs/0802-reorder-the-queue-by-hand-from-the-dashboard.md) Reorder the queue by hand from the dashboard — done
   - [x] [SPEC-0809](./specs/0809-automatic-reordering-with-undo.md) Automatic reordering with undo — done
   - [x] [SPEC-0818](./specs/0818-a-follow-up-idea-must-never-block-earlier-or.md) A follow-up idea never blocks earlier or planned work — done
-  - [ ] [SPEC-0837](./specs/0837-automatic-ordering-adds-a-shared-file-wait-the.md) A wait added by automatic ordering is not reported as unneeded, and a removed one is not re-added without a new shared file — accepted
+  - [x] [SPEC-0837](./specs/0837-automatic-ordering-adds-a-shared-file-wait-the.md) A wait added by automatic ordering is not reported as unneeded, and a removed one is not re-added without a new shared file — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -483,7 +483,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0837](./specs/0837-automatic-ordering-adds-a-shared-file-wait-the.md) | A wait added by automatic ordering is not reported as unneeded, and a removed one is not re-added without a new shared file | feature | accepted | — | 2026-12-28 |
 
 ## Done
 
@@ -1236,6 +1235,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0832](./specs/0832-a-close-held-by-a-red-episode-waits-for-the.md) | A close held by a red episode waits for the episode to change instead of restarting every 2 to 3 seconds | feature | done | — | 2026-12-28 |
 | [SPEC-0834](./specs/0834-nw-queue-status-crashes-when-a-campaign-changes.md) | nw queue status does not crash when a queued item has no backlog entry | feature | done | — | 2026-12-28 |
 | [SPEC-0835](./specs/0835-worker-stale-warning-tells-the-user-to-run-nw.md) | Stale-worker messages say `nw workers update`, not `nw workers bootstrap --reinstall` | feature | done | — | 2026-12-28 |
+| [SPEC-0837](./specs/0837-automatic-ordering-adds-a-shared-file-wait-the.md) | A wait added by automatic ordering is not reported as unneeded, and a removed one is not re-added without a new shared file | feature | done | — | 2026-12-28 |
 
 ## Superseded / rejected
 

@@ -55,6 +55,12 @@ def mode_for(cfg, project) -> tuple[str, list[str]]:
     return value, [problem] if problem else []
 
 
+def keeps_wait(cfg, project, entry: dict) -> bool:
+    """SPEC-0837: whether ordering judges this wait itself, so that the lateness check counts it
+    as needed: its own wait, while it is on for the project."""
+    return O.own_wait(entry) and O.suggesting(mode_for(cfg, project)[0])
+
+
 # ---- one campaign -----------------------------------------------------------------------------
 
 def _project_of(state: dict) -> str:

@@ -5,6 +5,9 @@ SPEC-0809: for the projects in mode `auto` the tick also applies the eligible su
 `by: ordering`. `changes` lists what it changed; every refresh compares those with the campaigns,
 and `undo` takes them back.
 
+SPEC-0837: `removed` holds, for each wait others removed, the files the two had in common then. The
+tick also runs the pass while a campaign holds a wait ordering wrote, to remove a lapsed one.
+
 Every write is atomic and made while holding the exclusive `flock` on `<data_dir>/ordering.lock`,
 held from before the facts are read. That lock is taken before any item lock or the events lock,
 never inside them."""
@@ -28,6 +31,7 @@ from . import provenance as PV
 from . import queue as Q
 from . import remainders as RM
 from . import store
+from .ordering import AUTO_BY
 
 SCHEMA = "nw.queue.order_record.v1"
 RECORD = "ordering.json"
@@ -37,7 +41,6 @@ WAIT_EDITS = ("add_wait", "drop_wait")
 STATUSES = ("open", "applied", "dismissed", "expired")
 UNREADABLE = "order record unreadable"
 CHANGE_STATUSES = ("pending", "made", "undone", "dismissed", "replaced")
-AUTO_BY = "ordering"
 MAX_CHANGES = 10                        # per automatic pass
 UNDOABLE = ("QUEUED", "PARKED")         # whose changes are listed and can be undone
 #: how the automatic mode writes: nothing it writes is locked (`provenance.locked`)
@@ -72,6 +75,8 @@ def load(cfg) -> dict:
                         and isinstance(e.get("result"), dict)
                         for e in rec["entries"].values())
                 and isinstance(rec.get("changes", []), list)
+                and isinstance(rec.get("removed", {}), dict)
+                and all(isinstance(v, list) for v in rec.get("removed", {}).values())
                 and all(isinstance(c, dict) and c.get("status") in CHANGE_STATUSES
                         and all(isinstance(c.get(k), str) for k in ("id", "campaign", "edit"))
                         and isinstance(c.get("added"), list)
@@ -139,9 +144,16 @@ def dismissed(rec: dict) -> set[str]:
 
 
 def compute(cfg, rec: dict | None, *, progress=None) -> tuple[dict, dict]:
-    """`(facts, computation)` now, without the results `rec` has as dismissed."""
+    """`(facts, computation)` now, without the results `rec` has as dismissed. Brings `rec`'s
+    removal baselines up to date; with no `rec` they are taken now."""
     facts, schedule = F.gather(cfg, progress=progress)
     facts["dismissed"] = dismissed(rec) if rec else set()
+    known = (rec or {}).get("removed") or {}
+    if facts["campaigns"]:              # none when every mode is off: the baselines are kept
+        known = O.baselines(facts, known)
+    facts["removed"] = known
+    if rec is not None:
+        rec["removed"] = known
     return facts, O.compute(facts, schedule)
 
 
@@ -194,6 +206,7 @@ def _refresh_locked(cfg, progress=None) -> dict:
     facts, found = compute(cfg, rec, progress=progress)
     rec["entries"], new = merge(rec["entries"], found, store.now_iso())
     rec["key"], rec["watched"] = key, sorted(facts["campaigns"])
+    rec.setdefault("removed", {})
     for rid in new:
         result = rec["entries"][rid]["result"]
         target = facts["campaigns"].get(result["target"]) or {}
@@ -218,8 +231,9 @@ def refresh(cfg, *, wait: bool = True, progress=None) -> dict | None:
 def on_tick(cfg, pool, progress=None) -> None:
     """The runner's refresh: only when the change key moved, never waiting for the lock, never
     raising. A key that failed is kept on the pool and not tried again. While a project is in
-    mode `auto`, the automatic pass (SPEC-0809) runs under the same lock, and the tick also
-    refreshes until a pass is complete for this key. After a refresh the runner may start an
+    mode `auto`, or a QUEUED campaign holds a wait ordering keeps (SPEC-0837), the automatic pass
+    (SPEC-0809) runs under the same lock, and the tick also refreshes until a pass is complete for
+    this key. After a refresh the runner may start an
     order scout call (SPEC-0757), outside the lock."""
     key = ""
     try:
@@ -228,13 +242,14 @@ def on_tick(cfg, pool, progress=None) -> None:
         except RecordError:
             rec = None                              # the refresh raises it, once per key
         key = change_key(cfg, rec["watched"] if rec else ())
-        auto = _any_auto(cfg)
+        passes = _any_auto(cfg) or _any_own_wait(cfg)
         if key == pool.ordering_failed or (
-                rec and key == rec.get("key") and (not auto or key == rec.get("auto_key"))):
+                rec and "removed" in rec            # SPEC-0837: an older record is computed anew
+                and key == rec.get("key") and (not passes or key == rec.get("auto_key"))):
             return
         with _locked(cfg, wait=False) as held:
             done = _refresh_locked(cfg, progress) if held else None
-            if done and auto:
+            if done and passes:
                 done = _auto_pass(cfg, done, progress)
         if done and pool.runner_since:              # a one-shot tick would not outlive the call
             SC.start(cfg, done["facts"])
@@ -253,6 +268,12 @@ def _journal_failed(cfg, e: Exception) -> None:
 def _any_auto(cfg) -> bool:
     return any(F.mode_for(cfg, project)[0] == "auto" for project in
                {st.get("project") or Q.INTERNAL_PROJECT for st in store.list_campaigns(cfg)})
+
+
+def _any_own_wait(cfg) -> bool:
+    return any(F.keeps_wait(cfg, st.get("project") or Q.INTERNAL_PROJECT, entry)
+               for st in store.list_campaigns(cfg) if st.get("state") == "QUEUED"
+               for entry in Q.after_entries(st))
 
 
 def _forms(campaigns: dict, ref, project, own) -> set[str]:
@@ -354,14 +375,16 @@ def _reversed(changes: list, facts: dict, result: dict) -> list:
 
 
 def _eligible(rec: dict, facts: dict, result: dict) -> bool:
-    """Checks 1 to 4 of SPEC-0809, from the record and the facts."""
+    """Checks 1 to 4 of SPEC-0809, from the record and the facts. Ordering's own lapsed wait
+    (SPEC-0837) is removed in `suggest` mode too, and is no reversal to hold back."""
     changes = rec.get("changes") or []
-    if ((facts.get("modes") or {}).get(result["project"]) != "auto"
+    own = bool(result.get("own_lapsed"))
+    if ((not own and (facts.get("modes") or {}).get(result["project"]) != "auto")
             or result.get("never_automatic") or result.get("locked")
             or any(c["id"] == result["id"] for c in changes)
             or _made_before(changes, facts, result)):
         return False
-    return all(_basis(facts, c["edit"], c["campaign"], c.get("project"), c.get("other"),
+    return own or all(_basis(facts, c["edit"], c["campaign"], c.get("project"), c.get("other"),
                       c["added"]) != c.get("basis")
                for c in _reversed(changes, facts, result))
 
@@ -378,7 +401,10 @@ def _allowed(cfg, facts: dict, result: dict) -> bool:
     campaigns, project = facts["campaigns"], result["project"]
     kind, cid, dropped, added = _edit_of(result)
     state = store.read_state(cfg, cid)
-    if state.get("state") != "QUEUED" or OH.place_of(state):
+    own = bool(result.get("own_lapsed"))        # SPEC-0837: it moves no place
+    if state.get("state") != "QUEUED" or (not own and OH.place_of(state)):
+        return False
+    if own and not any(e["ref"] == dropped and O.own_wait(e) for e in Q.after_entries(state)):
         return False
     if kind == "prioritize":
         if PV.edit_locked(state, None, "priority"):
@@ -390,15 +416,21 @@ def _allowed(cfg, facts: dict, result: dict) -> bool:
                    if s["id"] != cid and s.get("state") == "QUEUED" and OH.place_of(s))
     target = _as_campaign(state, campaigns[cid].get("aliases"))
 
-    def waited(ref):
+    def allows(ref) -> bool:
         found = O.resolve(campaigns, ref, project, cid)
-        if found is None:
-            return {"id": str(ref), "spec_id": str(ref)}
-        return _as_campaign(store.read_state(cfg, found), campaigns[found].get("aliases"))
+        then = {"id": str(ref), "spec_id": str(ref)}
+        now = then
+        if found is not None:
+            then = campaigns[found]
+            now = _as_campaign(store.read_state(cfg, found), then.get("aliases"))
+        # SPEC-0837: a removal the facts did not have was made during the pass
+        had = {key for key, _ in O.removals_between(campaigns[cid], then)}
+        return (not O._removed(target, now)
+                and all(key in had for key, _ in O.removals_between(target, now)))
 
     if dropped is not None and PV.edit_locked(target, dropped, "remove_wait"):
         return False
-    return not any(O._removed(target, waited(ref)) for ref in added)
+    return all(map(allows, added))
 
 
 def _apply_auto(cfg, rec: dict, facts: dict, result: dict) -> dict | None:

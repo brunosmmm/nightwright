@@ -10,6 +10,7 @@ from click.testing import CliRunner
 
 from nightwright.agentic import decisions as D
 from nightwright.agentic import order_hand as OH
+from nightwright.agentic import ordering as O
 from nightwright.agentic import ordering_facts as F
 from nightwright.agentic import ordering_store as ST
 from nightwright.agentic import queue as Q
@@ -18,7 +19,7 @@ from nightwright.cli import cli
 from nightwright.completion import complete_order_change_id
 
 from test_agentic_e2e import SPEC_ACCEPTED, _git, _write, make_cfg, make_repo, script, write_review
-from test_order_drop_wait import camp, facts
+from test_order_drop_wait import camp, facts, part, removals
 from test_order_suggestions_integration import campaign, cid, name_in, nw, set_slots, set_state
 
 pytestmark = pytest.mark.fast
@@ -763,3 +764,345 @@ def test_a_ticks_own_basis_holds_back_the_reversal_until_the_facts_change(world,
     tick_after_a_new_key("4")
     assert refs(S.read_state(world.cfg, target)) == ([] if kind == "add_wait" else [ref])
     assert [c["id"] for c in changes(world.cfg)] == [change["id"], offered["id"]]
+
+
+# ---- SPEC-0837: ordering's own waits -----------------------------------------------------------
+
+OWN = {"by": "ordering"}
+APART = {"SPEC-0001": ["src/a.py"], "SPEC-0002": ["src/b.py"]}
+
+
+def own_wait(world, *, by="ordering"):
+    """SPEC-0002 waits for SPEC-0001, set by `by`; the two are apart."""
+    world.files = dict(APART)
+    st = campaign(world.cfg, "SPEC-0002")
+    Q.apply_after(world.cfg, Q.plan_after(world.cfg, st["id"], add=["SPEC-0001"], by=by))
+    return st["id"]
+
+
+@pytest.mark.parametrize("placed", [False, True])
+@pytest.mark.parametrize("mode", ["auto", "suggest"])
+def test_a_lapsed_own_wait_is_removed_logged_and_can_be_undone(world, mode, placed):
+    target = own_wait(world)
+    if placed:                                      # a place set by hand (SPEC-0802)
+        st = S.read_state(world.cfg, target)
+        S.write_state(world.cfg, target, {**st, "place": {"band": 3, "seq": 1, "moved": True}},
+                      place=True)
+        assert OH.place_of(S.read_state(world.cfg, target))
+    set_mode(world.cfg, mode)
+    tick(world.cfg)
+    assert refs(S.read_state(world.cfg, target)) == []
+    (change,) = changes(world.cfg)
+    assert (change["edit"], change["status"], change["added"]) == ("drop_wait", "made", [])
+    (record,) = decided(world.cfg)
+    assert record["campaign"] == target and "no longer share a file" in record["rationale"]
+    (item,) = json.loads(nw("order", "undo", "--by", "conductor", "--json"))["items"]
+    assert item["status"] == "undone", item
+    assert refs(S.read_state(world.cfg, target)) == ["SPEC-0001"]
+    tick(world.cfg)                                 # the undone wait is the conductor's
+    assert refs(S.read_state(world.cfg, target)) == ["SPEC-0001"]
+
+
+def test_a_tick_removes_a_lapsed_wait_a_cli_refresh_has_seen(world):
+    """In `suggest` mode the key has not moved since the refresh; the pass still runs."""
+    target = own_wait(world)
+    ST.refresh(world.cfg)
+    assert refs(S.read_state(world.cfg, target)) == ["SPEC-0001"]
+    tick(world.cfg)
+    assert refs(S.read_state(world.cfg, target)) == []
+
+
+@pytest.mark.parametrize("mode,by", [("off", "ordering"), ("suggest", "conductor")])
+def test_a_tick_keeps_a_wait_that_is_not_orderings_to_remove(world, mode, by):
+    target = own_wait(world, by=by)
+    set_mode(world.cfg, mode)
+    tick(world.cfg)
+    assert refs(S.read_state(world.cfg, target)) == ["SPEC-0001"] and changes(world.cfg) == []
+
+
+def test_suggest_mode_applies_only_the_lapsed_results(bare, monkeypatch):
+    queued(bare, 1)
+    queued(bare, 2, after=[{"ref": sid(1), "kind": "campaign", **OWN}])
+    lapsed = {**raise_to(2, 2), "id": "a" * 12, "own_lapsed": True,
+              "edit": {"drop_wait": {"campaign": sid(2), "ref": sid(1), "add": []}}}
+    set_mode(bare, "suggest")
+    state_facts(monkeypatch, [1, 2], [raise_to(1, 2), lapsed], modes={MT: "suggest"})
+    tick(bare)
+    assert [c["id"] for c in changes(bare)] == [lapsed["id"]]
+    assert priorities(bare, 1) == [3] and refs(S.read_state(bare, sid(2))) == []
+
+
+@pytest.mark.parametrize("by", ["conductor", None])
+def test_a_lapsed_result_removes_only_a_wait_that_is_still_orderings(bare, monkeypatch, by):
+    """The wait was replaced by another's (`None`: removed) after the facts were read."""
+    queued(bare, 1)
+    after = [{"ref": sid(1), "kind": "campaign", "by": by}] if by else []
+    queued(bare, 2, after=after)
+    lapsed = {**raise_to(2, 2), "own_lapsed": True,
+              "edit": {"drop_wait": {"campaign": sid(2), "ref": sid(1), "add": []}}}
+    state_facts(monkeypatch, [1, 2], [lapsed])
+    before = states(bare)
+    tick(bare)
+    assert states(bare) == before and changes(bare) == []
+
+
+def test_a_lapsed_result_is_held_back_by_an_undo_and_by_nothing_else_that_auto_has():
+    f = auto_facts(camp(1), camp(2))
+    result = {**suggested(drop("C2", "IDEA-1")), "own_lapsed": True}
+    added = earlier(f, "add_wait", "C2", "IDEA-1", ["IDEA-1"])
+    f["modes"] = {"P": "suggest"}
+    assert ST._eligible({"changes": [added]}, f, result)           # a reversal on the same facts
+    assert not ST._eligible({"changes": [added]}, f, {**result, "own_lapsed": False})
+    undone = earlier(f, "drop_wait", "C2", "IDEA-1", status="undone")
+    assert not ST._eligible({"changes": [undone]}, f, result)
+    assert not ST._eligible({"changes": [{**added, "id": result["id"]}]}, f, result)
+
+
+def lapsed(f):
+    return [(r["target"], r["edit"]["drop_wait"]) for r in removals(f) if r.get("own_lapsed")]
+
+
+def own_pair(*, yes=(), one=None, **two):
+    """C2 after IDEA-1 by ordering."""
+    return facts(camp(1, **(one or {})), camp(2, after=["IDEA-1"], by=OWN, **two), yes=yes)
+
+
+@pytest.mark.parametrize("needs", [None, "no", "unsure"])
+def test_a_wait_between_two_that_are_apart_has_lapsed(needs):
+    f = own_pair()
+    f["needs"] = {"C2": {"C1": needs}} if needs else {}
+    (result,) = removals(f)                         # no second result of `_drop_wait`
+    assert result["own_lapsed"] and result["locked"] is False
+    assert result["edit"] == {"drop_wait": {"campaign": "C2", "ref": "IDEA-1", "add": []}}
+    assert "then waits for nothing" in result["reason"]
+
+
+def test_the_result_of_a_later_wait_on_the_same_ref_has_a_new_id():
+    ids = [removals(facts(camp(1), camp(2, after=["IDEA-1"], by={**OWN, "at": at})))[0]["id"]
+           for at in ("t1", "t2")]
+    assert ids[0] != ids[1]
+
+
+@pytest.mark.parametrize("make", [
+    lambda: own_pair(files=["src/1.py"]),                                   # a shared file
+    lambda: own_pair(one={"added": ["src/new.py"]}, named=["src/new.py"]),  # names an added file
+    lambda: own_pair(text="This needs IDEA-1."),                            # names a part
+    lambda: own_pair(yes=[(2, 1)]),                                         # the scout
+    lambda: own_pair(files=[]),                                             # unknown footprints
+    lambda: own_pair(one={"files": []}),
+    lambda: own_pair(depends_on=["SPEC-1"]),
+    lambda: own_pair(one={"remainders": [part(ref=None)]}),                 # an unfiled part
+    lambda: facts(camp(2, after=["IDEA-99"], by=OWN)),                      # no campaign
+    lambda: facts(camp(1), camp(2, after=["IDEA-1"],                        # a person's behalf
+                                by={**OWN, "for_human": True})),
+    lambda: facts(camp(1), camp(2, after=["IDEA-1"], by={"by": "conductor"})),
+    lambda: facts(camp(1), camp(2, after=["IDEA-1"], by=OWN),               # a released pair
+                  camp(3, after=["IDEA-2"], files=["src/1.py"])),
+])
+def test_an_own_wait_is_kept(make):
+    assert lapsed(make()) == []
+
+
+def removed(at="t1", ref="IDEA-1", by="conductor", **kw):
+    return {"ref": ref, "by": by, "at": at, **kw}
+
+
+def after_removal(one=("src/a.py",), two=("src/a.py",), record=None, holder=2):
+    """C1 and C2 with a removal record on `holder`, its baseline taken now."""
+    record = record or removed(ref=f"IDEA-{3 - holder}")
+    kw = {holder: {"after_removed": [record]}}
+    f = facts(camp(1, files=list(one), **kw.get(1, {})), camp(2, files=list(two), **kw.get(2, {})))
+    f["removed"] = O.baselines(f, {})
+    return f
+
+
+def waits_offered(f):
+    return [r for r in O.compute(f)["suggestions"] if r["edit"].get("add_wait")]
+
+
+def grow(f, *paths):
+    for cid in ("C1", "C2"):
+        f["campaigns"][cid]["scout_files"] = list(paths)
+
+
+@pytest.mark.parametrize("holder", [1, 2])
+def test_a_removed_wait_stays_removed_until_the_two_share_a_new_file(holder):
+    f = after_removal(("src/a.py", "src/b.py"), ("src/a.py", "src/b.py"), holder=holder)
+    assert list(f["removed"].values()) == [["src/a.py", "src/b.py"]]
+    assert waits_offered(f) == []
+    grow(f, "src/a.py")                                             # the set shrinks
+    f["campaigns"]["C2"]["text"] = "another text"
+    assert waits_offered(f) == []
+    grow(f, "src/a.py", "src/c.py")
+    (result,) = waits_offered(f)
+    f["campaigns"][f"C{holder}"]["after_removed"] = []
+    (plain,) = waits_offered(f)
+    assert result["id"] != plain["id"]
+
+
+def test_the_baseline_holds_named_files_in_both_directions():
+    f = facts(camp(1, added=["src/x.py"], named=["src/y.py"]),
+              camp(2, added=["src/y.py"], named=["src/x.py"],
+                   after_removed=[removed()]))
+    assert list(O.baselines(f, {}).values()) == [["src/x.py", "src/y.py"]]
+
+
+@pytest.mark.parametrize("record", [removed(by="human"), removed(for_human=True)])
+def test_a_wait_a_person_removed_stays_removed_also_after_a_new_file(record):
+    f = after_removal(record=record)
+    assert f["removed"] == {}
+    grow(f, "src/a.py", "src/new.py")
+    assert waits_offered(f) == []
+
+
+def test_a_wait_ordering_removed_itself_has_no_baseline():
+    f = after_removal(record=removed(by="ordering"))
+    assert f["removed"] == {} and len(waits_offered(f)) == 1
+
+
+def test_a_baseline_is_taken_once_and_dropped_with_its_record():
+    f = after_removal()
+    seen = {**f["removed"], "C9 IDEA-9 t0": ["gone"]}
+    grow(f, "src/a.py", "src/new.py")
+    assert O.baselines(f, seen) == f["removed"]
+
+
+def test_a_removal_of_a_ref_without_a_campaign_has_an_empty_baseline():
+    f = facts(camp(2, after_removed=[removed(ref="IDEA-99")]))
+    assert O.baselines(f, {}) == {"C2 IDEA-99 t1": []}
+
+
+def test_a_parked_other_is_never_applied_automatically_after_new_files():
+    f = facts(camp(1, "PARKED", resume_to="IMPLEMENTING", added=["src/n.py"]),
+              camp(2, named=["src/n.py"], after_removed=[removed()]))
+    f["modes"] = {"P": "auto"}
+    f["removed"] = O.baselines(f, {})
+    assert waits_offered(f) == []
+    grow(f, "src/more.py")
+    (result,) = waits_offered(f)
+    assert result["never_automatic"] and not ST._eligible({"changes": []}, f, result)
+
+
+def test_a_drop_does_not_add_a_removed_wait_back_until_the_two_share_a_new_file():
+    """Dropping C3's wait on C2 would add C1 to C3, which others removed from C3."""
+    f = facts(camp(1), camp(2, after=["IDEA-1"]),
+              camp(3, after=["IDEA-2"], after_removed=[removed()]), yes=[(3, 1)])
+    assert [r["edit"]["drop_wait"]["add"] for r in removals(f)] == [["C1"]]
+    f["removed"] = O.baselines(f, {})
+    assert [r for r in removals(f) if r["target"] == "C3"] == []
+    for cid in ("C1", "C3"):
+        f["campaigns"][cid]["scout_files"] = ["src/new.py"]
+    assert [r["edit"]["drop_wait"]["add"] for r in removals(f)
+            if r["target"] == "C3"] == [["C1"]]
+
+
+@pytest.mark.parametrize("edit", [
+    {"add_wait": {"campaign": sid(2), "ref": sid(1)}},
+    {"drop_wait": {"campaign": sid(2), "ref": "IDEA-9", "add": [sid(1)]}},
+])
+@pytest.mark.parametrize("holder", [None, 1, 2])
+def test_a_removal_made_during_the_pass_is_not_overwritten(bare, monkeypatch, edit, holder):
+    """The state holds a removal the stated facts do not have; without one it is applied."""
+    for n in (1, 2):
+        extra = {"after_removed": [removed(ref=f"IDEA-{3 - n}")]} if holder == n else {}
+        if n == 2:
+            extra["after"] = [{"ref": "IDEA-9", "kind": "idea", "by": "conductor"}]
+        queued(bare, n, **extra)
+    state_facts(monkeypatch, [1, 2], [{**raise_to(2, 2), "edit": edit}])
+    before = states(bare)
+    tick(bare)
+    assert (states(bare) == before, len(changes(bare))) == ((True, 0) if holder else (False, 1))
+
+
+def test_an_old_record_gets_baselines_and_keeps_them_while_ordering_is_off(world):
+    share(world)
+    set_mode(world.cfg)
+    tick(world.cfg)
+    (change,) = changes(world.cfg)
+    nw("after", change["campaign"], "--remove", change["other"], "--by", "conductor", "--yes")
+    tick(world.cfg)
+    rec = ST.load(world.cfg)
+    assert rec["auto_key"] == rec["key"]        # nothing has moved: only the old record shows
+    rec.pop("removed")
+    ST.record_path(world.cfg).write_text(json.dumps(rec))
+    tick(world.cfg)
+    kept = ST.load(world.cfg)["removed"]
+    assert list(kept.values()) == [["pyproject.toml"]]
+    set_mode(world.cfg, "off")
+    ST.refresh(world.cfg)
+    assert ST.load(world.cfg)["removed"] == kept
+
+
+@pytest.mark.parametrize("bad", [[], {"key": "a.py"}])
+def test_an_unreadable_removed_map_is_refused(world, bad):
+    ST.refresh(world.cfg)
+    rec = ST.load(world.cfg)
+    ST.record_path(world.cfg).write_text(json.dumps({**rec, "removed": bad}))
+    with pytest.raises(ST.RecordError):
+        ST.load(world.cfg)
+
+
+# ---- SPEC-0837: a new file in common brings a removed wait back --------------------------------
+
+def stated(bare, monkeypatch, overrides):
+    """Real computation over the states, with `overrides[n]` as campaign n's facts."""
+    def gather(cfg, progress=None):
+        camps = []
+        for n, kw in overrides.items():
+            st = S.read_state(cfg, sid(n))
+            after = Q.after_entries(st)
+            e = entry(n, **kw)
+            e.update(after=after, after_removed=st.get("after_removed") or [],
+                     waits={a["ref"]: [a["ref"]] for a in after})
+            camps.append(e)
+        got = facts(*camps)
+        got["modes"] = {MT: "auto"}
+        return got, None
+
+    monkeypatch.setattr(F, "gather", gather)
+    monkeypatch.setattr(Q, "resolve_after", lambda cfg, add, **kw: [
+        {"ref": r, "kind": "idea" if r.startswith("IDEA-") else "campaign"} for r in add])
+
+
+def auto_tick_after_a_key_change(cfg, priority):
+    """The stated facts are not in the change key; a priority of campaign 1 is."""
+    S.write_state(cfg, sid(1), {**S.read_state(cfg, sid(1)), "priority": priority})
+    tick(cfg)
+
+
+@pytest.mark.parametrize("rule", ["shared", "named", "incomplete_prereq"])
+def test_auto_applies_a_removed_wait_again_after_a_new_file_in_common(bare, monkeypatch, rule):
+    one, two = {"files": ["src/a.py", "src/b.py"]}, {"files": ["src/a.py", "src/b.py"]}
+    before = []
+    if rule == "named":
+        one, two = {"added": ["src/n.py"], "files": ["src/1.py"]}, {"named": ["src/n.py"]}
+    camps = {1: one, 2: two}
+    if rule == "incomplete_prereq":         # 2 waits for 1 and names the part 3 builds
+        before = [{"ref": "IDEA-1", "kind": "idea", "by": "human"}]
+        camps = {1: {"files": ["src/1.py"],
+                     "remainders": [part(ref="IDEA-3", campaign=sid(3))]},
+                 2: {"files": ["src/2.py"], "text": "Needs IDEA-3."},
+                 3: {"files": ["src/3.py"]}}
+    queued(bare, 1)
+    queued(bare, 2, after=before)
+    if 3 in camps:
+        queued(bare, 3)
+    stated(bare, monkeypatch, camps)
+    auto_tick_after_a_key_change(bare, 3)
+    (first,) = changes(bare)
+    had = [e["ref"] for e in before]
+    assert first["edit"] == "add_wait" and refs(S.read_state(bare, sid(2))) == had + first["added"]
+    if rule == "shared":                    # the set the removal sees is smaller than applied
+        for kw in camps.values():
+            kw["files"] = ["src/a.py"]
+    nw("after", sid(2), "--remove", first["other"], "--by", "conductor", "--yes")
+    auto_tick_after_a_key_change(bare, 2)
+    assert refs(S.read_state(bare, sid(2))) == had and len(changes(bare)) == 1
+    other = 3 if rule == "incomplete_prereq" else 1
+    for n in (2, other):                    # in the footprints only: what decides stays the same
+        kept = camps[n].get("files") or []
+        camps[n]["files"] = ["src/a.py", "src/b.py"] if rule == "shared" else kept + ["src/c.py"]
+    auto_tick_after_a_key_change(bare, 3)
+    assert refs(S.read_state(bare, sid(2))) == had + first["added"]
+    again = changes(bare)[-1]
+    assert (again["edit"], again["status"]) == ("add_wait", "made") and again["id"] != first["id"]

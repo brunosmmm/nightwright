@@ -42,11 +42,18 @@ BUILT = ("GATING", "TRIAGING", "REVIEWING", "DIVERGENCE_TRIAGE", "CLOSING", "HAN
 FILES_SHOWN = 5
 #: the modes that compute suggestions; `auto` also applies them (SPEC-0809)
 SUGGESTING = ("suggest", "auto")
+#: who the automatic mode writes as
+AUTO_BY = "ordering"
 _SPEC_LIKE_RE = re.compile(r"^(?!IDEA-)[A-Z][A-Z0-9]*-\d+$")
 
 
 def suggesting(mode) -> bool:
     return mode in SUGGESTING
+
+
+def own_wait(entry: dict) -> bool:
+    """Whether the `after` entry is one the automatic mode wrote and nobody locked."""
+    return entry.get("by") == AUTO_BY and not PV.locked(entry)
 
 
 # ---- the prerequisite graph -------------------------------------------------------------------
@@ -250,6 +257,65 @@ def _listed(items) -> str:
     return ", ".join(items[:FILES_SHOWN]) + (f" (+{more} more)" if more > 0 else "")
 
 
+# ---- removed waits (SPEC-0837) ----------------------------------------------------------------
+
+def _pair_files(files: dict, prints: dict, x: str, y: str) -> set:
+    """What `x` and `y` have in common: the footprints' intersection and the files one names that
+    the other adds. Empty when either is no live campaign."""
+    if x not in prints or y not in prints:
+        return set()
+    return ((prints[x][0] & prints[y][0])
+            | (files[x][2] & files[y][1]) | (files[y][2] & files[x][1]))
+
+
+def removals_between(entry: dict, waited: dict) -> list[tuple[str, dict]]:
+    """`[(key, record)]` of the removals of a wait between the two, either way round, that bind
+    until they share more: not by ordering, and not locked (`_removed` reads those)."""
+    out = []
+    for holder, other in ((entry, waited), (waited, entry)):
+        theirs = names(other)
+        for rec in holder.get("after_removed") or ():
+            if (isinstance(rec, dict) and str(rec.get("ref") or "").upper() in theirs
+                    and rec.get("by") != AUTO_BY and not PV.locked(rec)):
+                out.append((f"{holder['id']} {rec['ref']} {rec.get('at')}", rec))
+    return out
+
+
+def baselines(facts: dict, seen: dict) -> dict:
+    """`{removal key: pair files}` of every such removal record the campaigns hold: what `seen`
+    has, else the pair files now."""
+    campaigns = facts["campaigns"]
+    files = _files(facts)
+    prints = {cid: footprint(campaigns[cid], parts) for cid, parts in files.items()}
+    out = {}
+    for cid, entry in campaigns.items():
+        for rec in entry.get("after_removed") or ():
+            if (not isinstance(rec, dict) or not rec.get("ref")
+                    or rec.get("by") == AUTO_BY or PV.locked(rec)):
+                continue
+            key = f"{cid} {rec['ref']} {rec.get('at')}"
+            if key in seen:
+                out[key] = seen[key]
+                continue
+            other = resolve(campaigns, rec["ref"], entry.get("project"), cid)
+            out[key] = sorted(_pair_files(files, prints, cid, other))
+    return out
+
+
+def _covered(facts, files, prints, entry: dict, waited: dict) -> tuple[bool, list | None]:
+    """`(covered, mark)` of a wait of `entry` on `waited`: covered when a removal baseline holds
+    every pair file they have now; `mark` tells an uncovered result from the one made before the
+    removal, None without a baseline."""
+    known = facts.get("removed") or {}
+    hits = [(rec.get("at"), set(known[key]))
+            for key, rec in removals_between(entry, waited) if key in known]
+    if not hits:
+        return False, None
+    now = _pair_files(files, prints, entry["id"], waited.get("id"))
+    return (any(now <= base for _at, base in hits),
+            [sorted(str(at) for at, _base in hits), sorted(now)])
+
+
 # ---- results ----------------------------------------------------------------------------------
 
 def result_id(rule: str, project, target: str, other: str, deciding) -> str:
@@ -418,7 +484,56 @@ def _unfiled_joins(campaigns: dict, graph: dict, target: dict, after: dict, drop
                for _x, y in lost)
 
 
-def _drop_wait(facts, entry, graph, prints, after, wait: dict):
+def _apart(facts: dict, files: dict, prints: dict, x: str, y: str) -> bool:
+    """SPEC-0837: whether nothing speaks for `x` waiting for `y`. Unlike `_free`, the order scout
+    need not have said `no`."""
+    campaigns = facts["campaigns"]
+    if x not in prints or y not in prints:
+        return False
+    (mine, known), (others, other_known) = prints[x], prints[y]
+    return (known and other_known and not mine & others
+            and not files[x][2] & files[y][1]
+            and ((facts.get("needs") or {}).get(x) or {}).get(y) != "yes"
+            and not _names_part(campaigns, campaigns[x], campaigns[y]))
+
+
+def _drop_result(campaigns, entry, after, deps, ref, adds, deciding, lead) -> dict:
+    """The `drop_wait` result of removing `ref` and adding `adds`; `lead` says why."""
+    cid = entry["id"]
+    stays = [r for r, found in after.items() if r != ref and found]
+    stays += [d for d in _unmet_deps(entry) if _nodes(campaigns, entry, [d]) & deps]
+    stays = list(dict.fromkeys(str(s) for s in stays + adds))
+    result = _result(
+        "drop_wait", entry, ref, deciding,
+        f"remove the wait of {cid} after {ref}: {lead}; "
+        + (f"{cid} keeps waiting for {_listed(stays)}" if stays else f"{cid} then waits for nothing"))
+    result["edit"] = {"drop_wait": {"campaign": cid, "ref": ref, "add": adds}}
+    return result
+
+
+def _lapsed(facts, entry, graph, files, prints, after, wait: dict):
+    """SPEC-0837: `(result, dropped nodes, [])` of removing ordering's own wait `wait` once
+    nothing justifies it, or None."""
+    campaigns = facts["campaigns"]
+    cid, ref = entry["id"], wait["ref"]
+    nodes = after.get(ref) or set()
+    if not nodes or nodes & _nodes(campaigns, entry, entry.get("depends_on") or ()):
+        return None
+    deps = _dep_nodes(campaigns, entry)
+    others = deps.union(*(found for r, found in after.items() if r != ref))
+    live = [c for c, e in campaigns.items() if e.get("state") not in GONE]
+    lost = _lost(graph, {**graph, cid: others}, live)
+    pairs = {(cid, node) for node in nodes} | lost
+    if (not all(_apart(facts, files, prints, x, y) for x, y in pairs)
+            or _unfiled_joins(campaigns, graph, entry, after, ref, lost)):
+        return None
+    result = _drop_result(campaigns, entry, after, deps, ref, [], wait.get("at"),
+                          "ordering added it, and they no longer share a file or need each other")
+    result["locked"], result["own_lapsed"] = False, True
+    return result, nodes - others, []
+
+
+def _drop_wait(facts, entry, graph, files, prints, after, wait: dict):
     """`(result, dropped nodes, added ids)` of removing the `after` entry `wait`, or None."""
     campaigns = facts["campaigns"]
     cid, ref = entry["id"], wait["ref"]
@@ -441,7 +556,9 @@ def _drop_wait(facts, entry, graph, prints, after, wait: dict):
         if needed <= adds or any(
                 y == cid or y in nodes or y not in prints or cid in _reach(graph, y)
                 or y in (campaigns[y].get("follow_ups") or ())      # SPEC-0818
-                or _removed(entry, campaigns[y]) for y in needed):
+                or _removed(entry, campaigns[y])
+                or _covered(facts, files, prints, entry, campaigns[y])[0]      # SPEC-0837
+                for y in needed):
             return None
         adds |= needed
         cut = {**graph, cid: others | adds}
@@ -452,25 +569,20 @@ def _drop_wait(facts, entry, graph, prints, after, wait: dict):
     for y in list(kept):
         if any(other != y and y in _reach(cut, other) for other in kept):
             kept.remove(y)
-    stays = [r for r, found in after.items() if r != ref and found]
-    stays += [d for d in _unmet_deps(entry) if _nodes(campaigns, entry, [d]) & deps]
-    stays = list(dict.fromkeys(str(s) for s in stays + kept))
-    result = _result(
-        "drop_wait", entry, ref, kept,
-        f"remove the wait of {cid} after {ref}: nothing it releases shares a file or is needed; "
-        + (f"{cid} keeps waiting for {_listed(stays)}" if stays else f"{cid} then waits for nothing"))
-    result["edit"] = {"drop_wait": {"campaign": cid, "ref": ref, "add": kept}}
+    result = _drop_result(campaigns, entry, after, deps, ref, kept, kept,
+                          "nothing it releases shares a file or is needed")
     result["locked"] = PV.locked(wait)
     return result, nodes - others, kept
 
 
-def _removals(facts, targets, prints) -> list:
+def _removals(facts, targets, files, prints) -> list:
     """The `drop_wait` results of the targets' `after` entries, in their order."""
     campaigns, graph, found = facts["campaigns"], wait_graph(facts["campaigns"]), []
     for entry in targets:
         after = _after_nodes(campaigns, entry)
         for wait in entry.get("after") or []:
-            got = _drop_wait(facts, entry, graph, prints, after, wait)
+            got = own_wait(wait) and _lapsed(facts, entry, graph, files, prints, after, wait)
+            got = got or _drop_wait(facts, entry, graph, files, prints, after, wait)
             if got:
                 found.append(got)
     return found
@@ -687,7 +799,8 @@ def _priority_rules(facts, chains, entry, schedule, dismissed):
 def compute(facts: dict, schedule=None) -> dict:
     """`{"suggestions": [...], "notices": [...]}`. Wait suggestions come first, needed waits
     before shared files, then in slot order of the target; one that would close a cycle with
-    `after`, `depends_on` and those already kept is left out, and so is a wait a person removed.
+    `after`, `depends_on` and those already kept is left out, and so is a wait a person removed,
+    or one others removed while the two share no new file (SPEC-0837).
     The removals (SPEC-0759) and then the priority suggestions follow, in slot order of the
     target. Each suggestion has `estimate`
     (None when unknown) and `locked`."""
@@ -711,6 +824,13 @@ def compute(facts: dict, schedule=None) -> dict:
     suggestions, notices = [], {}
     dismissed = set(facts.get("dismissed") or ())
     for _needed, result, waited in found:
+        if waited is not None:                                     # SPEC-0837
+            covered, mark = _covered(facts, files, prints, campaigns[result["target"]], waited)
+            if covered:
+                continue
+            if mark:                        # a new id: an earlier change added the same wait
+                result["id"] = result_id(result["rule"], result["project"], result["target"],
+                                         result["other"], [result["id"], *mark])
         if result["id"] in dismissed:       # before the cycle check: its edge holds nothing
             continue
         if waited is None:
@@ -734,7 +854,7 @@ def compute(facts: dict, schedule=None) -> dict:
         result["estimate"], result["locked"] = _estimate(ends), False
         suggestions.append(result)
     waiting = [e for e in targets if e.get("kind") not in NO_WAIT_KINDS]
-    for result, dropped, added_ids in _removals(facts, waiting, prints):
+    for result, dropped, added_ids in _removals(facts, waiting, files, prints):
         if result["id"] in dismissed:
             continue
         target = result["target"]
