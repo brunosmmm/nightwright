@@ -2,9 +2,10 @@
 id: SPEC-0860
 title: "Main status says 'checking now' only while a check really runs, and the strip counts it"
 short_title: "True 'checking now'"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2118
 parent: SPEC-0844
 kind: feature

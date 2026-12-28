@@ -465,7 +465,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0849](./specs/0849-an-idea-without-a-project-is-not-nw-s-own-work.md) An idea without a project is not nw's own work — done
   - [x] [SPEC-0850](./specs/0850-the-get-started-guide-works-exactly-as-written.md) The Get started guide works exactly as written — done
   - [x] [SPEC-0854](./specs/0854-setup-problems-are-reported-before-work-starts.md) Setup problems are reported before work starts — done
-  - [ ] [SPEC-0860](./specs/0860-main-status-says-checking-now-when-nothing-is.md) Main status says 'checking now' only while a check really runs, and the strip counts it — proposed
+  - [ ] [SPEC-0860](./specs/0860-main-status-says-checking-now-when-nothing-is.md) Main status says 'checking now' only while a check really runs, and the strip counts it — accepted
 
 ## Active & planned
 
@@ -499,7 +499,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0860](./specs/0860-main-status-says-checking-now-when-nothing-is.md) | Main status says 'checking now' only while a check really runs, and the strip counts it | feature | proposed | — | 2026-12-28 |
+| [SPEC-0860](./specs/0860-main-status-says-checking-now-when-nothing-is.md) | Main status says 'checking now' only while a check really runs, and the strip counts it | feature | accepted | — | 2026-12-28 |
 
 ## Done
 
