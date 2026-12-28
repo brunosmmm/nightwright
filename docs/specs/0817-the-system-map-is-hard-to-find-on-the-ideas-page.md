@@ -2,9 +2,10 @@
 id: SPEC-0817
 title: "The system map link stands at the right end of the ideas page's project row"
 short_title: "System map link in the project row"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1986
 parent: SPEC-0785
 kind: feature
