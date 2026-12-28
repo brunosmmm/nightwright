@@ -2,7 +2,7 @@
 id: SPEC-0852
 title: "Post-merge checks for projects that merge by pull request"
 short_title: "Post-merge checks with pull requests"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -175,29 +175,29 @@ page through the existing lines. No panel or column is added.
 
 ## Acceptance criteria
 
-- [ ] With the feature on, a pending check of a `MERGED` campaign of a `pr` or `draft-pr` project
+- [x] With the feature on, a pending check of a `MERGED` campaign of a `pr` or `draft-pr` project
       is run in a worktree of the remote base branch, although the local base branch does not
       hold the merged commit; it is not run while the fetched remote base does not hold it.
-- [ ] The runner by itself, with no follower, moves a `HANDED_OFF` campaign with deferrals of an
+- [x] The runner by itself, with no follower, moves a `HANDED_OFF` campaign with deferrals of an
       enabled project to `MERGED` once its pull request is merged, and fetches the base branch, at
       most once per sweep interval; an interval of 0 does neither.
-- [ ] A `passed` verdict closes the check's idea and a `failed` verdict files exactly one unqueued
+- [x] A `passed` verdict closes the check's idea and a `failed` verdict files exactly one unqueued
       `bug` idea before any result pull request is merged, also when publishing fails.
-- [ ] The queue neither commits to nor pushes the base branch of a pull request project, and
+- [x] The queue neither commits to nor pushes the base branch of a pull request project, and
       changes nothing in its main checkout.
-- [ ] Results reach one open pull request per repository and base, whose branch holds the recorded
+- [x] Results reach one open pull request per repository and base, whose branch holds the recorded
       lines, ticked boxes and regenerated ledger on the current remote base; a later result is
       added to the same pull request, and after a merge the next result opens a new one. For
       `draft-pr` it is a draft.
-- [ ] A closed, unmerged result pull request is not reopened and its results are not proposed
+- [x] A closed, unmerged result pull request is not reopened and its results are not proposed
       again.
-- [ ] A results branch with a tip the queue did not push is not overwritten.
-- [ ] A failed or timed-out fetch, push or `gh` call that the runner makes is journaled, parks or
+- [x] A results branch with a tip the queue did not push is not overwritten.
+- [x] A failed or timed-out fetch, push or `gh` call that the runner makes is journaled, parks or
       holds no campaign, order or idea, and is retried without a second agent run. Each of these
       network calls has a timeout of at most 60 seconds.
-- [ ] `nw campaign show`, the idea reader and the run page show the result pull request, why a
+- [x] `nw campaign show`, the idea reader and the run page show the result pull request, why a
       result is not proposed yet, or that it was declined, in the existing check line.
-- [ ] A `merge` project's checks behave as before.
+- [x] A `merge` project's checks behave as before.
 
 ## Test plan
 
@@ -229,6 +229,49 @@ page through the existing lines. No panel or column is added.
 - `python3 tools/test_tiers.py --check` exits 0 and `python3 tools/spec_lint.py` reports no error
   for this spec.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q -n 4 tests/test_postmerge_run_e2e.py tests/test_agentic_pr_sweep.py
+tests/test_postmerge_checks.py`: 272 passed. `python3 tools/test_tiers.py --check` and
+`python3 tools/spec_lint.py` pass. The affected tests were left to gating.
+
+Tests are in `tests/test_postmerge_run_e2e.py`:
+
+- AC1: `test_pr_tick_sweeps_fetches_and_checks_the_remote_base`,
+  `test_pr_no_check_until_the_fetched_base_holds_the_commit`
+- AC2: `test_pr_tick_sweeps_fetches_and_checks_the_remote_base`,
+  `test_pr_sweep_and_fetch_once_per_interval_and_never_at_zero`
+- AC3: `test_pr_verdict_takes_effect_before_the_results_merge`
+- AC4: `test_pr_verdict_takes_effect_before_the_results_merge`,
+  `test_pr_an_unreadable_project_file_never_commits_on_the_base`
+- AC5: `test_pr_a_later_result_joins_and_a_moved_base_rebuilds`,
+  `test_pr_a_verdict_after_a_merged_result_proposes_only_the_new_one`,
+  `test_pr_a_result_recorded_by_hand_is_read_from_the_configured_remote`,
+  `test_pr_draft_takes_the_projects_prefix_and_labels`
+- AC6: `test_pr_a_closed_result_is_not_proposed_again`
+- AC7: `test_pr_a_foreign_commit_on_the_results_branch_survives`,
+  `test_push_leased_creates_and_overwrites_only_its_own_tip`
+- AC8: `test_pr_a_failed_call_is_journaled_and_retried_without_a_run`,
+  `test_pr_a_failed_fetch_of_a_waiting_check_is_journaled`,
+  `test_pr_a_failed_sweep_is_journaled_and_changes_nothing`,
+  `test_pr_every_network_call_has_a_short_timeout`
+- AC9: `test_pr_verdict_takes_effect_before_the_results_merge` (URL and why, `show`, idea reader,
+  run page), `test_pr_a_closed_result_is_not_proposed_again` (declined)
+- AC10: the unchanged `merge` tests of the file and `tests/test_postmerge_checks.py`
+
+### As shipped (2026-12-28)
+
+As designed, with these details:
+
+- `postcheck.follow_remotes(cfg, verdicts)` does the sweep, the fetch and the timing;
+  `publish(cfg, root, base, mcfg)` handles one repository and base.
+- `_find_passed` keeps its arguments: `settle_postmerge` passes the configured remote in `cache`.
+- `record` reads the project file strictly. While it cannot be read, a result waits, so a pull
+  request project is never treated as a `merge` one there.
+- A verdict also waits while the remote base ref is missing, instead of being dropped.
+- `results.json` also keeps the records the spec refused (`refused`), so they do not rebuild the
+  branch at every interval. A refused record shows its own reason.
+
 ## Rollout / migration
 
 No data is migrated and no setting is added. A pull request project that already has the feature
@@ -242,11 +285,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

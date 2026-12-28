@@ -452,19 +452,32 @@ def _bugless(record: dict) -> bool:
     return bool(record.get("idea_id")) and not record.get("passed") and not record.get("bug")
 
 
+def _remote(cfg, state: dict) -> str:
+    """The project's `merge.remote`, `origin` when unset or unreadable."""
+    from . import project as P
+    try:
+        mcfg = P.project_config(cfg, state.get("project")).get("merge") or {}
+    except (ValueError, OSError):
+        return "origin"
+    return mcfg.get("remote") or "origin"
+
+
 def _find_passed(state: dict, records: list, cache: dict) -> bool:
     """Put `passed: {date, ref}` on each unsettled record whose `passed` line is committed on the
-    base branch, local or `origin`'s, and `failed: {date, ref, evidence}` (SPEC-0818) on each
-    without a bug whose `failed` line is; True when one was added. The checkout's file is not read
-    and nothing is fetched. `cache` holds one read per repository, ref and path for the pass."""
+    base branch, local, `origin`'s or the configured remote's (SPEC-0852), and
+    `failed: {date, ref, evidence}` (SPEC-0818) on each without a bug whose `failed` line is; True
+    when one was added. The checkout's file is not read and nothing is fetched. `cache` holds one
+    read per repository, ref and path for the pass, and each campaign's `("remote", id)`."""
     repo = state.get("repo") or {}
     root, base = repo.get("root"), repo.get("base")
     rel = (state.get("spec") or {}).get("rel_path")
     if not (root and base and rel):
         return False
     found = False
-    for ref, name in ((f"refs/heads/{base}", base),
-                      (f"refs/remotes/origin/{base}", f"origin/{base}")):
+    remotes = ("origin", cache.get(("remote", state["id"]), "origin"))
+    refs = {f"refs/heads/{base}": base,
+            **{f"refs/remotes/{r}/{base}": f"{r}/{base}" for r in remotes}}
+    for ref, name in refs.items():
         waiting = {r["key"]: r for r in records if _unsettled(r) and not r.get("passed")}
         unfailed = {r["key"]: r for r in records if _bugless(r) and not r.get("failed")}
         if not (waiting or unfailed):
@@ -575,6 +588,7 @@ def settle_postmerge(cfg) -> list[tuple[str, str]]:
             with store.item_lock(cfg, cid):
                 st = store.read_state(cfg, cid)
                 records = st.get("deferrals") or []
+                cache["remote", cid] = _remote(cfg, st)
                 if _find_passed(st, records, cache):
                     _save(cfg, st, records)
                 events: list = []

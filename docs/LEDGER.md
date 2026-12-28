@@ -328,7 +328,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [-] [SPEC-0519](./specs/0519-retire-count-slots-and-gate-job-tokens.md) Retire nw's gate-job tokens and line: Slurm orders waiting jobs; nw keeps one in-flight limit per worker — rejected
   - [x] [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) Retire the cross-worker gate retry and the synchronous gate-job path — done
   - [x] [SPEC-0521](./specs/0521-retire-pull-workers.md) Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs — done
-- **[SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) — Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)** · accepted · (17/20 done · 7 breakdown open · 3 remainders open)
+- **[SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) — Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)** · accepted · (18/20 done · 7 breakdown open · 2 remainders open)
   - [x] [SPEC-0553](./specs/0553-role-tiers-backend-mapping-and-size-tone-cap.md) Role tiers (marshal/judge/deep), per-backend tier mapping and the hand-only size/tone cap — done
   - [x] [SPEC-0554](./specs/0554-marshal-review-packet-and-delta-reviews.md) Marshal review packet (packet-loop-N.json) and delta reviews from loop 2 — done
   - [x] [SPEC-0555](./specs/0555-findings-collator-and-auto-follow-up-ideas.md) Findings collator (marshal) and automatic follow-up ideas for out-of-scope findings — done
@@ -348,7 +348,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0826](./specs/0826-repeated-failure-filer-files-one-cause-as-several.md) The repeated-failure filer files one cause as one bug — done
   - [x] [SPEC-0827](./specs/0827-the-queue-runs-post-merge-checks-an-agent-can-do.md) The queue runs the post-merge checks an agent can do — done (pending post-merge: AC12)
   - [x] [SPEC-0832](./specs/0832-a-close-held-by-a-red-episode-waits-for-the.md) A close held by a red episode waits for the episode to change instead of restarting every 2 to 3 seconds — done
-  - [ ] [SPEC-0852](./specs/0852-post-merge-checks-for-projects-that-merge-by-pull.md) Post-merge checks for projects that merge by pull request — accepted
+  - [x] [SPEC-0852](./specs/0852-post-merge-checks-for-projects-that-merge-by-pull.md) Post-merge checks for projects that merge by pull request — done
 - **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (7/7 done · 6 breakdown open)
   - [x] [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) Flow V1: flow definition and campaign overlay — done
   - [x] [SPEC-0610](./specs/0610-flow-v2-run-cards-on-the-dashboard.md) Flow V2: run cards on the dashboard — done
@@ -495,7 +495,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0852](./specs/0852-post-merge-checks-for-projects-that-merge-by-pull.md) | Post-merge checks for projects that merge by pull request | feature | accepted | — | 2026-12-28 |
 
 ## Done
 
@@ -1264,6 +1263,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0849](./specs/0849-an-idea-without-a-project-is-not-nw-s-own-work.md) | An idea without a project is not nw's own work | feature | done | — | 2026-12-28 |
 | [SPEC-0850](./specs/0850-the-get-started-guide-works-exactly-as-written.md) | The Get started guide works exactly as written | feature | done | — | 2026-12-28 |
 | [SPEC-0851](./specs/0851-runner-parks-every-campaign-config-invalid-when.md) | A runner behind its own code holds campaigns on a project config it cannot load, and does not park them | feature | done | M9: agentic workflow | 2026-12-28 |
+| [SPEC-0852](./specs/0852-post-merge-checks-for-projects-that-merge-by-pull.md) | Post-merge checks for projects that merge by pull request | feature | done | — | 2026-12-28 |
 | [SPEC-0853](./specs/0853-note-the-skills-of-a-plugin-loaded-from-a-zip.md) | Note the skills of a plugin loaded from a zip file or a URL | feature | done (pending post-merge: AC9) | — | 2026-12-28 |
 
 ## Superseded / rejected

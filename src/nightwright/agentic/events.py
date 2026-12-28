@@ -1795,14 +1795,15 @@ def _sync_or_wait(cfg) -> bool:
         return False
 
 
-def _maybe_sweep_prs(cfg, now=None) -> None:
+def _maybe_sweep_prs(cfg, now=None, budget_s=None) -> list[dict]:
     """SPEC-0283: sweep HANDED_OFF campaigns' PRs at most once per `agentic.pr_sweep.interval_s`
     across all followers (0 disables). The slot is claimed under `pr_sweep.lock` (`last` is
-    written there); the sweep itself runs outside it. Never raises."""
+    written there); the sweep itself runs outside it. Returns the sweep's rows, or an `error` row
+    for an exception it caught (SPEC-0852; followers ignore it). Never raises."""
     try:
         interval = float(((cfg.get("agentic") or {}).get("pr_sweep") or {}).get("interval_s", 900))
         if interval <= 0:
-            return
+            return []
         now = now or dt.datetime.now().astimezone()
         path = store.agentic_dir(cfg) / "pr_sweep.json"
         with _locked(store.agentic_dir(cfg) / "pr_sweep.lock"):
@@ -1811,14 +1812,15 @@ def _maybe_sweep_prs(cfg, now=None) -> None:
                 if last.tzinfo is None and now.tzinfo is not None:
                     last = last.astimezone()
                 if (now - last).total_seconds() < interval:
-                    return
+                    return []
             except (OSError, ValueError, KeyError, TypeError):
                 pass                                  # no / unreadable stamp: due
             _atomic_write(path, json.dumps({"last": store.now_iso(now)}) + "\n")
         from . import queue as Q
-        Q.sweep_handed_off(cfg, apply=True)
-    except Exception:                                 # a sweep never breaks the follower
-        pass
+        budget = {} if budget_s is None else {"budget_s": budget_s}
+        return Q.sweep_handed_off(cfg, apply=True, **budget) or []
+    except Exception as e:                            # a sweep never breaks the follower
+        return [{"campaign": None, "action": "error", "detail": f"{type(e).__name__}: {e}"}]
 
 
 # ---- cursors and following -----------------------------------------------------------------

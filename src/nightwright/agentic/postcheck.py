@@ -3,10 +3,15 @@
 One check at a time, in its own seat of the `StepPool`, never a campaign slot. The checker
 returns a verdict and changes nothing; the queue records `passed` / `failed` on the base branch
 with `postmerge.record_result`. Each deferral record holds
-`check: {state, reason, next_at, attempts, cost_usd, reserved_usd, run_dir, result}`."""
+`check: {state, reason, next_at, attempts, cost_usd, reserved_usd, run_dir, result}`.
+
+SPEC-0852: a `pr` / `draft-pr` project's checks read the remote base branch. The queue takes the
+verdict into its records (`check.propose`) and proposes the spec lines in one results pull
+request per repository and base; `postcheck/results.json` keeps what it last did there."""
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import math
 import os
@@ -35,6 +40,10 @@ MAX_RETRY_HOURS = 720
 MAX_EVIDENCE = 1000                 # characters of evidence that are committed
 MONEY = ("run_usd", "check_usd", "daily_usd")          # 0 means: spend nothing
 STOP_WAIT_S = 10.0                  # after TERM, before the run is killed
+PR_POLICIES = ("pr", "draft-pr")
+NET_TIMEOUT_S = 60                  # every network call of the runner's tick
+SWEEP_BUDGET_S = 30
+RESULTS_BRANCH = "nw/postcheck-results/"
 TOOLS = ("Read", "Grep", "Glob", "Bash")
 ALLOWED = ("Read", "Grep", "Glob", *(f"Bash({c}:*)" for c in (
     "git log", "git show", "git diff", "git status", "git merge-base",
@@ -202,13 +211,26 @@ def _update(cfg, cid, key, **fields) -> dict | None:
         return check
 
 
-def _live(state, code_sha, code_root) -> bool:
+def _remote_ref(mcfg, base) -> str:
+    return f"refs/remotes/{mcfg.get('remote') or 'origin'}/{base}"
+
+
+def base_ref(cfg, state) -> str:
+    """The base branch a check reads: the remote's for a pull request project."""
+    mcfg = _project(cfg, state).get("merge") or {}
+    base = (state.get("repo") or {}).get("base")
+    if mcfg.get("policy") in PR_POLICIES:
+        return _remote_ref(mcfg, base)
+    return f"refs/heads/{base}"
+
+
+def _live(cfg, state, code_sha, code_root) -> bool:
     repo = state.get("repo") or {}
     root, base = repo.get("root"), repo.get("base")
     merged = (state.get("close") or {}).get("merged_sha")
     if not (root and base and merged):
         return False
-    if not git.is_ancestor(root, merged, f"refs/heads/{base}"):
+    if not git.is_ancestor(root, merged, base_ref(cfg, state)):
         return False
     if code_root and Path(root).resolve() == Path(code_root).resolve():
         return bool(code_sha) and git.is_ancestor(root, merged, code_sha)
@@ -220,19 +242,17 @@ def why_not(cfg, state, record, *, code_sha, code_root) -> str | None:
     pcfg = _project(cfg, state)
     if not effective(cfg, state.get("project"), pcfg)[0]["enabled"]:
         return "feature off"
-    if ((pcfg.get("merge") or {}).get("policy") or "merge") != "merge":
-        return "merge policy"
-    if not _live(state, code_sha, code_root):
+    if not _live(cfg, state, code_sha, code_root):
         return "not live"
     if record.get("idea_id") and store.list_campaigns(cfg, idea_id=record["idea_id"]):
         return "idea has a live campaign"
     return None
 
 
-def _pending(state, key) -> bool:
+def _pending(cfg, state, key) -> bool:
     """The spec on the base branch still has a `pending` line for this campaign and key."""
     repo, rel = state.get("repo") or {}, (state.get("spec") or {}).get("rel_path")
-    got = git.git(repo["root"], "show", f"refs/heads/{repo['base']}:{rel}", check=False)
+    got = git.git(repo["root"], "show", f"{base_ref(cfg, state)}:{rel}", check=False)
     if got.returncode != 0:
         return False
     front, body = split_frontmatter(got.stdout)
@@ -263,7 +283,7 @@ def due(cfg, *, code_sha, code_root) -> list[tuple[dict, dict, dict]]:
                         or int(check.get("attempts") or 0) >= settings["attempts"] \
                         or float(check.get("cost_usd") or 0) >= settings["check_usd"] \
                         or why_not(cfg, state, record, code_sha=code_sha, code_root=code_root) \
-                        or not _pending(state, record["key"]):
+                        or not _pending(cfg, state, record["key"]):
                     continue
                 tried = at or _time((state.get("close") or {}).get("at")) \
                     or _time(record.get("at")) or now
@@ -353,7 +373,7 @@ def start(cfg, pool, state, record, settings, *, code_sha, runner=None) -> bool:
     pool.check = {"cid": cid, "key": key, "run_dir": run_dir, "date": date, "budget": budget,
                   "settings": settings,
                   "future": pool.submit(_run, backend, req, state["repo"]["root"],
-                                        state["repo"]["base"])}
+                                        base_ref(cfg, state))}
     return True
 
 
@@ -514,7 +534,7 @@ def _commit_result(cfg, state, key, result) -> str | None:
         return f"main checkout is on {current!r}, not {base!r}"
     if not git.is_clean(root, untracked=False):
         return "main checkout has uncommitted tracked changes"
-    if not _pending(state, key):
+    if not _pending(cfg, state, key):
         return None
     mcfg = P.project_config(cfg, state.get("project")).get("merge") or {}
     name = f"{state['id']}-{key}"
@@ -549,8 +569,39 @@ def _commit_result(cfg, state, key, result) -> str | None:
     return None
 
 
-def record(cfg) -> None:
-    """Commit every saved result; one that cannot be committed keeps `recording` and why."""
+def _take_verdict(cfg, state, key, result) -> bool:
+    """SPEC-0852: a pull request project's verdict goes into the queue's record, with the marks
+    `auto_decisions._find_passed` sets. True when it is to be proposed; False when the line on
+    the remote base is no longer pending."""
+    repo, cid = state["repo"], state["id"]
+    git.rev_parse(repo["root"], base_ref(cfg, state))       # a ref that is gone drops nothing
+    pending = _pending(cfg, state, key)
+    with store.item_lock(cfg, cid):
+        fresh = store.read_state(cfg, cid)
+        record = next((r for r in fresh.get("deferrals") or [] if r["key"] == key), None)
+        if record is None:
+            return False
+        if pending:
+            mark = {"date": result["date"],
+                    "ref": f"the queue's record (not yet merged into {repo['base']})"}
+            if result["outcome"] == "passed":
+                record["passed"] = mark
+            else:
+                record["failed"] = {**mark, "evidence": result["evidence"]}
+            record["check"].update(state="recorded", propose=True, reason=PM.one_line(
+                f"{result['outcome']}: {result['evidence']}"))
+        else:
+            record["check"].update(state="recorded", result=None,
+                                   reason="the line was already recorded or is gone")
+        store.write_state(cfg, cid, fresh)
+    return pending
+
+
+def record(cfg) -> set:
+    """Apply every saved result: a commit on the base branch, or for a pull request project the
+    queue's own marks. One that cannot be applied keeps `recording` and why. Returns the
+    `(root, base)` that got a verdict to propose."""
+    verdicts: set = set()
     for state in _merged(cfg):
         for r in state.get("deferrals") or []:
             check = r.get("check") or {}
@@ -558,7 +609,12 @@ def record(cfg) -> None:
             if check.get("state") != "recording" or not result:
                 continue
             try:
-                dropped = not _pending(state, r["key"])
+                mcfg = P.project_config(cfg, state.get("project")).get("merge") or {}
+                if mcfg.get("policy") in PR_POLICIES:
+                    if _take_verdict(cfg, state, r["key"], result):
+                        verdicts.add((state["repo"]["root"], state["repo"]["base"]))
+                    continue
+                dropped = not _pending(cfg, state, r["key"])
                 why = _commit_result(cfg, state, r["key"], result)
             except Exception as e:              # noqa: BLE001 — retried by a later tick
                 why, dropped = f"{type(e).__name__}: {e}", False
@@ -569,6 +625,259 @@ def record(cfg) -> None:
             _update(cfg, state["id"], r["key"], state="recorded", result=None,
                     reason="the line was already recorded or is gone" if dropped else
                     f"{result['outcome']}: {result['evidence']}")
+    return verdicts
+
+
+# ---- pull request projects (SPEC-0852) ---------------------------------------------------------
+
+def _pr_settings(cfg, state) -> dict | None:
+    """The `merge` block of a pull request project with the feature on, else None."""
+    pcfg = _project(cfg, state)
+    mcfg = pcfg.get("merge") or {}
+    if mcfg.get("policy") not in PR_POLICIES \
+            or not effective(cfg, state.get("project"), pcfg)[0]["enabled"]:
+        return None
+    return mcfg
+
+
+def _interval(cfg) -> float:
+    """`agentic.pr_sweep.interval_s`, which also paces the fetch; 0 turns both off."""
+    try:
+        return float(((cfg.get("agentic") or {}).get("pr_sweep") or {}).get("interval_s", 900))
+    except (TypeError, ValueError, AttributeError):
+        return 0.0
+
+
+def _slot(root, base) -> str:
+    return f"{root}#{base}"
+
+
+def _results_path(cfg) -> Path:
+    return Path(cfg["data_dir"]) / "postcheck" / "results.json"
+
+
+def _results(cfg) -> dict:
+    try:
+        doc = json.loads(_results_path(cfg).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _entry(cfg, slot) -> dict:
+    got = _results(cfg).get(slot)
+    return dict(got) if isinstance(got, dict) else {}
+
+
+def _save_entry(cfg, slot, **fields) -> dict:
+    path, entry = _results_path(cfg), {**_entry(cfg, slot), **fields}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    RP.write_json_atomic(path, {**_results(cfg), slot: entry})
+    return entry
+
+
+def _failure(e: Exception) -> str:
+    return PM.one_line(e.tail if isinstance(e, git.GitError) else f"{type(e).__name__}: {e}")
+
+
+def _sweep(cfg) -> None:
+    """Move a handed-off campaign with deferrals on once its pull request merged, with the
+    followers' sweep and its stamp."""
+    from . import events as EV
+    handed = store.list_campaigns(cfg, include_terminal=True, state="HANDED_OFF")
+    if not any(s.get("deferrals") and _pr_settings(cfg, s) is not None for s in handed):
+        return
+    for row in EV._maybe_sweep_prs(cfg, budget_s=SWEEP_BUDGET_S):
+        if row["action"] == "error":
+            _journal(cfg, "postmerge_check_sweep_failed", campaign=row["campaign"],
+                     error=row["detail"])
+
+
+def _pr_repos(cfg) -> dict:
+    """`(root, base)` of the pull request projects with something to fetch for."""
+    out: dict = {}
+    for state in _merged(cfg):
+        waiting = propose = False
+        for r in state["deferrals"]:
+            check = r.get("check") or {}
+            if check.get("propose"):
+                propose = True
+            elif not (r.get("passed") or r.get("failed")) \
+                    and check.get("state") not in ("person_only", "stopped", "recorded"):
+                waiting = True
+        repo = state.get("repo") or {}
+        if not ((waiting or propose) and repo.get("root") and repo.get("base")):
+            continue
+        mcfg = _pr_settings(cfg, state)
+        if mcfg is None:
+            continue
+        got = out.setdefault((repo["root"], repo["base"]),
+                             {"mcfg": mcfg, "waiting": False, "propose": False})
+        got["waiting"] |= waiting
+        got["propose"] |= propose
+    return out
+
+
+def follow_remotes(cfg, verdicts=frozenset()) -> None:
+    """The pull request projects' part of a tick: sweep merged pull requests, fetch the remote
+    base and publish results, each at most once per interval; a repository in `verdicts` is
+    published at once. Never raises."""
+    interval = _interval(cfg)
+    try:
+        if interval > 0:
+            _sweep(cfg)
+    except Exception as e:                      # noqa: BLE001 — the fetch still runs
+        _journal(cfg, "postmerge_check_sweep_failed", error=_failure(e))
+    try:
+        repos = _pr_repos(cfg)
+    except Exception as e:                      # noqa: BLE001 — never let it cost the tick
+        _journal(cfg, "postmerge_check_fetch_failed", error=_failure(e))
+        return
+    for (root, base), want in repos.items():
+        slot = _slot(root, base)
+        try:
+            now, at = _now(), _time(_entry(cfg, slot).get("fetched_at"))
+            timed = interval > 0 and (at is None or (now - at).total_seconds() >= interval)
+            if not (timed or (root, base) in verdicts):
+                continue
+            _save_entry(cfg, slot, fetched_at=now.isoformat(timespec="seconds"))
+            fetched = want["propose"] and publish(cfg, root, base, want["mcfg"])
+            if timed and want["waiting"] and not fetched:
+                git.fetch(root, want["mcfg"].get("remote") or "origin", base,
+                          timeout_s=NET_TIMEOUT_S)
+        except Exception as e:                  # noqa: BLE001 — the other repositories still run
+            _journal(cfg, "postmerge_check_fetch_failed", repo=root, base=base,
+                     error=_failure(e))
+
+
+def _rid(state, record) -> str:
+    return f"{state['id']}/{record['key']}"
+
+
+def _decline(cfg, ids) -> None:
+    """A person closed the results pull request: its results are not proposed again."""
+    for rid in ids:
+        cid, key = rid.rsplit("/", 1)
+        if _update(cfg, cid, key, propose=False, declined=True) is not None:
+            store.append_event(cfg, cid, "note", {
+                "text": f"post-merge check {key}: result pull request closed unmerged"})
+
+
+def _to_propose(cfg, root, base) -> list[tuple[dict, dict]]:
+    """The records to propose; one whose line is no longer pending loses the flag."""
+    out = []
+    for state in _merged(cfg):
+        repo = state.get("repo") or {}
+        if (repo.get("root"), repo.get("base")) != (root, base) \
+                or _pr_settings(cfg, state) is None:
+            continue
+        for r in state["deferrals"]:
+            if not (r.get("check") or {}).get("propose"):
+                continue
+            if _pending(cfg, state, r["key"]):
+                out.append((state, r))
+            else:
+                _update(cfg, state["id"], r["key"], propose=False)
+    return out
+
+
+def publish(cfg, root, base, mcfg) -> bool:
+    """Bring the results pull request of one repository and base up to date. True once it came
+    to fetching the remote base. A failure is kept as the reason and journaled; never raises."""
+    slot, remote, fetched = _slot(root, base), mcfg.get("remote") or "origin", False
+    try:
+        url = _entry(cfg, slot).get("pr_url")
+        if url:
+            seen = git.gh_pr_view(url, timeout_s=NET_TIMEOUT_S)["state"]
+            if seen == "CLOSED":
+                _decline(cfg, _entry(cfg, slot).get("keys") or [])
+                _save_entry(cfg, slot, pr_url=None, keys=[], refused=[])
+            elif seen == "MERGED":              # what is on the branch now is merged: ours
+                tip = git.remote_tip(root, remote, RESULTS_BRANCH + base,
+                                     timeout_s=NET_TIMEOUT_S)
+                _save_entry(cfg, slot, pr_url=None, keys=[], refused=[], base_sha=None,
+                            pushed=tip)
+        fetched = True
+        git.fetch(root, remote, base, timeout_s=NET_TIMEOUT_S)
+        records = _to_propose(cfg, root, base)
+        why = _push_results(cfg, root, base, mcfg, records) if records else None
+        _save_entry(cfg, slot, error=why)
+    except Exception as e:                      # noqa: BLE001 — retried at the next interval
+        _save_entry(cfg, slot, error=_failure(e))
+        _journal(cfg, "postmerge_check_publish_failed", repo=root, base=base, error=_failure(e))
+    return fetched
+
+
+def _push_results(cfg, root, base, mcfg, records) -> str | None:
+    """Build the results branch anew on the fetched base, push it and see that its pull request
+    is open. Returns why nothing was proposed, else None."""
+    from . import close as CL
+    slot, remote = _slot(root, base), mcfg.get("remote") or "origin"
+    entry = _entry(cfg, slot)
+    base_sha = git.rev_parse(root, _remote_ref(mcfg, base))
+    built = [*(entry.get("keys") or []), *(entry.get("refused") or [])]
+    if entry.get("pr_url") and entry.get("base_sha") == base_sha \
+            and sorted(_rid(s, r) for s, r in records) == sorted(built):
+        return None
+    name = "results-" + hashlib.sha1(slot.encode()).hexdigest()[:12]
+    wt, branch = Path(cfg["data_dir"]) / "postcheck" / "wt" / name, RESULTS_BRANCH + base
+    body = wt.with_name(f"{name}.md")
+
+    def clear():
+        if wt.exists():
+            git.worktree_remove(root, wt, force=True)
+        if git.branch_exists(root, branch):
+            git.branch_delete(root, branch, force=True)
+
+    clear()
+    try:
+        git.worktree_add(root, wt, branch, base_sha)
+        keys, refused, lines = [], [], []
+        for state, r in records:
+            result, rel = r["check"]["result"], state["spec"]["rel_path"]
+            try:
+                path = wt / rel
+                path.write_text(PM.record_result(
+                    path.read_text(encoding="utf-8"), r["key"],
+                    passed=result["outcome"] == "passed", date=result["date"],
+                    evidence=result["evidence"]), encoding="utf-8")
+            except (OSError, ValueError) as e:
+                refused.append(_rid(state, r))
+                _update(cfg, state["id"], r["key"], why=str(e))
+                _journal(cfg, "postmerge_check_publish_skipped", campaign=state["id"],
+                         key=r["key"], error=str(e))
+                continue
+            _update(cfg, state["id"], r["key"], why=None)
+            keys.append(_rid(state, r))
+            lines.append(f"- {state.get('spec_id')} {r['key']}: {result['outcome']} "
+                         f"({result['date']}) — {PM.one_line(r.get('text'))}\n"
+                         f"  Evidence: {result['evidence']}")
+        if not keys:
+            return "no result could be recorded in its spec"
+        cmd = CL.effective_regenerate(mcfg, wt).get(CL.IMPLICIT_LEDGER_PATH)
+        if cmd:
+            git.run_regenerate(wt, cmd)
+        git.commit_tracked(wt, "nw: post-merge check results")
+        pushed = git.push_leased(wt, remote, branch, entry.get("pushed"),
+                                 timeout_s=NET_TIMEOUT_S)
+        _save_entry(cfg, slot, pushed=pushed)
+        if not entry.get("pr_url"):
+            body.write_text("Results of post-merge checks:\n\n" + "\n".join(lines)
+                            + "\n\nLater results are added as changes to the branch.\n",
+                            encoding="utf-8")
+            prcfg = mcfg.get("pr") or {}
+            url = git.gh_pr_create(
+                wt, base=base, head=branch,
+                title=f"{prcfg.get('title_prefix') or ''}post-merge check results",
+                body_file=body, draft=mcfg.get("policy") == "draft-pr",
+                labels=tuple(prcfg.get("labels") or ()), timeout_s=NET_TIMEOUT_S)
+            _save_entry(cfg, slot, pr_url=url)
+        # only now: until here a failure builds, pushes and opens again
+        _save_entry(cfg, slot, keys=keys, refused=refused, base_sha=base_sha)
+    finally:
+        body.unlink(missing_ok=True)
+        clear()
+    return None
 
 
 # ---- the tick ---------------------------------------------------------------------------------
@@ -584,9 +893,11 @@ def _paused(cfg) -> bool:
         return False
 
 
-def step(cfg, pool, *, may_start: bool, wait: bool = False, runner=None) -> None:
-    """The end of a tick: apply a finished run, record saved results and, when `may_start`,
-    start the oldest due check. `wait` (a single-shot tick) waits for it. Never raises."""
+def step(cfg, pool, *, may_start: bool, wait: bool = False, runner=None,
+         may_sync: bool = True) -> None:
+    """The end of a tick: apply a finished run, record saved results, follow the pull request
+    projects' remotes (`may_sync`: not while draining or stopping) and, when `may_start`, start
+    the oldest due check. `wait` (a single-shot tick) waits for it. Never raises."""
     try:
         for problem in config_problems(cfg):
             if problem not in pool.check_problems:          # once per runner, not per tick
@@ -595,7 +906,9 @@ def step(cfg, pool, *, may_start: bool, wait: bool = False, runner=None) -> None
         if pool.check and pool.check["future"].done():
             harvest(cfg, pool)
         _reset_lost(cfg, pool)
-        record(cfg)
+        verdicts = record(cfg)
+        if may_sync:
+            follow_remotes(cfg, verdicts)
         if not may_start or pool.check or _paused(cfg):
             return
         if pool.watch_root:     # the loop is about to drain and would end the run at once
@@ -615,18 +928,37 @@ def step(cfg, pool, *, may_start: bool, wait: bool = False, runner=None) -> None
         if wait and pool.check:
             pool.check["future"].exception()            # waits; harvest reads the outcome
             harvest(cfg, pool)
-            record(cfg)
+            verdicts = record(cfg)
+            if may_sync and verdicts:
+                follow_remotes(cfg, verdicts)
     except Exception as e:                      # noqa: BLE001 — never let it cost the tick
         _journal(cfg, "postmerge_check_failed", error=f"{type(e).__name__}: {e}")
 
 
 # ---- what people see --------------------------------------------------------------------------
 
+def _proposal(results: dict, state: dict, record: dict) -> str | None:
+    """SPEC-0852: where the result of a pull request project's record stands."""
+    check = record.get("check") or {}
+    if check.get("declined"):
+        return "result pull request closed unmerged"
+    if not check.get("propose"):
+        return None
+    repo = state.get("repo") or {}
+    entry = results.get(_slot(repo.get("root"), repo.get("base")))
+    entry = entry if isinstance(entry, dict) else {}
+    if entry.get("pr_url") and _rid(state, record) in (entry.get("keys") or []):
+        return f"result pull request {entry['pr_url']}"
+    why = check.get("why") or entry.get("error") or "waiting to be published"
+    return f"result not proposed yet: {why}"
+
+
 def view(cfg, state: dict, key: str | None = None) -> list[dict]:
     """The check facts of a MERGED campaign's records (of `key` only, when given)."""
     if state.get("state") != "MERGED":
         return []
     lease = L.lease_status(cfg) or {}
+    results = _results(cfg)
     out = []
     for r in state.get("deferrals") or []:
         if key and r["key"] != key:
@@ -645,6 +977,9 @@ def view(cfg, state: dict, key: str | None = None) -> list[dict]:
             except Exception as e:              # noqa: BLE001 — a view never fails
                 why = f"{type(e).__name__}: {e}"
             reason = why or reason
+        proposal = _proposal(results, state, r) if what == "recorded" else None
+        if proposal:
+            reason = f"{reason}; {proposal}" if reason else proposal
         out.append({"key": r["key"], "campaign": state["id"],
                     "spec_id": state.get("spec_id"), "state": what,
                     "reason": PM.one_line(reason), "attempts": int(check.get("attempts") or 0),

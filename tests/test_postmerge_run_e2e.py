@@ -18,6 +18,7 @@ from test_postmerge_checks import (CID, REL, SPEC, _commit, _git, _idea, _prepar
 from nightwright import org as ORG
 from nightwright import postmerge as PM
 from nightwright.agentic import auto_decisions as AD
+from nightwright.agentic import gitops as G
 from nightwright.agentic import lease as L
 from nightwright.agentic import persona_gate as PG
 from nightwright.agentic import postcheck as PC
@@ -101,6 +102,7 @@ def world(tmp_path, monkeypatch):
     _git(wt, "rebase", "main")
     st = store.read_state(cfg, CID)
     assert _prepare(cfg, root, st).outcome is None
+    w.before_merge = _git(root, "rev-parse", "HEAD")
     _git(root, "merge", "--ff-only", "nw/c1")
     w.merged = _git(root, "rev-parse", "HEAD")
     st = {**store.read_state(cfg, CID), "state": "MERGED", "close": {"merged_sha": w.merged}}
@@ -306,7 +308,8 @@ def test_due_rules(world, monkeypatch):
     assert world.due() == [] and PC.view(world.cfg, world.state())[0]["reason"] == "feature off"
     world.cfg = world.configure()
     _commit(world.root, ".nw/project.yaml", YAML.replace("policy: merge", "policy: pr"))
-    assert world.due() == [] and PC.view(world.cfg, world.state())[0]["reason"] == "merge policy"
+    # SPEC-0852: a pull request project reads the remote base, which this repository lacks
+    assert world.due() == [] and PC.view(world.cfg, world.state())[0]["reason"] == "not live"
     _commit(world.root, ".nw/project.yaml", YAML)
     assert world.due()
     _commit(world.root, REL, world.spec().replace("status: ", "status: superseded #") + "\n")
@@ -1044,3 +1047,578 @@ def test_a_crashing_runner_terminates_the_run(world, monkeypatch):
         Q.run(world.cfg, max_ticks=50, poll_interval_s=0.05, runner=stub, on_tick=on_tick)
     assert stub.signals and world.check()["state"] == "waiting"
     assert world.check()["reserved_usd"] == 0.0
+
+
+# ---- pull request projects (SPEC-0852) ----------------------------------------------------------
+
+REL2 = "docs/specs/0002-u.md"
+CID2 = "SPEC-0002-20261226-beef"
+BRANCH = "nw/postcheck-results/main"
+URL = "https://example.invalid/pull/"
+PR_YAML = (YAML.replace("  policy: merge\n", "  policy: pr\n  remote: upstream\n")
+           .replace(f"cp {REL} docs/LEDGER.md", "cat docs/specs/*.md > docs/LEDGER.md"))
+
+
+class Hub:
+    """`gh`, replaced: the pull requests, the calls made and their timeouts."""
+
+    def __init__(self):
+        self.states, self.created, self.viewed, self.timeouts = {}, [], [], []
+        self.fail: set = set()
+        self.merge_sha = None
+
+    def view(self, url, *, timeout_s=30):
+        self.viewed.append(url)
+        self.timeouts.append(("view", timeout_s))
+        if "view" in self.fail:
+            raise G.GitError(["gh", "pr", "view"], 1, "view refused")
+        return {"state": self.states.get(url, "OPEN"), "merged_at": "2026-12-28T10:00:00Z",
+                "merge_sha": self.merge_sha}
+
+    def create(self, worktree, *, base, head, title, body_file, draft=False, labels=(),
+               timeout_s=1800):
+        self.timeouts.append(("create", timeout_s))
+        if "create" in self.fail:
+            raise G.GitError(["gh", "pr", "create"], 1, "create refused")
+        self.created.append({"base": base, "head": head, "title": title, "draft": draft,
+                             "labels": labels, "body": Path(body_file).read_text()})
+        return f"{URL}{len(self.created)}"
+
+
+@pytest.fixture
+def pr(world, monkeypatch):
+    """The work is merged on the remote base (not named origin); the local base is old."""
+    w, root = world, world.root
+    w.remote = w.tmp / "remote.git"
+    _git(w.tmp, "init", "-q", "--bare", "-b", "main", str(w.remote))
+    _git(root, "remote", "add", "upstream", str(w.remote))
+    _commit(root, ".nw/project.yaml", PR_YAML)
+    _git(root, "push", "-q", "upstream", "main")
+    _git(root, "reset", "-q", "--hard", w.before_merge)
+    _commit(root, ".nw/project.yaml", PR_YAML)
+    w.local = _git(root, "rev-parse", "main")
+    w.person = w.tmp / "person"
+    _git(w.tmp, "clone", "-q", str(w.remote), str(w.person))
+    w.hub = Hub()
+    monkeypatch.setattr(PC.git, "gh_pr_view", w.hub.view)
+    monkeypatch.setattr(PC.git, "gh_pr_create", w.hub.create)
+    return w
+
+
+def _at(w, ref):
+    return _git(w.remote, "rev-parse", ref)
+
+
+def _shown(w, ref, path=REL):
+    return _git(w.remote, "show", f"{ref}:{path}")
+
+
+def _lines(w, ref, path=REL):
+    return [e["state"] for e in PM.entries(_shown(w, ref, path))]
+
+
+def _person_commits(w, name, text, branch="main"):
+    """Someone else commits on the remote."""
+    _git(w.person, "fetch", "-q", "origin")
+    _git(w.person, "checkout", "-q", "-B", branch, f"origin/{branch}")
+    _commit(w.person, name, text)
+    _git(w.person, "push", "-q", "origin", branch)
+    return _at(w, branch)
+
+
+def _remote_base_is(w, sha):
+    _git(w.remote, "update-ref", "refs/heads/main", sha)
+    _git(w.root, "update-ref", "refs/remotes/upstream/main", sha)
+
+
+def _verdict_for(w, cid=CID, outcome="passed", evidence="run 12 passed"):
+    st = store.read_state(w.cfg, cid)
+    st["deferrals"][0]["check"] = {"state": "recording", "result": {
+        "outcome": outcome, "evidence": evidence, "date": "2026-12-28"}}
+    store.write_state(w.cfg, cid, st)
+
+
+def _pr_second(w):
+    """A second MERGED campaign whose spec has its own pending line on the remote base."""
+    text = _shown(w, "main").replace(CID, CID2).replace("SPEC-0001", "SPEC-0002")
+    _person_commits(w, REL2, text + "\n")
+    st = w.state()
+    record = {**st["deferrals"][0], "idea_id": None}
+    record.pop("check", None)
+    other = {**st, "id": CID2, "spec_id": "SPEC-0002", "spec": {"rel_path": REL2},
+             "deferrals": [record]}
+    store.campaign_dir(w.cfg, CID2).mkdir(parents=True)
+    store.write_state(w.cfg, CID2, other)
+
+
+def _propose(w, cid=CID, **verdict):
+    """One verdict through `record` and the publish that follows it."""
+    _verdict_for(w, cid, **verdict)
+    PC.follow_remotes(w.cfg, PC.record(w.cfg))
+
+
+def _later(w):
+    """The next interval."""
+    PC._save_entry(w.cfg, PC._slot(str(w.root), "main"), fetched_at=None)
+    (store.agentic_dir(w.cfg) / "pr_sweep.json").unlink(missing_ok=True)
+    PC.follow_remotes(w.cfg)
+
+
+def _reason(w, cid=CID):
+    [fact] = PC.view(w.cfg, store.read_state(w.cfg, cid))
+    return fact["reason"]
+
+
+def _untouched(w, base=None):
+    """The local base branch and main checkout are as they were; no worktree is left."""
+    assert _git(w.root, "rev-parse", "main") == w.local
+    assert _git(w.root, "status", "--porcelain", "--untracked-files=no") == ""
+    assert _git(w.root, "symbolic-ref", "--short", "HEAD") == "main"
+    assert "nw/postcheck" not in _git(w.root, "branch")
+    assert len(_git(w.root, "worktree", "list").splitlines()) == 2
+    if base:
+        assert _at(w, "main") == base
+
+
+def _net_spy(monkeypatch):
+    """The `git` network calls and their timeouts."""
+    seen, real = [], G.git
+
+    def git(repo, *args, **kw):
+        if args[0] in ("fetch", "ls-remote", "push"):
+            seen.append((args[0], kw.get("timeout")))
+        return real(repo, *args, **kw)
+
+    monkeypatch.setattr(PC.git, "git", git)
+    return seen
+
+
+def test_pr_tick_sweeps_fetches_and_checks_the_remote_base(pr):
+    work = URL + "work"
+    pr.set(state="HANDED_OFF", close={"pr_url": work, "merged_sha": None})
+    _git(pr.root, "update-ref", "refs/remotes/upstream/main", pr.before_merge)  # not fetched
+    pr.hub.states[work], pr.hub.merge_sha = "MERGED", pr.merged
+    stub = Stub(_result(_says("passed")["verdict"]))
+    Q.tick(pr.cfg, runner=stub)
+    assert pr.state()["state"] == "MERGED" and pr.state()["close"]["merged_sha"] == pr.merged
+    assert len(stub.reqs) == 1 and stub.cwd_existed     # the spec is only on the remote base
+    assert _lines(pr, BRANCH) == ["passed"]
+    _untouched(pr)
+
+
+def test_pr_no_check_until_the_fetched_base_holds_the_commit(pr, monkeypatch):
+    seen = _net_spy(monkeypatch)
+    _remote_base_is(pr, pr.before_merge)
+    pr.script()                                             # any run would fail the check
+    Q.tick(pr.cfg)
+    assert pr.check() == {} and _reason(pr) == "not live"
+    _git(pr.remote, "update-ref", "refs/heads/main", pr.merged)
+    Q.tick(pr.cfg)                                          # within the interval: no fetch
+    assert pr.check() == {} and [c for c, _t in seen] == ["fetch"]
+    pr.script(_says("passed"))
+    PC._save_entry(pr.cfg, PC._slot(str(pr.root), "main"),
+                   fetched_at="2026-01-01T00:00:00+00:00")
+    Q.tick(pr.cfg)
+    assert pr.check()["state"] == "recorded" and _lines(pr, BRANCH) == ["passed"]
+
+
+def test_pr_sweep_and_fetch_once_per_interval_and_never_at_zero(pr, monkeypatch):
+    seen = _net_spy(monkeypatch)
+    work = URL + "work"
+    store.campaign_dir(pr.cfg, CID2).mkdir(parents=True)
+    store.write_state(pr.cfg, CID2, {**pr.state(), "id": CID2, "state": "HANDED_OFF",
+                                     "close": {"pr_url": work}})
+    off = pr.configure({"enabled": False})
+    PC.follow_remotes(off)
+    assert pr.hub.viewed == [] and seen == []
+    zero = pr.configure(pr_sweep={"interval_s": 0})
+    PC.follow_remotes(zero)
+    assert pr.hub.viewed == [] and seen == []
+    on = pr.configure()
+    PC.follow_remotes(on)
+    PC.follow_remotes(on)
+    assert pr.hub.viewed == [work] and [c for c, _t in seen] == ["fetch"]
+    assert store.read_state(on, CID2)["state"] == "HANDED_OFF"      # still open
+    # interval 0: a verdict still publishes, with its own fetch
+    pr.cfg = zero
+    seen.clear()
+    _propose(pr)
+    assert _lines(pr, BRANCH) == ["passed"] and seen[0][0] == "fetch"
+
+
+@pytest.mark.parametrize("state, fetched", [("person_only", False), ("stopped", False),
+                                            ("not_yet", True)])
+def test_pr_fetches_only_for_a_check_that_may_still_run(pr, monkeypatch, state, fetched):
+    seen = _net_spy(monkeypatch)
+    pr.set_check(state=state)
+    PC.follow_remotes(pr.cfg)
+    assert bool(seen) is fetched
+
+
+def test_pr_a_tick_that_may_not_sync_does_nothing(pr, monkeypatch):
+    seen = _net_spy(monkeypatch)
+    pool = Q.StepPool()
+    _verdict_for(pr)
+    PC.step(pr.cfg, pool, may_start=False, may_sync=False)
+    assert seen == [] and pr.hub.created == [] and pr.check()["propose"] is True
+    PC.step(pr.cfg, pool, may_start=False)                  # no free slot: published anyway
+    assert len(pr.hub.created) == 1
+    pool.shutdown()
+
+
+def test_pr_a_stopping_tick_passes_no_sync(world, monkeypatch):
+    got = []
+    monkeypatch.setattr(PC, "step", lambda cfg, pool, **kw: got.append(kw["may_sync"]))
+    Q.tick(world.cfg)
+    stop = threading.Event()
+    stop.set()
+    Q.tick(world.cfg, stop=stop)
+    assert got == [True, False]
+
+
+@pytest.mark.parametrize("outcome", ["passed", "failed"])
+@pytest.mark.parametrize("publishing", ["works", "fails"])
+def test_pr_verdict_takes_effect_before_the_results_merge(pr, outcome, publishing):
+    if publishing == "fails":
+        pr.hub.fail.add("create")
+    pr.script(_says(outcome, evidence="seen it"))           # one run only
+    base = _at(pr, "main")
+    for _ in range(3):
+        Q.tick(pr.cfg)
+    record = _record(pr.cfg)
+    assert record[outcome]["ref"] == "the queue's record (not yet merged into main)"
+    if outcome == "passed":
+        assert _idea(pr.cfg, pr.idea).state == "RESEARCHED" and not _bugs(pr)
+        assert "not yet merged into main" in \
+            _idea(pr.cfg, pr.idea).properties["CLOSE_REASON"]
+    else:
+        [bug] = _bugs(pr)
+        assert not store.list_campaigns(pr.cfg, idea_id=bug.id)
+    assert _lines(pr, BRANCH) == [outcome] and _lines(pr, "main") == ["pending"]
+    ticked = "- [x] (post-merge)" if outcome == "passed" else "- [ ] (post-merge)"
+    assert ticked in _shown(pr, BRANCH)
+    assert "seen it" in _shown(pr, BRANCH, "docs/LEDGER.md")
+    assert _git(pr.remote, "log", "-1", "--format=%s", BRANCH) == "nw: post-merge check results"
+    assert pr.state()["state"] == "MERGED" and pr.state().get("park") is None
+    _untouched(pr, base)
+    if publishing == "fails":
+        assert "result not proposed yet: create refused" in _reason(pr)
+        return
+    [made] = pr.hub.created
+    assert (made["base"], made["head"], made["draft"], made["title"]) == \
+        ("main", BRANCH, False, "post-merge check results")
+    for part in ("SPEC-0001", "AC2", outcome, "seen it", "a real merge works",
+                 "Later results are added"):
+        assert part in made["body"]
+    assert _reason(pr) == f"{outcome}: seen it; result pull request {URL}1"
+    assert any(f"result pull request {URL}1" in line
+               for line in AD.show_lines(pr.cfg, pr.state()))
+    [fact] = DC.build(pr.cfg, CID)["postmerge_check"]
+    assert f"{URL}1" in fact["reason"]
+    assert IB.build(pr.cfg)["details"][pr.idea]["postmerge_check"] == [fact]
+
+
+def test_pr_draft_takes_the_projects_prefix_and_labels(pr):
+    _commit(pr.root, ".nw/project.yaml", PR_YAML.replace(
+        "policy: pr\n", "policy: draft-pr\n  pr:\n    title_prefix: 'nw: '\n"
+                        "    labels: [auto]\n"))
+    _propose(pr)
+    [made] = pr.hub.created
+    assert (made["draft"], made["title"], tuple(made["labels"])) == \
+        (True, "nw: post-merge check results", ("auto",))
+
+
+def test_pr_a_later_result_joins_and_a_moved_base_rebuilds(pr):
+    _pr_second(pr)
+    _propose(pr)
+    assert _lines(pr, BRANCH, REL2) == ["pending"]
+    _propose(pr, CID2, evidence="second")
+    assert len(pr.hub.created) == 1
+    assert (_lines(pr, BRANCH), _lines(pr, BRANCH, REL2)) == (["passed"], ["passed"])
+    assert _reason(pr, CID2).endswith(f"result pull request {URL}1")
+    tip = _at(pr, BRANCH)
+    _later(pr)                                              # nothing changed: nothing built
+    assert _at(pr, BRANCH) == tip
+    moved = _person_commits(pr, "other.txt", "x")
+    _later(pr)
+    assert _at(pr, f"{BRANCH}~1") == moved and len(pr.hub.created) == 1
+    assert (_lines(pr, BRANCH), _lines(pr, BRANCH, REL2)) == (["passed"], ["passed"])
+    _untouched(pr, moved)
+
+
+def test_pr_a_verdict_after_a_merged_result_proposes_only_the_new_one(pr):
+    _pr_second(pr)
+    _propose(pr)
+    merged = _at(pr, BRANCH)
+    _git(pr.remote, "update-ref", "refs/heads/main", merged)        # nothing fetches it
+    pr.hub.states[URL + "1"] = "MERGED"
+    _propose(pr, CID2, evidence="second")
+    assert len(pr.hub.created) == 2 and _at(pr, f"{BRANCH}~1") == merged
+    body = pr.hub.created[1]["body"]
+    assert "SPEC-0002" in body and "SPEC-0001" not in body
+    assert pr.check()["propose"] is False and "pull request" not in _reason(pr)
+
+
+def test_pr_a_merged_result_branch_tip_counts_as_the_queues_own(pr):
+    _pr_second(pr)
+    _propose(pr)
+    merged = _person_commits(pr, "review.txt", "x", branch=BRANCH)  # then merged as it is
+    _git(pr.remote, "update-ref", "refs/heads/main", merged)
+    pr.hub.states[URL + "1"] = "MERGED"
+    _propose(pr, CID2)
+    assert len(pr.hub.created) == 2 and _lines(pr, BRANCH, REL2) == ["passed"]
+
+
+def test_pr_a_closed_result_is_not_proposed_again(pr):
+    _pr_second(pr)
+    _propose(pr)
+    tip = _at(pr, BRANCH)
+    pr.hub.states[URL + "1"] = "CLOSED"
+    _later(pr)
+    _later(pr)
+    check = pr.check()
+    assert (check["declined"], check["propose"]) == (True, False)
+    assert len(pr.hub.created) == 1 and _at(pr, BRANCH) == tip
+    assert _reason(pr).endswith("; result pull request closed unmerged")
+    assert "post-merge check AC2: result pull request closed unmerged" in _notes(pr)
+    entry = PC._entry(pr.cfg, PC._slot(str(pr.root), "main"))
+    assert entry["pr_url"] is None and entry["keys"] == []
+    _propose(pr, CID2)                                      # a new result opens a new one
+    assert len(pr.hub.created) == 2 and "SPEC-0001" not in pr.hub.created[1]["body"]
+    assert _lines(pr, BRANCH) == ["pending"] and _lines(pr, BRANCH, REL2) == ["passed"]
+
+
+def _by_hand(pr):
+    return _person_commits(pr, REL, PM.record_result(
+        _shown(pr, "main") + "\n", "AC2", passed=True, date="2026-12-28", evidence="by hand"))
+
+
+def test_pr_a_line_recorded_by_hand_drops_the_result(pr):
+    _by_hand(pr)
+    _git(pr.root, "fetch", "-q", "upstream")
+    _verdict_for(pr, outcome="failed")
+    assert PC.record(pr.cfg) == set()
+    check = pr.check()
+    assert (check["state"], check["result"], check["reason"]) == \
+        ("recorded", None, "the line was already recorded or is gone")
+    assert "failed" not in _record(pr.cfg) and pr.hub.created == []
+
+
+def test_pr_a_proposed_result_recorded_by_hand_loses_the_flag(pr):
+    pr.hub.fail.add("create")
+    _propose(pr)
+    pr.hub.fail.clear()
+    _by_hand(pr)
+    _later(pr)
+    assert pr.check()["propose"] is False and pr.hub.created == []
+
+
+def test_pr_a_result_recorded_by_hand_is_read_from_the_configured_remote(pr):
+    _by_hand(pr)
+    _later(pr)                                              # fetches `upstream`
+    assert AD.settle_postmerge(pr.cfg) == []
+    assert _record(pr.cfg)["passed"]["ref"] == "upstream/main"
+    assert _idea(pr.cfg, pr.idea).state == "RESEARCHED" and pr.hub.created == []
+
+
+def test_pr_a_foreign_commit_on_the_results_branch_survives(pr):
+    _pr_second(pr)
+    _propose(pr)
+    foreign = _person_commits(pr, "review.txt", "x", branch=BRANCH)
+    _propose(pr, CID2)
+    _later(pr)
+    assert _at(pr, BRANCH) == foreign
+    assert "result not proposed yet: the branch nw/postcheck-results/main has a commit" \
+        in _reason(pr, CID2)
+    assert _reason(pr).endswith(f"result pull request {URL}1")
+    assert _journal(pr, "postmerge_check_publish_failed")
+    _git(pr.remote, "update-ref", "-d", f"refs/heads/{BRANCH}")     # the person removes it
+    _later(pr)
+    assert _lines(pr, BRANCH, REL2) == ["passed"]
+    assert _reason(pr, CID2).endswith(f"result pull request {URL}1")
+
+
+@pytest.mark.parametrize("what", ["fetch", "push", "view", "create", "timeout"])
+def test_pr_a_failed_call_is_journaled_and_retried_without_a_run(pr, monkeypatch, what):
+    pr.script(_says("passed"))                              # one entry: a second run would raise
+    if what == "view":                                      # only an existing request is viewed
+        PC._save_entry(pr.cfg, PC._slot(str(pr.root), "main"), pr_url=URL + "old")
+        pr.hub.states[URL + "old"] = "MERGED"
+    real, broken = G.subprocess.run, []
+
+    def run(cmd, *a, **kw):
+        if broken and {"fetch": "fetch", "push": "push", "timeout": "fetch"}.get(what) in cmd:
+            if what == "timeout":
+                raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+            return subprocess.CompletedProcess(cmd, 1, "", "no route")
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(G.subprocess, "run", run)
+    pr.hub.fail.add(what)
+    _verdict_for(pr)
+    broken.append(True)
+    Q.tick(pr.cfg)
+    [row, *_] = _journal(pr, "postmerge_check_publish_failed")
+    assert {"fetch": "no route", "push": "no route", "view": "view refused",
+            "create": "create refused", "timeout": "timed out after 60s"}[what] in row["error"]
+    assert "result not proposed yet: " in _reason(pr)
+    assert pr.state()["state"] == "MERGED" and pr.state().get("park") is None
+    assert pr.check()["propose"] is True and pr.hub.created == []
+    broken.clear()
+    pr.hub.fail.clear()
+    _later(pr)
+    assert len(pr.hub.created) == 1 and _lines(pr, BRANCH) == ["passed"]
+    assert _reason(pr).endswith(f"result pull request {URL}1")
+
+
+def test_pr_a_failed_fetch_of_a_waiting_check_is_journaled(pr):
+    shutil.rmtree(pr.remote)
+    pr.script(_says("passed"))
+    report = Q.tick(pr.cfg)                                 # the tick goes on to the check
+    assert report.errors == [] and len(_journal(pr, "postmerge_check_fetch_failed")) == 1
+    assert pr.check()["state"] == "recorded"
+
+
+@pytest.mark.parametrize("how", ["view", "sweep"])
+def test_pr_a_failed_sweep_is_journaled_and_changes_nothing(pr, monkeypatch, how):
+    seen = []
+    pr.set(state="HANDED_OFF", close={"pr_url": URL + "work"})
+    if how == "view":
+        pr.hub.fail.add("view")
+    else:
+        def boom(cfg, **kw):
+            seen.append(kw)
+            raise RuntimeError("view refused")
+        monkeypatch.setattr(Q, "sweep_handed_off", boom)
+    PC.follow_remotes(pr.cfg)
+    [row] = _journal(pr, "postmerge_check_sweep_failed")
+    assert "view refused" in row["error"] and pr.state()["state"] == "HANDED_OFF"
+    if how == "sweep":
+        assert seen == [{"apply": True, "budget_s": 30}]
+
+
+def test_pr_every_network_call_has_a_short_timeout(pr, monkeypatch):
+    seen = _net_spy(monkeypatch)
+    _pr_second(pr)
+    work = URL + "work"
+    pr.set(state="HANDED_OFF", close={"pr_url": work})
+    pr.hub.states[work], pr.hub.merge_sha = "MERGED", pr.merged
+    PC.follow_remotes(pr.cfg)
+    _propose(pr)
+    _propose(pr, CID2)                                      # views the open request
+    pr.hub.states[URL + "1"] = "MERGED"
+    _later(pr)                                              # and reads the tip
+    assert {c for c, _t in seen} == {"fetch", "ls-remote", "push"}
+    assert {c for c, _t in pr.hub.timeouts} == {"view", "create"}
+    assert all(0 < t <= 60 for _c, t in seen + pr.hub.timeouts)
+
+
+def test_pr_a_record_the_spec_refuses_is_skipped(pr):
+    _pr_second(pr)
+    text = _shown(pr, "main").replace("(post-merge) a real merge", "a real merge")
+    _person_commits(pr, REL, text + "\n")
+    _git(pr.root, "fetch", "-q", "upstream")               # as before any check ran
+    _verdict_for(pr)
+    _verdict_for(pr, CID2)
+    PC.follow_remotes(pr.cfg, PC.record(pr.cfg))
+    assert _lines(pr, BRANCH) == ["pending"] and _lines(pr, BRANCH, REL2) == ["passed"]
+    assert "result not proposed yet: AC2 is not a (post-merge) criterion" in _reason(pr)
+    assert _journal(pr, "postmerge_check_publish_skipped")
+    tip = _at(pr, BRANCH)
+    _later(pr)                                              # not rebuilt for the refused one
+    assert _at(pr, BRANCH) == tip
+
+
+def test_pr_when_every_record_is_refused_nothing_is_pushed(pr):
+    text = _shown(pr, "main").replace("(post-merge) a real merge", "a real merge")
+    _person_commits(pr, REL, text + "\n")
+    _propose(pr)
+    assert pr.hub.created == [] and BRANCH not in _git(pr.remote, "branch")
+    assert "result not proposed yet: AC2 is not a (post-merge) criterion" in _reason(pr)
+
+
+def test_pr_an_unreadable_project_file_never_commits_on_the_base(pr):
+    _verdict_for(pr)
+    (pr.root / ".nw" / "project.yaml").write_text("{")
+    assert PC.record(pr.cfg) == set()
+    assert pr.check()["state"] == "recording" and pr.check()["reason"]
+    assert _git(pr.root, "rev-parse", "main") == pr.local
+
+
+def test_pr_a_failing_gh_does_not_hold_the_fetch_of_a_waiting_check(pr, monkeypatch):
+    seen = _net_spy(monkeypatch)
+    _pr_second(pr)
+    record = store.read_state(pr.cfg, CID2)["deferrals"][0]     # it still waits for its check
+    _git(pr.root, "fetch", "-q", "upstream")
+    pr.hub.fail.add("view")
+    PC._save_entry(pr.cfg, PC._slot(str(pr.root), "main"), pr_url=URL + "1")
+    _verdict_for(pr)
+    PC.record(pr.cfg)
+    seen.clear()
+    PC.follow_remotes(pr.cfg)
+    assert "check" not in record and [c for c, _t in seen] == ["fetch"]
+    assert pr.hub.created == []
+
+
+def test_pr_a_missing_remote_ref_drops_no_result(pr):
+    _git(pr.root, "update-ref", "-d", "refs/remotes/upstream/main")
+    _verdict_for(pr)
+    assert PC.record(pr.cfg) == set()
+    assert pr.check()["state"] == "recording" and pr.check()["result"]
+
+
+def test_pr_damaged_bookkeeping_and_interval_count_as_nothing(pr, monkeypatch):
+    seen = _net_spy(monkeypatch)
+    PC._results_path(pr.cfg).parent.mkdir(parents=True, exist_ok=True)
+    for text in ("{", "[]", json.dumps({PC._slot(str(pr.root), "main"): 3})):
+        PC._results_path(pr.cfg).write_text(text)
+        assert PC._entry(pr.cfg, PC._slot(str(pr.root), "main")) == {}
+    PC.follow_remotes(pr.configure(pr_sweep={"interval_s": "soon"}))
+    assert seen == []
+
+
+@pytest.mark.parametrize("broken, kind", [("_sweep", "postmerge_check_sweep_failed"),
+                                          ("_pr_repos", "postmerge_check_fetch_failed")])
+def test_pr_an_error_in_following_the_remotes_is_journaled(pr, monkeypatch, broken, kind):
+    def boom(cfg):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(PC, broken, boom)
+    PC.follow_remotes(pr.cfg)
+    [row] = _journal(pr, kind)
+    assert "boom" in row["error"]
+
+
+def test_push_leased_creates_and_overwrites_only_its_own_tip(pr, monkeypatch):
+    root = pr.root
+    first = G.push_leased(root, "upstream", "topic", None)
+    assert _at(pr, "topic") == first == pr.local
+    _git(root, "checkout", "-q", "-b", "side", pr.before_merge)
+    _commit(root, "side.txt", "x")
+    for expect in (None, pr.before_merge):
+        with pytest.raises(G.GitError, match="did not push"):
+            G.push_leased(root, "upstream", "topic", expect)
+    # the tip moves after it was read: the lease refuses the push
+    monkeypatch.setattr(G, "remote_tip", lambda *a, **k: pr.before_merge)
+    with pytest.raises(G.GitError):
+        G.push_leased(root, "upstream", "topic", pr.before_merge)
+    assert _at(pr, "topic") == first
+    monkeypatch.undo()
+    assert G.push_leased(root, "upstream", "topic", first) == _at(pr, "topic") != first
+
+
+def test_fetch_and_pr_create_take_a_timeout_and_keep_the_default(monkeypatch):
+    got = []
+
+    def run(cmd, **kw):
+        got.append(kw["timeout"])
+        return subprocess.CompletedProcess(cmd, 0, "url\n", "")
+
+    monkeypatch.setattr(G, "_run", run)
+    monkeypatch.setattr(G.shutil, "which", lambda name: "gh")
+    args = {"base": "main", "head": "h", "title": "t", "body_file": "b"}
+    G.fetch(".", "origin", "main")
+    G.fetch(".", "origin", "main", timeout_s=60)
+    G.gh_pr_create(".", **args)
+    G.gh_pr_create(".", **args, timeout_s=60)
+    assert got == [1800, 60, 1800, 60]

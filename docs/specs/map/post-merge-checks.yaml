@@ -3,6 +3,6 @@ does: Runs pending checks and records the result
 in: Queue
 uses:
   Agent runs: runs checker
-  Your repositories: commits result
+  Your repositories: commits or proposes result
 owns:
   - src/nightwright/agentic/postcheck.py

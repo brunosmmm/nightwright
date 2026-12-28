@@ -9442,7 +9442,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             may_start=admit_new and not draining and not ctx.stop.is_set() and not pool.last_tick
             and not report.admission_paused
             and _post_merge_room(store.list_campaigns(cfg), waiting_ready,
-                                 pool.slot_flights(), slots))
+                                 pool.slot_flights(), slots),
+            may_sync=not draining and not ctx.stop.is_set())    # SPEC-0852
 
 
 def _post_merge_room(campaigns, ready, flights, slots: int) -> bool:
