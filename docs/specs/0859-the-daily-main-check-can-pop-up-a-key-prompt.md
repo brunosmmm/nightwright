@@ -294,7 +294,9 @@ file passed when run again alone.
 `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0. The real `ssh`
 (OpenSSH 10.5) accepts the added options (`ssh -G`). The affected tests were left to gating.
 
-- AC1: `test_git_net.py::test_a_background_call_cannot_prompt`
+- AC1: `test_git_net.py::test_a_background_call_cannot_prompt`,
+  `::test_the_ssh_command_is_the_one_git_would_have_used`,
+  `::test_variables_before_the_ssh_program_stay_before_it`
 - AC2: `test_git_net.py::test_an_ssh_remote_is_not_tried_when_silence_cannot_be_ensured`
 - AC3: `test_git_net.py::test_use_key_store_keeps_the_agent_and_helpers_but_no_prompts`
 - AC4: `test_git_net.py::test_only_git_net_and_the_local_fetches_contact_a_remote`
@@ -320,6 +322,11 @@ file passed when run again alone.
   `::test_the_main_status_command_says_why`, `::test_the_dashboards_main_row_renders_both_keys`
 - AC11: `test_daily_main_check.py::test_the_manual_commands_fetch_in_the_foreground`,
   `test_git_net.py::test_a_foreground_call_signs_in_as_before_and_lifts_the_refusal`
+
+After review: the AC11 test now runs both commands through the real `sentinel.fetch` against the
+fake `ssh` (it failed with `foreground` removed from `sentinel.fetch`), and tests were added for the
+SSH command precedence, a `VAR=value ssh` command and a push refused with a 403.
+`tests/test_git_net.py` and `tests/test_daily_main_check.py` passed.
 
 ### As shipped (2026-12-28)
 

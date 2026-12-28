@@ -201,6 +201,36 @@ def test_a_git_ssh_program_keeps_its_path(w, monkeypatch):
     assert "BatchMode=yes" in w.fake.contacts()[0]["args"]
 
 
+@pytest.mark.parametrize("env,config,used", [
+    ("ssh -i /env", "ssh -i /config", "/env"),
+    (None, "ssh -i /config", "/config"),
+    (None, None, "/program")])
+def test_the_ssh_command_is_the_one_git_would_have_used(w, monkeypatch, env, config, used):
+    program = w.tmp / "wrap" / "ssh"                     # `GIT_SSH` is a program, not a command
+    program.parent.mkdir()
+    program.write_text(f'#!/bin/sh\nexec "{w.fake.home / "ssh"}" -i /program "$@"\n')
+    program.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH", str(program))
+    if env:
+        monkeypatch.setenv("GIT_SSH_COMMAND", env)
+    if config:
+        _git(w.root, "config", "core.sshCommand", config)
+    w.fake.set("ok")
+    _fetch(w)
+    [call] = w.fake.contacts()
+    assert [a for a in call["args"] if a in ("/env", "/config", "/program")] == [used]
+    assert "BatchMode=yes" in call["args"]
+
+
+def test_variables_before_the_ssh_program_stay_before_it(w, monkeypatch):
+    monkeypatch.setenv("GIT_SSH_COMMAND", "FOO='a b' ssh -o BatchMode=no")
+    w.fake.set("ok")
+    _fetch(w)
+    [call] = w.fake.contacts()
+    assert call["env"]["FOO"] == "a b"
+    assert call["args"][:2] == ["-o", "BatchMode=yes"] and "BatchMode=no" in call["args"]
+
+
 @pytest.mark.parametrize("how", ["proxyjump", "proxycommand", "program"])
 def test_an_ssh_remote_is_not_tried_when_silence_cannot_be_ensured(w, monkeypatch, how):
     if how == "program":
@@ -294,8 +324,9 @@ def test_a_sign_in_refused_during_a_push_blocks_fetching(w):
     assert len(w.fake.calls()) == before
 
 
-def test_a_push_without_permission_does_not_block_fetching(w):
-    w.fake.set("refuse", NO_WRITE)
+@pytest.mark.parametrize("message", [NO_WRITE, "The requested URL returned error: 403"])
+def test_a_push_without_permission_does_not_block_fetching(w, message):
+    w.fake.set("refuse", message)
     with pytest.raises(GN.SignInBlocked):
         _push(w)
     assert GN.record(w.cfg, w.root, "origin") is None

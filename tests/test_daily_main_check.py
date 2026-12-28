@@ -778,9 +778,9 @@ def test_an_unfinished_confirming_cadence_run_waits_before_the_next(env):
 
 # ---- SPEC-0859: a refused sign-in --------------------------------------------------------
 
-def _ssh_project(env, tmp_path, monkeypatch):
+def _ssh_project(env, tmp_path, monkeypatch, tail=""):
     """A pull-request project whose remote is an SSH URL the fake `ssh` answers."""
-    pcfg = _yaml(env, policy="pr")
+    pcfg = _yaml(env, policy="pr", tail=tail)
     _git(env.root, "push", "-q", "origin", "main")
     fake = install_fake_ssh(tmp_path, monkeypatch)
     _git(env.root, "remote", "set-url", "origin", f"git@github.com:{tmp_path / 'origin.git'}")
@@ -845,15 +845,18 @@ def test_what_the_human_fetched_is_checked_with_no_fetch_by_nw(env, tmp_path, mo
 
 @pytest.mark.parametrize("args", [["queue", "sentinel", "run"], ["gate", "cadence", "run",
                                                                  "nightly"]])
-def test_the_manual_commands_fetch_in_the_foreground(env, monkeypatch, args):
-    _yaml(env, policy="pr", tail=CADENCE)
-    seen = []
-
-    def fetch(cfg, project, pcfg, **kw):
-        seen.append(kw)
-        raise ValueError("stop here")
-
-    monkeypatch.setattr(SN, "fetch", fetch)
+def test_the_manual_commands_fetch_in_the_foreground(env, tmp_path, monkeypatch, args):
+    """Through the real `SN.fetch`: the agent is used, ssh may ask, the refusal is lifted."""
+    pcfg, fake = _ssh_project(env, tmp_path, monkeypatch, tail=CADENCE)
+    with pytest.raises(GN.SignInBlocked):
+        SN.fetch(env.cfg, PROJECT, pcfg)                        # the runner's, refused
+    assert GN.record(env.cfg, env.root, "origin")
+    fake.set("ok")
+    before = len(fake.contacts())
     monkeypatch.setattr("nightwright.cli.load_config", lambda: env.cfg)
-    CliRunner().invoke(cli, [*args, "--project", PROJECT])
-    assert seen == [{"foreground": True}]
+    res = CliRunner().invoke(cli, [*args, "--project", PROJECT])
+    assert "could not sign in" not in res.output, res.output
+    [call] = fake.contacts()[before:]
+    assert call["env"]["SSH_AUTH_SOCK"] == "/run/agent.sock"
+    assert "BatchMode=yes" not in call["args"] and "IdentityAgent=none" not in call["args"]
+    assert GN.record(env.cfg, env.root, "origin") is None
