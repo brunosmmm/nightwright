@@ -62,7 +62,8 @@ it on. In the runner tick, nw applies the eligible suggestions of `auto` project
 `by: ordering`, records each change in the order record and logs it as a `reorder` decision. The
 home page's suggestions panel and `nw queue order` list the changes, with Undo and
 `nw queue order undo`. A change is applied at most once per suggestion, is not reversed on unchanged
-facts, and a person who changes or removes what nw wrote dismisses the suggestion.
+facts, and a person who changes or removes what nw wrote dismisses the suggestion. An undone change
+is not made again by nw, whoever undid it.
 
 ## Design
 
@@ -82,17 +83,22 @@ state under the locks, just before the write.
 1. Its kind is `suggestion`, its target's project is `auto`, and it is neither `never_automatic`
    nor `locked`.
 2. No change record (below) has its result id, whatever that record's status.
-3. It does not reverse an earlier change on unchanged facts (below).
-4. The target is `QUEUED`.
-5. `provenance.edit_locked` allows every part of the edit: `add_wait` for each added ref (also
+3. No change record with status `undone` or `dismissed` made the same edit: the same campaign and
+   the same added or dropped ref, or for a priority the same campaign. This holds whoever undid it
+   and whatever the facts are now. Two refs are the same when they name the same waited work under
+   any of its ids (idea, idea aliases, spec or campaign).
+4. It does not reverse an earlier change on unchanged facts (below).
+5. The target is `QUEUED`.
+6. `provenance.edit_locked` allows every part of the edit: `add_wait` for each added ref (also
    under the idea aliases, as `ordering._removed` does), `remove_wait` for the dropped ref, and
    `priority` for a priority change.
-6. The target holds no `place`, so it is in no order a person set by hand.
-7. A priority change does not move the target, in `queue.admission_key` order, from behind to ahead
+7. The target holds no `place`, so it is in no order a person set by hand.
+8. A priority change does not move the target, in `queue.admission_key` order, from behind to ahead
    of a `QUEUED` campaign that holds a `place`, or from ahead to behind one.
 
-Checks 5 to 7 bind only the automatic mode. A person who names a suggestion still applies it, as
-today.
+This list binds only the automatic mode. A person can still apply by name a suggestion that the
+list holds back, as far as `apply` allows today: a suggestion that was undone stays `dismissed`
+under its own result id, and a later one with another result id can be applied.
 
 **Reversal on unchanged facts.** Each change record holds a `basis`, a hash of the facts that
 decide that kind of edit:
@@ -177,7 +183,9 @@ else `$NW_MAILBOX_ADDR`, else `human`.
 An undone change sets its record to `undone` and the suggestion's entry to `dismissed`. A change
 that reconciling finds no longer as written, an unknown id and a campaign that already started are
 refused with the reason (exit 1), and the other ids are still undone. A person's undo records the
-value as theirs, so it is locked against nw.
+value as theirs, so it is locked against nw. An agent's undo (for example `conductor` without
+`--for-human`) leaves an unlocked value; the `undone` record still keeps the automatic mode from
+making that edit again (check 3).
 
 `nw queue order` (and `list`) prints the listed changes under `changed by nw` with their ids, and
 its JSON gets a `changes` list.
@@ -231,7 +239,8 @@ None.
 - [ ] A result id is applied automatically at most once, and a refresh by the CLI before the tick
       does not stop the tick from applying.
 - [ ] `nw queue order undo` restores each of the three edits, takes the newest change without ids,
-      every listed one with `--all`, refuses a started campaign, and no later tick redoes it.
+      every listed one with `--all`, refuses a started campaign, and no later tick redoes it, also when
+  an agent ran the undo and when the shared files changed.
 - [ ] `nw queue order` lists the changes; the home page panel shows them with Undo, and Undo there
       undoes the change and records it as set by a person.
 - [ ] Replaying `tests/fixtures/order_20261225.json` with `auto` ends in the two pairs that applying
@@ -245,7 +254,10 @@ None.
     ignored; each edit kind applied with provenance, change record and decision; every ineligible
     case of *Which suggestions are applied*; a test that removes an auto-added wait by hand, ticks
     again (also with changed footprints) and finds nothing re-added; the changed priority and the
-    restored wait; the reversal cases with unchanged and changed facts; the cap of 10 and
+    restored wait; an undo by `conductor` without `--for-human` of each edit kind, followed by ticks
+    with changed shared files (so the result id differs), with nothing redone, and the same edit
+    named under another id of the waited work; the reversal cases with unchanged and changed facts;
+    the cap of 10 and
     `auto_key`; a `pending` record after an interrupted write; a record without `changes`; `undo`
     and the listing in the CLI; the 2026-12-25 replay.
   - `tests/test_dashboard_suggestion_actions.py`: both routes for the form `undo` (the edit and its
