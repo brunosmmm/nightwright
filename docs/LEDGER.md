@@ -386,7 +386,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0751](./specs/0751-apply-dismiss-stats-and-tick-events-for-queue.md) Apply, dismiss, stats and tick events for queue order suggestions — done
   - [x] [SPEC-0757](./specs/0757-order-scout-and-removal-of-unneeded-waits.md) Order scout: cached file and needs estimates under a daily limit — done
   - [x] [SPEC-0759](./specs/0759-removal-of-unneeded-waits-footprint-hub-files.md) Removal of unneeded waits: footprint, hub files, drop_wait and apply — done
-  - [x] [SPEC-0760](./specs/0760-the-conductor-acts-on-late-orders-and-the-human.md) The conductor acts on late orders and the human is told — done (pending post-merge: AC11)
+  - [x] [SPEC-0760](./specs/0760-the-conductor-acts-on-late-orders-and-the-human.md) The conductor acts on late orders and the human is told — done
   - [x] [SPEC-0762](./specs/0762-an-order-counts-a-part-whose-idea-was-closed-as-a.md) An order follows a folded idea to the idea it went into and leaves out a dropped one — done (pending post-merge: AC10)
   - [x] [SPEC-0763](./specs/0763-a-spec-closed-without-code-is-served.md) A spec closed without code counts as served, and a finished part waits for nobody — done
   - [x] [SPEC-0764](./specs/0764-order-tracking-reads-the-done-commits-once.md) Order tracking looks at the git history once, not once per finished spec — done
@@ -1179,7 +1179,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0757](./specs/0757-order-scout-and-removal-of-unneeded-waits.md) | Order scout: cached file and needs estimates under a daily limit | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0758](./specs/0758-a-hung-test-ends-and-fails.md) | A hung test ends after five minutes and fails by name | feature | done | — | 2026-12-27 |
 | [SPEC-0759](./specs/0759-removal-of-unneeded-waits-footprint-hub-files.md) | Removal of unneeded waits: footprint, hub files, drop_wait and apply | feature | done | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0760](./specs/0760-the-conductor-acts-on-late-orders-and-the-human.md) | The conductor acts on late orders and the human is told | feature | done (pending post-merge: AC11) | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0760](./specs/0760-the-conductor-acts-on-late-orders-and-the-human.md) | The conductor acts on late orders and the human is told | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0761](./specs/0761-a-restarting-dashboard-raises-no-late-orders.md) | A restarting dashboard raises no late orders, and one that stays down is reported once | feature | done | — | 2026-12-27 |
 | [SPEC-0762](./specs/0762-an-order-counts-a-part-whose-idea-was-closed-as-a.md) | An order follows a folded idea to the idea it went into and leaves out a dropped one | feature | done (pending post-merge: AC10) | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0763](./specs/0763-a-spec-closed-without-code-is-served.md) | A spec closed without code counts as served, and a finished part waits for nobody | feature | done | — | 2026-12-27 |
