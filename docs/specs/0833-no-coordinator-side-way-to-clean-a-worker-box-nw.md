@@ -168,6 +168,10 @@ display and the cleanup before a refusal.
 `test_docs_product_reference.py`: all passed. `python3 tools/test_tiers.py --check` exits 0.
 The affected tests were left to gating.
 
+After the first gate, `make_room`'s stderr print got its entry in the raw-output allowlist of
+`tests/test_rich_output_guard.py`; that file, `test_worker_disk_guard.py` and
+`test_workers_gc.py` passed.
+
 - AC1: `tests/test_workers_gc.py::test_argv_honors_identity_and_both_shapes_pass_the_grammar`,
   `::test_real_forced_command_runs_gc_and_refreshes_info`
 - AC2: `::test_real_forced_command_takes_keep_days_and_json`, `::test_text_output_counts`,

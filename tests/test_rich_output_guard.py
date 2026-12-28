@@ -51,6 +51,7 @@ ALLOWED = {
     ("agentic/worker.py", "_fail"): "stderr diagnostic outside the frame protocol (SPEC-0336)",
     ("agentic/worker.py", "_write_fd"): "stderr diagnostic: a stalled frame stdout (SPEC-0336)",
     ("agentic/worker.py", "_start_gc"): "stderr diagnostic: the finish gc did not start (SPEC-0336)",
+    ("agentic/worker.py", "make_room"): "stderr diagnostic: the gc before a claim failed; stdout is the frame protocol (SPEC-0833)",
     ("agentic/worker.py", "ssh_command"): "forced-command refusal on stderr (SPEC-0336)",
     ("agentic/cli_worker.py", "worker_jobs"): "worker jobs: plain/JSON listing for ssh callers (SPEC-0340)",
     ("agentic/cli_worker.py", "worker_claude_check"): "worker claude-check: one JSON line for ssh callers (SPEC-0344)",
