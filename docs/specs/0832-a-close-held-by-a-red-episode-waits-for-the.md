@@ -42,6 +42,7 @@ picture: none
 - A held close starts again within one tick of such a change.
 - What a person and the reports see of a held campaign stays as today: `CLOSING`, one
   `close_held` event per episode, the wait `merge_held` / `red_base`.
+- Not running the close does not make the stall alerts of the held campaign wake the conductor.
 
 **Non-goals**
 - Changing which closes are held, or the area verdict of
@@ -89,6 +90,8 @@ key: the recorded area verdict does not depend on it today.
 - The other caller, the hold found in `finish_close` after the re-gate, passes no key and removes
   `closing.held_for`. That path has not decided the area for the new episode, so the close runs
   once more and records the key then.
+- Every other applied close result that leaves the campaign `CLOSING` removes `closing.held_for`
+  too, so the key is present only while the last close answer was "held".
 
 ### Not starting it (`queue.py`, tick)
 
@@ -114,6 +117,22 @@ episode, other red sources or failing tests, a new commit on the branch or in th
 A hold that ends outside the runner (for example a human clearing the episode) is seen at the next
 tick, at most one `poll_interval_s` later. A sentinel or cadence run that ends the episode is a
 pool task, which wakes the loop at once, as today.
+
+### Stall alerts (`quiet.py`)
+
+The watchdog raises `campaign_silent` and `state_stuck` for a held head, because a held close
+writes no ledger entry. `_silent_hold` holds them today while the campaign is in the runner
+lease's `in_flight`, where the repeated close usually keeps it. A skipped campaign is not there.
+
+- A campaign is **red-held** when it is `CLOSING`, has `closing.held_for` and its project's red
+  episode is open (`redmain.is_red`).
+- `_silent_hold` also returns True for a red-held campaign, or a train waiter behind a red-held
+  head, while the runner lease is held. With no runner the events wake as today.
+- `Digest.watch_wakes` keeps the watch of such a campaign without waking. It counts the watch's
+  bound from the first poll that finds the campaign no longer red-held, so the close that starts
+  after the hold does not wake at once for the time spent held.
+
+The events themselves, and the stuck list of the conductor ping, are not changed.
 
 ## Alternatives considered
 
@@ -141,6 +160,10 @@ pool task, which wakes the loop at once, as today.
 - [ ] While a head is held and skipped, a campaign behind it in the same repository records
       `closing.queued_behind` and does not start its close, and a `--fixes-red` merge of that
       repository closes.
+- [ ] With the runner lease held, an open episode and a held head that is not in `in_flight`, its
+      `campaign_silent` and `state_stuck` events are classified `hold`, and their kept watches do
+      not wake, at the end of the episode included. After the episode ends, or with no runner,
+      new events of this kind are classified as before.
 - [ ] `hold_key` returns a key with a None field, and does not raise, when the campaign's branch or
       worktree cannot be read.
 
@@ -161,11 +184,15 @@ pool task, which wakes the loop at once, as today.
       criterion.
   - `tests/test_redmain_area.py` (module already marked `fast`): `hold_key` for a readable
     campaign, a missing branch or worktree, no open episode, and a changed `allow_untouched`.
+  - `tests/test_agentic_quiet.py` (module already marked `fast`): both event types for a red-held
+    head outside `in_flight`, with the episode open, with it ended and with no runner; and a held
+    watch that is older than its bound does not wake while held or at the first poll after the
+    hold, with the campaign in flight by then.
   - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none.
 - **Regression guard:** the existing tests of `tests/test_redmain_e2e.py`,
-  `tests/test_redmain_area.py` and `tests/test_agentic_close_train.py` pass; the project's gates
-  pass.
+  `tests/test_redmain_area.py`, `tests/test_agentic_close_train.py` and
+  `tests/test_agentic_quiet.py` pass; the project's gates pass.
 
 ## Rollout / migration
 
