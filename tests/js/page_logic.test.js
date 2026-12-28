@@ -4423,7 +4423,11 @@ test("SPEC-0846 the Main popover: a row per project in order, words, details and
     for (const word of words) assert.ok(drawn[i].textContent.includes(word), word + " in " + drawn[i].textContent);
   });
   assert.ok(t.text("h-pv").startsWith("Main"), t.text("h-pv"));
-  assert.ok(!drawn[0].textContent.includes("no fix yet") && drawn[0].textContent.includes("F"), drawn[0].textContent);
+  const say = HOME.cardModel(fix, "active", { genMs: GEN }).say;
+  assert.ok(say && drawn[0].textContent.includes(say), say + " in " + drawn[0].textContent);
+  const stepped = (e) => !!(e.classList && e.classList.contains("steps")) || (e.children || []).some(stepped);
+  assert.deepEqual(drawn.map(stepped), rows.map((r) => r.fix_campaign === "F"), "the fix item's steps");
+  assert.ok(!drawn[0].textContent.includes("no fix yet"), drawn[0].textContent);
   assert.ok(!drawn[7].textContent.includes("no repository") && !drawn[7].textContent.endsWith("no tests"));
   const green = drawn.map((r) => r.children[0].children.some((c) => c.classList && c.classList.contains("gd")));
   assert.deepEqual(green, rows.map((r) => r.state === "passing"));

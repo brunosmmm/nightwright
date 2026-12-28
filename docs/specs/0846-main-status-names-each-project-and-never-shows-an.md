@@ -272,7 +272,8 @@ sideways.
   `::test_a_stale_or_unusable_lock_file_is_not_a_run`, `::test_a_standalone_remote_job_is_a_run`
 - AC6: `tests/js/page_logic.test.js` "SPEC-0846 the main fact: each row of the table…"
 - AC7: same file, "SPEC-0846 the Main popover: a row per project in order…" and "…with no
-  project, and with the section in error"; `tests/test_main_state.py::test_the_order`
+  project, and with the section in error"; `tests/test_main_state.py::test_the_order`,
+  `::test_a_failing_row_names_the_fix_that_has_no_outcome`
 - AC8: same file, "SPEC-0846 a failing row says which merges are held";
   `tests/test_main_state.py::test_held_and_untouched_follow_the_settings`,
   `::test_fixed_since_and_a_pull_request_policy_hold_nothing`

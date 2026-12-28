@@ -260,6 +260,19 @@ def test_an_open_episode_is_failing_with_its_fields(cfg, tmp_path):
             row["fix_campaign"]) == (True, True, "ESC-7", None, None)
 
 
+def test_a_failing_row_names_the_fix_that_has_no_outcome(cfg, tmp_path):
+    _scheduled(cfg, tmp_path)
+    rec = RM.read(cfg, PROJECT)
+    fix = {"kind": "fixforward"}
+    failed = {**fix, "campaign": "fix-old", "outcome": "failed"}
+    merged = {**fix, "campaign": "fix-merged", "outcome": "merged", "merged_sha": "c" * 40}
+    running = {**fix, "campaign": "fix-open", "outcome": None}
+    RM._save(cfg, PROJECT, {**rec, "fixes": [failed, running, merged]})
+    assert _row(cfg)["fix_campaign"] == "fix-open"
+    RM._save(cfg, PROJECT, {**rec, "fixes": [failed, merged]})
+    assert _row(cfg)["fix_campaign"] is None
+
+
 def test_a_red_of_a_gate_command_holds_everything(cfg, tmp_path):
     _scheduled(cfg, tmp_path, cmd=TEST)
     row = _row(cfg)
