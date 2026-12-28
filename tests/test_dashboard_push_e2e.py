@@ -90,10 +90,13 @@ def test_serve_pushes_mail_sent_to_the_human(tmp_path):
     data = tmp_path / "data"
 
     def tree():
-        # `cache/`: the identity caches the server's warm-up derives (SPEC-0682), not the watcher
+        # `cache/`: the identity caches the server's warm-up derives (SPEC-0682), not the watcher.
+        # The color files: a dashboard build stores the color slot of each project the snapshot
+        # names (SPEC-0681, SPEC-0846).
         skip = (data / "agentic" / "dashboard", data / "agentic" / "mailbox", data / "cache")
+        colors = (data / "project-colors.json", data / "project-colors.json.lock")
         return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in data.rglob("*")
-                if p.is_file() and not any(s in p.parents for s in skip)}
+                if p.is_file() and p not in colors and not any(s in p.parents for s in skip)}
 
     def mark():
         return PS.read_json(PS.path_of(cfg, "watch.json"), {}).get("mail", {}).get("phone")

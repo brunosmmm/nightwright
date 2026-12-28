@@ -303,6 +303,9 @@ sideways.
 
 ### As shipped
 
+- The dashboard now stores a color slot for the internal project even when nothing else names it
+  (SPEC-0681), since `snap.main.projects` always lists it; `tests/test_dashboard_push_e2e.py`
+  leaves exactly the two color files out of its no-write comparison.
 - A fourth `not_checked` reason, `not every test has run on main's newest commit`: some scheduled
   job is green at the tip but the close gates are not all covered. `main has changed` would be
   false there.
