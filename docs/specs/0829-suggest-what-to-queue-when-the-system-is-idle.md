@@ -38,7 +38,7 @@ the work still exists. The order scout ([SPEC-0757](./0757-order-scout-and-remov
 - Running post-merge checks (IDEA-2017).
 - Reordering what is already queued ([SPEC-0741](./0741-queue-order-suggestions-from-known-facts-in-the.md),
   [SPEC-0809](./0809-automatic-reordering-with-undo.md)).
-- Listing review leftovers one by one.
+- Review leftovers: this spec never lists them. Offering them as a clean-up is a split remainder.
 
 ## Decision
 
@@ -57,6 +57,10 @@ of these by itself.
 - `agentic/suggest_check.py`: the check call and its answer.
 - `agentic/cli_suggest.py`: the `nw queue suggest` group, registered on the queue group as
   `cli_ordering.py` is.
+- `agentic/runner.py`: `RunRequest` gets a field `tools` (default empty). When set, `build_argv`
+  adds `--tools Read,Grep,Glob --strict-mcp-config` (the names it holds). The check sets it, with
+  `read_only=True`. Other requests build the same argv as before. `allowed_tools` only grants
+  permission and `no_tools` removes every tool, so neither can limit the tool set.
 
 The lock, spend reservation and cost replacement of `ordering_scout.py` (`_flock`, `_reserve`,
 `_record`) are moved into helpers that take the file names, and both modules use them. The scout's
@@ -103,31 +107,31 @@ output. A candidate is:
   row);
 - with no campaign, live or past (rows with a `previous_campaign` are left out);
 - with no unmet `depends_on`;
+- not blocked by a `needs:` note (below);
+- not an accepted spec whose source idea is closed (`DONE`, `DROPPED` or `RESEARCHED`);
 - with no open question for the human on the idea (`explore.open_question_counts`);
 - in a suggested-for project.
 
-`followups.follow_up_kind` decides the automatic ones. `post-merge check` is left out. `review
-follow-up` is never a candidate alone (§6). A failed post-merge check and a repeated-failure bug are
-ordinary bug candidates.
+An idea is also left out when its own summary, or a split remainder line that names it, holds
+`(needs: …)` naming an idea or spec that is not done. A `needs:` note that names no id (such as
+`this`) means the spec that holds the line; for a summary that is the spec of its
+`Split from SPEC-NNNN`. The title of another line of the section means that line's idea or spec,
+and is unmet while the line names none. `(needs: none)` blocks nothing. A spec is done when its
+status is `done`; an idea when it is `DONE` or every spec with it as `source_idea` (at least one) is
+`done`.
 
-### 6. Clean-up groups
+`followups.follow_up_kind` decides the automatic ones. `post-merge check` and `review follow-up` are
+left out. A failed post-merge check and a repeated-failure bug are ordinary bug candidates.
 
-Within one project, the eligible review follow-up ideas are grouped by the paths in the
-`(files: …)` part of their checklist lines. Files named by two or more of them are taken largest
-group first; an idea is in at most one group and a group holds at most 10 ideas. The group
-`cleanup:<project>:<path>` is one candidate, titled "Clean-up: N review leftovers on PATH". Its
-check answers for each member. It is offered only when at least two members are still wanted or
-partly built; already built members are listed inside it and are not part of the work.
-
-### 7. The check
+### 6. The check
 
 One `RunRequest` per candidate, persona `backlog-checker` (prompt in the module):
 
 - `cwd` is a detached checkout of the project's base tip under
   `<data_dir>/suggest_runs/checkout/<project>`, refreshed when the base moves. A person's checkout
   is never used.
-- `read_only=True`, tools `Read`, `Grep` and `Glob` only, `--strict-mcp-config`,
-  `permission_mode="dontAsk"`, `timeout_s=600`, `max_budget_usd=call_usd`, `add_dirs=()`.
+- `read_only=True`, `tools=("Read", "Grep", "Glob")` (§1: no other built-in tool and no MCP
+  server), `permission_mode="dontAsk"`, `timeout_s=600`, `max_budget_usd=call_usd`, `add_dirs=()`.
 - The prompt holds the candidate's title, summary and body, marked as data and not instructions, and
   the newest commit subjects on the base with their short ids (at most 500 lines and 30,000
   characters).
@@ -137,21 +141,21 @@ The answer:
 ```json
 {"verdict": "still_wanted|already_built|partly_built|unclear",
  "evidence": "…", "built_by": ["SPEC-0123", "1a2b3c4"], "files": ["src/a.py"],
- "size": "xs|s|m|l", "items": [{"id": "IDEA-1", "verdict": "…", "built_by": []}]}
+ "size": "xs|s|m|l"}
 ```
 
-`items` is for clean-up groups. `already_built` counts only when at least one `built_by` entry is a
-spec that exists or a commit on the base; otherwise it is stored as `unclear`. An answer with empty
-evidence is invalid. The agent is told to answer `unclear` when in doubt, and `already_built` only
-when it saw the behavior in the code, not only in a spec that was never built. A project with no
-resolvable repository is not checked and is named in the problems.
+`already_built` counts only when at least one `built_by` entry is a commit on the base, or a spec
+other than the candidate whose status on the base is `done`; otherwise it is stored as `unclear`. An
+answer with empty evidence is invalid. The agent is told to answer `unclear` when in doubt, and
+`already_built` only when it saw the behavior in the code, not only in a spec that was never built.
+A project with no resolvable repository is not checked and is named in the problems.
 
 **Cache.** A check is stored with a key of the candidate's title, summary and body, and the git blob
 id (or "absent") on the base of every path named in that text or in the answer's `files`. It is
 fresh while the text key and all these ids are unchanged; only then is it used. A failed, timed out
 or invalid check stores no verdict, and that candidate is not tried again the same day.
 
-### 8. Running it
+### 7. Running it
 
 `suggest.on_tick` is called from `queue.tick` beside `ordering_store.on_tick`, only in the
 long-running runner. It updates the idle clock and, when idle and `daily_usd` allows another
@@ -165,7 +169,7 @@ The thread checks the first unchecked candidate in rank order that could still e
 When the list already holds five entries that all rank above every unchecked candidate, or no such
 candidate can fit under the per-project limit, nothing is spent.
 
-### 9. Ranking and limits
+### 8. Ranking and limits
 
 Candidates are compared by these facts in order; there is no score:
 
@@ -179,27 +183,25 @@ Candidates are compared by these facts in order; there is no score:
    first.
 
 Ties go to the older item. The facts that apply are the entry's `reasons`. At most five entries, at
-most three per project, are shown: work (still wanted), work (partly built), clean-up, and close
-(already built). `unclear`, unchecked and stale candidates are not listed; their counts are.
+most three per project, are shown: work (still wanted), work (partly built) and close (already
+built). `unclear`, unchecked and stale candidates are not listed; their counts are.
 
-### 10. Command
+### 9. Command
 
 - `nw queue suggest [--project P] [--json]` makes no model call and writes nothing, to the queue or
   elsewhere. It prints whether the system is idle (and since when, or why not), then each entry:
   key, project, title, reasons, verdict, evidence and the command a person runs next: `nw queue add
-  ID` for work; `nw idea close IDEA-N --as drop --reason "already built: REF"` for close (an already
-  built spec with no source idea says to close the spec by hand). It lists cached entries also while
-  busy, so the last idle period's result stays readable. JSON is `nw.queue.suggest.v1`: `idle`
-  (`idle`, `since`, `why`), `suggestions`, `counts` (`unchecked`, `unclear`, `hidden`) and
-  `problems`.
+  ID` for work; `nw idea close IDEA-N --as drop --reason "already built: REF"` for close. For an
+  accepted spec the close entry also says to set the spec's status by hand (`done`, `superseded` or
+  `rejected`), since closing the idea does not change it; with no source idea that is all it says.
+  It lists cached entries also while busy, so the last idle period's result stays readable. JSON is
+  `nw.queue.suggest.v1`: `idle` (`idle`, `since`, `why`), `suggestions`, `counts` (`unchecked`,
+  `unclear`, `hidden`) and `problems`.
 - `nw queue suggest hide KEY` hides an entry for 14 days ("Not now"); `--never` hides it until its
   text changes; `unhide KEY` removes either.
-- `nw queue suggest cleanup KEY` files one `chore` idea for a clean-up group, with `:EPIC: none` and
-  the wanted members' summaries, closes those members as folded into it, closes the already built
-  members with their reference, and prints `nw queue add IDEA-N`. It queues nothing.
 
-`hide`, `unhide` and `cleanup` are refused inside an agent run (`NW_PERSONA_RUN`). The store records
-who hid an entry and when.
+`hide` and `unhide` are refused inside an agent run (`NW_PERSONA_RUN`). The store records who hid an
+entry and when.
 
 ```nw-picture
 part: Queue
@@ -212,7 +214,7 @@ pictures:
       - {name: Work suggestions, mark: new, says: Ranks and checks unqueued work, file: suggest.py}
       - {name: Command line and terminal app, mark: changed, says: A person lists and hides, file: cli_suggest.py}
       - {name: Ideas and specs}
-      - {name: Launcher}
+      - {name: Launcher, mark: changed, says: Limits a run to named file tools, file: runner.py}
     links:
       - [Runner tick, Work suggestions, calls]
       - [Command line and terminal app, Work suggestions, asks]
@@ -247,24 +249,23 @@ pictures:
       reasons, verdict, evidence and next command, the counts and the problems.
 - [ ] Idle needs 10 minutes of: a free campaign slot, no admissible `QUEUED` campaign, no `WAITING`
       campaign and no pause; any of these, or an unwatched gap over 5 minutes, restarts the clock.
-- [ ] Candidates are exactly those of §5: post-merge checks, items with a past or live campaign,
-      unmet dependencies or an open question, and review follow-ups alone are absent; `nw queue
-      unqueued` output is unchanged.
-- [ ] Review follow-ups naming the same file form one clean-up entry by §6, and already built
-      members are not part of its work.
-- [ ] No unchecked, stale or `unclear` candidate is listed; `already_built` without an existing spec
-      or commit on the base is treated as `unclear`; already built candidates appear only as close.
-- [ ] A check runs with only `Read`, `Grep` and `Glob`, no MCP server, in a detached checkout of the
-      base, with the per-call budget and timeout.
+- [ ] Candidates are exactly those of §5: post-merge checks, review follow-ups, items with a past or
+      live campaign, an unmet dependency or `needs:` note or an open question, and accepted specs of
+      a closed source idea are absent; `nw queue unqueued` output is unchanged.
+- [ ] No unchecked, stale or `unclear` candidate is listed; `already_built` with no commit on the
+      base and no `done` spec other than the candidate is treated as `unclear`; already built
+      candidates appear only as close.
+- [ ] A check's argv carries `--tools Read,Grep,Glob` and `--strict-mcp-config`, it runs in a
+      detached checkout of the base with the per-call budget and timeout, and the argv of other
+      requests is unchanged.
 - [ ] A verdict is reused until the candidate's text or a named or cited file changes on the base.
 - [ ] No check starts while not idle or past `daily_usd`; a call of unknown cost counts as
       `call_usd`; `daily_usd: 0` makes none; a failed check is not retried that day; the tick does
       not wait for a check and survives its errors.
-- [ ] Order follows the five facts of §9 and then age, with at most five entries and three per
+- [ ] Order follows the five facts of §8 and then age, with at most five entries and three per
       project; only projects with queue work in the last 30 days or switched `on` appear.
 - [ ] `hide` removes an entry for 14 days, `hide --never` until its text changes, `unhide` restores
-      it; `hide`, `unhide` and `cleanup` are refused inside an agent run.
-- [ ] `cleanup` files one idea, closes the members as described and queues nothing.
+      it; `hide` and `unhide` are refused inside an agent run.
 - [ ] On the labeled sample the real model marks no already built item as still wanted or partly
       built, matches at least 10 of the 12 labels and stays within `call_usd` on each.
 
@@ -275,22 +276,27 @@ pictures:
   Nothing is copied from private idea text of any project.
 - **Automated tests:**
   - `tests/test_queue_suggest.py` (new, `pytestmark = pytest.mark.fast`): settings; the idle clock
-    with given times and each busy cause; candidate filters; clean-up grouping; every ranking fact,
-    the tie-break, both limits and the project rule; answer validation; cache staleness for a
+    with given times and each busy cause; candidate filters, including an idea with an unmet
+    `needs:` note and a spec whose source idea is closed; every ranking fact,
+    the tie-break, both limits and the project rule; answer validation, including that citing a
+    draft, an accepted or the candidate's own spec gives `unclear`; cache staleness for a
     changed text, a changed file and a newly present file; spend limit, unknown cost, new day; hide,
-    never and unhide; the built argv and request.
+    never and unhide; the request and its argv (`--tools Read,Grep,Glob`, `--strict-mcp-config`),
+    and an argv without `tools` as before.
   - `tests/test_queue_suggest_integration.py` (new, `pytestmark = pytest.mark.integration`): a
     temporary data dir and git repo with a fake runner. The tick checks only when idle, one at a
     time and without blocking; a failed check; the command's text and JSON with no write and no
-    call; a person's checkout is untouched; `cleanup` and the refusal inside an agent run.
+    call; a person's checkout is untouched; running the printed close command removes the entry from
+    the next list; the refusal inside an agent run.
   - `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists.
 - **Manual verification (real model, temporary data and config dirs):**
   `uv run python tests/fixtures/queue_suggest/run_sample.py` builds the fixture repository and
   checks all 12 items through `suggest_check` with the `claude` runner. Expected: the bar of the last
-  acceptance criterion. If it is missed, adjust the checker prompt or model and run again. Record
+  acceptance criterion, and a run's init event that lists no MCP server and no tool besides `Read`,
+  `Grep`, `Glob` and the structured answer. If it is missed, adjust the checker prompt or model and run again. Record
   model, verdicts and costs under `### Test record`.
-- **Regression guard:** `tests/test_order_scout.py`, `tests/test_order_scout_integration.py` and the
-  existing tests of `unqueued_view` pass unchanged.
+- **Regression guard:** `tests/test_order_scout.py`, `tests/test_order_scout_integration.py`,
+  `tests/test_agentic_runner.py` and the existing tests of `unqueued_view` pass unchanged.
 
 ## Rollout / migration
 
@@ -299,7 +305,16 @@ day, and only after 10 idle minutes. `agentic.suggest.daily_usd: 0` turns it off
 
 ## Split remainders
 
-- IDEA-2021 — Home page: suggested next work when the queue is idle — the dashboard list from `nw.queue.suggest.v1`, with a person's clicks for queue, close this idea, clean-up, Not now and Never (needs: this)
+- IDEA-2021 — Home page: suggested next work when the queue is idle — the dashboard list from `nw.queue.suggest.v1`, with a person's clicks for queue, close this idea, Not now and Never (needs: this)
+- Offer review leftovers on the same files as one clean-up — group the eligible review follow-up
+  ideas of one project by the paths in the `(files: …)` part of their checklist lines (largest group
+  first, one group per idea, at most 10), check each group as one candidate with a verdict per member
+  (the `already_built` rule of this spec; a member missing from the answer is `unclear`), list one
+  clean-up entry when at least two members are still wanted or partly built, and add
+  `nw queue suggest cleanup KEY`, refused inside an agent run: `cli_suggest.py` files one `chore`
+  idea with `:EPIC: none` and the wanted members' summaries, closes them as folded into it, closes
+  the already built ones with their reference and queues nothing. Its picture adds the arrow from
+  the command line to `Ideas and specs` (files clean-up). (needs: this)
 
 ## Definition of done
 

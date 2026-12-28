@@ -352,7 +352,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (48/50 done · 6 breakdown open · 2 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (48/50 done · 6 breakdown open · 3 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
