@@ -56,9 +56,11 @@ judging. `suggest.candidates` adds its group candidates to the others.
 A **member** is an open idea whose `followups.follow_up_kind` is `review follow-up`, that has no
 `:SPEC:`, that passes every other filter of SPEC-0829 §5 (state, project, no campaign live or past,
 no unmet `depends_on` or `needs:` note, no open question) and that has at least one path. Its paths
-come from the trailing `(files: …)` part of the **unticked** checklist lines of its summary: split at
-commas, drop `+N more`, take each entry's first word (the line writer turns `:42` into ` 42`) and
-drop a leading `./`. A follow-up idea is still never a candidate on its own.
+come from the last `(files: …)` part of each **unticked** checklist line of its summary; the part ends
+the line or is followed only by ` (was IDEA-NNN)`, as on lines moved by the follow-up migration
+(`followups.group_legacy`). Split the part at commas, drop `+N more`, take each entry's first word
+(the line writer turns `:42` into ` 42`) and drop a leading `./`. A follow-up idea is still never a
+candidate on its own.
 
 Groups are formed per project: take the path named by the most members not yet grouped (ties: the
 path that sorts first); its oldest members, at most 10, form a group; the path is then used up.
@@ -70,8 +72,8 @@ A group candidate has:
 - `key`: `cleanup-` and the first 10 hex digits of the SHA-256 of project and path, so it stays the
   same while members come and go;
 - `title`: `Clean up review leftovers in <path> (<n> ideas)`;
-- `members`: id, heading and summary of each, and the ids of the specs named `[SPEC-NNNN]` in its
-  heading;
+- `members`: id, heading and summary of each, and the ids of the specs named in brackets in its
+  heading (`[SPEC-NNNN]` or an outbound `[PROJ-NNNN]`);
 - ranking facts for SPEC-0829 §8: no bug; `unblocks` and `epic` computed over all member ids; the
   highest member priority; no spec size; the oldest member's creation date.
 
@@ -89,6 +91,12 @@ data, and the commit subjects. The answer is:
               "evidence": "…", "built_by": ["1a2b3c4"], "files": ["src/a.py"]}],
  "size": "xs|s|m|l"}
 ```
+
+A member's verdict covers all its unticked checklist lines: `already_built` only when every one of
+them is built, `partly_built` when some are. The group prompt says this, and that the commits of the
+work that raised a finding do not show it was fixed. A member whose summary was cut in the prompt, or
+that has a `+N more findings not listed` line, is never `already_built`: such an answer is stored as
+`unclear`.
 
 Judging follows the `already_built` rule of SPEC-0829 for each member: it needs a commit on the base
 or a spec whose status on the base is `done`. A spec named in the member's heading raised the finding
@@ -166,8 +174,9 @@ pictures:
       lines, largest first, each idea in at most one group, at most 10 per group; no group has fewer
       than two members, and no follow-up idea is listed on its own.
 - [ ] A group is checked by one call with a verdict per member; a missing or invalid member is
-      `unclear`, and `already_built` without a commit on the base or a `done` spec other than the
-      finding's own is `unclear`.
+      `unclear`, `already_built` without a commit on the base or a `done` spec other than the
+      finding's own is `unclear`, and `already_built` for a member whose findings were not all in the
+      prompt is `unclear`.
 - [ ] One clean-up entry is listed only when at least two members are still wanted or partly built
       and the check is fresh; a changed member, a new member or a changed named file makes it stale.
 - [ ] A listable clean-up has one of the five places within the three per project, and one is checked
@@ -185,11 +194,13 @@ pictures:
 
 - **Automated tests:**
   - `tests/test_queue_suggest_cleanup.py` (new, `pytestmark = pytest.mark.fast`): path reading
-    (`+N more`, a line number, ticked lines); grouping order, ties, the cap of 10, one group per
+    (`+N more`, a line number, ticked lines, a migrated line ending in `(was IDEA-NNN)`); grouping order, ties, the cap of 10, one group per
     idea, projects kept apart; the eligibility filters; key stability and staleness for a new member,
-    a changed line and a changed file; judging (missing, duplicate, unknown and invalid members,
-    proof rule including the finding's own spec, group verdict and `too_few`, invalid answer); the
-    reserved place, the per-project limit and `next_to_check`.
+    a changed line and a changed file; the group prompt's all-lines and commit rules; judging
+    (missing, duplicate, unknown and invalid members, proof rule including the finding's own spec,
+    also with an outbound `[PROJ-NNNN]` heading, `already_built` for a member with a cut summary and
+    for one with a `+N more findings not listed` line, group verdict and `too_few`, invalid answer);
+    the reserved place, the per-project limit and `next_to_check`.
   - `tests/test_queue_suggest_integration.py` (extended; keeps its marker): with a temporary data dir,
     ideas file, git repo and fake runner, a group is checked in one call and listed; the command's
     effect on the ideas file with an empty queue afterwards; each refusal leaves the file unchanged;
