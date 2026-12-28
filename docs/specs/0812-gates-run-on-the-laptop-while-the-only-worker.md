@@ -2,10 +2,11 @@
 id: SPEC-0812
 title: Gates wait for a worker that is draining for an update, and local gate runs are capped
 short_title: "Gates wait for a worker update"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1967
 parent: none
 tags: [agentic, workers, gates]
