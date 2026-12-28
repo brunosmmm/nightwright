@@ -2,9 +2,10 @@
 id: SPEC-0829
 title: "Suggest what to queue when the system is idle"
 short_title: "Suggest work when idle"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2020
 parent: SPEC-0651
 kind: feature
