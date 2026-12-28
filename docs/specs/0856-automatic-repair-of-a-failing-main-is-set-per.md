@@ -252,7 +252,8 @@ unchanged.
   `tests/test_red_main_repair_setting.py::test_resume_fix_on_an_unconfirmed_red_does_not_refile_and_reports_the_failure`
 - AC6: `tests/test_red_main_repair_setting.py::test_a_fix_that_can_still_fail_files_nothing_however_old`,
   `tests/test_red_main_repair_setting.py::test_a_merged_one_time_fix_files_nothing_until_its_run_is_red`,
-  `tests/test_red_main_repair_setting.py::test_a_handed_off_fix_escalates_late_saying_the_pull_request_awaits_a_merge`
+  `tests/test_red_main_repair_setting.py::test_a_handed_off_fix_escalates_late_saying_the_pull_request_awaits_a_merge`,
+  `tests/test_red_main_repair_setting.py::test_a_request_overtaken_by_a_pull_request_still_escalates_the_hand_off`
 - AC7: `tests/test_red_main_repair_setting.py::test_one_time_repair_opens_one_campaign_and_reports_its_failure`,
   `tests/test_red_main_repair_setting.py::test_resume_fix_on_an_unconfirmed_red_does_not_refile_and_reports_the_failure`,
   `tests/test_red_main_repair_setting.py::test_an_escalation_filed_while_resume_fix_ran_does_not_hide_the_failure`,
@@ -287,6 +288,10 @@ After the review: the new and extended tests passed with `test_redmain`, `test_t
 `test_work_names_messages`, `test_order_late` and `test_skills`, and every test file that mentions
 red-main handling passed again on a worker.
 
+After the second review: `test_a_handed_off_fix_is_not_escalated_over_a_pending_request`, added in
+this campaign, asserted that such a hand-off is never reported, against AC6. The test named for it
+under AC6 replaces it.
+
 ### As shipped
 
 Built to Design, with these additions:
@@ -302,6 +307,7 @@ Built to Design, with these additions:
 - `nw queue sentinel status` prints `repair` and `revert` with no episode too.
 - While a one-time repair is asked for, no escalation is filed for the age of the episode. When its
   campaign starts, any escalation still on the episode is withdrawn, so that a failure is reported.
+  A fix's pull request that awaits a merge is escalated all the same: the request cannot start then.
 - With repair off, `resume-fix` refuses and changes nothing while a fix's pull request awaits a
   merge (no repair could start), or when the open escalation cannot be withdrawn.
 - When the repair cannot start on the next tick, `resume-fix` says that it has to wait, and why.

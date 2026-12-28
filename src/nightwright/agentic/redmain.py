@@ -871,7 +871,8 @@ def step(cfg, project, *, now=None, active=(), red=None, project_cfg=None) -> tu
     escalated = bool(rec.get("escalation"))
     age = _now(now) - (_ts(rec.get("opened_at")) or _now(now))
     pending = _pending(rec, active, project)
-    asked = not repair and bool(rec.get("repair_once"))
+    # a request overtaken by a pull request never starts, so it silences nothing
+    asked = not repair and bool(rec.get("repair_once")) and not _handed_off(rec)
     overdue = not escalated and not asked and age > sett["escalate_after_s"]
     if pending and not repair:          # SPEC-0856: a fix that can still fail files nothing yet
         waiting = next((f.get("campaign") for f in _merged_fixes(rec)), None) \

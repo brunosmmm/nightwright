@@ -356,11 +356,18 @@ def test_resume_fix_on_an_unconfirmed_red_does_not_refile_and_reports_the_failur
     assert second["id"] != first["id"] and "The one-time repair" in second["question"]
 
 
-def test_a_handed_off_fix_is_not_escalated_over_a_pending_request(env):
-    _red(env)
-    _edit(env, repair_once=True,
-          fixes=[{"campaign": "F1", "kind": "merge", "outcome": "merged"}])
-    assert _step(env, now=LATE)[0] == "none"
+def test_a_request_overtaken_by_a_pull_request_still_escalates_the_hand_off(env):
+    _red(env)                                   # opened at NOW: far older than escalate_after_s
+    RM.resume_fix(env.cfg, B)
+    _tick(env)
+    (fix,) = _fixes(env)
+    RM.resume_fix(env.cfg, B)                   # asked again while the fix runs
+    _set_campaign(env, fix["id"], state="HANDED_OFF")
+    for _ in range(2):
+        _tick(env)
+    (esc,) = _open_escs(env)
+    assert "the fix's pull request awaits a merge" in esc["question"]
+    assert _rec(env)["repair_once"] is True and len(_fixes(env)) == 1
 
 
 @pytest.mark.parametrize("yes", [[], ["--yes"]])
