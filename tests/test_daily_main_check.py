@@ -60,7 +60,8 @@ def env(world, clock, monkeypatch):
     monkeypatch.setattr(P, "project_config", project_config)
     monkeypatch.setattr("nightwright.rules.registered_projects", lambda _c: sorted(projects))
     monkeypatch.setattr(Q, "registered_projects", lambda _c: sorted(projects))
-    ctx = SimpleNamespace(cfg=cfg, stop=__import__("threading").Event())
+    ctx = SimpleNamespace(cfg=cfg, stop=__import__("threading").Event(),
+                          hold_config=lambda project, error: False)    # not stale (SPEC-0851)
     return SimpleNamespace(cfg=cfg, root=root, projects=projects, ctx=ctx, clock=clock,
                            world=world, pool=Q.StepPool())
 
