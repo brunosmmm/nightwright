@@ -1019,39 +1019,6 @@ def ff_merge(repo, branch) -> str:
     return rev_parse(repo)
 
 
-def fetch(repo, remote, ref, *, timeout_s=_NETWORK_TIMEOUT) -> None:
-    git(repo, "fetch", remote, ref, timeout=timeout_s)
-
-
-def push_branch(worktree, remote, branch, set_upstream=True) -> None:
-    args = ["push"]
-    if set_upstream:
-        args.append("-u")
-    git(worktree, *args, remote, branch, timeout=_NETWORK_TIMEOUT)
-
-
-def remote_tip(repo, remote, branch, *, timeout_s=_NETWORK_TIMEOUT) -> str | None:
-    """The commit of `branch` on `remote`, None when the remote has no such branch."""
-    ref = f"refs/heads/{branch}"
-    out = git(repo, "ls-remote", remote, ref, timeout=timeout_s).stdout
-    return next((ln.split()[0] for ln in out.splitlines() if ln.split()[1:] == [ref]), None)
-
-
-def push_leased(worktree, remote, branch, expect, *, timeout_s=_NETWORK_TIMEOUT) -> str:
-    """Push HEAD as `branch` of `remote` and return it. A missing branch is created; an existing
-    one is overwritten only while its tip is `expect` (`--force-with-lease`, SPEC-0852). Raises
-    `GitError` for any other tip."""
-    ref = f"refs/heads/{branch}"
-    tip = remote_tip(worktree, remote, branch, timeout_s=timeout_s)
-    if tip is not None and tip != expect:
-        raise GitError(["git", "push", remote, branch], 1,
-                       f"the branch {branch} has a commit the queue did not push")
-    head = rev_parse(worktree)
-    git(worktree, "push", f"--force-with-lease={ref}:{tip or ''}", remote, f"HEAD:{ref}",
-        timeout=timeout_s)
-    return head
-
-
 def gh_pr_create(worktree, *, base, head, title, body_file, draft=False, labels=(),
                  timeout_s=_NETWORK_TIMEOUT) -> str:
     """`gh pr create …` with cwd=worktree; returns the PR URL (last line of stdout)."""

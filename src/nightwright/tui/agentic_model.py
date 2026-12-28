@@ -372,7 +372,11 @@ def queue_action(cfg, action, campaign, **kw) -> dict:
     plan = plan_queue_action(cfg, action, campaign, **kw)
     apply = {"park": Q.apply_park, "resume": Q.apply_resume,
              "prioritize": Q.apply_prioritize, "abandon": Q.apply_abandon}[action]
-    return apply(cfg, plan)
+    result = apply(cfg, plan)
+    if action == "resume":                      # SPEC-0859: the human's own resume
+        from ..agentic import git_net
+        git_net.human_resumed(cfg, campaign)
+    return result
 
 
 # --- campaign detail (SPEC-0246) ----------------------------------------------------------

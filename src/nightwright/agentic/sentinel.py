@@ -41,6 +41,7 @@ from pathlib import Path
 
 from ..export import _atomic_write
 from . import events as E
+from . import git_net as GN
 from . import gate_slots
 from . import gates as G
 from . import local_memory as LM
@@ -307,7 +308,7 @@ def check_ref(project_cfg) -> str:
     return f"{_remote(project_cfg)}/{base}" if is_pr(project_cfg) else base
 
 
-def fetch(cfg, project, project_cfg, *, now=None) -> None:
+def fetch(cfg, project, project_cfg, *, now=None, foreground=False) -> None:
     """Fetch the remote base of a pull-request project (nothing for any other), noting the
     attempt and the success in `<project>.fetch.json`. Updates remote-tracking refs only.
     Raises on failure."""
@@ -318,15 +319,28 @@ def fetch(cfg, project, project_cfg, *, now=None) -> None:
     rec = {"at": _iso(now), "ok_at": _json(path).get("ok_at")}
     _atomic_write(path, json.dumps(rec) + "\n")
     root = project_cfg.get("_root") or str(P.project_root(cfg, project))
-    git.git(root, "fetch", "-q", _remote(project_cfg), _base(project_cfg),
-            timeout=FETCH_TIMEOUT_S)
+    GN.fetch(cfg, root, _remote(project_cfg), _base(project_cfg), quiet=True,
+             foreground=foreground, timeout_s=FETCH_TIMEOUT_S)
     _atomic_write(path, json.dumps({**rec, "ok_at": _iso(now)}) + "\n")
 
 
-def fetched(cfg, project, project_cfg, *, now=None) -> bool:
-    """The project's checked ref may be read: not a pull-request project, or a fetch of it
-    succeeded within the last hour."""
+def signin(cfg, project, project_cfg) -> tuple[dict | None, float | None]:
+    """SPEC-0859: (the refused sign-in that blocks fetching a pull-request project's remote,
+    when the human has fetched its base since); (None, None) without one. Reads files only."""
     if not is_pr(project_cfg):
+        return None, None
+    root = project_cfg.get("_root") or str(P.project_root(cfg, project))
+    remote = _remote(project_cfg)
+    rec = GN.record(cfg, root, remote)
+    if rec is None:
+        return None, None
+    return rec, GN.evidence(root, remote, _base(project_cfg), _ts(rec.get("at")) or 0.0)
+
+
+def fetched(cfg, project, project_cfg, *, now=None) -> bool:
+    """The project's checked ref may be read: not a pull-request project, a fetch of it
+    succeeded within the last hour, or (SPEC-0859) nw cannot sign in and the human fetched."""
+    if not is_pr(project_cfg) or signin(cfg, project, project_cfg)[1] is not None:
         return True
     at = _ts(_json(_side(cfg, project, ".fetch.json")).get("ok_at"))
     return at is not None and _now(now) - at < FETCH_S
@@ -334,14 +348,20 @@ def fetched(cfg, project, project_cfg, *, now=None) -> bool:
 
 def fetch_wanted(cfg, project, project_cfg, *, now=None) -> bool:
     """A pull-request project is to be fetched now: a check of it could become due, and the last
-    attempt is over an hour old."""
+    attempt is over an hour old. SPEC-0859: never while a refused sign-in stands, and without
+    the hour's wait once the configuration it was refused with has changed."""
     from . import cadence as CAD
     from . import redmain as RM
     if not is_pr(project_cfg):
         return False
     t = _now(now)
+    rec = signin(cfg, project, project_cfg)[0]
+    if rec is not None:
+        root = project_cfg.get("_root") or str(P.project_root(cfg, project))
+        if rec.get("config") == GN.fingerprint(cfg, root, _remote(project_cfg)):
+            return False
     at = _ts(_json(_side(cfg, project, ".fetch.json")).get("at"))
-    if at is not None and t - at < FETCH_S:
+    if rec is None and at is not None and t - at < FETCH_S:
         return False
     jobs = [j for j in project_cfg.get("cadence") or [] if isinstance(j, dict)]
     if any(RM.waits_on(cfg, project, s) for s in

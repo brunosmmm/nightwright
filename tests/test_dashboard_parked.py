@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from fixtures import dashboard_data as F
+from nightwright.agentic import git_net as GN
 from nightwright.agentic import mailbox as MB
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import answers as ANS
@@ -165,6 +166,17 @@ def test_ask_mails_the_conductor_and_moves_nothing(world):
         ("human", "request", CID, "Is this worth another loop?", True)
     assert left(world["cfg"]) == before
     assert world["srv"].audit()[-1]["action"] == "apply"
+
+
+@pytest.mark.parametrize("form,lifted", [("resume", True), ("abandon", False)])
+def test_the_pages_resume_lifts_a_refused_sign_in(world, monkeypatch, form, lifted):
+    """SPEC-0859: the human's resume, and nothing else on this page."""
+    seen = []
+    monkeypatch.setattr(GN, "human_resumed", lambda cfg, cid: seen.append(cid))
+    body = {"form": form, **({"mode": "continue"} if form == "resume" else {})}
+    st, out, _ = act(world["srv"], body)
+    assert st == 200, out
+    assert seen == ([CID] if lifted else [])
 
 
 def test_a_failed_mail_does_not_undo_the_resume(world, monkeypatch):

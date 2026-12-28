@@ -346,6 +346,9 @@ def apply(cfg, cid, body, identity, csrf, now: float | None = None) -> dict:
             after = (Q.apply_resume if form == "resume" else Q.apply_abandon)(cfg, p)
         except ValueError as e:
             raise ANS.Refusal(409, {"error": str(e), "status": "not_applied"})
+        if form == "resume":                    # SPEC-0859: the human's own resume
+            from .. import git_net
+            git_net.human_resumed(cfg, cid)
     state = (after or {}).get("state")
     done = "Resumed" if form == "resume" else "Abandoned"
     detail = f" ({f['mode']}, to {p['to']})" if form == "resume" else ""

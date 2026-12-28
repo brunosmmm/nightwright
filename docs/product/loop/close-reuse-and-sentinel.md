@@ -108,6 +108,27 @@ For `merge.policy: pr` or `draft-pr` the check is about the remote's base: the r
 `nw queue sentinel run` and `nw gate cadence run` fetch first and fail when the fetch fails. Gates
 there may see a local `NW_BASE` older than the tested commit.
 
+**Background git never asks for a key (SPEC-0859).** Every fetch and push the runner makes runs
+with no terminal or askpass prompt, without the SSH agent and without credential helpers; a key
+file with no passphrase, a public repository and a local remote keep working. An SSH setup with a
+`ProxyJump`, a `ProxyCommand` or a program other than `ssh` is not tried. Set this in the nw
+`config.yaml` to let background git use the agent and credential helpers (it says the agent does
+not ask; only the value `true` counts):
+
+```yaml
+agentic:
+  background_git:
+    use_key_store: true
+```
+
+A refused sign-in is not retried on a timer. A new attempt is made after the remote's URL, the
+git or SSH configuration, `.nw/project.yaml` or this setting changes, after a successful
+`nw queue sentinel run` or `nw gate cadence run` (both sign in as your shell does), or after you
+resume one of the repository's parked campaigns (`nw queue resume --yes`, the dashboard or the
+terminal app; a resume by the conductor, a steward or the queue does not count). A push refused
+for lack of permission blocks only pushes. If you fetch the branch yourself, the daily check tests
+what you fetched, and main status says how long ago that was.
+
 A red commit is run once more after an hour and then waits for main to move (cadence jobs too),
 except for one run that confirms a red episode awaiting refresh. `nw queue sentinel run` always
 runs. A run that did not finish is retried as before. The breaking merge is found with pytest on

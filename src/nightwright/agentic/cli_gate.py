@@ -392,7 +392,7 @@ def cadence_run(cfg, job, project):
             raise ValueError("no registered project here; pass --project")
         pcfg = P.project_config(cfg, name)
         CAD._find_job(pcfg, job)
-        SN.fetch(cfg, name, pcfg)               # SPEC-0847: a pull-request project's remote base
+        SN.fetch(cfg, name, pcfg, foreground=True)  # SPEC-0847: a pull-request remote base
         CAD.force(cfg, name, job)
     except (GitError, ValueError, OSError) as e:
         console.print(f"nw gate cadence run: {getattr(e, 'tail', None) or e}", highlight=False,

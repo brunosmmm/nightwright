@@ -10,10 +10,12 @@ import pytest
 from click.testing import CliRunner
 
 from test_agentic_close import _commit, _git, _git_env, _pcfg, _project_yaml, world  # noqa: F401
+from test_git_net import install_fake_ssh
 from test_redmain_localize import _merged
 from nightwright.agentic import cadence as CAD
 from nightwright.agentic import close as CL
 from nightwright.agentic import gates as G
+from nightwright.agentic import git_net as GN
 from nightwright.agentic import gitops as git
 from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
@@ -772,3 +774,86 @@ def test_an_unfinished_confirming_cadence_run_waits_before_the_next(env):
         CAD._consume(row, None, ok, "a", NOW)
     assert CAD._due_awaited(job, row, "a", NOW + wait - 1, confirm=True) is None
     assert CAD._due_awaited(job, row, "a", NOW + wait, confirm=True) == "confirm"
+
+
+# ---- SPEC-0859: a refused sign-in --------------------------------------------------------
+
+def _ssh_project(env, tmp_path, monkeypatch):
+    """A pull-request project whose remote is an SSH URL the fake `ssh` answers."""
+    pcfg = _yaml(env, policy="pr")
+    _git(env.root, "push", "-q", "origin", "main")
+    fake = install_fake_ssh(tmp_path, monkeypatch)
+    _git(env.root, "remote", "set-url", "origin", f"git@github.com:{tmp_path / 'origin.git'}")
+    return pcfg, fake
+
+
+def _kinds(env, kind):
+    return [r for r in Q.read_journal(env.cfg) if r["kind"] == kind]
+
+
+def test_a_refused_fetch_is_not_repeated_on_a_timer(env, tmp_path, monkeypatch):
+    _, fake = _ssh_project(env, tmp_path, monkeypatch)
+    for _ in range(5):
+        _tick(env)
+        env.clock.t += 30 * SN.FETCH_S
+    assert len(fake.contacts()) == 1 and _last(env) is None
+    assert len(_kinds(env, "git_signin_failed")) == 1 and _kinds(env, "sentinel_failed") == []
+
+
+def test_a_network_failure_is_retried_after_an_hour(env, tmp_path, monkeypatch):
+    _, fake = _ssh_project(env, tmp_path, monkeypatch)
+    fake.set("refuse", "ssh: Could not resolve hostname github.com")
+    for hours in (0, 0.5, 1.1):
+        env.clock.t = NOW + hours * H
+        _tick(env)
+        _tick(env)
+    assert len(fake.contacts()) == 2
+
+
+def test_a_changed_remote_is_fetched_again_by_the_next_tick(env, tmp_path, monkeypatch):
+    pcfg, fake = _ssh_project(env, tmp_path, monkeypatch)
+    _tick(env)
+    _tick(env)
+    fake.set("ok")
+    _git(env.root, "remote", "set-url", "origin", f"git@github.com:{tmp_path}//origin.git")
+    assert SN.fetch_wanted(env.cfg, PROJECT, pcfg, now=NOW)    # no hour to wait
+    assert GN.record(env.cfg, env.root, "origin")              # asking removes nothing
+    _tick(env)
+    assert len(fake.contacts()) == 2 and GN.record(env.cfg, env.root, "origin") is None
+
+
+def test_what_the_human_fetched_is_checked_with_no_fetch_by_nw(env, tmp_path, monkeypatch):
+    pcfg, fake = _ssh_project(env, tmp_path, monkeypatch)
+    _tick(env)
+    _tick(env)
+    assert not SN.fetched(env.cfg, PROJECT, pcfg)
+    pushed = _push(env, tmp_path, "human.txt")
+    fake.set("ok")
+    _git(env.root, "fetch", "-q", "origin")                     # the human
+    fake.set("refuse")
+    contacts = len(fake.contacts())
+    env.clock.t += 30 * SN.FETCH_S                             # evidence does not expire
+    for _ in range(3):
+        _tick(env)
+    assert _last(env)["sha"] == pushed and len(fake.contacts()) == contacts
+    at = _last(env)["at"]
+    env.clock.t += 30 * SN.FETCH_S
+    for _ in range(3):
+        _tick(env)
+    assert _last(env)["at"] == at                              # not checked again
+
+
+@pytest.mark.parametrize("args", [["queue", "sentinel", "run"], ["gate", "cadence", "run",
+                                                                 "nightly"]])
+def test_the_manual_commands_fetch_in_the_foreground(env, monkeypatch, args):
+    _yaml(env, policy="pr", tail=CADENCE)
+    seen = []
+
+    def fetch(cfg, project, pcfg, **kw):
+        seen.append(kw)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(SN, "fetch", fetch)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: env.cfg)
+    CliRunner().invoke(cli, [*args, "--project", PROJECT])
+    assert seen == [{"foreground": True}]

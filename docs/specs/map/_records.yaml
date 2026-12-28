@@ -25,6 +25,9 @@ records:
   - name: Main check
     where: project folder
     fields: [commit that passed, when]
+  - name: Refused sign-in
+    where: data folder
+    fields: [repository and remote, reading or writing, what git said, when]
   - name: Phone subscription
     where: dashboard folder
     fields: [which device, where to send]
@@ -57,5 +60,5 @@ links:
 rows:
   - [Idea, Spec, Queue item, Work suggestion]
   - [Question, Agent run, Step, Test result]
-  - [Main check, ~, Event]
+  - [Main check, Refused sign-in, Event]
   - [Skill load note, Phone subscription, Phone channel, Phone answer code]

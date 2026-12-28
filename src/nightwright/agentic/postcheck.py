@@ -30,6 +30,7 @@ from .. import postmerge as PM
 from ..specmeta import split_frontmatter
 from . import codewatch as CW
 from .gates import tmp_env
+from . import git_net
 from . import gitops as git
 from . import lease as L
 from . import persona_gate as PG
@@ -778,7 +779,10 @@ def _commit_result(cfg, state, key, result) -> str | None:
         git.ff_merge(root, branch)
         if mcfg.get("push_after_merge"):
             try:
-                git.push_branch(root, mcfg.get("remote") or "origin", base, set_upstream=False)
+                git_net.push_branch(cfg, root, mcfg.get("remote") or "origin", base,
+                                    set_upstream=False)
+            except git_net.SignInBlocked:       # SPEC-0859: journalled when it was refused
+                pass
             except git.GitError as e:           # it is on the base: a later push carries it
                 _journal(cfg, "postmerge_check_push_failed", campaign=state["id"],
                          error=e.tail)
@@ -961,8 +965,10 @@ def follow_remotes(cfg, verdicts=frozenset()) -> None:
             _save_entry(cfg, slot, fetched_at=now.isoformat(timespec="seconds"))
             fetched = want["propose"] and publish(cfg, root, base, want["mcfg"])
             if timed and want["waiting"] and not fetched:
-                git.fetch(root, want["mcfg"].get("remote") or "origin", base,
-                          timeout_s=NET_TIMEOUT_S)
+                git_net.fetch(cfg, root, want["mcfg"].get("remote") or "origin", base,
+                              timeout_s=NET_TIMEOUT_S)
+        except git_net.SignInBlocked:
+            continue
         except Exception as e:                  # noqa: BLE001 — the other repositories still run
             _journal(cfg, "postmerge_check_fetch_failed", repo=root, base=base,
                      error=_failure(e))
@@ -1011,15 +1017,17 @@ def publish(cfg, root, base, mcfg) -> bool:
                 _decline(cfg, _entry(cfg, slot).get("keys") or [])
                 _save_entry(cfg, slot, pr_url=None, keys=[], refused=[])
             elif seen == "MERGED":              # what is on the branch now is merged: ours
-                tip = git.remote_tip(root, remote, RESULTS_BRANCH + base,
-                                     timeout_s=NET_TIMEOUT_S)
+                tip = git_net.remote_tip(cfg, root, remote, RESULTS_BRANCH + base,
+                                         timeout_s=NET_TIMEOUT_S)
                 _save_entry(cfg, slot, pr_url=None, keys=[], refused=[], base_sha=None,
                             pushed=tip)
         fetched = True
-        git.fetch(root, remote, base, timeout_s=NET_TIMEOUT_S)
+        git_net.fetch(cfg, root, remote, base, timeout_s=NET_TIMEOUT_S)
         records = _to_propose(cfg, root, base)
         why = _push_results(cfg, root, base, mcfg, records) if records else None
         _save_entry(cfg, slot, error=why)
+    except git_net.SignInBlocked as e:
+        _save_entry(cfg, slot, error=_failure(e))
     except Exception as e:                      # noqa: BLE001 — retried at the next interval
         _save_entry(cfg, slot, error=_failure(e))
         _journal(cfg, "postmerge_check_publish_failed", repo=root, base=base, error=_failure(e))
@@ -1075,8 +1083,8 @@ def _push_results(cfg, root, base, mcfg, records) -> str | None:
         if cmd:
             git.run_regenerate(wt, cmd)
         git.commit_tracked(wt, "nw: post-merge check results")
-        pushed = git.push_leased(wt, remote, branch, entry.get("pushed"),
-                                 timeout_s=NET_TIMEOUT_S)
+        pushed = git_net.push_leased(cfg, wt, remote, branch, entry.get("pushed"),
+                                     timeout_s=NET_TIMEOUT_S)
         _save_entry(cfg, slot, pushed=pushed)
         if not entry.get("pr_url"):
             body.write_text("Results of post-merge checks:\n\n" + "\n".join(lines)

@@ -2,6 +2,7 @@ name: Tests
 does: Run each project's own checks
 uses:
   Test server: sends jobs
+  Remote git: fetches through
 owns:
   - src/nightwright/agentic/gates.py
   - src/nightwright/agentic/gate_*.py

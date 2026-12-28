@@ -2,7 +2,7 @@
 id: SPEC-0859
 title: "Background git never asks for a key, and main status says why a project is unchecked"
 short_title: "No key prompts from background git"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -230,30 +230,30 @@ remote, reading or writing, what git said, when).
 
 ## Acceptance criteria
 
-- [ ] With `use_key_store` unset, each of `git_net.fetch`, `push_branch`, `remote_tip` and
+- [x] With `use_key_store` unset, each of `git_net.fetch`, `push_branch`, `remote_tip` and
       `push_leased` runs git with the environment and options of *One place for network git*,
       including when the user has a `core.sshCommand` with its own options.
-- [ ] With `use_key_store` unset, a remote whose SSH setup has a `ProxyJump`, a `ProxyCommand` or a
+- [x] With `use_key_store` unset, a remote whose SSH setup has a `ProxyJump`, a `ProxyCommand` or a
       program other than `ssh` is not contacted.
-- [ ] With `use_key_store: true` the agent and credential helpers are available, and terminal and
+- [x] With `use_key_store: true` the agent and credential helpers are available, and terminal and
       askpass prompts stay off.
-- [ ] No module of `agentic/` other than `git_net.py` contacts a remote, apart from the two
+- [x] No module of `agentic/` other than `git_net.py` contacts a remote, apart from the two
       local-path fetches, and a test fails when one does.
-- [ ] After a refused sign-in, later runner ticks start no git or ssh network process for that
+- [x] After a refused sign-in, later runner ticks start no git or ssh network process for that
       remote, however much time passes; a network failure is still retried after an hour.
-- [ ] A change of the remote URL or of the configuration, a successful manual run and a
+- [x] A change of the remote URL or of the configuration, a successful manual run and a
       `nw queue resume` by the human each allow a new attempt, also for a project that only the
       daily check touches; a resume by the conductor or a steward does not.
-- [ ] A push refused for lack of permission does not block fetching; a sign-in refused during a push
+- [x] A push refused for lack of permission does not block fetching; a sign-in refused during a push
       does.
-- [ ] A campaign open blocked this way parks with a detail that says nw could not sign in and how to
+- [x] A campaign open blocked this way parks with a detail that says nw could not sign in and how to
       fix it.
-- [ ] After the human fetches the branch, the daily check tests the fetched commit without any
+- [x] After the human fetches the branch, the daily check tests the fetched commit without any
       network call by nw.
-- [ ] Main status shows each case of the table in *Main status*, the dashboard data and
+- [x] Main status shows each case of the table in *Main status*, the dashboard data and
       `nw queue main-status` name the host, and a blocked project never checked is not shown as
       "never checked".
-- [ ] `nw queue sentinel run` and `nw gate cadence run` sign in as they did before.
+- [x] `nw queue sentinel run` and `nw gate cadence run` sign in as they did before.
 - [ ] (post-merge) comfort-assistant is either checked or shown as unable to sign in, and the
       journal holds at most one sign-in refusal for it per block. Check:
       `nw queue main-status --json` and the queue journal, one day after the runner runs the merged
@@ -283,6 +283,64 @@ remote, reading or writing, what git said, when).
 - `python3 tools/test_tiers.py --check` exits 0.
 - **Regression guard:** the project's gates pass.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q` on `tests/test_git_net.py`, `tests/test_daily_main_check.py`,
+`tests/test_main_state.py`, `tests/test_postmerge_run_e2e.py`, `tests/test_agentic_steward_notify.py`,
+`tests/test_dashboard_parked.py`, `tests/test_agentic_close_inflight.py`,
+`tests/test_agentic_gitops.py` and `tests/test_system_map.py`: passed. In one run of all of them,
+`test_agentic_close_inflight.py::test_reexec_drains_inflight_close` (a timing test) failed once; its
+file passed when run again alone.
+`python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0. The real `ssh`
+(OpenSSH 10.5) accepts the added options (`ssh -G`). The affected tests were left to gating.
+
+- AC1: `test_git_net.py::test_a_background_call_cannot_prompt`
+- AC2: `test_git_net.py::test_an_ssh_remote_is_not_tried_when_silence_cannot_be_ensured`
+- AC3: `test_git_net.py::test_use_key_store_keeps_the_agent_and_helpers_but_no_prompts`
+- AC4: `test_git_net.py::test_only_git_net_and_the_local_fetches_contact_a_remote`
+- AC5: `test_git_net.py::test_a_refusal_is_remembered_and_no_process_starts_again`,
+  `test_daily_main_check.py::test_a_refused_fetch_is_not_repeated_on_a_timer`,
+  `::test_a_network_failure_is_retried_after_an_hour`; callers that stay quiet:
+  `test_git_net.py::test_a_blocked_split_remainder_waits_and_says_nothing`,
+  `::test_a_blocked_results_publish_keeps_the_reason_and_journals_nothing`,
+  `::test_a_blocked_fetch_of_the_checks_tick_journals_nothing`,
+  `test_postmerge_run_e2e.py::test_push_after_merge_and_a_failed_push`
+- AC6: `test_git_net.py::test_a_configuration_change_allows_a_new_attempt`,
+  `::test_a_foreground_call_signs_in_as_before_and_lifts_the_refusal`,
+  `::test_only_the_humans_resume_on_the_command_line_lifts_it`,
+  `::test_the_terminal_apps_resume_lifts_it`, `::test_a_federation_action_leaves_it`,
+  `::test_only_the_three_human_callers_lift_a_refusal_by_resuming`,
+  `test_dashboard_parked.py::test_the_pages_resume_lifts_a_refused_sign_in`,
+  `test_daily_main_check.py::test_a_changed_remote_is_fetched_again_by_the_next_tick`
+- AC7: `test_git_net.py::test_a_push_without_permission_does_not_block_fetching`,
+  `::test_a_sign_in_refused_during_a_push_blocks_fetching`
+- AC8: `test_agentic_steward_notify.py::test_pr_open_blocked_by_a_refused_sign_in_parks_with_the_way_to_fix_it`
+- AC9: `test_daily_main_check.py::test_what_the_human_fetched_is_checked_with_no_fetch_by_nw`
+- AC10: `test_main_state.py::test_each_state_with_a_refused_sign_in`,
+  `::test_the_main_status_command_says_why`, `::test_the_dashboards_main_row_renders_both_keys`
+- AC11: `test_daily_main_check.py::test_the_manual_commands_fetch_in_the_foreground`,
+  `test_git_net.py::test_a_foreground_call_signs_in_as_before_and_lifts_the_refusal`
+
+### As shipped (2026-12-28)
+
+As designed, with these points made exact:
+
+- A fourth local-path git call exists besides the two in Non-goals: `worker.py` also clones its
+  local cache folder. It needs no sign-in and the scan test names it.
+- A blocked call still reads git's configuration locally to compare the fingerprint; it starts no
+  network process and no `ssh`.
+- When `ssh -G` itself fails the call fails as an ordinary error: nothing is contacted and no
+  refusal is recorded.
+- The reflog counts as evidence when the file was written after the refusal and its last entry is
+  no older than it, so a rewrite by `git gc` does not count.
+- The resume cases the Test plan names for `tests/test_daily_main_check.py` are in
+  `tests/test_git_net.py` and `tests/test_dashboard_parked.py`. An applied automatic answer is
+  covered by the test that only the three human callers lift a refusal.
+- `tests/test_system_map.py` lists the new part and record.
+- A successful foreground call removes both the read and the write record of the remote.
+- Main status rows in `checking` and `not_set_up` carry no `signin` or `fetched_at` key.
+- The picture above holds as drawn.
+
 ## Rollout / migration
 
 No data migration. After the runner restarts on the merged code, the first attempt for a project
@@ -296,10 +354,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

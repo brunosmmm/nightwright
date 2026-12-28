@@ -8,6 +8,7 @@ the tip of the base branch. The merge record `<agentic>/projects/<project>/main_
 (`{sha, at}`) is written by `record_merge` from the close (`close._record_main_check`)."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import re
@@ -16,6 +17,7 @@ from pathlib import Path
 from ..rules import registered_projects
 from . import cadence as CAD
 from . import events as E
+from . import git_net as GN
 from . import gitops as git
 from . import project as P
 from . import red_area as RA
@@ -133,7 +135,8 @@ def signature(cfg) -> tuple:
         except Exception:               # noqa: BLE001 - the build reports it; do not retry here
             _WATCHED.setdefault(str(base), set())
     files = [p for pattern in (f"projects/*/{SN.MAIN_CHECK_FILE}", f"projects/*/{SN.STATE_FILE}",
-                               "cadence/*.json", "sentinel/*.lock", "sentinel/*.last.json")
+                               "cadence/*.json", "sentinel/*.lock", "sentinel/*.last.json",
+                               "signin/*.json")
              for p in base.glob(pattern)]
     out = []
     for p in sorted(files + list(_WATCHED.get(str(base), ()))):
@@ -291,9 +294,29 @@ def _state(cfg, project, watch: set) -> dict:
     return row("not_checked", reason=reason)
 
 
+def _signin(cfg, project, row: dict, watch: set) -> dict:
+    """SPEC-0859: `row` of a pull-request project whose remote nw cannot sign in to."""
+    if row["state"] in ("checking", "not_set_up"):
+        return row
+    pcfg = _config(cfg, project, set())[0]
+    if pcfg is None or not SN.is_pr(pcfg):
+        return row
+    watch.update(GN.evidence_paths(pcfg["_root"], SN._remote(pcfg), SN._base(pcfg)))
+    rec, fetched = SN.signin(cfg, project, pcfg)
+    if rec is None:
+        return row
+    why = f"could not sign in to {GN.host_name(rec.get('host'))}"
+    at = None if fetched is None else \
+        store.now_iso(dt.datetime.fromtimestamp(fetched).astimezone())
+    more = {"signin": why, "fetched_at": at}
+    if row["state"] in ("never", "not_checked") or (row["state"] == "passing" and at is None):
+        more.update(state="not_checked", reason=why)
+    return {**row, **more}
+
+
 def _project(cfg, project, watch: set) -> dict:
     try:
-        return _state(cfg, project, watch)
+        return _signin(cfg, project, _state(cfg, project, watch), watch)
     except Exception:                   # noqa: BLE001 - one project, never `passing`
         return {"project": project, "state": "not_checked", "checked_at": None,
                 "reason": UNREADABLE}

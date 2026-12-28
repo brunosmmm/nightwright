@@ -19,6 +19,8 @@ from test_postmerge_checks import (CID, REL, SPEC, _commit, _git, _idea, _prepar
 
 from nightwright import org as ORG
 from nightwright import postmerge as PM
+from nightwright.agentic import git_net as GN
+from nightwright.agentic import git_net as GN
 from nightwright.agentic import auto_decisions as AD
 from nightwright.agentic import gitops as G
 from nightwright.agentic import lease as L
@@ -251,7 +253,8 @@ def test_a_line_recorded_meanwhile_drops_the_result(world):
     assert world.line()["evidence"] == "by hand"
 
 
-def test_push_after_merge_and_a_failed_push(world):
+@pytest.mark.parametrize("blocked", [False, True])
+def test_push_after_merge_and_a_failed_push(world, monkeypatch, blocked):
     origin = world.tmp / "origin.git"
     _git(world.tmp, "init", "-q", "--bare", "-b", "main", str(origin))
     _git(world.root, "remote", "add", "origin", str(origin))
@@ -261,6 +264,10 @@ def test_push_after_merge_and_a_failed_push(world):
     Q.tick(world.cfg)
     assert _git(origin, "rev-parse", "main") == _git(world.root, "rev-parse", "main")
     shutil.rmtree(origin)                                   # the next push fails
+    if blocked:                                 # SPEC-0859: nothing more is journalled
+        def refused(*a, **k):
+            raise GN.SignInBlocked(["git", "push"], 1, "could not sign in")
+        monkeypatch.setattr(GN, "push_branch", refused)
     state = world.state()
     _commit(world.root, REL, world.spec().replace("- [x] (post-merge)", "- [ ] (post-merge)")
             .replace("AC2 — passed " + world.line()["date"], "AC2 — pending")
@@ -270,7 +277,7 @@ def test_push_after_merge_and_a_failed_push(world):
                     result={"outcome": "passed", "evidence": "e", "date": "2026-12-28"})
     PC.record(world.cfg)
     assert world.check()["state"] == "recorded" and world.line()["state"] == "passed"
-    assert len(_journal(world, "postmerge_check_push_failed")) == 1
+    assert len(_journal(world, "postmerge_check_push_failed")) == (0 if blocked else 1)
 
 
 def test_a_failing_ledger_command_keeps_the_result(world):
@@ -1189,8 +1196,9 @@ def _net_spy(monkeypatch):
     seen, real = [], G.git
 
     def git(repo, *args, **kw):
-        if args[0] in ("fetch", "ls-remote", "push"):
-            seen.append((args[0], kw.get("timeout")))
+        op = args[2] if args[:1] == ("-c",) else args[0]       # SPEC-0859: `-c …` first
+        if op in ("fetch", "ls-remote", "push"):
+            seen.append((op, kw.get("timeout")))
         return real(repo, *args, **kw)
 
     monkeypatch.setattr(PC.git, "git", git)
@@ -1648,24 +1656,24 @@ def test_pr_a_local_branch_of_the_results_name_is_left_alone(pr):
 
 def test_push_leased_creates_and_overwrites_only_its_own_tip(pr, monkeypatch):
     root = pr.root
-    first = G.push_leased(root, "upstream", "topic", None)
+    first = GN.push_leased(pr.cfg, root, "upstream", "topic", None)
     assert _at(pr, "topic") == first == pr.local
     _git(root, "checkout", "-q", "-b", "side", pr.before_merge)
     _commit(root, "side.txt", "x")
     for expect in (None, pr.before_merge):
         with pytest.raises(G.GitError, match="did not push"):
-            G.push_leased(root, "upstream", "topic", expect)
+            GN.push_leased(pr.cfg, root, "upstream", "topic", expect)
     # the tip moves after it was read: the lease refuses the push
-    monkeypatch.setattr(G, "remote_tip", lambda *a, **k: pr.before_merge)
+    monkeypatch.setattr(GN, "remote_tip", lambda *a, **k: pr.before_merge)
     with pytest.raises(G.GitError):
-        G.push_leased(root, "upstream", "topic", pr.before_merge)
+        GN.push_leased(pr.cfg, root, "upstream", "topic", pr.before_merge)
     assert _at(pr, "topic") == first
     monkeypatch.undo()
-    assert G.push_leased(root, "upstream", "topic", first) == _at(pr, "topic") != first
+    assert GN.push_leased(pr.cfg, root, "upstream", "topic", first) == _at(pr, "topic") != first
 
 
-def test_fetch_and_pr_create_take_a_timeout_and_keep_the_default(monkeypatch):
-    got = []
+def test_fetch_and_pr_create_take_a_timeout_and_keep_the_default(monkeypatch, tmp_path):
+    got, cfg = [], {"data_dir": str(tmp_path)}
 
     def run(cmd, **kw):
         got.append(kw["timeout"])
@@ -1674,8 +1682,8 @@ def test_fetch_and_pr_create_take_a_timeout_and_keep_the_default(monkeypatch):
     monkeypatch.setattr(G, "_run", run)
     monkeypatch.setattr(G.shutil, "which", lambda name: "gh")
     args = {"base": "main", "head": "h", "title": "t", "body_file": "b"}
-    G.fetch(".", "origin", "main")
-    G.fetch(".", "origin", "main", timeout_s=60)
+    GN.fetch(cfg, tmp_path, "origin", "main", foreground=True)
+    GN.fetch(cfg, tmp_path, "origin", "main", foreground=True, timeout_s=60)
     G.gh_pr_create(".", **args)
     G.gh_pr_create(".", **args, timeout_s=60)
     assert got == [1800, 60, 1800, 60]

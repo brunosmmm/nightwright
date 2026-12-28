@@ -5,5 +5,6 @@ uses:
   Agent runs: runs checker
   Ideas and specs: reads the command form
   Your repositories: commits or proposes result
+  Remote git: publishes through
 owns:
   - src/nightwright/agentic/postcheck.py

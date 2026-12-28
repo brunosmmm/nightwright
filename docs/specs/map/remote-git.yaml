@@ -1,0 +1,7 @@
+name: Remote git
+does: "Runs nw's fetches and pushes without prompts and notes refused sign-ins"
+in: Merging
+uses:
+  Your repositories: fetches and pushes
+owns:
+  - src/nightwright/agentic/git_net.py

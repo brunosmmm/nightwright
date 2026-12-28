@@ -1,5 +1,7 @@
 name: Ideas and specs
 does: What to build and why
+uses:
+  Remote git: fetches through
 owns:
   - src/nightwright/spec*.py
   - src/nightwright/system_map.py

@@ -3,6 +3,7 @@ does: "Test once more, merge, and tell whether each main passes"
 uses:
   Your repositories: merges to main
   Tests: tests again
+  Remote git: fetches and pushes
 owns:
   - src/nightwright/agentic/close.py
   - src/nightwright/agentic/gitops.py

@@ -63,6 +63,7 @@ from . import decisions as DEC
 from . import divergence as DV
 from . import flaky as FL
 from . import followups as FU
+from . import git_net
 from . import gate_slots
 from . import gates as G
 from . import gitops as git
@@ -3202,8 +3203,9 @@ def _do_open_unwrapped(ctx: _Ctx, state: dict) -> StepResult:
                 return res
             elsewhere = git.worktree_for_branch(root, branch)
             if elsewhere is not None and elsewhere == worktree.resolve():
-                problem = _refresh_resumed_checkout(root, worktree, branch, pcfg, base,
-                                                    state, res)
+                problem = _refresh_resumed_checkout(
+                    root, worktree, branch, pcfg, base, state, res,
+                    start=_open_start(ctx.cfg, root, pcfg, base))
                 if isinstance(problem, _Conflict):
                     problem = (f"rebase of {branch} onto {problem.start} "
                                f"({problem.target_sha[:12]}) conflicts in "
@@ -3247,7 +3249,7 @@ def _do_open_unwrapped(ctx: _Ctx, state: dict) -> StepResult:
                                 res.error = snap_err
                                 res.resumed_to = None
                 return res
-        base_sha = git.rev_parse(root, _open_start(root, pcfg, base))
+        base_sha = git.rev_parse(root, _open_start(ctx.cfg, root, pcfg, base))
         # the sha, not `<remote>/<base>`: no upstream is set on the campaign branch
         git.worktree_add(root, worktree, branch, base_sha)
         _run_worktree_setup(pcfg, worktree)
@@ -3357,7 +3359,7 @@ def _lean_cap_check(cfg, state: dict, events: list, step: str) -> None:
                                            "for sizing; only the spec on base at open counts"}))
 
 
-def _open_start(root: Path, pcfg: dict, base: str) -> str:
+def _open_start(cfg, root: Path, pcfg: dict, base: str) -> str:
     """The ref a new campaign branch starts from (SPEC-0325). `merge` policy: the local `base`
     (nightwright merges into it locally). `pr` / `draft-pr`: `git fetch <remote> <base>`, then
     `<remote>/<base>`, the ref the close step rebases onto and the PR targets; the human's local
@@ -3369,7 +3371,7 @@ def _open_start(root: Path, pcfg: dict, base: str) -> str:
         return base
     remote = mcfg.get("remote") or "origin"
     try:
-        git.fetch(root, remote, base)
+        git_net.fetch(cfg, root, remote, base)
     except GitError as e:
         raise GitError(e.cmd, e.code, f"cannot fetch {remote}/{base} for a {policy} campaign "
                        f"(the branch must start from the remote, not the local {base}): "
@@ -3387,16 +3389,15 @@ class _Conflict:
 
 
 def _refresh_resumed_checkout(root: Path, worktree: Path, branch: str, pcfg: dict, base: str,
-                              state: dict, res: StepResult, *, start: str | None = None,
+                              state: dict, res: StepResult, *, start: str,
                               when: str = "open") -> "str | _Conflict | None":
     """SPEC-0668: bring an existing checkout up to date before its next step. A branch that
-    lacks the start ref (`_open_start`) is rebased onto it; then, when the fork point is not
+    lacks `start`, the start ref (`_open_start`), is rebased onto it; then, when the fork point is not
     the recorded `base_sha_at_open`, setup and regeneration run, and the sha is recorded only
     once both succeed, so a failed or interrupted one runs again at the next open. Returns
-    None, a `_Conflict`, or why the step fails; git and setup failures raise. SPEC-0775: the
-    `update` step passes its resolved `start`, and `when` names the caller in the finding."""
+    None, a `_Conflict`, or why the step fails; git and setup failures raise. SPEC-0775: `when`
+    names the caller in the finding."""
     repo = state["repo"]
-    start = start or _open_start(root, pcfg, base)
     target_sha = git.rev_parse(root, start)
     mcfg = pcfg.get("merge") or {}
     if not git.is_ancestor(root, target_sha, branch):
@@ -3481,7 +3482,7 @@ def _do_update_unwrapped(ctx: _Ctx, state: dict) -> StepResult:
             return res
         # a resolver step that a human moved past may have left files saved
         _put_back_untracked(ctx.cfg, state["id"], worktree, res)
-        start = _open_start(root, pcfg, base)
+        start = _open_start(ctx.cfg, root, pcfg, base)
         if not git.is_ancestor(root, git.rev_parse(root, start), branch) \
                 and git.status_porcelain_paths(worktree, untracked=False):
             message = f"nw({state['id']}): leftover changes before base update"
@@ -8158,6 +8159,8 @@ def _fetch_step(ctx: _Ctx, pool: StepPool) -> None:
 
 
 def _fetch_failed(cfg, pool: StepPool, project: str, e: Exception) -> None:
+    if isinstance(e, git_net.SignInBlocked):    # SPEC-0859: journalled once, when refused
+        return
     err = " ".join(str(getattr(e, "tail", None) or e).split())[:500]
     key = ("sentinel_fetch", project, err)
     if key not in pool.deferred_noted:

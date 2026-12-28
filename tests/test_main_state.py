@@ -2,15 +2,19 @@
 import fcntl
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import datetime as dt
+from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
 from test_agentic_close import (_commit, _git, _git_env, _pcfg, _project_yaml,  # noqa: F401
                                 world)
+from nightwright.agentic import git_net as GN
 from nightwright.agentic import cadence as CAD
 from nightwright.agentic import close as CL
 from nightwright.agentic import gates as G
@@ -664,3 +668,149 @@ def test_main_status_prints_the_rows(cfg, tmp_path, monkeypatch):
     assert "not set up" in lines[1] and "no repository" in lines[1]
     assert "passing" in lines[2] and "checked " in lines[2] and " ago" in lines[2]
     assert json.loads(got.output) == MS.statuses(cfg)
+
+
+# ---- SPEC-0859: nw cannot sign in ----------------------------------------------------------
+
+SIGNIN = "could not sign in to GitHub"
+
+
+def _pr_project(cfg, tmp_path):
+    """A pull-request project at `tip` of its remote base, the remote an SSH URL."""
+    root, _ = _repo(cfg, tmp_path)
+    text = _yaml((("lint", LINT),), ()).replace("policy: merge", "policy: pr")
+    tip = _commit(root, ".nw/project.yaml", text, "pr")
+    _git(root, "update-ref", "refs/remotes/origin/main", tip)
+    _git(root, "remote", "add", "origin", "git@github.com:o/r.git")
+    return root, tip
+
+
+def _refusal(cfg, root):
+    GN._refuse(cfg, "fetch", str(root), "origin", "github.com", "Permission denied (publickey)")
+
+
+def _human_fetch(root, tip):
+    (root / ".git" / "FETCH_HEAD").write_text(f"{tip}\t\tbranch 'main' of github.com:o/r\n")
+    later = dt.datetime.now().timestamp() + 1
+    os.utime(root / ".git" / "FETCH_HEAD", (later, later))
+
+
+@pytest.mark.parametrize("before,fetched,after", [
+    ("never", False, "not_checked"), ("never", True, "not_checked"),
+    ("not_checked", False, "not_checked"), ("passing", False, "not_checked"),
+    ("passing", True, "passing"), ("failing", False, "failing"), ("failing", True, "failing"),
+    ("checking", False, "checking"), ("not_set_up", False, "not_set_up")])
+def test_each_state_with_a_refused_sign_in(cfg, tmp_path, monkeypatch, before, fetched, after):
+    root, tip = _pr_project(cfg, tmp_path)
+    if before == "passing":
+        _green(cfg, tip)
+    elif before == "failing":
+        _last(cfg, tip, False)
+    elif before == "not_checked":
+        _green(cfg, "0" * 40)
+    elif before == "checking":
+        monkeypatch.setattr(MS, "checking", lambda *a: True)
+    elif before == "not_set_up":
+        (root / ".nw" / "project.yaml").write_text(
+            "schema: nw.project.v1\nbase: main\nmerge:\n  policy: pr\n")
+    plain = _row(cfg)
+    assert plain["state"] == before and "signin" not in plain
+    _refusal(cfg, root)
+    if fetched:
+        _human_fetch(root, tip)
+    row = _row(cfg)
+    assert row["state"] == after
+    if before in ("checking", "not_set_up"):
+        assert row == plain
+        return
+    assert row["signin"] == SIGNIN and (row["fetched_at"] is not None) is fetched
+    if after == "not_checked":
+        assert row["reason"] == SIGNIN
+    else:
+        assert row["reason"] == plain["reason"]
+
+
+def test_an_open_episode_and_a_merge_policy_project_with_a_refusal(cfg, tmp_path):
+    root, tip = _pr_project(cfg, tmp_path)
+    _refusal(cfg, root)
+    RM.on_red(cfg, PROJECT, tip, ["lint"], root=root, base="main", source="sentinel",
+              gates=["lint"])
+    row = _row(cfg)
+    assert (row["state"], row["signin"]) == ("failing", SIGNIN)
+    other, _ = _repo(cfg, tmp_path, name="local")
+    _refusal(cfg, other)
+    assert "signin" not in _row(cfg, "local")
+
+
+def test_reading_a_refusal_starts_no_process_and_the_watermark_follows_a_fetch(cfg, tmp_path,
+                                                                               monkeypatch):
+    root, tip = _pr_project(cfg, tmp_path)
+    _green(cfg, tip)
+    MS.statuses(cfg)
+    before = MS.signature(cfg)
+    _refusal(cfg, root)
+    refused = MS.signature(cfg)
+    assert refused != before
+
+    def no_process(*a, **k):
+        raise AssertionError("main_state started a process")
+
+    with monkeypatch.context() as m:
+        m.setattr("subprocess.Popen", no_process)
+        assert _row(cfg)["state"] == "not_checked"
+    seen = MS.signature(cfg)
+    _human_fetch(root, tip)
+    assert MS.signature(cfg) != seen
+    log = root / ".git" / "logs" / "refs" / "remotes" / "origin" / "main"
+    seen = MS.signature(cfg)
+    os.utime(log, (1, 1))
+    assert MS.signature(cfg) != seen
+    assert GN.record(cfg, root, "origin")                       # reading removes nothing
+
+
+@pytest.mark.parametrize("case,text", [
+    ("never", SIGNIN), ("passing", "main as fetched"), ("failing", SIGNIN),
+    ("failing-fetched", "main as fetched")])
+def test_the_main_status_command_says_why(cfg, tmp_path, monkeypatch, case, text):
+    root, tip = _pr_project(cfg, tmp_path)
+    if case == "passing":
+        _green(cfg, tip)
+    elif case.startswith("failing"):
+        _last(cfg, tip, False)
+    _refusal(cfg, root)
+    if case in ("passing", "failing-fetched"):
+        _human_fetch(root, tip)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    out = CliRunner().invoke(cli, ["queue", "main-status"], obj=cfg)
+    assert out.exit_code == 0, out.output
+    assert text in out.output and "never checked" not in out.output
+    [row] = [r for r in json.loads(CliRunner().invoke(
+        cli, ["queue", "main-status", "--json"], obj=cfg).output) if r["project"] == PROJECT]
+    assert row["signin"] == SIGNIN and "fetched_at" in row
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_the_dashboards_main_row_renders_both_keys():
+    """`mainRow` itself, with the DOM helpers replaced by ones that keep the text."""
+    js = (Path(MS.__file__).parent / "dashboard" / "static" / "home.js").read_text()
+    start = js.index("function mainRow(")
+    body = js[start:js.index("\n  }\n", start) + 4]
+    rows = [{"state": "passing", "signin": SIGNIN, "fetched_at": "2h"},
+            {"state": "failing", "signin": SIGNIN, "fetched_at": "3h"},
+            {"state": "failing", "signin": SIGNIN, "fetched_at": None},
+            {"state": "not_checked", "reason": SIGNIN, "signin": SIGNIN, "fetched_at": "4h"},
+            {"state": "passing"}]
+    script = """
+var view = {snap: {}};
+function el(tag, cls, kids) { return [].concat(kids || []).join(""); }
+function aged(cls, age, before, after) { return before + age + (after || ""); }
+function ageOf(ts) { return ts; }
+function fixLine() { return ""; }
+function heldText() { return ""; }
+""" + body + "console.log(JSON.stringify(" + json.dumps(rows) + ".map(mainRow)));"
+    out = json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True,
+                                    text=True).stdout)
+    assert "main as fetched 2h ago" in out[0] and "main as fetched 3h ago" in out[1]
+    assert SIGNIN in out[2] and "as fetched" not in out[2]
+    assert out[3].count(SIGNIN) == 1 and "as fetched" not in out[3]
+    assert SIGNIN not in out[4] and "as fetched" not in out[4]

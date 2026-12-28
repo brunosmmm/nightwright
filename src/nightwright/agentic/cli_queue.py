@@ -2911,6 +2911,9 @@ def attach(queue_group):
                                  reset_loops=reset_loops, by=actor, decision=request)
             if do_write:
                 Q.apply_resume(cfg, plan)
+                if actor == "human":                    # SPEC-0859: only the human's resume
+                    from . import git_net
+                    git_net.human_resumed(cfg, campaign)
         except ValueError as e:
             raise click.ClickException(str(e))
         if as_json:
@@ -3152,6 +3155,11 @@ def attach(queue_group):
                 seen = age and ("checked " if r["state"] == "passing" else "last check ") \
                     + f"{age} ago"
                 detail = ", ".join(x for x in (r["reason"], seen) if x)
+            if r.get("signin") and r["state"] in ("passing", "failing"):    # SPEC-0859
+                fetched = SN._ts(r.get("fetched_at"))
+                note = f"main as fetched {_ago(max(0, time.time() - fetched))} ago" if fetched \
+                    else r["signin"]
+                detail = ", ".join(x for x in (detail, note) if x)
             console.print(f"{r['project']:<{wide}}  {MS.WORDS[r['state']]:<13}  {detail}".rstrip(),
                           highlight=False, markup=False, soft_wrap=True)
 
@@ -3208,7 +3216,7 @@ def attach(queue_group):
         try:
             # SPEC-0634: `cut` too, so a signal also kills a running local gate
             with stop_on_signals() as stop:
-                SN.fetch(cfg, project, pcfg)            # SPEC-0847
+                SN.fetch(cfg, project, pcfg, foreground=True)   # SPEC-0847
                 out = SN.run(cfg, project, project_cfg=pcfg, stop=stop, cut=stop,
                              confirm_episode=True)
             # SPEC-0847: a project that is not set up gets no state file from this

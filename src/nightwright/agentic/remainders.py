@@ -19,6 +19,7 @@ from ..spec_links import NONE, link_value, raw_value
 from . import close as CL
 from . import escalations as ESC
 from . import followups as FU
+from . import git_net
 from . import gitops as git
 from . import project as P
 from . import queue as Q
@@ -612,7 +613,9 @@ def _merged_text(cfg, state: dict) -> str | None:
     if git.git(root, "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode != 0:
         try:
             c = CL._close_cfg(state, P.project_config(cfg, _project(state)))
-            git.fetch(root, c["remote"], c["base"])
+            git_net.fetch(cfg, root, c["remote"], c["base"])
+        except git_net.SignInBlocked:
+            raise                           # SPEC-0859: nothing to do until it is lifted
         except Exception:                   # noqa: BLE001 — reported as unreadable below
             return None
     r = git.git(root, "show", f"{sha}:{rel}", check=False, binary=True)
@@ -628,8 +631,12 @@ def on_merged(cfg, state: dict, events: list, *, when: str = "merge") -> None:
         with store.remainders_lock(cfg, state["id"]):
             try:
                 _on_merged(cfg, state, events, when)
+            except git_net.SignInBlocked:   # SPEC-0859: nothing to report, the tick retries
+                raise
             except Exception as e:          # noqa: BLE001 — never block a finished merge
                 _merge_failed(cfg, state, events, when, str(e) or type(e).__name__)
+    except git_net.SignInBlocked:           # SPEC-0859: `merge_pending` stays set
+        pass
     except Exception as e:                  # noqa: BLE001 — the record itself cannot be used
         events.append(("finding", _not_queued(str(e) or type(e).__name__)))
 

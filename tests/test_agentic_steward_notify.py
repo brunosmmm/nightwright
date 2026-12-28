@@ -12,6 +12,7 @@ from nightwright.agentic import events as E
 from nightwright.agentic import mailbox as M
 from nightwright.agentic import queue as Q
 from nightwright.agentic import store as S
+from test_git_net import install_fake_ssh
 
 pytestmark = pytest.mark.fast
 
@@ -242,3 +243,19 @@ def test_pr_policy_fetch_failure_parks_open_failed(tmp_path, monkeypatch):
     assert st["state"] == "PARKED" and st["park"]["reason"] == "open_failed"
     assert "cannot fetch origin/main for a pr campaign" in st["park"]["detail"]
     assert not Path(st["repo"]["worktree"]).exists()
+
+
+def test_pr_open_blocked_by_a_refused_sign_in_parks_with_the_way_to_fix_it(tmp_path,
+                                                                          monkeypatch):
+    """SPEC-0859."""
+    repo = make_repo(tmp_path, policy="pr", with_origin=True)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, [impl_done()]))
+    cid = added(cfg, monkeypatch)
+    install_fake_ssh(tmp_path, monkeypatch)
+    _git(repo, "remote", "set-url", "origin", "git@github.com:o/r.git")
+    run_cli(cfg, monkeypatch, ["queue", "tick"])
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "PARKED" and st["park"]["reason"] == "open_failed"
+    detail = st["park"]["detail"]
+    assert "could not sign in to GitHub in the background" in detail
+    assert "use_key_store: true" in detail

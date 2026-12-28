@@ -35,6 +35,7 @@ from . import cadence as CAD
 from . import flaky as FL
 from . import gate_selection as SEL
 from . import gates as G
+from . import git_net
 from . import gitops as git
 from . import main_state as MS
 from . import project as P
@@ -1119,7 +1120,7 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
             target = base
             target_sha = git.rev_parse(root, base)
         else:
-            git.fetch(root, remote, base)
+            git_net.fetch(cfg, root, remote, base)
             target = f"{remote}/{base}"
             target_sha = git.rev_parse(root, target)
     except GitError as e:
@@ -1364,7 +1365,7 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
         _run_post_cmds(mcfg.get("post_cmds"), root, events)
         if mcfg.get("push_after_merge"):
             try:
-                git.push_branch(root, remote, base, set_upstream=False)
+                git_net.push_branch(cfg, root, remote, base, set_upstream=False)
             except GitError as e:
                 events.append(("finding", {"persona": "close", "severity": "major",
                                            "gate": "push", "title": "push after merge failed",
@@ -1399,7 +1400,7 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
     if git.rev_parse(worktree) != prepared.head:
         return moved("branch moved after re-gate")
     try:
-        git.push_branch(worktree, remote, branch)
+        git_net.push_branch(cfg, worktree, remote, branch)
         text = Path(worktree, rel).read_text(encoding="utf-8")
         fm, body = split_frontmatter(text)
         fm = fm or {}

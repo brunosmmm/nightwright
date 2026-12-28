@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from nightwright.agentic import git_net as GN
 from nightwright.agentic import gitops as G
 
 pytestmark = pytest.mark.fast
@@ -142,10 +143,10 @@ def test_fetch_and_push_against_bare_remote(repo, wt, tmp_path):
     _git(repo, "push", "-q", "origin", "main")
     (wt / "f.txt").write_text("1\n")
     sha = G.commit_all(wt, "feature")
-    G.push_branch(wt, "origin", "nw/c1")
+    GN.push_branch({"data_dir": str(wt.parent / "data")}, wt, "origin", "nw/c1")
     assert _git(bare, "rev-parse", "refs/heads/nw/c1") == sha
     assert _git(wt, "rev-parse", "--abbrev-ref", "nw/c1@{upstream}") == "origin/nw/c1"
-    G.fetch(repo, "origin", "nw/c1")
+    GN.fetch({"data_dir": str(wt.parent / "data")}, repo, "origin", "nw/c1")
     assert _git(repo, "rev-parse", "FETCH_HEAD") == sha
 
 

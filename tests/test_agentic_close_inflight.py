@@ -16,6 +16,7 @@ from test_agentic_e2e import (SPEC_DONE, _git, fake_gh, impl_done, make_cfg, mak
                               review, run_cli, script)
 from test_agentic_nonblocking import _second_spec
 from test_agentic_reexec import _code_repo, _commit
+from nightwright.agentic import git_net as GN
 from nightwright.agentic import close as CL
 from nightwright.agentic import events as E
 from nightwright.agentic import gitops as git
@@ -346,7 +347,7 @@ def test_pr_policy_worktree_commit_after_regate_redoes(mk, monkeypatch):
         calls["pr"] += 1
         return "https://example.test/pr/9"
 
-    monkeypatch.setattr(git, "push_branch", push)
+    monkeypatch.setattr(GN, "push_branch", push)
     monkeypatch.setattr(git, "gh_pr_create", pr)
     a = _held_closing(env)
     wt = env.st(a)["repo"]["worktree"]
@@ -563,7 +564,7 @@ def test_pr_policy_push_in_finish_phase(mk, monkeypatch):
         calls["pr"].append(threading.current_thread())
         return "https://example.test/pr/9"
 
-    monkeypatch.setattr(git, "push_branch", push)
+    monkeypatch.setattr(GN, "push_branch", push)
     monkeypatch.setattr(git, "gh_pr_create", pr)
     a = _held_closing(env)
     env.stop.set()

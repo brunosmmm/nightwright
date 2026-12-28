@@ -10,6 +10,7 @@ uses:
   Tests: runs
   Merging: finished work
   History: records
+  Remote git: fetches through
 owns:
   - src/nightwright/agentic/queue.py
   - src/nightwright/agentic/queue_jobs.py

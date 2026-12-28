@@ -574,7 +574,8 @@ def test_own_map_loads_and_holds_the_named_parts():
     inner = ["Prompt builder", "Launcher", "Remote runs", "Sessions", "Run wrapper",
              "Private /tmp", "Run folder"]
     assert set(by_name) == {*main, *outside, *inner, "Dependency cache", "Work suggestions",
-                            "Post-merge checks"}
+                            "Post-merge checks", "Remote git"}
+    assert by_name["Remote git"]["in"] == "Merging"
     assert by_name["Work suggestions"]["in"] == "Queue"
     assert by_name["Post-merge checks"]["in"] == "Queue"
     assert by_name["Dependency cache"]["in"] == "Tests"
@@ -912,8 +913,8 @@ def test_the_repositorys_own_list_of_records():
     data = found["records"]
     assert [r["name"] for r in data["records"]] == [
         "Idea", "Spec", "Queue item", "Question", "Agent run", "Step", "Test result",
-        "Main check", "Phone subscription", "Phone channel", "Phone answer code", "Event",
-        "Skill load note", "Work suggestion"]
+        "Main check", "Refused sign-in", "Phone subscription", "Phone channel", "Phone answer code",
+        "Event", "Skill load note", "Work suggestion"]
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
     assert {r["name"]: (r["where"], r["fields"]) for r in data["records"]} == {
@@ -925,6 +926,8 @@ def test_the_repositorys_own_list_of_records():
         "Step": ("the item's ledger", ["what happened", "when, and by whom"]),
         "Test result": ("in the item's folder", ["command", "passed or failed"]),
         "Main check": ("project folder", ["commit that passed", "when"]),
+        "Refused sign-in": ("data folder", ["repository and remote", "reading or writing",
+                                            "what git said", "when"]),
         "Phone subscription": ("dashboard folder", ["which device", "where to send"]),
         "Phone channel": ("dashboard folder", ["server address", "locked key for sending"]),
         "Phone answer code": ("dashboard folder", ["the question and option, as a hash",
@@ -942,7 +945,7 @@ def test_the_repositorys_own_list_of_records():
         ["Step", "Event", "some become"], ["Idea", "Work suggestion", "may be offered as"],
         ["Question", "Phone answer code", "has many"]]
     assert data["rows"] == [["Idea", "Spec", "Queue item", "Work suggestion"],
-                            ["Question", "Agent run", "Step", "Test result"], ["Main check", "", "Event"],
+                            ["Question", "Agent run", "Step", "Test result"], ["Main check", "Refused sign-in", "Event"],
                             ["Skill load note", "Phone subscription", "Phone channel",
                              "Phone answer code"]]
 

@@ -918,6 +918,10 @@ function createHome(h) {
       words = el("span", "", r.state === "never" ? "never checked" : "checking now");
       if (r.reason) detail = [line(r.reason)];
     }
+    /* SPEC-0859: nw cannot sign in; `reason` already says so on a not_checked row */
+    if (r.signin && r.state !== "not_checked") {
+      detail.push(r.fetched_at ? aged("mu", ageOf(r.fetched_at), "main as fetched ", " ago") : line(r.signin));
+    }
     return el("div", "mrow", [el("div", "mname", [view.snap.project_slots ? tag(r.project) : el("b", "", r.project), " ", words])].concat(detail));
   }
 
