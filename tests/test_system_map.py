@@ -918,8 +918,9 @@ def test_the_repositorys_own_list_of_records():
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
     assert {r["name"]: (r["where"], r["fields"]) for r in data["records"]} == {
-        "Idea": ("ideas file (org)", ["title and summary", "project, epic", "open questions, log"]),
-        "Spec": ("docs/specs, in the project", ["design", "acceptance criteria", "status"]),
+        "Idea": ("ideas file (org)", ["title and summary", "project, epic", "open questions, log",
+                                      "where it came from"]),
+        "Spec":("docs/specs, in the project", ["design", "acceptance criteria", "status"]),
         "Queue item": ("campaign folder", ["state and priority", "branch", "cost so far"]),
         "Question": ("escalations folder", ["options", "answer, and who gave it"]),
         "Agent run": ("in the item's folder", ["role, model", "verdict", "cost"]),

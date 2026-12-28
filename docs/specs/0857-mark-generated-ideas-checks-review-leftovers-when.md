@@ -236,6 +236,9 @@ The third gate run failed `tests/test_rich_output_guard.py`: `nw ideas backfill-
 `click.echo`. It now prints through `console.print`; that file and `tests/test_idea_origin.py` pass
 (41 tests).
 
+The expected `Idea` record in `tests/test_system_map.py` now lists the new field, as *Map changes*
+requires; that file passes.
+
 - AC1: `tests/test_postmerge_checks.py::test_followups_are_captured_once_and_retried`,
   `::test_a_failed_line_on_base_files_one_bug_and_holds_nothing`,
   `tests/test_ideas_group_followups.py::test_a_group_with_a_replaced_title_takes_its_campaigns_further_findings`,
