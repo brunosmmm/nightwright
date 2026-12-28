@@ -28,8 +28,13 @@ Since at least 2026-12-27 21:11 the dashboard logs every few seconds
   the whole document. One bad wait drops the identity records (epic and waits, and the labels
   drawn from them) of every row.
 
-The roadmap has the same shape: `roadmap_map._identify` assigns `identity` and `members` only when
-every one of them was computed.
+Other documents have the same shape:
+
+- `roadmap_map.build` computes records in `_items` and epic members in `_epics` with no guard, so one
+  failure drops the whole map. `_identify` then assigns `identity` and `members` only when every one
+  of them was computed.
+- `ideas_build.build`, the ideas page, calls `Index.of_idea` for every idea with no guard, so one
+  failure loses the whole document.
 
 ## Goals / Non-goals
 
@@ -47,8 +52,8 @@ every one of them was computed.
 
 Give the ideas of `identity.Index` the `heading` field the wait rules read. Isolate failures where
 they happen: a failure while reading one record's waits costs only its `waits`, and a failure in one
-record costs only that record, in documents and on the roadmap. Each failure logs a warning that
-names the item. This replaces SPEC-0729's rule that one failed record removes the records of the
+record costs only that record, in documents (the ideas page included) and on the roadmap. Each
+failure logs a warning that names the item. This replaces SPEC-0729's rule that one failed record removes the records of the
 whole document or roadmap.
 
 ## Design
@@ -72,8 +77,8 @@ and adds any field that is missing.
 waits are collected or resolved. It returns `not recorded` for that record's `waits` and logs one
 warning naming the item (the campaign, spec and idea ids that are known), the waited-on ref when
 one was being resolved, and the error. The record keeps its project, epic, idea and spec. Every
-reader of a record goes through `_waits`: documents, the roadmap (including `members`) and
-`nw links check`.
+reader of a record goes through `_waits`: documents, the ideas page, the roadmap (including
+`members`) and `nw links check`.
 
 **One record.** `records_for` catches a failure of each `of_item` call separately: that entry is
 None, the others are kept, and one warning names the ids of the failed ask (`campaign`, `spec_id`,
@@ -81,9 +86,18 @@ None, the others are kept, and one warning names the ids of the failed ask (`cam
 warning and None for the whole document. Callers do not change: `with_identity` leaves a None object
 as given, and `identity_doc._complete` fills `not recorded` for it.
 
-**Roadmap.** `roadmap_map._identify` guards each section row's `of_item` and each `members` lookup
-(section rows and map epics) separately. A failure leaves that key off that entry only and logs one
-warning naming the row or epic id. All other `identity` and `members` keys are assigned.
+**Roadmap.** `roadmap_map._Map.members` guards the `epic_members` lookup, which both `_epics` and
+`_identify` use: a failure logs one warning naming the epic and is remembered as failed. A failed
+epic keeps its `map.epics` entry with `finished`, `dropped` and `total` at 0 and gets no `members`,
+on the map and on its section row. `_Map.records`, which `_items` calls, is guarded the same way: a
+failed piece gets one record with every field `not recorded` (`_record()`, which keeps its default
+`kind` and empty `conflicts`), so it is still built and listed, and the warning names the piece.
+`_identify` guards each section row's `of_item` separately and leaves `identity` off that row only.
+All guards catch `(Exception, SystemExit)`.
+
+**Ideas page.** `agentic/dashboard/ideas_build.build` calls `index.of_idea` for each idea under its
+own guard: a failure logs one warning naming the idea id and gives that idea no records (`[]`, as
+for an unknown id); every other idea keeps its records.
 
 ## Alternatives considered
 
@@ -109,8 +123,14 @@ warning naming the row or epic id. All other `identity` and `members` keys are a
       names its ids.
 - [ ] A failure to build the `Index` still logs one warning and leaves the documents without the
       records, as before.
-- [ ] On the roadmap, a failure for one row or epic removes only that entry's `identity` or
-      `members`, and the warning names it.
+- [ ] On the roadmap, when `epic_members` raises for an epic that `map.epics` lists, the map is
+      built, that epic has `finished`, `dropped` and `total` 0 and no `members` (map and section
+      row), every other entry is unchanged, and the warning names the epic.
+- [ ] On the roadmap, when the records of one piece raise, the map is built, that piece has a record
+      with every field `not recorded`, and the warning names the piece. When `of_item` raises for one
+      section row, only that row has no `identity`, and the warning names the row.
+- [ ] On the ideas page document, when `of_idea` raises for one idea, the document is built, only
+      that idea has no records, and the warning names it.
 
 ## Test plan
 
@@ -126,8 +146,12 @@ warning naming the row or epic id. All other `identity` and `members` keys are a
     - make `queue.after_whys` raise for one ref and assert the affected record, the untouched ones
       and the warning text;
     - make `Index.of_item` raise for one ask and assert `records_for` and the warning;
-    - rewrite `test_a_failing_record_leaves_the_map` for the new roadmap rule, with one failing row
-      and one failing epic;
+    - rewrite `test_a_failing_record_leaves_the_map` for the new roadmap rule, with one failing
+      section row (`of_item`) and one failing piece (the resolver call that `_Map.records` makes for it
+      raises);
+    - make `Index.epic_members` raise for an unfinished epic (one that `map.epics` lists) and assert
+      that the map is built and every other entry is unchanged;
+    - make `Index.of_idea` raise for one idea and assert the ideas document and the warning;
     - keep `test_a_raising_index_leaves_the_documents_as_they_were` passing.
   - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** run `uv run nw dashboard snapshot --json >/dev/null` in the worktree;
