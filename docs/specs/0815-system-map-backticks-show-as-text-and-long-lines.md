@@ -2,9 +2,10 @@
 id: SPEC-0815
 title: "System map: show backtick text as code and draw long lines without small kinks"
 short_title: "Map code text and straight lines"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1985
 parent: SPEC-0785
 kind: feature
