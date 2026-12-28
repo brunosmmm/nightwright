@@ -36,6 +36,7 @@ from pathlib import Path
 
 import yaml
 
+from .. import idea_origin as IO
 from .. import pictures
 from .. import postmerge as PM
 from .. import spec_links as SL
@@ -1904,20 +1905,26 @@ def after_entries(state: dict) -> list[dict]:
     return out
 
 
-def _follow_up_heading(cfg, idea_id, listed) -> str | None:
-    """The heading of `idea_id`: the newest idea campaign's stored idea snapshot, else the idea
-    file's (SPEC-0454: an idea with a campaign is not parsed for this)."""
+def _follow_up_facts(cfg, idea_id, listed) -> tuple[str | None, str]:
+    """`(:ORIGIN: value, heading)` of `idea_id`: from the newest idea campaign's stored idea
+    snapshot, else the idea file (SPEC-0454: an idea with a campaign is not parsed for this). A
+    snapshot with an `origin` key is authoritative; one stored without it is decided by the
+    markers of its heading (SPEC-0857)."""
     want = _canon_id(idea_id)
     for st in listed(idea_id=str(idea_id)):
         if st.get("kind") == "idea" and _canon_id(_idea_id_of(st) or "") == want:
-            if heading := (st.get("idea") or {}).get("heading"):
-                return heading
+            idea = st.get("idea") or {}
+            heading = idea.get("heading") or ""
+            if "origin" in idea:
+                return idea["origin"], heading
+            if heading:
+                return IO.from_heading(heading), heading
             break
     try:
         task = _idea_task(cfg, idea_id)
     except (OSError, ValueError):
-        return None
-    return task.heading if task else None
+        task = None
+    return (task.properties.get(IO.PROPERTY), task.heading) if task else (None, "")
 
 
 def follow_up_of(cfg, entry: dict, *, project=None, campaigns=None) -> str | None:
@@ -1944,7 +1951,7 @@ def follow_up_of(cfg, entry: dict, *, project=None, campaigns=None) -> str | Non
         idea_id = next((_idea_id_of(st) for st in hits if st.get("kind") == "idea"), None)
     if not idea_id:
         return None
-    return FU.follow_up_kind(_follow_up_heading(cfg, idea_id, listed) or "")
+    return FU.follow_up_kind(*_follow_up_facts(cfg, idea_id, listed))
 
 
 def follow_up_ref(cfg, ref, *, project=None) -> str | None:
@@ -2035,8 +2042,8 @@ def _in_project(cfg, state: dict, project, owner: dict | None = None) -> dict:
 
 
 def _passed_checks(cfg) -> dict[str, list[str]]:
-    """SPEC-0810: canonical idea id -> the title markers of the passed post-merge records that
-    name it, built once inside `read_once`."""
+    """SPEC-0810: canonical idea id -> the `:ORIGIN:` values (SPEC-0857) of the passed post-merge
+    records that name it, built once inside `read_once`."""
     memo = getattr(_READ_ONCE, "memo", None)
     if memo is not None and "passed checks" in memo:
         return memo["passed checks"]
@@ -2045,7 +2052,7 @@ def _passed_checks(cfg) -> dict[str, list[str]]:
         for r in st.get("deferrals") or []:
             if r.get("passed") and r.get("idea_id"):
                 out.setdefault(_canon_id(r["idea_id"]), []).append(
-                    f"[postmerge {st['id']} {r['key']}]")
+                    IO.postmerge_check(st["id"], r["key"]))
     if memo is not None:
         memo["passed checks"] = out
     return out
@@ -2058,11 +2065,11 @@ def _idea_itself_met(cfg, state: dict, rid, *, idea_task=None) -> tuple[bool, st
     got = _idea_work_met(cfg, state, rid, idea_task=idea_task)
     if got[0]:
         return got
-    markers = _passed_checks(cfg).get(_canon_id(rid))
-    if markers:
+    origins = _passed_checks(cfg).get(_canon_id(rid))
+    if origins:
         task = (idea_task or _idea_task)(cfg, rid)
-        # an archived or removed idea stays met; one that reuses the id lacks the marker
-        if task is None or any(m in (task.heading or "") for m in markers):
+        # an archived or removed idea stays met; one that reuses the id lacks the origin
+        if task is None or task.properties.get(IO.PROPERTY) in origins:
             return True, "", state, None
     return got
 
@@ -11068,6 +11075,18 @@ def stop_runner(cfg, *, timeout_s=60, wait_guard=False, guard_wait_s=None, kill=
     return {"stopped": True, "pid": pid, "waited_s": round(clock() - start, 1)}
 
 
+def _backfill_origins(cfg) -> None:
+    """SPEC-0857: give the ideas filed before `:ORIGIN:` their value, once. A failure is
+    journaled and leaves it to the next start (and to the paths that file or close by it)."""
+    try:
+        marked = IO.backfill(cfg)
+    except Exception as e:                          # noqa: BLE001 — never stops the runner
+        journal(cfg, "idea_origin_backfill_failed", error=f"{type(e).__name__}: {e}")
+        return
+    if marked:
+        journal(cfg, "idea_origin_backfill", marked=marked)
+
+
 def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=False,
         on_tick=None, runner=None, argv=None, reexec=False, code_root=None,
         config_loader=None) -> int:
@@ -11181,6 +11200,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
         # SPEC-0204/0213: one heartbeat thread for the loop's whole life — ticks, waits, the
         # drain — joined before the lease is released or handed over
         with _heartbeat_while(lease):
+            _backfill_origins(cfg)                  # SPEC-0857: before the first dispatch
             if not once and max_ticks is None:
                 from . import runner_unit as RU
                 if RU.sync_installed(cfg):         # SPEC-0767: no tick; systemd's SIGTERM ends us
@@ -15179,6 +15199,8 @@ def _reset_spec_write(cfg, st: dict) -> None:
         fresh = EX.idea_show_payload(cfg, task)
         fresh["epic"] = _idea_record_epic(cfg, task, st.get("project") or INTERNAL_PROJECT)
         fresh["state_before"] = old.get("state_before")
+        if "origin" in old:                             # SPEC-0857: a refresh keeps it
+            fresh["origin"] = old["origin"]
         if (task.properties.get("REQ") or "").strip():
             try:
                 agreed = IL.load_agreed_request(cfg, task)

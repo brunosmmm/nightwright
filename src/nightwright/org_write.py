@@ -1192,7 +1192,8 @@ def maybe_rotate_ideas_file(cfg):
 
 @org_writer
 def add_idea(cfg, text, *, state=None, tags=(), priority=None, scheduled=None, deadline=None,
-             project=None, epic=None, key=None, kind=None, workstream=None, extra_props=()):
+             project=None, epic=None, key=None, kind=None, workstream=None, extra_props=(),
+             origin=None):
     """Capture an idea (SPEC-0012): thin wrapper over add_task targeting cfg['org_ideas_file'],
     defaulting to state IDEA. If the ideas file doesn't exist yet, it's created with the idea
     `#+TODO` header first (so `file_keywords`/`add_task` resolve IDEA as a valid state).
@@ -1202,6 +1203,8 @@ def add_idea(cfg, text, *, state=None, tags=(), priority=None, scheduled=None, d
     `project`/`epic`/`key` (SPEC-0018) pass straight through to `add_task`.
     `kind` (SPEC-0044) likewise — only written when explicitly passed.
     `workstream` (SPEC-0090) likewise — validated against cfg['workstreams'].
+    `origin` (SPEC-0857) is the `:ORIGIN:` of an idea nw files itself (`idea_origin`); only that
+    code passes it.
 
     SPEC-0019: assigns a stable `:ID: IDEA-NNN` (sequential, never colliding with an existing
     one) as the FIRST property in the drawer. Returns (path, headline, id)."""
@@ -1220,7 +1223,8 @@ def add_idea(cfg, text, *, state=None, tags=(), priority=None, scheduled=None, d
     path, headline = add_task(cfg, text, state=state or "IDEA", tags=tags, priority=priority,
                               scheduled=scheduled, deadline=deadline, file=path,
                               project=project, epic=epic, key=key, idea_id=idea_id,
-                              kind=kind, workstream=workstream, extra_props=extra_props)
+                              kind=kind, workstream=workstream,
+                              extra_props=[*extra_props, *([("ORIGIN", origin)] if origin else [])])
     return path, headline, idea_id
 
 

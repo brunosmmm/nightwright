@@ -22,6 +22,7 @@ from collections import Counter
 from pathlib import Path
 
 from .. import explore as EX
+from .. import idea_origin as IO
 from .. import specmeta as SM
 from .. import specs as SP
 from . import followups as FU
@@ -405,7 +406,10 @@ def candidates(cfg, settings: dict, now: dt.datetime) -> list[dict]:
             title, body = str(row.get("title") or ""), spec["body"]
         summary = EX.idea_summary_text(cfg, task) if task is not None else ""
         heading = task.heading if task is not None else title
-        kind = FU.follow_up_kind(heading) or FU.follow_up_kind(title)
+        if task is not None:                                            # SPEC-0857
+            kind = FU.follow_up_kind(task.properties.get(IO.PROPERTY), heading)
+        else:                                       # no idea entry: the stored title decides
+            kind = FU.follow_up_kind(IO.from_heading(title), title)
         member = kind == "review follow-up"         # never a candidate on its own
         if kind in LEFT_OUT and not member:
             continue

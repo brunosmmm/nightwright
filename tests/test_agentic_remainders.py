@@ -396,11 +396,13 @@ def test_the_writer_sees_the_ideas_filed_next_to_its_own(world):
     waits = _hand(w, "Waits on this work", after=own)
     built = _hand(w, "Being built", epic="SPEC-0600", spec="SPEC-0700")
     _hand(w, "Another epic", epic="SPEC-0601")
-    _hand(w, "nwfug:C-1 [SPEC-0001] review follow-ups", epic="SPEC-0600")
+    _hand(w, "leftovers, retitled by hand", epic="SPEC-0600", origin="review-leftover C-1")
+    titled = _hand(w, "nwfug:C-2 [SPEC-0001] a title only", epic="SPEC-0600")     # SPEC-0857
     ORG.invalidate_tasks_cache()
     state = {"kind": "idea", "project": "demo", "idea": {"id": own, "epic": "SPEC-0600"}}
     lines = [ln for ln in RM.planned_text(w.cfg, state).splitlines() if ln.startswith("- ")]
     assert lines == [f"- {waits} — Waits on this work",
+                     f"- {titled} — nwfug:C-2 [SPEC-0001] a title only",
                      f"- {built} — Being built (SPEC-0700)", f"- {near} — Same epic"]
     state["idea"]["source_request"] = "REQ-1"                       # a public spec: nothing private
     assert RM.planned_text(w.cfg, state) is None

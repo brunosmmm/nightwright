@@ -491,7 +491,7 @@ def _unbuilt_ideas(cfg, epic_id: str, body: str, specs: dict,
         return repos.status(project, spec)
 
     ids = {str(t.properties.get("ID") or t.id).upper() for t in Q._ideas(cfg)
-           if t.state in ("IDEA", "INCUBATE", "SPECCED") and not FU.is_follow_up(t.heading or "")
+           if t.state in ("IDEA", "INCUBATE", "SPECCED") and not FU.is_follow_up(t.properties.get("ORIGIN"))
            and (link_value(t.properties, "EPIC") == epic_id
                 or str(t.properties.get("ID") or t.id).upper() in named)
            and status_of(t) not in DECIDED_CHILD}

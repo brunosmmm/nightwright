@@ -7,6 +7,7 @@ import pytest
 from click.testing import CliRunner
 
 from nightwright import explore as EX
+from nightwright import idea_origin as IO
 from nightwright import org as ORG
 from nightwright import org_write as OW
 from nightwright.agentic import followups as FU
@@ -37,8 +38,14 @@ def cfg(tmp_path, monkeypatch):
 
 def single(cfg, key, spec, title, **kw):
     _, _, idea_id = OW.add_idea(cfg, f"nwfu:{key} [{spec}] test_reviewer/AC 1: {title} - detail",
-                                kind="improvement", **kw)
+                                kind="improvement", origin=IO.review_leftover(key), **kw)
     return idea_id
+
+
+def group(cfg, token, spec, n=1):
+    """A grouped idea as nw files it; its id."""
+    return OW.add_idea(cfg, FU.group_title(token, spec, n), kind="improvement",
+                       origin=IO.review_leftover(token))[2]
 
 
 def seed(cfg):
@@ -111,8 +118,7 @@ def test_yes_creates_one_group_per_spec_and_folds_the_singles(cfg):
 
 def test_a_single_already_in_an_open_campaign_group_gets_no_line(cfg):
     ids, _ = seed(cfg)
-    _, _, other = OW.add_idea(cfg, FU.group_title("SPEC-0207-20261025-bbbb", S1, 1),
-                              kind="improvement")
+    other = group(cfg, "SPEC-0207-20261025-bbbb", S1)
     EX.set_summary(cfg, other, f"- [ ] nwfu:{K2} minor x: y")
     run("--yes")
     t = tasks(cfg)
@@ -125,8 +131,7 @@ def test_a_single_already_in_an_open_campaign_group_gets_no_line(cfg):
 
 def test_everything_listed_elsewhere_creates_no_legacy_group(cfg):
     single(cfg, K1, S1, "only")
-    _, _, other = OW.add_idea(cfg, FU.group_title("SPEC-0207-20261025-bbbb", S1, 1),
-                              kind="improvement")
+    other = group(cfg, "SPEC-0207-20261025-bbbb", S1)
     EX.set_summary(cfg, other, f"- [ ] nwfu:{K1} minor x: y")
     run("--yes")
     assert [x.properties["ID"] for x in groups(cfg)] == [other]
@@ -174,8 +179,7 @@ def test_a_crash_between_the_group_and_the_closes_is_adopted(cfg, monkeypatch):
 
 @pytest.mark.parametrize("archive", [False, True])
 def test_a_closed_legacy_group_is_not_the_target(cfg, archive):
-    old = FU.group_title(f"legacy-{S1}", S1, 1)
-    _, _, closed = OW.add_idea(cfg, old, kind="improvement")
+    closed = group(cfg, f"legacy-{S1}", S1)
     EX.set_summary(cfg, closed, f"- [ ] nwfu:{K1} minor x: y (was IDEA-900)")
     EX.close_idea(cfg, closed, "drop", reason="done")
     if archive:
@@ -193,7 +197,7 @@ def test_a_closed_legacy_group_is_not_the_target(cfg, archive):
 
 
 def test_dry_run_names_an_existing_open_legacy_group_as_the_target(cfg):
-    _, _, legacy = OW.add_idea(cfg, FU.group_title(f"legacy-{S1}", S1, 1), kind="improvement")
+    legacy = group(cfg, f"legacy-{S1}", S1)
     EX.set_summary(cfg, legacy, f"- [ ] nwfu:{K2} minor x: y")
     single(cfg, K1, S1, "new one")
     g = as_json(run("--json").output)["groups"][0]
@@ -268,3 +272,88 @@ def test_out_of_scope_respects_followups_off_and_never_raises(cfg, monkeypatch):
     monkeypatch.setattr(OW, "add_idea", lambda *a, **k: (_ for _ in ()).throw(OSError("disk")))
     ev, s = FU.file_out_of_scope(cfg, st, {"review": {}}, _oos("y"))
     assert s["unfiled"] and any("not filed" in e[1]["text"] for e in ev if e[0] == "note")
+
+
+# ---- SPEC-0857: `:ORIGIN:` decides, not the title ----------------------------------------------
+
+PROFILE = {"review": {"followups": True, "followups_max": 10}}
+
+
+def test_a_group_with_a_replaced_title_takes_its_campaigns_further_findings(cfg):
+    from nightwright.agentic import store as S
+    st = _oos_campaign(cfg)
+    _append(cfg, st["id"], FU.file_out_of_scope(cfg, st, PROFILE, _oos("old parser"))[0])
+    [g] = groups(cfg)
+    gid = g.properties["ID"]
+    assert g.properties["ORIGIN"] == f"review-leftover {st['id']}"
+    EX.retitle_idea(cfg, gid, "parser leftovers, by hand")
+
+    events, summary = FU.file_out_of_scope(cfg, st, PROFILE, _oos("old cache", loop=2))
+    _append(cfg, st["id"], events)
+    assert summary["idea_id"] == gid and [f["idea_id"] for f in summary["filed"]] == [gid]
+    assert [t for t in tasks(cfg)] == [gid]
+    assert len(FU.summary_keys(EX.read_idea_enrichment(cfg, tasks(cfg)[gid])["summary"])) == 2
+    assert FU.follow_up_kind(tasks(cfg)[gid].properties["ORIGIN"], "x") == "review follow-up"
+
+    # another campaign of the same spec does not file them again
+    EX.retitle_idea(cfg, gid, "parser leftovers, by hand")
+    other = {**st, "id": "SPEC-0555-20261113-next"}
+    S.campaign_dir(cfg, other["id"]).mkdir(parents=True)
+    _, summary = FU.file_out_of_scope(cfg, other, PROFILE, _oos("old parser"))
+    assert [f["idea_id"] for f in summary["filed"]] == [gid] and list(tasks(cfg)) == [gid]
+
+
+def test_group_legacy_finds_singles_and_groups_by_the_property(cfg):
+    IO.backfill(cfg)                                    # done: a title marker now means nothing
+    unmarked = OW.add_idea(cfg, f"nwfu:{K1} [{S1}] test_reviewer: unmarked - detail")[2]
+    target = group(cfg, f"legacy-{S1}", S1)
+    EX.set_summary(cfg, target, f"- [ ] nwfu:{K2} minor x: y")
+    EX.retitle_idea(cfg, target, "the old leftovers, by hand")
+    # a group retitled like a single is still a group
+    lookalike = group(cfg, "SPEC-0207-20261025-bbbb", S1)
+    EX.retitle_idea(cfg, lookalike, f"nwfu:{K4} [{S1}] test_reviewer: looks like a single")
+    odd = single(cfg, K5, S1, "x")
+    EX.retitle_idea(cfg, odd, "a single whose heading does not parse")
+    one = single(cfg, K3, S1, "real")
+
+    [planned] = FU.group_legacy(cfg, apply=True)["groups"]
+    assert planned["singles"] == [one] and planned["group_id"] == target
+    t = tasks(cfg)
+    assert t[one].properties["FOLDED_INTO"] == target
+    assert [t[i].state for i in (unmarked, lookalike, odd)] == ["IDEA"] * 3
+    assert set(FU.summary_keys(EX.read_idea_enrichment(cfg, t[target])["summary"])) == {K2, K3}
+
+
+def test_a_new_legacy_group_carries_the_origin(cfg):
+    single(cfg, K1, S1, "only")
+    FU.group_legacy(cfg, apply=True)
+    [g] = groups(cfg)
+    assert g.properties["ORIGIN"] == f"review-leftover legacy-{S1}"
+
+
+def _fail_backfill(monkeypatch):
+    def boom(cfg):
+        raise OSError("disk full")
+    monkeypatch.setattr(IO, "_idea_files", boom)
+
+
+def test_no_group_is_filed_while_the_backfill_fails(cfg, monkeypatch):
+    _fail_backfill(monkeypatch)
+    st = _oos_campaign(cfg)
+    events, summary = FU.file_out_of_scope(cfg, st, PROFILE, _oos("old parser"))
+    assert tasks(cfg) == {} and summary["filed"] == []
+    assert [(u["title"], u["error"]) for u in summary["unfiled"]] == [
+        ("old parser", "OSError('disk full')")]
+    assert any("filer failed" in e[1]["text"] for e in events if e[0] == "note")
+    st["last_review"] = {"advisory": [{"severity": "major", "title": "t", "files": ["a.py"]}]}
+    _, summary = FU.file_followups(cfg, st, PROFILE)    # the close goes on
+    assert tasks(cfg) == {} and [u["title"] for u in summary["unfiled"]] == ["t"]
+
+
+def test_group_legacy_ends_with_the_error_while_the_backfill_fails(cfg, monkeypatch):
+    seed(cfg)
+    before = open(cfg["org_ideas_file"]).read()
+    _fail_backfill(monkeypatch)
+    r = CliRunner().invoke(cli, ["ideas", "group-followups", "--yes"])
+    assert r.exit_code == 1 and "disk full" in r.output
+    assert open(cfg["org_ideas_file"]).read() == before

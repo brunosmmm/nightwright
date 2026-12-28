@@ -272,14 +272,17 @@ def test_an_open_idea_is_an_item_of_the_unfinished_epic_it_names(store):
 def test_a_review_follow_up_is_an_item_only_with_a_wait(store):
     """SPEC-0731"""
     store.epic("SPEC-0100")
-    store.idea("IDEA-1001", epic="SPEC-0100", title="nwfug:C-1 [SPEC-0001] review follow-ups")
-    store.idea("IDEA-1002", epic="SPEC-0100", title="wtfug:C-2 [SPEC-0002] review follow-ups")
+    store.idea("IDEA-1001", epic="SPEC-0100", title="the leftovers, retitled by hand",
+               origin="review-leftover C-1")                            # SPEC-0857
+    store.idea("IDEA-1002", epic="SPEC-0100", title="wtfug:C-2 [SPEC-0002] review follow-ups",
+               origin="review-leftover C-2")
     store.idea("IDEA-1003", epic="SPEC-0100", title="nwfug:C-3 [SPEC-0003] review follow-ups",
-               after="IDEA-1004")
+               origin="review-leftover C-3", after="IDEA-1004")
     store.idea("IDEA-1004", epic="SPEC-0100")
+    store.idea("IDEA-1005", epic="SPEC-0100", title="nwfug:C-5 [SPEC-0003] a title only")
 
     doc = build(store)
-    assert {i["id"] for i in items(doc).values()} == {"IDEA-1003", "IDEA-1004"}
+    assert {i["id"] for i in items(doc).values()} == {"IDEA-1003", "IDEA-1004", "IDEA-1005"}
     assert {i["id"]: i["follow_up"] for i in doc["ideas"]} == {"IDEA-1001": True, "IDEA-1002": True}
 
 
@@ -301,7 +304,8 @@ def test_a_researched_idea_is_closed_and_dropped_from_its_epic(store):
 
 def test_ideas_and_projects(store):
     store.idea("IDEA-1001", created="2026-12-01", title="old", project=BW)
-    store.idea("IDEA-1002", created="2026-12-01", title="nwfu:abc a finding", explored="2")
+    store.idea("IDEA-1002", created="2026-12-01", title="nwfu:abc a finding", explored="2",
+               origin="review-leftover 0123456789ab")
     store.idea("IDEA-999", state="INCUBATE", created="2026-12-01", title="[#A] tagged :x:y:",
                project=BW)
     store.idea("IDEA-1003", created="2026-11-01", updated="[2026-12-05 Sat 09:00]",

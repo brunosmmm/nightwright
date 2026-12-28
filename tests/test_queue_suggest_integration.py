@@ -11,6 +11,7 @@ from click.testing import CliRunner
 
 from nightwright import completion as C_
 from nightwright import explore as EX
+from nightwright import idea_origin as IO
 from nightwright import org_write as OW
 from nightwright.agentic import cli_suggest as CS
 from nightwright.agentic import metered as M
@@ -346,7 +347,8 @@ LINE = "- [ ] nwfu:{n:012x} major tests/x: gap {n} (files: gates/test.sh)"
 def group(env):
     """Four review follow-up ideas on one file; the other candidates are hidden."""
     ids = [idea(env.cfg, f"nwfug:c{n} [SPEC-0001] review follow-ups (1 finding)",
-                summary=LINE.format(n=n)) for n in range(1, 5)]
+                summary=LINE.format(n=n), origin=IO.review_leftover(f"c{n}"))
+           for n in range(1, 5)]
     S.hide(env.cfg, env.first, by="human")
     S.hide(env.cfg, "SPEC-0001", by="human")
     env.ids = ids

@@ -216,8 +216,9 @@ def test_a_part_tracked_by_a_spec_holds_until_it_is_done(world):
 @pytest.mark.parametrize("direct", [False, True])
 def test_the_resolver_reads_a_passed_checks_idea(world, caplog, marked, direct):
     _holder, hc = world.idea("Holder of the check")
-    part = capture(world.cfg, f"The part [postmerge {hc} k1]" if marked else "The part")
-    # without a passed record the wait rules never read the heading
+    part = capture(world.cfg, "The part",
+                   origin=f"postmerge-check {hc} k1" if marked else None)
+    # without a passed record the wait rules never read the origin
     world.state(hc, "QUEUED", deferrals=[{"idea_id": part, "key": "k1", "passed": True}])
     a, _sid, _ = world.built("Parent", f"- {part} — The part — the rest")
     _w, wc = world.idea("Waiter", part if direct else a)

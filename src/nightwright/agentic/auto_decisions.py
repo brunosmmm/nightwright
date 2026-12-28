@@ -375,10 +375,11 @@ def unbacked(state: dict, path, base: list[str]) -> list[str]:
 # ---- follow-up ideas at merge -----------------------------------------------------------------
 
 def capture_followups(cfg, state: dict, events: list) -> None:
-    """One follow-up idea per record without one, for a campaign that merged. The bracketed
-    marker in the title is searched first, so a retry makes no duplicate. A failure is a
-    `major` `bookkeeping` finding (once per record) and the tick tries again."""
+    """One follow-up idea per record without one, for a campaign that merged. Its `:ORIGIN:`
+    (SPEC-0857) is searched first, so a retry makes no duplicate. A failure is a `major`
+    `bookkeeping` finding (once per record) and the tick tries again."""
     from .. import explore as EXPL
+    from .. import idea_origin as IO
     from .. import org as ORG
     from .. import org_write as OW
     from ..spec_links import NONE
@@ -393,10 +394,12 @@ def capture_followups(cfg, state: dict, events: list) -> None:
         if r.get("idea_id"):
             continue
         marker = f"[postmerge {cid} {r['key']}]"
+        origin = IO.postmerge_check(cid, r["key"])
         try:
+            IO.backfill(cfg)
             ORG.invalidate_tasks_cache()
             found = next((t for t in ORG.load_tasks(cfg)
-                          if t.is_idea and marker in (t.heading or "")), None)
+                          if t.is_idea and t.properties.get(IO.PROPERTY) == origin), None)
             idea_id = found and (found.properties.get("ID") or found.id)
             # an earlier attempt may have failed between the capture and its log
             log = not idea_id or bool(r.get("capture_error"))
@@ -404,7 +407,8 @@ def capture_followups(cfg, state: dict, events: list) -> None:
                 _path, _headline, idea_id = OW.add_idea(
                     cfg, f"Run post-merge check {r['key']} of {spec_id} {marker}",
                     project=state.get("project") or INTERNAL_PROJECT,          # SPEC-0849
-                    epic=parent_epic(state) or NONE)                           # SPEC-0730
+                    epic=parent_epic(state) or NONE,                           # SPEC-0730
+                    origin=origin)
             if log:
                 ORG.invalidate_tasks_cache()
                 EXPL.append_log(cfg, idea_id, f"Criterion: {r['text']}\n"
@@ -504,9 +508,10 @@ def _find_passed(state: dict, records: list, cache: dict) -> bool:
 
 
 def _file_check_bug(cfg, state: dict, record: dict) -> str:
-    """SPEC-0818: the `bug` idea of a failed check, filed once (found again by its marker), with
-    the check idea's epic. It is not queued and changes no campaign."""
+    """SPEC-0818: the `bug` idea of a failed check, filed once (found again by its `:ORIGIN:`),
+    with the check idea's epic. It is not queued and changes no campaign."""
     from .. import explore as EXPL
+    from .. import idea_origin as IO
     from .. import org as ORG
     from .. import org_write as OW
     from ..spec_links import NONE, raw_value
@@ -514,22 +519,25 @@ def _file_check_bug(cfg, state: dict, record: dict) -> str:
 
     failed, check = record["failed"], record["idea_id"]
     marker = f"[checkfail {state['id']} {record['key']}]"
+    origin = IO.check_failed(state["id"], record["key"])
     spec_id = state.get("spec_id") or (state.get("spec") or {}).get("id")
+    IO.backfill(cfg)
     ORG.invalidate_tasks_cache()
     tasks = ORG.load_tasks(cfg)
-    found = next((t for t in tasks if t.is_idea and marker in (t.heading or "")), None)
+    found = next((t for t in tasks if t.is_idea and t.properties.get(IO.PROPERTY) == origin), None)
     idea_id = found and (found.properties.get("ID") or found.id)
     # an earlier attempt may have failed between the capture and its log
     log = not idea_id or bool(record.get("bug_error"))
     if not idea_id:
-        marked = f"[postmerge {state['id']} {record['key']}]"
-        # the marker says the id was not reused for another idea
-        task = next((t for t in tasks if t.id == check and marked in (t.heading or "")), None)
+        checked = IO.postmerge_check(state["id"], record["key"])
+        # the origin says the id was not reused for another idea
+        task = next((t for t in tasks
+                     if t.id == check and t.properties.get(IO.PROPERTY) == checked), None)
         epic = raw_value(task.properties, "EPIC") if task else None
         _path, _headline, idea_id = OW.add_idea(
             cfg, f"Post-merge check {record['key']} of {spec_id} failed {marker}",
             project=state.get("project") or INTERNAL_PROJECT,                  # SPEC-0849
-            epic=epic or parent_epic(state) or NONE, kind="bug")
+            epic=epic or parent_epic(state) or NONE, kind="bug", origin=origin)
     if log:
         ORG.invalidate_tasks_cache()
         EXPL.append_log(cfg, idea_id, f"Criterion: {record.get('text')}\n"
@@ -539,19 +547,21 @@ def _file_check_bug(cfg, state: dict, record: dict) -> str:
 
 def _close_check_idea(cfg, state: dict, record: dict) -> str | None:
     """Close the check idea of a passed record. None while the idea's own campaign is live (a
-    later tick closes it), else what was done. Only an idea whose heading carries the record's
-    marker is written: ids can be reused."""
+    later tick closes it), else what was done. Only an idea whose `:ORIGIN:` names the record is
+    written: ids can be reused."""
     from .. import explore as EXPL
+    from .. import idea_origin as IO
     from .. import org as ORG
     from .. import org_write as OW
 
     idea_id, passed = record["idea_id"], record["passed"]
-    marker = f"[postmerge {state['id']} {record['key']}]"
+    origin = IO.postmerge_check(state["id"], record["key"])
     spec_id = state.get("spec_id") or (state.get("spec") or {}).get("id")
     reason = " ".join(
         f"post-merge check {record['key']} of {spec_id} passed {passed['date']}: "
         f"{state['spec']['rel_path']}, section \"{PM.HEADING}\", on {passed['ref']}".split())
-    other = f"{idea_id} not closed: no idea with this id carries {marker}"
+    other = f"{idea_id} not closed: no idea with this id carries :ORIGIN: {origin}"
+    IO.backfill(cfg)        # SPEC-0857: unmarked ideas are not judged; a failure is a failed close
     with OW.org_write_lock(cfg):                    # the entry checked is the entry written
         ORG.invalidate_tasks_cache()
         try:
@@ -560,7 +570,7 @@ def _close_check_idea(cfg, state: dict, record: dict) -> str | None:
             if any(t.id == idea_id for t in ORG.load_tasks(cfg)):
                 raise                                       # a duplicated id: a failed close
             return other                                    # no such idea
-        if task.id != idea_id or marker not in (task.heading or ""):
+        if task.id != idea_id or task.properties.get(IO.PROPERTY) != origin:
             return other
         if store.list_campaigns(cfg, idea_id=idea_id):
             return None

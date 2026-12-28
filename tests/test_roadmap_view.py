@@ -750,17 +750,21 @@ def test_unbuilt_ideas_keep_an_epic_from_closing(cfg):
     spec(cfg, 2, "done", parent=S(1))
     mine = {"EPIC": S(1)}
     ideas((7, "IDEA", "by the Breakdown", {}), (8, "INCUBATE", "by its epic", mine),
-          (9, "IDEA", "nwfug:C-1 [SPEC-0002] review follow-ups", mine),
+          (9, "IDEA", "leftovers, retitled by hand", {**mine, "ORIGIN": "review-leftover C-1"}),
           (10, "SPECCED", "built", {**mine, "SPEC": S(2)}), (11, "IDEA", "another", {"EPIC": S(5)}))
     row = epic()
     assert row["parts"]["open_ideas"] == ["IDEA-7", "IDEA-8"] and not row["parts"]["closable"]
     assert row["section"] == "open_projects" and row["action"] is None
     assert RV.action_blocker(cfg, row, "close") \
         == f"{S(1)} has ideas that are not built: IDEA-7, IDEA-8"
-    ideas((7, "DONE_IDEA", "by the Breakdown", {}), (9, "IDEA", "nwfug:C-1 x", mine))
+    follow = (9, "IDEA", "nwfug:C-1 x", {**mine, "ORIGIN": "review-leftover C-1"})
+    ideas((7, "DONE_IDEA", "by the Breakdown", {}), follow)
     row = epic()
     assert row["parts"]["closable"] and "open_ideas" not in row["parts"]
     assert row["section"] == "to_close" and row["action"]["kind"] == "close"
+    # SPEC-0857: a title marker without `:ORIGIN:` is an ordinary idea
+    ideas((7, "DONE_IDEA", "by the Breakdown", {}), follow, (12, "IDEA", "nwfug:C-2 x", mine))
+    assert epic()["parts"]["open_ideas"] == ["IDEA-12"]
 
 
 @pytest.mark.parametrize("link", ["supersedes", "superseded_by"])

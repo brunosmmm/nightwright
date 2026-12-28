@@ -2,8 +2,9 @@
 
 At the close step the advisory and waived findings of a campaign that passed review are filed,
 idempotently and without ever blocking the merge, as ONE grouped idea per campaign: a checklist
-with one `nwfu:<key12>` line per finding, found again through the heading marker
-`nwfug:<campaign id>`. A finding's `key` (stable across loops: spec id + normalized title +
+with one `nwfu:<key12>` line per finding, found again through its `:ORIGIN:`
+(`review-leftover <campaign id>`, SPEC-0857; the heading carries `nwfug:<campaign id>` for people
+to read). A finding's `key` (stable across loops: spec id + normalized title +
 cited files) is what carry-over, the `followup` ledger event and the checklist line use. A
 finding the review triager sorted `later` is always filed, whatever `review.followups`,
 `followup_nits` and `followups_max` say (SPEC-0688). Pure
@@ -22,6 +23,7 @@ from orgparse.node import OrgEnv
 
 from ..spec_links import NONE, link_value, split_ref
 from .. import explore as EX
+from .. import idea_origin as IO
 from .. import org as ORG
 from .. import org_write as OW
 from ..rules import INTERNAL_PROJECT
@@ -34,34 +36,34 @@ GROUP_MARKER = "nwfug:"                                     # does not contain M
 # SPEC-0330: ideas filed before the wt -> nightwright rename carry `wtfu:` / `wtfug:`; readers
 # match both, writers use the `nw` spelling only.
 LEGACY_MARKER, LEGACY_GROUP_MARKER = "wtfu:", "wtfug:"
-GROUP_MARKERS = (GROUP_MARKER, LEGACY_GROUP_MARKER)
 
 
-def is_follow_up(title: str) -> bool:
-    """An idea the review filed itself: its heading starts with a marker."""
-    return title.startswith((MARKER, LEGACY_MARKER, *GROUP_MARKERS))
-def follow_up_kind(title: str) -> str | None:
-    """SPEC-0818: what kind of automatic follow-up the heading of an idea says it is, from the
-    markers its filer writes; None for any other idea."""
+def is_follow_up(origin) -> bool:
+    """An idea the review filed itself: `origin`, its `:ORIGIN:` value, says so (SPEC-0857)."""
+    return IO.class_of(origin) == IO.REVIEW_LEFTOVER
+
+
+_KINDS = {IO.POSTMERGE_CHECK: "post-merge check", IO.CHECK_FAILED: "failed post-merge check",
+          IO.REVIEW_LEFTOVER: "review follow-up"}
+
+
+def follow_up_kind(origin, title: str) -> str | None:
+    """SPEC-0818: what kind of automatic follow-up an idea is, from its `:ORIGIN:` value
+    (SPEC-0857); a repeated-failure bug has none and is known by its `title`. None for any other
+    idea."""
     from .repeats import PREFIX                             # repeats imports this module
-    title = (title or "").rstrip()
-    if _POSTMERGE_RE.search(title):
-        return "post-merge check"
-    if _CHECKFAIL_RE.search(title):
-        return "failed post-merge check"
-    if is_follow_up(title):
-        return "review follow-up"
-    return "repeated-failure bug" if PREFIX in title else None
+    if kind := _KINDS.get(IO.class_of(origin)):
+        return kind
+    return "repeated-failure bug" if PREFIX in (title or "") else None
 
 
-_POSTMERGE_RE = re.compile(r"\[postmerge \S+ AC\d+\]$")
-_CHECKFAIL_RE = re.compile(r"\[checkfail \S+ AC\d+\]$")
 TITLE_MAX, DETAIL_MAX, SLOT_MAX, FILES_MAX = 120, 200, 80, 5
 FILED_SEVERITIES = ("major", "minor")
 
 _RANK = {s: i for i, s in enumerate(SEVERITIES)}          # lower = more severe
 _LINE_RE = re.compile(r"^- \[[ Xx]\] (?:nw|wt)fu:([0-9a-f]{12})\b", re.M)   # a checklist line
 _OVERFLOW_RE = re.compile(r"^- \+\d+ more findings not listed")
+_KEY_RE = re.compile(r"[0-9a-f]{12}")                  # a single's `:ORIGIN:` token
 _SINGLE_RE = re.compile(r"^(?:nw|wt)fu:([0-9a-f]{12}) \[(SPEC-\d{4})\] (.+)$")   # a legacy single
 
 
@@ -166,6 +168,18 @@ def find_marker(cfg, marker: str, *, open_only=False) -> str | None:
     """The `:ID:` of the idea whose headline contains `marker`, looked up in the ideas file
     and its archive through the org reader; None when absent. With `open_only` (SPEC-0266) a
     closed idea counts as absent and only the ideas file is read."""
+    spellings = (marker, legacy_marker(marker))
+    return _find_node(cfg, lambda node: any(m in (node.heading or "") for m in spellings),
+                      marker, open_only=open_only)
+
+
+def find_origin(cfg, value: str) -> str | None:
+    """SPEC-0857: the `:ID:` of the open idea whose `:ORIGIN:` is `value`, in the ideas file."""
+    return _find_node(cfg, lambda node: node.properties.get(IO.PROPERTY) == value, value,
+                      open_only=True)
+
+
+def _find_node(cfg, matches, what: str, *, open_only: bool) -> str | None:
     todos, dones = ORG._split_keywords(cfg.get("org_idea_keywords") or [
         "IDEA", "INCUBATE", "SPECCED", "|", "PROMOTED", "EXPORTED", "SHIPPED", "DROPPED"])
     paths = [os.path.expanduser(cfg["org_ideas_file"])]
@@ -178,10 +192,10 @@ def find_marker(cfg, marker: str, *, open_only=False) -> str | None:
         for node in root[1:]:
             if open_only and node.todo in dones:
                 continue
-            if any(m in (node.heading or "") for m in (marker, legacy_marker(marker))):
+            if matches(node):
                 idea_id = node.properties.get("ID")
                 if not idea_id:                             # cannot adopt it; never double-file
-                    raise ValueError(f"idea {marker} at {path}:{node.linenumber} has no :ID:")
+                    raise ValueError(f"idea {what} at {path}:{node.linenumber} has no :ID:")
                 return idea_id
     return None
 
@@ -238,14 +252,13 @@ def _group_task(cfg, idea_id: str):
     return OW.resolve_selector(cfg, idea_id)
 
 
-def open_group_keys(cfg, spec_id, *, exclude=None) -> dict:
-    """`{key12: idea_id}` of the checklist lines of every open grouped idea of `spec_id`
-    (`nwfug:` in the heading, an active state), except the idea `exclude`. Only the ideas file
-    is read: an archived idea is closed by construction."""
+def open_group_keys(cfg, *, exclude=None) -> dict:
+    """`{key12: idea_id}` of the checklist lines of every open review leftover idea (its
+    `:ORIGIN:`), except the idea `exclude`. A finding key already includes the spec id
+    (SPEC-0857). Only the ideas file is read: an archived idea is closed by construction."""
     out: dict = {}
     for t in ORG.load_tasks(cfg):
-        if (not t.is_idea or t.is_done or not any(m in t.heading for m in GROUP_MARKERS)
-                or f"[{spec_id}]" not in t.heading):
+        if not t.is_idea or t.is_done or not is_follow_up(t.properties.get(IO.PROPERTY)):
             continue
         idea_id = t.properties.get("ID")
         if not idea_id or idea_id == exclude:
@@ -255,11 +268,12 @@ def open_group_keys(cfg, spec_id, *, exclude=None) -> dict:
     return out
 
 
-def _open_group(cfg, marker: str) -> tuple:
-    """`(idea_id, Task)` of the open (active) idea whose heading contains `marker`, else
+def _open_group(cfg, value: str) -> tuple:
+    """`(idea_id, Task)` of the open (active) idea whose `:ORIGIN:` is `value`, else
     `(None, None)`; a closed group is never a migration target."""
     for t in ORG.load_tasks(cfg):
-        if t.is_idea and not t.is_done and marker in t.heading and t.properties.get("ID"):
+        if (t.is_idea and not t.is_done and t.properties.get(IO.PROPERTY) == value
+                and t.properties.get("ID")):
             return t.properties["ID"], t
     return None, None
 
@@ -370,9 +384,11 @@ def _file(cfg, state, profile, events, summary, pending, items=None) -> None:
 
     # SPEC-0266: the group read-modify-write runs under the (re-entrant) org lock, so another
     # writer's Summary edit waits for it instead of being overwritten with a stale copy
+    IO.backfill(cfg)            # SPEC-0857: before the lock; a failure leaves them all unfiled
+    mine = IO.review_leftover(cid)
     with OW.org_write_lock(cfg):
         # adopt an open own group (crash after add_idea); a closed one counts as absent
-        own = find_marker(cfg, f"{GROUP_MARKER}{cid}", open_only=True)
+        own = find_origin(cfg, mine)
         own_task = _group_task(cfg, own) if own else None
         own_text = EX.read_idea_enrichment(cfg, own_task)["summary"] if own else ""
         own_keys = summary_keys(own_text)
@@ -385,7 +401,7 @@ def _file(cfg, state, profile, events, summary, pending, items=None) -> None:
         recovered_keys = {e["key"][:12] for e in recovered}
 
         if left:                                            # 3: listed in another open group
-            elsewhere = open_group_keys(cfg, spec_id, exclude=own)
+            elsewhere = open_group_keys(cfg, exclude=own)
             for e in [e for e in left if e["key"][:12] in elsewhere]:
                 report(e, elsewhere[e["key"][:12]])
             left = [e for e in left if e["key"][:12] not in elsewhere]
@@ -411,15 +427,15 @@ def _file(cfg, state, profile, events, summary, pending, items=None) -> None:
         try:                                                # 5: write the group
             group = own
             if group is None:
-                _, headline, group = OW.add_idea(
+                _, _, group = OW.add_idea(
                     cfg, group_title(cid, spec_id, 0),
                     project=state.get("project") or INTERNAL_PROJECT,      # SPEC-0849
                     epic=bare_epic(cfg, parent_epic(state), state.get("project")) or NONE,
-                    kind="improvement")
+                    kind="improvement", origin=mine)
                 summary["idea_id"] = group
-                if f"{GROUP_MARKER}{cid}" not in (headline or ""):
-                    events.append(_note(f"follow-up group {group}: headline lost its "
-                                        f"{GROUP_MARKER}{cid} marker"))
+                if find_origin(cfg, mine) != group:
+                    events.append(_note(f"follow-up group {group}: not found by its "
+                                        f":ORIGIN: {mine}"))
             lines = [ln for ln in own_text.splitlines() if not _OVERFLOW_RE.match(ln)]
             lines += [checklist_line(spec_id, e) for e in kept if e["key"][:12] not in own_keys]
             if capped:
@@ -458,19 +474,23 @@ def group_legacy(cfg, *, apply: bool) -> dict:
     `nw.ideas.group_followups.v1` report; without `apply` nothing is written. Migrated lines
     (`nwfu:<key12> <rest of heading> (was IDEA-NNN)`) differ in shape from filer lines on
     purpose: dedup reads only the key12 token."""
+    IO.backfill(cfg)                                        # SPEC-0857
     ORG.invalidate_tasks_cache()
     by_spec: dict = {}
     for t in sorted((t for t in ORG.load_tasks(cfg) if t.is_idea and not t.is_done),
                     key=_idea_order):
+        origin = IO.parse(t.properties.get(IO.PROPERTY))
+        single = bool(origin and origin.cls == IO.REVIEW_LEFTOVER
+                      and _KEY_RE.fullmatch(origin.ref))           # not a group's token
         m = _SINGLE_RE.match(t.heading)
-        if m and t.properties.get("ID"):
+        if single and m and t.properties.get("ID"):
             by_spec.setdefault(m.group(2), []).append((t, m.group(1), m.group(3)))
     groups = []
     for spec_id in sorted(by_spec):
         singles = by_spec[spec_id]
         token = f"legacy-{spec_id}"
-        target, target_task = _open_group(cfg, f"{GROUP_MARKER}{token}")
-        listed = open_group_keys(cfg, spec_id)              # includes the target
+        target, target_task = _open_group(cfg, IO.review_leftover(token))
+        listed = open_group_keys(cfg)                       # includes the target
         text = EX.read_idea_enrichment(cfg, target_task)["summary"] if target else ""
         lines, new_keys, fold = [], set(summary_keys(text)), {}
         for t, key, rest in singles:
@@ -506,7 +526,7 @@ def _apply_group(cfg, g: dict) -> None:
         own = (first.properties.get("PROJECT") or "").strip()
         _, _, group = OW.add_idea(cfg, group_title(token, spec_id, 0),
                                   project=own or INTERNAL_PROJECT, epic=first.epic or NONE,
-                                  kind="improvement")
+                                  kind="improvement", origin=IO.review_leftover(token))
     if group is not None:                                   # also repairs a crashed retitle
         text = "\n".join([*g["_text"].splitlines(), *g["lines"]]).strip()
         if text != g["_text"].strip():

@@ -2,7 +2,7 @@
 id: SPEC-0857
 title: "Generated ideas get an :ORIGIN: field that nw's decisions read"
 short_title: "Mark generated ideas"
-status: accepted
+status: in-progress
 owner: user
 kind: feature
 created: 2026-12-28
@@ -145,6 +145,19 @@ Taking a campaign's idea snapshot does not run the backfill. While the done file
 snapshot omits the `origin` key, so the markers of its heading decide. This also keeps a command run
 next to a not yet restarted runner from declaring the backfill done.
 
+### As shipped
+
+Built to the Design. Details it did not fix:
+
+- `open_group_keys(cfg, *, exclude=None)` no longer takes a spec id. Its test
+  (`test_open_group_keys_reads_every_open_review_leftover`) now expects the other spec's group too.
+- The backfill reads each file with the idea keywords (`org_idea_keywords`, else the built-in
+  list), as `find_marker` does.
+- The runner journals `idea_origin_backfill` (only when it marked something) and
+  `idea_origin_backfill_failed`.
+- `nw idea show --json` has `origin` too, once the backfill has run, because the snapshot comes
+  from the same payload.
+
 ## Alternatives considered
 
 - **A tag** — tags are free text that anyone changes; the human asked for a field.
@@ -155,25 +168,25 @@ next to a not yet restarted runner from declaring the backfill done.
 
 ## Acceptance criteria
 
-- [ ] A newly filed post-merge check idea, failed-check bug and review leftover group each carry the
+- [x] A newly filed post-merge check idea, failed-check bug and review leftover group each carry the
       `:ORIGIN:` value of the table; an idea captured with `nw idea add` carries none, even when its
       text holds a marker.
-- [ ] With the title of a check idea replaced by hand, a passed result still closes it, a wait on
+- [x] With the title of a check idea replaced by hand, a passed result still closes it, a wait on
       that idea is met, and no second check idea or failed-check bug is filed for the same record.
-- [ ] With the title of a review group replaced by hand, further findings of its campaign go to the
+- [x] With the title of a review group replaced by hand, further findings of its campaign go to the
       same idea, it is still classified as a review follow-up, and another campaign of the same spec
       does not file its findings again.
-- [ ] A repeated-failure bug, which has a heading marker and no `:ORIGIN:`, is still found and not
+- [x] A repeated-failure bug, which has a heading marker and no `:ORIGIN:`, is still found and not
       filed a second time.
-- [ ] An idea with a generated-idea marker in its title and no `:ORIGIN:` is treated as `none` by
+- [x] An idea with a generated-idea marker in its title and no `:ORIGIN:` is treated as `none` by
       the SPEC-0818 wait rule (for a snapshot that has the `origin` key), `nw queue suggest` and the
       roadmap filters.
-- [ ] A campaign snapshot stored without the `origin` key is classified by its stored heading.
-- [ ] The backfill gives marked ideas in the ideas file, a rotated file and the archive their value,
+- [x] A campaign snapshot stored without the `origin` key is classified by its stored heading.
+- [x] The backfill gives marked ideas in the ideas file, a rotated file and the archive their value,
       leaves `:UPDATED:` and all other ideas unchanged, and a second run writes nothing.
-- [ ] A runner start runs the backfill once; a failing backfill does not stop the runner and is
+- [x] A runner start runs the backfill once; a failing backfill does not stop the runner and is
       tried again.
-- [ ] While the done file is absent and the backfill fails, no check record is marked closed, no
+- [x] While the done file is absent and the backfill fails, no check record is marked closed, no
       check idea, failed-check bug or review group is filed, and a new campaign snapshot has no
       `origin` key.
 - [ ] (post-merge) The live ideas are marked. Check: `<data_dir>/idea-origin-backfill.done` exists,
@@ -201,6 +214,37 @@ next to a not yet restarted runner from declaring the backfill done.
 - **Manual verification:** none before merge.
 - **Regression guard:** the named files above and the project's gates pass.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q` on the files added or changed, all passing: `tests/test_idea_origin.py`,
+`test_postmerge_checks.py`, `test_ideas_group_followups.py`, `test_followup_waits.py`,
+`test_queue_suggest.py`, `test_queue_suggest_cleanup.py`, `test_queue_suggest_integration.py`,
+`test_roadmap_map.py`, `test_roadmap_view.py`, `test_agentic_review_triage.py`,
+`test_agentic_remainders.py`, `test_agentic_queue.py`, `test_idea_after.py`,
+`test_split_parts.py`. `python3 tools/test_tiers.py --check` exits 0. The affected tests were left
+to gating.
+
+- AC1: `tests/test_postmerge_checks.py::test_followups_are_captured_once_and_retried`,
+  `::test_a_failed_line_on_base_files_one_bug_and_holds_nothing`,
+  `tests/test_ideas_group_followups.py::test_a_group_with_a_replaced_title_takes_its_campaigns_further_findings`,
+  `tests/test_idea_origin.py::test_add_idea_writes_the_origin_only_when_it_is_given`
+- AC2: `tests/test_postmerge_checks.py::test_a_check_idea_with_a_replaced_title_is_closed_and_waited_on`,
+  `::test_a_failed_check_bug_with_replaced_titles_is_not_filed_twice`
+- AC3: `tests/test_ideas_group_followups.py::test_a_group_with_a_replaced_title_takes_its_campaigns_further_findings`
+- AC4: `tests/test_idea_origin.py::test_the_heading_lookup_of_repeated_failure_bugs_needs_no_origin`
+- AC5: `tests/test_followup_waits.py::test_a_stored_snapshot_decides`, `::test_the_kinds`,
+  `tests/test_queue_suggest.py::test_candidate_filters`,
+  `tests/test_roadmap_map.py::test_a_review_follow_up_is_an_item_only_with_a_wait`,
+  `tests/test_roadmap_view.py::test_unbuilt_ideas_keep_an_epic_from_closing`,
+  `tests/test_agentic_remainders.py::test_the_writer_sees_the_ideas_filed_next_to_its_own`
+- AC6: `tests/test_followup_waits.py::test_a_stored_snapshot_decides`
+- AC7: `tests/test_idea_origin.py::test_the_backfill_marks_the_ideas_of_all_ideas_files_once`
+- AC8: `tests/test_idea_origin.py::test_a_runner_start_runs_the_backfill_once_and_goes_on_when_it_fails`
+- AC9: `tests/test_postmerge_checks.py::test_no_check_idea_is_filed_while_the_backfill_fails`,
+  `::test_nothing_is_closed_or_filed_on_a_result_while_the_backfill_fails`,
+  `tests/test_ideas_group_followups.py::test_no_group_is_filed_while_the_backfill_fails`,
+  `tests/test_idea_origin.py::test_a_snapshot_has_no_origin_key_until_the_backfill_has_run`
+
 ## Rollout / migration
 
 The merge restarts the runner, and its start runs the backfill. A host without a runner runs
@@ -225,10 +269,10 @@ The merge restarts the runner, and its start runs the backfill. A host without a
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

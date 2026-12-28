@@ -9,6 +9,7 @@ import pytest
 from click.testing import CliRunner
 
 from nightwright import explore as EXPL
+from nightwright import idea_origin as IO
 from nightwright import org as ORG
 from nightwright import org_write as OW
 from nightwright.agentic import queue as Q
@@ -224,9 +225,11 @@ def test_stored_junk_value_is_cleared(env):
 
 # ---- the idea of a passed post-merge check (SPEC-0810) ------------------------------------------
 
-def check_idea(cfg, passed=True, marker="[postmerge C1 AC2]"):
+def check_idea(cfg, passed=True, marker="[postmerge C1 AC2]", title_only=False):
     """A check idea and the MERGED campaign `C1` whose record names it."""
-    iid = OW.add_idea(cfg, f"Run post-merge check AC2 of SPEC-0001 {marker}")[2]
+    title = f"Run post-merge check AC2 of SPEC-0001 {marker}"
+    origin = None if title_only else IO.from_heading(title)
+    iid = OW.add_idea(cfg, title, origin=origin)[2]
     record = {"key": "AC2", "idea_id": iid}
     if passed:
         record["passed"] = {"date": "2026-12-27", "ref": "main"}
@@ -278,9 +281,11 @@ def test_wait_without_a_passed_record_is_unchanged(env, live):
     assert not ok and why.startswith(f"waiting on {iid} (after: ")
 
 
-@pytest.mark.parametrize("marker", ["", "[postmerge C9 AC2]", "[postmerge C1 AC3]"])
-def test_wait_ignores_a_passed_record_of_a_reused_id(env, marker):
+@pytest.mark.parametrize("marker,title_only", [
+    ("", False), ("[postmerge C9 AC2]", False), ("[postmerge C1 AC3]", False),
+    ("[postmerge C1 AC2]", True)])                  # SPEC-0857: the title alone names nothing
+def test_wait_ignores_a_passed_record_of_a_reused_id(env, marker, title_only):
     cfg = env[0]
-    iid = check_idea(cfg, marker=marker)
+    iid = check_idea(cfg, marker=marker, title_only=title_only)
     ok, why = met(cfg, iid)
     assert not ok and why == f"waiting on {iid} (after: no campaign queued for {iid})"

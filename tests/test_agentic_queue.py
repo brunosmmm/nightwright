@@ -1268,6 +1268,7 @@ def test_close_row_reports_capped_and_distinct_ids_over_two_groups(opened, monke
     cfg, cid, ctx = opened
     cfg["agentic"]["profiles"]["balanced"]["review"] = {"followups_max": 1}
     other = FU.OW.add_idea(cfg, FU.group_title("SPEC-0001-20261025-bbbb", "SPEC-0001", 1),
+                           origin="review-leftover SPEC-0001-20261025-bbbb",
                            kind="improvement")[2]
     key = FU.make_entry("SPEC-0001", _adv("minor", "elsewhere", files=["e.py"]), "advisory")["key"]
     FU.EX.set_summary(cfg, other, f"- [ ] nwfu:{key[:12]} minor x: y")

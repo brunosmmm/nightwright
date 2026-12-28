@@ -547,6 +547,7 @@ from zoneinfo import ZoneInfo
 
 from nightwright import org as ORG
 from nightwright import explore as EX
+from nightwright import idea_origin as IO
 from nightwright import org_write as OW
 from nightwright.agentic import followups as FU
 from nightwright.agentic import store as S
@@ -621,7 +622,7 @@ def capped_profile(n):
 def seed_group(cfg, token, keys, spec=SPEC, close=False):
     """An existing grouped idea (another campaign's, or `legacy-<SPEC>`) listing `keys`."""
     _, _, idea_id = OW.add_idea(cfg, FU.group_title(token, spec, len(keys)),
-                                kind="improvement")
+                                kind="improvement", origin=IO.review_leftover(token))
     EX.set_summary(cfg, idea_id, "\n".join(f"- [ ] nwfu:{k} minor x: y" for k in keys))
     if close:
         EX.close_idea(cfg, idea_id, "drop", reason="done")
@@ -820,17 +821,23 @@ def test_cap_zero_means_no_cap(tmp_path):
     assert len(body(cfg, group_of(cfg)).splitlines()) == 5
 
 
-def test_open_group_keys_reads_open_groups_of_the_spec_only(tmp_path):                # AC4
+def test_open_group_keys_reads_every_open_review_leftover(tmp_path):                  # AC4
     cfg = fu_cfg(tmp_path)
     other = seed_group(cfg, "SPEC-0207-20261025-bbbb", ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
     legacy = seed_group(cfg, f"legacy-{SPEC}", ["cccccccccccc"])
     seed_group(cfg, "SPEC-0207-20261025-cccc", ["dddddddddddd"], close=True)
-    seed_group(cfg, "SPEC-0001-20261025-dddd", ["eeeeeeeeeeee"], spec="SPEC-0001")
-    OW.add_idea(cfg, f"nwfu:ffffffffffff [{SPEC}] a single, not a group", kind="improvement")
-    got = FU.open_group_keys(cfg, SPEC)
-    assert got == {"aaaaaaaaaaaa": other, "bbbbbbbbbbbb": other, "cccccccccccc": legacy}
-    assert FU.open_group_keys(cfg, SPEC, exclude=other) == {"cccccccccccc": legacy}
-    assert FU.open_group_keys(cfg, "SPEC-0999") == {}
+    # SPEC-0857: no `[<spec>]` filter, a finding key already includes the spec id
+    far = seed_group(cfg, "SPEC-0001-20261025-dddd", ["eeeeeeeeeeee"], spec="SPEC-0001")
+    OW.add_idea(cfg, f"nwfu:ffffffffffff [{SPEC}] a single, not a group", kind="improvement",
+                origin=IO.review_leftover("ffffffffffff"))
+    plain = OW.add_idea(cfg, FU.group_title("c9", SPEC, 1))[2]       # a marker, no `:ORIGIN:`
+    EX.set_summary(cfg, plain, "- [ ] nwfu:999999999999 minor x: y")
+    got = FU.open_group_keys(cfg)
+    assert got == {"aaaaaaaaaaaa": other, "bbbbbbbbbbbb": other, "cccccccccccc": legacy,
+                   "eeeeeeeeeeee": far}
+    assert FU.open_group_keys(cfg, exclude=other) == {"cccccccccccc": legacy,
+                                                      "eeeeeeeeeeee": far}
+
 
 
 def test_finding_listed_in_another_open_group_gets_no_line(tmp_path):                # AC4
@@ -1066,7 +1073,7 @@ def test_capture_error_is_unfiled_then_a_rerun_files_without_duplicates(tmp_path
 def test_non_oserror_from_the_org_layer_never_escapes(tmp_path, monkeypatch):
     cfg = fu_cfg(tmp_path)
     st = fu_state(tmp_path, [adv("minor", "one")])
-    monkeypatch.setattr(FU, "find_marker",
+    monkeypatch.setattr(FU, "find_origin",
                         lambda *a, **k: (_ for _ in ()).throw(KeyError("boom")))
     summary = file_now(cfg, st)
     assert summary["filed"] == [] and summary["unfiled"][0]["error"] == "KeyError('boom')"
@@ -1089,18 +1096,18 @@ def test_group_without_an_id_is_not_adopted_and_not_duplicated(tmp_path):
     assert open(cfg["org_ideas_file"]).read().count(f"nwfug:{CID}") == 1
 
 
-def test_headline_without_the_marker_adds_a_note_but_still_records(tmp_path, monkeypatch):
+def test_a_group_filed_without_its_origin_adds_a_note_but_still_records(tmp_path, monkeypatch):
     cfg = fu_cfg(tmp_path)
     real = OW.add_idea
 
     def lossy(cfg_, text, **kw):
-        path, headline, idea_id = real(cfg_, text, **kw)
-        return path, "* IDEA mangled", idea_id
+        kw.pop("origin")
+        return real(cfg_, text, **kw)
 
     monkeypatch.setattr(OW, "add_idea", lossy)
     events, summary = FU.file_followups(cfg, fu_state(tmp_path, [adv("minor")]), BAL)
     assert [e[0] for e in events] == ["note", "followup"]
-    assert f"lost its {FU.GROUP_MARKER}" in events[0][1]["text"]
+    assert f"not found by its :ORIGIN: review-leftover {CID}" in events[0][1]["text"]
     assert len(summary["filed"]) == 1 and summary["unfiled"] == []
 
 

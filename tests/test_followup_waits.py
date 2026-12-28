@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from click.testing import CliRunner
 
+from nightwright import idea_origin as IO
 from nightwright import org as ORG
 from nightwright import org_write as OW
 from nightwright.agentic import close as CL
@@ -39,19 +40,62 @@ ROOT = Path(__file__).resolve().parents[1]
 POSTMERGE = "Run post-merge check AC8 of SPEC-0001 [postmerge SPEC-0001-20261226-abcd AC8]"
 
 
-@pytest.mark.parametrize("title,kind", [
-    (POSTMERGE, "post-merge check"),
-    (FU.group_title("SPEC-0001-20261226-abcd", "SPEC-0001", 2), "review follow-up"),
-    ("nwfu:0123456789ab [SPEC-0001] reviewer: a title", "review follow-up"),
-    ("wtfug:SPEC-0001-20261226-abcd [SPEC-0001] review follow-ups (1 finding)",
-     "review follow-up"),
-    (f"Stage gate doubled: 1s to 9s {RP.marker('demo', 'stage', 'gate')}", "repeated-failure bug"),
-    ("Post-merge check AC8 of SPEC-0001 failed [checkfail SPEC-0001-20261226-abcd AC8]",
-     "failed post-merge check"),
-    ("an ordinary idea about [postmerge] checks", None),
+FCID = "SPEC-0001-20261226-abcd"
+
+
+@pytest.mark.parametrize("origin,title,kind", [
+    (IO.postmerge_check(FCID, "AC8"), "a title replaced by hand", "post-merge check"),
+    (IO.check_failed(FCID, "AC8"), "a title replaced by hand", "failed post-merge check"),
+    (IO.review_leftover(FCID), "a title replaced by hand", "review follow-up"),
+    (IO.review_leftover("0123456789ab"), "a title replaced by hand", "review follow-up"),
+    (None, f"Stage gate doubled: 1s to 9s {RP.marker('demo', 'stage', 'gate')}",
+     "repeated-failure bug"),
+    # SPEC-0857: a title marker without `:ORIGIN:` is an ordinary idea
+    (None, POSTMERGE, None),
+    (None, FU.group_title(FCID, "SPEC-0001", 2), None),
+    (None, "nwfu:0123456789ab [SPEC-0001] reviewer: a title", None),
+    (None, f"Post-merge check AC8 of SPEC-0001 failed [checkfail {FCID} AC8]", None),
+    ("something else", "an ordinary idea", None),
 ])
-def test_the_kinds(title, kind):
-    assert FU.follow_up_kind(title) == kind
+def test_the_kinds(origin, title, kind):
+    assert FU.follow_up_kind(origin, title) == kind
+
+
+def _campaign_of(cfg, idea_id, **snapshot):
+    """An idea campaign of `idea_id` whose stored snapshot is exactly `snapshot`."""
+    st = queued(cfg, idea_id)
+    st["idea"] = {"id": idea_id, **snapshot}
+    store.write_state(cfg, st["id"], st)
+
+
+@pytest.mark.parametrize("snapshot,kind", [
+    ({"origin": None, "heading": POSTMERGE}, None),                     # the key is authoritative
+    ({"origin": IO.postmerge_check(FCID, "AC8"), "heading": "replaced"}, "post-merge check"),
+    ({"heading": POSTMERGE}, "post-merge check"),                       # stored without the key
+    ({"heading": FU.group_title(FCID, "SPEC-0001", 1)}, "review follow-up"),
+    ({"heading": "planned"}, None),
+])
+def test_a_stored_snapshot_decides(env, monkeypatch, snapshot, kind):
+    cfg, _follow, plain = env
+    _campaign_of(cfg, plain, **snapshot)
+
+    def parsed(*_a, **_k):
+        raise AssertionError("the ideas file is not parsed for a snapshot (SPEC-0454)")
+    monkeypatch.setattr(Q, "_idea_task", parsed)
+    assert Q.follow_up_of(cfg, {"ref": plain, "kind": "idea"}) == kind
+
+
+def test_a_new_snapshot_has_the_origin_and_a_refresh_keeps_it(env):
+    cfg, follow, plain = env
+    value = IO.postmerge_check(FCID, "AC8")
+    st = queued(cfg, follow)
+    assert "origin" not in st["idea"]                       # the backfill has not run
+    IO.backfill(cfg)
+    st = queued(cfg, idea(cfg))
+    assert st["idea"]["origin"] is None
+    st["idea"]["origin"] = value                            # not what the idea's property says
+    Q._reset_spec_write(cfg, st)
+    assert st["idea"]["origin"] == value and st["idea"]["heading"] == "planned work"
 
 
 @pytest.fixture
@@ -60,7 +104,7 @@ def env(tmp_path, monkeypatch):
     repo = make_repo(tmp_path)
     cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
     monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
-    follow = OW.add_idea(cfg, POSTMERGE)[2]
+    follow = OW.add_idea(cfg, POSTMERGE, origin=IO.postmerge_check(FCID, "AC8"))[2]
     plain = OW.add_idea(cfg, "an ordinary idea")[2]
     return cfg, follow, plain
 
@@ -171,7 +215,8 @@ def test_a_batch_is_not_refused_for_an_ideas_after(env):
 def test_a_needs_note_on_a_follow_up_still_queues_the_part(tmp_path, monkeypatch):
     w = RemainderWorld(tmp_path, monkeypatch,
                        lines="- unfiled: Part — do it (needs: IDEA-001)")
-    follow = OW.add_idea(w.cfg, POSTMERGE, project="demo")[2]
+    follow = OW.add_idea(w.cfg, POSTMERGE, project="demo",
+                         origin=IO.postmerge_check(FCID, "AC8"))[2]
     assert follow == "IDEA-001"
     w.start()
     [part] = w.parts().values()

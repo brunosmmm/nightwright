@@ -1749,7 +1749,7 @@ def ideas_group_followups_cmd(cfg, apply, as_json):
     from .agentic import followups as FU
     try:
         report = FU.group_legacy(cfg, apply=apply)
-    except ValueError as e:
+    except (OSError, ValueError) as e:                      # the :ORIGIN: backfill writes
         raise click.ClickException(str(e))
     if as_json:
         click.echo(json.dumps(report, indent=2))
@@ -1764,6 +1764,22 @@ def ideas_group_followups_cmd(cfg, apply, as_json):
                       f"\u2192 {target}  ({len(g['lines'])} new lines)", highlight=False)
     console.print(f"{len(report['groups'])} groups, {report['singles']} singles"
                   + ("" if apply else "  \u2014 re-run with --yes"), highlight=False)
+
+
+@ideas_group.command("backfill-origin")
+@click.pass_obj
+def ideas_backfill_origin_cmd(cfg):
+    """Give the ideas filed before :ORIGIN: their value from their title markers, once
+    (SPEC-0857). The queue runner does this when it starts; this is for a host without one."""
+    from . import idea_origin
+    try:
+        marked = idea_origin.backfill(cfg)
+    except (OSError, ValueError) as e:
+        raise click.ClickException(str(e))
+    if marked is None:
+        click.echo("the :ORIGIN: backfill already ran")
+    else:
+        click.echo(f"marked {marked} idea{'' if marked == 1 else 's'} with :ORIGIN:")
 
 
 @ideas_group.command("export")

@@ -928,7 +928,9 @@ def retitle_idea(cfg, selector, new_title):
 
 def idea_show_payload(cfg, task) -> dict:
     """nw.idea.v1 envelope (SPEC-0026 + SPEC-0042 research + SPEC-0044 kind).
-    Omits empty project/spec; always includes resolved `kind`."""
+    Omits empty project/spec; always includes resolved `kind`. `origin` (SPEC-0857) is the
+    `:ORIGIN:` value or null, and is omitted until the backfill has run."""
+    from . import idea_origin
     from .org_write import idea_kind
     from .rules import resolve_research_context
 
@@ -945,6 +947,8 @@ def idea_show_payload(cfg, task) -> dict:
         "question_items": _classify_question_lines(en["questions"]),
         "log": en["log"],
     }
+    if idea_origin.done(cfg):
+        out["origin"] = task.properties.get(idea_origin.PROPERTY) or None
     proj = task.properties.get("PROJECT") or ""
     if proj:
         out["project"] = proj

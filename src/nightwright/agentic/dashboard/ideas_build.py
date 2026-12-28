@@ -184,18 +184,16 @@ def _picture(item, summary) -> dict | None:
     return content and {"source": "sketch", "stage": "sketch", **content}
 
 
-_CHECK_MARKER_RE = re.compile(r"\[postmerge (\S+) (AC\d+)\]")
-
-
 def _postmerge_check(cfg, item) -> list[dict]:
-    """SPEC-0827: the check facts of a check idea, found by the marker in its heading."""
+    """SPEC-0827: the check facts of a check idea, found by its `:ORIGIN:` (SPEC-0857)."""
+    from ... import idea_origin as IO
     from .. import postcheck as PC
     from .. import store
-    m = _CHECK_MARKER_RE.search(item.task.heading or "")
-    if not m:
+    origin = IO.parse(item.task.properties.get(IO.PROPERTY))
+    if not origin or origin.cls != IO.POSTMERGE_CHECK:
         return []
     try:
-        return PC.view(cfg, store.read_state(cfg, m.group(1)), m.group(2))
+        return PC.view(cfg, store.read_state(cfg, origin.ref), origin.key)
     except Exception:                       # noqa: BLE001 - no such campaign: no lines
         return []
 

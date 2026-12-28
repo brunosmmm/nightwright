@@ -172,9 +172,14 @@ the findings are reported `unfiled`.
   are the `nwfu:<key12>` token of the checklist line. The key ignores persona and severity, so a
   finding whose severity or reporters change keeps its key; a reworded title or other cited files
   is a new finding (accepted: a spurious follow-up is cheaper than a lost one).
-- **Listed once.** A finding already listed in another **open** grouped idea of the same spec
-  (including a `legacy-` group) gets no new line; its `followup` event points at that group. A
-  closed group does not suppress filing.
+- **Where it came from.** nw writes `:ORIGIN: review-leftover <token>` on a grouped idea (SPEC-0857)
+  and finds and classifies it by that property; the title markers are for people to read. Post-merge
+  check ideas and failed-check bugs carry `postmerge-check <campaign> ACn` and
+  `check-failed <campaign> ACn` the same way. Ideas filed earlier get the property once, when the
+  queue runner starts (by hand: `nw ideas backfill-origin`).
+- **Listed once.** A finding already listed in another **open** grouped idea (including a
+  `legacy-` group) gets no new line; its `followup` event points at that group. The key includes
+  the spec id, so only the same spec's findings match. A closed group does not suppress filing.
 - **Cap.** `review.followups_max` (integer >= 0, default 10, `0` = no cap) bounds the lines per
   campaign. The findings past the cap are reported as `capped` (no `followup` event, so a re-run
   with a raised cap can still list them) and an overflow line
@@ -183,8 +188,8 @@ the findings are reported `unfiled`.
   findings into `state.review_carry` (de-duplicated by key) and drops every key that is blocking
   in that review, so advisory findings of earlier loops are still filed at the close step.
 - **Idempotent and crash-safe.** A key with a `followup` ledger event is skipped (and still
-  reported). Otherwise the group is looked up by its `nwfug:` marker in the ideas file and its
-  archive and **adopted**: the filer writes add_idea, Summary, title, then the events, and a
+  reported). Otherwise the open group is looked up by its `:ORIGIN:` in the ideas file and
+  **adopted**: the filer writes add_idea, Summary, title, then the events, and a
   re-run appends only the missing lines and recounts the title, so a crash anywhere leaves no
   second idea and no second line.
 - **Ledger and reports.** Each listed finding is a `followup` event

@@ -263,7 +263,7 @@ def _items(m: _Map, rows: dict) -> list[dict]:
     # an automatic review follow-up, which stays in the folded ideas list
     on_map |= {p for p in ideas
                if p in found or (records[p][0]["epic_project"], records[p][0]["epic"]) in m.unfinished
-               and not FU.is_follow_up(m.open_ideas[p[1]].title)}
+               and not FU.is_follow_up(m.open_ideas[p[1]].properties.get("ORIGIN"))}
 
     by_campaign = {row["campaign"]: row for row in rows.values() if row["campaign"]}
     items = {p: _item(m, p, records[p], rows, by_campaign) for p in on_map}
@@ -333,7 +333,8 @@ def _ideas(m: _Map, items: list) -> list[dict]:
         out.append({"id": iid, "project": idea_project(task) or ID.UNKNOWN,
                     "title": title,
                     "explored": explored_count(task) >= 1 or task.state == "INCUBATE",
-                    "follow_up": FU.is_follow_up(task.title), "updated": updated,
+                    "follow_up": FU.is_follow_up(task.properties.get("ORIGIN")),
+                    "updated": updated,
                     **m.action(iid)})
 
     def newest(idea):

@@ -4,6 +4,7 @@ import datetime as dt
 
 import pytest
 
+from nightwright import idea_origin as IO
 from nightwright.agentic import followups as FU
 from nightwright.agentic import metered as M
 from nightwright.agentic import queue as Q
@@ -96,9 +97,11 @@ def test_candidate_filters(tmp_path, monkeypatch):
     keep = idea(cfg, "keep me")
     incubating = idea(cfg, "incubating", state="INCUBATE")
     specced = idea(cfg, "specced elsewhere", state="SPECCED")
-    postmerge = idea(cfg, "check it [postmerge SPEC-0001 AC1]")
-    followup = idea(cfg, f"{FU.MARKER} tidy")
-    checkfail = idea(cfg, "broken [checkfail SPEC-0001 AC1]")
+    postmerge = idea(cfg, "check it", origin=IO.postmerge_check("SPEC-0001", "AC1"))
+    followup = idea(cfg, "tidy", origin=IO.review_leftover("0123456789ab"))
+    checkfail = idea(cfg, "broken", origin=IO.check_failed("SPEC-0001", "AC1"))
+    # SPEC-0857: a title marker without `:ORIGIN:` is an ordinary idea
+    marked = [idea(cfg, "old [postmerge SPEC-0001 AC1]"), idea(cfg, f"{FU.MARKER} old")]
     past = idea(cfg, "had a campaign")
     live = idea(cfg, "has a campaign")
     asked = idea(cfg, "has a question")
@@ -115,13 +118,18 @@ def test_candidate_filters(tmp_path, monkeypatch):
     spec(repo, "0011", extra=f"source_idea: {closed}\n")
     source = idea(cfg, "source of a spec")
     spec(repo, "0012", extra=f"source_idea: {source}\n")
+    # no idea entry: the stored title decides
+    titled = spec(repo, "0013", commit=False)
+    titled.write_text(titled.read_text().replace("Spec 0013", "x [postmerge C AC1]"))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "spec 0013")
     monkeypatch.setattr(S.store, "list_campaigns", lambda cfg, **kw: [
         {"id": "a", "state": "ABANDONED", "idea": {"id": past}},
         {"id": "b", "state": "QUEUED", "idea": {"id": live}}])
     got = candidates(cfg)
-    assert set(got) == {keep, incubating, checkfail, met, "SPEC-0001", "SPEC-0012"}
+    assert set(got) == {keep, incubating, checkfail, met, "SPEC-0001", "SPEC-0012", *marked}
     assert got["SPEC-0012"]["idea_id"] == source
-    assert got[checkfail]["bug"] == 0
+    assert got[checkfail]["bug"] == 0 and "SPEC-0013" not in got
     for gone in (specced, postmerge, followup, past, live, asked, needs, holder, named, source):
         assert gone not in got
     listed = {r["id"] for r in Q.unqueued_view(cfg)["items"]}       # the default is unchanged

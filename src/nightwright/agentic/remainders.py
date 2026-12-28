@@ -234,7 +234,7 @@ def planned_text(cfg, state: dict) -> str | None:
     tasks = [t for t in Q._ideas(cfg)
              if (t.properties.get("PROJECT") or "") == _project(state)
              and t.state in ("IDEA", "INCUBATE", "SPECCED")
-             and Q._canon_id(_id_of(t)) != own and not FU.is_follow_up(t.heading or "")
+             and Q._canon_id(_id_of(t)) != own and not FU.is_follow_up(t.properties.get("ORIGIN"))
              and _linked(state, epic, t)]
     if not tasks:
         return None

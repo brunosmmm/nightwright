@@ -3,6 +3,7 @@ group check's prompt and judging, and the clean-up's place in the list."""
 import pytest
 
 from nightwright import explore as EX
+from nightwright import idea_origin as IO
 from nightwright.agentic import suggest as S
 from nightwright.agentic import suggest_check as C
 from nightwright.agentic import suggest_cleanup as CL
@@ -99,6 +100,7 @@ def env(tmp_path):
 
 
 def follow(cfg, n, files="gates/test.sh", *, summary=None, spec_id="SPEC-0001", **kw):
+    kw.setdefault("origin", IO.review_leftover(f"c{n}"))
     return idea(cfg, title(n, spec_id), summary=summary or line(files, n=n), **kw)
 
 

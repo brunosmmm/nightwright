@@ -17,6 +17,7 @@ import yaml
 from click.testing import CliRunner
 
 from nightwright import explore as EXPL
+from nightwright import idea_origin as IO
 from nightwright import org as ORG
 from nightwright import org_write as OW
 from nightwright import postmerge as PM
@@ -501,6 +502,7 @@ def test_followups_are_captured_once_and_retried(env, tmp_path, monkeypatch):
     [idea] = _ideas(cfg, f"[postmerge {CID} AC2]")
     idea_id = store.read_state(cfg, CID)["deferrals"][0]["idea_id"]
     assert idea.properties["ID"] == idea_id and not idea.properties.get("SPEC")
+    assert idea.properties["ORIGIN"] == f"postmerge-check {CID} AC2"            # SPEC-0857
     assert "watch the next cadence job" in Path(cfg["org_ideas_file"]).read_text()
 
     forgot = store.read_state(cfg, CID)                      # crashed before the id was saved
@@ -1058,10 +1060,12 @@ def test_a_live_campaign_delays_the_close_but_not_the_wait(env, tmp_path, live):
     assert _waits(cfg, idea_id)
 
 
-def test_a_reused_id_without_the_marker_is_not_written(env, tmp_path):
+def test_a_reused_id_without_the_origin_is_not_written(env, tmp_path):
     cfg, root, idea_id = _check_world(env, tmp_path)
     ideas = tmp_path / "ideas.org"
-    ideas.write_text(ideas.read_text().replace(f"[postmerge {CID} AC2]", "something else"))
+    was = ideas.read_text()
+    ideas.write_text(was.replace(f":ORIGIN: postmerge-check {CID} AC2", ":OTHER: x"))
+    assert ideas.read_text() != was
     _commit(root, REL, _result())
     before = _corpus(tmp_path)
     assert AD.settle_postmerge(cfg) == []
@@ -1227,7 +1231,8 @@ def _bugs(cfg):
 def test_a_failed_line_on_base_files_one_bug_and_holds_nothing(env, tmp_path, monkeypatch):
     from nightwright.agentic import followups as FU
     cfg, root, check = _check_world(env, tmp_path)
-    assert FU.follow_up_kind(_idea(cfg, check).heading) == "post-merge check"
+    idea = _idea(cfg, check)
+    assert FU.follow_up_kind(idea.properties["ORIGIN"], idea.heading) == "post-merge check"
     record = _record(cfg)
     st = store.read_state(cfg, CID)
     st["deferrals"][0] = {**record, "closed": True}     # someone else closed the check idea
@@ -1255,8 +1260,9 @@ def test_a_failed_line_on_base_files_one_bug_and_holds_nothing(env, tmp_path, mo
     assert [bug.heading] == [t.heading for t in _ORG_tasks(cfg) if f"[checkfail {CID}" in t.heading]
     assert bug.heading == f"Post-merge check AC2 of SPEC-0001 failed [checkfail {CID} AC2]"
     assert bug.properties["TYPE" if "TYPE" in bug.properties else "KIND"] == "bug"
+    assert bug.properties["ORIGIN"] == f"check-failed {CID} AC2"                # SPEC-0857
     assert bug.properties.get("EPIC") == _idea(cfg, check).properties.get("EPIC")
-    assert FU.follow_up_kind(bug.heading) == "failed post-merge check"
+    assert FU.follow_up_kind(bug.properties["ORIGIN"], bug.heading) == "failed post-merge check"
     log = "".join(_corpus(tmp_path).values())
     assert "Failed 2026-12-27: run 12" in log
     assert [(s["id"], s["state"], s.get("after"), s.get("priority"))
@@ -1582,3 +1588,91 @@ def test_documents_ask_for_the_command_form(path):
     assert "no data and not as a mismatch" in text and "must not print secrets" in text
     if path.endswith("spec_reviewer.md"):
         assert "an agent-form check could be a command" in text
+
+
+# ---- SPEC-0857: `:ORIGIN:` decides, not the title ----------------------------------------------
+
+def _forget(cfg, field):
+    """A crash before the filed id was saved: the next tick looks the idea up."""
+    st = store.read_state(cfg, CID)
+    st["deferrals"][0][field] = None
+    store.write_state(cfg, CID, st)
+
+
+def _generated(cfg, value):
+    return [t for t in _ORG_tasks(cfg) if t.is_idea and t.properties.get("ORIGIN") == value]
+
+
+def test_a_check_idea_with_a_replaced_title_is_closed_and_waited_on(env, tmp_path):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    EXPL.retitle_idea(cfg, idea_id, "watch that job, by hand")
+    _forget(cfg, "idea_id")
+    assert AD.settle_followups(cfg) == []
+    assert _record(cfg)["idea_id"] == idea_id                       # no second check idea
+    assert [t.id for t in _generated(cfg, f"postmerge-check {CID} AC2")] == [idea_id]
+
+    _commit(root, REL, _result())
+    assert AD.settle_postmerge(cfg) == []
+    _assert_closed(cfg, idea_id)
+    assert _waits(cfg, idea_id)
+
+
+def test_a_failed_check_bug_with_replaced_titles_is_not_filed_twice(env, tmp_path):
+    cfg, root, check = _check_world(env, tmp_path)
+    EXPL.retitle_idea(cfg, check, "watch that job, by hand")
+    _commit(root, REL, _result("failed"))
+    assert AD.settle_postmerge(cfg) == []
+    bug = _record(cfg)["bug"]
+    assert _idea(cfg, bug).properties.get("EPIC") == _idea(cfg, check).properties.get("EPIC")
+    EXPL.retitle_idea(cfg, bug, "it broke, by hand")
+    _forget(cfg, "bug")
+    assert AD.settle_postmerge(cfg) == []
+    assert _record(cfg)["bug"] == bug
+    assert [t.id for t in _generated(cfg, f"check-failed {CID} AC2")] == [bug]
+
+
+def _break_backfill(cfg, monkeypatch):
+    """The backfill has not run yet and fails; returns what heals it."""
+    IO.done_path(cfg).unlink(missing_ok=True)
+    real = IO._idea_files
+
+    def boom(_cfg):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(IO, "_idea_files", boom)
+    return lambda: monkeypatch.setattr(IO, "_idea_files", real)
+
+
+def test_no_check_idea_is_filed_while_the_backfill_fails(env, tmp_path, monkeypatch):
+    cfg = env(True)
+    _merged_without_idea(cfg, tmp_path)
+    heal = _break_backfill(cfg, monkeypatch)
+    AD.settle_followups(cfg)
+    AD.settle_followups(cfg)
+    record = _record(cfg)
+    assert record["idea_id"] is None and record["capture_error"] == "disk full"
+    assert _generated(cfg, f"postmerge-check {CID} AC2") == []
+    assert [f["severity"] for f in _events(cfg, "finding")] == ["major"]
+    heal()
+    assert AD.settle_followups(cfg) == []
+    assert len(_generated(cfg, f"postmerge-check {CID} AC2")) == 1
+
+
+@pytest.mark.parametrize("state", ["passed", "failed"])
+def test_nothing_is_closed_or_filed_on_a_result_while_the_backfill_fails(env, tmp_path,
+                                                                        monkeypatch, state):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    heal = _break_backfill(cfg, monkeypatch)
+    _commit(root, REL, _result(state))
+    before = _corpus(tmp_path)
+    AD.settle_postmerge(cfg)
+    AD.settle_postmerge(cfg)
+    record = _record(cfg)
+    assert not record.get("closed") and not record.get("bug") and _corpus(tmp_path) == before
+    assert record["close_error" if state == "passed" else "bug_error"] == "disk full"
+    heal()
+    assert AD.settle_postmerge(cfg) == []
+    if state == "passed":
+        _assert_closed(cfg, idea_id)
+    else:
+        assert len(_generated(cfg, f"check-failed {CID} AC2")) == 1
