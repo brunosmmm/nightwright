@@ -140,6 +140,15 @@ def _no_runner_unit(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_tick_scout(monkeypatch):
+    """SPEC-0823: the order scout's `auto` is on by default, so a tick of any test's queue loop
+    would start a call in a daemon thread that can outlive the test. A test module that needs the
+    tick's call overrides this fixture with one of the same name that does nothing."""
+    from nightwright.agentic import ordering_scout
+    monkeypatch.setattr(ordering_scout, "start", lambda *a, **kw: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_local_memory_scope(monkeypatch):
     """SPEC-0721: no test starts its gates in scopes of the human's systemd user manager; the
     tests of the limit turn it on."""

@@ -62,6 +62,11 @@ def _no_background_order_scout():
     """SPEC-0825: replaces the shared fixture of the same name; these tests run the real `start`."""
 
 
+@pytest.fixture
+def _no_tick_scout():
+    """SPEC-0823: these are the scout's own tests, so the tick's call stays on (conftest)."""
+
+
 @pytest.fixture(autouse=True)
 def _no_leftover_scout():
     """A scout thread may already be running in this process; the thread counts here are of this

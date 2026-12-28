@@ -1,7 +1,7 @@
 ---
 id: SPEC-0823
 title: A test's order scout call no longer outlives it and fails the scout tests
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-28
@@ -88,17 +88,17 @@ released. Runs with hooks are not touched.
 
 ## Acceptance criteria
 
-- [ ] With the suite's default fixtures, a tick of a runner with scout entries missing makes no
+- [x] With the suite's default fixtures, a tick of a runner with scout entries missing makes no
       scout call (`test_the_suite_default_starts_no_scout_call`).
-- [ ] An attached `ClaudeRunner` run whose run folder is removed while its child still runs raises
+- [x] An attached `ClaudeRunner` run whose run folder is removed while its child still runs raises
       `FileNotFoundError` within the test wait bound
       (`test_an_attached_run_ends_when_its_folder_is_removed`).
-- [ ] `tests/test_agentic_exit_paths.py` followed by `tests/test_order_scout_integration.py` in one
+- [x] `tests/test_agentic_exit_paths.py` followed by `tests/test_order_scout_integration.py` in one
       serial process passes with no errors.
-- [ ] The tick tests of `tests/test_order_scout_integration.py` still start scout calls and pass,
+- [x] The tick tests of `tests/test_order_scout_integration.py` still start scout calls and pass,
       and `tests/test_order_scout.py` passes unchanged.
-- [ ] `tests/test_agentic_adopt.py`, which covers runs with hooks, passes unchanged.
-- [ ] `python3 tools/test_tiers.py --check` exits 0.
+- [x] `tests/test_agentic_adopt.py`, which covers runs with hooks, passes unchanged.
+- [x] `python3 tools/test_tiers.py --check` exits 0.
 
 ## Test plan
 
@@ -122,6 +122,41 @@ released. Runs with hooks are not touched.
   passes, and `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none.
 
+### Test record (2026-12-28)
+
+- `uv run pytest -q tests/test_order_scout_leak_integration.py tests/test_order_scout.py tests/test_agentic_adopt.py`:
+  59 passed.
+- `uv run pytest -q -n 0 tests/test_agentic_exit_paths.py tests/test_order_scout_integration.py`:
+  59 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Each new test failed with its piece removed: the conftest patch, the folder check, and the
+  `hooks is None` half of the check.
+- AC1: `tests/test_order_scout_leak_integration.py::test_the_suite_default_starts_no_scout_call`
+- AC2: `tests/test_order_scout_leak_integration.py::test_an_attached_run_ends_when_its_folder_is_removed`
+- AC3: the serial run of the two modules above.
+- AC4: the tick tests (`test_tick_*`) of `tests/test_order_scout_integration.py` and
+  `tests/test_order_scout.py`.
+- AC5: `tests/test_agentic_adopt.py`
+- AC6: the tier check above.
+- The affected tests were left to gating.
+
+### As shipped
+
+The product and fixtures are as designed. The tests differ from the plan in two ways:
+
+- The removed-folder test also waits until the runner is polling in `_wait`, and asserts the new
+  message. Waiting for `child.json` alone let the folder go while the runner was still waiting for
+  the wrapper's claim, which ends in another `FileNotFoundError`, so the test passed without the
+  check.
+- `test_a_run_with_hooks_waits_on_without_its_folder` was added: no existing test failed when the
+  check also applied to runs with hooks.
+
+Merged onto SPEC-0824 / SPEC-0825, which landed first and each replace `ordering_scout.start` in
+`tests/conftest.py` too. All three fixtures are kept, and
+`tests/test_order_scout_integration.py` overrides all three. So removing `_no_tick_scout` alone no
+longer makes `test_the_suite_default_starts_no_scout_call` fail, as the test record above says it
+did on the branch before the merge.
+
 ## Rollout / migration
 
 No data moves and no configuration changes. The runner change takes effect when the runner next
@@ -133,11 +168,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions (the project's gates pass).
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions (the project's gates pass).
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

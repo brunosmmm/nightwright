@@ -842,6 +842,8 @@ class ClaudeRunner:
         while True:
             if hooks and hooks.detached():
                 return DETACHED
+            if hooks is None and not run_dir.is_dir():    # SPEC-0823: else `unclaimed` for ever
+                raise FileNotFoundError(f"the run folder is gone: {run_dir}")
             status = RP.run_status(run_dir)
             if status == "unclaimed" and hooks and hooks.adopt:
                 mode, at = hooks.adopt
