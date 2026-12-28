@@ -2,9 +2,10 @@
 id: SPEC-0813
 title: Count other-repo children in the epic done rule and ledger
 short_title: "Other-repo children in lint and ledger"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1970
 parent: none
 kind: feature
