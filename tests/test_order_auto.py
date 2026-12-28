@@ -717,3 +717,49 @@ def test_undoing_a_drop_restores_the_wait_and_removes_what_it_added(bare, monkey
     (item,) = ST.undo(bare, [change["id"]])["items"]
     assert item["status"] == "undone", item
     assert waits()["IDEA-1606"] == [["idea", "IDEA-1629"]]
+
+
+def test_undo_without_ids_takes_only_the_newest_change(bare, monkeypatch):
+    for n in (1, 2):
+        queued(bare, n)
+    state_facts(monkeypatch, [1, 2], [raise_to(1, 2), raise_to(2, 2)])
+    tick(bare)
+    older, newest = changes(bare)
+    out = json.loads(nw("order", "undo", "--by", "conductor", "--json"))
+    assert [(i["id"], i["status"]) for i in out["items"]] == [(newest["id"], "undone")]
+    assert S.read_state(bare, newest["campaign"])["priority"] == 3
+    assert S.read_state(bare, older["campaign"])["priority"] == 2
+    assert [c["status"] for c in changes(bare)] == ["made", "undone"]
+
+
+@pytest.mark.parametrize("kind", ["add_wait", "drop_wait"])
+def test_a_ticks_own_basis_holds_back_the_reversal_until_the_facts_change(world, monkeypatch,
+                                                                          kind):
+    change = applied(world, kind)
+    target, ref = change["campaign"], change["other"]
+    reversal = drop(target, ref) if kind == "add_wait" else add(target, ref)
+    offered = {**suggested(reversal, "f" * 12), "project": MT, "rule": "stated", "other": ref,
+               "reason": "the reversal"}
+    real = ST.compute
+
+    def compute(cfg, rec, progress=None):
+        got, found = real(cfg, rec, progress=progress)
+        return got, {**found, "suggestions": [offered]}
+
+    monkeypatch.setattr(ST, "compute", compute)
+    had = refs(S.read_state(world.cfg, target))
+
+    def tick_after_a_new_key(priority):
+        """A priority moves the change key and is no part of a wait edit's basis."""
+        before = ST.load(world.cfg)["auto_key"]
+        nw("prioritize", cid(world.cfg, "SPEC-0001"), priority, "--by", "conductor", "--yes")
+        tick(world.cfg)
+        rec = ST.load(world.cfg)
+        assert rec["auto_key"] == rec["key"] != before         # the pass ran
+
+    tick_after_a_new_key("2")
+    assert refs(S.read_state(world.cfg, target)) == had and len(changes(world.cfg)) == 1
+    world.files = {"SPEC-0001": ["src/changed.py"], "SPEC-0002": ["src/b.py"]}
+    tick_after_a_new_key("4")
+    assert refs(S.read_state(world.cfg, target)) == ([] if kind == "add_wait" else [ref])
+    assert [c["id"] for c in changes(world.cfg)] == [change["id"], offered["id"]]

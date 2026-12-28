@@ -312,11 +312,13 @@ change for `undo`.
 - AC7: `::test_a_persons_priority_or_restored_wait_stays`
 - AC8: `::test_a_wait_is_reversed_only_on_changed_facts`,
   `::test_a_priority_is_moved_back_only_on_changed_facts`,
-  `::test_only_the_newest_change_of_a_pair_counts`
+  `::test_only_the_newest_change_of_a_pair_counts`,
+  `::test_a_ticks_own_basis_holds_back_the_reversal_until_the_facts_change`
 - AC9: `::test_a_result_id_is_applied_at_most_once`,
   `::test_only_the_tick_applies_and_a_cli_refresh_does_not_swallow_the_pass`,
   `::test_a_pass_makes_ten_changes_and_the_next_tick_continues`
 - AC10: `::test_an_agents_undo_restores_and_is_never_redone`,
+  `::test_undo_without_ids_takes_only_the_newest_change`,
   `::test_undoing_a_drop_restores_the_wait_and_removes_what_it_added`,
   `::test_undo_refuses_without_writing`,
   `::test_an_undone_or_dismissed_edit_is_not_made_again_under_any_id`
