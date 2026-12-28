@@ -2,10 +2,11 @@
 id: SPEC-0830
 title: "Tell a session that a skill it loaded has changed"
 short_title: "Announce changed skills to sessions"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2019
 parent: none
 tags: [agentic, skills, hooks]
