@@ -2,9 +2,10 @@
 id: SPEC-0855
 title: "Answer a waiting question with buttons in the ntfy notification"
 short_title: Answer buttons on the phone
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 kind: feature
 parent: SPEC-0400
 source_idea: IDEA-2082
