@@ -2,7 +2,7 @@
 id: SPEC-0818
 title: "A follow-up idea never blocks earlier or planned work"
 short_title: "Follow-ups never block work"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -183,31 +183,31 @@ no queued campaign, no wait and no priority. A failure to file is retried on a l
 
 ## Acceptance criteria
 
-- [ ] `follow_up_kind` names each of the four kinds from a heading built by its filer, and returns
+- [x] `follow_up_kind` names each of the four kinds from a heading built by its filer, and returns
       None for an ordinary idea.
-- [ ] `queue add --after` (spec and idea campaigns) and `queue after --add` by a non-human actor
+- [x] `queue add --after` (spec and idea campaigns) and `queue after --add` by a non-human actor
       without `--for-human` are refused, dry run included, with a message naming the ref, the kind
       and the reason, for an idea ref, a campaign ref and a spec ref that lead to a follow-up.
-- [ ] The same commands succeed for the human, and for another actor with `--for-human`; such a wait
+- [x] The same commands succeed for the human, and for another actor with `--for-human`; such a wait
       holds the campaign. This is also so when the idea's `:AFTER:` names the same ref:
       `queue add IDEA-X --after IDEA-F` by the human, with the follow-up IDEA-F in IDEA-X's
       `:AFTER:`, holds the campaign. A wait on an ordinary idea behaves as before.
-- [ ] A follow-up in an idea's `:AFTER:` or in a split remainder's needs note creates no wait: the
+- [x] A follow-up in an idea's `:AFTER:` or in a split remainder's needs note creates no wait: the
       idea or part is still queued, and the ledger or report says why.
-- [ ] A stored wait on a follow-up that the human did not order leaves the campaign ready, sends no
+- [x] A stored wait on a follow-up that the human did not order leaves the campaign ready, sends no
       conductor mail, requires no `depends_on` on the follow-up's spec and counts in none of the
       readers named under *Existing waits*; several ticks write exactly one notice. A split-off part
       wait (SPEC-0744) behaves as before.
-- [ ] No order suggestion proposes a wait on a follow-up, and an ignored wait changes no order
+- [x] No order suggestion proposes a wait on a follow-up, and an ignored wait changes no order
       suggestion (no inherited priority, no move ahead).
-- [ ] The spec writer and spec reviewer prompts hold the two rules.
-- [ ] `spec_lint` errors on a new or changed unfinished spec with a gating sentence about another
+- [x] The spec writer and spec reviewer prompts hold the two rules.
+- [x] `spec_lint` errors on a new or changed unfinished spec with a gating sentence about another
       spec's open check, warns on an unchanged or `done` one, and reports nothing for a plain mention,
       the spec's own check, a passed check or a fenced example. It exits 0 on this repository.
-- [ ] The conductor skill holds the rule, and a campaign parked `implementer_blocked` can be resumed
+- [x] The conductor skill holds the rule, and a campaign parked `implementer_blocked` can be resumed
       to `SPEC_WRITING`: the writer gets the note, and the close's drift check accepts the revised
       spec.
-- [ ] A `failed` line committed on the base files exactly one bug over several ticks and changes no
+- [x] A `failed` line committed on the base files exactly one bug over several ticks and changes no
       queued campaign.
 
 ## Test plan
@@ -228,10 +228,66 @@ no queued campaign, no wait and no priority. A failure to file is retried on a l
 - **Regression guard:** `tests/test_idea_after.py` and `tests/test_agentic_remainders.py` pass; the
   project's gates pass.
 
+### Test record (2026-12-27)
+
+Run: `uv run pytest -q -n 4 tests/test_postmerge_checks.py tests/test_followup_waits.py
+tests/test_idea_after.py tests/test_agentic_remainders.py` (247 passed).
+`python3 tools/spec_lint.py` and `python3 tools/test_tiers.py --check` exit 0. The affected tests
+were left to gating.
+
+In `tests/test_followup_waits.py` unless named otherwise:
+
+- AC1: `::test_the_kinds`;
+  `tests/test_postmerge_checks.py::test_a_failed_line_on_base_files_one_bug_and_holds_nothing`
+- AC2: `::test_an_agent_is_refused_and_a_human_or_for_human_is_not`,
+  `::test_a_spec_campaigns_add_is_refused_and_a_human_or_for_human_is_not`
+- AC3: the two above, `::test_the_commands_after_wins_over_the_ideas_own`,
+  `::test_an_ordinary_wait_is_as_before`
+- AC4: `::test_a_follow_up_in_the_ideas_after_is_left_out_and_said`,
+  `::test_a_batch_is_not_refused_for_an_ideas_after`,
+  `::test_a_needs_note_on_a_follow_up_still_queues_the_part`,
+  `::test_the_dashboard_add_says_what_was_left_out`
+- AC5: `::test_an_unordered_wait_holds_nothing_and_is_noted_once`,
+  `::test_a_human_repeating_an_ignored_wait_orders_it`,
+  `::test_the_spec_need_not_depend_on_an_ignored_follow_up`,
+  `::test_every_other_reader_skips_an_ignored_wait`,
+  `::test_a_target_nothing_can_be_read_of_is_no_follow_up`; split-off part waits:
+  `tests/test_agentic_remainders.py`
+- AC6: `::test_no_suggestion_proposes_a_wait_on_a_follow_up`,
+  `::test_the_order_facts_leave_an_ignored_wait_out`
+- AC7: `::test_the_personas_and_the_conductor_hold_the_rules`
+- AC8: `tests/test_postmerge_checks.py::test_a_gating_sentence_is_found`,
+  `::test_no_gating_sentence`, `::test_lint_errors_on_a_new_unfinished_spec_and_warns_on_the_rest`,
+  `::test_the_lint_run_reports_a_gating_spec`
+- AC9: `::test_the_personas_and_the_conductor_hold_the_rules`,
+  `::test_a_blocked_campaign_resumes_to_spec_writing_and_the_new_text_is_accepted`,
+  `::test_only_a_blocked_rewrite_reopens_the_accepted_spec`,
+  `::test_a_spec_campaigns_revision_keeps_its_own_links`
+- AC10: `tests/test_postmerge_checks.py::test_a_failed_line_on_base_files_one_bug_and_holds_nothing`,
+  `::test_a_bug_whose_log_failed_is_logged_later_and_not_filed_twice`
+
 ## Rollout / migration
 
 No data migration. After the runner restarts, existing waits on follow-ups stop holding their
 campaigns and each gets one notice. A campaign that only waited on one can then start.
+
+### As shipped
+
+Built to the Design, with these additions.
+
+- **A resume to `SPEC_WRITING` did not work as the Design assumed.** An already accepted spec is
+  never reviewed again, so the campaign parked `spec_review_exhausted` and the drift check kept the
+  old copy. A resume of an `implementer_blocked` park to `SPEC_WRITING` now records
+  `spec_reopened`: the rewritten spec is reviewed, and the accept replaces the copy and clears it.
+  No other resume sets it.
+- **A spec campaign has no idea**, so the check of its rewritten spec refused its own
+  `source_idea` and `parent` lines. Its revision now has to keep `source_idea`, `source_request`
+  and `parent` as committed.
+- `steward_questions` also skips ignored waits, and an idea's `:AFTER:` follow-up orders nothing
+  inside a batch add.
+- Two tests in `tests/test_postmerge_checks.py` assumed the old behavior and were changed. A wait
+  on a check idea now needs `for_human` to hold, and a `failed` line now writes the bug, so that
+  case asserts the one bug and an unchanged check idea in place of unchanged org files.
 
 ## Split remainders
 
@@ -239,11 +295,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

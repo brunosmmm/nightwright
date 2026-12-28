@@ -561,6 +561,35 @@ def _done_in(texts, epic) -> bool:
     return False
 
 
+def gating_findings(specs, base=None):
+    """`(errors, warnings)` for the specs that make work depend on another spec's open post-merge
+    check (SPEC-0818). An error for an unfinished spec that is new or changed against `base`."""
+    if not PM:
+        return [], []
+    open_checks = {}
+    for s in specs:
+        keys = {e["key"] for e in PM.entries(s.get("body", "")) if e["state"] != "passed"}
+        if s["id"] and keys:
+            open_checks[s["id"]] = keys
+    if not open_checks:
+        return [], []
+    errors, warnings, old, read = [], [], None, False
+    for s in specs:
+        others = {k: v for k, v in open_checks.items() if k != s["id"]}
+        hits = PM.gating_mentions(s.get("body", ""), others)
+        if not hits:
+            continue
+        if not read:                        # None: no base to judge against, so it only warns
+            old, read = base_specs(base) if base else None, True
+        changed = old is not None and (s["file"] not in old
+                                       or spec_changed(old[s["file"]], s["text"]))
+        out = errors if changed and s["status"] in ACTIVE else warnings
+        out += [f"{s['file']}: {s['id']} depends on {other} {key}, an open post-merge check: "
+                "work never waits on a follow-up (SPEC-0818)"
+                for other, key in dict.fromkeys((o, k) for o, k, _ in hits)]
+    return errors, warnings
+
+
 def validate(specs, base=None, why=None):
     """The problems of `specs`. `base` is the merge base commit link conflicts and the closing of
     an epic are judged against; without it (`why`) they only warn. Warnings go to stderr."""
@@ -713,8 +742,9 @@ def validate(specs, base=None, why=None):
 
     # 14
     errors, warnings = conflict_findings(specs, base, why)
-    problems += errors
-    for line in warnings:
+    gating, gating_warnings = gating_findings(specs, base)          # SPEC-0818
+    problems += errors + gating
+    for line in warnings + gating_warnings:
         print(f"warning: {line}", file=sys.stderr)
 
     # 9 ledger freshness

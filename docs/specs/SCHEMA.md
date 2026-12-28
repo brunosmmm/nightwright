@@ -168,7 +168,16 @@ lines:
 The exception to the done rule: an unticked box passes only if it has the marker and a `pending`
 or `failed` line, and while such a line exists the Definition of done box starting "Acceptance
 criteria" may stay unticked. A `passed` line needs a ticked box, the other two an unticked one.
-Record a result with `nw spec postmerge SPEC-NNNN AC<n> --passed|--failed --evidence "…"`.
+Record a result with `nw spec postmerge SPEC-NNNN AC<n> --passed|--failed --evidence "…"`. A
+`failed` line committed on the base branch files one `bug` idea
+([SPEC-0818](./0818-a-follow-up-idea-must-never-block-earlier-or.md)); it holds no work.
+
+**Work never waits on a follow-up** (SPEC-0818). No spec makes its start, a criterion, a Test plan
+step or a `(needs: …)` note depend on another spec's open post-merge check, unless the human asked
+for that in their own words. Lint reports the clear cases: a sentence that names another spec with
+an open check, with its `AC<n>` or the words `post-merge check`, and a condition such as `only
+after` or `once … passes`. It is an error for a new or changed `draft`, `proposed`, `accepted` or
+`in-progress` spec, else a warning.
 
 ## Split remainders
 

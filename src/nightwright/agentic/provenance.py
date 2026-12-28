@@ -33,6 +33,14 @@ def locked(rec) -> bool:
             or rec.get("source") == SOURCE_IDEA_AFTER)
 
 
+def ordered_wait(rec) -> bool:
+    """SPEC-0818: whether the human ordered this wait. An `:AFTER:` property alone is not an
+    order (agents and filers write it too), nor is a record from before `by`."""
+    rec = rec if isinstance(rec, dict) else {}
+    return bool(rec.get("for_human")) or (rec.get("by") == "human"
+                                          and rec.get("source") == SOURCE_OPTION)
+
+
 def for_human(state: dict) -> bool:
     """SPEC-0749: whether a person ordered this campaign: it has the `ordered` record, or its
     priority or one of its waits was set on a person's behalf (records from before SPEC-0701)."""

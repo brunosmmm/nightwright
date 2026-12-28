@@ -829,8 +829,14 @@ def test_an_unpassed_line_leaves_the_idea_open_until_passed(env, tmp_path, state
     cfg, root, idea_id = _check_world(env, tmp_path)
     _commit(root, REL, _result(state))
     before = _corpus(tmp_path)
+    was = _idea(cfg, idea_id).state
     assert AD.settle_postmerge(cfg) == []
-    assert _corpus(tmp_path) == before and "passed" not in _record(cfg)
+    assert "passed" not in _record(cfg)
+    assert _idea(cfg, idea_id).state == was and was not in ("RESEARCHED", "DROPPED")
+    if state == "pending":
+        assert _corpus(tmp_path) == before
+    else:                                           # SPEC-0818: a failed check files its bug
+        assert len(_bugs(cfg)) == 1
     assert not _waits(cfg, idea_id)
     _commit(root, REL, _result())
     assert AD.settle_postmerge(cfg) == []
@@ -1182,7 +1188,8 @@ def test_the_tick_releases_a_waiting_item_when_the_result_is_there(env, tmp_path
     store.write_state(cfg, waiter, {
         "id": waiter, "kind": "merge", "project": "demo", "state": "QUEUED",
         "repo": {"root": str(root), "base": "main", "branch": "nw/c1"},
-        "after": [{"ref": idea_id, "kind": "idea"}]})
+        # SPEC-0818: only a wait the human ordered holds work on a check idea
+        "after": [{"ref": idea_id, "kind": "idea", "for_human": True}]})
     if recorded == "between ticks":
         Q.tick(cfg, admit=False)
         assert store.read_state(cfg, waiter)["backlog"]["ready"] is False
@@ -1209,3 +1216,146 @@ def test_the_tick_journals_a_settle_failure_and_goes_on(env, tmp_path, monkeypat
     Q.tick(cfg, admit=False)
     [(_kind, fields)] = [s for s in seen if s is not True and s[0] == "postmerge_settle_failed"]
     assert "boom" in fields["error"] and True in seen
+
+
+# ---- failed checks and gating sentences (SPEC-0818) ---------------------------------------------
+
+def _bugs(cfg):
+    return _ideas(cfg, f"[checkfail {CID} AC2]")
+
+
+def test_a_failed_line_on_base_files_one_bug_and_holds_nothing(env, tmp_path, monkeypatch):
+    from nightwright.agentic import followups as FU
+    cfg, root, check = _check_world(env, tmp_path)
+    assert FU.follow_up_kind(_idea(cfg, check).heading) == "post-merge check"
+    record = _record(cfg)
+    st = store.read_state(cfg, CID)
+    st["deferrals"][0] = {**record, "closed": True}     # someone else closed the check idea
+    store.write_state(cfg, CID, st)
+    _commit(root, REL, _result("failed"))
+    before = [(s["id"], s["state"], s.get("after"), s.get("priority"))
+              for s in store.list_campaigns(cfg, include_terminal=True)]
+    real, calls = OW.add_idea, []
+
+    def flaky(*args, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("disk full")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(OW, "add_idea", flaky)
+    assert AD.settle_postmerge(cfg) == []
+    assert _bugs(cfg) == [] and _record(cfg)["bug_error"] == "disk full"
+    for _ in range(3):
+        assert AD.settle_postmerge(cfg) == []
+    assert len(calls) == 2
+    record = _record(cfg)
+    assert "bug_error" not in record and record["failed"]["evidence"] == "run 12"
+    bug = _idea(cfg, record["bug"])
+    assert [bug.heading] == [t.heading for t in _ORG_tasks(cfg) if f"[checkfail {CID}" in t.heading]
+    assert bug.heading == f"Post-merge check AC2 of SPEC-0001 failed [checkfail {CID} AC2]"
+    assert bug.properties["TYPE" if "TYPE" in bug.properties else "KIND"] == "bug"
+    assert bug.properties.get("EPIC") == _idea(cfg, check).properties.get("EPIC")
+    assert FU.follow_up_kind(bug.heading) == "failed post-merge check"
+    log = "".join(_corpus(tmp_path).values())
+    assert "Failed 2026-12-27: run 12" in log
+    assert [(s["id"], s["state"], s.get("after"), s.get("priority"))
+            for s in store.list_campaigns(cfg, include_terminal=True)] == before
+
+
+def _ORG_tasks(cfg):
+    ORG.invalidate_tasks_cache()
+    return ORG.load_tasks(cfg)
+
+
+OPEN = {"SPEC-0791": {"AC8"}}
+
+
+@pytest.mark.parametrize("sentence", [
+    "Start only after SPEC-0791 AC8 passed.",
+    "Do not start, and not before the post-merge check of SPEC-0791.",
+    "Once SPEC-0791's AC8 passes, build the page.",
+    "- [ ] the page is wired\n  only if SPEC-0791 AC8 holds",
+])
+def test_a_gating_sentence_is_found(sentence):
+    for heading in ("Goals / Non-goals", "Decision", "Design", "Acceptance criteria",
+                    "Test plan", "Rollout / migration", "Open questions"):
+        hits = PM.gating_mentions(f"## {heading}\n\n{sentence}\n", OPEN)
+        assert [(s, k) for s, k, _ in hits] == [("SPEC-0791", "AC8")], heading
+
+
+@pytest.mark.parametrize("body", [
+    "## Design\n\nSPEC-0791 AC8 is still open.\n",                  # a plain mention
+    "## Design\n\nStart only after SPEC-0791 is done.\n",           # no check named
+    "## Design\n\nStart only after SPEC-0500 AC8 passed.\n",        # no open check there
+    "## Design\n\nStart only after SPEC-0791 AC2 passed.\n",        # that check is not open
+    "## Design\n\n```\nStart only after SPEC-0791 AC8 passed.\n```\n",
+    "## Context\n\nIt said to start only after SPEC-0791 AC8 passed.\n",
+    "## Design\n\nSPEC-0791 AC8 is open. Start only once it is merged.\n",
+    "",
+])
+def test_no_gating_sentence(body):
+    assert PM.gating_mentions(body, OPEN) == []
+
+
+def test_lint_errors_on_a_new_unfinished_spec_and_warns_on_the_rest(monkeypatch):
+    spec = importlib.util.spec_from_file_location("_lint_818", ROOT / "tools/spec_lint.py")
+    lint = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lint)
+    checked = ("## Post-merge checks\n\n- AC8 — pending — SPEC-0791-20261227-aaaa — watch\n\n"
+               "## Design\n\nOnly after SPEC-0791 AC8 passed.\n")
+
+    def one(n, status, body):
+        text = f"---\nid: SPEC-{n}\nstatus: {status}\n---\n\n{body}"
+        return {"id": f"SPEC-{n}", "file": f"{n}-x.md", "status": status, "body": body,
+                "text": text}
+
+    gate = "## Design\n\nBuild only after SPEC-0791 AC8 passed.\n"
+    specs = [one("0791", "done", checked),          # its own check is no finding
+             one("0001", "accepted", gate), one("0002", "done", gate),
+             one("0003", "draft", gate), one("0004", "proposed", gate)]
+    old = {"0003-x.md": specs[3]["text"], "0004-x.md": specs[4]["text"] + "\nchanged\n"}
+    monkeypatch.setattr(lint, "base_specs", lambda _base: old)
+    errors, warnings = lint.gating_findings(specs, "abc")
+    assert [e.split(":")[0] for e in errors] == ["0001-x.md", "0004-x.md"]
+    assert [w.split(":")[0] for w in warnings] == ["0002-x.md", "0003-x.md"]
+    assert "SPEC-0001 depends on SPEC-0791 AC8" in errors[0]
+    errors, warnings = lint.gating_findings(specs)              # no base: warnings only
+    assert errors == [] and len(warnings) == 4
+    passed = checked.replace("pending —", "passed 2026-12-27 —").replace(
+        "watch", "watch — evidence: ok")
+    assert lint.gating_findings([one("0791", "done", passed), specs[1]], "abc") == ([], [])
+
+
+def test_the_lint_run_reports_a_gating_spec(monkeypatch, tmp_path):
+    spec = importlib.util.spec_from_file_location("_lint_818_run", ROOT / "tools/spec_lint.py")
+    lint = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lint)
+    (tmp_path / "0791-a.md").write_text(
+        "---\nid: SPEC-0791\nstatus: done\n---\n\n## Post-merge checks\n\n"
+        "- AC8 — pending — SPEC-0791-20261227-aaaa — watch\n")
+    (tmp_path / "0001-b.md").write_text(
+        "---\nid: SPEC-0001\nstatus: accepted\n---\n\n## Design\n\n"
+        "Build only after SPEC-0791 AC8 passed.\n")
+    monkeypatch.setattr(lint, "SPECS", tmp_path)
+    monkeypatch.setattr(lint, "base_specs", lambda _base: {})
+    said = "0001-b.md: SPEC-0001 depends on SPEC-0791 AC8"
+    problems = lint.validate(lint.load_specs(), "abc")
+    assert any(p.startswith(said) for p in problems), problems
+
+
+def test_a_bug_whose_log_failed_is_logged_later_and_not_filed_twice(env, tmp_path, monkeypatch):
+    cfg, root, _check = _check_world(env, tmp_path)
+    _commit(root, REL, _result("failed"))
+    real = EXPL.append_log
+
+    def broken(*args, **kw):
+        raise OSError("read only")
+
+    monkeypatch.setattr(EXPL, "append_log", broken)
+    assert AD.settle_postmerge(cfg) == []
+    assert "bug" not in _record(cfg) and len(_bugs(cfg)) == 1
+    monkeypatch.setattr(EXPL, "append_log", real)
+    assert AD.settle_postmerge(cfg) == []
+    assert len(_bugs(cfg)) == 1 and _record(cfg)["bug"]
+    assert "".join(_corpus(tmp_path).values()).count("Failed 2026-12-27: run 12") == 1

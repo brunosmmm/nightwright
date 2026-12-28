@@ -445,10 +445,16 @@ def _unsettled(record: dict) -> bool:
     return bool(record.get("idea_id")) and not record.get("closed")
 
 
+def _bugless(record: dict) -> bool:
+    """SPEC-0818: a failed result would still file a bug for it, also when `closed`."""
+    return bool(record.get("idea_id")) and not record.get("passed") and not record.get("bug")
+
+
 def _find_passed(state: dict, records: list, cache: dict) -> bool:
     """Put `passed: {date, ref}` on each unsettled record whose `passed` line is committed on the
-    base branch, local or `origin`'s; True when one was added. The checkout's file is not read and
-    nothing is fetched. `cache` holds one read per repository, ref and path for the pass."""
+    base branch, local or `origin`'s, and `failed: {date, ref, evidence}` (SPEC-0818) on each
+    without a bug whose `failed` line is; True when one was added. The checkout's file is not read
+    and nothing is fetched. `cache` holds one read per repository, ref and path for the pass."""
     repo = state.get("repo") or {}
     root, base = repo.get("root"), repo.get("base")
     rel = (state.get("spec") or {}).get("rel_path")
@@ -458,7 +464,8 @@ def _find_passed(state: dict, records: list, cache: dict) -> bool:
     for ref, name in ((f"refs/heads/{base}", base),
                       (f"refs/remotes/origin/{base}", f"origin/{base}")):
         waiting = {r["key"]: r for r in records if _unsettled(r) and not r.get("passed")}
-        if not waiting:
+        unfailed = {r["key"]: r for r in records if _bugless(r) and not r.get("failed")}
+        if not (waiting or unfailed):
             break
         key = (root, ref, rel)
         if key not in cache:
@@ -468,10 +475,50 @@ def _find_passed(state: dict, records: list, cache: dict) -> bool:
             except (git.GitError, OSError, ValueError):
                 cache[key] = ""                     # the next tick reads again
         for e in PM.entries(cache[key]):
-            if e["state"] == "passed" and e["campaign"] == state["id"] and e["key"] in waiting:
+            if e["campaign"] != state["id"]:
+                continue
+            if e["state"] == "passed" and e["key"] in waiting:
                 waiting[e["key"]]["passed"] = {"date": e["date"], "ref": name}
                 found = True
+            elif e["state"] == "failed" and e["key"] in unfailed \
+                    and not unfailed[e["key"]].get("failed"):
+                unfailed[e["key"]]["failed"] = {"date": e["date"], "ref": name,
+                                                "evidence": e["evidence"]}
+                found = True
     return found
+
+
+def _file_check_bug(cfg, state: dict, record: dict) -> str:
+    """SPEC-0818: the `bug` idea of a failed check, filed once (found again by its marker), with
+    the check idea's epic. It is not queued and changes no campaign."""
+    from .. import explore as EXPL
+    from .. import org as ORG
+    from .. import org_write as OW
+    from ..spec_links import NONE, raw_value
+    from .followups import parent_epic
+
+    failed, check = record["failed"], record["idea_id"]
+    marker = f"[checkfail {state['id']} {record['key']}]"
+    spec_id = state.get("spec_id") or (state.get("spec") or {}).get("id")
+    ORG.invalidate_tasks_cache()
+    tasks = ORG.load_tasks(cfg)
+    found = next((t for t in tasks if t.is_idea and marker in (t.heading or "")), None)
+    idea_id = found and (found.properties.get("ID") or found.id)
+    # an earlier attempt may have failed between the capture and its log
+    log = not idea_id or bool(record.get("bug_error"))
+    if not idea_id:
+        marked = f"[postmerge {state['id']} {record['key']}]"
+        # the marker says the id was not reused for another idea
+        task = next((t for t in tasks if t.id == check and marked in (t.heading or "")), None)
+        epic = raw_value(task.properties, "EPIC") if task else None
+        _path, _headline, idea_id = OW.add_idea(
+            cfg, f"Post-merge check {record['key']} of {spec_id} failed {marker}",
+            project=state.get("project"), epic=epic or parent_epic(state) or NONE, kind="bug")
+    if log:
+        ORG.invalidate_tasks_cache()
+        EXPL.append_log(cfg, idea_id, f"Criterion: {record.get('text')}\n"
+                                      f"Failed {failed['date']}: {failed['evidence']}")
+    return idea_id
 
 
 def _close_check_idea(cfg, state: dict, record: dict) -> str | None:
@@ -518,7 +565,7 @@ def settle_postmerge(cfg) -> list[tuple[str, str]]:
     errors: list = []
     cache: dict = {}
     for st in store.list_campaigns(cfg, include_terminal=True, state="MERGED"):
-        if not any(map(_unsettled, st.get("deferrals") or [])):
+        if not any(_unsettled(r) or _bugless(r) for r in st.get("deferrals") or []):
             continue
         cid = st["id"]
         try:
@@ -528,6 +575,23 @@ def settle_postmerge(cfg) -> list[tuple[str, str]]:
                 if _find_passed(st, records, cache):
                     _save(cfg, st, records)
                 events: list = []
+                for r in records:                       # SPEC-0818
+                    if not (_bugless(r) and r.get("failed")):
+                        continue
+                    try:
+                        r["bug"] = _file_check_bug(cfg, st, r)
+                    except Exception as e:      # noqa: BLE001 — retried by the next tick
+                        detail = str(e) or type(e).__name__
+                        if not r.get("bug_error"):
+                            events.append(("finding", {
+                                "persona": "close", "severity": "major", "gate": "bookkeeping",
+                                "title": f"bug for failed post-merge check {r['key']} not filed",
+                                "detail": detail, "files": []}))
+                        r["bug_error"] = detail
+                        continue
+                    r.pop("bug_error", None)
+                    events.append(("note", {
+                        "text": f"post-merge check {r['key']} failed: filed {r['bug']}"}))
                 for r in records:
                     if not (_unsettled(r) and r.get("passed")):
                         continue

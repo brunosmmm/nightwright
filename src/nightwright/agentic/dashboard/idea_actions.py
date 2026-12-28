@@ -121,6 +121,7 @@ def _effects(cfg, p, summary, slots) -> list[str]:
             "opens into spec writing.",
             f"Project {p['project']}.",
             *plan_lines(p),
+            *(p.get("after_left_out") or []),                          # SPEC-0818
             *([*waits, "It is queued now and waits."] if waits else ["It waits for nothing."]),
             slot_line(slots),
             *([] if summary.strip() else

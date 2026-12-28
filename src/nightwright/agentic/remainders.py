@@ -252,13 +252,19 @@ def planned_text(cfg, state: dict) -> str | None:
 
 # ---- filing ---------------------------------------------------------------------------------
 
-def _filed_after(state: dict, part: dict, parts: dict, rec: dict) -> str:
+def _follow_up(cfg, state: dict, ref: str) -> str | None:
+    """SPEC-0818: why no part waits on `ref`, when it is an automatic follow-up."""
+    kind = Q.follow_up_ref(cfg, ref, project=_project(state))
+    return f"{ref} is a {kind}, an automatic follow-up (SPEC-0818)" if kind else None
+
+
+def _filed_after(cfg, state: dict, part: dict, parts: dict, rec: dict) -> str:
     """The `:AFTER:` of a part's idea. A spec of another project is left out: a hand requeue
-    would resolve it in the wrong one."""
+    would resolve it in the wrong one. So is an automatic follow-up (SPEC-0818)."""
     ids = [_idea_of(rec, parts[k]) for k in part["siblings"]]
     ids += [n for n in part["external"]
             if not (n.startswith("SPEC-") and part["project"] != _project(state))]
-    return " ".join(i for i in ids if i)
+    return " ".join(i for i in ids if i and not _follow_up(cfg, state, i))
 
 
 def _file_one(cfg, state: dict, front: dict, part: dict, after: str) -> str:
@@ -316,7 +322,7 @@ def file_line(cfg, project: str, sid: str, front: dict, entries: list, title: st
                 raise ValueError(f"{part['title']} needs {parts[key]['title']}, which is not "
                                  "filed; file that first")
             rec["parts"][key] = {"idea_id": found and _id_of(found)}
-    return _file_one(cfg, state, front, part, _filed_after(state, part, parts, rec))
+    return _file_one(cfg, state, front, part, _filed_after(cfg, state, part, parts, rec))
 
 
 def file(cfg, state: dict, front: dict, parts: dict, keys, rec: dict) -> None:
@@ -329,7 +335,7 @@ def file(cfg, state: dict, front: dict, parts: dict, keys, rec: dict) -> None:
         slot["title"] = part["title"]
         if slot["skipped"]:
             continue
-        after = _filed_after(state, part, parts, rec)
+        after = _filed_after(cfg, state, part, parts, rec)
         try:
             slot["idea_id"] = _file_one(cfg, state, front, part, after)
             slot.setdefault("after", after)
@@ -375,12 +381,15 @@ def _queue_one(cfg, state: dict, part: dict, parts: dict, rec: dict) -> dict | N
             raise ValueError(f"needs {parts[key]['title']}, which has no idea")
         after.append(other)
     for need in part["external"]:
-        if need.startswith("SPEC-") and part["project"] != _project(state):
+        if need.startswith("SPEC-") and part["project"] != _project(state) \
+                and not _follow_up(cfg, state, need):
             need = _spec_need(cfg, state, need)
         if need:
             after.append(need)
+    left = {ref: why for ref in after if (why := _follow_up(cfg, state, ref))}   # SPEC-0818
+    after = [ref for ref in after if ref not in left]
     # the merged text may need less, or more, than the line did when the idea was filed
-    want = _filed_after(state, part, parts, rec)
+    want = _filed_after(cfg, state, part, parts, rec)
     have = task.properties.get("AFTER") or ""
     if slot.get("after") is not None and want != slot["after"] and have == slot["after"]:
         if want:
@@ -391,7 +400,7 @@ def _queue_one(cfg, state: dict, part: dict, parts: dict, rec: dict) -> dict | N
         ORG.invalidate_tasks_cache()
     links = ID.LinksIndex(cfg)                                          # SPEC-0730
     plan = Q.plan_add_idea(
-        cfg, idea_id, links_index=links, project=part["project"], after=after,
+        cfg, idea_id, links_index=links, project=part["project"], after=after, by="queue",
         priority=state.get("priority") or Q.PRIORITY_DEFAULT,
         priority_from={k: state[k] for k in ("priority_set",) if k in state},   # SPEC-0669
         lean_request=state.get("lean_request"), cohort=state.get("cohort"),
@@ -400,7 +409,9 @@ def _queue_one(cfg, state: dict, part: dict, parts: dict, rec: dict) -> dict | N
         or ID.idea_epic_sources(links.get(), task, "") else NONE)
     Q.apply_add_idea(cfg, plan, by="queue", links_index=links)
     slot.update(campaign=plan["campaign"], error=None)
-    return {"idea_id": idea_id, "campaign": plan["campaign"], "after": after}
+    left_out = [*left.values(), *(plan.get("after_left_out") or ())]
+    return {"idea_id": idea_id, "campaign": plan["campaign"], "after": after,
+            **({"left_out": left_out} if left_out else {})}
 
 
 def _pending(slot: dict | None) -> bool:
@@ -474,7 +485,9 @@ def _report(cfg, state: dict, when: str, queued: list, failed: list, rec: dict,
     text = [f"Split remainders of {sid}."]
     if queued:
         text.append("Queued: " + "; ".join(
-            f"{q['idea_id']} ({_waits(q['after'])})" for q in queued) + ".")
+            f"{q['idea_id']} ({_waits(q['after'])}"
+            + "".join(f"; left out: {why}" for why in q.get("left_out") or ()) + ")"
+            for q in queued) + ".")
     if failures:
         text.append("Failed: " + "; ".join(
             f"{f['idea_id'] or f['title']}: {f['error']}" for f in failures) + ".")

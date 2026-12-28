@@ -62,6 +62,10 @@ Rewordings for what falls outside the limits:
   the spec is too big for one campaign (size `xl`): verdict `split`, with `suggested_splits`.
 - **Placeholders** — leftover template text (`<The chosen approach…`, bare `- …` bullets,
   `<option>`, `# milestone: "M?`) is a `must_fix`.
+- **Follow-ups never block** (SPEC-0818) — a spec's start, a criterion, a Test plan step or a
+  `(needs: …)` note that depends on another spec's open post-merge check, or on an automatic
+  follow-up idea, is a `must_fix` finding whose `suggested_fix` removes the condition. A condition
+  that the human asked for in their own words is not one.
 - **Non-goals** — a missing or empty Non-goals section is at least a `major` finding.
 - **Left-out scope** — a part of the source idea that the spec neither delivers nor declares in
   `## Split remainders` is a `major` finding, also when it is listed under Non-goals. Another part

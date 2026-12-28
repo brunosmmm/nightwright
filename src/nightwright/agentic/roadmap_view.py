@@ -211,7 +211,7 @@ def _unmet(cfg, specs_dir, specs: dict, row: dict, st: dict | None) -> list[str]
             met = _delivered(cfg, specs_dir, specs, dep, row["id"], row["project"])
         if not met and dep not in out:
             out.append(dep)
-    for entry in Q.after_entries(st or {}):
+    for entry in (Q.live_after(cfg, st) if st else ()):
         if entry["kind"] == "spec" and entry["ref"] not in out and not Q.after_met(cfg, st, entry)[0]:
             out.append(entry["ref"])
     return out

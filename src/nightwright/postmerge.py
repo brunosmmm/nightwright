@@ -135,6 +135,55 @@ def audit(body) -> dict:
             "excused": list(excused.values())}
 
 
+_GATED_SECTIONS = ("Goals", "Decision", "Design", "Acceptance criteria", "Test plan", "Rollout",
+                   "Open questions")
+_SPEC_ID_RE = re.compile(r"\bSPEC-\d{4}\b")
+_CHECK_WORDS_RE = re.compile(r"\bpost-merge\s+checks?\b", re.I)
+_GATE_RE = re.compile(r"\b(only\s+(after|once|when|if)|not\s+(before|until))\b"
+                      r"|\b(after|once|when|until)\b.*\bpass(es|ed)?\b", re.I)
+_ITEM_RE = re.compile(r"^\s*([-*+]|\d+\.)\s|^\s*\|")
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def _sentences(body):
+    """The sentences of the sections that say what the work does, outside code fences."""
+    blocks, cur, inside, fence = [], [], False, False
+    for line in (body or "").splitlines():
+        if _FENCE_RE.match(line):
+            fence, line = not fence, ""
+        elif fence:
+            continue
+        heading = _HEADING_RE.match(line)
+        if heading:
+            h = _H2_RE.match(line)
+            inside = bool(h) and h.group(1).startswith(_GATED_SECTIONS)
+        if heading or not line.strip() or _ITEM_RE.match(line):
+            blocks.append(cur)                  # a paragraph or a list item ends here
+            cur = []
+        if inside and not heading and line.strip():
+            cur.append(line)
+    for block in [*blocks, cur]:
+        if block:
+            yield from _SENTENCE_RE.split(one_line(" ".join(block)))
+
+
+def gating_mentions(body, open_checks) -> list[tuple[str, str, str]]:
+    """SPEC-0818: `(spec id, AC key, sentence)` for each sentence that makes something depend on
+    an open post-merge check. `open_checks` maps each other spec's id to its `AC<n>` keys with a
+    `pending` or `failed` line."""
+    out = []
+    for sentence in _sentences(body):
+        if not _GATE_RE.search(sentence):
+            continue
+        for spec_id in dict.fromkeys(_SPEC_ID_RE.findall(sentence)):
+            keys = open_checks.get(spec_id) or ()
+            named = [k for k in keys if re.search(rf"\b{k}\b", sentence)]
+            if not named and _CHECK_WORDS_RE.search(sentence):
+                named = list(keys)
+            out += [(spec_id, k, sentence) for k in sorted(named)]
+    return out
+
+
 def open_dod_boxes(text) -> list[str]:
     """The labels of the unticked boxes of a Definition of done section's text."""
     return [m.group(3) for m in map(_BOX_RE.match, (text or "").splitlines())

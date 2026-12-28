@@ -295,6 +295,8 @@ def _add_wait(facts, entry, graph, files, prints):
             continue
         other_added = files[other_id][1]
         ref = _wait_ref(other, entry)
+        if ref in (other.get("follow_ups") or ()):        # SPEC-0818
+            continue
         parked = other.get("state") == PARKED
         needed = sorted(named & other_added)
         if needed:
@@ -341,6 +343,8 @@ def _incomplete_prereq(facts, entry, graph):
                     reason += f"; {ref} has no campaign, so the wait blocks until it is queued"
                 waited = campaigns.get(resolve(campaigns, ref, entry.get("project"), cid)) or {
                     "idea": {"id": ref}, "spec_id": spec}
+                if ref in (waited.get("follow_ups") or ()):     # SPEC-0818
+                    continue
                 yield True, _result("incomplete_prereq", entry, ref, [title, ref], reason,
                                     ref=ref), waited
             else:
@@ -436,6 +440,7 @@ def _drop_wait(facts, entry, graph, prints, after, wait: dict):
             break
         if needed <= adds or any(
                 y == cid or y in nodes or y not in prints or cid in _reach(graph, y)
+                or y in (campaigns[y].get("follow_ups") or ())      # SPEC-0818
                 or _removed(entry, campaigns[y]) for y in needed):
             return None
         adds |= needed

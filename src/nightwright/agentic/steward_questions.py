@@ -528,7 +528,7 @@ def _waiters(cfg, listed) -> list[tuple[str, set]]:
             continue
         if not ready:
             out.append((st.get("project"), {*Q.waiting_on_ids(blocked),
-                                            *(e["ref"] for e in Q.after_entries(st))}))
+                                            *(e["ref"] for e in Q.live_after(cfg, st))}))
     return out
 
 

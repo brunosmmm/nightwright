@@ -1531,6 +1531,8 @@ def _print_plan(title: str, plan: dict) -> None:
         plan = {**plan, "after": ", ".join(plan.get("after_status") or
                                            [e["ref"] for e in plan["after"]])}
         plan.pop("after_status", None)
+    if plan.get("after_left_out"):                                     # SPEC-0818
+        plan = {**plan, "after_left_out": "; ".join(plan["after_left_out"])}
     console.print(R.plan(title, plan), highlight=False)
     _print_link_warnings(warnings)
 
@@ -1552,7 +1554,8 @@ def _queue_add_one(cfg, spec_id, project, profile, base, force, priority, do_wri
             plan = Q.plan_add_idea(cfg, spec_id, project=project, profile=profile,
                                    base=base, priority=priority, after=after, runner=runner,
                                    lean_request=lean_request, cohort=cohort, why=why,
-                                   for_human=for_human, set_epic=set_epic, links_index=links)
+                                   for_human=for_human, set_epic=set_epic, links_index=links,
+                                   by=by)
             if do_write:
                 Q.apply_add_idea(cfg, plan, by=by, links_index=links)
         else:
@@ -1560,7 +1563,7 @@ def _queue_add_one(cfg, spec_id, project, profile, base, force, priority, do_wri
             plan = Q.plan_add(cfg, spec_id, project=project, profile=profile, base=base,
                               force=force, priority=priority, after=after, runner=runner,
                               lean_request=lean_request, cohort=cohort, why=why,
-                              for_human=for_human)
+                              for_human=for_human, by=by)
             if do_write:
                 Q.apply_add(cfg, plan, by=by)
     except ValueError as e:
@@ -1591,6 +1594,8 @@ def _print_batch(batch: dict, do_write: bool, refused) -> None:
             if plan.get("after"):                                   # SPEC-0423
                 note = Text("after " + ", ".join(e["ref"] for e in plan["after"]) + "  ",
                             style="cyan") + note
+            if plan.get("after_left_out"):                          # SPEC-0818
+                note = Text("; ".join(plan["after_left_out"]) + "  ", style="yellow") + note
             if it.get("written"):
                 note = Text(f"✓ {plan['campaign']}  ", style="green") + note
         table.add_row(str(it["position"]), Text(it["id"]), it["kind"],

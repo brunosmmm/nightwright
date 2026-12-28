@@ -145,7 +145,7 @@ def _entry(cfg, state: dict, aliases: list, newest_of_idea) -> dict:
         "created_at": state.get("created_at"), "order": Q.admission_key(state),
         "spec_id": RM._spec_id(state) or None,
         "idea": {"id": idea} if idea else {}, "aliases": aliases,
-        "after": Q.after_entries(state), "after_removed": list(state.get("after_removed") or []),
+        "after": Q.live_after(cfg, state), "after_removed": list(state.get("after_removed") or []),
         "depends_on": Q._readiness_dep_ids(front) or [], "diff": [], "added": [], "named": [],
         "text": body, "body": body, "title": str(front.get("title") or ""), "summary": "",
         "remainders": _remainders(cfg, state, body, newest_of_idea)}
@@ -377,6 +377,17 @@ def gather(cfg, *, progress=None) -> tuple:
             if found and found not in entries:
                 entries[found] = entry_of(states[found])
 
+    listed = list(states.values())
+    for entry in entries.values():                      # SPEC-0818: no suggestion waits on these
+        if entry["state"] == "MERGED":
+            continue
+        progress()
+        found = [ref for ref, kind in ((entry["idea"].get("id"), "idea"),
+                                       (entry["spec_id"], "spec"), (entry["id"], "campaign"))
+                 if ref and Q.follow_up_of(cfg, {"ref": ref, "kind": kind},
+                                           project=entry["project"], campaigns=listed)]
+        if found:
+            entry["follow_ups"] = found
     _add_waits(cfg, entries, states, ids, progress)
     # the sample cache is in the data dir, which a listing does not write
     jobs = FC.jobs(cfg, keep_samples=False, progress=progress)

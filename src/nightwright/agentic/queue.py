@@ -1899,6 +1899,85 @@ def after_entries(state: dict) -> list[dict]:
     return out
 
 
+def _follow_up_heading(cfg, idea_id, listed) -> str | None:
+    """The heading of `idea_id`: the newest idea campaign's stored idea snapshot, else the idea
+    file's (SPEC-0454: an idea with a campaign is not parsed for this)."""
+    want = _canon_id(idea_id)
+    for st in listed(idea_id=str(idea_id)):
+        if st.get("kind") == "idea" and _canon_id(_idea_id_of(st) or "") == want:
+            if heading := (st.get("idea") or {}).get("heading"):
+                return heading
+            break
+    try:
+        task = _idea_task(cfg, idea_id)
+    except (OSError, ValueError):
+        return None
+    return task.heading if task else None
+
+
+def follow_up_of(cfg, entry: dict, *, project=None, campaigns=None) -> str | None:
+    """SPEC-0818: the kind of automatic follow-up behind a wait's target, else None. An idea ref
+    is that idea, a campaign ref its campaign's idea, a spec ref the idea of the idea campaign
+    that writes or wrote the spec. `campaigns` is a listing the caller already holds."""
+    def listed(**by):
+        if campaigns is None:
+            return _campaigns(cfg, **by)
+        return [st for st in campaigns if not by.get("spec_id")
+                or (st.get("spec_id") == by["spec_id"]
+                    and (st.get("project") or INTERNAL_PROJECT) == by["project"])]
+
+    rid, kind, idea_id = entry["ref"], entry.get("kind") or "spec", None
+    if kind == "idea":
+        idea_id = rid
+    elif kind == "campaign":
+        try:
+            idea_id = _idea_id_of(store.read_state(cfg, rid))
+        except (OSError, ValueError, KeyError):
+            return None
+    else:
+        hits = listed(project=project or INTERNAL_PROJECT, spec_id=rid)
+        idea_id = next((_idea_id_of(st) for st in hits if st.get("kind") == "idea"), None)
+    if not idea_id:
+        return None
+    return FU.follow_up_kind(_follow_up_heading(cfg, idea_id, listed) or "")
+
+
+def follow_up_ref(cfg, ref, *, project=None) -> str | None:
+    """`follow_up_of` for a bare ref, classified as `resolve_after` does."""
+    ref = _canon_id(ref)
+    kind = ("campaign" if store.campaign_dir(cfg, ref).is_dir()
+            else "idea" if _IDEA_ID_RE.match(ref) else "spec")
+    return follow_up_of(cfg, {"ref": ref, "kind": kind}, project=project)
+
+
+def ignored_wait(cfg, state: dict, entry: dict) -> str | None:
+    """SPEC-0818: the notice for a stored `after` entry nothing acts on, else None: its target is
+    an automatic follow-up and the human did not order the wait."""
+    if PV.ordered_wait(entry):
+        return None
+    kind = follow_up_of(cfg, entry, project=state.get("project"))
+    if not kind:
+        return None
+    return f"wait on {entry['ref']} ignored: {kind}, an automatic follow-up (SPEC-0818)"
+
+
+def live_after(cfg, state: dict) -> list[dict]:
+    """`after_entries` without the ignored ones: what every reader that acts on a wait reads."""
+    return [e for e in after_entries(state) if not ignored_wait(cfg, state, e)]
+
+
+def _refuse_follow_ups(cfg, entries, *, by, for_human, project) -> None:
+    """SPEC-0818: no new wait on an automatic follow-up unless the human orders it."""
+    if by == "human" or for_human:
+        return
+    for e in entries:
+        if kind := follow_up_of(cfg, e, project=project):
+            raise ValueError(
+                f"--after {e['ref']}: {e['ref']} is a {kind}, an automatic follow-up; no work "
+                "waits on a follow-up (SPEC-0818). Only a wait the human ordered is kept "
+                "(--for-human).")
+
+
 def _specs_dir_of(state: dict) -> Path:
     """Where `after` spec refs resolve: next to the campaign's own spec, else the project's
     `docs/specs` (an idea campaign has no spec file yet)."""
@@ -2073,7 +2152,7 @@ def _after_blocked(cfg, state: dict) -> list[str]:
     raw_mail = state.get("conflict_mail")
     mailed = set(raw_mail if isinstance(raw_mail, list) else [])
     out = []
-    for entry in after_entries(state):
+    for entry in live_after(cfg, state):
         for why in after_whys(cfg, state, entry):
             m = _NO_CAMPAIGN_AFTER_RE.match(why)
             if m and m.group(1) in mailed:
@@ -2095,6 +2174,9 @@ def resolve_dependency_conflicts(cfg, queued: list[dict]) -> None:
         st["conflict_mail"] = mailed
         seen = set(mailed)
         for entry in after_entries(st):
+            if notice := ignored_wait(cfg, st, entry):
+                _note_ignored(cfg, st, entry["ref"], notice)
+                continue
             met, why = after_met(cfg, st, entry)
             if met:
                 continue
@@ -2114,6 +2196,22 @@ def resolve_dependency_conflicts(cfg, queued: list[dict]) -> None:
             mailed.append(idea)
             seen.add(idea)
         st["conflict_mail"] = mailed
+
+
+def _note_ignored(cfg, st: dict, ref: str, notice: str) -> None:
+    """SPEC-0818: one `note` per ignored wait, remembered in `after_ignored`. The stored state is
+    updated as read under the lock, so a concurrent edit of the campaign is not lost."""
+    if ref in (st.get("after_ignored") or []):
+        return
+    with store.item_lock(cfg, st["id"]):
+        stored = store.read_state(cfg, st["id"])
+        seen = list(stored.get("after_ignored") or [])
+        if ref not in seen:
+            seen.append(ref)
+            store.append_event(cfg, st["id"], "note", {"text": notice, "author": "queue"})
+            stored["after_ignored"] = seen
+            store.write_state(cfg, st["id"], stored)
+    st["after_ignored"] = seen
 
 
 def _find_dep_spec(specs_dir, dep) -> Path:
@@ -3696,6 +3794,11 @@ def _prepare_spec_write(ctx: _Ctx, state: dict) -> dict:
                          brief=state.get("pending_brief"))
         if mode == "write":                                     # SPEC-0423
             sw["must_depend_on"] = _must_depend_on(ctx.cfg, state)
+        if mode == "revise" and not state.get("idea"):
+            # SPEC-0818: a spec campaign has no idea to ask; its spec keeps its own links
+            fm, _ = split_frontmatter(git.git(worktree, "show", f"HEAD:{path}").stdout)
+            sw["own_links"] = {k: raw_value(fm or {}, k)
+                               for k in ("source_idea", "source_request", "parent")}
         if mode == "split":
             sw.update(split_sw)
         sw.update(parent=parent)                                # SPEC-0807
@@ -3750,7 +3853,7 @@ def _must_depend_on(cfg, state: dict) -> list[dict]:
     per `after` prerequisite: an idea ref -> its `:SPEC:` (else its MERGED campaign's spec id),
     a spec ref -> itself, a campaign ref -> its spec id. A ref with no spec id is skipped."""
     out = []
-    for entry in after_entries(state):
+    for entry in live_after(cfg, state):
         rid, kind, sid = entry["ref"], entry["kind"], None
         if kind == "spec":
             sid = rid
@@ -4020,10 +4123,11 @@ def _spec_review_precheck(ctx: _Ctx, state: dict, step: Step) -> StepResult | No
         # a plain spec campaign, or one that already has `spec_accepted`, was accepted before
         # this phase and its close-guard baseline must not be reset (whatever the status now)
         current_id = str(spec.get("id") or state.get("spec_id") or "")
-        if state.get("kind") != "idea" or (
+        # SPEC-0818: `spec_reopened` is the one exception, a blocked spec being rewritten
+        if not state.get("spec_reopened") and (state.get("kind") != "idea" or (
                 current_id and any(e.get("spec_id") == current_id
                                    for e in store.read_ledger(ctx.cfg, state["id"],
-                                                              types=["spec_accepted"]))):
+                                                              types=["spec_accepted"])))):
             res.spec_review = {"already_accepted": True}
             return res
         head = git.git(worktree, "show", f"HEAD:{spec.get('rel_path')}", check=False)
@@ -4958,7 +5062,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                       "pending_brief", "close", "review_carry", "closing", "spec_write", "spec_id",
                       "merge", "admission", "spec_review", "split",   # SPEC-0279: amend flips it
                       "gate_exclusive", "last_green_loop", "close_red", "gate_retry_pending",
-                      "divergence", "conflict_mail",
+                      "divergence", "conflict_mail", "spec_reopened",
                       "mem_boost", "gate_local",             # SPEC-0515
                       "raised", "deep_close", "cap_ignored",    # SPEC-0553 (lean only)
                       "packet", "packet_prev", "review_heads",   # SPEC-0554 (lean only)
@@ -6373,6 +6477,8 @@ def _accept_spec(ctx, state, counters, events, finish, *, committed: bool, rnd, 
         if snap_err:
             return exhausted(f"accept failed after commit: {snap_err}")
         events.append(("spec_accepted", {"spec_id": spec["id"], "round": rnd}))
+        if state.get("spec_reopened"):
+            state["spec_reopened"] = None
         state["pending_brief"] = (_revision_pending_brief(cfg, state, revision)
                                   if revision is not None else None)
         if rework:
@@ -12605,7 +12711,7 @@ def refuse_set_epic_on_spec(spec_id, set_epic) -> None:
 def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False,
              priority=None, split_origin=None, after=(), runner=None,
              lean_request=None, cohort=None, why=None, for_human=False,
-             links_index=None) -> dict:
+             links_index=None, by="human") -> dict:
     """Resolve everything `nw queue add` needs and return the plan (no writes). Raises
     ValueError with the fix when the spec is not admissible. SPEC-0294: a spec with no review
     that a split campaign wrote as a part is admitted as `split_child` (`split_origin` is the
@@ -12694,6 +12800,8 @@ def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False
     cid = store.new_campaign_id(cfg, spec_id)
     worktree = P.worktree_root(pcfg, root, project) / cid
     after_plan = resolve_after(cfg, after, project=project, own=spec_id)
+    _refuse_follow_ups(cfg, after_plan, by=by, for_human=for_human,   # SPEC-0818
+                       project=project)
     link_warnings += _spec_epic_warnings(                       # SPEC-0730: last, it reads the most
         cfg, spec_id, project, path, fm, outbound=outbound, only_warn=review == "split_child",
         links_index=links_index)
@@ -13062,7 +13170,7 @@ def _open_idea_campaign(cfg, idea_id) -> dict | None:
 def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
                   priority=None, after=(), runner=None, lean_request=None,
                   cohort=None, why=None, for_human=False, priority_from=None,
-                  set_epic=None, links_index=None) -> dict:
+                  set_epic=None, links_index=None, by="human") -> dict:
     """`plan_add` for an idea (SPEC-0209): no writes. Refusals, first match wins: unknown idea,
     idea with a `:SPEC:`, closed idea, open campaign for the idea, unloadable project, epic link
     (SPEC-0726; `set_epic` is an epic spec id or `none`)."""
@@ -13111,13 +13219,25 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
     idea_refs = _idea_after_refs(task)
     after_plan = resolve_after(cfg, after + idea_refs, project=project,
                                own=idea_id)                            # SPEC-0423: `:AFTER:` too
+    commanded = resolve_after(cfg, after, project=project)
+    _refuse_follow_ups(cfg, commanded, by=by, for_human=for_human,     # SPEC-0818
+                       project=project)
+    own_refs = {e["ref"] for e in commanded}
+    from_idea = resolve_after(cfg, idea_refs, project=project)
+    follow = {e["ref"]: kind for e in from_idea
+              if (kind := follow_up_of(cfg, e, project=project))}
+    # one that only `:AFTER:` names is left out; one the command gave too is the command's
+    left_out = [f"wait on {ref} (from :AFTER:) left out: a {kind}, an automatic follow-up "
+                "(SPEC-0818)" for ref, kind in follow.items() if ref not in own_refs]
+    after_plan = [e for e in after_plan if e["ref"] not in follow or e["ref"] in own_refs]
     if idea_refs:                                                      # SPEC-0669: the sources
-        given["after_idea"] = [e["ref"] for e in resolve_after(cfg, idea_refs, project=project)]
-        given["after_given"] = [e["ref"] for e in resolve_after(cfg, after, project=project)]
+        given["after_idea"] = [e["ref"] for e in from_idea if e["ref"] not in follow]
+        given["after_given"] = [e["ref"] for e in commanded]
     return {
         **({"after": after_plan, "after_status": _after_status(
             cfg, after_plan, project, root, idea_id=idea_id)}
            if after_plan else {}),
+        **({"after_left_out": left_out} if left_out else {}),          # SPEC-0818
         "kind": "idea", "idea_id": idea_id, "campaign": cid, "project": project,
         "profile": prof["name"], "priority": priority, "base": base, "repo_root": str(root),
         "worktree": str(worktree), "branch": f"nw/{cid}",
@@ -13202,6 +13322,9 @@ def apply_add_idea(cfg, plan: dict, *, by="human", links_index=None) -> dict:
         _stamp_provenance(state, plan, by)                             # SPEC-0423 / SPEC-0669
         store.create_campaign(cfg, state, by=by)
         _note_after(cfg, state, by)
+        for text in plan.get("after_left_out") or ():                  # SPEC-0818
+            store.append_event(cfg, state["id"], "note", {"text": text, "author": "queue"},
+                               by=by)
         OW.set_property(cfg, task, "CAMPAIGN", plan["campaign"])
     return state
 
@@ -13357,6 +13480,8 @@ def _idea_edges(cfg, idea_ids, batch_ids) -> dict:
         edges = []
         for ref in _idea_after_refs(_idea_task(cfg, iid)):
             ref = _canon_id(ref)
+            if follow_up_ref(cfg, ref):           # SPEC-0818: left out, so it orders nothing
+                continue
             task = _idea_task(cfg, ref) if _IDEA_ID_RE.match(ref) else None
             spec = ((task.properties.get("SPEC") or "").strip() if task else "")
             for cand in (ref, _canon_id(spec) if spec else None):
@@ -13466,13 +13591,13 @@ def plan_add_batch(cfg, ids, *, project=None, profile=None, base=None, force=Fal
                                           priority=priority, after=after, runner=runner,
                                           lean_request=lean_request, cohort=cohort, why=why,
                                           for_human=for_human, set_epic=set_epic,
-                                          links_index=links_index)
+                                          links_index=links_index, by=by or "human")
                             if kind == "idea" else
                             plan_add(cfg, i, project=project, profile=profile, base=base,
                                      force=force, priority=priority, split_origin=split_origin,
                                      after=after, runner=runner, lean_request=lean_request,
                                      cohort=cohort, why=why, for_human=for_human,
-                                     links_index=links_index))
+                                     links_index=links_index, by=by or "human"))
         except ValueError as e:
             item["error"] = str(e)
         items[i] = item
@@ -13534,7 +13659,7 @@ def apply_add_batch(cfg, batch: dict, *, skip_invalid=False, by="human",
                                      after=prm.get("after") or (), runner=prm.get("runner"),
                                      lean_request=prm.get("lean_request"),
                                      cohort=prm.get("cohort"), set_epic=prm.get("set_epic"),
-                                     links_index=links_index, **given)
+                                     links_index=links_index, by=by, **given)
                 apply_add_idea(cfg, {**plan, **inherited}, by=by, links_index=links_index)
             else:
                 plan = plan_add(cfg, it["id"], project=prm.get("project"),
@@ -13544,7 +13669,8 @@ def apply_add_batch(cfg, batch: dict, *, skip_invalid=False, by="human",
                                 split_origin=prm.get("split_origin"),
                                 after=prm.get("after") or (), runner=prm.get("runner"),
                                 lean_request=prm.get("lean_request"),
-                                cohort=prm.get("cohort"), links_index=links_index, **given)
+                                cohort=prm.get("cohort"), links_index=links_index, by=by,
+                                **given)
                 apply_add(cfg, {**plan, **inherited}, by=by)
         except ValueError as e:
             it["error"] = str(e)
@@ -13575,6 +13701,8 @@ def plan_after(cfg, campaign, *, add=(), remove=(), by="human", why=None,
                         own=_idea_id_of(st) or st.get("spec_id"))
     if any(e["ref"] == st.get("id") for e in new):
         raise ValueError(f"--after {campaign}: a campaign cannot wait on itself")
+    _refuse_follow_ups(cfg, new, by=by, for_human=for_human,           # SPEC-0818
+                       project=st.get("project"))
     drop = {_canon_id(r) for r in remove or ()} | {str(r) for r in remove or ()}
     missing = [r for r in remove or () if not any(e["ref"] in (r, _canon_id(r)) for e in cur)]
     if missing:
@@ -13593,8 +13721,10 @@ def plan_after(cfg, campaign, *, add=(), remove=(), by="human", why=None,
         if at is None:
             after.append({**e, **rec, "source": PV.SOURCE_OPTION})
         elif PV.locked(rec):       # an unlocked repeat never unlocks what a person set
+            # SPEC-0818: a follow-up wait is the human's order only as an `option` one
+            keep = not follow_up_of(cfg, e, project=st.get("project"))
             after[at] = {**after[at], **rec,
-                         "source": after[at].get("source") or PV.SOURCE_OPTION}
+                         "source": (keep and after[at].get("source")) or PV.SOURCE_OPTION}
     return {"campaign": campaign, "state": st.get("state"), "from": cur, "to": after,
             "after_removed": removed, "by": by, **({"why": why} if why else {}),
             "edit": {"add": list(add or ()), "remove": list(remove or ()), "why": why,
@@ -14718,6 +14848,10 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
             st.setdefault("human_notes", []).append({"by": who, "text": said})
         if plan.get("raise_cap") is not None:
             _cost(st)["cap_usd"] = float(plan["raise_cap"])
+        if (st.get("park") or {}).get("reason") == "implementer_blocked" \
+                and plan["to"] == "SPEC_WRITING":
+            # SPEC-0818: the accepted spec is rewritten, so its review may accept it again
+            st["spec_reopened"] = True
         if (st.get("park") or {}).get("reason") in SPEC_PHASE_PARKS:
             _reset_spec_write(cfg, st)
         if (st.get("park") or {}).get("reason") == "round_budget" \

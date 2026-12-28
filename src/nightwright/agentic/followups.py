@@ -40,6 +40,22 @@ GROUP_MARKERS = (GROUP_MARKER, LEGACY_GROUP_MARKER)
 def is_follow_up(title: str) -> bool:
     """An idea the review filed itself: its heading starts with a marker."""
     return title.startswith((MARKER, LEGACY_MARKER, *GROUP_MARKERS))
+def follow_up_kind(title: str) -> str | None:
+    """SPEC-0818: what kind of automatic follow-up the heading of an idea says it is, from the
+    markers its filer writes; None for any other idea."""
+    from .repeats import PREFIX                             # repeats imports this module
+    title = (title or "").rstrip()
+    if _POSTMERGE_RE.search(title):
+        return "post-merge check"
+    if _CHECKFAIL_RE.search(title):
+        return "failed post-merge check"
+    if is_follow_up(title):
+        return "review follow-up"
+    return "repeated-failure bug" if PREFIX in title else None
+
+
+_POSTMERGE_RE = re.compile(r"\[postmerge \S+ AC\d+\]$")
+_CHECKFAIL_RE = re.compile(r"\[checkfail \S+ AC\d+\]$")
 TITLE_MAX, DETAIL_MAX, SLOT_MAX, FILES_MAX = 120, 200, 80, 5
 FILED_SEVERITIES = ("major", "minor")
 

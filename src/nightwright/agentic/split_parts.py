@@ -202,7 +202,7 @@ def _node(cfg, at: dict, kind: str, ref: str) -> tuple[set, dict, list]:
     ids = {ref}
     if camp is not None and camp.get("state") not in Q.TERMINAL_STATES:
         ids |= _ids(camp)
-        at, waits = Q._in_project(cfg, at, camp.get("project"), camp), Q.after_entries(camp)
+        at, waits = Q._in_project(cfg, at, camp.get("project"), camp), Q.live_after(cfg, camp)
         spec = camp.get("spec_id")
     else:
         task = Q._idea_task(cfg, ref) if kind == "idea" else None
@@ -323,7 +323,7 @@ def holds(cfg, waiter: dict, idea_id: str, at: dict, spec_id: str) -> list[str]:
 def notices(cfg, state: dict) -> list[str]:
     """One line per built idea that `state` waits on and whose spec has parts nobody filed."""
     out = []
-    for entry in Q.after_entries(state):
+    for entry in Q.live_after(cfg, state):
         if entry["kind"] != "idea":
             continue
         met, _why, at, spec = Q._idea_itself_met(cfg, state, entry["ref"])

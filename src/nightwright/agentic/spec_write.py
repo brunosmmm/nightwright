@@ -205,35 +205,41 @@ def _front_matter_problems(fm, spec_id, idea, must_depend_on=(), spec_write=None
         out.append(f"front matter: id must be {spec_id}, got {fm.get('id')!r}")
     if fm.get("status") != "proposed":
         out.append(f"front matter: status must be proposed, got {fm.get('status')!r}")
-    if (idea or {}).get("request_only"):                # SPEC-0541: no org idea behind it
-        if "source_idea" in fm:                         # SPEC-0707: `none` included
-            out.append("front matter: source_idea must be absent (the campaign comes from a "
-                       f"request alone), got {fm.get('source_idea')!r}")
+    own = (spec_write or {}).get("own_links")    # SPEC-0818: a spec campaign's revision
+    if own is not None:
+        out += [f"front matter: {k} must stay {v or 'absent'}, got {fm.get(k)!r}"
+                for k, v in own.items() if raw_value(fm, k) != v]
     else:
-        want = (idea or {}).get("id") or ""
-        if _asks(spec_write, "source_idea", want) and _link_text(fm, "source_idea") != want:
-            out.append(f"front matter: source_idea must be {want!r}, "
-                       f"got {fm.get('source_idea')!r}")
-    req = (idea or {}).get("source_request")
-    if req:
-        if fm.get("source_request") != req:
-            out.append(f"front matter: source_request must be {req!r}, "
+        if (idea or {}).get("request_only"):                # SPEC-0541: no org idea behind it
+            if "source_idea" in fm:                         # SPEC-0707: `none` included
+                out.append("front matter: source_idea must be absent (the campaign comes from a "
+                           f"request alone), got {fm.get('source_idea')!r}")
+        else:
+            want = (idea or {}).get("id") or ""
+            if _asks(spec_write, "source_idea", want) and _link_text(fm, "source_idea") != want:
+                out.append(f"front matter: source_idea must be {want!r}, "
+                           f"got {fm.get('source_idea')!r}")
+        req = (idea or {}).get("source_request")
+        if req:
+            if fm.get("source_request") != req:
+                out.append(f"front matter: source_request must be {req!r}, "
+                           f"got {fm.get('source_request')!r}")
+        elif "source_request" in fm:
+            out.append("front matter: source_request must be absent (the idea has no :REQ:), "
                        f"got {fm.get('source_request')!r}")
-    elif "source_request" in fm:
-        out.append("front matter: source_request must be absent (the idea has no :REQ:), "
-                   f"got {fm.get('source_request')!r}")
     if fm.get("owner") != "user":
         out.append(f"front matter: owner must be user, got {fm.get('owner')!r}")
     if fm.get("kind", "feature") != "feature":
         out.append(f"front matter: kind must be absent or feature, got {fm.get('kind')!r}")
-    epic = _parent_of(spec_write, idea)
-    if epic and _link_text(fm, "parent") != epic:
-        out.append(f"front matter: parent must be {epic} (the idea's :EPIC:), "
-                   f"got {fm.get('parent')!r}")
-    elif not epic and _link_text(fm, "parent") != NONE and (
-            _asks(spec_write, "parent", NONE) or link_value(fm, "parent")):
-        out.append(f"front matter: parent must be {NONE} (the idea has no :EPIC:), "
-                   f"got {fm.get('parent')!r}")
+    if own is None:
+        epic = _parent_of(spec_write, idea)
+        if epic and _link_text(fm, "parent") != epic:
+            out.append(f"front matter: parent must be {epic} (the idea's :EPIC:), "
+                       f"got {fm.get('parent')!r}")
+        elif not epic and _link_text(fm, "parent") != NONE and (
+                _asks(spec_write, "parent", NONE) or link_value(fm, "parent")):
+            out.append(f"front matter: parent must be {NONE} (the idea has no :EPIC:), "
+                       f"got {fm.get('parent')!r}")
     deps = fm.get("depends_on") or []
     deps = {str(d) for d in ([deps] if isinstance(deps, str) else deps)}
     for sid, ref in _must_depend(must_depend_on):          # SPEC-0423: the `after` prerequisites

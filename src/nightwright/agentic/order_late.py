@@ -224,7 +224,7 @@ def _blockers(run: _Run, st: dict) -> list[tuple[str, bool, str | None, str | No
         was_needed, was_project, was_spec = out.get(ref) or (False, None, None)
         out[ref] = (bool(needed or was_needed), project or was_project, spec or was_spec)
 
-    for entry in Q.after_entries(st):
+    for entry in Q.live_after(run.cfg, st):
         if Q.after_met(run.cfg, st, entry)[0]:
             continue
         ref = entry["ref"] if entry["kind"] == "campaign" else Q._canon_id(entry["ref"])

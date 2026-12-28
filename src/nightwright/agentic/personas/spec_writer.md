@@ -23,6 +23,9 @@ Always:
   that meets the finding's `Done when:` line; do not re-derive the fix from the `detail` text.
 - If the task says `depends_on` must include some spec ids (prerequisites this idea waits for),
   list every one of them in the front matter `depends_on`; nightwright rejects the spec without them.
+- Never make a spec's start, a criterion, a Test plan step or a `(needs: …)` note depend on
+  another spec's open post-merge check, or on an automatic follow-up idea (SPEC-0818). Build on
+  what is merged. A condition the human asked for in their own words is not one.
 - No template placeholders: no `<The chosen approach…`, no bare `- …` bullets, no `<option>`.
 - A real Test plan (automated tests named, manual steps if any), and a testable acceptance
   criterion for every promise in the Decision/Design.
