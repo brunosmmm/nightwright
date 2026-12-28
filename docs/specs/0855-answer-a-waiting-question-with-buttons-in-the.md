@@ -1,0 +1,314 @@
+---
+id: SPEC-0855
+title: "Answer a waiting question with buttons in the ntfy notification"
+short_title: Answer buttons on the phone
+status: proposed
+owner: user
+created: 2026-12-28
+kind: feature
+parent: SPEC-0400
+source_idea: IDEA-2082
+milestone: "M9: agentic workflow"
+tags: [agentic, dashboard, notify, ntfy, escalation, security]
+depends_on: [SPEC-0848]
+---
+
+## Context
+
+[SPEC-0848](./0848-phone-notifications-through-an-own-ntfy-server.md) tells the human's Android
+phone, through their own ntfy server, that a question waits. A tap opens the question on the
+dashboard. In ESC-0120 the human chose "ntfy on our own server, with buttons". This is the second
+step: the buttons. It is the first way into nw that does not go through the dashboard page, and an
+answer reaches agents that can run commands.
+
+What exists today:
+
+- `agentic/dashboard/watch.py` sends one ntfy message per pass, about every held item;
+  `agentic/dashboard/ntfy.py` builds and sends it with a send-only key.
+- Every dashboard request passes a `Host` / `Origin` check and, on the tailnet listener, the
+  `tailscale whois` gate (`agentic/dashboard/auth.py`). Page writes also need a per-page CSRF
+  value (`server.py` `_checked_body`), which a phone app cannot have.
+- The page answers through `escalations.plan_answer` / `apply_answer` with `by="human"` and an
+  `origin` naming the device (`agentic/dashboard/answers.py`, SPEC-0766).
+  `escalations.human_decision` accepts only the origins `dashboard` and `cli`.
+- `escalations.TOPICS` has no topic for security. A question may have no topic.
+- ntfy notifications can carry up to three action buttons. An `http` action makes the phone itself
+  send a request with a fixed method, headers and body.
+
+## Goals / Non-goals
+
+**Goals**
+- A safe question with at most three options is answered with one tap on the phone.
+- The tap goes from the phone to nw over the tailnet and passes the dashboard's device identity
+  check. It can only pick a stored option of one question.
+- The answer is recorded as the human's, with the channel and the device.
+- The phone shows whether it worked.
+
+**Non-goals**
+- Typed or free text from the phone: no text, note, reason, waiver or attestation.
+- Buttons on anything but a question (parks, stuck work, mail).
+- Reversing an auto-applied answer from the phone (the page still does).
+- Buttons on Web Push or desktop notices; iPhone.
+- A second factor against a device logged in as the human: such a device can already answer on
+  the dashboard page.
+
+## Decision
+
+1. **A question that may have buttons gets its own ntfy message**, with one `http` action per
+   option. Other items stay grouped as in SPEC-0848.
+2. **Buttons only when all of this holds**, else the message has the link only: the question is
+   open and waiting; its topic is on an allow list (`recovery`, `judgment`, `scope`, `product`,
+   `manual_ac`); its kind is not human-only by kind (`cost`); it has 1 to 3 options; no option
+   waives or attests anything; the whole question and every option fit in the message; the
+   dashboard has a tailnet listener. No topic, an unknown topic and any topic added later count as
+   risky.
+3. **`security` becomes a human-only topic**, so a security question can be named and gets no
+   buttons. The conductor's skill says to give every question a topic.
+4. **Each button carries a random one-time code** for one question and one option. nw keeps only
+   its hash. A code stops working when the question is answered, withdrawn, no longer waiting or
+   changed, after one successful use, and at the latest 24 hours after it was sent (the ntfy
+   server keeps messages 12 hours by default).
+5. **One new route, `POST /api/ntfy/answer`, on the tailnet listener only.** It takes exactly the
+   question id, the option number and the code.
+6. **The answer is written by `plan_answer` / `apply_answer`** with `by="human"` and
+   `origin.via="ntfy"`, which counts as the human's decision.
+7. **The phone shows the result twice:** the ntfy app marks the button as done or failed from the
+   HTTP status, and nw sends a short result message.
+8. Buttons come with the enrolled channel. There is no config key.
+
+## Design
+
+```nw-picture
+part: Dashboard
+pictures:
+  - type: design change
+    title: You can answer a safe question with a button on your phone
+    inside: Dashboard
+    parts:
+      - {name: Waiting watcher, mark: changed, says: "One message per question with buttons", file: watch.py}
+      - {name: Answer buttons, mark: new, says: "Makes one-time codes and checks each tap", file: ntfy_buttons.py}
+      - {name: Web server, mark: changed, says: "Takes a tap over the tailnet", file: server.py}
+      - {name: Message sender, mark: changed, says: "Sends the buttons and the result", file: ntfy.py}
+      - {name: Questions, says: "Records the answer as yours"}
+      - {name: Notification server, says: "Your ntfy, on another computer"}
+      - {name: Your phone}
+    links:
+      - [Waiting watcher, Answer buttons, asks for buttons]
+      - [Waiting watcher, Message sender, asks to send]
+      - [Message sender, Notification server, publishes]
+      - [Your phone, Notification server, listens to]
+      - [Your phone, Web server, sends the tap]
+      - [Web server, Answer buttons, passes the tap]
+      - [Answer buttons, Questions, records the answer]
+      - [Answer buttons, Message sender, reports through]
+  - type: order of events
+    title: Your tap goes straight to nw, and the phone is told what happened
+    actors: [Dashboard, Notification server, Your phone]
+    steps:
+      - {from: Dashboard, to: Notification server, says: "sends a safe question with buttons", mark: changed}
+      - {from: Notification server, to: Your phone, says: "delivers it"}
+      - {from: Your phone, to: Dashboard, says: "your tap with its one-time code", mark: new}
+      - {at: Dashboard, says: "checks device and code, records the answer", mark: new}
+      - {from: Dashboard, to: Notification server, says: "says whether it was recorded", mark: new}
+      - {from: Notification server, to: Your phone, says: "shows the result", mark: new}
+```
+
+### Which questions get buttons
+
+New module `agentic/dashboard/ntfy_buttons.py`. `eligible(cfg, rec) -> (ok, why)` applies
+Decision 2:
+
+- open and waiting: `status == "open"` and `answers.classify` accepts it;
+- topic: `escalations.topic_of(rec)` is in `BUTTON_TOPICS` (an allow list, so a new topic gets no
+  buttons by default), and `rec["kind"]` is not in `HUMAN_ONLY_KINDS`;
+- options: 1 to 3, none with a `waive` or `attest` key (a waived finding can be a security one,
+  and the notification does not show findings);
+- length: question at most 1500 characters, each option label at most 300, and the message at
+  most 3000 bytes of UTF-8. Nothing is cut in a message with buttons: what does not fit gets none.
+
+`escalations.TOPICS` and `cli_constants.ESCALATION_TOPICS` gain `security` (outside
+`AUTO_TOPICS`, so human-only). `skills/nw-conduct/SKILL.md` says: give `--topic` on every
+question (without one the phone gets no buttons), and `security` for anything about security.
+
+### Codes
+
+`secrets.token_urlsafe(32)` per option per message. `agentic/dashboard/ntfy/codes.json` (0600,
+written atomically under a lock file) maps `sha256(code)` to `{esc, option, created, digest,
+sent_at, used}`. `created` is the record's; `digest` is a SHA-256 of the record's question,
+options and topic. The plain code exists only in the message. Entries older than 24 hours are
+pruned on every write. A code of an ended question stays until then, so a late tap can be told
+why. Codes of a message that was not sent are removed. A reminder carries new codes; the earlier
+ones keep working until the question ends or they are 24 hours old.
+`nw dashboard ntfy remove` deletes the file with the folder.
+
+### The message and the watcher
+
+A message with buttons: title as SPEC-0848's for that one item; text `ESC-NNNN <campaign or
+project>`, the whole question, the numbered options and `Recommended: N` when there is one;
+priority 4; `click` the question; and per option
+
+```json
+{"action": "http", "label": "2. <label, cut at 24 characters>", "method": "POST",
+ "url": "<tailnet base>/api/ntfy/answer", "headers": {"Content-Type": "application/json"},
+ "body": "{\"esc\":\"ESC-0012\",\"option\":2,\"code\":\"...\"}", "clear": true}
+```
+
+In the `ntfy` channel of `watch.py`, each **due** question that is eligible is sent alone, at most
+5 per pass. The other held items go in one grouped message as today, sent only when one of them is
+due; it has no buttons and does not repeat a question just sent. The channel stamps the sent time
+only of the items that were delivered and retries the rest, so one failed message does not send
+the delivered ones again. The `phone` and `desktop` channels do not change.
+
+### The route
+
+`server.py`, `POST /api/ntfy/answer`. It runs after the `Host` / `Origin` check and the identity
+gate that every request passes, and does not use the page's CSRF value. Checks, in order:
+
+| check | refusal |
+|---|---|
+| tailnet (`whois`) listener | 404 on the loopback listener |
+| no `Origin` header (no browser page is a caller) | 403 |
+| `Content-Type: application/json`, body within the write size limit | 415 / 413 |
+| the body is an object with exactly `esc` (`ESC-NNNN`), `option` (integer 1 to 3), `code` (string, at most 128) | 400 |
+| the code's hash is known and names the same `esc` and `option` | 403 `bad_code` |
+| not used, under 24 hours, record `created` and `digest` unchanged, `eligible` still true | 409 with the reason |
+
+Then, under the codes lock: `plan_answer(cfg, esc, choose=option, by="human", origin={"via":
+"ntfy", "login", "node", "node_ip"})`, `apply_answer`, and mark every code of that question used.
+A `ValueError` from either is a 409 and writes nothing. Success is 200 `{ok, esc, option}`, and
+the snapshot cache is expired as after a page answer. The body and the code are never logged.
+Each request past the identity gate adds an `audit.jsonl` line (`action: ntfy_answer`, question,
+option, device, user agent, result).
+
+`escalations.human_decision` accepts `via: "ntfy"`, and `answered_from` shows
+`ntfy (<login>, <device>)`.
+
+### Result on the phone
+
+The ntfy app marks the button done or failed from the status, and `clear` removes the
+notification only on success. After responding, for a request whose code matched only, nw
+publishes a message without buttons: `Recorded: ESC-0012, 2. <label>` or `Not recorded:
+ESC-0012 <reason>` (priority 3, `click` the question). Failing to send it changes nothing about
+the answer. A request with an unknown code sends nothing, so it cannot be used to flood the phone.
+If the phone is off the tailnet, the app shows the failure itself.
+
+### Threat model
+
+| threat | what happens |
+|---|---|
+| stolen code (the phone's ntfy password, the ntfy database) | useless without a device that passes the identity gate; it picks one option of one safe question |
+| replay, double tap | one use; every code of the question ends with the answer; `apply_answer` refuses a non-open record |
+| old notification, changed question | refused by the age, `created` and digest checks |
+| forged message (someone holds the send key) | can show a fake notification, also with links elsewhere; its buttons hold no valid code, so nw records nothing |
+| forged or guessed request | 256-bit random code, bound to question and option; no text field exists |
+| another tailnet device, another login or a tagged node | 403 from the identity gate, also with a valid code |
+| a web page in a browser on an allowed device | refused: `Origin`, `Host` and JSON type checks |
+| lost or stolen phone | until removed from the tailnet, whoever can press its notifications can answer open safe questions; removal stops taps within the gate's 60 s cache |
+| someone controls the ntfy computer | if it is logged in to the tailnet as the human, it can read codes and tap them, but it can already use the dashboard page; buttons add no new power |
+| a program on nw's computer running as the human | can already answer with the CLI or edit the files; buttons add no new power |
+| traffic read in transit | plain HTTP inside the tailnet's encryption; the server is not reachable from outside |
+
+Nothing passes through a public server.
+
+### Guide
+
+`docs/product/guides/phone-notifications.md` gains a section on the buttons: which questions get
+them, what success and failure look like, the threat model in plain words, hiding notification
+content on the lock screen, and for a lost phone: remove the device in Tailscale first, then
+`--new-phone-password`; `nw dashboard ntfy remove` ends every button. `docs/WORKFLOW.md` lists the
+`security` topic where it lists topics.
+
+### Map changes
+
+- `docs/specs/map/_records.yaml`: add the record `Phone answer code`, where `dashboard folder`,
+  fields `the question and option, as a hash` and `used or not`; link `[Question, Phone answer
+  code, has many]`.
+
+## Alternatives considered
+
+- **Send the CSRF value or a lasting token in the button** — one stolen message would answer any
+  question.
+- **One code per question, option in the request** — the code would not be tied to the option.
+- **Keep the codes to resend them in reminders** — stores usable secrets in plain text.
+- **Block list of risky topics** — a new or missing topic would get buttons.
+- **A `view` button that opens a confirm page** — not one tap, and the page already does it.
+
+## Acceptance criteria
+
+- [ ] A due question that meets Decision 2 is sent as its own message with one `http` action per
+      option, in the shape of the Design, showing the whole question, every option and the
+      recommendation.
+- [ ] No action is built for: each topic outside the allow list (`security`, `spend_ceiling`,
+      `spend_diverging`, `push_main`, `pr_merge`, `human_checkout`, `human_settings`), no topic,
+      an unknown topic, kind `cost`, 0 or 4 options, an option that waives or attests, a question
+      or message over the limits, a question not waiting, or no tailnet listener. The message
+      still has its link.
+- [ ] `security` is accepted by `nw queue escalate --topic`, is human-only, and the nw-conduct
+      skill says when to use it and to give every question a topic.
+- [ ] Parks, stuck items and questions without buttons are grouped as before; a failed send does
+      not resend the delivered messages; `phone` and `desktop` behave as before.
+- [ ] No file under the data dir holds a plain code; `codes.json` is mode 0600.
+- [ ] A valid tap over the whois listener answers with `by="human"`, `choose` and no text, writes
+      what the CLI writes plus `origin` (`via: ntfy`, login, node, node IP), and
+      `human_decision` counts it; `nw escalations show` names the channel and device.
+- [ ] Every row of the route table refuses with its status and writes nothing but the audit line.
+- [ ] A code fails after use, after the question is answered elsewhere, withdrawn, no longer
+      waiting or changed, and after 24 hours; two concurrent taps record one answer.
+- [ ] A denied identity (unknown login, tagged node, failed whois) gets 403 even with a valid
+      code, and the code stays usable.
+- [ ] A matched code is followed by one result message saying recorded or not and why; an unknown
+      code sends nothing; a failed result message does not undo the answer.
+- [ ] The guide has the buttons section with the lost-phone steps, and `_records.yaml` has the new
+      record.
+
+## Test plan
+
+- **Automated tests:**
+  - `tests/test_dashboard_ntfy_buttons.py` (new, `pytestmark = pytest.mark.fast`): eligibility
+    table over every value of `TOPICS`, none and an unknown one; message and action shape;
+    limits; codes (hashed, mode, pruning, 24 h, digest, use); grouping, per-item sent times and
+    partial failure; `human_decision` and `answered_from` for `ntfy`.
+  - `tests/test_dashboard_ntfy_buttons_e2e.py` (new, `pytestmark = pytest.mark.integration`): a
+    real HTTP server over a seeded data dir, in `whois` mode with an injected gate and peer; the
+    request is made exactly from a published action (URL, headers, body) captured by a local
+    stand-in ntfy server. Covers success (with a twin CLI answer compared, and a real conductor
+    follower receiving `escalation_answered`), every route-table refusal, identity denial,
+    answered / withdrawn / changed / reused codes, two concurrent taps and the result messages.
+  - `tests/test_dashboard_ntfy_e2e.py` (extend; runs when `NW_TEST_NTFY` or `ntfy` exists): a
+    real ntfy server accepts a message with three actions and returns them unchanged.
+  - `tests/test_dashboard_ntfy.py`, `tests/test_dashboard_ntfy_docs.py` (extend): changed
+    watcher behavior; the guide and skill text.
+  - `python3 tools/test_tiers.py --check` exits 0.
+- **Manual verification:** none before merge.
+- **Regression guard:** the extended SPEC-0848 modules; `python3 tools/spec_lint.py`; the
+  project's gates pass.
+
+## Clock Log
+
+## Rollout / migration
+
+1. No data migration and no new enrollment. The dashboard restarts on the new code, and an
+   enrolled channel starts sending buttons with the next due safe question. The ntfy server
+   script is unchanged.
+2. The idea asks for a check on the human's Android phone. It is a trial, not a step of this
+   spec, and nothing waits on it: answer a waiting question with its button; the button shows
+   done, a result message arrives, and `nw escalations show` names `ntfy` and the phone. Android
+   behavior that no test here can show (the button states, plain HTTP to the tailnet address from
+   the ntfy app) is seen there. The link in the notification stays the way to answer if a button
+   fails.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+_None._
