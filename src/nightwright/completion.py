@@ -189,6 +189,7 @@ UNCOMPLETED_EXEMPT: dict[str, str] = {
     "workers clear-cooldown:name": _WORKERS,
     "workers config:name": _WORKERS,
     "workers drain:name": _WORKERS,
+    "workers gc:name": _WORKERS,
     "workers off:name": _WORKERS,
     "workers on:name": _WORKERS,
     "workers rm:name": _WORKERS,
