@@ -1,5 +1,5 @@
 """SPEC-0829: the runner tick's check and `nw queue suggest` on a real repository with a fake
-runner."""
+runner; SPEC-0840: the check of a clean-up group and `nw queue suggest cleanup`."""
 import datetime as dt
 import json
 import shlex
@@ -10,11 +10,16 @@ import pytest
 from click.testing import CliRunner
 
 from nightwright import completion as C_
+from nightwright import explore as EX
+from nightwright import org_write as OW
+from nightwright.agentic import cli_suggest as CS
+from nightwright.agentic import metered as M
 from nightwright.agentic import queue as Q
 from nightwright.agentic import runner as R
 from nightwright.agentic import schemas as SCH
 from nightwright.agentic import suggest as S
 from nightwright.agentic import suggest_check as C
+from nightwright.agentic import suggest_cleanup as CL
 from nightwright.cli import cli
 
 from suggest_support import PROJECT, answer, idea, make_env, now, spec
@@ -106,7 +111,7 @@ def test_checks_only_when_idle_and_lists_without_writing(env, monkeypatch):
     assert (entry["key"], entry["verdict"], entry["command"], entry["evidence"]) == (
         env.first, "still_wanted", f"nw queue add {env.first}", "seen")
     assert entry["reasons"] == ["priority A", "size s (estimate)"]
-    assert out["counts"] == {"unchecked": 0, "unclear": 1, "hidden": 0}
+    assert out["counts"] == {"unchecked": 0, "unclear": 1, "too_few": 0, "hidden": 0}
     for shown in ("idle since", env.first, "priority A", "evidence: seen", "1 unclear",
                   f"run: nw queue add {env.first}"):
         assert shown in text
@@ -330,3 +335,260 @@ def test_cached_entries_are_listed_while_busy(env, monkeypatch):
     assert [e["key"] for e in out["suggestions"]] == [env.first]
     text = nw("queue", "suggest")
     assert "not idle: no campaign slot is free" in text and env.first in text
+
+
+# ---- clean-ups of review leftovers (SPEC-0840) ------------------------------------------------
+
+LINE = "- [ ] nwfu:{n:012x} major tests/x: gap {n} (files: gates/test.sh)"
+
+
+@pytest.fixture
+def group(env):
+    """Four review follow-up ideas on one file; the other candidates are hidden."""
+    ids = [idea(env.cfg, f"nwfug:c{n} [SPEC-0001] review follow-ups (1 finding)",
+                summary=LINE.format(n=n)) for n in range(1, 5)]
+    S.hide(env.cfg, env.first, by="human")
+    S.hide(env.cfg, "SPEC-0001", by="human")
+    env.ids = ids
+    env.head = _git(env.repo, "rev-parse", "HEAD")
+    return env
+
+
+def group_answer(env, *verdicts):
+    rows = [{"id": iid, "verdict": verdict, "evidence": f"evidence {n}", "files": [],
+             "built_by": [env.head] if verdict == "already_built" else []}
+            for n, (iid, verdict) in enumerate(zip(env.ids, verdicts), 1)]
+    return {"persona": "backlog-checker", "cost_usd": 0.1,
+            "verdict": {"members": rows, "size": "s"}}
+
+
+def checked(env, *verdicts, then=()):
+    """The group checked with `verdicts`; its key. `then` answers the later calls."""
+    env.answers(group_answer(env, *verdicts), *then)
+    make_idle(env.cfg)
+    assert tick(env)
+    (key,) = S.load(env.cfg)["checks"]
+    return key
+
+
+MIXED = ("still_wanted", "partly_built", "already_built", "unclear")
+
+
+def listing():
+    return json.loads(nw("queue", "suggest", "--json"))
+
+
+def ideas_file(env):
+    return open(env.cfg["org_ideas_file"], encoding="utf-8").read()
+
+
+def task_of(env, iid):
+    return EX.resolve_selector(env.cfg, iid)
+
+
+def test_group_is_checked_in_one_call_and_listed(group, monkeypatch):
+    launched = []
+    real = R.FakeRunner.run
+
+    def capture(self, req, **kw):
+        launched.append(req)
+        return real(self, req, **kw)
+
+    monkeypatch.setattr(R.FakeRunner, "run", capture)
+    key = checked(group, *MIXED)
+    (req,) = launched
+    assert all(iid in req.prompt for iid in group.ids) and req.json_schema["required"] == [
+        "members", "size"]
+    assert (req.persona, req.max_budget_usd, req.read_only, req.tools) == (
+        "backlog-checker", 0.5, True, ("Read", "Grep", "Glob"))
+    assert S.load(group.cfg)["spend"]["usd"] == pytest.approx(0.1)
+    log = next(group.tmp.rglob("runner.jsonl")).read_text()
+    assert [p for ln in log.splitlines() for p in SCH.runner_problems(json.loads(ln))] == []
+
+    out = listing()
+    (entry,) = out["suggestions"]
+    assert (entry["key"], entry["action"], entry["verdict"], entry["path"]) == (
+        key, "cleanup", "partly_built", "gates/test.sh")
+    assert entry["title"] == "Clean up review leftovers in gates/test.sh (4 ideas)"
+    assert [(m["id"], m["verdict"]) for m in entry["members"]] == list(zip(group.ids, MIXED))
+    assert entry["members"][2] == {"id": group.ids[2], "verdict": "already_built",
+                                   "evidence": "evidence 3", "built_by": [group.head]}
+    assert entry["evidence"] == "1 still_wanted, 1 already_built, 1 partly_built, 1 unclear"
+    assert entry["command"] == f"nw queue suggest cleanup {key}"
+    assert out["counts"] == {"unchecked": 0, "unclear": 0, "too_few": 0, "hidden": 2}
+    text = nw("queue", "suggest")
+    for n, (iid, verdict) in enumerate(zip(group.ids, MIXED), 1):
+        assert f"    {iid}  {verdict}: evidence {n}\n" in text
+
+
+def test_cleanup_files_one_chore_and_closes_members(group, monkeypatch):
+    # a ticked line and a line of prose on the first member
+    EX.set_summary(group.cfg, group.ids[0],
+                   LINE.format(n=1) + "\n- [x] nwfu:00000000000f done already\nA note.")
+    key = checked(group, *MIXED)
+    monkeypatch.setattr(R, "select_runner", lambda *a, **kw: pytest.fail("a model call"))
+    still, partly, built, unclear = group.ids
+    out = nw("queue", "suggest", "cleanup", key)
+
+    new = out.split()[1].rstrip(":")
+    task = task_of(group, new)
+    assert task.heading == "Clean up review leftovers in gates/test.sh (2 ideas)"
+    assert (task.state, task.properties["KIND"], task.properties["EPIC"]) == (
+        "IDEA", "chore", "none")
+    assert new not in group.ids
+    summary = EX.idea_summary_text(group.cfg, task)
+    for shown in (still, partly, "Verdict: still_wanted — evidence 1",
+                  "Verdict: partly_built — evidence 2", "nwfug:c2 [SPEC-0001] review follow-ups",
+                  LINE.format(n=1), LINE.format(n=2), "A note."):
+        assert shown in summary
+    assert "done already" not in summary and built not in summary and unclear not in summary
+    assert LINE.format(n=3) not in summary
+
+    for iid in (still, partly):
+        closed = task_of(group, iid)
+        assert (closed.state, closed.properties["FOLDED_INTO"]) == ("DROPPED", new)
+        assert f"closed {iid} (folded into {new})" in out
+    closed = task_of(group, built)
+    assert (closed.state, closed.properties["CLOSE_REASON"]) == (
+        "DROPPED", f"already built: {group.head}")
+    assert "FOLDED_INTO" not in closed.properties
+    assert f"closed {built} (already built: {group.head})" in out
+    assert task_of(group, unclear).state == "IDEA" and unclear not in out
+    assert Q.store.list_campaigns(group.cfg, include_terminal=True) == []
+    assert "is not a clean-up candidate" in nw("queue", "suggest", "cleanup", key, code=1)
+
+
+def refused(env, key, why):
+    before = ideas_file(env)
+    out = nw("queue", "suggest", "cleanup", key, code=1)
+    assert why in out
+    assert ideas_file(env) == before
+
+
+def test_cleanup_refusals_change_nothing(group, monkeypatch):
+    refused(group, "cleanup-0000000000", "is not a clean-up candidate")
+    refused(group, group.first, "is not a clean-up candidate")
+    env = group
+    key = CL.key_for(PROJECT, "gates/test.sh")
+    refused(env, key, "has no fresh check")                 # never checked
+    assert checked(env, *MIXED) == key
+
+    monkeypatch.setenv("NW_PERSONA_RUN", "1")
+    refused(env, key, "hiding or cleaning up a suggestion is a person's choice")
+    monkeypatch.delenv("NW_PERSONA_RUN")
+
+    real = OW.add_idea
+
+    def broken(*a, **kw):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(OW, "add_idea", broken)
+    refused(env, key, "was not filed, nothing changed: disk full")
+    monkeypatch.setattr(OW, "add_idea", real)
+
+    (env.repo / "gates" / "test.sh").write_text("true\n")
+    _git(env.repo, "commit", "-q", "-am", "change a named file")
+    refused(env, key, "has no fresh check")                 # stale
+
+
+def test_cleanup_without_a_repository_or_a_readable_store_is_refused(group, monkeypatch):
+    key = checked(group, *MIXED)
+
+    def gone(cfg, project):
+        raise ValueError("no base branch")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(C, "base_for", gone)
+        refused(group, key, "has no fresh check: Meta-Tools: no resolvable repository")
+    S.store_path(group.cfg).write_text("{nope")
+    refused(group, key, "work suggestion store unreadable")
+
+
+def test_cleanup_waits_for_its_lock(group):
+    key = checked(group, *MIXED)
+    before = ideas_file(group)
+    done = []
+    thread = threading.Thread(target=lambda: done.append(CS.file_cleanup(group.cfg, key)),
+                              daemon=True)
+    with M.flock(group.cfg, CS.CLEANUP_LOCK):
+        thread.start()
+        thread.join(0.5)
+        assert thread.is_alive() and ideas_file(group) == before
+    waits.join(thread)
+    assert done[0]["left"] == [] and len(done[0]["closed"]) == 3
+
+
+def test_too_few_group_is_counted_not_listed_and_refused(group):
+    key = checked(group, "still_wanted", "already_built", "unclear", "unclear")
+    out = listing()
+    assert out["suggestions"] == []
+    assert out["counts"] == {"unchecked": 0, "unclear": 0, "too_few": 1, "hidden": 2}
+    assert "1 clean-ups with too few left" in nw("queue", "suggest")
+    refused(group, key, "fewer than two of its members")
+
+
+def test_summary_that_cannot_be_written_closes_nothing(group, monkeypatch):
+    key = checked(group, *MIXED)
+
+    def broken(*a, **kw):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(EX, "set_summary", broken)
+    out = nw("queue", "suggest", "cleanup", key, code=1)
+    new = out.split("filed ")[1].split()[0]
+    assert f"nw idea close {new} --as drop" in out and "no member was closed" in out
+    assert task_of(group, new).heading.startswith("Clean up review leftovers")
+    assert [task_of(group, iid).state for iid in group.ids] == ["IDEA"] * 4
+
+
+def test_failed_close_is_reported_with_the_command_that_finishes_it(group, monkeypatch):
+    key = checked(group, *MIXED)
+    still, partly, built, _ = group.ids
+    real = EX.close_idea
+
+    def flaky(cfg, selector, *a, **kw):
+        if selector in (still, built):
+            raise ValueError("file changed")
+        return real(cfg, selector, *a, **kw)
+
+    monkeypatch.setattr(EX, "close_idea", flaky)
+    out = nw("queue", "suggest", "cleanup", key, code=1)
+    new = out.split()[1].rstrip(":")
+    assert f"closed {partly} (folded into {new})" in out
+    commands = [ln.split("finish with: ")[1] for ln in out.splitlines() if "finish with: " in ln]
+    assert commands == [
+        f"nw idea close {still} --as drop --folded-into {new}",
+        f"nw idea close {built} --as drop --reason 'already built: {group.head}'"]
+    assert task_of(group, partly).state == "DROPPED"
+    monkeypatch.setattr(EX, "close_idea", real)
+    for command in commands:
+        nw(*shlex.split(command)[1:])
+    assert task_of(group, still).properties["FOLDED_INTO"] == new
+    assert task_of(group, built).properties["CLOSE_REASON"] == f"already built: {group.head}"
+
+
+def test_hidden_clean_up_can_still_be_filed(group):
+    key = checked(group, *MIXED)
+    nw("queue", "suggest", "hide", key)
+    assert listing()["suggestions"] == []
+    assert listing()["counts"]["hidden"] == 3
+    nw("queue", "suggest", "unhide", key)
+    assert [e["key"] for e in listing()["suggestions"]] == [key]
+    nw("queue", "suggest", "hide", key, "--never")
+    assert "filed IDEA-" in nw("queue", "suggest", "cleanup", key)
+
+
+def test_cleanup_key_completion(group):
+    env = group
+    key = checked(env, *MIXED, then=[answer()])
+    nw("queue", "suggest", "unhide", env.first)
+    S.check_next(env.cfg)                                   # the first idea is listed too
+    assert len(listing()["suggestions"]) == 2
+    ctx = SimpleNamespace(obj=env.cfg, parent=None)
+    command = cli.commands["queue"].commands["suggest"].commands["cleanup"]
+    assert command.params[0]._custom_shell_complete is C_.complete_cleanup_suggestion
+    before = snapshot(env.tmp)
+    assert [i.value for i in C_.complete_cleanup_suggestion(ctx, None, "")] == [key]
+    assert key in [i.value for i in C_.complete_suggestion(ctx, None, "")]
+    assert C_.complete_cleanup_suggestion(ctx, None, "nope") == []
+    assert snapshot(env.tmp) == before

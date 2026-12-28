@@ -2,7 +2,7 @@
 id: SPEC-0840
 title: "Offer review leftovers on the same files as one clean-up"
 short_title: "Clean up review leftovers together"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -161,6 +161,23 @@ pictures:
       - [Work suggestions, Ideas and specs, reads]
 ```
 
+### As shipped
+
+Built to the Design. Details it did not fix:
+
+- The filing steps are `cli_suggest.file_cleanup`; finding the checked group is
+  `suggest.cleanup_group`.
+- The group prompt also says that `already_built` needs a `built_by` entry naming what added the
+  settling code. Without that sentence the live sample left both built members `unclear`.
+- The answer schema leaves the fields of a member entry untyped, so one invalid entry is read as
+  `unclear` and does not fail the whole check.
+- `counts.too_few` is always present in the JSON. The text line reads
+  `N clean-ups with too few left`.
+- A member with no valid entry is stored with the evidence `missing from the answer`,
+  `listed twice in the answer` or `invalid entry in the answer`.
+- A path part must close its parenthesis at the end of the line, so a path such as
+  `app/(auth)/page.tsx` is read whole.
+
 ## Alternatives considered
 
 - **One check per leftover** — hundreds of calls, and single findings are still not worth a campaign.
@@ -171,24 +188,24 @@ pictures:
 
 ## Acceptance criteria
 
-- [ ] Eligible follow-up ideas of one project are grouped by the paths of their unticked checklist
+- [x] Eligible follow-up ideas of one project are grouped by the paths of their unticked checklist
       lines, largest first, each idea in at most one group, at most 10 per group; no group has fewer
       than two members, and no follow-up idea is listed on its own.
-- [ ] A group is checked by one call with a verdict per member; a missing or invalid member is
+- [x] A group is checked by one call with a verdict per member; a missing or invalid member is
       `unclear`, `already_built` without a commit on the base or a `done` spec other than the
       finding's own is `unclear`, and `already_built` for a member whose findings were not all in the
       prompt is `unclear`.
-- [ ] One clean-up entry is listed only when at least two members are still wanted or partly built
+- [x] One clean-up entry is listed only when at least two members are still wanted or partly built
       and the check is fresh; a changed member, a new member or a changed named file makes it stale.
-- [ ] A listable clean-up has one of the five places within the three per project, and one is checked
+- [x] A listable clean-up has one of the five places within the three per project, and one is checked
       even when five other entries rank above it; the daily limit of SPEC-0829 still bounds spending.
-- [ ] `nw queue suggest cleanup KEY` files one `chore` idea with `:EPIC: none` and the wanted
+- [x] `nw queue suggest cleanup KEY` files one `chore` idea with `:EPIC: none` and the wanted
       members' summaries, closes those as folded into it, closes already built ones with their
       reference, leaves `unclear` ones open and queues nothing.
-- [ ] The command changes nothing inside an agent run, for an unknown key, for a stale or `too_few`
+- [x] The command changes nothing inside an agent run, for an unknown key, for a stale or `too_few`
       group and when the new idea cannot be written; a failed close is reported with the command
       that finishes it.
-- [ ] On the labeled sample group the real model marks no already built member as still wanted or
+- [x] On the labeled sample group the real model marks no already built member as still wanted or
       partly built, matches at least 5 of the 6 labels and stays within `call_usd`.
 
 ## Test plan
@@ -216,6 +233,43 @@ pictures:
 - **Regression guard:** `tests/test_queue_suggest.py`, `tests/test_completion.py`,
   `tests/test_rich_output_guard.py` and `tests/test_system_map.py` pass.
 
+### Test record (2026-12-28)
+
+- `uv run pytest -q tests/test_queue_suggest_integration.py tests/test_queue_suggest.py
+  tests/test_queue_suggest_cleanup.py tests/test_completion.py tests/test_rich_output_guard.py
+  tests/test_system_map.py tests/test_test_waits.py`: 354 passed.
+  `tests/test_dashboard_suggestion_actions.py` passed in an earlier run of the same set.
+  `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected
+  tests were left to gating.
+- One existing assertion changed: the `counts` of
+  `test_checks_only_when_idle_and_lists_without_writing` now include `too_few: 0`.
+- Live sample (`run_cleanup_sample.py`, `claude` runner, model `sonnet`). First run: 4 of 6, the
+  two `already_built` members `unclear` for lack of a `built_by`; no member wrongly wanted; $0.055.
+  After the prompt change: 6 of 6, group `partly_built`, size `s`, $0.036, tools Read, Grep, Glob
+  and StructuredOutput, no MCP server.
+- Criteria, in `tests/test_queue_suggest_cleanup.py` (unit) and
+  `tests/test_queue_suggest_integration.py` (int):
+  - AC1: unit::`test_finding_paths`, `test_grouping_order_ties_and_one_group_per_idea`,
+    `test_grouping_caps_at_ten_oldest_and_keeps_projects_apart`, `test_members_pass_the_filters`,
+    `test_member_with_a_campaign_is_left_out`, `test_follow_up_behind_an_accepted_spec_is_no_member`
+  - AC2: int::`test_group_is_checked_in_one_call_and_listed`; unit::`test_judging_members`,
+    `test_already_built_needs_a_proof_that_is_not_the_findings_own_spec`,
+    `test_outbound_heading_spec_is_no_proof`, `test_already_built_needs_all_findings_in_the_prompt`
+  - AC3: unit::`test_group_verdict`, `test_key_stays_and_checks_go_stale`;
+    int::`test_too_few_group_is_counted_not_listed_and_refused`,
+    `test_cleanup_refusals_change_nothing`
+  - AC4: unit::`test_clean_up_takes_the_last_of_the_five_places`,
+    `test_clean_up_replaces_the_lowest_of_its_full_project`,
+    `test_next_to_check_reaches_a_clean_up_past_five_entries`,
+    `test_daily_limit_bounds_a_group_check`
+  - AC5: int::`test_cleanup_files_one_chore_and_closes_members`
+  - AC6: int::`test_cleanup_refusals_change_nothing`,
+    `test_too_few_group_is_counted_not_listed_and_refused`,
+    `test_cleanup_without_a_repository_or_a_readable_store_is_refused`,
+    `test_summary_that_cannot_be_written_closes_nothing`,
+    `test_failed_close_is_reported_with_the_command_that_finishes_it`
+  - AC7: the live sample above.
+
 ## Rollout / migration
 
 No migration. Groups are checked by the first runner running the new code, under the existing
@@ -227,11 +281,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; the live sample run performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; the live sample run performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

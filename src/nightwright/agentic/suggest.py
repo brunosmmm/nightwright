@@ -1,7 +1,8 @@
 """SPEC-0829: suggest what to queue when the system is idle. Candidates from the unqueued backlog
 are ranked by plain facts; the long-running runner, once idle, has a read-only agent compare one at
 a time with the base (`suggest_check.py`) under a daily limit. Nothing is queued, closed or hidden
-without a person.
+without a person. Review follow-up ideas are offered only as groups on the same files
+(SPEC-0840, `suggest_cleanup.py`).
 
 `<data_dir>/queue_suggestions.json` holds the checks, hides, spend and idle clock; every write is
 guarded by `queue_suggestions.lock`. `queue_suggestions_call.lock` is held, without waiting, for a
@@ -31,6 +32,7 @@ from . import queue as Q
 from . import runner as R
 from . import store
 from . import suggest_check as C
+from . import suggest_cleanup as CL
 from .events import temp_pressure
 
 SCHEMA = "nw.queue.suggest.v1"
@@ -361,8 +363,14 @@ def _open_epics(specs: dict, ideas: dict, lines: list) -> dict:
     return out
 
 
+def _finishes(epics: dict, ids: set) -> str | None:
+    """The first open epic whose unfinished members are all among `ids`."""
+    return next((e for e, members in sorted(epics.items()) if members and members <= ids), None)
+
+
 def candidates(cfg, settings: dict, now: dt.datetime) -> list[dict]:
-    """The candidates of SPEC-0829 §5, each with its ranking facts."""
+    """The candidates of SPEC-0829 §5 and the clean-up groups of SPEC-0840, each with its ranking
+    facts."""
     specs, ideas = spec_index(cfg), _idea_index(cfg)
     lines = remainder_lines(specs)
     campaigns = store.list_campaigns(cfg, include_terminal=True)
@@ -373,7 +381,7 @@ def candidates(cfg, settings: dict, now: dt.datetime) -> list[dict]:
     rows = Q.unqueued_view(cfg, statuses=("accepted",), idea_states=IDEA_STATES)["items"]
     questions = EX.open_question_counts(cfg, list(ideas.values()))
     epics = _open_epics(specs, ideas, lines)
-    out = []
+    out, members = [], []
     for row in rows:
         if row.get("previous_campaign") or row["project"] not in allowed or any(
                 r["code"] == "deps-unmet" for r in row["reasons"]):
@@ -396,7 +404,8 @@ def candidates(cfg, settings: dict, now: dt.datetime) -> list[dict]:
         summary = EX.idea_summary_text(cfg, task) if task is not None else ""
         heading = task.heading if task is not None else title
         kind = FU.follow_up_kind(heading) or FU.follow_up_kind(title)
-        if kind in LEFT_OUT:
+        member = kind == "review follow-up"         # never a candidate on its own
+        if kind in LEFT_OUT and not member:
             continue
         if task is not None and (questions.get(id(task))
                                  or needs_blocked(iid, summary, specs, ideas, lines)):
@@ -405,6 +414,14 @@ def candidates(cfg, settings: dict, now: dt.datetime) -> list[dict]:
         props = task.properties if task is not None else {}
         ids = {i for i in (spec_id, iid) if i}
         created = _CREATED_RE.search(str(fm.get("created") or props.get("CREATED") or ""))
+        if member:
+            paths = CL.finding_paths(summary)
+            if paths and spec is None and not (props.get("SPEC") or "").strip():
+                members.append({"id": iid, "project": row["project"], "heading": heading,
+                                "summary": summary, "specs": CL.heading_specs(heading),
+                                "paths": paths, "priority": task.priority,
+                                "created": created.group(0) if created else "9999"})
+            continue
         is_bug = "bug" in (str(props.get("KIND") or "").lower(), str(fm.get("kind") or ""))
         out.append({
             "key": row["id"], "spec_id": spec_id, "idea_id": iid, "project": row["project"],
@@ -412,25 +429,34 @@ def candidates(cfg, settings: dict, now: dt.datetime) -> list[dict]:
             "bug": 0 if kind in FAILING else 1 if is_bug else 2,
             "failing": kind if kind in FAILING else None,
             "unblocks": _unblocks(ids, specs, ideas, lines, live),
-            "epic": next((e for e, members in sorted(epics.items())
-                          if members and members <= ids), None),
+            "epic": _finishes(epics, ids),
             "priority": task.priority if task is not None else None,
             "size": str(fm.get("size") or "").lower() or None,
             "created": created.group(0) if created else "9999"})
+    for group in CL.candidates(members):
+        ids = {m["id"] for m in group["members"]}
+        out.append({**group, "unblocks": _unblocks(ids, specs, ideas, lines, live),
+                    "epic": _finishes(epics, ids)})
     return out
 
 
 # ---- checks, ranking and limits ---------------------------------------------------------------
 
 def text_key(cand: dict) -> str:
-    blob = json.dumps([cand["title"], cand["summary"], cand["body"]], ensure_ascii=False)
+    parts = ([cand["title"], [[m["id"], m["heading"], m["summary"]] for m in cand["members"]]]
+             if "members" in cand else [cand["title"], cand["summary"], cand["body"]])
+    blob = json.dumps(parts, ensure_ascii=False)
     return hashlib.sha256(blob.encode("utf-8", "replace")).hexdigest()
 
 
 def blobs_of(cand: dict, base: C.Base, files=()) -> dict:
-    """`{path: blob id or "absent"}` of every path named in the candidate's text or in `files`."""
-    text = "\n".join((cand["title"], cand["summary"], cand["body"]))
-    named = {p for p in F._written_paths(text) if p in base.tree or _PATHISH_RE.search(p)}
+    """`{path: blob id or "absent"}` of every path named in the candidate's text or in `files`;
+    of a clean-up group, its members' paths and `files`."""
+    if "members" in cand:
+        named = set(cand["paths"])
+    else:
+        text = "\n".join((cand["title"], cand["summary"], cand["body"]))
+        named = {p for p in F._written_paths(text) if p in base.tree or _PATHISH_RE.search(p)}
     named |= {str(f).removeprefix("./") for f in files}
     return {p: base.tree.get(p, "absent") for p in sorted(named) if p}
 
@@ -506,11 +532,12 @@ def ranked(cands: list, doc: dict, bases: dict, today: str) -> list[dict]:
 
 
 def _listable(cand: dict) -> bool:
-    return bool(cand["check"]) and cand["check"]["verdict"] != "unclear"
+    return bool(cand["check"]) and cand["check"]["verdict"] not in ("unclear", CL.TOO_FEW)
 
 
 def shown(rows: list) -> list[dict]:
-    """The listed entries of `ranked` rows: at most five, at most three per project."""
+    """The listed entries of `ranked` rows: at most five, at most three per project. The best
+    listable clean-up always has a place (SPEC-0840): leftovers are newer than the backlog."""
     out, per = [], Counter()
     for cand in rows:
         if len(out) >= MAX_SHOWN:
@@ -518,11 +545,26 @@ def shown(rows: list) -> list[dict]:
         if not cand["hidden"] and _listable(cand) and per[cand["project"]] < MAX_PER_PROJECT:
             per[cand["project"]] += 1
             out.append(cand)
+    best = next((c for c in rows if "members" in c and not c["hidden"] and _listable(c)), None)
+    if best is not None and best not in out:
+        same = [c for c in out if c["project"] == best["project"]]
+        if len(same) >= MAX_PER_PROJECT:
+            out.remove(same[-1])
+        elif len(out) >= MAX_SHOWN:
+            out.pop()
+        out = sorted([*out, best], key=rank_key)
     return out
 
 
+def _checkable(cand: dict, doc: dict, bases: dict, today: str) -> bool:
+    """Unchecked, with a repository, and not failed today."""
+    return (not cand["check"] and cand["project"] in bases
+            and (doc["checks"].get(cand["key"]) or {}).get("failed") != today)
+
+
 def next_to_check(rows: list, doc: dict, bases: dict, today: str) -> dict | None:
-    """The first unchecked candidate in rank order that could still enter the shown list."""
+    """The first unchecked candidate in rank order that could still enter the shown list; else,
+    while no clean-up is listable, the first unchecked one (SPEC-0840: it has its own place)."""
     total, per = 0, Counter()
     for cand in rows:
         if total >= MAX_SHOWN:
@@ -533,15 +575,31 @@ def next_to_check(rows: list, doc: dict, bases: dict, today: str) -> dict | None
         if _listable(cand):
             total += 1
             per[project] += 1
-        elif (not cand["check"] and project in bases
-              and (doc["checks"].get(cand["key"]) or {}).get("failed") != today):
+        elif _checkable(cand, doc, bases, today):
             return cand
-    return None
+    groups = [c for c in rows if "members" in c and not c["hidden"]]
+    if any(_listable(c) for c in groups):
+        return None
+    return next((c for c in groups if _checkable(c, doc, bases, today)), None)
 
 
 # ---- the command's view -----------------------------------------------------------------------
 
+def _cleanup_entry(cand: dict) -> dict:
+    check = cand["check"]
+    counts = Counter(m["verdict"] for m in check["members"])
+    return {"key": cand["key"], "project": cand["project"], "title": cand["title"],
+            "action": "cleanup", "verdict": check["verdict"], "reasons": reasons(cand),
+            "evidence": ", ".join(f"{counts[v]} {v}" for v in C.VERDICTS if counts[v]),
+            "command": f"nw queue suggest cleanup {cand['key']}", "note": None,
+            "path": cand["path"],
+            "members": [{k: m[k] for k in ("id", "verdict", "evidence", "built_by")}
+                        for m in check["members"]]}
+
+
 def _entry(cand: dict) -> dict:
+    if "members" in cand:
+        return _cleanup_entry(cand)
     check = cand["check"]
     close = check["verdict"] == "already_built"
     note = None
@@ -558,6 +616,31 @@ def _entry(cand: dict) -> dict:
             "action": "close" if close else "work", "verdict": check["verdict"],
             "reasons": reasons(cand), "evidence": check["evidence"], "command": command,
             "note": note}
+
+
+def _verdict(cand: dict) -> str | None:
+    return cand["check"]["verdict"] if cand["check"] else None
+
+
+def cleanup_group(cfg, key: str, now=None) -> dict:
+    """The clean-up candidate `key` with its fresh, listable check, hidden or past the limits
+    included (SPEC-0840 §4). ValueError says why there is none."""
+    now = now or _now()
+    settings, _problems = settings_for(cfg)
+    with Q.read_once():
+        found = [c for c in candidates(cfg, settings, now)
+                 if "members" in c and c["key"].lower() == key.lower()]
+        if not found:
+            raise ValueError(f"{key} is not a clean-up candidate")
+        doc = load(cfg)
+        bases, problems = _bases(cfg, found)
+        cand = ranked(found, doc, bases, now.date().isoformat())[0]
+    if cand["check"] is None:
+        why = problems[0] if problems else "the runner checks it when the system is idle"
+        raise ValueError(f"{key} has no fresh check: {why}")
+    if not _listable(cand):
+        raise ValueError(f"{key}: fewer than two of its members are still wanted or partly built")
+    return cand
 
 
 def view(cfg, project=None, now=None) -> dict:
@@ -589,7 +672,8 @@ def view(cfg, project=None, now=None) -> dict:
     return {"schema": SCHEMA, "idle": idle,
             "suggestions": [_entry(c) for c in shown(rows)],
             "counts": {"unchecked": sum(not c["check"] for c in open_rows),
-                       "unclear": sum(bool(c["check"]) and not _listable(c) for c in open_rows),
+                       "unclear": sum(_verdict(c) == "unclear" for c in open_rows),
+                       "too_few": sum(_verdict(c) == CL.TOO_FEW for c in open_rows),
                        "hidden": len(rows) - len(open_rows)},
             "problems": problems}
 
@@ -640,8 +724,9 @@ def check(cfg, settings: dict, kind: str, cand: dict, base: C.Base, now=None) ->
     try:
         cwd = C.checkout(cfg, base)
         run_id = f"{today}-{os.getpid()}-{secrets.token_hex(4)}"
+        asked = CL if "members" in cand else C
         req = C.request(cfg, settings, Path(cfg["data_dir"]) / C.RUNS / run_id, cwd,
-                        C.prompt_for(cand, C.commit_subjects(base)))
+                        asked.prompt_for(cand, C.commit_subjects(base)), asked.ANSWER)
     except Exception as e:                      # noqa: BLE001 — no call was made
         out["error"] = f"{type(e).__name__}: {e}"
     if req is not None and not M.reserve(cfg, LOCK, load, _save, settings["call_usd"],
@@ -656,7 +741,8 @@ def check(cfg, settings: dict, kind: str, cand: dict, base: C.Base, now=None) ->
                 why = ("timed out" if result.timed_out else "failed" if result.is_error
                        else "returned an answer that does not match the schema")
                 raise ValueError(f"the check {why} (see {req.run_dir})")
-            answer = C.judge(result.verdict, base, cand["spec_id"])
+            answer = (CL.judge(result.verdict, base, cand["members"]) if "members" in cand
+                      else C.judge(result.verdict, base, cand["spec_id"]))
             stored = {**answer, "text": text_key(cand), "at": now.isoformat(timespec="seconds"),
                       "blobs": blobs_of(cand, base, answer["files"])}
         except Exception as e:                  # noqa: BLE001 — a failed check stores no verdict

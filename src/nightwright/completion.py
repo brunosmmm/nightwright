@@ -415,6 +415,15 @@ def complete_suggestion(ctx, param, incomplete):
 
 
 @_soft
+def complete_cleanup_suggestion(ctx, param, incomplete):
+    """The keys of the clean-ups listed now (SPEC-0840); reads only."""
+    from .agentic.suggest import view
+    listed = [e for e in view(_cfg_from_ctx(ctx))["suggestions"] if e["action"] == "cleanup"]
+    return _items([e["key"] for e in listed], incomplete,
+                  helps={e["key"]: e["title"] for e in listed})
+
+
+@_soft
 def complete_hidden_suggestion(ctx, param, incomplete):
     """The keys of the hidden work suggestions (SPEC-0829)."""
     from .agentic.suggest import load

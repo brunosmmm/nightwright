@@ -132,14 +132,15 @@ def prompt_for(cand: dict, log: str) -> str:
         "<commits>", log, "</commits>", ""])
 
 
-def request(cfg, settings: dict, run_dir: Path, cwd: Path, prompt: str) -> R.RunRequest:
+def request(cfg, settings: dict, run_dir: Path, cwd: Path, prompt: str,
+            schema: dict | None = None) -> R.RunRequest:
     tmp = run_dir / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
     return R.RunRequest(
         persona=PERSONA, prompt=prompt, system_append=SYSTEM, cwd=cwd, model=settings["model"],
         effort=None, max_budget_usd=float(settings["call_usd"]), timeout_s=TIMEOUT_S,
         permission_mode="dontAsk", read_only=True, allowed_tools=(), tools=TOOLS, add_dirs=(),
-        json_schema=ANSWER,
+        json_schema=schema or ANSWER,
         env={"NW_DATA_DIR": str(cfg.get("data_dir") or ""),
              "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), "NW_PERSONA_RUN": "1",
              **tmp_env(tmp)},
