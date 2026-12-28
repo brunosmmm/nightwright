@@ -219,6 +219,10 @@ tests/test_skill_note.py` passed. The guard's exception is tested by
 `tests/test_skill_note.py::test_the_settings_files_are_only_read` checks that a load and a check
 leave the settings files byte for byte.
 
+After the review: `uv run pytest -q tests/test_skill_note.py` passed. The new tests of links that
+leave a plugin, of Pi's order and of an unsafe Cursor folder name each fail with their check taken
+out of `skill_note.py`.
+
 All in `tests/test_skill_note.py`:
 
 - AC1: `::test_a_plugin_skill_load_is_recorded`, `::test_declared_skills_are_found`,
@@ -236,6 +240,8 @@ All in `tests/test_skill_note.py`:
   `::test_a_bare_name_of_a_user_skill_wins_over_a_cursor_plugin`,
   `::test_the_cursor_revision_and_marketplace`, `::test_cursor_plugin_json_declares_skills`,
   `::test_pi_notes_a_read_of_a_plugin_or_synced_skill`, `::test_pi_notes_a_typed_plugin_skill`,
+  `::test_pi_takes_a_cursor_plugin_before_a_claude_one`,
+  `::test_a_cursor_folder_that_is_not_a_plugin_name_does_not_count`,
   `::test_a_read_takes_the_project_of_the_install_it_is_in`
 - AC5: `::test_an_update_that_moves_the_skill_is_announced_once`,
   `::test_a_read_in_an_older_version_is_noted_with_the_text_read`
@@ -246,6 +252,7 @@ All in `tests/test_skill_note.py`:
 - AC8: `::test_unknown_and_unsafe_plugin_names_write_nothing`,
   `::test_a_sub_agent_loads_no_plugin_skill`,
   `::test_a_declared_path_that_leaves_the_plugin_is_ignored`,
+  `::test_a_skill_that_links_outside_the_plugin_is_ignored`,
   `::test_reads_that_are_no_skill_write_nothing`,
   `::test_a_broken_installed_list_counts_as_absent`,
   `::test_a_broken_manifest_or_settings_file_counts_as_absent`,

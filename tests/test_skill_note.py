@@ -827,6 +827,16 @@ def test_pi_notes_a_typed_plugin_skill(env):
     assert _record("s-pi-1") == _claude_entry(path)
 
 
+@pytest.mark.parametrize("claude_too", [False, True])
+def test_pi_takes_a_cursor_plugin_before_a_claude_one(env, claude_too):
+    home, repo = env
+    if claude_too:
+        _plugin(home)
+    path = _cursor_plugin(home) / "skills" / "demo" / "SKILL.md"
+    SN.note("pi", _payload("pi_input", home, repo, prompt="/skill:kit:demo now"))
+    assert _record("s-pi-1") == _cursor_entry(path)
+
+
 def test_a_read_in_an_older_version_is_noted_with_the_text_read(env, monkeypatch):
     home, repo = env
     old = _plugin(home) / "skills" / "demo" / "SKILL.md"
@@ -989,6 +999,36 @@ def test_a_declared_path_that_leaves_the_plugin_is_ignored(env, declared):
     assert _record("s-claude-1") is None
     _load(home, repo, "kit:demo")                           # the rest of the plugin is found
     assert [e["name"] for e in _record("s-claude-1").values()] == ["kit:demo"]
+
+
+@pytest.mark.parametrize("linked", ["skill folder", "SKILL.md", "declared sub-folder"])
+def test_a_skill_that_links_outside_the_plugin_is_ignored(env, linked):
+    home, repo = env
+    root = _plugin(home)
+    outside = _skill(root.parent / "outside", "tool")
+    if linked == "skill folder":
+        (root / "skills" / "tool").symlink_to(outside.parent)
+    elif linked == "SKILL.md":
+        (root / "skills" / "tool").mkdir()
+        (root / "skills" / "tool" / "SKILL.md").symlink_to(outside)
+    else:
+        (root / "extra").mkdir()
+        (root / "extra" / "tool").symlink_to(outside.parent)
+        _write_json(root / ".claude-plugin" / "plugin.json", {"skills": "./extra"})
+    _load(home, repo, "kit:tool")
+    assert _record("s-claude-1") is None
+    _load(home, repo, "kit:demo")                           # the rest of the plugin is found
+    assert [e["name"] for e in _record("s-claude-1").values()] == ["kit:demo"]
+
+
+def test_a_cursor_folder_that_is_not_a_plugin_name_does_not_count(env):
+    home, repo = env
+    _cursor_plugin(home, plugin="a b")                      # the name would go into the notice
+    _cursor_say(home, repo, "/demo")
+    assert _record("s-cursor-1") is None
+    path = _cursor_plugin(home) / "skills" / "demo" / "SKILL.md"
+    _cursor_say(home, repo, "/demo")
+    assert _record("s-cursor-1") == _cursor_entry(path)
 
 
 _BROKEN = ["{nope", "[]", '"text"', '{"plugins": 3}', '{"plugins": {"kit@mkt": 3}}',
