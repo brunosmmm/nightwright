@@ -417,7 +417,7 @@ new code by its own re-exec. Pending checks are then taken one at a time, oldest
 
 ## Split remainders
 
-- Post-merge checks for projects that merge by pull request — run and record checks where the queue may not commit to the base branch without a person (needs: this)
+- IDEA-2079 — Post-merge checks for projects that merge by pull request — run and record checks where the queue may not commit to the base branch without a person (needs: this)
 
 ## Post-merge checks
 
