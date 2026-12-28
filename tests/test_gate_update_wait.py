@@ -397,6 +397,38 @@ def test_local_cadence_run_is_capped(cw, monkeypatch):
     assert env["NW_GATE_CPUS"] == "3" and env["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "2"
 
 
+def _wait_then_expire(cfg, run, monkeypatch, stop):
+    """The limit passes while `run` waits: it runs here, capped."""
+    calls = []
+    _detached(monkeypatch, calls)
+    envs = _capture_local(monkeypatch)
+    out = {}
+    t = threading.Thread(target=lambda: out.setdefault("out", run()), daemon=True)
+    t.start()
+    assert until(lambda: GS.occupancy(cfg)["waiting"])
+    assert envs == []
+    _seed(cfg, _held(minutes=61))
+    join(t)
+    assert calls == [] and out["out"]["ok"] is True
+    assert envs and all(e["NW_GATE_CPUS"] == "5" for e in envs)
+
+
+def test_sentinel_run_past_the_limit_runs_locally(sw, monkeypatch, stop):
+    cfg = sw["cfg"]
+    _seed(cfg, _held())
+    pcfg = {**sw["pcfg"], "gates": [{**g, "resources": {"cpus": 24}} for g in sw["pcfg"]["gates"]]}
+    _wait_then_expire(cfg, lambda: SN.run(cfg, PROJECT, project_cfg=pcfg, stop=stop),
+                      monkeypatch, stop)
+
+
+def test_cadence_run_past_the_limit_runs_locally(cw, monkeypatch, stop):
+    cfg = cw["cfg"]
+    _seed(cfg, _held())
+    cw["pcfg"]["cadence"][0]["resources"] = {"cpus": 24}
+    _wait_then_expire(cfg, lambda: CAD.run(cfg, PROJECT, "tui", project_cfg=cw["pcfg"],
+                                           now=NOW, stop=stop), monkeypatch, stop)
+
+
 # ---- the local cap -----------------------------------------------------------------------------
 
 def _campaign_gate_env(cfg, tmp_path, monkeypatch, cpus):
@@ -476,6 +508,18 @@ def test_draining_tick_and_held_waiters(cfg, camp, stop, held):
     assert slots.take(remote_step, _pcfg()) is False
     stop.set()
     join(t)
+
+
+def test_no_held_step_starts_in_a_draining_tick_with_no_waiter(cfg, camp):
+    """The first held step of a draining tick: no waiter refuses it, only the capacity does."""
+    _seed(cfg, _held())
+    st = camp["make"]("c-1")
+    ctx, pool = Q._Ctx(cfg), Q.StepPool()
+    assert Q._side_of(ctx, pool, st, "gate", _pcfg()) == "remote"
+    assert GS.occupancy(cfg)["waiting"] == []
+    assert Q._DrainSlots(ctx, pool).take(st, _pcfg()) is False
+    _end_update(cfg)                                        # back in service: its slot counts
+    assert Q._DrainSlots(ctx, pool).take(st, _pcfg()) is True
 
 
 @pytest.mark.parametrize("held", [True, False])

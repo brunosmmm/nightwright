@@ -227,6 +227,8 @@ changes nothing. A command with a fixed process count is not changed. Worker job
   `tests/test_gate_slots.py` alone then passed (41 of 41).
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` pass.
 - The affected tests and the project's gates were left to gating.
+- After review: three tests added; `tests/test_gate_update_wait.py` alone, 58 passed. The new
+  draining-tick test fails when the remote capacity is taken from `campaign_gate_pools`.
 
 Tests per criterion (`tests/test_gate_update_wait.py` unless named):
 
@@ -236,9 +238,11 @@ Tests per criterion (`tests/test_gate_update_wait.py` unless named):
   `::test_expired_at_the_start_runs_locally_and_says_why`, `::test_limit_zero_runs_locally_at_once`
 - AC4: `::test_no_wait`, `::test_another_placeable_worker_takes_the_gates`
 - AC5: `::test_sentinel_run_waits_without_a_slot`, `::test_cadence_run_waits_without_a_slot`,
-  `::test_a_held_step_is_on_the_remote_side`
+  `::test_a_held_step_is_on_the_remote_side`, `::test_sentinel_run_past_the_limit_runs_locally`,
+  `::test_cadence_run_past_the_limit_runs_locally`
 - AC6: `::test_two_campaigns_wait_and_an_ineligible_gate_still_runs`, `::test_both_due_campaigns_start`
-- AC7: `::test_sentinel_start_check_and_held_waiters`, `::test_draining_tick_and_held_waiters`
+- AC7: `::test_sentinel_start_check_and_held_waiters`, `::test_draining_tick_and_held_waiters`,
+  `::test_no_held_step_starts_in_a_draining_tick_with_no_waiter`
 - AC8: `::test_waiting_standalone_job_takes_no_slot_on_a_draining_worker`
 - AC9: `tests/test_remote_gates.py::test_update_drain_submits_the_held_job`,
   `::test_sentinel_holding_a_slot_submits_to_an_update_drain`
