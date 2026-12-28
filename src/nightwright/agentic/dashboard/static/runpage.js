@@ -109,6 +109,9 @@
       tick: cap === null || typical === null ? null : Math.min(typical / cap, 1),
       near: cap !== null && cost / cap >= 0.8,
       gaps: gaps,
+      checks: list(doc.postmerge_check).map(function (c) {
+        return "Post-merge check " + c.key + " " + words(c.state) + (c.reason ? ": " + c.reason : "");
+      }),
       costTip: cost === null ? [] : [usd(cost) + (cap === null ? ", no cap" : " of the " + usd(cap) + " cap"),
                                      typical === null ? "" : "Typical campaign: " + usd(typical)]
     };

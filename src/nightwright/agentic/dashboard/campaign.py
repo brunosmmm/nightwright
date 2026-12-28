@@ -168,7 +168,12 @@ def build(cfg, cid, reader=None, records=None) -> dict | None:
     def applied():                              # SPEC-0728
         from .. import park_apply as PA
         return _cleaned(PA.listing(cfg, st))
+    def checks():                               # SPEC-0827
+        from .. import postcheck as PC
+        return _cleaned(PC.view(cfg, st))
     for key, fn in (*([("judgement", judgement)] if st.get("judgements") else []),
+                    *([("postmerge_check", checks)]
+                      if st.get("state") == "MERGED" and st.get("deferrals") else []),
                     *([("applied_judgements", applied)] if st.get("applied_judgements") else []),
                     ("state", lambda: _state(cfg, st)), ("handover", handover), ("timeline", lambda: _timeline(cfg, cid)),
                     ("runs", lambda: runs()[:RUNS_N]), ("older_runs", lambda: runs()[RUNS_N:]),

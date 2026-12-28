@@ -4,6 +4,7 @@ uses:
   Ideas and specs: reads
   Questions: asks
   Agent runs: starts
+  Post-merge checks: starts
   Prompt builder: asks for a prompt
   Launcher: starts a run
   Tests: runs

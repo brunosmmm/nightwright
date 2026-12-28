@@ -49,6 +49,7 @@ from .. import yamlio
 from . import auto_decisions as AD
 from . import order_hand as OH
 from . import park_judge as PJ
+from . import postcheck as PC
 from . import autopark as AP
 from . import backend_preflight as BP
 from . import credentials as CR
@@ -7273,6 +7274,9 @@ class StepPool:
         self.sentinel_held = None                  # SPEC-0633: the future journaled `reexec_held`
         self.restart_set: list = []                # SPEC-0678: (campaign id, future) pairs
         self.ordering_failed: str | None = None    # SPEC-0751: the change key that failed
+        self.check: dict | None = None             # SPEC-0827: the post-merge check in flight
+        self.code_sha: str | None = None           # SPEC-0827: the code the runner runs
+        self.last_tick = False                     # SPEC-0827: the loop exits after this tick
 
     def hooks(self, run_dir=None, phase: str = "spawning") -> RunHooks:
         return RunHooks(self.lock, run_dir, phase, self)
@@ -8370,7 +8374,7 @@ def tick(cfg, *, stop: threading.Event | None = None, runner=None, admit=True,
             pool.shutdown()
     report.in_flight = list(pool.flights)
     remaining = [s for s in store.list_campaigns(cfg) if s.get("state") != "PARKED"]
-    report.idle = not remaining and not pool.flights
+    report.idle = not remaining and not pool.flights and not pool.check
     return report
 
 
@@ -9362,6 +9366,20 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     except Exception as e:           # never let the repair step cost the tick
         journal(cfg, "remainders_failed", error=str(e))
     _refresh_ordering(cfg, pool, ctx.progress)     # SPEC-0751: this tick's merges and queued split parts
+    # SPEC-0827, last: a post-merge check takes what no item wants, never a campaign slot
+    PC.step(cfg, pool, wait=own, runner=ctx._injected_runner,
+            may_start=admit_new and not draining and not ctx.stop.is_set() and not pool.last_tick
+            and not report.admission_paused
+            and _post_merge_room(store.list_campaigns(cfg), waiting_ready,
+                                 pool.slot_flights(), slots))
+
+
+def _post_merge_room(campaigns, ready, flights, slots: int) -> bool:
+    """SPEC-0827: a slot is free and no queued (`ready` ids) or waiting item wants one."""
+    left = [s for s in campaigns if s.get("state") != "PARKED"]
+    wanted = any(_wants_slot(s) for s in left) or any(
+        s["id"] in ready and s.get("state") == "QUEUED" and not hold_of(s) for s in left)
+    return not wanted and len(slot_ids(left, flights)) < slots
 
 
 # ---- adoption of runs left open by an earlier runner (SPEC-0225) -------------------------
@@ -10985,6 +11003,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
         deferred = None                                   # head a re-exec was deferred for
         exec_blocked = False                              # SPEC-0226: user config invalid this tick
         pool = StepPool()                                 # SPEC-0213: flights outlive ticks
+        pool.code_sha = started_sha                       # SPEC-0827
         _LAST_POOL = pool
         watch = ConfigWatch(cfg, config_loader) if config_loader else None
         slots = _SlotWatch(cfg, pool)
@@ -11049,6 +11068,8 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                                              or 20)
                             lease.update_info(poll_interval_s=interval)   # SPEC-0228
                 tick_started = time.monotonic()
+                # SPEC-0827: no check that the exit after this tick would end at once
+                pool.last_tick = bool(once or (max_ticks and ticks + 1 >= max_ticks))
                 report = tick(cfg, stop=stop, runner=runner, pool=pool, lease=lease,
                               draining=draining)
                 if draining:                              # SPEC-0678: every draining tick
@@ -11104,7 +11125,12 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                                     restart_set=pool.mark_restart_set(), **restart)
                             drain_info()
                     else:
+                        if head and head != code_sha:     # SPEC-0827: what the views read
+                            lease.update_info(watched_sha=head)
                         code_sha = head or code_sha   # docs-only commits: keep running
+                        pool.code_sha = code_sha
+                    if draining:                      # SPEC-0827: never waited for
+                        PC.terminate(cfg, pool)
                 wait_s = max(interval, _MIN_INFLIGHT_WAIT_S) if pool.flights else interval
                 deadline = time.monotonic() + wait_s
                 exec_now = False
@@ -11138,6 +11164,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                         time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
                 if exec_now:
                     break
+            PC.terminate(cfg, pool)                       # SPEC-0827: stop, re-exec, exit
             # SPEC-0634: a stopped sentinel or cadence run alone drains too (`_STOP_BOUND_S`),
             # so it can cancel its worker job
             if pool.flights or (stop.is_set() and _sentinel_busy(pool)):
@@ -11163,6 +11190,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
             if crashed:
                 pool.claim_sentinel()                 # SPEC-0655: before `stop` cancels it
                 stop.set()                            # workers see it: runs end as interrupted
+                PC.terminate(cfg, pool)               # SPEC-0827
                 detached, abandoned = _crash_sweep(cfg, pool, _STOP_BOUND_S)
                 pool.end(timeout=0.5)
             else:

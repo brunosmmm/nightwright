@@ -627,6 +627,8 @@ def show_lines(cfg, state: dict) -> list[str]:
     out += [f"config problem: {p}" for p in problems]
     out += [f"deferred {r['key']}: follow-up {r.get('idea_id') or '(not captured yet)'}; "
             f"check: {r['how_to_check']}" for r in state.get("deferrals") or []]
+    from . import postcheck as PC                                       # SPEC-0827
+    out += PC.show_lines(cfg, state)
     from . import park_judge as PJ                                      # SPEC-0710
     out.append(f"park judge: {PJ.settings_text(settings)}")
     if PJ.latest(state):

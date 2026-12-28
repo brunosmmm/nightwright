@@ -35,6 +35,7 @@ PROJECT_DEFAULTS = {
     "cadence": [],               # SPEC-0491: heavy-test jobs run on a cadence, not per campaign
     "remote_gates": True,        # SPEC-0338: false keeps every gate run of the project local
     "agent_tests": None,         # SPEC-0798: heavy tests campaign agents send to a worker
+    "post_merge_checks": {},     # SPEC-0827: `enabled` only; the limits are user config
     "merge": {
         "policy": "merge",
         "base": None,            # None ⇒ top-level base
@@ -538,6 +539,12 @@ def validate(doc):
             if "title_prefix" in pr and not isinstance(pr["title_prefix"], str):
                 problems.append("merge.pr.title_prefix: must be a string")
 
+    checks = doc.get("post_merge_checks")           # SPEC-0827
+    if checks is not None and _check_mapping(problems, checks, "post_merge_checks",
+                                             ("enabled",)):
+        if "enabled" in checks and not isinstance(checks["enabled"], bool):
+            problems.append("post_merge_checks.enabled: must be a boolean")
+
     wts = doc.get("worktrees")
     if wts is not None and _check_mapping(problems, wts, "worktrees",
                                           tuple(PROJECT_DEFAULTS["worktrees"])):
@@ -571,6 +578,7 @@ def _with_defaults(doc):
     out["cadence"] = copy.deepcopy(doc.get("cadence") or [])
     out["remote_gates"] = doc.get("remote_gates", True) is not False
     out["agent_tests"] = copy.deepcopy(doc.get("agent_tests"))
+    out["post_merge_checks"] = dict(doc.get("post_merge_checks") or {})
     for g in out["gates"]:
         if g.get("on_fail") == "warn":          # SPEC-0289: the spelled-out `required: false`
             g["required"] = False

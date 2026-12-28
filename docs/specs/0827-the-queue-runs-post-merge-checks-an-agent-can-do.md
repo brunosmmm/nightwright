@@ -2,7 +2,7 @@
 id: SPEC-0827
 title: "The queue runs the post-merge checks an agent can do"
 short_title: "Queue runs post-merge checks"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -232,31 +232,31 @@ spending counter of the runner, not a kind of record.
 
 ## Acceptance criteria
 
-- [ ] With the feature on, a pending check of a `MERGED` campaign, including one recorded before
+- [x] With the feature on, a pending check of a `MERGED` campaign, including one recorded before
       this change, is run, and a `passed` verdict ends as a `passed` line with evidence, a ticked
       box and a regenerated ledger committed on the base branch, with the check idea closed.
-- [ ] A `failed` verdict ends as a `failed` line on the base branch and exactly one unqueued
+- [x] A `failed` verdict ends as a `failed` line on the base branch and exactly one unqueued
       `bug` idea.
-- [ ] A check starts only when no item wants a slot and a slot is free, takes no campaign slot,
+- [x] A check starts only when no item wants a slot and a slot is free, takes no campaign slot,
       is terminated on runner stop, drain or re-exec, and at most one runs at a time.
-- [ ] No check outcome, error or exception parks, holds, delays or changes the state of any
+- [x] No check outcome, error or exception parks, holds, delays or changes the state of any
       campaign, order or idea other than the check's own idea and the bug of a failure.
-- [ ] No result is committed while a campaign of the repository is `CLOSING`, or while the main
+- [x] No result is committed while a campaign of the repository is `CLOSING`, or while the main
       checkout is off the base branch or has uncommitted tracked changes; it is recorded later
       without a second agent run.
-- [ ] A check is not run before its merged commit is in the base branch and, for the runner's
+- [x] A check is not run before its merged commit is in the base branch and, for the runner's
       own repository, in the runner's running code, nor while its idea has a live campaign.
-- [ ] The checker request uses `dontAsk`, has no `--restricted`, holds only `Read`, `Grep`,
+- [x] The checker request uses `dontAsk`, has no `--restricted`, holds only `Read`, `Grep`,
       `Glob` and `Bash` with the listed rules, loads no user or project allow rules, and runs in a
       throwaway worktree that is removed afterwards.
-- [ ] `not_yet` leaves the line `pending` with a reason and a next time; `person_only` leaves it
+- [x] `not_yet` leaves the line `pending` with a reason and a next time; `person_only` leaves it
       `pending`, marked, and never runs it again.
-- [ ] A timeout, agent error or invalid verdict records no failed check; attempts, `check_usd`
+- [x] A timeout, agent error or invalid verdict records no failed check; attempts, `check_usd`
       and `daily_usd` (one cap across projects, stored per date) are enforced, a started run with
       no reported cost counts its reservation, and cut or usage-limited runs count no attempt.
-- [ ] Settings resolve per project as described, `.nw/project.yaml` can set only `enabled`, the
+- [x] Settings resolve per project as described, `.nw/project.yaml` can set only `enabled`, the
       default is off and this repo's file turns it on.
-- [ ] `nw campaign show`, the idea reader and the run page show each pending check's state and
+- [x] `nw campaign show`, the idea reader and the run page show each pending check's state and
       reason inside existing areas.
 - [ ] (post-merge) The live queue runs at least one real Meta-Tools pending check and records its
       outcome. Check: `nw campaign show` of a merged campaign with a pending or recorded check
@@ -290,6 +290,70 @@ spending counter of the runner, not a kind of record.
 - `python3 tools/test_tiers.py --check` exits 0 and `python3 tools/spec_lint.py` reports no
   error for this spec or the map.
 
+### Test record (2026-12-28)
+
+- `uv run pytest -q tests/test_postmerge_run_e2e.py tests/test_postmerge_checks.py -n 4`: 167 passed;
+  after the edge tests were added, `tests/test_postmerge_run_e2e.py` alone: 47 passed.
+- `python3 tools/test_tiers.py --check`, `python3 tools/spec_lint.py` and
+  `python3 tools/system_map.py` pass. The affected tests were left to gating.
+- Two haiku calls of the real `claude` with the argv `build_argv` makes (a throwaway repository):
+  `git log` ran under `dontAsk`; `touch` was denied and made no file.
+
+Criteria (all in `tests/test_postmerge_run_e2e.py`):
+- AC1: `test_passed_is_committed_on_base_and_closes_the_idea`
+- AC2: `test_failed_files_one_unqueued_bug`
+- AC3: `test_room_for_a_check`, `test_a_tick_that_may_not_start`,
+  `test_a_stopping_runner_terminates_the_run`,
+  `test_a_draining_runner_terminates_the_run_before_the_exec`
+- AC4: `test_an_error_records_no_result`, `test_failed_files_one_unqueued_bug`,
+  `test_an_exception_in_the_step_costs_the_tick_nothing`
+- AC5: `test_recording_waits_then_runs_no_second_agent`
+- AC6: `test_due_rules`, `test_docs_only_commits_advance_the_running_code`
+- AC7: `test_the_request_is_limited_and_its_worktree_removed`,
+  `test_a_default_request_has_none_of_the_new_flags`
+- AC8: `test_not_yet_backs_off_and_stops`, `test_person_only_never_runs_again`
+- AC9: `test_an_error_records_no_result`, `test_an_unreported_cost_counts_the_reservation`,
+  `test_runs_that_count_no_attempt`, `test_the_daily_cap_is_one_for_all_projects`,
+  `test_a_running_record_of_a_dead_runner_is_reset`
+- AC10: `test_settings_precedence`, `test_the_project_file_sets_only_enabled`,
+  `test_this_repo_turns_it_on_and_the_default_is_off`
+- AC11: `test_show_and_dashboard_carry_the_facts`, `test_the_pages_print_the_facts`
+
+### As shipped (2026-12-28)
+
+- A check whose result is on the base branch (or was dropped) has the state `recorded`, so its
+  run, attempts and cost stay visible.
+- A one-shot tick waits for its own check. A run that exits right after a tick (`--once`, the
+  last of `max_ticks`) starts none there: it would end it at once and keep the reservation.
+- A backend that did not start counts no attempt, releases the reservation and sets `next_at`
+  `retry_hours` ahead, so it is not started again on every tick.
+- The runner publishes `watched_sha` in its lease when its code advances without a restart;
+  `nw campaign show` and the dashboard compare with it.
+- The run page's lines are built in `runpage.js` and drawn by `app.js` in the header.
+- The allow list also holds `uv run pytest -q tests/*`.
+- From the merge until the re-exec, the old runner does not know the `post_merge_checks` key in
+  `.nw/project.yaml`: a Meta-Tools step in that time can park `config_invalid`, which resumes by
+  itself once the new code loads it (SPEC-0194).
+
+```nw-picture
+part: Queue
+pictures:
+  - type: design change
+    title: The queue runs post-merge checks itself when no work wants a slot
+    inside: system
+    parts:
+      - {name: Queue, mark: changed, says: "Starts a check after normal work", file: queue.py}
+      - {name: Post-merge checks, mark: new, says: "Off unless a project turns it on", file: postcheck.py}
+      - {name: Agent runs, says: "Carries out one check, edits no code"}
+      - {name: Your repositories, says: "Main gets the result line"}
+      - {name: Dashboard, mark: changed, says: "Shows each check's state and reason"}
+    links:
+      - [Queue, Post-merge checks, starts]
+      - [Post-merge checks, Agent runs, runs checker]
+      - [Post-merge checks, Your repositories, commits result]
+      - [Dashboard, Post-merge checks, reads state]
+```
+
 ## Rollout / migration
 
 Merging turns the feature on for Meta-Tools through `.nw/project.yaml`; the runner picks up the
@@ -304,10 +368,10 @@ new code by its own re-exec. Pending checks are then taken one at a time, oldest
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

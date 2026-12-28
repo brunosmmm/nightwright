@@ -219,6 +219,9 @@
       ["Open clock", yes(d.clock_open)], ["Workstream", say(d.workstream)], ["Handed off", say(d.handed_off)],
       ["Explored", explored], ["Folded into", say(d.folded_into)], ["Superseded by", say(d.superseded_by)],
       ["Close reason", say(d.close_reason)], ["Research", found]];
+    (d.postmerge_check || []).forEach(function (c) {
+      rows.push(["Post-merge check", c.key + " " + c.state.replace(/_/g, " ") + (c.reason ? ": " + c.reason : "")]);
+    });
     (lines.length ? lines : ["none"]).forEach(function (line) { rows.push(["Extensions", line]); });
     rows.push(["Spec status", !s ? "none" : s.status === "?" ? "not recorded" : say(s.status)],
       ["Spec title", s ? say(s.title) : "none"], ["Outbound", s ? yes(s.outbound) : "none"],

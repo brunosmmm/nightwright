@@ -3674,6 +3674,7 @@ function createApp(env) {
         (i.waiting ? ", " + i.waiting.text + " of it waiting" : "") + "; time per stage",
         [el("b", "", i.wall)].concat(i.waiting ? [el("span", "ident-wait muted", " " + i.waiting.text + " of it waiting")] : [])),
       identButton("cost", "ident-cost", i.costDetail, "Cost " + i.cost + "; cost, cap and typical cost", gauge)]
+      .concat((i.checks || []).map(function (c) { return el("span", "ident-check muted", c); }))
       .concat(i.gaps.length ? [identButton("gaps", "ident-gaps msg err", "ledger incomplete: " + i.gaps.join("; "),
                                            "ledger incomplete; the gaps", [el("span", "", "ledger incomplete")])] : [])));
   }

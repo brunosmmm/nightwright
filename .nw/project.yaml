@@ -3,6 +3,7 @@
 schema: nw.project.v1
 project: Meta-Tools
 base: main
+post_merge_checks: {enabled: true}   # SPEC-0827: the queue runs pending post-merge checks
 gates:
   # spec-lint first (SPEC-0214 park 2026-10-26): it regenerates the ledger, so pytest's ledger
   # staleness test sees a fresh block after any rebase.

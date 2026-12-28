@@ -12,6 +12,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 
@@ -173,7 +174,23 @@ def _picture(item, summary) -> dict | None:
     return content and {"source": "sketch", "stage": "sketch", **content}
 
 
-def _detail(row, item, facts, records, waited_on_by) -> dict:
+_CHECK_MARKER_RE = re.compile(r"\[postmerge (\S+) (AC\d+)\]")
+
+
+def _postmerge_check(cfg, item) -> list[dict]:
+    """SPEC-0827: the check facts of a check idea, found by the marker in its heading."""
+    from .. import postcheck as PC
+    from .. import store
+    m = _CHECK_MARKER_RE.search(item.task.heading or "")
+    if not m:
+        return []
+    try:
+        return PC.view(cfg, store.read_state(cfg, m.group(1)), m.group(2))
+    except Exception:                       # noqa: BLE001 - no such campaign: no lines
+        return []
+
+
+def _detail(row, item, facts, records, waited_on_by, cfg=None) -> dict:
     questions = facts.get("question_items") or []
     resolved = [q for q in questions if q.get("state") == "resolved"]
     doc = {"schema": DETAIL_SCHEMA, **row}
@@ -199,6 +216,9 @@ def _detail(row, item, facts, records, waited_on_by) -> dict:
     picture = _picture(item, facts.get("summary") or "")
     if picture:
         doc["picture"] = picture
+    checks = _postmerge_check(cfg, item) if cfg else []
+    if checks:
+        doc["postmerge_check"] = checks
     return doc
 
 
@@ -331,7 +351,8 @@ def build(cfg) -> dict:
         facts = _facts(cfg, item.task)
         row = _row(board, item, records[item.id], facts)
         ideas.append(row)
-        details[item.id] = _detail(row, item, facts, records[item.id], waited.get(item.id, []))
+        details[item.id] = _detail(row, item, facts, records[item.id], waited.get(item.id, []),
+                                   cfg)
         search[item.id] = {"key": list(_idea_freshness_key(item.task)),
                            "heading": item.task.heading or "", "summary": facts["summary"],
                            "questions": facts["questions"], "log": facts["log"]}

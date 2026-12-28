@@ -4,6 +4,7 @@ uses:
   Questions: your answers
   History: reads
   Queue: reads
+  Post-merge checks: reads state
   Ideas and specs: reads
 owns:
   - src/nightwright/agentic/dashboard/**

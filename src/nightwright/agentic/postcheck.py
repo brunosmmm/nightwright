@@ -1,0 +1,614 @@
+"""SPEC-0827: the queue runs the pending post-merge checks an agent can do.
+
+One check at a time, in its own seat of the `StepPool`, never a campaign slot. The checker
+returns a verdict and changes nothing; the queue records `passed` / `failed` on the base branch
+with `postmerge.record_result`. Each deferral record holds
+`check: {state, reason, next_at, attempts, cost_usd, reserved_usd, run_dir, result}`."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+import os
+import secrets
+import threading
+import time
+from pathlib import Path
+
+from .. import postmerge as PM
+from ..specmeta import split_frontmatter
+from . import codewatch as CW
+from . import gitops as git
+from . import lease as L
+from . import persona_gate as PG
+from . import project as P
+from . import runner as R
+from . import runproc as RP
+from . import store
+
+PERSONA = "postmerge_checker"
+DEFAULTS = {"enabled": False, "attempts": 5, "run_usd": 1.0, "check_usd": 3.0,
+            "daily_usd": 10.0, "timeout_s": 900, "retry_hours": 6, "allowed_tools": [],
+            "model": None}
+MAX_RETRY_HOURS = 720
+STOP_WAIT_S = 10.0                  # after TERM, before the run is killed
+TOOLS = ("Read", "Grep", "Glob", "Bash")
+ALLOWED = ("Read", "Grep", "Glob", *(f"Bash({c}:*)" for c in (
+    "git log", "git show", "git diff", "git status", "git merge-base",
+    "nw campaign show", "nw campaign list", "nw campaign export --stdout",
+    "nw queue list", "nw queue events", "nw idea show", "nw idea list", "nw spec lint",
+    "nw workers list", "nw doctor", "journalctl --user", "systemctl --user status")),
+    "Bash(uv run pytest tests/*)", "Bash(uv run pytest -q tests/*)")
+OUTCOMES = ("passed", "failed", "not_yet", "person_only")
+VERDICT = {"type": "object", "additionalProperties": False,
+           "required": ["outcome", "evidence", "reason"],
+           "properties": {"outcome": {"type": "string", "enum": list(OUTCOMES)},
+                          "evidence": {"type": "string"}, "reason": {"type": "string"},
+                          "retry_after_hours": {"type": "number"}}}
+SYSTEM = """You check one post-merge acceptance criterion of a spec that has already merged.
+Carry out the check as worded. Change no file, record, service or repository. Do not run
+`nw spec postmerge`: the queue records your verdict.
+
+Answer with `outcome`:
+- `passed` or `failed`: you observed it. `evidence` says what you saw and must not be empty.
+- `not_yet`: it needs time, an event, newer live code, or a command that was denied.
+- `person_only`: only a person can do it, or it needs a person's permission.
+Never answer `failed` for something that has not happened yet, a denied command or your own
+error. `reason` is one line."""
+
+
+# ---- settings ---------------------------------------------------------------------------------
+
+def _checked(key, value) -> tuple:
+    """`(ok, what is expected)` of one setting."""
+    if key == "enabled":
+        return isinstance(value, bool), "a boolean"
+    if key == "allowed_tools":
+        return isinstance(value, list) and all(isinstance(v, str) and v.strip()
+                                               for v in value), "a list of tool rules"
+    if key == "model":
+        return value is None or (isinstance(value, str) and bool(value.strip())), \
+            "null or a model id"
+    number = isinstance(value, (int, float)) and not isinstance(value, bool) \
+        and math.isfinite(value) and value > 0
+    if key == "attempts":
+        return number and isinstance(value, int), "a whole number above 0"
+    return number, "a finite number above 0"
+
+
+def effective(cfg, project, pcfg=None) -> tuple[dict, list[str]]:
+    """The settings for `project` and a list of problems. The repo's file may only set
+    `enabled` (`project.validate` refuses other keys); user config wins over it, and only
+    `agentic.post_merge_checks` sets `daily_usd`."""
+    agentic = (cfg or {}).get("agentic") or {}
+    out, problems = {**DEFAULTS, "allowed_tools": []}, []
+    mine = ((pcfg or {}).get("post_merge_checks") or {}).get("enabled")
+    if isinstance(mine, bool):
+        out["enabled"] = mine
+    layers = [("agentic.post_merge_checks", agentic.get("post_merge_checks"), False)]
+    per = agentic.get("project_post_merge_checks")
+    if isinstance(per, dict):
+        layers.append((f"agentic.project_post_merge_checks.{project}", per.get(project), True))
+    elif per is not None:
+        problems.append("agentic.project_post_merge_checks is not a mapping")
+    for where, layer, overlay in layers:
+        if layer is None:
+            continue
+        if not isinstance(layer, dict):
+            problems.append(f"{where} is not a mapping")
+            continue
+        for key, value in layer.items():
+            if key not in DEFAULTS:
+                problems.append(f"{where}.{key}: unknown setting")
+                continue
+            if overlay and key == "daily_usd":
+                problems.append(f"{where}.{key}: one cap for all projects; "
+                                "set agentic.post_merge_checks.daily_usd")
+                continue
+            ok, what = _checked(key, value)
+            if not ok:          # a bad value counts as the default
+                problems.append(f"{where}.{key}: {value!r} is not {what}; "
+                                f"using {DEFAULTS[key]!r}")
+                value = DEFAULTS[key]
+            out[key] = value
+    return out, problems
+
+
+def _project(cfg, state) -> dict:
+    try:
+        return P.project_config(cfg, state.get("project"))
+    except (ValueError, OSError):
+        return {}
+
+
+# ---- daily spend ------------------------------------------------------------------------------
+
+def _spend_path(cfg) -> Path:
+    return Path(cfg["data_dir"]) / "postcheck" / "spend.json"
+
+
+def spent(cfg, date: str) -> float:
+    try:
+        value = json.loads(_spend_path(cfg).read_text(encoding="utf-8"))[date]
+        return float(value)
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0.0
+
+
+def _add_spend(cfg, date: str, amount: float) -> None:
+    path = _spend_path(cfg)
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        assert isinstance(doc, dict)
+    except (OSError, ValueError, AssertionError):
+        doc = {}
+    doc[date] = round(max(0.0, spent(cfg, date) + amount), 6)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    RP.write_json_atomic(path, {d: doc[d] for d in sorted(doc)[-31:]})
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now().astimezone()
+
+
+def _time(value) -> dt.datetime | None:
+    try:
+        t = dt.datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.astimezone()
+
+
+# ---- which check is due -----------------------------------------------------------------------
+
+def _update(cfg, cid, key, **fields) -> dict | None:
+    """Set `fields` on the `check` of record `key`, on a fresh read under the item lock."""
+    with store.item_lock(cfg, cid):
+        state = store.read_state(cfg, cid)
+        record = next((r for r in state.get("deferrals") or [] if r["key"] == key), None)
+        if record is None:
+            return None
+        check = {"state": "waiting", "reason": "", "next_at": None, "attempts": 0,
+                 "cost_usd": 0.0, "reserved_usd": 0.0, "run_dir": None, "result": None,
+                 **(record.get("check") or {}), **fields}
+        check["reason"] = PM.one_line(check["reason"])
+        record["check"] = check
+        store.write_state(cfg, cid, state)
+        return check
+
+
+def _live(state, code_sha, code_root) -> bool:
+    repo = state.get("repo") or {}
+    root, base = repo.get("root"), repo.get("base")
+    merged = (state.get("close") or {}).get("merged_sha")
+    if not (root and base and merged):
+        return False
+    if not git.is_ancestor(root, merged, f"refs/heads/{base}"):
+        return False
+    if code_root and Path(root).resolve() == Path(code_root).resolve():
+        return bool(code_sha) and git.is_ancestor(root, merged, code_sha)
+    return True
+
+
+def why_not(cfg, state, record, *, code_sha, code_root) -> str | None:
+    """Why the queue does not run this check now, apart from its own state and limits."""
+    pcfg = _project(cfg, state)
+    if not effective(cfg, state.get("project"), pcfg)[0]["enabled"]:
+        return "feature off"
+    if ((pcfg.get("merge") or {}).get("policy") or "merge") != "merge":
+        return "merge policy"
+    if not _live(state, code_sha, code_root):
+        return "not live"
+    if record.get("idea_id") and store.list_campaigns(cfg, idea_id=record["idea_id"]):
+        return "idea has a live campaign"
+    return None
+
+
+def _pending(state, key) -> bool:
+    """The spec on the base branch still has a `pending` line for this campaign and key."""
+    repo, rel = state.get("repo") or {}, (state.get("spec") or {}).get("rel_path")
+    got = git.git(repo["root"], "show", f"refs/heads/{repo['base']}:{rel}", check=False)
+    if got.returncode != 0:
+        return False
+    front, body = split_frontmatter(got.stdout)
+    if (front or {}).get("status") in ("superseded", "rejected"):
+        return False
+    return any(e["key"] == key and e["campaign"] == state["id"] and e["state"] == "pending"
+               for e in PM.entries(body))
+
+
+def _merged(cfg):
+    return [s for s in store.list_campaigns(cfg, include_terminal=True, state="MERGED")
+            if s.get("deferrals")]
+
+
+def due(cfg, *, code_sha, code_root) -> list[tuple[dict, dict, dict]]:
+    """`(state, record, settings)` of every due check, the oldest first."""
+    out, now = [], _now()
+    for state in _merged(cfg):
+        for record in state.get("deferrals") or []:
+            try:
+                check = record.get("check") or {}
+                if record.get("passed") or record.get("failed") or check.get("state") in (
+                        "person_only", "stopped", "running", "recording", "recorded"):
+                    continue
+                settings = effective(cfg, state.get("project"), _project(cfg, state))[0]
+                at = _time(check.get("next_at"))
+                if not settings["enabled"] or (at and at > now) \
+                        or int(check.get("attempts") or 0) >= settings["attempts"] \
+                        or float(check.get("cost_usd") or 0) >= settings["check_usd"] \
+                        or why_not(cfg, state, record, code_sha=code_sha, code_root=code_root) \
+                        or not _pending(state, record["key"]):
+                    continue
+                tried = at or _time((state.get("close") or {}).get("at")) \
+                    or _time(record.get("at")) or now
+                out.append(((tried, int(record["key"][2:])), (state, record, settings)))
+            except Exception as e:          # noqa: BLE001 — one bad record never stops the rest
+                _journal(cfg, "postmerge_check_skipped", campaign=state.get("id"),
+                         error=f"{type(e).__name__}: {e}")
+    return [row for _order, row in sorted(out, key=lambda pair: pair[0])]
+
+
+def _journal(cfg, kind, **fields) -> None:
+    from . import queue as Q                    # it imports this module
+    Q.journal(cfg, kind, **fields)
+
+
+# ---- the checker run --------------------------------------------------------------------------
+
+def _dashboard_sha(cfg) -> str:
+    from .dashboard import lifecycle as LC
+    rec = LC.read_server_record(cfg) or {}
+    try:
+        os.kill(int(rec["pid"]), 0)
+    except (KeyError, TypeError, ValueError, OSError):
+        return "no dashboard runs"
+    return str(rec.get("code_sha") or "unknown")
+
+
+def request(cfg, state, record, settings, run_dir: Path, *, budget: float,
+            code_sha) -> R.RunRequest:
+    """The checker's run: `dontAsk` without `--restricted` (which removes Bash), the built-in
+    tools limited, no settings file and no MCP server."""
+    from . import tiers as T
+    from .ordering_scout import tmp_env
+    cwd, tmp = run_dir / "repo", run_dir / "tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    root = Path(state["repo"]["root"])
+    row = T.tier_model(cfg, "claude", "judge", root)
+    prompt = "\n".join([
+        f"Spec: {state['spec']['rel_path']} (campaign {state['id']})",
+        f"Criterion {record['key']}: {record.get('text')}",
+        f"Check: {record.get('how_to_check')}",
+        f"Merged commit: {state['close']['merged_sha']}",
+        f"Code the runner runs (code_sha): {code_sha or 'unknown'}",
+        f"Code the dashboard runs (code_sha): {_dashboard_sha(cfg)}"])
+    return R.RunRequest(
+        persona=PERSONA, prompt=prompt, system_append=SYSTEM, cwd=cwd,
+        model=settings["model"] or row["model"], effort=row.get("effort"),
+        max_budget_usd=budget, timeout_s=int(settings["timeout_s"]),
+        permission_mode="dontAsk", read_only=False,
+        allowed_tools=(*ALLOWED, *settings["allowed_tools"]), add_dirs=(), json_schema=VERDICT,
+        env={"NW_DATA_DIR": str(cfg.get("data_dir") or ""),
+             "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), "NW_PERSONA_RUN": "1",
+             **tmp_env(tmp)},
+        run_dir=run_dir, tools=TOOLS, setting_sources="", strict_mcp=True)
+
+
+def _run(backend, req, root, base):
+    """The pool thread: the run in a throwaway detached worktree of the base branch."""
+    try:
+        git.git(root, "worktree", "add", "--detach", str(req.cwd), base)
+        return backend.run(req)
+    finally:
+        try:
+            git.worktree_remove(root, req.cwd, force=True)
+        except Exception:                       # noqa: BLE001 — nothing was added
+            pass
+
+
+def start(cfg, pool, state, record, settings, *, code_sha, runner=None) -> bool:
+    """Start the run of one due check; False when `daily_usd` leaves no room for it."""
+    check = record.get("check") or {}
+    budget = round(min(settings["run_usd"],
+                       settings["check_usd"] - float(check.get("cost_usd") or 0)), 6)
+    date = _now().date().isoformat()
+    if spent(cfg, date) + budget > settings["daily_usd"]:
+        return False
+    cid, key = state["id"], record["key"]
+    run_id = f"{date}-{os.getpid()}-{secrets.token_hex(4)}"
+    run_dir = Path(cfg["data_dir"]) / "postcheck" / "runs" / run_id
+    req = request(cfg, state, record, settings, run_dir, budget=budget, code_sha=code_sha)
+    backend = runner or R.select_runner(cfg, runner="claude")
+    _add_spend(cfg, date, budget)
+    _update(cfg, cid, key, state="running", reason="", next_at=None, reserved_usd=budget,
+            run_dir=str(run_dir))
+    pool.check = {"cid": cid, "key": key, "run_dir": run_dir, "date": date, "budget": budget,
+                  "settings": settings,
+                  "future": pool.submit(_run, backend, req, state["repo"]["root"],
+                                        state["repo"]["base"])}
+    return True
+
+
+def _verdict(result) -> tuple[str, str, str, float]:
+    """`(outcome, evidence, reason, retry_after_hours)`; `error` for anything else."""
+    if result.timed_out or result.is_error or not result.verdict_ok:
+        why = ("timed out" if result.timed_out else "the run failed" if result.is_error
+               else "the answer does not match the schema")
+        return "error", "", why, 0.0
+    got = result.verdict or {}
+    outcome, evidence = got.get("outcome"), PM.one_line(got.get("evidence"))
+    hours = got.get("retry_after_hours")
+    hours = float(hours) if isinstance(hours, (int, float)) and math.isfinite(hours) else 0.0
+    if outcome not in OUTCOMES:
+        return "error", "", "the answer does not match the schema", 0.0
+    if outcome in ("passed", "failed") and not evidence:
+        return "error", "", f"`{outcome}` without evidence", 0.0
+    return outcome, evidence, PM.one_line(got.get("reason")), hours
+
+
+def _after(settings, attempts, cost, reason, hours=0.0) -> dict:
+    """The fields of a `check` that may run again: `stopped` when its limits are used up."""
+    if attempts >= settings["attempts"] or cost >= settings["check_usd"]:
+        return {"state": "stopped", "next_at": None}
+    wait = min(MAX_RETRY_HOURS,
+               max(settings["retry_hours"] * 2 ** max(0, attempts - 1), hours))
+    return {"next_at": (_now() + dt.timedelta(hours=wait)).isoformat(timespec="seconds")}
+
+
+def harvest(cfg, pool, *, cut: bool = False) -> None:
+    """Apply the finished run of the pool's check. `cut`: the runner ended it."""
+    job, pool.check = pool.check, None
+    fut = job["future"]
+    result, failure = None, None
+    if fut.done():
+        try:
+            result = fut.result()
+        except Exception as e:                  # noqa: BLE001 — recorded on the check
+            failure = f"{type(e).__name__}: {e}"
+    cid, key, settings = job["cid"], job["key"], job["settings"]
+    state = store.read_state(cfg, cid)
+    check = next((r.get("check") or {} for r in state.get("deferrals") or []
+                  if r["key"] == key), {})
+    attempts, total = int(check.get("attempts") or 0), float(check.get("cost_usd") or 0)
+    cost = result.cost_usd if result else None
+    unstarted = failure is not None or (result is not None and cost is None
+                                        and result.exit_code in (-1, 126, 127)
+                                        and not result.timed_out and not result.interrupted)
+    usage = result is not None and PG.is_usage_exhausted(result)
+    if usage:
+        PG.note_usage(cfg, result=result)
+    cut = cut and (result is None or result.interrupted or not result.verdict_ok)
+    charged = cost if cost is not None else 0.0 if unstarted and not cut else job["budget"]
+    _add_spend(cfg, job["date"], charged - job["budget"])
+    total = round(total + charged, 6)
+    fields = {"cost_usd": total, "reserved_usd": 0.0, "result": None}
+    if cut or usage or unstarted or (result is not None and result.interrupted):
+        outcome = "cut" if cut or (result and result.interrupted) else \
+            "usage_limit" if usage else "not_started"
+        fields.update(state="waiting", reason={
+            "cut": "the runner ended the run", "usage_limit": "usage limit",
+            "not_started": failure or "the backend did not start"}[outcome])
+        if outcome == "not_started":            # no attempt, but not again in the next tick
+            fields["next_at"] = (_now() + dt.timedelta(
+                hours=settings["retry_hours"])).isoformat(timespec="seconds")
+    else:
+        outcome, evidence, reason, hours = _verdict(result)
+        attempts += 1
+        fields.update(attempts=attempts, state=outcome, reason=reason, next_at=None)
+        if outcome in ("passed", "failed"):
+            fields.update(state="recording", result={
+                "outcome": outcome, "evidence": evidence,
+                "date": _now().date().isoformat()})
+        elif outcome in ("not_yet", "error"):
+            fields.update(_after(settings, attempts, total, reason, hours))
+    _update(cfg, cid, key, **fields)
+    _journal(cfg, "postmerge_check", campaign=cid, key=key, outcome=outcome, cost_usd=cost,
+             attempts=attempts, run_dir=str(job["run_dir"]))
+    store.append_event(cfg, cid, "note", {
+        "text": f"post-merge check {key}: {outcome}"
+                + (f" — {fields['reason']}" if fields.get("reason") else "")})
+
+
+def _signal(run_dir, *, kill: bool) -> None:
+    if kill:
+        R.ClaudeRunner._kill(Path(run_dir))
+    else:
+        RP.terminate_run(run_dir)
+
+
+def terminate(cfg, pool) -> None:
+    """A stopping, draining or re-exec'ing runner ends the run instead of waiting for it.
+    Never raises."""
+    job = getattr(pool, "check", None)
+    if not job:
+        return
+    try:
+        fut = job["future"]
+        running = not fut.done()
+        for kill, wait_s in ((False, STOP_WAIT_S), (True, 5.0)):
+            deadline = time.monotonic() + wait_s
+            while not fut.done() and time.monotonic() < deadline:
+                _signal(job["run_dir"], kill=kill)     # again: it may not have started yet
+                threading.Event().wait(0.1)
+        harvest(cfg, pool, cut=running)
+    except Exception as e:                      # noqa: BLE001 — never let it cost the runner
+        _journal(cfg, "postmerge_check_failed", error=f"{type(e).__name__}: {e}")
+
+
+def _reset_lost(cfg, pool) -> None:
+    """A record left `running` by a runner that died: one attempt, the reservation charged."""
+    mine = (pool.check or {}).get("cid"), (pool.check or {}).get("key")
+    for state in _merged(cfg):
+        for record in state.get("deferrals") or []:
+            check = record.get("check") or {}
+            if check.get("state") != "running" or (state["id"], record["key"]) == mine:
+                continue
+            if check.get("run_dir") and Path(check["run_dir"]).is_dir():
+                _signal(check["run_dir"], kill=True)
+                try:
+                    git.worktree_remove(state["repo"]["root"],
+                                        Path(check["run_dir"]) / "repo", force=True)
+                except Exception:               # noqa: BLE001 — already gone
+                    pass
+            settings = effective(cfg, state.get("project"), _project(cfg, state))[0]
+            attempts = int(check.get("attempts") or 0) + 1
+            total = round(float(check.get("cost_usd") or 0)
+                          + float(check.get("reserved_usd") or 0), 6)
+            _update(cfg, state["id"], record["key"], **{
+                "state": "waiting", "reason": "the runner died during the run",
+                "attempts": attempts, "cost_usd": total, "reserved_usd": 0.0,
+                **_after(settings, attempts, total, "")})
+
+
+# ---- recording a result -----------------------------------------------------------------------
+
+def _commit_result(cfg, state, key, result) -> str | None:
+    """Commit the result on the base branch. None when done, or when there is nothing left to
+    record; else why it must wait for a later tick."""
+    from . import close as CL
+    repo = state["repo"]
+    root, base = Path(repo["root"]), repo["base"]
+    rel = state["spec"]["rel_path"]
+    if any(s.get("state") == "CLOSING" and (s.get("repo") or {}).get("root") == repo["root"]
+           for s in store.list_campaigns(cfg)):
+        return "waiting for a close of this repository"
+    current = git.current_branch(root)
+    if current != base:
+        return f"main checkout is on {current!r}, not {base!r}"
+    if not git.is_clean(root, untracked=False):
+        return "main checkout has uncommitted tracked changes"
+    if not _pending(state, key):
+        return None
+    mcfg = P.project_config(cfg, state.get("project")).get("merge") or {}
+    name = f"{state['id']}-{key}"
+    wt, branch = Path(cfg["data_dir"]) / "postcheck" / "wt" / name, f"nw/postcheck/{name}"
+
+    def clear():
+        if wt.exists():
+            git.worktree_remove(root, wt, force=True)
+        if git.branch_exists(root, branch):
+            git.branch_delete(root, branch, force=True)
+
+    clear()
+    try:
+        git.worktree_add(root, wt, branch, base)
+        path = wt / rel
+        path.write_text(PM.record_result(
+            path.read_text(encoding="utf-8"), key, passed=result["outcome"] == "passed",
+            date=result["date"], evidence=result["evidence"]), encoding="utf-8")
+        cmd = CL.effective_regenerate(mcfg, wt).get(CL.IMPLICIT_LEDGER_PATH)
+        if cmd:
+            git.run_regenerate(wt, cmd)
+        git.commit_tracked(wt, f"nw({state['id']}): post-merge check {key} {result['outcome']}")
+        git.ff_merge(root, branch)
+        if mcfg.get("push_after_merge"):
+            try:
+                git.push_branch(root, mcfg.get("remote") or "origin", base, set_upstream=False)
+            except git.GitError as e:           # it is on the base: a later push carries it
+                _journal(cfg, "postmerge_check_push_failed", campaign=state["id"],
+                         error=e.tail)
+    finally:
+        clear()
+    return None
+
+
+def record(cfg) -> None:
+    """Commit every saved result; one that cannot be committed keeps `recording` and why."""
+    for state in _merged(cfg):
+        for r in state.get("deferrals") or []:
+            check = r.get("check") or {}
+            result = check.get("result")
+            if check.get("state") != "recording" or not result:
+                continue
+            try:
+                dropped = not _pending(state, r["key"])
+                why = _commit_result(cfg, state, r["key"], result)
+            except Exception as e:              # noqa: BLE001 — retried by a later tick
+                why, dropped = f"{type(e).__name__}: {e}", False
+            if why:
+                if why != check.get("reason"):
+                    _update(cfg, state["id"], r["key"], reason=why)
+                continue
+            _update(cfg, state["id"], r["key"], state="recorded", result=None,
+                    reason="the line was already recorded or is gone" if dropped else
+                    f"{result['outcome']}: {result['evidence']}")
+
+
+# ---- the tick ---------------------------------------------------------------------------------
+
+def _paused(cfg) -> bool:
+    if PG.backoff_until(cfg) is not None:
+        return True
+    if PG.usage_until(cfg) is None:
+        return False
+    try:                                        # `every`: the claude account's pause
+        return json.loads(PG.usage_path(cfg).read_text()).get("every") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def step(cfg, pool, *, may_start: bool, wait: bool = False, runner=None) -> None:
+    """The end of a tick: apply a finished run, record saved results and, when `may_start`,
+    start the oldest due check. `wait` (a single-shot tick) waits for it. Never raises."""
+    try:
+        if pool.check and pool.check["future"].done():
+            harvest(cfg, pool)
+        _reset_lost(cfg, pool)
+        record(cfg)
+        if not may_start or pool.check or _paused(cfg):
+            return
+        code_root = CW.code_checkout()
+        code_sha = pool.code_sha or (
+            git.rev_parse(code_root) if code_root else None)
+        for state, rec, settings in due(cfg, code_sha=code_sha, code_root=code_root):
+            if start(cfg, pool, state, rec, settings, code_sha=code_sha, runner=runner):
+                break
+        if wait and pool.check:
+            pool.check["future"].exception()            # waits; harvest reads the outcome
+            harvest(cfg, pool)
+            record(cfg)
+    except Exception as e:                      # noqa: BLE001 — never let it cost the tick
+        _journal(cfg, "postmerge_check_failed", error=f"{type(e).__name__}: {e}")
+
+
+# ---- what people see --------------------------------------------------------------------------
+
+def view(cfg, state: dict, key: str | None = None) -> list[dict]:
+    """The check facts of a MERGED campaign's records (of `key` only, when given)."""
+    if state.get("state") != "MERGED":
+        return []
+    lease = L.lease_status(cfg) or {}
+    out = []
+    for r in state.get("deferrals") or []:
+        if key and r["key"] != key:
+            continue
+        check = r.get("check") or {}
+        what, reason = check.get("state") or "waiting", check.get("reason") or ""
+        done = "passed" if r.get("passed") else "failed" if r.get("failed") else None
+        if done and not check:
+            what = "recorded"
+            reason = done
+        elif what == "waiting":
+            code_root = CW.code_checkout()
+            try:
+                why = why_not(cfg, state, r, code_root=code_root,
+                              code_sha=lease.get("watched_sha") or lease.get("code_sha"))
+            except Exception as e:              # noqa: BLE001 — a view never fails
+                why = f"{type(e).__name__}: {e}"
+            reason = why or reason
+        out.append({"key": r["key"], "campaign": state["id"],
+                    "spec_id": state.get("spec_id"), "state": what,
+                    "reason": PM.one_line(reason), "attempts": int(check.get("attempts") or 0),
+                    "cost_usd": float(check.get("cost_usd") or 0),
+                    "next_at": check.get("next_at")})
+    return out
+
+
+def show_lines(cfg, state: dict) -> list[str]:
+    """One line per record for `nw campaign show`."""
+    return [f"check {c['key']}: {c['state']}"
+            + (f" — {c['reason']}" if c["reason"] else "")
+            + f"; attempts {c['attempts']}, cost ${c['cost_usd']:.2f}"
+            + (f", next {c['next_at']}" if c["next_at"] else "")
+            for c in view(cfg, state)]

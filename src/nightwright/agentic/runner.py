@@ -82,7 +82,11 @@ class RunRequest:
     session_backend: str | None = None          # the backend the session belongs to
     private_tmp: bool = False                   # SPEC-0713: mount `env["TMPDIR"]` over /tmp
     no_tools: bool = False                      # SPEC-0757: claude: no built-in or MCP tool
-    tools: tuple = ()                           # SPEC-0829: claude: only these, and no MCP tool
+    # SPEC-0829/0827, claude: only these built-in tools, and no MCP tool
+    tools: tuple[str, ...] = ()
+    # SPEC-0827, claude: the settings sources the run loads ("" is none) and no MCP server
+    setting_sources: str | None = None
+    strict_mcp: bool = False
 
 
 # SPEC-0556: backends whose persona sessions may be resumed, each only after a real resume was
@@ -236,6 +240,10 @@ def build_argv(req: RunRequest, stream: bool = True) -> list[str]:
         argv += ["--tools", "", "--strict-mcp-config"]
     elif req.tools:                             # SPEC-0829: `allowed_tools` only grants
         argv += ["--tools", ",".join(req.tools), "--strict-mcp-config"]
+    if req.setting_sources is not None:         # SPEC-0827
+        argv += ["--setting-sources", req.setting_sources]
+    if req.strict_mcp and "--strict-mcp-config" not in argv:
+        argv.append("--strict-mcp-config")
     return argv
 
 
@@ -620,6 +628,12 @@ def _request_doc(req: RunRequest, started_at: str) -> dict:
     if req.effort_clamped_from:                                  # SPEC-0557
         doc["effort_clamped_from"] = req.effort_clamped_from
     doc.update(session_doc(req))                                 # SPEC-0556
+    if req.tools:                                                # SPEC-0827
+        doc["tools"] = list(req.tools)
+    if req.setting_sources is not None:
+        doc["setting_sources"] = req.setting_sources
+    if req.strict_mcp:
+        doc["strict_mcp"] = True
     return doc
 
 
@@ -644,7 +658,9 @@ def rebuild_request(run_dir, *, budget: float | None = None) -> RunRequest:
         run_dir=run_dir, pi_provider=doc.get("pi_provider"), pi_id=doc.get("pi_id"),
         pi_thinking=doc.get("pi_thinking"), runner=doc.get("runner"), tier=doc.get("tier"),
         effort_clamped_from=doc.get("effort_clamped_from"),
-        fresh_prompt=_fresh_prompt(run_dir), **session_fields(doc))
+        fresh_prompt=_fresh_prompt(run_dir), **session_fields(doc),
+        tools=tuple(doc.get("tools") or ()), setting_sources=doc.get("setting_sources"),
+        strict_mcp=bool(doc.get("strict_mcp")))
 
 
 def _fresh_prompt(run_dir: Path) -> str | None:
