@@ -1108,3 +1108,107 @@ def test_queue_flaky_text_does_not_parse_ids_as_markup(tmp_path, monkeypatch):
     assert r.exit_code == 0, r.output
     flat = r.output.replace("\n", "").replace(" ", "").replace("│", "")
     assert "t::x[json]" in flat and "t::y[/tmp/a]" in flat
+
+
+# ---- SPEC-0834: a queued item without a backlog entry ------------------------------------------
+
+def _queued(cfg, cid, project="Meta-Tools"):
+    S.create_campaign(cfg, {"id": cid, "spec_id": "SPEC-0001", "project": project,
+                            "profile": "balanced", "state": "QUEUED"})
+
+
+def _backlog_rows(out, ids):
+    """`(campaign id, its line)` in the order the Backlog table lists them."""
+    section = out[out.index("Backlog ("):].splitlines()
+    return [(cid, line) for line in section for cid in ids if cid in line]
+
+
+@pytest.mark.parametrize("width", [200, 80])
+def test_queue_table_item_without_backlog(tmp_path, width):
+    from nightwright.agentic import cli_queue as CQ
+    repo, cfg = _cfg(tmp_path)
+    ids = ("Q-first", "Q-second", "Q-none")
+    for cid in ids:
+        _queued(cfg, cid)
+    payload = Q.queue_payload(cfg)
+    items = {it["campaign"]: it for it in payload["items"]}
+    for pos, cid in enumerate(ids[:2], 1):
+        items[cid]["backlog"] = {"position": pos, "priority": 3, "ready": True, "blocked_by": []}
+    del items["Q-none"]["backlog"]
+    items["Q-none"]["priority"] = 7
+    payload["items"] = [items["Q-none"], items["Q-second"], items["Q-first"]]
+    out = _render(CQ._queue_table(payload, width), width)
+    assert "Backlog (3)" in out
+    rows = _backlog_rows(out, ids)
+    assert [cid for cid, _ in rows] == list(ids), out
+    line = rows[2][1]
+    assert line.split()[0] == "-" and "7" in line.split() and "✓ ready" not in line, out
+    assert "✓ ready" in rows[0][1] and rows[0][1].split()[0] == "1"
+
+
+def test_backlog_order_and_cells_with_partial_entries(tmp_path):
+    from nightwright.agentic import cli_queue as CQ
+    repo, cfg = _cfg(tmp_path)
+    ids = ("X-positioned", "Y-positioned", "X-none", "X-empty")
+    for cid in ids:
+        _queued(cfg, cid, "Other" if cid.startswith("Y") else "Meta-Tools")
+    payload = Q.queue_payload(cfg)
+    items = {it["campaign"]: it for it in payload["items"]}
+    for pos, cid in enumerate(ids[:2], 1):
+        items[cid]["backlog"] = {"position": pos, "priority": 0, "ready": True, "blocked_by": []}
+        items[cid]["priority"] = 9
+    del items["X-none"]["backlog"]
+    items["X-none"].update(restart_wait="restart first", priority=0)
+    items["X-empty"]["backlog"] = {}
+    items["X-empty"]["priority"] = 5
+    payload["items"] = [items[c] for c in ("X-none", "X-empty", "Y-positioned", "X-positioned")]
+    out = _render(CQ._queue_table(payload, 200), 200)
+    rows = _backlog_rows(out, ids)
+    # the order holds within a project group; items without a position keep the payload's order
+    assert [cid for cid, _ in rows] == ["X-positioned", "X-none", "X-empty", "Y-positioned"], out
+    lines = {cid: line for cid, line in rows}
+    assert lines["X-none"].split()[0] == "-" and "restart first" in lines["X-none"], out
+    assert "0" in lines["X-none"].split()
+    assert lines["X-empty"].split()[0] == "-" and "5" in lines["X-empty"].split(), out
+    assert "✓ ready" not in lines["X-empty"]
+    cells = lines["X-positioned"].split()
+    assert "0" in cells and "9" not in cells                 # the entry's priority wins, even 0
+
+
+@pytest.mark.parametrize("command", ["status", "list"])
+def test_queue_status_and_list_exit_0_without_backlog(tmp_path, monkeypatch, command):
+    repo, cfg = _cfg(tmp_path)
+    cid = added(cfg, monkeypatch)
+    real = Q.queue_payload
+
+    def without_backlog(*a, **kw):
+        payload = real(*a, **kw)
+        del next(it for it in payload["items"] if it["campaign"] == cid)["backlog"]
+        return payload
+
+    monkeypatch.setattr(Q, "queue_payload", without_backlog)
+    r = run_cli(cfg, monkeypatch, ["queue", command])
+    assert r.exit_code == 0, r.output
+    assert cid in r.output and "Backlog (1)" in r.output
+
+
+def test_queue_payload_backlog_comes_from_the_same_listing(tmp_path, monkeypatch):
+    repo, cfg = _cfg(tmp_path)
+    for cid in ("Q-stays", "Q-changes"):
+        _queued(cfg, cid)
+    real, calls = S.list_campaigns, []
+
+    def change_after_first(*a, **kw):
+        listed = real(*a, **kw)
+        if not calls:
+            calls.append(1)
+            st = S.read_state(cfg, "Q-changes")
+            st["state"] = "PARKED"
+            S.write_state(cfg, "Q-changes", st)
+        return listed
+
+    monkeypatch.setattr(S, "list_campaigns", change_after_first)
+    items = {it["campaign"]: it for it in Q.queue_payload(cfg)["items"]}
+    assert S.read_state(cfg, "Q-changes")["state"] == "PARKED"
+    assert items["Q-changes"]["state"] == "QUEUED" and "position" in items["Q-changes"]["backlog"]
+    assert all("position" in it["backlog"] for it in items.values() if it["state"] == "QUEUED")

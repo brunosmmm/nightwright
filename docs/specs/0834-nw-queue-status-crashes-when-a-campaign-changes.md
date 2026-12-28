@@ -2,7 +2,7 @@
 id: SPEC-0834
 title: nw queue status does not crash when a queued item has no backlog entry
 short_title: "Queue status without a backlog entry"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -85,14 +85,14 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] `_queue_table` renders, without an exception, a payload that holds a `QUEUED` item with no
+- [x] `_queue_table` renders, without an exception, a payload that holds a `QUEUED` item with no
       `backlog` key, at a wide (200) and a narrow (80) width.
-- [ ] That item has a row in the Backlog table with `-` as its position, its campaign id and its
+- [x] That item has a row in the Backlog table with `-` as its position, its campaign id and its
       priority, without `✓ ready`, and the heading counts it.
-- [ ] Within each project group of the Backlog table, items with a position are listed in
+- [x] Within each project group of the Backlog table, items with a position are listed in
       position order, and items without one come after them.
-- [ ] `nw queue status` and `nw queue list` exit 0 when the payload holds such an item.
-- [ ] Every `QUEUED` item of `queue_payload` has a `backlog` object even when a campaign's state
+- [x] `nw queue status` and `nw queue list` exit 0 when the payload holds such an item.
+- [x] Every `QUEUED` item of `queue_payload` has a `backlog` object even when a campaign's state
       changes on disk right after the campaigns are listed.
 
 ## Test plan
@@ -111,6 +111,21 @@ picture: none
 - **Regression guard:** the other tests in `tests/test_agentic_queue_cli.py` pass unchanged, and
   the project's gates pass.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q tests/test_agentic_queue_cli.py`: 68 passed. With `cli_queue.py` as before the
+change, the five table and CLI tests below fail; with `backlog_view` listing the campaigns a
+second time, the one-read test fails. `python3 tools/test_tiers.py --check` is clean. The
+affected tests were left to gating. Manual verification: N/A, as above.
+
+All names are in `tests/test_agentic_queue_cli.py`.
+
+- AC1: `tests/test_agentic_queue_cli.py::test_queue_table_item_without_backlog` (200 and 80)
+- AC2: `tests/test_agentic_queue_cli.py::test_queue_table_item_without_backlog`
+- AC3: `tests/test_agentic_queue_cli.py::test_backlog_order_and_cells_with_partial_entries`
+- AC4: `tests/test_agentic_queue_cli.py::test_queue_status_and_list_exit_0_without_backlog`
+- AC5: `tests/test_agentic_queue_cli.py::test_queue_payload_backlog_comes_from_the_same_listing`
+
 ## Rollout / migration
 
 None. No stored data or payload schema changes.
@@ -121,11 +136,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

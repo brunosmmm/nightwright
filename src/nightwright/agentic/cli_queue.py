@@ -171,6 +171,13 @@ def _width(width) -> int:
     return width or console.width
 
 
+def _backlog_order(it: dict) -> tuple:
+    """Sort key of a queued item: by backlog position; without one, last, in payload order
+    (SPEC-0834)."""
+    pos = (it.get("backlog") or {}).get("position")
+    return (pos is None, pos or 0)
+
+
 def _queue_table(payload: dict, width: int | None = None) -> Group:
     """The human listing: an Active table (the slots), Needs you, Waiting and a Backlog table
     (admission order), each fitted to `width` by `listview` (SPEC-0356): ids and states never
@@ -192,8 +199,7 @@ def _queue_table(payload: dict, width: int | None = None) -> Group:
     host_col = any("host" in it for it in payload["items"])
     active = [it for it in local if it["state"] not in ("QUEUED", "WAITING")]
     waiting = [it for it in local if it["state"] == "WAITING"]
-    backlog = sorted((it for it in local if it["state"] == "QUEUED"),
-                     key=lambda it: it["backlog"]["position"])
+    backlog = sorted((it for it in local if it["state"] == "QUEUED"), key=_backlog_order)
     rows = []
     for it in active:
         park = it.get("park") or {}
@@ -299,15 +305,17 @@ def _waiting_table(items: list, width: int | None = None) -> Table:
 
 
 def _backlog_table(items: list, width: int | None = None) -> Table:
-    """The backlog section: `items` are `nw.queue.v1` queued items (each has `backlog`)."""
+    """The backlog section: `items` are `nw.queue.v1` queued items. `backlog` is optional
+    (SPEC-0834): without it the position is `-` and readiness is not claimed."""
     stacked = _width(width) < WN.STACK_BELOW
     rows = []
     for it in items:
-        b = it["backlog"]
-        rows.append({"#": str(b["position"]), "campaign": _campaign_cell(it, stacked=stacked),
+        b = it.get("backlog") or {}
+        rows.append({"#": str(b.get("position", "-")),
+                     "campaign": _campaign_cell(it, stacked=stacked),
                      "state": "QUEUED", "title": _list_title(it),
-                     "blocked_by": _blocked_cell({**it, "blocked_by": b["blocked_by"]}, stacked),
-                     "pri": str(b["priority"]),
+                     "blocked_by": _blocked_cell({**it, "blocked_by": b.get("blocked_by")}, stacked),
+                     "pri": str(b.get("priority", it.get("priority"))),
                      "size": _size_tone(it), "age": _age_txt(it.get("age_s"))})
     cols = [_col("#", "#", fixed=True, justify="right"), _col("campaign", "campaign", fixed=True),
             _col("state", "state", fixed=True), _col("title", "title", flex=True),
