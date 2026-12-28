@@ -912,7 +912,7 @@ def test_the_repositorys_own_list_of_records():
     data = found["records"]
     assert [r["name"] for r in data["records"]] == [
         "Idea", "Spec", "Queue item", "Question", "Agent run", "Step", "Test result",
-        "Phone subscription", "Event", "Skill load note", "Work suggestion"]
+        "Phone subscription", "Phone channel", "Event", "Skill load note", "Work suggestion"]
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
     assert {r["name"]: (r["where"], r["fields"]) for r in data["records"]} == {
@@ -924,6 +924,7 @@ def test_the_repositorys_own_list_of_records():
         "Step": ("the item's ledger", ["what happened", "when, and by whom"]),
         "Test result": ("in the item's folder", ["command", "passed or failed"]),
         "Phone subscription": ("dashboard folder", ["which device", "where to send"]),
+        "Phone channel": ("dashboard folder", ["server address", "locked key for sending"]),
         "Event": ("one stream for all items", ["what a person or agent should notice"]),
         "Skill load note": ("one file per session", ["skill", "its text, as a fingerprint",
                                                     "its plugin, if it has one"]),
@@ -936,7 +937,7 @@ def test_the_repositorys_own_list_of_records():
         ["Step", "Event", "some become"], ["Idea", "Work suggestion", "may be offered as"]]
     assert data["rows"] == [["Idea", "Spec", "Queue item", "Work suggestion"],
                             ["Question", "Agent run", "Step", "Test result"], ["", "", "Event"],
-                            ["Skill load note", "Phone subscription"]]
+                            ["Skill load note", "Phone subscription", "Phone channel"]]
 
 
 def test_the_schema_describes_the_list_of_records():

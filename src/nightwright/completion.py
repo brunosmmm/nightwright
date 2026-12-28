@@ -245,6 +245,7 @@ UNCOMPLETED_EXEMPT: dict[str, str] = {
     "campaign run:run": _CLOSED,
     "campaign tail:run": _CLOSED,
     "dashboard install:unit": _CLOSED,
+    "dashboard ntfy enroll:topic": _FREE,
     "dashboard status:unit": _CLOSED,
     "dashboard uninstall:unit": _CLOSED,
     "escalations answer:choose": _CLOSED,

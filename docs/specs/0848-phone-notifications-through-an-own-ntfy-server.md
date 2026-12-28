@@ -303,6 +303,15 @@ real server's systemd unit, firewalld and Tailscale, and a phone.
 
 The amendment replaced the local install: run 004's `ntfy_setup.py` and its setup tests are gone.
 
+After the first gate, these also passed: `test_completion.py`, the `tree_guard` modules,
+`test_system_map.py`, the dashboard page, service, lifecycle, CLI and packaging tests, the docs
+tests (mkdocs build included) and, on a worker, `test_dashboard_layout.py`. The whole affected set
+was not run here; it is the gate's. Changes to existing tests, none weaker:
+`test_system_map.py` and `test_dashboard_layout.py` count the new record `Phone channel` (*Map
+changes*); `test_rich_output_guard.py` lists `ntfy server-script`, whose output is redirected into
+a shell file and must be byte for byte. `dashboard ntfy enroll:topic` is exempt from completion:
+a topic is a free name on the human's server.
+
 - AC1: `test_dashboard_ntfy.py::test_without_an_enrollment_nothing_is_sent_and_status_says_so`,
   `::test_status_shows_the_channel`
 - AC2: `::test_an_address_outside_the_tailnet_is_refused`,

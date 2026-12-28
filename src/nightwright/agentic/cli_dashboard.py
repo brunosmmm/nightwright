@@ -439,8 +439,16 @@ def _is_tty() -> bool:
     return sys.stdin.isatty()
 
 
+def _say(line: str, *, err: bool = False) -> None:
+    """One message, as it is: never markup, and never hard-wrapped (commands are copied)."""
+    from rich.text import Text
+
+    from ..console import NwConsole, console
+    (NwConsole(stderr=True) if err else console).print(Text(line), soft_wrap=True)
+
+
 def _phone_steps(ch) -> None:
-    click.echo(f"""
+    _say(f"""
 On the Android phone:
   1. Connect Tailscale.
   2. Install the ntfy app.
@@ -478,7 +486,7 @@ def ntfy_enroll_cmd(cfg, url, topic):
     from .dashboard import ntfy_enroll as NE
 
     def stop(e, code):
-        click.echo(f"nw dashboard ntfy enroll: {e}\nSee {NTFY_GUIDE}", err=True)
+        _say(f"nw dashboard ntfy enroll: {e}\nSee {NTFY_GUIDE}", err=True)
         sys.exit(code)
     try:
         url = NE.parse_url(url)
@@ -493,7 +501,7 @@ def ntfy_enroll_cmd(cfg, url, topic):
         had = NF.channel(cfg)
         if had and not click.confirm(f"Already enrolled with {had['url']} (topic "
                                      f"{had['topic']}). Replace it?", default=False):
-            click.echo("nothing changed")
+            _say("nothing changed")
             return
         key = click.prompt("The key the server script showed (tk_...)", hide_input=True).strip()
         base = NF.click_base(cfg)
@@ -501,7 +509,7 @@ def ntfy_enroll_cmd(cfg, url, topic):
         NE.store_enrollment(cfg, url, topic, key, bound_to)
     except NE.Failed as e:
         stop(e, 1)
-    click.echo(f"Enrolled with {url}, topic {topic}; the key is encrypted ({bound_to}). "
+    _say(f"Enrolled with {url}, topic {topic}; the key is encrypted ({bound_to}). "
                f"A test message was sent.")
     _phone_steps(NF.channel(cfg))
 
@@ -513,7 +521,7 @@ def ntfy_phone_cmd(cfg):
     from .dashboard import ntfy as NF
     ch = NF.channel(cfg)
     if ch is None:
-        click.echo(f"ntfy is not enrolled (nw dashboard ntfy enroll URL); see {NTFY_GUIDE}")
+        _say(f"ntfy is not enrolled (nw dashboard ntfy enroll URL); see {NTFY_GUIDE}")
         sys.exit(1)
     _phone_steps(ch)
 
@@ -525,7 +533,7 @@ def ntfy_test_cmd(cfg):
     fails."""
     from .dashboard import ntfy as NF
     if NF.channel(cfg) is None:
-        click.echo("ntfy is not enrolled (nw dashboard ntfy enroll URL); nothing sent")
+        _say("ntfy is not enrolled (nw dashboard ntfy enroll URL); nothing sent")
         sys.exit(1)
     msg = {"title": "nightwright: test", "message": "A test message from nightwright.",
            "priority": NF.PRIORITY_DECISION}
@@ -533,9 +541,9 @@ def ntfy_test_cmd(cfg):
     if base:
         msg["click"] = f"{base}/"
     out = NF.publish(cfg, msg)
-    click.echo(f"HTTP {out['status']}" if out["status"] else out["error"])
+    _say(f"HTTP {out['status']}" if out["status"] else out["error"])
     if not out["ok"]:
-        click.echo(f"See {NTFY_GUIDE}")
+        _say(f"See {NTFY_GUIDE}")
         sys.exit(1)
 
 
@@ -550,14 +558,14 @@ def ntfy_remove_cmd(cfg, yes):
     from .dashboard import ntfy as NF
     root = NF.root(cfg)
     if not root.exists():
-        click.echo("ntfy is not enrolled: nothing to remove")
+        _say("ntfy is not enrolled: nothing to remove")
         return
-    click.echo(f"This deletes {root} (the stored key and the enrollment)")
+    _say(f"This deletes {root} (the stored key and the enrollment)")
     if not yes and not click.confirm("Proceed?", default=False):
-        click.echo("nothing changed")
+        _say("nothing changed")
         return
     shutil.rmtree(root)
-    click.echo("removed. The key still works on the server; cancel it there with:\n"
+    _say("removed. The key still works on the server; cancel it there with:\n"
                "  sudo ntfy token list nw\n"
                "  sudo ntfy token remove nw <the key listed>\n"
                f"See {NTFY_GUIDE}")

@@ -5,6 +5,7 @@ import pty
 import select
 import signal
 import sys
+import termios
 import time
 from pathlib import Path
 
@@ -47,8 +48,8 @@ def run_script(env, *args, answers=(), script=SCRIPT, stdout=None) -> tuple[int,
                 break
             seen += chunk
         prompts = seen.count(b"password: ") + seen.count(b"confirm: ")
-        if left and prompts > answered:
-            time.sleep(0.2)                                       # until the echo is off
+        # typed only once the program has turned the echo off, else the terminal would show it
+        if left and prompts > answered and not termios.tcgetattr(fd)[3] & termios.ECHO:
             os.write(fd, (left.pop(0) + "\n").encode())
             answered += 1
     os.close(fd)

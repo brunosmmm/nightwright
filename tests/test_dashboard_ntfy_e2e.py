@@ -40,8 +40,12 @@ import signal, subprocess, time
 pidfile = os.environ["PIDFILE"]
 def stop():
     try:
-        os.kill(int(open(pidfile).read()), signal.SIGKILL)
-        time.sleep(0.3)                     # the port is free again
+        pid = int(open(pidfile).read())
+        os.kill(pid, signal.SIGKILL)
+        for _ in range(6000):               # until it is gone or a zombie: the port is free
+            if open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0] in ("Z", "X"):
+                break
+            time.sleep(0.01)
     except (OSError, ValueError):
         pass
 if args == ["restart", "ntfy"]:
