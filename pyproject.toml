@@ -17,6 +17,7 @@ dependencies = [
     # (SPEC-0099) it was dropped by any plain `uv run`/`uv sync` (the remote worker's gate
     # tree), and the TUI tests failed collection with ModuleNotFoundError: textual.
     "textual>=8,<9",
+    "cryptography>=42",
 ]
 
 [project.optional-dependencies]

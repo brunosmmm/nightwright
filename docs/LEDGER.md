@@ -263,7 +263,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0365](./specs/0365-herdr-watcher-auto-start-the-conductor-follower.md) herdr watcher auto-start: the conductor follower supervises nw herdr watch — done
   - [x] [SPEC-0366](./specs/0366-herdr-run-tabs-one-tab-per-campaign-named-after.md) herdr run tabs: one tab per campaign named after the work, supersedes the shared nw runs tab — done
   - [x] [SPEC-0481](./specs/0481-conductor-follower-stays-up.md) The conductor follower stays up across a wake — done
-- **[SPEC-0400](./specs/0400-remote-web-dashboard-live-view-of-active-queue.md) — Remote web dashboard and decisions inbox over Tailscale (nw serve --dashboard)** · accepted · (10/11 done · 5 breakdown open · 1 remainders open)
+- **[SPEC-0400](./specs/0400-remote-web-dashboard-live-view-of-active-queue.md) — Remote web dashboard and decisions inbox over Tailscale (nw serve --dashboard)** · accepted · (11/11 done · 5 breakdown open · 1 remainders open)
   - [x] [SPEC-0401](./specs/0401-read-only-dashboard-server-and-nw-dashboard-v1.md) Dashboard snapshot: nw.dashboard.v1, SnapshotCache and nw dashboard snapshot — done
   - [x] [SPEC-0402](./specs/0402-live-updates-over-sse-and-per-campaign-drilldown.md) Live snapshot stream over SSE with polling fallback and load guard — done
   - [x] [SPEC-0403](./specs/0403-decisions-inbox-with-authenticated-answers.md) Decisions inbox payload: full escalation entries, effects and host fixes in nw.dashboard.v1 — done
@@ -274,7 +274,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0430](./specs/0430-dashboard-campaign-drilldown-ledger-timeline.md) Dashboard campaign drilldown: ledger timeline, current run and live run tail from stream.jsonl — done
   - [x] [SPEC-0432](./specs/0432-dashboard-default-bind-loopback-always-plus-the.md) Dashboard default bind: loopback always plus the tailnet address whenever one exists — done
   - [x] [SPEC-0434](./specs/0434-dashboard-page-survives-restarts-answers-land.md) Dashboard page: answers land at once, the page survives server restarts, the data stamp is truthful — done
-  - [ ] [SPEC-0836](./specs/0836-phone-notifications-via-web-push-over-the-tailnet.md) Notifications when a decision waits or the queue is stuck: Web Push to the phone over the tailnet, and the desktop — accepted
+  - [x] [SPEC-0836](./specs/0836-phone-notifications-via-web-push-over-the-tailnet.md) Notifications when a decision waits or the queue is stuck: Web Push to the phone over the tailnet, and the desktop — done
 - **[SPEC-0405](./specs/0405-rich-queue-tui-prioritized-live-queue-campaign.md) — Rich queue TUI: prioritized live queue, campaign detail popup, closed-campaign history and a cross-campaign findings and decisions browser over one shared history layer** · accepted · (14/15 done · 7 breakdown open)
   - [x] [SPEC-0406](./specs/0406-shared-campaign-history-data-layer-nw-campaign.md) Shared campaign history data layer: history.py derivation, read-side schemas, campaign_export reuse and the history/records CLIs — done
   - [x] [SPEC-0407](./specs/0407-campaign-detail-popup-timeline-phase-time-and.md) Campaign detail popup shell: opener, Timeline, queue actions, polling, retire SPEC-0246 — done
@@ -485,7 +485,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0836](./specs/0836-phone-notifications-via-web-push-over-the-tailnet.md) | Notifications when a decision waits or the queue is stuck: Web Push to the phone over the tailnet, and the desktop | feature | accepted | M9: agentic workflow | 2026-12-28 |
 
 ## Done
 
@@ -1240,6 +1239,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0833](./specs/0833-no-coordinator-side-way-to-clean-a-worker-box-nw.md) | nw workers gc: clean a worker box from the coordinator, show its free disk, and clean up before refusing a job | feature | done | — | 2026-12-28 |
 | [SPEC-0834](./specs/0834-nw-queue-status-crashes-when-a-campaign-changes.md) | nw queue status does not crash when a queued item has no backlog entry | feature | done | — | 2026-12-28 |
 | [SPEC-0835](./specs/0835-worker-stale-warning-tells-the-user-to-run-nw.md) | Stale-worker messages say `nw workers update`, not `nw workers bootstrap --reinstall` | feature | done | — | 2026-12-28 |
+| [SPEC-0836](./specs/0836-phone-notifications-via-web-push-over-the-tailnet.md) | Notifications when a decision waits or the queue is stuck: Web Push to the phone over the tailnet, and the desktop | feature | done | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0837](./specs/0837-automatic-ordering-adds-a-shared-file-wait-the.md) | A wait added by automatic ordering is not reported as unneeded, and a removed one is not re-added without a new shared file | feature | done | — | 2026-12-28 |
 | [SPEC-0838](./specs/0838-check-chat-questions-in-cursor-and-pi-sessions.md) | Check chat questions in Cursor and Pi sessions | feature | done (pending post-merge: AC8, AC9) | — | 2026-12-28 |
 | [SPEC-0839](./specs/0839-tell-a-session-that-a-plugin-skill-it-loaded-has.md) | Tell a session that a plugin skill it loaded has changed | feature | done (pending post-merge: AC10, AC11) | — | 2026-12-28 |

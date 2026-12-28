@@ -22,6 +22,9 @@ records:
   - name: Test result
     where: in the item's folder
     fields: [command, passed or failed]
+  - name: Phone subscription
+    where: dashboard folder
+    fields: [which device, where to send]
   - name: Event
     where: one stream for all items
     fields: [what a person or agent should notice]
@@ -44,4 +47,4 @@ rows:
   - [Idea, Spec, Queue item, Work suggestion]
   - [Question, Agent run, Step, Test result]
   - [~, ~, Event]
-  - [Skill load note]
+  - [Skill load note, Phone subscription]

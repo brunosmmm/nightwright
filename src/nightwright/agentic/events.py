@@ -1516,9 +1516,10 @@ def note_conductor_liveness(cfg, proj: dict, now=None) -> list[dict]:
     return out
 
 
-def watchdog_checks(cfg, now=None) -> list[tuple]:
+def watchdog_checks(cfg, now=None, *, save_facts=True) -> list[tuple]:
     """Current problem conditions as `(key, type, campaign, data)`. Pure over the store, the
-    ledgers and the runner lease; writes nothing but the ledger facts cache."""
+    ledgers and the runner lease; writes nothing but the ledger facts cache (not even that with
+    `save_facts=False`, SPEC-0836)."""
     from .queue import ACTIVE_STATES, park_view, slots_for  # local: queue imports a lot
     now = now or dt.datetime.now().astimezone()
     sett = settings(cfg)
@@ -1646,7 +1647,8 @@ def watchdog_checks(cfg, now=None) -> list[tuple]:
     no_mount = PT.problem(cfg)                                               # SPEC-0713
     if no_mount:
         out.append(("private_tmp_off", "private_tmp_off", None, no_mount))
-    _save_facts(cfg, [r["id"] for r in rows])
+    if save_facts:
+        _save_facts(cfg, [r["id"] for r in rows])
     return out
 
 

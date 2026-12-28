@@ -585,3 +585,42 @@ Install the Tailscale app on the phone with the same account. Then run `nw dashb
 (the default bind) and open `http://<host-tailnet-ip>:8791/` (or the MagicDNS name) on the
 phone; `http://127.0.0.1:8791/` keeps working on this host. A device on another login, a tagged
 node, or any `whois` failure gets 403.
+
+### Notifications (SPEC-0836)
+
+The running dashboard tells you when a decision waits for you or the queue is stuck.
+
+**Desktop** (on by default): `notify-send` / `osascript` for a human-owned park that has no
+escalation, a dead, stale or silent runner, and an overdue conductor park with no conductor.
+Escalations keep their own notice and reminders (SPEC-0232). These notices are silent when
+`agentic.escalations.notify` is not `"auto"`.
+
+**Phone** (Web Push, off by default): every case above plus each open escalation. A push carries
+only a count and a stuck flag, no campaign, spec or question text. It goes through the browser
+vendor's push service (Apple, Google, Mozilla or Microsoft).
+
+```yaml
+agentic:
+  dashboard:
+    push:   {enabled: true, https_port: 8792, contact: "mailto:nightwright@example.com"}
+    notify: {desktop: true, interval_s: 15, confirm_s: 120}
+```
+
+- `confirm_s` is how long a park or a stuck sign must last before it is reported, so a runner
+  restart is not. A reminder follows every `agentic.escalations.remind_s` (`0`: never).
+- Changes apply on a server restart. A malformed value falls back to its default.
+
+One-time steps for the phone:
+
+1. In the Tailscale admin console enable **MagicDNS** and **HTTPS certificates**. The host name
+   then appears in public Certificate Transparency logs.
+2. `sudo tailscale set --operator=$USER`, so the dashboard can run `tailscale cert`.
+3. Set `push.enabled: true` and restart the dashboard. `nw dashboard status` shows the `https`
+   listener, or why it is waiting.
+4. Open `https://<host>.<tailnet>.ts.net:8792/` on the phone. On an iPhone, add the page to the
+   home screen first and open it from there.
+5. Tap the bell in the header. Tap it again to turn this device off.
+
+`nw dashboard push test` sends a test push to every subscribed device and prints the node and
+HTTP status per device. Turning `push.enabled` off keeps the subscriptions and sends nothing.
+Keys, certificate and subscriptions live in `<data_dir>/agentic/dashboard/push/`.

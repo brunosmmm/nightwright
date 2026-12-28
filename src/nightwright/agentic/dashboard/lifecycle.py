@@ -225,7 +225,7 @@ class RecordRefresher:
         """Replace the `listeners` item named `entry["name"]` (appended when new)."""
         with self._lock:
             ls = [x for x in self.rec.get("listeners") or [] if x.get("name") != entry["name"]]
-            order = {"local": 0, "tailnet": 1}
+            order = {"local": 0, "tailnet": 1, "https": 2}
             self.rec["listeners"] = sorted(ls + [dict(entry)],
                                            key=lambda x: order.get(x.get("name"), 9))
             return self._write_locked()

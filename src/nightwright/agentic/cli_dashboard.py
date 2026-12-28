@@ -22,6 +22,7 @@ def dashboard_group():
     nw dashboard install --dry-run     print the unit and the systemctl commands only
     nw dashboard status                unit, URL, code freshness, linger, log command
     nw dashboard uninstall             stop, disable and remove the unit
+    nw dashboard push test             send a test push to every subscribed phone
     """
 
 
@@ -321,6 +322,13 @@ def _print_status(st):
         click.echo(f"linger   {_yn(st['linger'])}" + (
             f" (the unit stops when you log out; run: {st['linger_fix']})"
             if st["linger"] is False else ""))
+    push = st.get("push")
+    if push:
+        click.echo("push     " + (
+            "off (agentic.dashboard.push.enabled)" if not push["enabled"] else
+            f"{push['secure_url'] or push['reason']} · {push['subscriptions']} device(s) · "
+            f"last sent {push['last_ok'] or 'never'}"
+            + (f" · {push['reason']}" if push["secure_url"] and push["reason"] else "")))
     click.echo(f"logs     {st['logs']}")
     for p in st["problems"]:
         click.echo(f"problem: {p}")
@@ -347,9 +355,40 @@ def status_cmd(cfg, as_json, unit):
         st = LC.status(cfg, name=unit, query_unit=True)
     except ValueError as e:
         raise click.UsageError(str(e))
+    from .dashboard import push_store as PS
+    st["push"] = PS.summary(cfg, (st["server"] or {}).get("listeners"))
     if as_json:
         click.echo(json.dumps(st, indent=2, ensure_ascii=False, default=str))
     else:
         _print_status(st)
     if st["problems"]:
+        sys.exit(1)
+
+
+@dashboard_group.group("push")
+def push_group():
+    """Phone push notifications (SPEC-0836)."""
+
+
+@push_group.command("test")
+@click.pass_obj
+def push_test_cmd(cfg):
+    """Send one test push to every subscribed device; print node and HTTP status for each.
+
+    Exit 1 if any send fails, no device is subscribed, or push is disabled (then nothing is
+    sent). Never prints an endpoint or a key.
+    """
+    from .dashboard import push_settings
+    from .dashboard import push_store as PS
+    if not push_settings(cfg)["enabled"]:
+        click.echo("phone push is off (agentic.dashboard.push.enabled); nothing sent")
+        sys.exit(1)
+    results = PS.send_all(cfg, {"v": 1, "waiting": 0, "stuck": False})
+    if not results:
+        click.echo("no device is subscribed")
+        sys.exit(1)
+    for r in results:
+        status = f"HTTP {r['status']}" if r["status"] else r["error"]
+        click.echo(f"{r['node']}: {status}")
+    if not all(r["ok"] for r in results):
         sys.exit(1)

@@ -69,7 +69,8 @@ setTimeout(function () {
     drill: !$("drill").classList.contains("hidden"),
     top: box("#topbar"), status: box(".status"), select: box("#theme"), dot: box("#dot"),
     text: box("#reason"), live: box("#live"), campaigns: box('.status a[href="#/"]'),
-    roadmap: box('.status a[href="#/roadmap"]'), updated: box("#updated") };
+    roadmap: box('.status a[href="#/roadmap"]'), updated: box("#updated"),
+    push: box("#push-btn") };
   $("live").focus();
   got.focused = { updated: box("#updated"), top: box("#topbar"),
                   scroll: document.documentElement.scrollWidth };
@@ -360,7 +361,7 @@ def header_snapshot(tmp_path_factory):
     return snapshot
 
 
-def header(snapshot, tmp_path, width, stored=None, long_reason=False, drill=None):
+def header(snapshot, tmp_path, width, stored=None, long_reason=False, drill=None, push=False):
     """The header's measures, with the runner and conductor up (the one-line "all good") or a
     health reason with everything amber in it. Under 500 px the page is measured in a frame that
     wide, as a headless window may not get so narrow; `drill` opens that campaign."""
@@ -371,7 +372,8 @@ def header(snapshot, tmp_path, width, stored=None, long_reason=False, drill=None
         doc["inbox"] = {"escalations": {"error": "unreadable"}, "parks": [{}, {}, {}]}
         doc["health"]["stewards"] = {"error": "unreadable"}
     out = tmp_path / "header.html"
-    out.write_text(page(doc, HEADER_MEASURE, stored, drill), encoding="utf-8")
+    show = 'document.getElementById("push-btn").hidden = false;\n' if push else ""
+    out.write_text(page(doc, show + HEADER_MEASURE, stored, drill), encoding="utf-8")
     fragment = f"#/c/{drill['campaign']}" if drill else ""
     if width >= 500:
         assert not drill
@@ -2224,3 +2226,15 @@ def test_long_project_names_wrap_inside_the_system_map_group_on_a_phone(header_s
     assert len(got["links"]) == 2 and got["links"][1]["top"] > got["links"][0]["top"], got
     for link in got["links"]:
         assert got["box"]["left"] <= link["left"] and link["right"] <= got["box"]["right"] <= got["view"], got
+
+
+@pytest.mark.parametrize("long_reason", [False, True])
+@pytest.mark.parametrize("width", [390, 360])
+def test_the_notifications_button_does_not_grow_the_header(header_snapshot, tmp_path, width,
+                                                           long_reason):
+    """SPEC-0836."""
+    hidden = header(header_snapshot, tmp_path, width, long_reason=long_reason)
+    shown = header(header_snapshot, tmp_path, width, long_reason=long_reason, push=True)
+    assert shown["push"]["height"] > 0 and not hidden["push"]["height"]
+    assert shown["top"]["height"] == hidden["top"]["height"], (shown, hidden)
+    assert shown["scroll"] <= shown["view"]

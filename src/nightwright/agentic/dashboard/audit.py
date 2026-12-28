@@ -1,6 +1,6 @@
 """Dashboard audit log (SPEC-0414, SPEC-0429): `agentic/dashboard/audit.jsonl`, one
 `nw.dashboard.audit.v1` line per refused request and per escalation plan / answer or campaign, roadmap or idea plan /
-apply (`action`). Appends under a module lock, rotates once at 5 MiB (one backup) and
+apply and push subscribe / unsubscribe (`action`; `detail` is the endpoint's host only). Appends under a module lock, rotates once at 5 MiB (one backup) and
 never raises into a request. Never records a token, `Authorization` header or query string."""
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ MAX_BYTES = 5 * 1024 * 1024
 FIELDS = ("reason", "status", "method", "path", "login", "node", "node_ip", "user_agent",
           "detail", "esc_id", "campaign", "spec_id", "idea_id", "suggestion_id", "form",
           "summary", "result")
-ACTIONS = ("refused", "plan", "answer", "apply")
+ACTIONS = ("refused", "plan", "answer", "apply", "subscribe", "unsubscribe")
 _lock = threading.Lock()
 
 

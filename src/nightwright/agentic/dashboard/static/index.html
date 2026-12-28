@@ -6,6 +6,8 @@
 <meta name="color-scheme" content="light dark">
 <meta name="nw-csrf" content="__NW_CSRF__">
 <title>nightwright</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/app.css">
 <script src="/flow.js" defer></script>
@@ -20,6 +22,7 @@
 <script src="/ideas_reader.js" defer></script>
 <script src="/ideas.js" defer></script>
 <script src="/app.js" defer></script>
+<script src="/push.js" defer></script>
 </head>
 <body>
 <header id="topbar" class="top">
@@ -38,6 +41,9 @@
         <option value="dark">Dark</option>
       </select>
     </label>
+    <button id="push-btn" class="push-btn" type="button" hidden aria-label="Notifications" aria-pressed="false">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2a4 4 0 0 0-4 4v2.5L2.5 11h11L12 8.5V6a4 4 0 0 0-4-4zM6.5 13.5h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+    </button>
   </div>
   <div id="banner" class="banner hidden" role="status"></div>
 </header>

@@ -59,6 +59,7 @@ body {
   .status::after { content: ""; order: 1; flex-basis: 100%; }
   .status .navlink, .status .theme { order: 2; }
   .status .theme { margin-left: auto; }
+  .status .push-btn { order: 2; }
 }
 
 .dot { flex: none; width: 1rem; height: 1rem; border-radius: 50%; background: var(--grey);
@@ -89,6 +90,9 @@ body {
 .live.is-reconnecting::before, .live.is-stalled::before { content: "⚠ "; }
 .hidden { display: none; }
 /* SPEC-0646: the theme picker, at the right end of the header; its label is for screen readers */
+/* SPEC-0836: the notifications bell beside the theme picker; no taller than the row */
+.push-btn:not([hidden]) { display: flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; background: none; border: 0; color: inherit; opacity: 0.6; cursor: pointer; }
+.push-btn[aria-pressed="true"] { opacity: 1; }
 .theme { position: relative; display: flex; flex: none; align-items: center; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* SPEC-0647: the data's age, a tooltip of the live pill over the page */

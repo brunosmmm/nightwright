@@ -245,16 +245,16 @@ def host_values(bound_host: str, port: int, mode: str | None = None,
     return {f"{n}:{port}".lower() for n in names}
 
 
-def check_host_origin(headers, allowed: set[str]) -> str | None:
+def check_host_origin(headers, allowed: set[str], scheme: str = "http") -> str | None:
     """The audit reason (`bad_host` / `bad_origin`) a request is refused for, else None.
-    `Origin`, when present, must be `http://` plus an allowed host; `null` is refused."""
+    `Origin`, when present, must be `<scheme>://` plus an allowed host; `null` is refused."""
     host = headers.get("Host")
     if host is None or host.strip().lower() not in allowed:
         return "bad_host"
     origin = headers.get("Origin")
     if origin is not None:
         o = origin.strip().lower()
-        if not o.startswith("http://") or o[len("http://"):] not in allowed:
+        if not o.startswith(f"{scheme}://") or o[len(scheme) + 3:] not in allowed:
             return "bad_origin"
     return None
 
@@ -266,21 +266,21 @@ def bind_mode(host: str) -> str:
     return "local" if ip is not None and _unmapped(ip).is_loopback else "whois"
 
 
-def check_same_origin(headers, allowed: set[str]) -> str | None:
+def check_same_origin(headers, allowed: set[str], scheme: str = "http") -> str | None:
     """SPEC-0428 for a state-changing request: an allowed `Origin`, or with no `Origin` a
     `Referer` on an allowed host; the audit reason (`bad_origin` / `no_origin`), else None."""
     origin = headers.get("Origin")
     if origin is not None:
         o = origin.strip().lower()
-        ok = o.startswith("http://") and o[len("http://"):] in allowed
+        ok = o.startswith(f"{scheme}://") and o[len(scheme) + 3:] in allowed
         return None if ok else "bad_origin"
     ref = headers.get("Referer")
     if ref is None:
         return "no_origin"
     r = ref.strip().lower()
-    if not r.startswith("http://"):
+    if not r.startswith(f"{scheme}://"):
         return "bad_origin"
-    host = r[len("http://"):].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    host = r[len(scheme) + 3:].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
     return None if host in allowed else "bad_origin"
 
 

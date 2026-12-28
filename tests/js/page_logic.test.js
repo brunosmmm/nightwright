@@ -273,6 +273,24 @@ test("ages: a Date earlier than generated_at is never negative; no Date falls ba
   assert.ok(none.text("h-body").includes("18s in this state"));
 });
 
+test("SPEC-0836: a push note stays in the banner while the page has nothing to say", async () => {
+  const t = setup();                                     // before `window`: app.js looks for one
+  globalThis.window = { nwPushNote: "Open https://box.ts.net:8792 to turn on notifications." };
+  try {
+    t.script.push(ok(snap(), GEN));
+    t.app.start();
+    await t.app.idle();
+    assert.equal(t.text("banner"), globalThis.window.nwPushNote);
+    assert.ok(!t.doc.getElementById("banner").classList.contains("hidden"));
+    globalThis.window.nwPushNote = "";
+    await t.clock.advance(15000, settle);
+    assert.equal(t.text("banner"), "");
+    assert.ok(t.doc.getElementById("banner").classList.contains("hidden"));
+  } finally {
+    delete globalThis.window;
+  }
+});
+
 test("banners and the dot: 401, 403, unreachable, stale, and clearing", async () => {
   const banner = (t) => (t.doc.getElementById("banner").classList.contains("hidden") ? "" : t.text("banner"));
   const dot = (t) => ["green", "amber", "red", "grey"].filter((c) => t.doc.getElementById("dot").classList.contains(c));

@@ -28,7 +28,8 @@ _VALID = {
 
 def settings(cfg) -> dict:
     """`agentic.dashboard` with per-key defaults: a malformed value falls back to its default.
-    Keys of later children (`max_clients`, `tail_poll_s`, `push`) are accepted and ignored."""
+    Keys of later children (`max_clients`, `tail_poll_s`) are accepted and ignored;
+    `push` and `notify` have their own readers below."""
     ag = cfg.get("agentic")
     raw = ag.get("dashboard") if isinstance(ag, dict) else None
     raw = raw if isinstance(raw, dict) else {}
@@ -38,6 +39,39 @@ def settings(cfg) -> dict:
         out[k] = list(v) if k == "allowed_logins" and _VALID[k](v) else \
             v if _VALID[k](v) else (list(default) if isinstance(default, list) else default)
     return out
+
+
+PUSH_DEFAULTS = {"enabled": False, "https_port": 8792,
+                 "contact": "mailto:nightwright@example.com"}
+NOTIFY_DEFAULTS = {"desktop": True, "interval_s": 15, "confirm_s": 120}
+_PUSH_VALID = {
+    "enabled": lambda v: isinstance(v, bool),
+    "https_port": lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 65535,
+    "contact": lambda v: isinstance(v, str) and v.startswith(("mailto:", "https:")),
+}
+_NOTIFY_VALID = {
+    "desktop": lambda v: isinstance(v, bool),
+    "interval_s": _positive,
+    "confirm_s": lambda v: v == 0 and v is not False or _positive(v),
+}
+
+
+def _section(cfg, name, defaults, valid) -> dict:
+    ag = cfg.get("agentic")
+    raw = ag.get("dashboard") if isinstance(ag, dict) else None
+    raw = raw.get(name) if isinstance(raw, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: raw[k] if k in raw and valid[k](raw[k]) else v for k, v in defaults.items()}
+
+
+def push_settings(cfg) -> dict:
+    """`agentic.dashboard.push` (SPEC-0836); a malformed value falls back to its default."""
+    return _section(cfg, "push", PUSH_DEFAULTS, _PUSH_VALID)
+
+
+def notify_settings(cfg) -> dict:
+    """`agentic.dashboard.notify` (SPEC-0836), with the same fallback."""
+    return _section(cfg, "notify", NOTIFY_DEFAULTS, _NOTIFY_VALID)
 
 
 def dashboard_dir(cfg) -> Path:

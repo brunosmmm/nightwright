@@ -13,7 +13,8 @@ from nightwright.agentic.dashboard import assets
 pytestmark = pytest.mark.fast
 
 EXPECTED_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                "img-src 'self' data:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; "
+                "form-action 'none'; frame-ancestors 'none'")
 FILES = {"index.html": "text/html; charset=utf-8", "app.js": "application/javascript; charset=utf-8",
          "app.css": "text/css; charset=utf-8", "flow.js": "application/javascript; charset=utf-8",
          "lanes.js": "application/javascript; charset=utf-8",
@@ -25,7 +26,10 @@ FILES = {"index.html": "text/html; charset=utf-8", "app.js": "application/javasc
          "ideas.js": "application/javascript; charset=utf-8",
          "ideas_reader.js": "application/javascript; charset=utf-8",
          "pictures.js": "application/javascript; charset=utf-8",
-         "map_view.js": "application/javascript; charset=utf-8"}
+         "map_view.js": "application/javascript; charset=utf-8",
+         "push.js": "application/javascript; charset=utf-8",
+         "sw.js": "application/javascript; charset=utf-8",
+         "manifest.webmanifest": "application/manifest+json"}
 SVG_NS = "http://www.w3.org/2000/svg"                        # SPEC-0610: createElementNS only
 
 
@@ -39,12 +43,19 @@ def test_read_asset_allow_table():
                        ("/runitems.js", "runitems.js"), ("/ideas.js", "ideas.js"),
                        ("/ideas_reader.js", "ideas_reader.js"),
                        ("/pictures.js", "pictures.js"), ("/map_view.js", "map_view.js"),
-                       ("/theme.js", "theme.js"), ("/worknames.js", "worknames.js")):
+                       ("/theme.js", "theme.js"), ("/worknames.js", "worknames.js"),
+                       ("/push.js", "push.js"), ("/sw.js", "sw.js"),
+                       ("/manifest.webmanifest", "manifest.webmanifest")):
         data, ctype = assets.read_asset(path)
         assert data == shipped(name).encode("utf-8") and data
         assert ctype == FILES[name]
     assert set(assets.ROUTES) == {"/", "/app.js", "/home.js", "/app.css", "/flow.js", "/lanes.js", "/runpage.js", "/runpanels.js", "/runitems.js",
-                                  "/theme.js", "/worknames.js", "/ideas.js", "/ideas_reader.js", "/pictures.js", "/map_view.js"}
+                                  "/theme.js", "/worknames.js", "/ideas.js", "/ideas_reader.js", "/pictures.js", "/map_view.js",
+                                  "/push.js", "/sw.js", "/manifest.webmanifest",
+                                  "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"}
+    for icon in ("icon-192.png", "icon-512.png", "apple-touch-icon.png"):
+        data, ctype = assets.read_asset("/" + icon)
+        assert data.startswith(b"\x89PNG") and ctype == "image/png"
 
 
 @pytest.mark.parametrize("path", ["/index.html", "/../x", "/app.js?x=1", "/static/app.js", "",

@@ -883,6 +883,7 @@ function createApp(env) {
       msg = "No update for " + Math.max(0, Math.floor((env.now() - since) / 1000)) + " s" +
         (st.lastOk === null ? "." : ": data as of " + clockS(asOfMs()) + ".");
     }
+    if (!msg && typeof window !== "undefined") msg = window.nwPushNote || "";   /* SPEC-0836 */
     setText("banner", msg);
     $("banner").classList.toggle("hidden", msg === "");
     $("main").classList.toggle("greyed", cs !== "ok" && cs !== "none" && !!st.snap);

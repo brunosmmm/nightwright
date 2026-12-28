@@ -24,6 +24,9 @@
   `TailnetSupervisor`. Both share the snapshot cache, the stream hub and the CSRF secret; the
   auth mode belongs to the listening socket, never to a request header.
 
+- SPEC-0836: `GET /api/push/key`, `POST /api/push/subscribe|unsubscribe`, audited; the HTTPS
+  listener is `https.py`, the watcher that sends is `watch.py`.
+
 The queue-side writes are `escalations.apply_answer`, a parked campaign's resume / abandon
 (SPEC-0629), the roadmap's `queue.apply_add` (SPEC-0637), an idea's `queue.apply_add_idea`
 (SPEC-0712) and mail from the human; the server's own files live under `agentic/dashboard/` (`audit.jsonl`, `server.json`). Not imported by any queue-side module."""
@@ -45,10 +48,11 @@ from . import assets as AS
 from . import auth as A
 from . import audit as AU
 from . import campaign as CP
-from . import dashboard_dir, settings
+from . import dashboard_dir, push_settings, settings
 from . import identity_doc as ID
 from . import ideas as IDEAS
 from . import lifecycle as LC
+from . import push_store as PS
 from . import roadmap as ROAD
 from . import stream as ST
 from .snapshot import Loading, serving_cache
@@ -79,6 +83,7 @@ def tail_poll_s(cfg) -> float:
 class DashboardServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
+    scheme = "http"                             # `Origin` must match (SPEC-0836: `https.py`)
 
     def __init__(self, cfg, addr, cache, *, mode=None, gate=None, peer=None, hub=None,
                  csrf=None):
@@ -287,7 +292,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         elif n:
             with contextlib.suppress(OSError):
                 body = self.rfile.read(n)       # no unread bytes behind the response
-        why = A.check_host_origin(self.headers, self.server.hosts)
+        why = A.check_host_origin(self.headers, self.server.hosts, self.server.scheme)
         if why:
             return self._refuse(403, why, "bad host or origin")
         self._who = self.identity()
@@ -335,6 +340,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._refuse(405, "method_not_allowed", "method not allowed",
                                     headers=[("Allow", "POST")])
             return self._post_answer(m.group(1), m.group(2), n, body, idea=True)
+        if path in ("/api/push/subscribe", "/api/push/unsubscribe"):
+            if method != "POST":
+                return self._refuse(405, "method_not_allowed", "method not allowed",
+                                    headers=[("Allow", "POST")])
+            return self._post_push(path.rsplit("/", 1)[1], n, body)
         try:
             asset = AS.read_asset(path)
         except Exception as e:                  # noqa: BLE001 - a broken install must not kill us
@@ -352,6 +362,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 data = AS.render_index(data, self.server.csrf.mint(self._who.key))
                 headers.append(("Cache-Control", "no-store"))
             return self._send(200, raw=data, ctype=ctype, headers=headers)
+        if path == "/api/push/key":
+            return self._push_key()
         if path == "/api/stream":
             return self._stream((parse_qs(parts.query).get("rev") or [None])[0])
         if path == "/api/snapshot":
@@ -470,6 +482,83 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     # ---- writes (SPEC-0428 checks, SPEC-0429 routes) ----------------------------------------
 
+    def _checked_body(self, n, raw, tag):
+        """The checks every write passes (size, JSON type, same origin, CSRF): `(True, parsed
+        body or None)`, or `(False, None)` with the refusal already sent."""
+        srv = self.server
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if n is None or n > POST_MAX:
+            self._refuse(413, "body_too_large", f"the body is over {POST_MAX} bytes",
+                         **tag)
+            return False, None
+        if ctype != "application/json":
+            self._refuse(415, "bad_content_type", "the body must be application/json",
+                         **tag)
+            return False, None
+        why = A.check_same_origin(self.headers, srv.hosts, srv.scheme)
+        if why:
+            self._refuse(403, why, "a write must come from the dashboard page",
+                         **tag)
+            return False, None
+        if not srv.csrf.check(self.headers.get("X-NW-CSRF"), self._who.key):
+            self._refuse(403, "bad_csrf", "the page's CSRF value is missing or stale: "
+                                          "reload the page", **tag)
+            return False, None
+        try:
+            body = json.loads(raw.decode("utf-8")) if raw else None
+        except (UnicodeDecodeError, ValueError):
+            body = None
+        return True, body
+
+    # ---- phone push (SPEC-0836) ----------------------------------------------------------------
+
+    def _push_key(self):
+        cfg, nostore = self.server.cfg, [("Cache-Control", "no-store")]
+        try:
+            rec = LC.read_server_record(cfg)
+            st = PS.summary(cfg, LC.record_listeners(rec) if rec else [])
+            key = None
+            if st["enabled"]:
+                from . import webpush as WP
+                key = WP.public_key_b64(WP.vapid_key(PS.push_dir(cfg)))
+        except Exception as e:                  # noqa: BLE001 - keep serving
+            return self._send(500, {"error": f"{type(e).__name__}: {e}"}, headers=nostore)
+        self._send(200, {"enabled": st["enabled"], "public_key": key,
+                         "secure_url": st["secure_url"], "reason": st["reason"]},
+                   headers=nostore)
+
+    def _post_push(self, action, n, raw):
+        ok, body = self._checked_body(n, raw, {})
+        if not ok:
+            return
+        cfg, nostore = self.server.cfg, [("Cache-Control", "no-store")]
+        if not push_settings(cfg)["enabled"]:
+            return self._refuse(409, "push_disabled", "phone push is off")
+        body = body if isinstance(body, dict) else {}
+        try:
+            if action == "subscribe":
+                sub = PS.validate(body.get("subscription"))
+                PS.add(cfg, sub, self._who.login, self._who.node)
+                endpoint = sub["endpoint"]
+            else:
+                endpoint = body.get("endpoint")
+                if not isinstance(endpoint, str) or not endpoint:
+                    raise ValueError("no endpoint")
+                PS.remove(cfg, endpoint)
+        except PS.Full as e:
+            return self._refuse(409, "too_many_devices", str(e))
+        except ValueError as e:
+            return self._refuse(400, "bad_subscription", str(e))
+        except Exception as e:                  # noqa: BLE001 - an answer, never a dropped socket
+            return self._send(500, {"error": f"{type(e).__name__}: {e}"}, headers=nostore)
+        try:
+            host = urlsplit(endpoint).hostname
+        except ValueError:
+            host = None
+        AU.audit(cfg, action=action, result="ok", status=200, method="POST", path=self.path,
+                 detail=host, user_agent=self.headers.get("User-Agent"), **self._who_fields())
+        self._send(200, {"ok": True}, headers=nostore)
+
     def _post_answer(self, target, action, n, raw, *, campaign=False, roadmap=False,
                      idea=False, order=False, queue_order=False):
         """One checked write: an escalation's plan / answer, (`campaign`, SPEC-0629) a parked
@@ -482,24 +571,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                {"idea_id": target[:40]} if idea else
                {"suggestion_id": target} if order else
                {} if queue_order else {"esc_id": target[:40]})
-        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
-        if n is None or n > POST_MAX:
-            return self._refuse(413, "body_too_large", f"the body is over {POST_MAX} bytes",
-                                **tag)
-        if ctype != "application/json":
-            return self._refuse(415, "bad_content_type", "the body must be application/json",
-                                **tag)
-        why = A.check_same_origin(self.headers, srv.hosts)
-        if why:
-            return self._refuse(403, why, "a write must come from the dashboard page",
-                                **tag)
-        if not srv.csrf.check(self.headers.get("X-NW-CSRF"), self._who.key):
-            return self._refuse(403, "bad_csrf", "the page's CSRF value is missing or stale: "
-                                                 "reload the page", **tag)
-        try:
-            body = json.loads(raw.decode("utf-8")) if raw else None
-        except (UnicodeDecodeError, ValueError):
-            body = None
+        ok, body = self._checked_body(n, raw, tag)
+        if not ok:
+            return
         form = body.get("form") if isinstance(body, dict) else None
         base = {"action": action, **tag, "method": "POST", "path": self.path,
                 "form": form if isinstance(form, str) else None,
@@ -721,6 +795,8 @@ class TailnetSupervisor:
     `auth.own_tailnet_ips`), `reason` (replaces `auth.tailnet_reason`), `gate` (a zero-argument
     factory for the listener's gate) and `peer`."""
 
+    name = "tailnet"
+
     def __init__(self, cfg, port, *, cache, hub, csrf, recheck_s=DEFAULT_RECHECK_S,
                  on_change=None, log=None, own=None, reason=None, gate=None, peer=None):
         self.cfg, self.port, self.cache, self.hub, self.csrf = cfg, port, cache, hub, csrf
@@ -735,7 +811,7 @@ class TailnetSupervisor:
         self._thread = None
         self._stop = threading.Event()
         self._lock = threading.Lock()           # one poll at a time (thread vs. a direct call)
-        self._state = listener_entry("tailnet", auth="whois", state="waiting",
+        self._state = listener_entry(self.name, auth="whois", state="waiting",
                                      reason="checking")
 
     def listener(self) -> dict:
@@ -749,9 +825,9 @@ class TailnetSupervisor:
         self.on_change(dict(entry))
 
     def _waiting(self, reason, hint):
-        self._set(listener_entry("tailnet", auth="whois", state="waiting", reason=reason,
+        self._set(listener_entry(self.name, auth="whois", state="waiting", reason=reason,
                                  hint=hint),
-                  f"tailnet: waiting for a Tailscale address ({reason})")
+                  f"{self.name}: waiting for a Tailscale address ({reason})")
 
     def poll(self) -> dict:
         """One check; returns the listener entry."""
@@ -766,29 +842,34 @@ class TailnetSupervisor:
             cur = self.server.server_address[0] if self.server is not None else None
             if cur is not None and A._ip(cur) != A._ip(want or ""):
                 self._close()
-                self._set(listener_entry("tailnet", auth="whois", state="waiting",
+                self._set(listener_entry(self.name, auth="whois", state="waiting",
                                          reason="address gone"),
-                          "tailnet: address gone, listener closed (loopback keeps serving)")
+                          f"{self.name}: address gone, listener closed (loopback keeps serving)")
             if want is None:
                 if self.server is None:
                     self._waiting(*self._reason())
                 return self.listener()
             if self.server is None:
                 try:
-                    srv = DashboardServer(self.cfg, (want, self.port), self.cache, mode="whois",
-                                          gate=self._gate() if self._gate else None,
-                                          peer=self._peer, hub=self.hub, csrf=self.csrf)
+                    srv = self._bind(want)
                 except OSError as e:
                     self._waiting(f"cannot bind {want}:{self.port}: {e.strerror or e}", None)
                     return self.listener()
                 t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.2},
-                                     name="dashboard-tailnet", daemon=True)
+                                     name=f"dashboard-{self.name}", daemon=True)
                 t.start()
                 self.server, self._serve_thread = srv, t
-                url = server_url(srv)
-                self._set(listener_entry("tailnet", srv, auth="whois"),
-                          f"tailnet: listening on {url} (tailscale whois identity gate)")
+                self._listening(srv)
             return self.listener()
+
+    def _bind(self, want):
+        return DashboardServer(self.cfg, (want, self.port), self.cache, mode="whois",
+                               gate=self._gate() if self._gate else None,
+                               peer=self._peer, hub=self.hub, csrf=self.csrf)
+
+    def _listening(self, srv):
+        self._set(listener_entry(self.name, srv, auth="whois"),
+                  f"{self.name}: listening on {server_url(srv)} (tailscale whois identity gate)")
 
     def _close(self):
         srv, t = self.server, self._serve_thread
@@ -805,11 +886,11 @@ class TailnetSupervisor:
             try:
                 self.poll()
             except Exception as e:              # noqa: BLE001 - never take loopback down
-                self.log(f"tailnet: check failed: {type(e).__name__}: {e}")
+                self.log(f"{self.name}: check failed: {type(e).__name__}: {e}")
             self._stop.wait(self.recheck_s)
 
     def start(self):
-        self._thread = threading.Thread(target=self._run, name="dashboard-tailnet-watch",
+        self._thread = threading.Thread(target=self._run, name=f"dashboard-{self.name}-watch",
                                         daemon=True)
         self._thread.start()
 

@@ -25,6 +25,8 @@ def test_wheel_contains_the_page_files(tmp_path):
     assert len(wheels) == 1
     names = set(zipfile.ZipFile(wheels[0]).namelist())
     for f in ("assets.py", "static/index.html", "static/app.js", "static/app.css",
-              "static/flow.js", "static/lanes.js", "static/runpage.js", "static/runpanels.js", "static/runitems.js", "static/home.js", "static/ideas.js", "static/ideas_reader.js", "static/pictures.js", "static/map_view.js", "static/theme.js", "static/worknames.js", "identity_doc.py", "flowcards.py",
+              "static/flow.js", "static/lanes.js", "static/runpage.js", "static/runpanels.js", "static/runitems.js", "static/home.js", "static/ideas.js", "static/ideas_reader.js", "static/pictures.js", "static/map_view.js", "static/theme.js", "static/worknames.js", "static/push.js", "static/sw.js",
+              "static/manifest.webmanifest", "static/icon-192.png", "static/icon-512.png",
+              "static/apple-touch-icon.png", "https.py", "watch.py", "webpush.py", "push_store.py", "identity_doc.py", "flowcards.py",
               "roadmap.py"):
         assert PREFIX + f in names, f

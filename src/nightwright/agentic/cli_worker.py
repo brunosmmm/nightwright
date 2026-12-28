@@ -492,6 +492,8 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
     watch = None
     t = None
     sup = None
+    secure = None
+    notifier = None
     try:
         check_s = 0 if no_code_watch else LC.code_check_s(cfg)
         if check_s > 0:
@@ -512,6 +514,15 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
             sup = DS.TailnetSupervisor(cfg, srv.server_address[1], cache=srv.cache, hub=hub,
                                        csrf=srv.csrf, recheck_s=DS.tailnet_recheck_s(cfg))
             listeners = [DS.listener_entry("local", srv, auth="local"), sup.listener()]
+        # SPEC-0836: HTTPS for phones, only when push is on and the bind reaches the tailnet
+        from .dashboard import push_settings
+        push = push_settings(cfg)
+        if push["enabled"] and (auto_port is not None or srv.mode == "whois"):
+            from .dashboard.https import HttpsSupervisor
+            secure = HttpsSupervisor(cfg, push["https_port"], cache=srv.cache, hub=hub,
+                                     csrf=srv.csrf, recheck_s=DS.tailnet_recheck_s(cfg))
+            listeners = (listeners or [DS.listener_entry("tailnet", srv, auth="whois")]) \
+                + [secure.listener()]
         # the watcher's own baseline, so the record and the comparison cannot disagree
         # one write: a second one could overwrite a record another server wrote in between
         rec = DS.write_server_json(cfg, srv, code_watch=watch is not None,
@@ -531,20 +542,25 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
         if watch is not None:
             watch.start()
         refresher = LC.RecordRefresher(cfg, rec, srv.client_count)
-        if sup is not None:
-            def log(line):
-                try:
-                    click.echo(f"nw serve: {line}", err=True)
-                except OSError:
-                    pass
+        def log(line):
+            try:
+                click.echo(f"nw serve: {line}", err=True)
+            except OSError:
+                pass
 
+        if sup is not None or secure is not None:
             def on_listener(entry):
                 try:
                     refresher.set_listener(entry)
                 except Exception as e:              # noqa: BLE001 - keep serving
                     log(f"server.json update failed: {e}")
-            sup.log, sup.on_change = log, on_listener
-            sup.start()
+            for s_ in (sup, secure):
+                if s_ is not None:
+                    s_.log, s_.on_change = log, on_listener
+                    s_.start()
+        from .dashboard.watch import Watcher
+        notifier = Watcher(cfg, log=log)
+        notifier.start()
         last_tick, warned = 0.0, False
         while not (stop.is_set() or signalled):
             time.sleep(0.2)
@@ -558,6 +574,10 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
                         click.echo(f"nw serve: server.json refresh failed: {e}", err=True)
     finally:
         stop.set()
+        if notifier is not None:
+            notifier.stop()
+        if secure is not None:
+            secure.stop()
         if sup is not None:
             sup.stop()
         if t is not None:                           # stop serve_forever before closing its socket

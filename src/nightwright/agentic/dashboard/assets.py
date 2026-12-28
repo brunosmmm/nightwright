@@ -8,7 +8,8 @@ from __future__ import annotations
 from importlib import resources
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-       "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+       "img-src 'self' data:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; "
+       "form-action 'none'; frame-ancestors 'none'")
 
 # request path -> (file under `static/`, content type)
 ROUTES: dict[str, tuple[str, str]] = {
@@ -27,6 +28,12 @@ ROUTES: dict[str, tuple[str, str]] = {
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/theme.js": ("theme.js", "application/javascript; charset=utf-8"),
     "/worknames.js": ("worknames.js", "application/javascript; charset=utf-8"),
+    "/push.js": ("push.js", "application/javascript; charset=utf-8"),
+    "/sw.js": ("sw.js", "application/javascript; charset=utf-8"),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/icon-192.png": ("icon-192.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
 }
 
 

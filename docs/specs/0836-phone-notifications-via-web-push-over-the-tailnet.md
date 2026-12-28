@@ -2,7 +2,7 @@
 id: SPEC-0836
 title: "Notifications when a decision waits or the queue is stuck: Web Push to the phone over the tailnet, and the desktop"
 short_title: Phone and desktop notifications
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -207,34 +207,34 @@ names every park and stuck condition in the message, one per line, parks first:
 
 ## Acceptance criteria
 
-- [ ] With default settings, or with `push.enabled: false` and stored subscriptions, there is no
+- [x] With default settings, or with `push.enabled: false` and stored subscriptions, there is no
       HTTPS listener, the header button is hidden and nothing is sent to a push service
       (including by `push test`).
-- [ ] An open escalation, a human-owned park without an escalation, a dead or stale or silent
+- [x] An open escalation, a human-owned park without an escalation, a dead or stale or silent
       runner, and an overdue conductor park with no conductor each produce a notice as in the
       table; holds, repeat after `remind_s`, coalescing, retry, `waiting`, `stuck`, title and body
       follow the Design. A `human_decision` campaign counts once (its escalation), an escalation
       produces no second desktop notice from the watcher, and the desktop notice is silent with
       `notify.desktop: false` or a non-`auto` `escalations.notify`.
-- [ ] The push body decrypts with the subscriber's keys to exactly `v`, `waiting`, `stuck`; the
+- [x] The push body decrypts with the subscriber's keys to exactly `v`, `waiting`, `stuck`; the
       encryption reproduces the RFC 8291 section 5 example; the VAPID JWT verifies with the
       public key, with the endpoint's origin as `aud` and an expiry under 24 h. A 404 or 410
       removes the subscription; other failures keep it.
-- [ ] Subscribe and unsubscribe require the CSRF value and same origin, are audited without the
+- [x] Subscribe and unsubscribe require the CSRF value and same origin, are audited without the
       full endpoint, and refuse the invalid inputs listed in Design.
-- [ ] With push enabled, the HTTPS listener serves the page and API to an allowed tailnet peer,
+- [x] With push enabled, the HTTPS listener serves the page and API to an allowed tailnet peer,
       refuses a denied peer or a wrong Host or Origin, and a failing `tailscale cert` leaves the
       HTTP listeners working with the reason in `server.json` and `nw dashboard status`.
-- [ ] A running `nw serve --dashboard` process sends a push to a subscribed endpoint when an
+- [x] A running `nw serve --dashboard` process sends a push to a subscribed endpoint when an
       escalation is open, and changes no file outside `agentic/dashboard/`.
-- [ ] The manifest, service worker and icons are served and packaged; the header has the same
+- [x] The manifest, service worker and icons are served and packaged; the header has the same
       height with the button shown as hidden at 390 px and 360 px widths.
-- [ ] The header button subscribes and unsubscribes this device; on the plain-HTTP address it
+- [x] The header button subscribes and unsubscribes this device; on the plain-HTTP address it
       shows `secure_url` in the banner and on iOS outside a home-screen app it shows the
       add-to-home-screen message; `sw.js` shows the decision, stuck and joined texts for the three
       payload shapes, and a click focuses or opens `/`.
-- [ ] `nw dashboard push test` and `status` behave as in Design.
-- [ ] `docs/WORKFLOW.md` and the system map carry the changes above;
+- [x] `nw dashboard push test` and `status` behave as in Design.
+- [x] `docs/WORKFLOW.md` and the system map carry the changes above;
       `python3 tools/spec_lint.py` exits 0.
 
 ## Test plan
@@ -272,6 +272,41 @@ names every park and stuck condition in the message, one per line, parks first:
   `tests/test_dashboard_readonly.py`, `tests/test_dashboard_imports.py` and
   `tests/test_dashboard_e2e.py` pass; `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-28)
+
+- AC1: `tests/test_dashboard_push.py::test_disabled_push`, `tests/test_dashboard_push_e2e.py::test_serve_has_an_https_listener_only_with_push_on`, `tests/test_dashboard_notify.py::test_push_disabled_sends_nothing_and_keeps_subscriptions`, `tests/test_dashboard_push_page.py::test_button_hidden_unless_push_is_enabled`
+- AC2: `tests/test_dashboard_notify.py::test_every_row_holds_coalesces_and_repeats` (and `test_watchdog_types`, `test_failed_send_is_retried_after_60s`, `test_stuck_only_title_and_an_item_that_comes_back_is_new`, `test_desktop_off_modes`)
+- AC3: `tests/test_webpush.py::test_rfc8291_section_5_example`, `::test_send_body_headers_and_vapid_jwt`, `::test_send_all_prunes_only_gone_subscriptions`
+- AC4: `tests/test_dashboard_push.py::test_writes_need_csrf_and_same_origin`, `::test_subscribe_refuses_invalid_input`, `::test_seventeenth_device_is_409`, `::test_key_subscribe_unsubscribe_and_audit`
+- AC5: `tests/test_dashboard_push.py::test_https_serves_page_and_api_to_an_allowed_peer`, `::test_https_refuses_a_denied_peer`, `::test_failing_cert_waits_with_the_reason_and_retries_hourly`
+- AC6: `tests/test_dashboard_push_e2e.py::test_serve_pushes_an_open_escalation`
+- AC7: `tests/test_dashboard_push.py::test_assets_and_csp`, `tests/test_dashboard_packaging.py`, `tests/test_dashboard_layout.py::test_the_notifications_button_does_not_grow_the_header`
+- AC8: `tests/test_dashboard_push_page.py` (all), `tests/js/page_logic.test.js` ("a push note stays in the banner")
+- AC9: `tests/test_dashboard_push.py::test_status_and_push_test`, `::test_disabled_push`
+- AC10: `python3 tools/spec_lint.py` exits 0.
+
+The new and extended test files and the regression guard passed, and
+`python3 tools/test_tiers.py --check` exits 0. The layout cases for header height ran on a
+worker (`nw gate test`). `tests/test_dashboard_server.py::test_snapshot_serves_full_inbox` and
+`::test_ledger_only_change_gives_a_new_etag_after_refresh` failed intermittently on a loaded
+machine, both here and with `main`'s source. The affected tests were left to gating.
+
+### As shipped
+
+- The HTTPS listener is its own module, `dashboard/https.py`, part of the Web server.
+- It starts only for the `auto` bind or a tailnet bind. An explicit loopback `--bind` has none.
+- A failed daily certificate refresh keeps the listener on the old certificate and shows the
+  reason in its `listeners` entry.
+- Subscribe also refuses an endpoint with a port other than 443, user info, whitespace or more
+  than 2048 characters.
+- The 60 s retry delay applies to a failed desktop notice too.
+- Both texts together read `nightwright: N decision(s) waiting; the queue is stuck`. A
+  `push test` shows as `nightwright: test notification`.
+- `app.js` keeps the bell's message in the banner while it has nothing of its own to say.
+- A TLS socket cannot be peeked, so over HTTPS any readable byte on a live stream ends it and
+  the page reconnects. A test shows an idle stream stays open.
+- Not exercised: delivery through a real push service, a real `tailscale cert`, and a phone.
+
 ## Rollout / migration
 
 No data migration; `push/` is created on first use. After merge the dashboard restarts on the new
@@ -284,11 +319,11 @@ reinstall). Phone push stays off until the settings and steps in `docs/WORKFLOW.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests and the queue's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests and the queue's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
