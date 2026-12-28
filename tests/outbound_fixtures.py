@@ -17,7 +17,7 @@ def finish_text(text):
                 end += 1
             lines[start:end + 1] = ["Filled in."]
         else:
-            lines[start] = re.sub(r"…|<option>", "It works", line)
+            lines[start] = re.sub(r"…|<option>|<resolve [^>]*>", "It works", line)
             assert lines[start] != line, f"cannot fill line {found}"
         text = "\n".join(lines)
     return text

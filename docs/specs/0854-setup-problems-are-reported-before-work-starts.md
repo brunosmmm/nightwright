@@ -213,6 +213,10 @@ has one) says that `nw doctor` warns, and `tests/test_get_started_guide_e2e.py` 
 `test_agentic_e2e` and `test_fit_log`: 379 passed. `python3 tools/spec_lint.py` and
 `python3 tools/test_tiers.py --check` pass. The affected tests were left to gating.
 
+After review, with the Open questions rule added: `test_export`, `test_export_schemes`,
+`test_fit_log` and `test_outbox_lint`, 160 passed (the leftover prompt of each template is a case
+of `test_export_refuses_one_leftover_in_a_section`).
+
 - AC1: `tests/test_spec_review_store.py::test_missing_claude_names_the_reason_and_the_install_step`,
   `::test_launch_error_result_gets_the_install_step`
 - AC2: `tests/test_spec_review_store.py::test_failed_review_prints_the_runs_reason`,
@@ -246,6 +250,9 @@ has one) says that `nw doctor` warns, and `tests/test_get_started_guide_e2e.py` 
 
 - The `nw queue add` refusal and the doctor fix name the project's configured remote
   (`git remote add <remote> <url>`), not always `origin`.
+- One rule was added to `specmeta.unfinished`: the templates' Open questions bullet
+  (`- <resolve these before moving to …>`, and the epic template's `- <resolve before …>`) is a
+  template prompt, although it starts in lowercase. `first_placeholder` is unchanged.
 - No shipped scheme emits a spliced block, so its re-export is tested through a scheme the test
   defines.
 - Test fixtures changed because of the new refusals: tests that export a scaffolded spec fill the

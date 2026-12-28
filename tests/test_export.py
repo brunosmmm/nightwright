@@ -815,6 +815,8 @@ def test_export_refuses_a_fresh_scaffold_and_writes_nothing(tmp_path, scheme):
     ("Rollout / migration", "<Ordered steps. Data moves.>"),
     ("Acceptance criteria", "- [ ] …"),
     ("Goals / Non-goals", "- …"),
+    ("Open questions", "- <resolve these before moving to `accepted`>"),     # TEMPLATE.md
+    ("Open questions", "- <resolve before `accepted`>"),                     # TEMPLATE-epic.md
 ])
 def test_export_refuses_one_leftover_in_a_section(tmp_path, section, text):
     cfg = _cfg(tmp_path)
@@ -846,6 +848,7 @@ def test_export_accepts_a_finished_draft_keeping_clock_log_and_done_prompts(tmp_
 
 @pytest.mark.parametrize("body", [
     "```\n<The how: modules.>\n- [ ] …\n```",     # fenced
+    "```\n- <resolve these before moving to `accepted`>\n```",
     "<br>",                                       # not a capital, no space
     "<Details>",                                  # no space
     "<div class=x>a</div>",                       # lowercase

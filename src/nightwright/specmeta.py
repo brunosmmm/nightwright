@@ -456,13 +456,15 @@ def first_placeholder(text):
 _PROMPTS_KEPT = frozenset({"Clock Log", "Definition of done"})
 _PROMPT_RE = re.compile(r"<[A-Z](?=.* ).*>", re.S)
 _EMPTY_TASK_RE = re.compile(r"^\s*-\s*\[[ xX]\]\s*…\s*$")
+# The templates' Open questions prompt: a bullet that starts in lowercase (feature and epic).
+_OPEN_PROMPT_RE = re.compile(r"^\s*-\s*<resolve (?:these )?before ")
 
 
 def unfinished(text):
     """(line number, description) of the first sign that a spec file still is the template, or
     None (SPEC-0854): what `first_placeholder` finds, a paragraph that is a template prompt
-    (outside `Clock Log` and `Definition of done`), or an empty `- [ ] …` acceptance criterion.
-    Fenced blocks are ignored."""
+    (outside `Clock Log` and `Definition of done`), a template's `- <resolve … before …>` open
+    question, or an empty `- [ ] …` acceptance criterion. Fenced blocks are ignored."""
     hits = [hit] if (hit := first_placeholder(text)) else []
     fenced, section = False, None
     para = []                       # [(line number, stripped line)]
@@ -488,6 +490,8 @@ def unfinished(text):
             continue
         if section == "Acceptance criteria" and _EMPTY_TASK_RE.match(line):
             hits.append((n, "an empty acceptance criterion '- [ ] …'"))
+        if _OPEN_PROMPT_RE.match(line):
+            hits.append((n, "a template prompt '<…>'"))
         para.append((n, line.strip()))
     close()
     return min(hits) if hits else None
