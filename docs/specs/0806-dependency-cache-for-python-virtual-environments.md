@@ -2,7 +2,7 @@
 id: SPEC-0806
 title: Dependency cache for Python virtual environments
 short_title: "Dependency cache for Python venvs"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -228,6 +228,10 @@ each worker install once more for entries it already holds.
 ## Split remainders
 
 - Turn on the dependency cache for nightwright — add `agent_tests.cache` for its `uv sync` and `.venv` to nightwright's `.nw/project.yaml`, once the workers run the new code (project: Meta-Tools) (needs: this)
+
+## Post-merge checks
+
+- AC9 — pending — IDEA-1952-20261227-3689 — in a scratch uv project with `pytest` and a `cache` block for `.venv`, run `nw gate test --cmd 'uv run pytest'` until two runs report the same worker; the later one passes and prints `dependencies: reused`.
 
 ## Definition of done
 
