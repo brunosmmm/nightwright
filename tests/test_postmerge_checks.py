@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -540,8 +541,8 @@ def test_the_close_that_merges_captures_the_followup(env, tmp_path, monkeypatch)
     assert st["state"] == "MERGED" and st["deferrals"][0]["idea_id"]
 
 
-def _merged_without_idea(cfg, tmp_path, state="MERGED", **close):
-    root, _wt, st = _world(tmp_path, cfg)
+def _merged_without_idea(cfg, tmp_path, state="MERGED", text=SPEC, **close):
+    root, _wt, st = _world(tmp_path, cfg, text)
     assert _prepare(cfg, root, st).outcome is None
     st = {**store.read_state(cfg, CID), "state": state, "close": close}
     assert st["deferrals"][0]["idea_id"] is None
@@ -744,14 +745,15 @@ def test_queue_closes_with_a_pending_check_after_a_live_enable(tmp_path, monkeyp
 
 # ---- passed results close the check idea (SPEC-0810) --------------------------------------------
 
-def _check_world(env, tmp_path):
-    """A MERGED campaign whose AC2 check idea is filed; the archive is part of the org corpus."""
+def _check_world(env, tmp_path, text=SPEC):
+    """A MERGED campaign whose check ideas are filed (one, AC2, for `SPEC`); the archive is part
+    of the org corpus."""
     env(True)
     conf = tmp_path / "config" / "config.yaml"
     conf.write_text(yaml.safe_dump({**yaml.safe_load(conf.read_text()),
                                     "org_files": [str(tmp_path)]}))
     cfg = load_config()
-    _merged_without_idea(cfg, tmp_path)
+    _merged_without_idea(cfg, tmp_path, text=text)
     assert AD.settle_followups(cfg) == []
     return cfg, tmp_path / "root", _record(cfg)["idea_id"]
 
@@ -894,6 +896,8 @@ def test_a_git_error_leaves_the_record_for_the_next_tick(env, tmp_path, monkeypa
     {"spec": {"rel_path": "docs/specs/0009-gone.md"}},  # no such file on base
     {"spec": {}},
     {"deferrals": {"idea_id": None}},                   # no check idea filed yet
+    {"state": "HANDED_OFF"},                            # not MERGED
+    {"state": "CLOSING"},
 ])
 def test_a_record_that_cannot_be_read_is_left_as_it_is(env, tmp_path, patch):
     cfg, root, _idea_id = _check_world(env, tmp_path)
@@ -903,7 +907,7 @@ def test_a_record_that_cannot_be_read_is_left_as_it_is(env, tmp_path, patch):
         if key == "deferrals":
             st[key] = [{**st[key][0], **value}]
         else:
-            st[key] = {**st[key], **value} if value else value
+            st[key] = {**st[key], **value} if isinstance(value, dict) and value else value
     store.write_state(cfg, CID, st)
     before = (_corpus(tmp_path), store.read_state(cfg, CID))
     assert AD.settle_postmerge(cfg) == []
@@ -943,6 +947,86 @@ def test_the_marker_is_checked_and_the_idea_closed_under_one_org_lock(env, tmp_p
     monkeypatch.setattr(OW, "resolve_selector", resolve)
     AD.settle_postmerge(cfg)
     assert free and not any(free) and _record(cfg)["closed"]
+
+
+# ---- two checks of one campaign -----------------------------------------------------------------
+
+def _two_results(ac3):
+    """The spec with AC2 `passed` and AC3 in state `ac3`, both lines of this campaign."""
+    lines = [PM.render_line(key, CID, "watch", state=state, evidence="run 12",
+                            date=None if state == "pending" else "2026-12-27")
+             for key, state in (("AC2", "passed"), ("AC3", ac3))]
+    return PM.rewrite_section(_TWO_POST, set(), lines)
+
+
+def _two_checks(env, tmp_path):
+    cfg, root, _first = _check_world(env, tmp_path, _TWO_POST)
+    ideas = {key: r["idea_id"] for key, r in _records(cfg).items()}
+    assert sorted(ideas) == ["AC2", "AC3"] and ideas["AC2"] != ideas["AC3"]
+    return cfg, root, ideas
+
+
+def _records(cfg):
+    return {r["key"]: r for r in store.read_state(cfg, CID)["deferrals"]}
+
+
+def _entry(tmp_path, key):
+    """The text of the check idea's whole entry, wherever in the corpus it stands."""
+    marker = f"[postmerge {CID} {key}]"
+    [entry] = [e.strip() for text in _corpus(tmp_path).values()
+               for e in re.split(r"(?m)^(?=\* )", text) if marker in e.split("\n", 1)[0]]
+    return entry
+
+
+@pytest.mark.parametrize("state", ["pending", "failed"])
+def test_each_check_of_a_campaign_is_settled_by_its_own_line(env, tmp_path, state):
+    cfg, root, ideas = _two_checks(env, tmp_path)
+    _commit(root, REL, _two_results(state))
+    unrun = _entry(tmp_path, "AC3")
+    assert AD.settle_postmerge(cfg) == []
+    records = _records(cfg)
+    assert records["AC2"]["closed"] is True and records["AC2"]["passed"]["ref"] == "main"
+    assert not {"passed", "closed"} & set(records["AC3"])
+    assert _idea(cfg, ideas["AC2"]).state == "RESEARCHED"
+    assert _entry(tmp_path, "AC3") == unrun
+    assert _waits(cfg, ideas["AC2"]) and not _waits(cfg, ideas["AC3"])
+
+    _commit(root, REL, _two_results("passed"))
+    assert AD.settle_postmerge(cfg) == []
+    assert _records(cfg)["AC3"]["closed"] is True
+    idea = _idea(cfg, ideas["AC3"])
+    assert idea.state == "RESEARCHED"
+    assert idea.properties["CLOSE_REASON"].startswith("post-merge check AC3 of SPEC-0001 ")
+    assert _waits(cfg, ideas["AC3"])
+
+
+@pytest.mark.parametrize("failing", ["AC2", "AC3"])
+def test_one_checks_failed_close_does_not_stop_the_other(env, tmp_path, monkeypatch, failing):
+    cfg, root, ideas = _two_checks(env, tmp_path)
+    _commit(root, REL, _two_results("passed"))
+    other = "AC3" if failing == "AC2" else "AC2"
+    _failing_write(monkeypatch, only=ideas[failing])
+    assert AD.settle_postmerge(cfg) == []
+    records = _records(cfg)
+    assert records[other]["closed"] is True and "close_error" not in records[other]
+    assert records[failing]["close_error"] == "disk full" and not records[failing].get("closed")
+    assert _idea(cfg, ideas[other]).state == "RESEARCHED"
+    [finding] = _events(cfg, "finding")
+    assert ideas[failing] in finding["title"]
+
+
+def test_the_passed_mark_is_stored_before_the_idea_is_closed(env, tmp_path, monkeypatch):
+    cfg, root, _idea_id = _check_world(env, tmp_path)
+    _commit(root, REL, _result())
+    real, stored = EXPL.close_idea, []
+
+    def close(*args, **kw):
+        stored.append(_record(cfg).get("passed"))
+        return real(*args, **kw)
+
+    monkeypatch.setattr(EXPL, "close_idea", close)
+    assert AD.settle_postmerge(cfg) == []
+    assert stored == [{"date": "2026-12-27", "ref": "main"}]
 
 
 def _live_campaign(cfg, idea_id, state):

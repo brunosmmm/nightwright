@@ -150,12 +150,14 @@ Ids can be reused: if the idea is found and its heading does not contain
 ### Test record (2026-12-27)
 
 `uv run pytest tests/test_postmerge_checks.py tests/test_idea_after.py tests/test_test_waits.py`:
-134 passed. `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` pass. The
+141 passed. `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` pass. The
 affected tests and the other tiers were left to gating.
 
 `PMC` is `tests/test_postmerge_checks.py`, `IA` is `tests/test_idea_after.py`.
 
-- AC1: `PMC::test_a_passed_line_on_base_closes_the_check_idea_once`
+- AC1: `PMC::test_a_passed_line_on_base_closes_the_check_idea_once`,
+  `PMC::test_each_check_of_a_campaign_is_settled_by_its_own_line` (two checks, one campaign),
+  `PMC::test_the_passed_mark_is_stored_before_the_idea_is_closed`
 - AC2: `PMC::test_the_tick_releases_a_waiting_item_when_the_result_is_there`
 - AC3: `PMC::test_an_unpassed_line_leaves_the_idea_open_until_passed`
 - AC4: `PMC::test_a_passed_line_elsewhere_changes_nothing`
@@ -167,6 +169,7 @@ affected tests and the other tiers were left to gating.
 - AC8: `PMC::test_an_idea_closed_by_hand_is_not_rewritten`
 - AC9: `PMC::test_a_failed_close_is_reported_once_and_retried`,
   `PMC::test_one_campaigns_failure_does_not_stop_the_other_checks`,
+  `PMC::test_one_checks_failed_close_does_not_stop_the_other`,
   `PMC::test_the_tick_journals_a_settle_failure_and_goes_on`
 - AC10: `PMC::test_the_tick_releases_a_waiting_item_when_the_result_is_there`
   (`before the first tick`)
