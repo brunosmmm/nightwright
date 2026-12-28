@@ -228,6 +228,10 @@ The first gate run found one more fixture that marked follow-ups by title only, 
 `tests/test_dashboard_page_logic.py`. Its follow-up ideas now have `:ORIGIN:`, and that file passes
 (27 tests).
 
+The second gate run failed the lock guard of `tests/test_org_write_race.py`, which reads only the
+bare decorator name. `idea_origin.py` now writes `@org_writer`; that file and
+`tests/test_idea_origin.py` pass (47 tests).
+
 - AC1: `tests/test_postmerge_checks.py::test_followups_are_captured_once_and_retried`,
   `::test_a_failed_line_on_base_files_one_bug_and_holds_nothing`,
   `tests/test_ideas_group_followups.py::test_a_group_with_a_replaced_title_takes_its_campaigns_further_findings`,

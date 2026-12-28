@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from . import org as ORG
 from . import org_write as OW
+from .org_write import org_writer                     # bare name: the lock guard test reads it
 
 PROPERTY = "ORIGIN"
 POSTMERGE_CHECK = "postmerge-check"
@@ -89,7 +90,7 @@ def backfill(cfg) -> int | None:
     return None if done(cfg) else _backfill(cfg)
 
 
-@OW.org_writer
+@org_writer
 def _backfill(cfg) -> int | None:
     target = done_path(cfg)
     if target.exists():                                 # another process got the lock first
@@ -111,7 +112,7 @@ def _idea_files(cfg) -> list[str]:
     return [p for p in dict.fromkeys(found) if os.path.isfile(p)]
 
 
-@OW.org_writer
+@org_writer
 def _mark_file(cfg, path) -> int:
     """One write of `path` that adds only the property (`:UPDATED:` stays). An entry is addressed
     by the line of its heading, so a duplicated `:ID:` stops nothing."""
