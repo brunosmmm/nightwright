@@ -886,8 +886,8 @@ def _check(cfg, w: dict, out: dict) -> bool:
     if mine.get("build_id") and info.get("build_id") != mine["build_id"]:
         out["warnings"].append(
             f"worker stale: build {str(info.get('build_id') or 'none')[:12]} differs from "
-            f"the coordinator's {mine['build_id'][:12]}; run nw workers bootstrap "
-            f"{w['name']} --ssh {w['ssh']} --reinstall")
+            f"the coordinator's {mine['build_id'][:12]}; run nw workers update "
+            f"{w['name']} [--when-idle]")
     feats = info.get("features")
     if not (isinstance(feats, list) and "async" in feats):
         out["warnings"].append("info lacks the `async` feature: this worker gets no gates; "

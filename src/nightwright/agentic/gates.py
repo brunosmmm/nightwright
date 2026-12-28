@@ -1125,7 +1125,7 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
         if out.lost is not None:
             return _retry(out.lost, waited, head=head, tree=tree, **retry)
         if out.failure is not None and out.failure.rejected:    # SPEC-0367: say it loudly
-            render.warn(RG.rejection_notice(cfg, hold.pool, out.failure))
+            render.warn(RG.rejection_notice(hold.pool, out.failure))
         return _fallback(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier,
                          announce, waited, head=head, tree=tree,
                          why=failure_placement(out.failure, hold.pool),

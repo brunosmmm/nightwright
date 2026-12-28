@@ -802,19 +802,11 @@ def set_cooldown(cfg, name: str, seconds: float = COOLDOWN_S) -> None:
         pass                                    # an unreadable registry is reported elsewhere
 
 
-def _worker_ssh(cfg, name: str) -> str:
-    try:
-        return next((w.get("ssh") or "USER@HOST" for w in WK.load(cfg) if w["name"] == name),
-                    "USER@HOST")
-    except (OSError, ValueError):
-        return "USER@HOST"
-
-
-def rejection_notice(cfg, name: str, f: RemoteFailure) -> str:
+def rejection_notice(name: str, f: RemoteFailure) -> str:
     """The stderr line for a rejected remote gate job (SPEC-0367), printed on every one."""
     return (f"nw: worker {name} rejected the remote gate job ({f.stage}: {f.error[:200]}); "
-            f"running gates locally. The worker is probably stale: nw workers bootstrap "
-            f"{name} --ssh {_worker_ssh(cfg, name)} --reinstall")
+            f"running gates locally. The worker is probably stale: nw workers update "
+            f"{name} [--when-idle]")
 
 
 def _record_rejection(cfg, cid, name: str, f: RemoteFailure) -> None:
@@ -824,12 +816,11 @@ def _record_rejection(cfg, cid, name: str, f: RemoteFailure) -> None:
     if any(e.get("gate") == REJECTED_GATE and e.get("title") == title
            for e in store.read_ledger(cfg, cid, types=["finding"])):
         return
-    ssh = _worker_ssh(cfg, name)
     store.append_event(cfg, cid, "finding",
                        {"persona": "gates", "severity": "info", "gate": REJECTED_GATE,
                         "title": title,
                         "detail": f"{f.stage}: {f.error[:500]}\nrun nw workers check {name}, "
-                                  f"then nw workers bootstrap {name} --ssh {ssh} --reinstall",
+                                  f"then nw workers update {name} [--when-idle]",
                         "files": []}, by="gates")
 
 

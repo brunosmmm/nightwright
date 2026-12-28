@@ -367,12 +367,20 @@ def test_check_warns_worker_stale_for_a_different_or_missing_build_id(cfg, tmp_p
     assert r["ok"] and r["errors"] == []
     (w,) = r["warnings"]
     assert w.startswith("worker stale: build b1:00000000") and mine["build_id"][:12] in w
-    assert "nw workers bootstrap other --ssh me@box --reinstall" in w
+    assert "nw workers update other [--when-idle]" in w
+    assert "bootstrap" not in w and "--reinstall" not in w
     gone = {k: v for k, v in mine.items() if k != "build_id"}
     r = _stale(cfg, tmp_path, invoke, "gone", gone)
-    assert r["ok"] and len(r["warnings"]) == 1 and "worker stale: build none differs" in r["warnings"][0]
+    assert r["ok"] and len(r["warnings"]) == 1
+    (w,) = r["warnings"]
+    assert w.startswith("worker stale: build none differs")
+    assert "nw workers update gone [--when-idle]" in w
+    assert "bootstrap" not in w and "--reinstall" not in w
     res = invoke("check", "gone")
     assert res.exit_code == 0 and "warning: worker stale" in res.output
+    plain = " ".join(res.output.split())                 # the line may wrap
+    assert "nw workers update gone [--when-idle]" in plain
+    assert "bootstrap" not in plain and "--reinstall" not in plain
 
 
 def test_check_is_silent_for_an_equal_build_id_and_drops_the_sha_warning(cfg, tmp_path, invoke):

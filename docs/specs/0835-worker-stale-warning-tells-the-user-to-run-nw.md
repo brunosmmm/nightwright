@@ -2,7 +2,7 @@
 id: SPEC-0835
 title: "Stale-worker messages say `nw workers update`, not `nw workers bootstrap --reinstall`"
 short_title: "Stale worker: advise update"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -77,14 +77,14 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] For a registered worker with a different or missing build id, `nw workers check NAME` warns
+- [x] For a registered worker with a different or missing build id, `nw workers check NAME` warns
       with a text that starts `worker stale:` and contains `nw workers update NAME [--when-idle]`,
       in both `--json` and plain output, and contains neither `bootstrap` nor `--reinstall`.
-- [ ] The stderr line for a rejected remote gate job contains
+- [x] The stderr line for a rejected remote gate job contains
       `nw workers update NAME [--when-idle]` and contains neither `bootstrap` nor `--reinstall`.
-- [ ] The `worker-rejected` finding detail contains `nw workers check NAME` and
+- [x] The `worker-rejected` finding detail contains `nw workers check NAME` and
       `nw workers update NAME [--when-idle]`, and no `bootstrap`.
-- [ ] With `agentic.workers.auto_update: true`, `nw workers check` still schedules an update for a
+- [x] With `agentic.workers.auto_update: true`, `nw workers check` still schedules an update for a
       stale worker.
 
 ## Test plan
@@ -102,6 +102,23 @@ picture: none
 - **Regression guard:** `tests/test_workers_update_schedule.py` passes unchanged (auto update on
   the `worker stale:` prefix). `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q tests/test_workers_registry.py tests/test_remote_gates.py
+tests/test_workers_update_schedule.py`: 217 passed. `python3 tools/test_tiers.py --check` exits 0.
+The affected tests and the other suites were left to gating.
+
+- AC1: `tests/test_workers_registry.py::test_check_warns_worker_stale_for_a_different_or_missing_build_id`
+- AC2: `tests/test_remote_gates.py::test_a_validate_rejection_is_loud_and_deduplicated`,
+  `tests/test_remote_gates.py::test_a_missing_echoed_build_id_is_a_build_mismatch`
+- AC3: `tests/test_remote_gates.py::test_a_validate_rejection_is_loud_and_deduplicated`
+- AC4: `tests/test_workers_update_schedule.py::test_auto_update_schedules_a_stale_worker_on_check`
+
+### As shipped (2026-12-28)
+
+As designed. With `_worker_ssh` gone, `rejection_notice` no longer needs `cfg`: it is now
+`rejection_notice(name, f)`, and its one caller in `gates.py` changed with it.
+
 ## Rollout / migration
 
 None. Message text only.
@@ -112,11 +129,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest` on the named files).
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest` on the named files).
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

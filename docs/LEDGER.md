@@ -482,7 +482,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0835](./specs/0835-worker-stale-warning-tells-the-user-to-run-nw.md) | Stale-worker messages say `nw workers update`, not `nw workers bootstrap --reinstall` | feature | accepted | — | 2026-12-28 |
 
 ## Done
 
@@ -1233,6 +1232,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0831](./specs/0831-tests-test-worker-jobs-py-test-a-dead-job-process.md) | A worker job records each gate's process group as the gate starts | feature | done | — | 2026-12-28 |
 | [SPEC-0832](./specs/0832-a-close-held-by-a-red-episode-waits-for-the.md) | A close held by a red episode waits for the episode to change instead of restarting every 2 to 3 seconds | feature | done | — | 2026-12-28 |
 | [SPEC-0834](./specs/0834-nw-queue-status-crashes-when-a-campaign-changes.md) | nw queue status does not crash when a queued item has no backlog entry | feature | done | — | 2026-12-28 |
+| [SPEC-0835](./specs/0835-worker-stale-warning-tells-the-user-to-run-nw.md) | Stale-worker messages say `nw workers update`, not `nw workers bootstrap --reinstall` | feature | done | — | 2026-12-28 |
 
 ## Superseded / rejected
 

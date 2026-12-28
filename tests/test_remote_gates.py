@@ -1352,9 +1352,11 @@ def test_a_validate_rejection_is_loud_and_deduplicated(world, remote, capfd):
     assert ev["stage"] == "validate" and ev["rejected"] is True and not ev["cooldown"]
     (f,) = _rejected_findings(world)
     assert f["persona"] == "gates" and f["severity"] == "info"
-    assert "unknown gate key" in f["detail"] and "nw workers bootstrap box --ssh me@box" in f["detail"]
+    assert "unknown gate key" in f["detail"] and "nw workers check box" in f["detail"]
+    assert "nw workers update box [--when-idle]" in f["detail"] and "bootstrap" not in f["detail"]
     assert "nw: worker box rejected the remote gate job (validate: unknown gate key" in err
-    assert "nw workers bootstrap box --ssh me@box --reinstall" in err
+    assert "nw workers update box [--when-idle]" in err
+    assert "bootstrap" not in err and "--reinstall" not in err
     run2 = G.run_all(world.project, world.state, world.cfg, seq=2)
     err2 = capfd.readouterr().err
     assert "rejected the remote gate job" in err2                # the line prints every time
@@ -1556,7 +1558,8 @@ def test_a_missing_echoed_build_id_is_a_build_mismatch(world, remote, tmp_path, 
     (ev,) = world.ledger(["worker_failed"])
     assert ev["stage"] == "build" and ev["rejected"] is True and ev["cooldown"] is True
     assert remote.record()["cooldown_until"] and len(_rejected_findings(world)) == 1
-    assert "nw workers bootstrap box --ssh me@box --reinstall" in err
+    assert "nw workers update box [--when-idle]" in err
+    assert "bootstrap" not in err and "--reinstall" not in err
     for p in world.gates_dir.glob("*.json"):    # nothing of the worker's run is kept
         assert json.loads(p.read_text())["cwd"] == str(world.repo)
 
