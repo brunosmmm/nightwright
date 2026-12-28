@@ -411,7 +411,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0837](./specs/0837-automatic-ordering-adds-a-shared-file-wait-the.md) A wait added by automatic ordering is not reported as unneeded, and a removed one is not re-added without a new shared file — done
   - [x] [SPEC-0840](./specs/0840-offer-review-leftovers-on-the-same-files-as-one.md) Offer review leftovers on the same files as one clean-up — done
   - [x] [SPEC-0845](./specs/0845-dashboard-loses-the-project-idea-and-spec-labels.md) One bad wait must not drop the dashboard's identity records for a whole list — done
-  - [ ] [SPEC-0857](./specs/0857-mark-generated-ideas-checks-review-leftovers-when.md) Generated ideas get an :ORIGIN: field that nw's decisions read — proposed
+  - [ ] [SPEC-0857](./specs/0857-mark-generated-ideas-checks-review-leftovers-when.md) Generated ideas get an :ORIGIN: field that nw's decisions read — accepted
   - [x] [SPEC-0858](./specs/0858-post-merge-checks-that-a-command-can-decide-run.md) Post-merge checks that a command can decide run without an agent — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
@@ -505,7 +505,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0857](./specs/0857-mark-generated-ideas-checks-review-leftovers-when.md) | Generated ideas get an :ORIGIN: field that nw's decisions read | feature | proposed | — | 2026-12-28 |
+| [SPEC-0857](./specs/0857-mark-generated-ideas-checks-review-leftovers-when.md) | Generated ideas get an :ORIGIN: field that nw's decisions read | feature | accepted | — | 2026-12-28 |
 
 ## Done
 

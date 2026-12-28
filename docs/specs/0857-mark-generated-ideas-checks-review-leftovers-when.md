@@ -2,10 +2,11 @@
 id: SPEC-0857
 title: "Generated ideas get an :ORIGIN: field that nw's decisions read"
 short_title: "Mark generated ideas"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2024
 parent: SPEC-0651
 depends_on: [SPEC-0845, SPEC-0849, SPEC-0850, SPEC-0854]
