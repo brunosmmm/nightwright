@@ -2,7 +2,7 @@
 id: SPEC-0839
 title: "Tell a session that a plugin skill it loaded has changed"
 short_title: "Announce changed plugin skills"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-28
@@ -286,6 +286,11 @@ valid. A plugin skill loaded before the merge was not noted and is not announced
 
 - Tell a Pi session that a skill from a Pi package it loaded has changed — a skill that a Pi package brings, outside the user and project skill folders and the plugin folders above, is still not noted (needs: this)
 - Note the skills of plugins Claude Code does not list as installed — a plugin started with `--plugin-dir`, or one synced from claude.ai under `plugins/synced`, is not in `installed_plugins.json`, so loads of its skills are not noted (needs: this)
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-2039-20261228-8229 — with a scratch local marketplace holding one plugin with one skill, install it, load the skill once through the model and once by typing `/plugin:skill`, each time change the text, raise the version, update the plugin, run `nw next` and see the line. Also load one `anthropic-skills:` skill and see its path in the session's record.
+- AC11 — pending — IDEA-2039-20261228-8229 — load an installed Cursor plugin's skill and see it, with its `plugin` key, in the session's record.
 
 ## Definition of done
 
