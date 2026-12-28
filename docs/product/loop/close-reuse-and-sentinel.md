@@ -89,13 +89,30 @@ succeeds or the episode closes. An adopted run is never cut.
 hub-only modules, unmapped files and the old 40% cap no longer force the full suite) and
 `close.force_full` / `NW_CLOSE_FULL` only turn reuse off. The full suite runs on the sentinel: `affected_tests.py`
 selects everything under `NW_SENTINEL` (local run), an `NW_CAMPAIGN` starting `sentinel-` (the
-worker run) or `NW_AFFECTED_FULL=1`. Besides the reuse triggers the runner starts a project's
-sentinel on the clock when it has close gates, its base moved since the last green sentinel and
-that run is older than `agentic.sentinel.interval_hours` (nw config, default 6; 0, `false` or
-null turns the clock off). The run takes a worker-box gate slot while a worker is placeable
+worker run) or `NW_AFFECTED_FULL=1`. The run takes a worker-box gate slot while a worker is placeable
 (never a local overflow) and runs there through `remote_gates.run_detached`; a
 worker transport failure is a failed run (retried after the hour or when the base moves), not a
 local fallback.
+
+**The daily check (SPEC-0847).** Every registered project with a required close gate and no
+`cadence:` is checked, whether or not it ever merged through nw: the runner starts its sentinel
+when main has moved since the last result and that result is at least
+`agentic.sentinel.interval_hours` old (nw config, default 24; 0, `false` or null turns the clock
+off). The last result is the newest of the sentinel's last finished run, its last green and a
+merge whose close gates all ran and passed on the merged commit. A project without a required
+close gate is not set up: nothing runs and nothing is recorded as passing. With
+`sentinel.enabled: false` no sentinel run starts on its own.
+
+For `merge.policy: pr` or `draft-pr` the check is about the remote's base: the runner fetches it
+(at most once an hour; the local branch and your checkout are not touched), and
+`nw queue sentinel run` and `nw gate cadence run` fetch first and fail when the fetch fails. Gates
+there may see a local `NW_BASE` older than the tested commit.
+
+A red commit is run once more after an hour and then waits for main to move (cadence jobs too),
+except for one run that confirms a red episode awaiting refresh. `nw queue sentinel run` always
+runs. A run that did not finish is retried as before. The breaking merge is found with pytest on
+the failing tests when the failed gates report pytest results, and otherwise by re-running the
+failed gates.
 
 - `nw queue sentinel run --project P` runs the sentinel now (waits for a gate slot; `--json`
   emits `nw.queue.sentinel.v1`). When a red episode opened by a cadence job is open after it,

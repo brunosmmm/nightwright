@@ -7321,6 +7321,7 @@ class StepPool:
         self.sentinel = None                       # SPEC-0359: (project, future) in flight
         self.sentinel_cut = None                   # SPEC-0633: that run's cut Event
         self.sentinel_held = None                  # SPEC-0633: the future journaled `reexec_held`
+        self.fetch = None                          # SPEC-0847: (project, future) of a git fetch
         self.restart_set: list = []                # SPEC-0678: (campaign id, future) pairs
         self.ordering_failed: str | None = None    # SPEC-0751: the change key that failed
         self.check: dict | None = None             # SPEC-0827: the post-merge check in flight
@@ -8129,6 +8130,41 @@ def _exec_held(cfg, pool: StepPool, drain_started: float) -> bool:
     return True
 
 
+def _fetch_step(ctx: _Ctx, pool: StepPool) -> None:
+    """SPEC-0847: keep the remote base of pull-request projects current: harvest a finished
+    fetch and start the next wanted one (`SN.fetch_wanted`) on a worker thread, one at a time,
+    with no gate slot and no run lock. A failure is journalled once per reason."""
+    cfg = ctx.cfg
+    fl = pool.fetch
+    if fl is not None:
+        if not fl[1].done():
+            return
+        pool.fetch = None
+        try:
+            fl[1].result()
+        except Exception as e:                              # never out of the tick
+            _fetch_failed(cfg, pool, fl[0], e)
+    if ctx.stop.is_set():
+        return
+    for project in SN.candidates(cfg):
+        try:
+            pcfg = P.project_config(cfg, project)
+            if not SN.fetch_wanted(cfg, project, pcfg):
+                continue
+        except (GitError, ValueError, OSError):
+            continue                        # `_sentinel_due` journals a project it cannot read
+        pool.fetch = (project, pool.submit(SN.fetch, cfg, project, pcfg))
+        return
+
+
+def _fetch_failed(cfg, pool: StepPool, project: str, e: Exception) -> None:
+    err = " ".join(str(getattr(e, "tail", None) or e).split())[:500]
+    key = ("sentinel_fetch", project, err)
+    if key not in pool.deferred_noted:
+        pool.deferred_noted.add(key)
+        journal(cfg, "sentinel_failed", project=project, error=f"fetch failed: {err}")
+
+
 def _sentinel_due(ctx: _Ctx, pool: StepPool, project: str, *, own=False) -> dict | None:
     """The config of `project` when its sentinel run could start now (SPEC-0359 §4), else None;
     a failure or a backoff is journaled once per reason. `own` (SPEC-0680): the run lock is
@@ -8138,22 +8174,32 @@ def _sentinel_due(ctx: _Ctx, pool: StepPool, project: str, *, own=False) -> dict
     try:
         pcfg = P.project_config(cfg, project)
         awaited = RM.waits_on(cfg, project, RM.SENTINEL)
-        due = SN.check_due(cfg, project, root=pcfg.get("_root"), project_cfg=pcfg)
-        clock = SN.interval_hours(cfg) > 0 and P.gates_for(pcfg, "close") \
-            and not pcfg.get("cadence")
-        if not due and not clock and not awaited:
+        # SPEC-0847: a candidate without reuse state gets none from being looked at
+        due = SN.check_due(cfg, project, root=pcfg.get("_root"), project_cfg=pcfg) \
+            if SN.state_path(cfg, project).exists() \
+            else bool(SN._red_due(cfg, project))
+        if not SN.settings(pcfg)[1]["enabled"] or not SN.set_up(pcfg):
+            return None
+        clock = SN.interval_hours(cfg) > 0 and not pcfg.get("cadence")
+        last = SN.last_run(cfg, project) or {}
+        retry = not pcfg.get("cadence") and last.get("red_tries") == 1
+        if not due and not clock and not awaited and not retry:
             return None                     # the clock is off / nothing to run / cadence owns it
         if not own and SN.running(cfg, project):
             return None                                     # a CLI run holds the lock
         # an unresolvable base (renamed branch, re-cloned repo) is a failure, not a run
+        if not SN.fetched(cfg, project, pcfg):
+            return None                     # SPEC-0847: `_fetch_step` comes first
         base_sha = git.rev_parse(pcfg.get("_root") or P.project_root(cfg, project),
-                                 SN._base(pcfg))
+                                 SN.check_ref(pcfg))
         # SPEC-0708: held merges wait for this run, and the base is not the commit it last saw red
         due = due or (awaited and RM.base_moved(cfg, project, base_sha))
-        if not due and not (clock and SN.time_due(cfg, project, base_sha, root=pcfg.get("_root"),
-                                                  project_cfg=pcfg)):
+        # SPEC-0847: the one retry of a red commit, and the run that confirms an episode
+        confirm = awaited and SN.confirm_due(cfg, project, base_sha)
+        due = due or confirm or (retry and last.get("red_sha") == base_sha)
+        if not due and not (clock and SN.time_due(cfg, project, base_sha, project_cfg=pcfg)):
             return None
-        why = SN.backoff(cfg, project, base_sha, awaited=awaited)
+        why = SN.backoff(cfg, project, base_sha, awaited=awaited, confirm=confirm)
     except (GitError, ValueError, OSError) as e:            # never out of the tick
         if pcfg is None and ctx.hold_config(project, e):    # SPEC-0851: tried again later
             return None
@@ -8209,10 +8255,11 @@ def _awaited_start(ctx: _Ctx, pool: StepPool) -> tuple | None:
         pcfg = None
         try:
             pcfg = P.project_config(cfg, project)
-            if not pcfg.get("cadence") or (project != flying and SN.running(cfg, project)):
+            if not pcfg.get("cadence") or (project != flying and SN.running(cfg, project)) \
+                    or not SN.fetched(cfg, project, pcfg):
                 continue
             base_sha = git.rev_parse(pcfg.get("_root") or P.project_root(cfg, project),
-                                     SN._base(pcfg))
+                                     SN.check_ref(pcfg))
             if project == flying:
                 why = CAD.awaited_due(cfg, project, job, project_cfg=pcfg, base_sha=base_sha)
             else:
@@ -8250,9 +8297,11 @@ def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
     no sentinel is in flight. A project whose run lock is held (a CLI run) is skipped, and one
     `SN.backoff` holds back (green or cleared red at the same base sha, or a red / failed run
     there less than `SN.RETRY_S` ago) waits. SPEC-0379: a project is also due on the clock
-    (`SN.time_due`: the base moved since the last green run, which is older than
-    `agentic.sentinel.interval_hours`) when it has close gates; the candidates stay the projects
-    with sentinel state (every merge records it). Returns the project started, if any.
+    (`SN.time_due`: the base moved since the last result, which is older than
+    `agentic.sentinel.interval_hours`). SPEC-0847: the candidates are `SN.candidates`; only a
+    project with a required close gate (`SN.set_up`) is run, a red commit once more and then not
+    until it changes, and a pull-request project only after `_fetch_step` fetched its base.
+    Returns the project started, if any.
 
     SPEC-0493: a project with `cadence:` skips `SN.time_due` (its cadence jobs cover the clock);
     when no sentinel run started, `_cadence_scan` may start one cadence job on the same
@@ -8263,6 +8312,7 @@ def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
     whatever campaigns wait for a gate slot, and a routine run in flight is cut for it."""
     cfg = ctx.cfg
     _sentinel_harvest(cfg, pool)
+    _fetch_step(ctx, pool)
     if pool.sentinel is not None:
         _sentinel_preempt(ctx, pool)
         return None
@@ -8276,7 +8326,6 @@ def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
         if job is None:
             return _sentinel_start(ctx, pool, project, pcfg, awaited=True)
         return _cadence_start(ctx, pool, project, job, pcfg, why, awaited=True)
-    candidates = SN.projects(cfg)
     flying = pool.ids()
     if any(_awaits_gate(s) and s["id"] not in flying for s in busy):
         return None
@@ -8284,7 +8333,7 @@ def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
     if any(not w.get("update_wait")
            for w in gate_slots.occupancy(cfg).get("waiting") or []):
         return None
-    for project in candidates:
+    for project in SN.candidates(cfg):
         pcfg = _sentinel_due(ctx, pool, project)
         if pcfg is not None:
             return _sentinel_start(ctx, pool, project, pcfg)
@@ -8370,10 +8419,11 @@ def _cadence_scan(ctx: _Ctx, pool: StepPool) -> str | None:
         pcfg = None
         try:
             pcfg = P.project_config(cfg, project)
-            if not pcfg.get("cadence") or SN.running(cfg, project):
+            if not pcfg.get("cadence") or SN.running(cfg, project) \
+                    or not SN.fetched(cfg, project, pcfg):
                 continue
             base_sha = git.rev_parse(pcfg.get("_root") or P.project_root(cfg, project),
-                                     SN._base(pcfg))
+                                     SN.check_ref(pcfg))
             hit = CAD.pick(cfg, project, project_cfg=pcfg, base_sha=base_sha)
         except (GitError, ValueError, OSError) as e:         # never out of the tick
             if pcfg is not None or not ctx.hold_config(project, e):         # SPEC-0851

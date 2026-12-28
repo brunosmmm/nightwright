@@ -384,15 +384,19 @@ def cadence_run(cfg, job, project):
     from . import cadence as CAD
     from . import lease as L
     from . import project as P
+    from . import sentinel as SN
+    from .gitops import GitError
     name = project or P.find_project_for_cwd(cfg, os.getcwd())
     try:
         if not name:
             raise ValueError("no registered project here; pass --project")
         pcfg = P.project_config(cfg, name)
         CAD._find_job(pcfg, job)
+        SN.fetch(cfg, name, pcfg)               # SPEC-0847: a pull-request project's remote base
         CAD.force(cfg, name, job)
-    except (ValueError, OSError) as e:
-        console.print(f"nw gate cadence run: {e}", highlight=False)
+    except (GitError, ValueError, OSError) as e:
+        console.print(f"nw gate cadence run: {getattr(e, 'tail', None) or e}", highlight=False,
+                      markup=False)
         sys.exit(2)
     if L.is_held(cfg):
         console.print(f"{name}: cadence job {job} forced; queued for the runner's next cadence "

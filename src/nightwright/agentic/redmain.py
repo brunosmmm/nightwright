@@ -21,6 +21,7 @@ import datetime as dt
 import hashlib
 import json
 import math
+import shutil
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
@@ -328,7 +329,7 @@ def _green_of(cfg, project, source, root=None):
 
 
 def _clear_pending(rec: dict) -> None:
-    for k in ("pending_source", "pending_failing", "pending_sha"):
+    for k in ("pending_source", "pending_failing", "pending_sha", "pending_gates"):
         rec.pop(k, None)
 
 
@@ -343,7 +344,7 @@ def _journal_deferred(cfg, project, source, rec, sha) -> None:
 
 
 def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=None,
-           source=SENTINEL) -> dict:
+           source=SENTINEL, gates=()) -> dict:
     """A red run of `source` (`sentinel`, or `cadence:<job>`, SPEC-0493) at `sha`: open the
     project's episode, or update the open one of the same source. Appends a `red_main` event
     when the episode opens or its failing set changes. Never escalates; opening an episode
@@ -356,9 +357,13 @@ def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=Non
     every other red source, the third and later ones too.
 
     SPEC-0686: a red at a strict ancestor of the commit a close gate proved green for `source`
-    (`gate_cleared`) is a late result of older code: history and a `red_stale` journal line."""
+    (`gate_cleared`) is a late result of older code: history and a `red_stale` journal line.
+
+    SPEC-0847: `gates` names the required gates (or the cadence job) that failed; `localize`
+    re-runs them. `base` is the ref the run tested (`sentinel.check_ref`)."""
     source = str(source or SENTINEL)
     failing = [str(f) for f in failing or ()][:FAILING_MAX]
+    gates = [str(g) for g in gates or ()]
     opened = changed = deferred = stale = False
     with locked(cfg, project):
         rec = {**_blank(), **(_load(cfg, project) or {})}
@@ -371,10 +376,12 @@ def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=Non
         elif rec.get("open") and source_of(rec) != source:
             ps = rec.get("pending_source")
             if not ps or ps == source:
-                rec.update(pending_source=source, pending_failing=failing, pending_sha=sha)
+                rec.update(pending_source=source, pending_failing=failing, pending_sha=sha,
+                           pending_gates=gates)
             if "deferred_reds" in rec:      # an older record stays without it (it holds all)
                 rec["deferred_reds"] = {**rec["deferred_reds"],
-                                        source: {"sha": sha, "failing": failing}}
+                                        source: {"sha": sha, "failing": failing,
+                                                 "gates": gates}}
             _hist(rec, f"{source} red at {str(sha)[:10]} deferred behind {source_of(rec)}", now)
             _save(cfg, project, rec)
             deferred = True
@@ -390,7 +397,7 @@ def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=Non
                    "source": source, "first_red_sha": sha, "last_red_sha": sha,
                    "last_green_sha": green, "failing": failing,
                    "failing_last": failing, "fingerprint": fingerprint(failing), "runs": 1,
-                   "deferred_reds": {},
+                   "deferred_reds": {}, "gates": gates,
                    "merges": merges_between(cfg, project, root, sha, green),
                    "logs": [str(p) for p in logs], **check}
             _hist(rec, f"opened at {str(sha)[:10]} ({source})" + (
@@ -406,7 +413,8 @@ def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=Non
             union = list(dict.fromkeys(list(rec.get("failing") or []) + failing))[:FAILING_MAX]
             rec.update(last_red_sha=sha, runs=int(rec.get("runs") or 0) + 1, failing=union,
                        failing_last=failing, fingerprint=fingerprint(failing),
-                       logs=[str(p) for p in logs])
+                       logs=[str(p) for p in logs],
+                       gates=list(dict.fromkeys(list(rec.get("gates") or []) + gates)))
             known = {m["campaign"] for m in rec.get("merges") or []}
             for m in merges_between(cfg, project, root, sha, rec.get("last_green_sha")):
                 if m["campaign"] not in known:
@@ -488,7 +496,7 @@ def _promote(cfg, project, rec: dict, now, *, tip=None, root=None) -> dict:
            "opened_at": _iso(now), "source": source, "first_red_sha": sha, "last_red_sha": sha,
            "last_green_sha": _green_of(cfg, project, source), "failing": failing,
            "failing_last": failing, "fingerprint": fingerprint(failing), "runs": 1,
-           "merges": [], "logs": [],
+           "merges": [], "logs": [], "gates": list(rec.get("pending_gates") or []),
            "awaiting_refresh": True, "history": list(rec.get("history") or []),
            **_unconfirmed(root, sha, tip, rec)}
     if "deferred_reds" in rec:
@@ -1331,10 +1339,74 @@ def bisect(merges: list, fails) -> tuple[dict | None, str, int]:
     return cand, f"first failing merge of {n} ({len(cache)} probes)", len(cache)
 
 
+def _gate_probes(cfg, project, rec, pcfg) -> list | None:
+    """SPEC-0847: the configs of the gates the gate probe runs, None for the pytest probe (failing
+    test ids and every recorded gate reports pytest results; an episode without `gates` too).
+    RuntimeError when there is nothing to run, or a gate is no longer configured."""
+    from . import project as P
+    names, ids = list(rec.get("gates") or []), _test_ids(rec.get("failing"))
+    job = cadence_job(source_of(rec))
+    if job:
+        known = {j.get("name"): P.cadence_gate(j) for j in pcfg.get("cadence") or []
+                 if isinstance(j, dict) and j.get("name") == job}
+    else:
+        known = {g.get("name"): g for g in P.gates_for(pcfg, "close")}
+    if ids and all(((known.get(n) or {}).get("results") or {}).get("format") == "pytest"
+                   for n in names):
+        return None
+    if not names:
+        raise RuntimeError("no failing gate to probe")
+    missing = [n for n in names if n not in known]
+    if missing:
+        raise RuntimeError(f"probe failed: gate {', '.join(missing)} is not configured")
+    return [known[n] for n in names]
+
+
+def _run_probe(cfg, project, root, wt, pcfg, gates, state, hold, seq, stop) -> bool:
+    """True when every gate of `gates` passes in the prepared worktree `wt`, run like a sentinel
+    run (`hold.pool`'s worker, else here). RuntimeError when the probe cannot run."""
+    from . import gates as G
+    from . import local_memory as LM
+    from . import sentinel as SN
+    base = SN._base(pcfg)
+    logs = wt.parent / f"{wt.name}.logs" / "probe"
+    if hold.pool is not None:
+        from . import remote_gates as RG
+        try:
+            run = RG.run_detached(hold.pool, {**pcfg, "gates": gates}, state, cfg, seq, logs,
+                                  stop=stop, durable=None)
+        except RG.RemoteFailure as f:
+            raise RuntimeError(f"remote probe on {hold.pool} failed ({f.stage}): {f.error}")
+        if run is None or run.interrupted:
+            raise InterruptedError
+        results = list(run.results)
+    else:
+        tmp = wt.parent / f"{wt.name}.tmp"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True, exist_ok=True)
+        env = SN.gate_env(cfg, project, wt, base, tmp,
+                          {"id": state["id"], "project": project, "repo": state["repo"]})
+        G.cap_local_sizing(cfg, env, gates)
+        ph = {"spec_id": None, "campaign": state["id"], "worktree": str(wt), "base": base}
+        results = []
+        for gate in gates:
+            rel = f"{seq:03d}-{gate['name']}.log"
+            results.append(G.run_gate_with_retries(
+                LM.limited(gate, cfg), wt, env, logs / rel, ph, log_rel=rel, stop=stop, cut=stop))
+        shutil.rmtree(tmp, ignore_errors=True)
+    if any(r.interrupted for r in results):
+        raise InterruptedError
+    if not results:
+        raise RuntimeError("the probe produced no gate result")
+    return all(r.ok for r in results)
+
+
 def localize(cfg, project, *, root=None, project_cfg=None, stop=None) -> dict:
-    """Bisect the episode's merges in the sentinel worktree, running only the failing ids
-    (`agentic.red_main.probe_cmd`), under the sentinel run lock and a local gate slot. Returns
-    `{culprit, why, probes}`; `{retry: True}` when a sentinel run holds the lock or a stop came."""
+    """Bisect the episode's merges in the sentinel worktree under the sentinel run lock and a
+    gate slot, running only the failing ids (`agentic.red_main.probe_cmd`, the pytest probe, a
+    local slot) or, SPEC-0847, the failed gates themselves (`_gate_probes`), placed like a
+    sentinel run. Returns `{culprit, why, probes}`; `{retry: True}` when a sentinel run holds the
+    lock or a stop came."""
     from . import gate_slots
     from . import project as P
     from . import sentinel as SN
@@ -1343,9 +1415,7 @@ def localize(cfg, project, *, root=None, project_cfg=None, stop=None) -> dict:
         return {"culprit": None, "why": "no open episode", "probes": 0, "retry": True}
     merges = [m for m in rec.get("merges") or [] if m.get("merged_sha")]
     ids = _test_ids(rec.get("failing"))
-    if len(merges) <= 1 or not ids:
-        if len(merges) > 1:
-            return {"culprit": None, "why": "no failing test ids to probe", "probes": 0}
+    if len(merges) <= 1:
         c, why, n = bisect(merges, lambda sha: True)
         return {"culprit": c, "why": why, "probes": n}
     sett = settings(cfg)
@@ -1353,17 +1423,40 @@ def localize(cfg, project, *, root=None, project_cfg=None, stop=None) -> dict:
     root = root or pcfg.get("_root") or str(P.project_root(cfg, project))
     wt = SN.worktree_path(cfg, project)
     try:
+        probes = _gate_probes(cfg, project, rec, pcfg)
+    except RuntimeError as e:
+        return {"culprit": None, "why": str(e), "probes": 0}
+    owner = f"redmain-{E._safe(str(project))}"
+    try:
         with SN.run_lock(cfg, project):
-            with gate_slots.acquire(cfg, f"redmain-{E._safe(str(project))}", stop=stop) as hold:
+            placed, kw = (None, None, None), {}
+            if probes is not None:
+                from . import gates as G
+                probe_logs = wt.parent / f"{wt.name}.logs" / "probe"
+                seq = G.next_gate_seq_in(probe_logs)
+                placed = SN._placement(cfg, project, {**pcfg, "gates": probes}, wt, seq)
+                skip, update_wait = SN._wait_args(cfg, placed[0])
+                kw = {"pools": placed[0], "repool": placed[1], "skip": skip,
+                      "update_wait": update_wait,
+                      "priority": 1 if waits_on(cfg, project, source_of(rec)) else None}
+                state = {**placed[2], "id": owner}
+                if waits_on(cfg, project, source_of(rec)):
+                    state["job_class"] = "campaign"
+            with gate_slots.acquire(cfg, owner, stop=stop, **kw) as hold:
                 if hold.interrupted:
                     return {"culprit": None, "why": "interrupted", "probes": 0, "retry": True}
 
                 def fails(sha):
                     SN._prepare_worktree(root, wt, sha, pcfg)
-                    return not _probe(wt, ids, sett["probe_cmd"], sett["probe_timeout_s"])
+                    if probes is None:
+                        return not _probe(wt, ids, sett["probe_cmd"], sett["probe_timeout_s"])
+                    return not _run_probe(cfg, project, root, wt, pcfg, probes, state, hold,
+                                          G.next_gate_seq_in(probe_logs), stop)
 
                 try:
                     c, why, n = bisect(merges, fails)
+                except InterruptedError:
+                    return {"culprit": None, "why": "interrupted", "probes": 0, "retry": True}
                 except (RuntimeError, subprocess.TimeoutExpired, git.GitError, OSError) as e:
                     return {"culprit": None, "why": f"probe failed: {e}"[:500], "probes": 0}
     except SN.Busy as e:

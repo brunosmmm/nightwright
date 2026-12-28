@@ -99,9 +99,11 @@ def test_check_due_marks_due_since_and_respects_enabled(world):
 # ---- runs ----------------------------------------------------------------------------------
 
 @pytest.fixture
-def sw(world):
+def sw(world, monkeypatch):
     """`world` with a close config, `_root` set and escalation notifications off and the SPEC-0420
     red-main machinery off (the legacy escalate-per-sha path, AC9)."""
+    # SPEC-0847: the runner's candidates are every registered project too; only `demo` here
+    monkeypatch.setattr("nightwright.rules.registered_projects", lambda cfg: [])
     world["cfg"]["agentic"] = {"escalations": {"notify": "none"}, "red_main": {"enabled": False}}
     pcfg = _pcfg(world)
     pcfg["_root"] = str(world["root"])
@@ -580,17 +582,17 @@ def _icfg(hours=..., **extra):
     return {"agentic": {"sentinel": sec, **extra}}
 
 
-@pytest.mark.parametrize("raw,hours", [(..., 6.0), (True, 6.0), (6, 6.0), (1.5, 1.5), ("12", 12.0),
+@pytest.mark.parametrize("raw,hours", [(..., 24.0), (True, 24.0), (6, 6.0), (1.5, 1.5), ("12", 12.0),
                                        (0, 0.0), (False, 0.0), (None, 0.0), (-3, 0.0)])
 def test_interval_hours_default_and_disable_values(raw, hours):
     assert SN.interval_hours(_icfg(raw)) == hours
-    assert SN.DEFAULT_INTERVAL_HOURS == 6.0
+    assert SN.DEFAULT_INTERVAL_HOURS == 24.0
 
 
 def test_interval_hours_rejects_a_non_number():
     with pytest.raises(ValueError, match="interval_hours"):
         SN.interval_hours(_icfg("often"))
-    assert SN.interval_hours({}) == 6.0                       # no agentic section at all
+    assert SN.interval_hours({}) == 24.0                      # no agentic section at all
 
 
 def _time_due(world, hours=..., *, base="b" * 40, now=NOW, pcfg=None, **st):
@@ -600,9 +602,9 @@ def _time_due(world, hours=..., *, base="b" * 40, now=NOW, pcfg=None, **st):
 
 
 def test_time_due_when_the_base_moved_and_the_last_green_is_older_than_the_interval(world):
-    old = dict(last_green_sha="a" * 40, last_green_at=_iso(-7 * 3600))
-    assert _time_due(world, **old)                                        # 7h > 6h default
-    assert not _time_due(world, last_green_sha="a" * 40, last_green_at=_iso(-5 * 3600))   # not yet
+    old = dict(last_green_sha="a" * 40, last_green_at=_iso(-25 * 3600))
+    assert _time_due(world, **old)                                        # 25h > 24h default
+    assert not _time_due(world, last_green_sha="a" * 40, last_green_at=_iso(-23 * 3600))  # not yet
     assert _time_due(world, last_green_sha="a" * 40)                      # never timestamped
     assert _time_due(world)                                               # never green at all
 

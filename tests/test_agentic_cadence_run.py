@@ -795,7 +795,9 @@ def test_manual_run_job_not_green_keeps_the_episode(cw, monkeypatch, case):
         def detached(worker, pcfg, state, c, seq, logs, stop=None, durable=None):
             if pcfg["gates"][0]["name"] == "tui":
                 raise RG.RemoteFailure("transport", "ssh died")
-            return G.GateRun(seq=seq, ok=True, results=(), started_at="", duration_s=1.0,
+            # SPEC-0847: a run with no gate result is not green
+            green = G.GateResult("g0", True, True, 0, False, 1.0, "g0.log", "")
+            return G.GateRun(seq=seq, ok=True, results=(green,), started_at="", duration_s=1.0,
                              worker=worker)
         monkeypatch.setattr(RG, "run_detached", detached)
         want = "not finished, episode stays open: remote cadence run on box failed"

@@ -1,5 +1,10 @@
 """Close-tier reuse bookkeeping and the full-suite sentinel on the base branch (SPEC-0359).
 
+SPEC-0847: the sentinel is also the daily check of every registered project that has a required
+close gate (`set_up`, `candidates`); a project that merges by pull request is checked at its
+remote base (`check_ref`, `fetch`), and a red commit is run once more and then left until it
+changes (`backoff`).
+
 A close gate with `reuse_from` may skip its run when the rebase is clean (`close._reuse_loop_green`).
 What that static reasoning can miss is caught here: every reused close that *merges* is recorded
 as a suspect in `<agentic>/projects/<project>/gate_reuse.json`, and once enough have piled up (or
@@ -18,8 +23,8 @@ Runs of one project are serialized by a non-blocking flock on `<agentic>/sentine
 does not resubmit a red or failed run at the same base sha before `RETRY_S`, nor a green one, nor
 one whose red result was cleared by `nw queue sentinel clear`, until the base moves.
 
-SPEC-0379: the sentinel is also due on a clock (`time_due`): the base moved since the last green
-run and that run is older than `agentic.sentinel.interval_hours` (default 6; 0 / false / null
+SPEC-0379: the sentinel is also due on a clock (`time_due`): the base moved since the last result
+and that result is older than `agentic.sentinel.interval_hours` (default 24; 0 / false / null
 turn it off). A run takes a worker-box gate slot whenever a worker is placeable (SPEC-0374's
 `workers.campaign_gate_pools`) and runs there, waiting out a worker's update (SPEC-0812); the
 local pool only when none is."""
@@ -47,7 +52,11 @@ STATE_FILE = "gate_reuse.json"
 UNREADABLE = f"{STATE_FILE} unreadable"
 RETRY_S = 3600          # a red / failed run at an unmoved base is retried after this long
 AWAITED_RETRY_S = 300   # SPEC-0680: the same for a failed run a red episode waits on
-DEFAULT_INTERVAL_HOURS = 6.0    # SPEC-0379: `agentic.sentinel.interval_hours` when unset
+FETCH_S = 3600          # SPEC-0847: a remote base is fetched at most once, and trusted, this long
+FETCH_TIMEOUT_S = 60
+PR_POLICIES = ("pr", "draft-pr")
+MAIN_CHECK_FILE = "main_check.json"
+DEFAULT_INTERVAL_HOURS = 24.0   # SPEC-0379: `agentic.sentinel.interval_hours` when unset
 _KEYS = ("reuses_since_green", "last_green_sha", "last_green_at", "due_since",
          "force_full_close", "suspects")
 
@@ -194,22 +203,167 @@ def interval_hours(cfg) -> float:
     return hours if hours > 0 and hours == hours else 0.0
 
 
-def time_due(cfg, project, base_sha, *, root=None, project_cfg=None, now=None) -> bool:
-    """SPEC-0379: the clock trigger. True when `interval_hours` is on, the project's sentinel is
-    enabled, `base_sha` is not the last green sha, and the last green run is older than the
-    interval (or there never was one). An unreadable state is due (a run rewrites it)."""
-    hours = interval_hours(cfg)
-    scfg = settings(project_cfg)[1]
-    if hours <= 0 or not scfg["enabled"]:
-        return False
+def set_up(project_cfg) -> bool:
+    """SPEC-0847: the project has a required close gate (without one nothing can pass)."""
+    return any(g.get("required") is not False for g in P.gates_for(project_cfg, "close"))
+
+
+def main_check_path(cfg, project) -> Path:
+    return project_dir(cfg, project) / MAIN_CHECK_FILE
+
+
+def write_main_check(cfg, project, sha, *, now=None) -> None:
+    """SPEC-0847 (shared with SPEC-0846): a merge whose close gates all ran and passed on `sha`.
+    OSError propagates."""
+    path = main_check_path(cfg, project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write(path, json.dumps({"sha": sha, "at": _iso(now)}, indent=2) + "\n")
+
+
+def _json(path: Path) -> dict:
     try:
-        st = read(cfg, project, root=root, project_cfg=project_cfg, now=now)
-    except Unreadable:
-        return True
-    if base_sha and st.get("last_green_sha") == base_sha:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def _result(last: dict) -> dict | None:
+    """`{sha, at, ok}` of the last finished run of a `.last.json` (an old file has no `result`:
+    its top-level fields, when the run finished)."""
+    if "result" in last:
+        return last["result"] if isinstance(last["result"], dict) else None
+    if last.get("ok") is True or last.get("ok") is False:
+        return {k: last.get(k) for k in ("sha", "at", "ok")}
+    return None
+
+
+def last_results(cfg, project) -> list[tuple]:
+    """SPEC-0847: `(sha, at)` (`at` a timestamp or None) of each of the three records of a check
+    of the project: the sentinel's run, the last green of `gate_reuse.json` and the merge record.
+    Writes nothing; an unreadable record is none."""
+    out = []
+    result = _result(last_run(cfg, project) or {})
+    if result:
+        out.append((result.get("sha"), _ts(result.get("at"))))
+    st = _json(state_path(cfg, project))
+    out.append((st.get("last_green_sha"), _ts(st.get("last_green_at"))))
+    merge = _json(main_check_path(cfg, project))
+    out.append((merge.get("sha"), _ts(merge.get("at"))))
+    return [(sha, at) for sha, at in out if sha or at is not None]
+
+
+def _last_at(cfg, project) -> float | None:
+    return max((at for _sha, at in last_results(cfg, project) if at is not None), default=None)
+
+
+def time_due(cfg, project, base_sha, *, project_cfg=None, now=None) -> bool:
+    """SPEC-0379 / SPEC-0847: the clock trigger. True when `interval_hours` is on, the project's
+    sentinel is enabled, `base_sha` is the commit of none of the `last_results`, and the newest
+    of them is at least the interval old (or there is none)."""
+    hours = interval_hours(cfg)
+    if hours <= 0 or not settings(project_cfg)[1]["enabled"]:
         return False
-    at = _ts(st.get("last_green_at"))
+    if base_sha and any(sha == base_sha for sha, _at in last_results(cfg, project)):
+        return False
+    at = _last_at(cfg, project)
     return at is None or _now(now) - at >= hours * 3600.0
+
+
+def candidates(cfg) -> list[str]:
+    """SPEC-0847: the runner's candidates: `projects` and every registered project with a
+    `.nw/project.yaml` (one that does not load is left to the caller to journal). The one with
+    the oldest last attempt or result first, one with neither before all."""
+    from ..rules import registered_projects
+    names = set(projects(cfg))
+    for project in registered_projects(cfg):
+        try:
+            if P.config_path(P.project_root(cfg, project)).is_file():
+                names.add(project)
+        except (ValueError, OSError):
+            continue
+
+    def order(project):
+        ats = [_ts((last_run(cfg, project) or {}).get("at")), _last_at(cfg, project)]
+        return (max((a for a in ats if a is not None), default=float("-inf")), project)
+
+    return sorted(names, key=order)
+
+
+# ---- the checked ref (SPEC-0847) -------------------------------------------------------------
+
+def is_pr(project_cfg) -> bool:
+    return ((project_cfg or {}).get("merge") or {}).get("policy") in PR_POLICIES
+
+
+def _remote(project_cfg) -> str:
+    return (project_cfg.get("merge") or {}).get("remote") or "origin"
+
+
+def check_ref(project_cfg) -> str:
+    """The ref whose commit is checked: the remote base of a pull-request project, else the local
+    base."""
+    base = _base(project_cfg)
+    return f"{_remote(project_cfg)}/{base}" if is_pr(project_cfg) else base
+
+
+def fetch(cfg, project, project_cfg, *, now=None) -> None:
+    """Fetch the remote base of a pull-request project (nothing for any other), noting the
+    attempt and the success in `<project>.fetch.json`. Updates remote-tracking refs only.
+    Raises on failure."""
+    if not is_pr(project_cfg):
+        return
+    path = _side(cfg, project, ".fetch.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rec = {"at": _iso(now), "ok_at": _json(path).get("ok_at")}
+    _atomic_write(path, json.dumps(rec) + "\n")
+    root = project_cfg.get("_root") or str(P.project_root(cfg, project))
+    git.git(root, "fetch", "-q", _remote(project_cfg), _base(project_cfg),
+            timeout=FETCH_TIMEOUT_S)
+    _atomic_write(path, json.dumps({**rec, "ok_at": _iso(now)}) + "\n")
+
+
+def fetched(cfg, project, project_cfg, *, now=None) -> bool:
+    """The project's checked ref may be read: not a pull-request project, or a fetch of it
+    succeeded within the last hour."""
+    if not is_pr(project_cfg):
+        return True
+    at = _ts(_json(_side(cfg, project, ".fetch.json")).get("ok_at"))
+    return at is not None and _now(now) - at < FETCH_S
+
+
+def fetch_wanted(cfg, project, project_cfg, *, now=None) -> bool:
+    """A pull-request project is to be fetched now: a check of it could become due, and the last
+    attempt is over an hour old."""
+    from . import cadence as CAD
+    from . import redmain as RM
+    if not is_pr(project_cfg):
+        return False
+    t = _now(now)
+    at = _ts(_json(_side(cfg, project, ".fetch.json")).get("at"))
+    if at is not None and t - at < FETCH_S:
+        return False
+    jobs = [j for j in project_cfg.get("cadence") or [] if isinstance(j, dict)]
+    if any(RM.waits_on(cfg, project, s) for s in
+           [RM.SENTINEL] + [f"{RM.CADENCE_PREFIX}{j.get('name')}" for j in jobs]):
+        return True
+    if jobs and CAD.time_come(cfg, project, jobs, now=t):
+        return True
+    scfg = settings(project_cfg)[1]
+    if not scfg["enabled"] or not set_up(project_cfg):
+        return False
+    st = _json(state_path(cfg, project))
+    if _red_due(cfg, project) or (_valid(st) and is_due(st, scfg, t)):
+        return True
+    if jobs:
+        return False
+    last = last_run(cfg, project) or {}
+    ran = _ts(last.get("at"))
+    if last.get("red_tries") == 1 and (ran is None or t - ran >= RETRY_S):
+        return True
+    hours = interval_hours(cfg)
+    newest = _last_at(cfg, project)
+    return hours > 0 and (newest is None or t - newest >= hours * 3600.0)
 
 
 # ---- rebuild after state loss ------------------------------------------------------------
@@ -502,25 +656,62 @@ def _write_last(cfg, project, rec: dict) -> None:
     _atomic_write(path, json.dumps(rec, indent=2) + "\n")
 
 
+def red_count(rec: dict, sha, ok) -> tuple:
+    """SPEC-0847: `(red_tries, red_sha)` after a run at `sha`: finished red runs at one commit.
+    A green run clears them; a run that did not finish changes nothing."""
+    tries, red = int(rec.get("red_tries") or 0), rec.get("red_sha")
+    if ok is True:
+        return 0, None
+    if ok is False:
+        return (tries + 1 if sha == red else 1), sha
+    return tries, red
+
+
 def _note_run(cfg, project, *, sha, ok, error=None, now=None) -> None:
+    prev = last_run(cfg, project) or {}
+    tries, red = red_count(prev, sha, ok)
+    at = _iso(now)
+    result = _result(prev) if ok is None else {"sha": sha, "at": at, "ok": ok}
     try:
-        _write_last(cfg, project, {"sha": sha, "at": _iso(now), "ok": ok, "error": error,
-                                   "cleared": False})
+        _write_last(cfg, project, {"sha": sha, "at": at, "ok": ok, "error": error,
+                                   "cleared": False, "red_tries": tries, "red_sha": red,
+                                   "result": result})
     except OSError:
         pass
 
 
-def backoff(cfg, project, base_sha, *, now=None, awaited=False) -> str | None:
+def confirm_due(cfg, project, base_sha) -> bool:
+    """SPEC-0847: the open sentinel episode is `awaiting_refresh` and no run has finished at
+    `base_sha` since it opened: one run is allowed, whatever the red count says."""
+    from . import redmain as RM
+    if not RM.waits_on(cfg, project, RM.SENTINEL):
+        return False
+    rec = RM.read(cfg, project) or {}
+    if not rec.get("awaiting_refresh"):
+        return False
+    result = _result(last_run(cfg, project) or {}) or {}
+    ran, opened = _ts(result.get("at")), _ts(rec.get("opened_at"))
+    return not (result.get("sha") == base_sha and ran is not None and opened is not None
+                and ran >= opened)
+
+
+def backoff(cfg, project, base_sha, *, now=None, awaited=False, confirm=False) -> str | None:
     """Why the runner must not start a run of `project` at base `base_sha` now, or None. A run
     is pointless at the sha the last one tested when it was green or its red was cleared; a
     red or failed one is retried there only after `RETRY_S`. A moved base always runs.
     SPEC-0680: with `awaited` (a red episode waits on the run) a failed one (`ok` None) is
-    retried after `AWAITED_RETRY_S`."""
+    retried after `AWAITED_RETRY_S`. SPEC-0847: a commit run red twice waits for the base to
+    move; `confirm` (`confirm_due`) holds back only for a run there that did not finish."""
     last = last_run(cfg, project)
     if not last:
         return None
+    red = last.get("red_sha")
+    if not confirm and red and red == base_sha and int(last.get("red_tries") or 0) >= 2:
+        return f"red twice at {red[:10]}; waiting for the base to move"
     sha = last.get("sha")
     if sha and base_sha and sha != base_sha:
+        return None
+    if confirm and last.get("ok") is not None:
         return None
     at = sha[:10] if sha else "?"
     if sha and last.get("ok") is True:
@@ -587,14 +778,21 @@ def run(cfg, project, *, project_cfg=None, stop=None, now=None, cut=None, durabl
     a running local gate; `stop` must also be set by it, so no further gate starts. `durable`
     (SPEC-0655, the runner's runs) records a remote job for the next runner to adopt.
     `confirm_episode` (SPEC-0679, the manual run) then runs the cadence job of an open cadence
-    red episode under the same lock and adds `episode_job` and `red_episode` to the result."""
+    red episode under the same lock and adds `episode_job` and `red_episode` to the result.
+    SPEC-0847: a project that is not `set_up` runs no close gate and records nothing: `ok` None
+    with `not_set_up`."""
     from . import redmain as RM
     with run_lock(cfg, project):
         tested = {}
-        with RM.ending_recheck(cfg, project, RM.SENTINEL):      # SPEC-0686
-            out = _noted(cfg, project, tested, stop, now, lambda: _run_locked(
-                cfg, project, project_cfg=project_cfg, stop=stop, now=now, cut=cut,
-                hooks=_hooks or {}, tested=tested, durable=durable))
+        project_cfg = project_cfg or P.project_config(cfg, project)
+        if not set_up(project_cfg):
+            out = {"project": project, "ok": None, "sha": None, "interrupted": False,
+                   "results": [], "suspects": [], "failing": [], "not_set_up": True}
+        else:
+            with RM.ending_recheck(cfg, project, RM.SENTINEL):      # SPEC-0686
+                out = _noted(cfg, project, tested, stop, now, lambda: _run_locked(
+                    cfg, project, project_cfg=project_cfg, stop=stop, now=now, cut=cut,
+                    hooks=_hooks or {}, tested=tested, durable=durable))
         if confirm_episode:
             out["episode_job"] = _episode_job(cfg, project, out["interrupted"],
                                               project_cfg=project_cfg, stop=stop, now=now,
@@ -716,7 +914,7 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested,
     if not root:
         root = str(P.project_root(cfg, project))
     wt = worktree_path(cfg, project)
-    sha = _prepare_worktree(root, wt, _base(pcfg), pcfg)
+    sha = _prepare_worktree(root, wt, check_ref(pcfg), pcfg)
     tested["sha"] = sha
     RM.recheck_started(cfg, project, RM.SENTINEL, sha, started_at, root=root)
     if "after_reset" in hooks:
@@ -728,10 +926,7 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested,
     tmp.mkdir(parents=True, exist_ok=True)
     seq = G.next_gate_seq_in(logs)
     sent_state = {"id": owner, "project": project, "repo": {"worktree": str(wt), "base": _base(pcfg)}}
-    env = {**G.tmp_env(tmp), "NW_DATA_DIR": str(cfg["data_dir"]),
-           "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), "NW_CAMPAIGN": "",
-           "NW_SPEC_ID": "", "NW_WORKTREE": str(wt), "NW_BASE": _base(pcfg),
-           "NW_SENTINEL": str(project), **G.all_tiers_env(cfg, sent_state, header=True)}
+    env = gate_env(cfg, project, wt, _base(pcfg), tmp, sent_state)
     ph = {"spec_id": None, "campaign": owner, "worktree": str(wt), "base": _base(pcfg)}
     results, interrupted = [], False
     pools, repool, state = _placement(cfg, project, pcfg, wt, seq)
@@ -772,6 +967,14 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested,
     return _outcome(cfg, project, pcfg, root, sha, results, interrupted, logs, now, hooks)
 
 
+def gate_env(cfg, project, wt, base, tmp, state) -> dict:
+    """The environment of a gate run on the base (sentinel, cadence job, red-main probe)."""
+    return {**G.tmp_env(tmp), "NW_DATA_DIR": str(cfg["data_dir"]),
+            "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), "NW_CAMPAIGN": "",
+            "NW_SPEC_ID": "", "NW_WORKTREE": str(wt), "NW_BASE": base,
+            "NW_SENTINEL": str(project), **G.all_tiers_env(cfg, state, header=True)}
+
+
 def slot_waiting(cut, waiting: bool) -> None:
     """SPEC-0655: mark a remote-placed run that waits for its gate slot (it has no job yet) on
     its `cut` Event, where `queue._exec_held` reads it."""
@@ -787,8 +990,9 @@ def _outcome(cfg, project, pcfg, root, sha, results, interrupted, logs, now, hoo
            and all(r.ok for r in results if r.required),
            "results": [{"name": r.name, "ok": r.ok, "log": str(logs / r.log)} for r in results],
            "suspects": [], "failing": []}
-    if not results and not interrupted:
-        out["ok"] = True                    # no close gates: nothing can be red
+    if not results and not interrupted:     # SPEC-0847: nothing ran: neither green nor red
+        out.update(ok=None, error="the run produced no gate result")
+        return out
     if interrupted:
         return out
     if "before_settle" in hooks:
@@ -796,7 +1000,8 @@ def _outcome(cfg, project, pcfg, root, sha, results, interrupted, logs, now, hoo
     failing = [] if out["ok"] else _failing(results)
     red_logs = [str(logs / r.log) for r in results if r.required and not r.ok and r.log]
     settled = settle(cfg, project, sha, out["ok"], failing, root=root, project_cfg=pcfg,
-                     now=now, base=_base(pcfg), logs=red_logs)
+                     now=now, base=check_ref(pcfg), logs=red_logs,
+                     gates=[r.name for r in results if r.required and not r.ok])
     out.update(suspects=settled, failing=failing)
     return out
 
@@ -856,7 +1061,7 @@ def _repeat_red(cfg, project, sha) -> bool:
 
 
 def settle(cfg, project, sha, ok, failing=(), *, root=None, project_cfg=None, now=None,
-           base=None, logs=()) -> list:
+           base=None, logs=(), gates=()) -> list:
     """Record a finished sentinel run at tested sha `sha` (section 5 *Outcome*) and announce
     it; returns the suspects it settled (only those that are `sha` or its ancestors; one git
     cannot answer for stays). With `base`, a green run names on its event (`orphans`) the kept
@@ -902,7 +1107,7 @@ def settle(cfg, project, sha, ok, failing=(), *, root=None, project_cfg=None, no
                 RM.on_green(cfg, project, sha, now=now, source=RM.SENTINEL, root=root)
             else:
                 RM.on_red(cfg, project, sha, list(failing), root=root, base=base, logs=logs,
-                          now=now, source=RM.SENTINEL)
+                          now=now, source=RM.SENTINEL, gates=list(gates))
         except (OSError, ValueError) as e:       # best effort: the sentinel result stands
             _journal(cfg, project, f"redmain.{'on_green' if ok else 'on_red'} failed: {e}")
     elif not ok and not repeat:

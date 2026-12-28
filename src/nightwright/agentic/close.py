@@ -1285,6 +1285,24 @@ def _record_cadence_merge(cfg, state, project_cfg, root, target_sha, merged, eve
                                    "files": []}))
 
 
+def _record_main_check(cfg, state, project_cfg, merged, gate_run, events) -> None:
+    """SPEC-0847: every close gate ran and passed here on the merged commit (none reused, skipped
+    or missing, at least one of them required): the merge counts as a check of main. Never
+    raises: main has already fast-forwarded, so a failure is a minor finding, not a park."""
+    if gate_run is None or gate_run.interrupted or gate_run.head != merged or gate_run.reused \
+            or not SN.set_up(project_cfg):
+        return
+    green = {r.name for r in gate_run.results if r.ok and not r.interrupted}
+    if not {g["name"] for g in P.gates_for(project_cfg, "close")} <= green:
+        return
+    try:
+        SN.write_main_check(cfg, state.get("project"), merged)
+    except (OSError, ValueError) as e:
+        events.append(("finding", {"persona": "close", "severity": "minor", "gate": "sentinel",
+                                   "title": "merge not recorded as a check of main",
+                                   "detail": str(e), "files": []}))
+
+
 def _gate_binds_merge(gate_run, head: str) -> bool:
     """SPEC-0660/0670: may this gate run stand for merging `head`? No run (docs-only merge) and a
     coordinator run may; a worker's run only when it is bound to `head`."""
@@ -1346,6 +1364,7 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
                          "CLOSING", events, no_auto=True, **extra)
         _record_cadence_merge(cfg, state, project_cfg, root, target_sha, merged, events,
                               gate_run)
+        _record_main_check(cfg, state, project_cfg, merged, gate_run, events)
         _run_post_cmds(mcfg.get("post_cmds"), root, events)
         if mcfg.get("push_after_merge"):
             try:

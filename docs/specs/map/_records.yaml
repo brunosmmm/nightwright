@@ -22,6 +22,9 @@ records:
   - name: Test result
     where: in the item's folder
     fields: [command, passed or failed]
+  - name: Main check
+    where: project folder
+    fields: [commit that passed, when]
   - name: Phone subscription
     where: dashboard folder
     fields: [which device, where to send]
@@ -44,6 +47,7 @@ links:
   - [Queue item, Agent run, has many]
   - [Queue item, Step, has many]
   - [Queue item, Test result, has many]
+  - [Queue item, Main check, may leave]
   - [Step, Event, some become]
   - [Idea, Work suggestion, may be offered as]
 rows:

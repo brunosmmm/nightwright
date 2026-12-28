@@ -194,10 +194,17 @@ def record_merge(cfg, project, merged, paths, *, project_cfg=None, now=None) -> 
         _write(cfg, project, doc)
 
 
+def _spent(st, base_sha) -> bool:
+    """SPEC-0847: `base_sha` was already run red twice: no automatic run until it changes."""
+    return bool(base_sha) and st.get("red_sha") == base_sha and int(st.get("red_tries") or 0) >= 2
+
+
 def due(job, st, base_sha, now) -> str | None:
     """The reason `job` (a config entry) is due given its state row `st`, or None (SPEC-0491)."""
     if st.get("forced"):
         return "forced"
+    if _spent(st, base_sha):
+        return None
     last_sha, ok = st.get("last_run_sha"), st.get("last_ok")
     if last_sha is not None and base_sha == last_sha:
         if ok is True:
@@ -220,19 +227,57 @@ def due(job, st, base_sha, now) -> str | None:
     return None
 
 
-def _due_awaited(job, st, base_sha, now) -> str | None:
+def _due_awaited(job, st, base_sha, now, confirm=False) -> str | None:
     """SPEC-0680: `due` for a job a red episode waits on. After a run that failed or crashed
     (`last_run_at` set, `last_ok` None) a forced job (a fix merge) is due at once, and any
     other after `AWAITED_RETRY_S` (`retry`), whatever its schedule or the base say. SPEC-0708:
     a base that moved since the last run is due too (`base_moved`): merges wait for this job, and
-    a fix may have landed outside the queue, which counts no merge and no path."""
+    a fix may have landed outside the queue, which counts no merge and no path. SPEC-0847: with
+    `confirm` (`_confirm`) it is due whatever the red count says, unless a run just failed."""
+    if st.get("forced"):
+        return "forced"
+    if confirm:
+        ran = _ts(st.get("last_run_at"))
+        waiting = st.get("last_ok") is None and ran is not None and now - ran < SN.AWAITED_RETRY_S
+        return None if waiting else "confirm"
+    if _spent(st, base_sha):
+        return None
     if st.get("last_run_at") is None or st.get("last_ok") is not None:
         why, last = due(job, st, base_sha, now), st.get("last_run_sha")
         return why or ("base_moved" if last and base_sha and last != base_sha else None)
-    if st.get("forced"):
-        return "forced"
     ran = _ts(st.get("last_run_at"))
     return "retry" if ran is None or now - ran >= SN.AWAITED_RETRY_S else None
+
+
+def _confirm(cfg, project, job, row, base_sha) -> bool:
+    """SPEC-0847: the open episode of this job is `awaiting_refresh` and no run of it has
+    finished at `base_sha` since it opened."""
+    from . import redmain as RM
+    source = f"{RM.CADENCE_PREFIX}{job}"
+    if not RM.waits_on(cfg, project, source):
+        return False
+    rec = RM.read(cfg, project) or {}
+    if not rec.get("awaiting_refresh"):
+        return False
+    ran, opened = _ts(row.get("last_run_at")), _ts(rec.get("opened_at"))
+    return not (row.get("last_run_sha") == base_sha and row.get("last_ok") is not None
+                and ran is not None and opened is not None and ran >= opened)
+
+
+def time_come(cfg, project, jobs, *, now) -> bool:
+    """SPEC-0847: a job of `jobs` would be due if the base had moved, or its red retry is due:
+    the base of a pull-request project is worth a fetch. Writes nothing."""
+    rows = (_read_doc(state_path(cfg, project)) or {}).get("jobs") or {}
+    for job in jobs:
+        row = rows.get(job.get("name")) or initial_row(now)
+        if due(job, row, None, now):
+            return True
+        ran = _ts(row.get("last_run_at"))
+        if row.get("last_ok") is not True and row.get("last_run_sha") \
+                and int(row.get("red_tries") or 0) < 2 \
+                and (ran is None or now - ran >= SN.RETRY_S):
+            return True
+    return False
 
 
 def awaited_due(cfg, project, job, *, project_cfg, base_sha, now=None) -> str | None:
@@ -248,7 +293,8 @@ def awaited_due(cfg, project, job, *, project_cfg, base_sha, now=None) -> str | 
     row = (doc or {}).get("jobs", {}).get(job) or initial_row(now)
     if "inflight" in row:
         return None
-    return _due_awaited(spec, row, base_sha, now)
+    return _due_awaited(spec, row, base_sha, now,
+                        confirm=_confirm(cfg, project, job, row, base_sha))
 
 
 def fail_unstarted(cfg, project, job, error, *, now=None) -> None:
@@ -273,6 +319,7 @@ def _consume(row, error, ok, sha, now) -> None:
     row["last_run_at"] = _iso(now)
     row["last_run_sha"] = sha
     row["last_ok"] = ok
+    row["red_tries"], row["red_sha"] = SN.red_count(row, sha, ok)
     if ok is True:
         row["last_green_at"], row["last_green_sha"], row["last_error"] = _iso(now), sha, None
     else:
@@ -354,7 +401,7 @@ def record_green(cfg, project, job, sha, *, now=None) -> None:
     with locked(cfg, project):
         doc = _load_locked(cfg, project)
         _row(doc, job, now).update(
-            merges_since=0, paths_hit=[], forced=False, last_run_sha=sha, last_green_sha=sha,
+            merges_since=0, paths_hit=[], forced=False, red_tries=0, red_sha=None, last_run_sha=sha, last_green_sha=sha,
             last_run_at=_iso(now), last_green_at=_iso(now), last_ok=True, last_error=None)
         _write(cfg, project, doc)
 
@@ -386,7 +433,9 @@ def pick(cfg, project, *, project_cfg=None, base_sha=None, now=None, only=None):
         row = doc["jobs"].get(j["name"]) or initial_row(now)
         awaited = only is not None or RM.waits_on(cfg, project,
                                                   f"{RM.CADENCE_PREFIX}{j['name']}")
-        why = (_due_awaited if awaited else due)(j, row, base_sha, now)
+        why = _due_awaited(j, row, base_sha, now,
+                           confirm=_confirm(cfg, project, j["name"], row, base_sha)) \
+            if awaited else due(j, row, base_sha, now)
         if why is None:
             continue
         if why == "forced":
@@ -454,8 +503,8 @@ def adopt(cfg, rec: dict, *, stop=None, now=None) -> dict:
         else:
             results, interrupted = list(r.results), r.interrupted
             interrupted = interrupted or any(x.interrupted for x in results)
-        return _finished(cfg, out, results, interrupted, failure, logs, root, SN._base(pcfg),
-                         started, now)
+        return _finished(cfg, out, results, interrupted, failure, logs, root,
+                         SN.check_ref(pcfg), started, now)
 
 
 def _raised(cfg, out, e, started, now) -> dict:
@@ -489,7 +538,7 @@ def _run_job(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable)
     wt = SN.worktree_path(cfg, project)
     source = f"{RM.CADENCE_PREFIX}{job}"
     try:
-        sha = SN._prepare_worktree(root, wt, base, pcfg)
+        sha = SN._prepare_worktree(root, wt, SN.check_ref(pcfg), pcfg)
     except Exception as e:
         # SPEC-0680: unrecorded, a forced awaited job would be restarted on every tick
         if not (stop is not None and stop.is_set()) and RM.waits_on(cfg, project, source):
@@ -518,10 +567,7 @@ def _run_job(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable)
                 {**one, "gates": P.gates_for(one, "close")}, state, cfg, seq) is not None:
             pools, repool = None, None
         sent_state = {"id": owner, "project": project, "repo": {"worktree": str(wt), "base": base}}
-        env = {**G.tmp_env(tmp), "NW_DATA_DIR": str(cfg["data_dir"]),
-               "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), "NW_CAMPAIGN": "",
-               "NW_SPEC_ID": "", "NW_WORKTREE": str(wt), "NW_BASE": base,
-               "NW_SENTINEL": str(project), **G.all_tiers_env(cfg, sent_state, header=True)}
+        env = SN.gate_env(cfg, project, wt, base, tmp, sent_state)
         ph = {"spec_id": None, "campaign": owner, "worktree": str(wt), "base": base}
         results, interrupted, failure = [], False, None
         SN.slot_waiting(cut, pools is not None)
@@ -560,7 +606,8 @@ def _run_job(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable)
     except BaseException as e:
         shutil.rmtree(tmp, ignore_errors=True)
         return _raised(cfg, out, e, started, now)
-    return _finished(cfg, out, results, interrupted, failure, logs, root, base, started, now)
+    return _finished(cfg, out, results, interrupted, failure, logs, root, SN.check_ref(pcfg),
+                     started, now)
 
 
 def _finished(cfg, out, results, interrupted, failure, logs, root, base, started, now) -> dict:
@@ -599,7 +646,7 @@ def _finished(cfg, out, results, interrupted, failure, logs, root, base, started
                 red_logs = [str(logs / r.log) for r in results
                             if r.required and not r.ok and r.log]
                 rec = RM.on_red(cfg, project, sha, list(out["failing"]), root=root, base=base,
-                                logs=red_logs, now=now, source=source)
+                                logs=red_logs, now=now, source=source, gates=[job])
                 out["deferred"] = bool(rec.get("open")) and RM.source_of(rec) != source
         except (OSError, ValueError) as e:      # best effort: the run result stands
             SN._journal(cfg, project, f"redmain.{'on_green' if out['ok'] else 'on_red'} "

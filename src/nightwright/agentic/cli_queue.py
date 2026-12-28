@@ -3172,7 +3172,8 @@ def attach(queue_group):
     @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.sentinel.v1 JSON")
     @click.pass_context
     def queue_sentinel_run(ctx, project, as_json):
-        """Run the project's close gates on its base HEAD now (waits for a gate slot like any
+        """Run the project's close gates on its base HEAD (a pull-request project's fetched
+        remote base) now (waits for a gate slot like any
         gate run) and settle the reuse state. When a red episode opened by a cadence job is
         open, also run that job, so a green base closes it. Exits 1 when the sentinel is red,
         the job is not green or a red episode is still open."""
@@ -3183,15 +3184,25 @@ def attach(queue_group):
         try:
             # SPEC-0634: `cut` too, so a signal also kills a running local gate
             with stop_on_signals() as stop:
+                SN.fetch(cfg, project, pcfg)            # SPEC-0847
                 out = SN.run(cfg, project, project_cfg=pcfg, stop=stop, cut=stop,
                              confirm_episode=True)
-            state = SN.read(cfg, project, root=pcfg.get("_root"), project_cfg=pcfg)
+            # SPEC-0847: a project that is not set up gets no state file from this
+            state = SN.empty_state() if out.get("not_set_up") \
+                and not SN.state_path(cfg, project).exists() \
+                else SN.read(cfg, project, root=pcfg.get("_root"), project_cfg=pcfg)
         except (GitError, ValueError, OSError) as e:
             raise click.ClickException(getattr(e, "tail", None) or str(e))
         if as_json:
             _dump_json({"schema": "nw.queue.sentinel.v1", **out, "state": state})
+        elif out.get("not_set_up"):
+            console.print(f"sentinel {project}: not set up (no required close gate)",
+                          highlight=False, soft_wrap=True)
+            for line in _episode_lines(project, pcfg, out):
+                console.print(f"  {line}", highlight=False, markup=False, soft_wrap=True)
         else:
             verdict = ("[yellow]interrupted[/]" if out["interrupted"] else
+                       "[yellow]no result[/]" if out["ok"] is None else
                        "[green]green[/]" if out["ok"] else "[red]red[/]")
             console.print(f"sentinel {project} at {out['sha'][:10]}: {verdict}", highlight=False)
             for r in out["results"]:

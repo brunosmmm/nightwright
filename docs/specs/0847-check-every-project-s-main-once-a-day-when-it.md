@@ -2,7 +2,7 @@
 id: SPEC-0847
 title: "Check every project's main once a day when it changed"
 short_title: "Daily check of every main"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -238,34 +238,34 @@ config, or a probe that cannot run, gives `probe failed: …` and names no culpr
 
 ## Acceptance criteria
 
-- [ ] A registered project with a required close gate, no `cadence:` and no `gate_reuse.json` gets
+- [x] A registered project with a required close gate, no `cadence:` and no `gate_reuse.json` gets
       a sentinel run from the runner, and its last result is recorded.
-- [ ] No daily run starts while the tip equals the last result's commit, or while the last result is
+- [x] No daily run starts while the tip equals the last result's commit, or while the last result is
       younger than 24 hours; both conditions met, one run starts.
-- [ ] With `interval_hours` unset the interval is 24; a stored value is used as is; 0, `false` and
+- [x] With `interval_hours` unset the interval is 24; a stored value is used as is; 0, `false` and
       null start no daily run.
-- [ ] A close whose gates all ran and passed on the merged commit writes the merge record, and no
+- [x] A close whose gates all ran and passed on the merged commit writes the merge record, and no
       daily run starts for that commit. A close with a reused or skipped gate writes none.
-- [ ] A project with `cadence:` gets no daily run, and `sentinel.enabled: false` gets no automatic
+- [x] A project with `cadence:` gets no daily run, and `sentinel.enabled: false` gets no automatic
       run.
-- [ ] A project with no required close gate gets no run; a manual run reports `not set up`, exits 1
+- [x] A project with no required close gate gets no run; a manual run reports `not set up`, exits 1
       and records no green result.
-- [ ] For `pr` and `draft-pr` policies the tested commit is the remote branch's after a fetch; a
+- [x] For `pr` and `draft-pr` policies the tested commit is the remote branch's after a fetch; a
       failed fetch records nothing and the local branch is unchanged throughout.
-- [ ] A `pr` project with an open red episode and a last result younger than 24 hours sees a commit
+- [x] A `pr` project with an open red episode and a last result younger than 24 hours sees a commit
       pushed to the remote within an hour and runs it.
-- [ ] In a `pr` project whose local branch differs from the remote, a red episode compares against
+- [x] In a `pr` project whose local branch differs from the remote, a red episode compares against
       the remote branch: a red run at the remote tip opens an episode that is not awaiting refresh.
-- [ ] The runner retries a red commit once after `RETRY_S`, with no reuse or red episode asking
+- [x] The runner retries a red commit once after `RETRY_S`, with no reuse or red episode asking
       for it, and then starts no further run of it, awaited or not; cadence jobs follow the same
       limit. A new commit or a manual run runs again. Unfinished runs keep today's retry.
-- [ ] An episode awaiting refresh at a commit already run red twice gets one confirming run, for
+- [x] An episode awaiting refresh at a commit already run red twice gets one confirming run, for
       the sentinel and for a cadence job.
-- [ ] A run that did not finish leaves the last result, its time and the red count as they were.
-- [ ] With two or more suspect merges and a failing gate without pytest results, `localize` names
+- [x] A run that did not finish leaves the last result, its time and the red count as they were.
+- [x] With two or more suspect merges and a failing gate without pytest results, `localize` names
       the first merge at which that gate fails.
-- [ ] A pytest episode is still localized with the pytest probe.
-- [ ] One unreadable or broken project does not stop the checks of the others.
+- [x] A pytest episode is still localized with the pytest probe.
+- [x] One unreadable or broken project does not stop the checks of the others.
 
 ## Test plan
 
@@ -300,6 +300,49 @@ config, or a probe that cannot run, gives `probe failed: …` and names no culpr
 - **Manual verification:** none before merge; the temporary repositories cover the behavior.
 - **Regression guard:** the queue's gates pass after the implementer returns.
 
+### Test record (2026-12-28)
+
+- `uv run pytest -q -n 8` on `tests/test_daily_main_check.py`, `tests/test_agentic_sentinel.py`,
+  `tests/test_agentic_cadence.py`, `tests/test_agentic_cadence_run.py`,
+  `tests/test_redmain_localize.py` and `tests/test_redmain.py`: all passed.
+- `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and
+  `python3 tools/spec_lint.py`: passed.
+- The affected tests and the full suites were left to gating.
+- Tests per criterion, in the order of the list (all in `tests/test_daily_main_check.py`):
+  - AC1: `tests/test_daily_main_check.py::test_a_project_with_no_state_is_run_and_recorded`
+  - AC2: `tests/test_daily_main_check.py::test_the_runner_waits_a_day_and_for_a_moved_base`, `tests/test_daily_main_check.py::test_due_by_each_record`, `tests/test_daily_main_check.py::test_due_with_an_older_record_at_the_tip_is_not_due`
+  - AC3: `tests/test_daily_main_check.py::test_interval`, `tests/test_daily_main_check.py::test_interval_off_starts_no_daily_run`
+  - AC4: `tests/test_daily_main_check.py::test_a_close_writes_the_merge_record_and_no_daily_run_follows`, `tests/test_daily_main_check.py::test_no_merge_record_unless_every_close_gate_passed`
+  - AC5: `tests/test_daily_main_check.py::test_cadence_or_disabled_gets_no_daily_run`, `tests/test_daily_main_check.py::test_disabled_gets_no_automatic_run_of_a_red_episode`
+  - AC6: `tests/test_daily_main_check.py::test_not_set_up_runs_and_records_nothing`, `tests/test_daily_main_check.py::test_not_set_up_starts_nothing_in_the_runner_even_when_due`, `tests/test_daily_main_check.py::test_not_set_up_command`
+  - AC7: `tests/test_daily_main_check.py::test_pr_project_tests_the_remote_base`, `tests/test_daily_main_check.py::test_pr_project_failed_fetch_records_nothing`, `tests/test_daily_main_check.py::test_manual_runs_of_a_pr_project_fetch_first`
+  - AC8: `tests/test_daily_main_check.py::test_pr_project_red_episode_sees_a_pushed_commit_within_an_hour`
+  - AC9: `tests/test_daily_main_check.py::test_pr_project_red_with_a_diverged_local_branch_is_not_awaiting_refresh`
+  - AC10: `tests/test_daily_main_check.py::test_the_runner_runs_a_red_commit_exactly_twice`, `tests/test_daily_main_check.py::test_red_count`, `tests/test_daily_main_check.py::test_cadence_row_limit`
+  - AC11: `tests/test_daily_main_check.py::test_a_promoted_sentinel_episode_gets_one_confirming_run`, `tests/test_daily_main_check.py::test_a_promoted_cadence_episode_gets_one_confirming_run`
+  - AC12: `tests/test_daily_main_check.py::test_red_count`, `tests/test_daily_main_check.py::test_an_unfinished_run_at_a_new_commit_keeps_the_retry_and_the_wait`
+  - AC13: `tests/test_daily_main_check.py::test_localize_with_a_shell_gate`, `tests/test_daily_main_check.py::test_the_gate_probe_on_a_worker`
+  - AC14: `tests/test_daily_main_check.py::test_a_pytest_episode_keeps_the_pytest_probe`
+  - AC15: `tests/test_daily_main_check.py::test_broken_projects_do_not_stop_the_others`
+- Existing tests changed: the 6 h default expectations are 24 h; the sentinel fixture registers no
+  extra project (the internal project is otherwise a candidate); one remote cadence fake returns a
+  gate result, since a run without one is no longer green.
+
+### As shipped
+
+- Candidates are ordered by the newer of the last attempt and the last result, oldest first, so a
+  project whose runs never finish does not always sort first. A registered project is a candidate
+  when its `.nw/project.yaml` exists; one that does not load is journalled.
+- `time_due` reads the three records without rebuilding or writing `gate_reuse.json` (an unreadable
+  one is no record), and no longer takes `root`. Looking at a candidate creates no state file.
+- A run with no gate result is `ok: null` ("no result"), neither green nor red.
+- `sentinel.enabled: false` also stops the run for a moved base of a held merge.
+- Fetch times are kept in `<agentic>/sentinel/<project>.fetch.json`, so they survive a runner
+  restart. The manual cadence run that fetches is `nw gate cadence run`.
+- The gate probe runs with the sentinel's environment; for a cadence episode the recorded name is
+  that job's command; a later red of the same source adds its gate names.
+- Gates of a `pr` or `draft-pr` project may see a local `NW_BASE` older than the tested commit.
+
 ## Rollout / migration
 
 No data moves. `.last.json` files and cadence rows without `red_tries` read as 0, a `.last.json`
@@ -313,11 +356,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
