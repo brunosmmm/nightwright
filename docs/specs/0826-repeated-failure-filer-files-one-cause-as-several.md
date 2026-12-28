@@ -2,9 +2,10 @@
 id: SPEC-0826
 title: The repeated-failure filer files one cause as one bug
 short_title: "One cause, one repeat bug"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2012
 parent: SPEC-0552
 kind: feature
