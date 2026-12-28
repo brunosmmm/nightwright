@@ -66,7 +66,7 @@ pictures:
       - {name: Pi question extension, mark: new, says: "Hands Pi's last message to the check", file: chat_question_pi.js}
       - {name: Chat question check, mark: changed, says: "Once installed, checks chats in nw projects only", file: chat_question_guard.py}
       - {name: Questions, mark: changed, says: "Also records the Cursor or Pi session that filed", file: escalations.py}
-      - {name: Command line and terminal app}
+      - {name: Command line and terminal app, mark: changed, says: "nw skills install also sets up Cursor and Pi", file: cli.py}
     links:
       - ["Claude, Cursor or Pi", Pi question extension, Pi ends turn]
       - [Pi question extension, Chat question check, asks]
@@ -140,6 +140,8 @@ not change.
   when the client is absent. When `--dest` or `--settings` is given, Cursor's and Pi's files are
   touched only through their own option, so an install into a temporary place never writes the
   real ones.
+- `--no-permissions` writes no Cursor or Pi file, with or without the new options, as it writes no
+  Claude Code hook.
 - `install` prints what it added, and warns when the command is not on the `PATH`. `list` counts
   each missing entry in its `hooks` line, under the same rules.
 
@@ -183,8 +185,9 @@ added and no `does` changes.
 - [ ] `nw skills install` adds the Cursor entry once, keeping other entries, and writes the Pi
       extension; an absent client gets nothing; `nw skills list` reports each missing before and
       present after.
-- [ ] An install given `--dest` or `--settings` without the new options writes no Cursor or Pi file,
-      and a `hooks.json` that does not parse is left byte for byte.
+- [ ] An install given `--no-permissions`, or given `--dest` or `--settings` without the new
+      options, writes no Cursor or Pi file, and a `hooks.json` that does not parse is left byte for
+      byte.
 - [ ] (post-merge) In a real interactive `cursor-agent` chat in a registered project, a turn that
       ends with an unfiled question is followed up once. Check: after `nw skills install`, ask the
       agent to end with a question and look for the guard's reason; record what was seen, and
