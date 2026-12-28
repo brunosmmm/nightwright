@@ -2,7 +2,7 @@
 id: SPEC-0807
 title: A child idea in another project than its epic gets a spec
 short_title: "Epic in another repo"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -283,6 +283,10 @@ resume the campaign.
 
 - Count children in other repos when an epic closes — the done rule and ledger rollup of `tools/spec_lint.py`, the dashboard's epic tally and closable mark, `nw spec verify` and the next hints see only same-repo children; count qualified-parent children wherever the other repos can be read (needs: this)
 - Accept a qualified parent in other repos' linters — widen the `parent` pattern in `docs/specs/spec.schema.json` and make rules 6 and 7 of `tools/spec_lint.py` skip a qualified value in each project that carries its own copy, boardwright first if it has one by then (needs: this)
+
+## Post-merge checks
+
+- AC13 — pending — IDEA-1955-20261227-892f — resume the campaign and read the `parent:` line of the spec it writes.
 
 ## Definition of done
 
