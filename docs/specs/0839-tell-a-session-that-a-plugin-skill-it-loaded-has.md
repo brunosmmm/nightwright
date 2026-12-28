@@ -1,0 +1,222 @@
+---
+id: SPEC-0839
+title: "Tell a session that a plugin skill it loaded has changed"
+short_title: "Announce changed plugin skills"
+status: proposed
+owner: user
+kind: feature
+created: 2026-12-28
+source_idea: IDEA-2039
+parent: none
+depends_on: [SPEC-0830]
+tags: [agentic, skills, hooks, plugins]
+---
+
+## Context
+
+[SPEC-0830](./0830-tell-a-session-that-a-skill-it-loaded-has-changed.md) notes which skill file a
+session loaded and says on its next `nw` command when the text has changed. It looks for
+`<root>/<name>/SKILL.md` in user and project skill folders only. A skill that comes from an agent
+plugin (`plugin:skill`) has no file there, so `src/nightwright/skill_note.py` ignores its load, and
+`_SLASH` does not even match a typed `/plugin:skill`.
+
+Where such files are, as seen on a machine with Claude Code 2.1.358 and Cursor:
+
+- **Installed Claude Code plugins** are listed in `~/.claude/plugins/installed_plugins.json`
+  (`plugins: {"<plugin>@<marketplace>": [{scope, installPath, projectPath?}]}`). `installPath` is
+  `plugins/cache/<marketplace>/<plugin>/<version>`, so an update puts the new text **in another
+  folder** and leaves the old file as it was. Comparing the noted path alone would never see it.
+- **Skills synced from claude.ai** (`anthropic-skills:<name>`) are at
+  `~/.claude/skills/synced/<bucket>/<name>/SKILL.md`, one bucket folder per account, with a
+  `manifest.json`.
+- **Cursor plugins** are at `~/.cursor/plugins/cache/<marketplace>/<plugin>/<revision>/`, a complete
+  revision holding a `.cache-complete` file.
+
+## Goals / Non-goals
+
+**Goals**
+- A session that loaded a plugin skill is told, on its next `nw` command, when that skill's text has
+  changed, also when a plugin update moved it to a new folder.
+- The line names the skill as `plugin:skill` and gives the file to read now.
+- Nothing to install again: the hooks and the Pi extension of SPEC-0830 stay as they are.
+
+**Non-goals**
+- Updating or reloading a plugin, or telling about a newer version that is not installed yet.
+- Plugin parts that are not skills (commands, agents, hooks, MCP servers).
+- What SPEC-0830 leaves out: showing what changed, and sessions that never run `nw`.
+
+## Decision
+
+A plugin skill's load is noted like any other, with the plugin it came from. At check time the file
+is looked up again where that plugin is installed **now**, so an update that moves the folder is
+seen. Installed Claude Code plugins, skills synced from claude.ai and Cursor plugins are covered.
+
+```nw-picture
+part: Command line and terminal app
+picture: none
+```
+
+## Design
+
+All changes are in `src/nightwright/skill_note.py`, which keeps to the standard library and
+`nightwright.paths`. The **Claude folder** below is `CLAUDE_CONFIG_DIR`, else `~/.claude`.
+
+### 1. Names
+
+A skill name is either `<skill>`, looked up as today and never in Claude Code plugins, or
+`<plugin>:<skill>`. Both parts must match the existing safe-name rule and be neither `.` nor `..`.
+The typed forms (`_SLASH`, `_PI_SKILL`) accept one `:`.
+
+| What was loaded | Where the file is looked up |
+|---|---|
+| `anthropic-skills:<skill>` | the synced folder; if not there, a plugin of that name |
+| `<plugin>:<skill>`, agent `claude` | installed Claude Code plugins |
+| `<plugin>:<skill>`, agent `cursor` or `pi` | Cursor plugins, then installed Claude Code plugins |
+| `<skill>` with no user or project file, agent `cursor` | Cursor plugins, noted only when exactly one has it |
+| a read file (Cursor, Pi) that is no user or project skill | the plugin or synced folder that holds it |
+
+### 2. Finding the file
+
+- **Installed Claude Code plugin.** Candidates are the keys `<plugin>@*` of
+  `installed_plugins.json` that have an entry for the session: an entry with `projectPath` counts
+  when a working directory is that folder or inside it, and wins over an entry without one. A key
+  set to `false` in `enabledPlugins` is skipped; the settings read are the Claude folder's
+  `settings.json`, then each working directory's `.claude/settings.json` and
+  `.claude/settings.local.json`, the later one winning. Of several keys left, the first in sorted
+  order that has the skill is used.
+- **Skills inside a plugin folder.** `skills/<skill>/SKILL.md`, plus the paths of the `skills` key
+  (a string or a list) of the plugin's `plugin.json` (`.claude-plugin/`, for a Cursor plugin
+  `.cursor-plugin/` first) and of the plugin's entry in its marketplace's `marketplace.json`
+  (the marketplace folder is `installLocation` in `plugins/known_marketplaces.json`). A declared
+  path that holds a `SKILL.md` is one skill, named by the `name:` line of its front matter when that
+  is a safe name, else by its folder. Otherwise each of its sub-folders with a `SKILL.md` is a skill
+  named by the folder. A path that resolves outside the plugin folder is ignored.
+- **Synced skill.** `<Claude folder>/skills/synced/<bucket>/<skill>/SKILL.md`, in the bucket whose
+  `manifest.json` was modified last.
+- **Cursor plugin.** `~/.cursor/plugins/cache/<marketplace>/<plugin>/<revision>/`, taking the
+  revision with `.cache-complete` that was modified last. Of several marketplaces with the plugin,
+  the first in sorted order that has the skill.
+- **A read path.** The read file must be named `SKILL.md` and lie, links resolved, in a skill folder
+  of a plugin revision or version under one of the two caches, or in a synced bucket. The plugin and
+  skill names come from that place. A file in an older version folder is noted with the text that
+  was read.
+
+A file that is not there, or a list, manifest or settings file that cannot be read or has another
+shape, counts as absent. Nothing raises out of the hook or the check.
+
+### 3. The record
+
+An entry of a plugin skill (not of a synced one, whose path stays) gains one key:
+
+```json
+{"name": "frontend-design:frontend-design", "sha256": "…",
+ "plugin": {"source": "claude", "id": "frontend-design@claude-plugins-official", "project": ""}}
+```
+
+`source` is `claude` or `cursor`; `id` is `<plugin>@<marketplace>` or `<marketplace>/<plugin>`;
+`project` is the `projectPath` of the install used, else empty. The key of the entry is still the
+path of the file that was loaded. A later load of the same plugin skill replaces the older entry,
+whatever its path. Entries without `plugin` behave as in SPEC-0830.
+
+### 4. The check
+
+For an entry with `plugin`, `changed()` looks the file up again from `source`, `id`, `project` and
+the skill name, and hashes that file:
+
+- another text: it is named in the one notice line with the **current** path, and the entry moves to
+  that path;
+- the same text at a new path: the entry moves, no line;
+- not found (plugin removed, skill gone): no line, the entry stays.
+
+The rest of SPEC-0830's notice (stderr, once, muted commands, any error means no line) is unchanged.
+
+Known limits, accepted: a session keeps a plugin's old version until it reloads plugins. A first load
+made by name between an update and that reload is noted with the new text and is not announced. The
+same holds for a second load made by name between an update and the next `nw` command.
+
+### Map changes
+
+- `Command line and terminal app`: `does` unchanged.
+- `_records.yaml`: `Skill load note` gets the fields `[skill, "its text, as a fingerprint", "its
+  plugin, if it has one"]`.
+
+## Alternatives considered
+
+- **Compare only the noted path.** A plugin update leaves the old version's file unchanged, so the
+  most common change would never be announced.
+- **Ask `claude plugin list`.** It starts a slow process from a hook and from `nw` commands, and
+  says nothing about Cursor.
+- **Search the whole plugin cache for a skill of that name.** It finds old versions and plugins that
+  are not installed.
+
+## Acceptance criteria
+
+- [ ] A Claude Code `Skill` payload and a typed `/plugin:skill` prompt for a skill of an installed
+      plugin write a record with that name, the file's path and fingerprint and the `plugin` key.
+      Skills declared in `plugin.json` or in the marketplace entry are found too.
+- [ ] A project-scoped install is used only inside its project and wins there over a user install;
+      a plugin set to `false` in `enabledPlugins` is skipped.
+- [ ] `anthropic-skills:<skill>` notes the file in the newest synced bucket, and a later change of
+      that file is announced.
+- [ ] For Cursor, a read or an attachment of a plugin skill file, a typed `/plugin:skill` and a bare
+      name that exactly one Cursor plugin has are noted. For Pi, a read of a plugin or synced skill
+      file is noted.
+- [ ] After a plugin update that puts a changed skill in a new folder (old folder left in place), the
+      next `nw` command prints exactly one line on stderr naming `plugin:skill` and the new path,
+      stdout is unchanged and the command after it prints nothing. This holds for a Claude Code
+      plugin and for a Cursor plugin.
+- [ ] No line when the new version has the same skill text, when the plugin or skill was removed, or
+      for a change in another plugin with a skill of the same name. After the same-text update, a
+      change of the new file is announced.
+- [ ] Loading the skill again after an update records the new text and leaves one entry for it.
+- [ ] An unknown plugin or skill, an unsafe name (`..:x`, `a:b:c`), a declared path that leaves the
+      plugin folder and a sub-agent payload write nothing. A broken `installed_plugins.json`,
+      manifest or settings file leaves the hook at exit 0 with its usual output and the `nw`
+      command's result unchanged.
+- [ ] The SPEC-0830 cases for user and project skills pass unchanged, and the hook still imports no
+      `click`, `yaml`, `rich` or config.
+- [ ] (post-merge) A real Claude Code session is told about a plugin skill. Check: with a scratch
+      local marketplace holding one plugin with one skill, install it, load the skill once through
+      the model and once by typing `/plugin:skill`, each time change the text, raise the version,
+      update the plugin, run `nw next` and see the line. Also load one `anthropic-skills:` skill and
+      see its path in the session's record.
+- [ ] (post-merge) A real Cursor session records a plugin skill. Check: load an installed Cursor
+      plugin's skill and see it, with its `plugin` key, in the session's record.
+
+## Test plan
+
+- **Automated tests:** extend `tests/test_skill_note.py` (it keeps its one marker,
+  `pytestmark = pytest.mark.fast`). It builds, under a temporary home and data dir and with
+  `CLAUDE_CONFIG_DIR` cleared, an `installed_plugins.json` with versioned plugin folders, a
+  marketplace entry, a synced bucket and a Cursor plugin cache, and reuses the payload fixtures of
+  `tests/fixtures/skill_note/` with plugin names and paths. It covers every criterion above that is
+  not marked post-merge: lookup and scope, the record, the notice through the CLI after an update,
+  the silent cases, refusals and broken files, and the existing import check.
+- **Map:** `tests/test_system_map.py` and `tests/test_dashboard_layout.py` pass with the added record
+  field; `python3 tools/system_map.py` exits 0.
+- **Tier check:** `python3 tools/test_tiers.py --check` exits 0.
+- **Regression guard:** the existing tests of `tests/test_skill_note.py` pass unchanged; the
+  project's gates pass.
+- **Manual verification:** none before merge; the post-merge criteria cover the real agents.
+
+## Rollout / migration
+
+None needed beyond the merge: the installed hooks call the new code. Records written before stay
+valid. A plugin skill loaded before the merge was not noted and is not announced.
+
+## Split remainders
+
+- Tell a Pi session that a skill from a Pi package it loaded has changed — a skill that a Pi package brings, outside the user and project skill folders and the plugin folders above, is still not noted (needs: this)
+- Note the skills of plugins Claude Code does not list as installed — a plugin started with `--plugin-dir`, or one synced from claude.ai under `plugins/synced`, is not in `installed_plugins.json`, so loads of its skills are not noted (needs: this)
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; the named tests pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
