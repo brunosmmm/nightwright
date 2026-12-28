@@ -2,10 +2,11 @@
 id: SPEC-0853
 title: "Note the skills of a plugin loaded from a zip file or a URL"
 short_title: "Note skills of zip and URL plugins"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2086
 parent: none
 depends_on: [SPEC-0843]
