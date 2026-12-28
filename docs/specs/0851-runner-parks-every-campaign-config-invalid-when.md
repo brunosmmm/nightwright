@@ -2,9 +2,10 @@
 id: SPEC-0851
 title: "A runner behind its own code holds campaigns on a project config it cannot load, and does not park them"
 short_title: "Stale runner holds, does not park"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-1133
 parent: none
 kind: feature
