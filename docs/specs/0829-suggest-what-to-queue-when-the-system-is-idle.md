@@ -333,7 +333,8 @@ by `tests/test_queue_suggest_integration.py::test_key_completion_reads_only`.
 After the second gate run, all test files marked `tree_guard`, `tests/test_rich_output_guard.py`
 among them, passed (920).
 
-- AC1: `tests/test_queue_suggest_integration.py::test_checks_only_when_idle_and_lists_without_writing`
+- AC1: `tests/test_queue_suggest_integration.py::test_checks_only_when_idle_and_lists_without_writing`,
+  `::test_cached_entries_are_listed_while_busy`
 - AC2: `tests/test_queue_suggest.py::test_idle_clock`, `::test_busy_causes`
 - AC3: `tests/test_queue_suggest.py::test_candidate_filters`,
   `::test_need_that_names_another_line_is_unmet_until_done`
@@ -342,7 +343,8 @@ among them, passed (920).
   `tests/test_queue_suggest_integration.py::test_stale_entry_leaves_the_list`,
   `::test_close_entry_and_its_command`
 - AC5: `tests/test_queue_suggest.py::test_request_and_argv`,
-  `::test_check_checkout_follows_the_base_and_is_made_again`, and the first test of AC1
+  `::test_check_checkout_follows_the_base_and_is_made_again`, the first test of AC1, and
+  `tests/test_queue_suggest_integration.py::test_tick_launches_the_check_in_the_checkout_with_the_settings`
 - AC6: `tests/test_queue_suggest.py::test_cache_staleness`
 - AC7: `tests/test_queue_suggest_integration.py::test_no_check_past_the_daily_limit_or_with_a_bad_setting`,
   `::test_failed_check_is_not_retried_that_day`,

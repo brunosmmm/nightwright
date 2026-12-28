@@ -299,3 +299,34 @@ def test_key_completion_reads_only(env):
     assert offered(C_.complete_hidden_suggestion) == [env.first]
     S.store_path(env.cfg).write_text("{nope")
     assert offered(C_.complete_hidden_suggestion) == []
+
+
+def test_tick_launches_the_check_in_the_checkout_with_the_settings(env, monkeypatch):
+    env.cfg["agentic"]["suggest"].update(call_usd=0.3, model="opus")
+    env.answers(answer())
+    make_idle(env.cfg)
+    launched = []
+    real = R.FakeRunner.run
+
+    def capture(self, req, **kw):
+        launched.append(req)
+        return real(self, req, **kw)
+
+    monkeypatch.setattr(R.FakeRunner, "run", capture)
+    tick(env)
+    (req,) = launched
+    assert req.cwd == env.tmp / "data" / "suggest_runs" / "checkout" / PROJECT != env.repo
+    assert (req.max_budget_usd, req.model, req.timeout_s, req.read_only, req.tools) == (
+        0.3, "opus", 600, True, ("Read", "Grep", "Glob"))
+
+
+def test_cached_entries_are_listed_while_busy(env, monkeypatch):
+    env.answers(answer())
+    make_idle(env.cfg)
+    tick(env)
+    monkeypatch.setattr(S, "busy_why", lambda cfg: "no campaign slot is free")
+    out = json.loads(nw("queue", "suggest", "--json"))
+    assert (out["idle"]["idle"], out["idle"]["why"]) == (False, "no campaign slot is free")
+    assert [e["key"] for e in out["suggestions"]] == [env.first]
+    text = nw("queue", "suggest")
+    assert "not idle: no campaign slot is free" in text and env.first in text
