@@ -2,9 +2,10 @@
 id: SPEC-0818
 title: "A follow-up idea never blocks earlier or planned work"
 short_title: "Follow-ups never block work"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1987
 parent: SPEC-0651
 kind: feature
