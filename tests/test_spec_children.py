@@ -223,3 +223,24 @@ def test_project_of_a_worktree_with_no_configured_specs_dir(tmp_path):
 
     assert run.returncode == 0, run.stderr
     assert run.stdout.splitlines() == [str(wt.resolve() / "docs" / "specs"), "Meta-Tools"]
+
+
+def test_own_names_the_other_names_of_the_epics_directory(store):
+    _project(store, "twin", store.repo)
+    assert SC.OtherRepos.load(store.cfg, "Meta-Tools").own == {"twin"}
+    assert SC.OtherRepos.load(store.cfg, "twin").own == {"Meta-Tools"}
+    assert SC.OtherRepos.load(store.cfg, "boardwright").own == set()
+
+
+def test_status_under_every_name_of_a_read_directory(store, tmp_path):
+    """SPEC-0819"""
+    _board(store, "SPEC-0002", status="done")
+    _project(store, "bw", store.board)
+    _project(store, "gone", tmp_path / "nowhere")
+    repos = SC.OtherRepos.load(store.cfg, "Meta-Tools")
+
+    assert repos.status("boardwright", "SPEC-0002") == "done"
+    assert repos.status("bw", "SPEC-0002") == "done"
+    assert repos.status("boardwright", "SPEC-0009") == ""          # no such spec
+    assert repos.status("gone", "SPEC-0002") == ""                 # not read
+    assert repos.status("never-registered", "SPEC-0002") == ""

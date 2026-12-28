@@ -2718,7 +2718,7 @@ def spec_verify_cmd(cfg, spec_id, as_json, strict, file_):
 
     try:
         report = verify_spec(cfg, spec_id) if file_ is None else \
-            verify_spec_copy(file_, spec_id)
+            verify_spec_copy(file_, spec_id, cfg)
     except ValueError as e:
         raise click.ClickException(str(e))
     if as_json:

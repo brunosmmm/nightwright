@@ -10,10 +10,14 @@ SPEC-0033: incomplete linked epics hint `/nw-rework {idea_id}` instead of premat
 from __future__ import annotations
 
 import re
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 
-from .specmeta import (epic_tally, list_specs, open_remainders, read_spec, read_spec_map,
-                       sections, spec_parent)
+from .rules import INTERNAL_PROJECT
+from .spec_children import OtherRepos
+from .specmeta import (DECIDED_CHILD, epic_tally, list_specs, open_remainders, read_spec,
+                       read_spec_map, sections, spec_parent)
 from .specs import _find_spec, _specs_dir, outbox_dir
 
 # Idea states that mean "still capturing / incubating" (no promote yet).
@@ -103,9 +107,35 @@ def _breakdown_checkbox_counts(body: str) -> tuple[int, int]:
     return unchecked, unchecked + checked
 
 
+# SPEC-0819: the other repos read by the current pass of this thread, by epic project
+_PASS = threading.local()
+
+
+@contextmanager
+def one_other_repos():
+    """One command or dashboard build: `_other_repos` reads each project's other repos at most
+    once inside it, and nothing is kept afterwards."""
+    outer = getattr(_PASS, "repos", None)
+    if outer is None:
+        _PASS.repos = {}
+    try:
+        yield
+    finally:
+        _PASS.repos = outer
+
+
+def _other_repos(cfg, project) -> OtherRepos:
+    loaded = getattr(_PASS, "repos", None)
+    if loaded is None:
+        return OtherRepos.load(cfg, project)
+    if project not in loaded:
+        loaded[project] = OtherRepos.load(cfg, project)
+    return loaded[project]
+
+
 def _epic_needs_extend(cfg, spec_id: str, fm: dict, body: str, path: Path) -> bool:
     """True when a ready/done epic still has open Breakdown work, incomplete children or open
-    split remainders."""
+    split remainders; an internal epic's count in other repos too (SPEC-0819)."""
     if str(fm.get("kind") or "").lower() != "epic":
         return False
     status = str(fm.get("status") or "").lower()
@@ -115,16 +145,23 @@ def _epic_needs_extend(cfg, spec_id: str, fm: dict, body: str, path: Path) -> bo
     unchecked, total = _breakdown_checkbox_counts(body)
     if unchecked > 0:
         return True
-    if total > 0 and not children:
+    statuses = [child.get("status") for child in children]
+    if any(str(s or "").lower() not in DECIDED_CHILD for s in statuses):
         return True
-    tally = epic_tally(child.get("status") for child in children)
+    repos = None
+    if not _is_outbound_id(spec_id):        # read only now: local facts have not decided it
+        repos = _other_repos(cfg, INTERNAL_PROJECT)
+        statuses += [far.get("status") for _, _, far in repos.children(spec_id)]
+    if total > 0 and not statuses:
+        return True
+    tally = epic_tally(statuses)
     if tally["undecided"] or tally["all_rejected"]:
         return True
-    if _is_outbound_id(spec_id):
+    if repos is None:
         return False
     specs = read_spec_map(list_specs(_specs_dir(cfg)))
     specs[spec_id] = (fm, body)
-    return bool(open_remainders(spec_id, specs))
+    return bool(open_remainders(spec_id, specs) or repos.remainders(spec_id))
 
 
 def next_step_for_idea(cfg, idea) -> str:

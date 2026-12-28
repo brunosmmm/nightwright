@@ -25,6 +25,7 @@ from .ingest import load_all_streams
 from .org import filter_tasks, join_time, load_tasks
 from .rules import load_mappings, load_overrides, resolve_facets, set_facets
 from .topics import JIRA_RE, RepoResolver
+from .workflow import one_other_repos
 
 
 def _dump_json(payload):
@@ -293,6 +294,7 @@ def _idea_by_id(cfg, ident):
     return None
 
 
+@one_other_repos()
 def collect_idea_rows(cfg, *, state=None, all_done=False, kind=None, tag=None,
                       project=None, workstream=None, priority=None, sort=None,
                       desc=False) -> list[dict]:
@@ -419,6 +421,7 @@ def collect_next_tasks(cfg, *, all_done=False, state=None, kind=None, tag=None,
     return [t for t in rows if (t.state or "").upper() not in ("DROPPED", "RESEARCHED")]
 
 
+@one_other_repos()
 def collect_next_rows(cfg, *, all_done=False, state=None, kind=None, tag=None,
                       project=None, workstream=None, priority=None) -> list[dict]:
     """Filtered/sorted idea rows for `nw next --json`."""
@@ -1261,6 +1264,7 @@ def _print_idea_tree(cfg, tree, *, plain=False):
             stack.extend((c, depth + 1) for c in reversed(node["children"]))
 
 
+@one_other_repos()
 def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=False,
           query=None, limit=25, tag=None, project=None, workstream=None, priority=None,
           sort=None, desc=False, tree=False, epic=None):
@@ -1402,6 +1406,7 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
         console.print(f"[dim]{_kind_legend()}[/]", soft_wrap=False)
 
 
+@one_other_repos()
 def next_ideas(cfg, *, all_done=False, as_json=False, plain=False, state=None, kind=None,
                tag=None, project=None, workstream=None, priority=None):
     """`nw next` (SPEC-0023): open ideas with id / state / next / idea (+ project). This is the

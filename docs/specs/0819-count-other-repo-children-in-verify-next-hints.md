@@ -2,7 +2,7 @@
 id: SPEC-0819
 title: Count other-repo children in verify, next hints and the dashboard
 short_title: "Other-repo children in verify and hints"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -154,28 +154,28 @@ close audit names it; and an idea's `:SPEC:` is looked up in the specs of the id
 
 ## Acceptance criteria
 
-- [ ] With temporary registered repos, verify of a `done` epic fails `epic_children` for an
+- [x] With temporary registered repos, verify of a `done` epic fails `epic_children` for an
       unfinished other-repo child and `epic_remainders` for an open remainder there, both naming
       `<Project>/<id>`; for an epic that is not `done` the same are warnings.
-- [ ] Verify counts other-repo children in the tally and in `every child was rejected`, and an epic
+- [x] Verify counts other-repo children in the tally and in `every child was rejected`, and an epic
       whose only children are in another repo gets no "no parent: children on disk" warning.
-- [ ] Verify of an epic adds an `epic_repos` warning naming each unreadable project, leaves `ok`
+- [x] Verify of an epic adds an `epic_repos` warning naming each unreadable project, leaves `ok`
       unchanged by it, and adds no such check when everything was read.
-- [ ] `nw spec verify SPEC-NNNN` and `nw spec verify SPEC-NNNN --file PATH`, with PATH in a linked
+- [x] `nw spec verify SPEC-NNNN` and `nw spec verify SPEC-NNNN --file PATH`, with PATH in a linked
       worktree, both report the other-repo findings.
-- [ ] The campaign close step does not pass an epic set to `done` while an other-repo child is
+- [x] The campaign close step does not pass an epic set to `done` while an other-repo child is
       unfinished or an other-repo remainder is open, and a failing close names each unreadable
       project.
-- [ ] The next hint for an idea whose epic is `done` or accepted with all local work finished is
+- [x] The next hint for an idea whose epic is `done` or accepted with all local work finished is
       `/nw-rework` when an other-repo child is unfinished or has an open remainder, and not when the
       only children are delivered ones in another repo and the Breakdown is ticked.
-- [ ] The Roadmap counts other-repo children in an epic's tally and progress and their remainders
+- [x] The Roadmap counts other-repo children in an epic's tally and progress and their remainders
       in its open scope, and an unfinished one or an open remainder makes the epic not closable.
-- [ ] With equal spec numbers in both repos, the Roadmap judges another project's idea by that
+- [x] With equal spec numbers in both repos, the Roadmap judges another project's idea by that
       project's spec and an internal or locally claimed idea by the internal one.
-- [ ] An idea whose spec is in an unreadable project is listed in `open_ideas` and keeps its epic
+- [x] An idea whose spec is in an unreadable project is listed in `open_ideas` and keeps its epic
       from being closable.
-- [ ] `docs/specs/SCHEMA.md` describes these readers and no longer says that they count same-repo
+- [x] `docs/specs/SCHEMA.md` describes these readers and no longer says that they count same-repo
       children only.
 
 ## Test plan
@@ -201,6 +201,34 @@ close audit names it; and an idea's `:SPEC:` is looked up in the specs of the id
 - **Regression guard:** the existing tests of the named files and `tests/test_speed_caches.py`;
   `python3 tools/spec_lint.py` exits 0; the project's gates pass.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_spec_children.py tests/test_verify.py tests/test_agentic_close.py
+  tests/test_workflow.py tests/test_roadmap_view.py tests/test_spec_lint_epic_children.py
+  tests/test_speed_caches.py`: all passed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- The affected tests and the project's gates were left to gating.
+- AC1: `tests/test_verify.py::test_verify_other_repo_unfinished_child_and_remainder`
+- AC2: `tests/test_verify.py::test_verify_tally_counts_other_repo_children`,
+  `::test_verify_epic_with_other_repo_children_only`
+- AC3: `tests/test_verify.py::test_verify_epic_repos_names_what_was_not_read`
+- AC4: `tests/test_verify.py::test_verify_from_a_linked_worktree_reads_other_repos`
+- AC5: `tests/test_agentic_close.py::test_spec_dod_counts_other_repos`,
+  `::test_spec_dod_names_unreadable_projects_only_when_it_fails`,
+  `::test_close_passes_its_config_to_spec_dod`
+- AC6: `tests/test_workflow.py::test_next_epic_counts_other_repo_children` (once per pass:
+  `::test_one_pass_loads_the_other_repos_once`)
+- AC7: `tests/test_roadmap_view.py::test_other_repo_children_count_in_tally_progress_and_scope`,
+  `::test_other_repo_children_decide_closable`
+- AC8: `tests/test_roadmap_view.py::test_an_ideas_spec_is_looked_up_in_its_own_project`
+- AC9: `tests/test_roadmap_view.py::test_an_idea_in_an_unreadable_project_stays_unfinished`
+- AC10: `tests/test_spec_lint_epic_children.py::test_schema_describes_counting_children_in_other_repos`
+
+### As shipped
+
+- "Once per pass" is `workflow.one_other_repos`, a per-thread cache around `nw next`, `nw ideas`,
+  their row collectors and the Ideas dashboard build (which computes a hint for every idea).
+
 ## Rollout / migration
 
 No data moves. An epic already `done` with an unfinished child in another repo starts failing
@@ -212,11 +240,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

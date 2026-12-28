@@ -455,9 +455,16 @@ def test_each_epic_keeps_its_own_line(world, monkeypatch):
 def test_schema_describes_counting_children_in_other_repos():
     text = " ".join((LINT.parent.parent / "docs" / "specs" / "SCHEMA.md").read_text().split())
     for said in ("**Children in other repos**", "*Done rule:*", "*Ledger:*",
-                 "`nw spec verify`, the next hints and the dashboard tallies still count "
-                 "same-repo children only.", "` - _In boardwright:_"):
+                 "`nw spec verify`, the campaign close audit, the next hints and the dashboard "
+                 "tallies count other-repo children and remainders too",
+                 "verify and the close audit fail a `done` epic on an unfinished one or an open "
+                 "remainder, whether or not the change closes it",
+                 "verify warns (`epic_repos`) about what it could not read, and a failing close "
+                 "audit names it",
+                 "an idea's `:SPEC:` is looked up in the specs of the idea's own project",
+                 "` - _In boardwright:_"):
         assert said in text
+    assert "still count same-repo children only" not in text
     assert "The done rule, the ledger rollup and the epic tallies count same-repo" not in text
 
 

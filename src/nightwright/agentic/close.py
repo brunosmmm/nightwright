@@ -126,13 +126,14 @@ def _run_post_cmds(cmds, cwd, events) -> None:
                 "detail": f"exit {r.returncode}\n{tail}", "files": []}))
 
 
-def spec_dod(worktree, spec_rel_path, state=None, base_lines=()) -> tuple[bool, dict | None]:
+def spec_dod(worktree, spec_rel_path, state=None, base_lines=(),
+             cfg=None) -> tuple[bool, dict | None]:
     """(ok, synthetic_gate). `ok` means the spec in the worktree verifies and is `done`. An
     unticked post-merge criterion also needs a record in `state` or a line in `base_lines`
-    (SPEC-0675)."""
+    (SPEC-0675). With `cfg`, an epic's children and remainders in other repos count (SPEC-0819)."""
     path = Path(worktree) / spec_rel_path
     try:
-        audit = verify_spec_file(path, specs_dir=path.parent)
+        audit = verify_spec_file(path, specs_dir=path.parent, cfg=cfg)
     except ValueError as e:
         audit = {"ok": False, "status": "", "checks": [{"name": "file", "status": "fail",
                                                         "detail": str(e)}]}
@@ -143,6 +144,9 @@ def spec_dod(worktree, spec_rel_path, state=None, base_lines=()) -> tuple[bool, 
     failing += unbacked
     if audit["ok"] and audit.get("status") == "done" and not unbacked:
         return True, None
+    # SPEC-0819: a failing audit also names what it could not read
+    failing += [f"{c['name']}: {c['detail']}" for c in audit["checks"]
+                if c["name"] == "epic_repos"]
     return False, _dod_gate(failing)
 
 
@@ -1060,7 +1064,7 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
         if ok:
             from . import remainders as RMD
             RMD.close_step(cfg, state, worktree, rel)          # SPEC-0702: never blocks
-            ok, synthetic = spec_dod(worktree, rel, state, base_open)
+            ok, synthetic = spec_dod(worktree, rel, state, base_open, cfg)
         if not ok:
             events.append(("finding", {"persona": "close", "severity": "must_fix",
                                        "gate": "spec-dod",

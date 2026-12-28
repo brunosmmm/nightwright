@@ -895,3 +895,98 @@ def test_a_parent_in_another_project_has_its_project_and_title(cfg, tmp_path):
     assert got[S(4)] == {"id": S(900), "title": None, "project": "other"}
     assert [p for k, p in got.items() if k not in (S(1), S(3), S(4))] == [
         {"id": S(1), "title": "Spec 1", "project": "Meta-Tools"}]
+
+
+# ---- children and ideas of other repos (SPEC-0819) ---------------------------------------------
+
+def board(cfg, tmp_path, **more):
+    """Register `boardwright` (and `more` names at their paths); returns its config for `spec`."""
+    directory = tmp_path / "boardwright" / "docs" / "specs"
+    directory.mkdir(parents=True, exist_ok=True)
+    cfg["outbox_targets"] = {name: {"repo_path": str(path)} for name, path in
+                             {"boardwright": tmp_path / "boardwright", **more}.items()}
+    return {"specs_dir": str(directory)}
+
+
+FAR = f"Meta-Tools/{S(1)}"
+
+
+def test_other_repo_children_count_in_tally_progress_and_scope(cfg, tmp_path):
+    far = board(cfg, tmp_path)
+    spec(cfg, 1, kind="epic")
+    spec(cfg, 2, "done", parent=S(1))
+    for n, status in ((2, "done"), (3, "in-progress"), (4, "accepted"), (5, "accepted"),
+                      (6, "rejected")):
+        spec(far, n, status, parent=FAR)
+    camp(cfg, "SPEC-0004-far", "IMPLEMENTING", 4, project="boardwright")
+    row = by_id(RV.build(cfg))[S(1)]
+    assert row["parts"] == {"finished": 2, "rejected": 1, "total": 6, "open_scope": 0,
+                            "closable": False}
+    assert row["progress"] == {"finished": 2, "started": 2, "not_started": 1, "total": 5,
+                               "rejected": 1}
+
+
+@pytest.mark.parametrize("status, body, open_scope, closable", [
+    ("done", "", 0, True),
+    ("done", "## Split remainders\n\n- Later — the rest\n", 1, False),
+    ("accepted", "", 0, False),
+])
+def test_other_repo_children_decide_closable(cfg, tmp_path, status, body, open_scope, closable):
+    far = board(cfg, tmp_path)
+    spec(cfg, 1, kind="epic")
+    spec(far, 2, status, parent=FAR, body=body)
+    row = by_id(RV.build(cfg))[S(1)]
+    assert row["parts"]["total"] == 1
+    assert row["parts"]["open_scope"] == open_scope and row["parts"]["closable"] is closable
+    assert row["section"] == ("to_close" if closable else "open_projects")
+
+
+def test_other_repos_are_read_only_for_an_epic(cfg, tmp_path, monkeypatch):
+    spec(cfg, 1)
+
+    def load(*_):
+        raise AssertionError("other repos read")
+
+    monkeypatch.setattr(RV.OtherRepos, "load", load)
+    assert S(1) in by_id(RV.build(cfg))
+
+
+def _open_ideas_of(cfg, *rows):
+    with open(cfg["org_ideas_file"], "w", encoding="utf-8") as f:
+        f.write("#+TODO: IDEA INCUBATE SPECCED | DONE_IDEA\n")
+        for n, props in rows:
+            drawer = "".join(f":{k}: {v}\n" for k, v in {
+                "ID": f"IDEA-{n}", "CREATED": "[2026-12-01 Tue 10:00]", "EPIC": S(1),
+                **props}.items())
+            f.write(f"* SPECCED idea {n}\n:PROPERTIES:\n{drawer}:END:\n")
+    return by_id(RV.build(cfg))[S(1)]["parts"].get("open_ideas", [])
+
+
+def test_an_ideas_spec_is_looked_up_in_its_own_project(cfg, tmp_path):
+    far = board(cfg, tmp_path, twin=cfg["specs_dir"].removesuffix("/docs/specs"))
+    spec(cfg, 1, kind="epic")
+    spec(cfg, 2, "done", parent=S(1))
+    spec(cfg, 3, "accepted")
+    spec(cfg, 4, "done", source_idea="IDEA-12", created="2026-12-20")
+    spec(far, 2, "accepted")
+    spec(far, 3, "done")
+    spec(far, 4, "accepted")
+    theirs = {"PROJECT": "boardwright"}
+    assert _open_ideas_of(
+        cfg,
+        (7, {**theirs, "SPEC": S(2)}),            # open there, done here
+        (8, {**theirs, "SPEC": S(3)}),            # done there, open here
+        (9, {"SPEC": S(2)}),                      # internal: done here
+        (10, {"SPEC": S(3)}),                     # internal: open here
+        (12, {**theirs, "SPEC": S(4)}),           # claimed by the internal spec
+        (13, {"PROJECT": "twin", "SPEC": S(2)}),  # another name of the internal specs
+    ) == ["IDEA-7", "IDEA-10"]
+
+
+def test_an_idea_in_an_unreadable_project_stays_unfinished(cfg, tmp_path):
+    board(cfg, tmp_path, gone=tmp_path / "nowhere")
+    spec(cfg, 1, kind="epic")
+    spec(cfg, 2, "done", parent=S(1))
+    assert _open_ideas_of(cfg, (7, {"PROJECT": "gone", "SPEC": S(2)})) == ["IDEA-7"]
+    row = by_id(RV.build(cfg))[S(1)]
+    assert not row["parts"]["closable"] and row["section"] == "open_projects"

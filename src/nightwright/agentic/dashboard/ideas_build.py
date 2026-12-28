@@ -24,6 +24,7 @@ from ...identity import CONFLICT, NONE, UNKNOWN, Index
 from ...org import load_tasks
 from ...org_markup import from_org_body
 from ...report import _idea_freshness_key
+from ...workflow import one_other_repos
 from .ideas import BUILD_SCHEMA, DETAIL_SCHEMA, LIST_SCHEMA, MAP_SCHEMA, map_roots
 
 log = logging.getLogger(__name__)
@@ -311,6 +312,7 @@ def _facts(cfg, task) -> dict:
     return idea_facts(cfg, task)
 
 
+@one_other_repos()                              # SPEC-0819: for every idea's next hint
 def build(cfg) -> dict:
     """The `nw.dashboard.ideas.build.v1` document: the list, the details and search texts by id."""
     if cfg.get("cache_dir"):

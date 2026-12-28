@@ -18,8 +18,9 @@ from .. import org as ORG
 from .. import specs as SP
 from ..identity import idea_heads
 from ..rules import INTERNAL_PROJECT
+from ..spec_children import OtherRepos
 from ..spec_links import link_value, split_ref
-from ..spec_scope import campaign_spec_path, is_internal_idea
+from ..spec_scope import campaign_spec_path, idea_project, is_internal_idea, owns_idea
 from ..specmeta import DECIDED_CHILD, epic_tally, open_remainders, sections, split_frontmatter
 from . import followups as FU
 from . import forecast as FC
@@ -472,22 +473,28 @@ def _parents(specs_dir, specs: dict, rows: dict, spec_keys: set, cfg=None,
             put(key, named, epic_id)
 
 
-def _unbuilt_ideas(cfg, epic_id: str, body: str, specs: dict) -> list[str]:
+def _unbuilt_ideas(cfg, epic_id: str, body: str, specs: dict,
+                   repos: OtherRepos) -> list[str]:
     """The ids of the epic's unfinished ideas, by `:EPIC:` or by a Breakdown line (SPEC-0737).
     An automatic review follow-up is no part of the epic's plan; an idea whose spec is decided
-    is finished."""
+    is finished. The spec is the one of the idea's own project (SPEC-0819)."""
     text = sections(body).get("Breakdown / sub-specs") or ""
     named = {SP.parse_breakdown_existing(item) for item in SP._bullet_items(text)}
 
-    def unfinished(task):
+    def status_of(task):
         spec = str(task.properties.get("SPEC") or "").strip()
-        status = str((specs.get(spec) or ({},))[0].get("status") or "")
-        return task.state in ("IDEA", "INCUBATE", "SPECCED") and status not in DECIDED_CHILD
+        if not spec:
+            return ""
+        project = idea_project(task)
+        if project in repos.own or owns_idea(cfg, task):
+            return str((specs.get(spec) or ({},))[0].get("status") or "")
+        return repos.status(project, spec)
 
     ids = {str(t.properties.get("ID") or t.id).upper() for t in Q._ideas(cfg)
-           if unfinished(t) and not FU.is_follow_up(t.heading or "")
+           if t.state in ("IDEA", "INCUBATE", "SPECCED") and not FU.is_follow_up(t.heading or "")
            and (link_value(t.properties, "EPIC") == epic_id
-                or str(t.properties.get("ID") or t.id).upper() in named)}
+                or str(t.properties.get("ID") or t.id).upper() in named)
+           and status_of(t) not in DECIDED_CHILD}
     return sorted(ids, key=lambda i: (len(i), i))
 
 
@@ -667,21 +674,27 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
     for row in rows.values():
         row["started"] = _started(row)
     parts = {}
-    for sid in spec_keys:
-        if rows[sid]["kind"] == "epic":
-            kids = [(k, str(fm.get("status") or "")) for k, (fm, _) in specs.items()
-                    if link_value(fm, "parent") == sid]
-            tally = epic_tally(s for _, s in kids)
-            open_scope = len(open_remainders(sid, specs, body_of))
-            parts[sid] = rows[sid]["parts"] = {
-                "finished": tally["delivered"], "rejected": tally["rejected"],
-                "total": tally["total"], "open_scope": open_scope,
-                "closable": bool(tally["total"]) and not tally["undecided"]
-                and not tally["all_rejected"] and not open_scope}
-            if parts[sid]["closable"] and (ids := _unbuilt_ideas(cfg, sid, body_of(sid), specs)):
-                parts[sid].update(closable=False, open_ideas=ids)       # SPEC-0737
-            rows[sid]["progress"] = _progress(
-                [(s, k in spec_keys and rows[k]["started"]) for k, s in kids])
+    epics = [sid for sid in spec_keys if rows[sid]["kind"] == "epic"]
+    repos = OtherRepos.load(cfg, INTERNAL_PROJECT) if epics else None      # SPEC-0819
+    for sid in epics:
+        kids = [(str(fm.get("status") or ""), k in spec_keys and rows[k]["started"])
+                for k, (fm, _) in specs.items() if link_value(fm, "parent") == sid]
+        for project, child, far in repos.children(sid):
+            status = str(far.get("status") or "")
+            live_row = rows.get(index.get((project, child)))
+            kids.append((status, status == "in-progress"
+                         or bool(live_row and live_row["started"])))
+        tally = epic_tally(s for s, _ in kids)
+        open_scope = len(open_remainders(sid, specs, body_of)) + len(repos.remainders(sid))
+        parts[sid] = rows[sid]["parts"] = {
+            "finished": tally["delivered"], "rejected": tally["rejected"],
+            "total": tally["total"], "open_scope": open_scope,
+            "closable": bool(tally["total"]) and not tally["undecided"]
+            and not tally["all_rejected"] and not open_scope}
+        if parts[sid]["closable"] and (
+                ids := _unbuilt_ideas(cfg, sid, body_of(sid), specs, repos)):
+            parts[sid].update(closable=False, open_ideas=ids)       # SPEC-0737
+        rows[sid]["progress"] = _progress(kids)
 
     _actions(cfg, rows.values())                        # after `needs`, `cycle` and `parts`
     for parent, kids in children.items():

@@ -11,6 +11,7 @@ from pathlib import Path
 import yaml
 
 from . import postmerge as PM
+from . import spec_children
 from .spec_links import link_value
 from .specmeta import (DECIDED_CHILD, epic_tally, open_remainders, read_spec_map, sections,
                        split_frontmatter)
@@ -66,13 +67,13 @@ def verify_spec(cfg, spec_id: str) -> dict:
     from .spec_scope import foreign_scope_path   # SPEC-0327: ids are per project
     hit = foreign_scope_path(cfg, spec_id)
     if hit:
-        return verify_spec_file(hit[0], specs_dir=hit[0].parent, spec_id=spec_id)
+        return verify_spec_file(hit[0], specs_dir=hit[0].parent, spec_id=spec_id, cfg=cfg)
     specs_dir = Path(_specs_dir(cfg))
     path = _find_spec(specs_dir, spec_id)
-    return verify_spec_file(path, specs_dir=specs_dir, spec_id=spec_id)
+    return verify_spec_file(path, specs_dir=specs_dir, spec_id=spec_id, cfg=cfg)
 
 
-def verify_spec_copy(path, spec_id: str) -> dict:
+def verify_spec_copy(path, spec_id: str, cfg=None) -> dict:
     """`nw spec verify <id> --file` (SPEC-0637): audit that copy, with its directory as
     `specs_dir`, never the registered one. Raises ValueError when the file is missing or its front
     matter `id` is another."""
@@ -86,14 +87,15 @@ def verify_spec_copy(path, spec_id: str) -> dict:
     found = (fm or {}).get("id")
     if str(found) != spec_id:
         raise ValueError(f"{path} is {found or 'no id'}, not {spec_id}")
-    return verify_spec_file(path, specs_dir=path.parent, spec_id=spec_id)
+    return verify_spec_file(path, specs_dir=path.parent, spec_id=spec_id, cfg=cfg)
 
 
-def verify_spec_file(path, *, specs_dir=None, spec_id: str | None = None) -> dict:
+def verify_spec_file(path, *, specs_dir=None, spec_id: str | None = None, cfg=None) -> dict:
     """The mechanical DoD audit for one spec file (SPEC-0175): same checks and payload as
     `verify_spec`, computed from a path — e.g. a spec inside a campaign worktree, or an
     outbound portable file. Epic-children checks need `specs_dir`; without it they are
-    skipped. Raises ValueError when the file is missing."""
+    skipped. With `cfg`, they also count the epic's children and open remainders in other
+    projects' repos (SPEC-0819). Raises ValueError when the file is missing."""
     path = Path(path)
     if not path.is_file():
         raise ValueError(f"spec file not found: {path}")
@@ -182,13 +184,23 @@ def verify_spec_file(path, *, specs_dir=None, spec_id: str | None = None) -> dic
         checks.append(_check("epic_breakdown", "skip", "no specs_dir given for children lookup"))
         checks.append(_check("epic_remainders", "skip", "no specs_dir given for children lookup"))
     elif kind == "epic":
-        children = _child_frontmatters(specs_dir, fm.get("id") or spec_id or "")
+        epic_id = str(fm.get("id") or spec_id or "")
+        project = repos = None
+        if cfg is not None:                          # SPEC-0819: other repos count too
+            project = spec_children.project_of(cfg, specs_dir)
+            if project is not None:
+                repos = spec_children.OtherRepos.load(cfg, project)
+        children = [(c.get("id"), c.get("status"))
+                    for c in _child_frontmatters(specs_dir, epic_id)]
+        if repos:
+            children += [(f"{name}/{sid}", far.get("status"))
+                         for name, sid, far in repos.children(epic_id)]
         incomplete = [
-            f"{c.get('id')}={c.get('status')}"
-            for c in children
-            if str(c.get("status") or "").lower() not in DECIDED_CHILD
+            f"{child}={child_status}"
+            for child, child_status in children
+            if str(child_status or "").lower() not in DECIDED_CHILD
         ]
-        tally = epic_tally(c.get("status") for c in children)
+        tally = epic_tally(child_status for _, child_status in children)
         if not children:
             checks.append(_check(
                 "epic_children", "warn",
@@ -226,16 +238,27 @@ def verify_spec_file(path, *, specs_dir=None, spec_id: str | None = None) -> dic
                 "epic_breakdown", "skip",
                 "no Breakdown checkboxes"))
 
-        epic_id = str(fm.get("id") or spec_id or "")
         specs = read_spec_map(sorted(specs_dir.glob("[0-9]*.md")))
         specs[epic_id] = (fm, body or "")           # the file being verified wins
         pairs = open_remainders(epic_id, specs)
+        if repos:
+            pairs += repos.remainders(epic_id)
         if pairs:
             checks.append(_check(
                 "epic_remainders", "fail" if status == "done" else "warn",
                 "open remainders: " + "; ".join(f"{sid}: {line}" for sid, line in pairs)))
         else:
             checks.append(_check("epic_remainders", "pass", "no open remainders"))
+
+        if cfg is not None and project is None:
+            checks.append(_check(
+                "epic_repos", "warn",
+                f"other repos not looked at: {specs_dir} is no registered "
+                "project's spec directory"))
+        elif repos and repos.unreadable:
+            checks.append(_check(
+                "epic_repos", "warn",
+                f"could not read: {', '.join(sorted(repos.unreadable))}"))
     else:
         checks.append(_check("epic_children", "skip", "not an epic"))
         checks.append(_check("epic_breakdown", "skip", "not an epic"))

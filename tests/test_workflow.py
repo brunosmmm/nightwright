@@ -4,10 +4,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from click.testing import CliRunner
+from identity_fixtures import Store
 
 from nightwright import org_write as W
+from nightwright import report as REP
+from nightwright.agentic.dashboard import ideas_build as IB
 from nightwright.cli import cli
 from nightwright.org import Task
+from nightwright.spec_children import OtherRepos
 from nightwright.workflow import next_step_for_idea
 
 pytestmark = pytest.mark.fast
@@ -331,3 +335,78 @@ def test_cli_next_shows_hint_and_ideas_does_not(tmp_path, monkeypatch):
         assert "nw idea log" in r_json.output           # …but the hint stays in JSON
     finally:
         console._width, console._height = prev_w, prev_h
+
+
+# ---- epics with children in other repos (SPEC-0819) --------------------------------------------
+
+TICKED = "## Breakdown / sub-specs\n\n- [x] all decided\n"
+LEFT = "## Split remainders\n\n- Later — the rest\n"
+
+
+def _far_epic(tmp_path, *far, status="done", body=TICKED):
+    """An epic SPEC-0001 with one child in another repo per `(status, body)` in `far`."""
+    store = Store(tmp_path)
+    store.spec("SPEC-0001", kind="epic", status=status, body=body)
+    for n, (child, text) in enumerate(far, 2):
+        store.spec(f"SPEC-{n:04d}", where=store.board / "docs" / "specs", status=child,
+                   body=text, parent="Meta-Tools/SPEC-0001")
+    return store
+
+
+def _hint(cfg):
+    return next_step_for_idea(cfg, _idea(state="PROMOTED", is_done=True,
+                                         properties={"ID": "IDEA-003", "SPEC": "SPEC-0001"}))
+
+
+@pytest.mark.parametrize("epic_status", ["accepted", "done"])
+@pytest.mark.parametrize("far, want", [
+    ((("done", ""), ("superseded", "")), "nw tasks"),
+    ((("done", ""), ("accepted", "")), "/nw-rework IDEA-003"),
+    ((("done", LEFT),), "/nw-rework IDEA-003"),
+    ((("rejected", ""),), "/nw-rework IDEA-003"),
+    ((), "/nw-rework IDEA-003"),                  # Breakdown ticked but no children anywhere
+])
+def test_next_epic_counts_other_repo_children(tmp_path, epic_status, far, want):
+    assert _hint(_far_epic(tmp_path, *far, status=epic_status).cfg) == want
+
+
+@pytest.mark.parametrize("decided_by", ["box", "child"])
+def test_next_reads_no_other_repo_when_local_facts_decide(tmp_path, monkeypatch, decided_by):
+    body = TICKED + "- [ ] open\n" if decided_by == "box" else TICKED
+    store = _far_epic(tmp_path, body=body)
+    if decided_by == "child":
+        store.spec("SPEC-0009", status="accepted", parent="SPEC-0001")
+
+    def load(*_):
+        raise AssertionError("other repos read")
+
+    monkeypatch.setattr(OtherRepos, "load", load)
+    assert _hint(store.cfg) == "/nw-rework IDEA-003"
+
+
+@pytest.mark.parametrize("listing", [
+    lambda cfg: REP.collect_next_rows(cfg),
+    lambda cfg: REP.collect_idea_rows(cfg),
+    lambda cfg: REP.next_ideas(cfg),
+    lambda cfg: REP.next_ideas(cfg, as_json=True),
+    lambda cfg: REP.ideas(cfg, as_json=True),
+    lambda cfg: IB.build(cfg),
+], ids=["next-rows", "idea-rows", "next", "next-json", "ideas-json", "dashboard"])
+def test_one_pass_loads_the_other_repos_once(tmp_path, monkeypatch, listing):
+    store = _far_epic(tmp_path, ("done", ""))
+    store.spec("SPEC-0007", kind="epic", status="done", body=TICKED)
+    (store.org / "ideas.org").write_text("#+TODO: IDEA INCUBATE SPECCED | PROMOTED DROPPED\n")
+    store.idea("IDEA-3", state="SPECCED", spec="SPEC-0001")
+    store.idea("IDEA-4", state="SPECCED", spec="SPEC-0007")
+    store.cfg.update(timezone="UTC", _tz=ZoneInfo("UTC"))
+    real, loads = OtherRepos.load, []
+
+    def load(cfg, project):
+        loads.append(project)
+        return real(cfg, project)
+
+    monkeypatch.setattr(OtherRepos, "load", load)
+    listing(store.cfg)
+    assert loads == ["Meta-Tools"]
+    listing(store.cfg)                              # nothing is kept across passes
+    assert loads == ["Meta-Tools", "Meta-Tools"]

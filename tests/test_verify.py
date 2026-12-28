@@ -1,10 +1,13 @@
 """SPEC-0117: nw spec verify mechanical DoD audit."""
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from identity_fixtures import Store
 
+from nightwright import verify as V
 from nightwright.cli import cli
 from nightwright.verify import verify_spec
 
@@ -165,3 +168,127 @@ def test_cli_verify_file_audits_that_copy(cfg_specs, monkeypatch, tmp_path):
     assert r.exit_code == 1 and "spec file not found" in r.output
     r = run("SPEC-9008", "--file", str(copy))
     assert r.exit_code == 1 and "not SPEC-9008" in r.output
+
+
+# ---- children in other repos (SPEC-0819) -------------------------------------------------------
+
+PLAN = "## Test plan\n\nt\n"
+LEFT = PLAN + "\n## Split remainders\n\n- Later — the rest\n"
+
+
+@pytest.fixture
+def store(tmp_path):
+    return Store(tmp_path)
+
+
+def _epic(store, status="done"):
+    return store.spec("SPEC-0001", kind="epic", status=status, body=PLAN)
+
+
+def _far(store, sid, status="done", body=""):
+    return store.spec(sid, where=store.board / "docs" / "specs", status=status, body=body,
+                      parent="Meta-Tools/SPEC-0001")
+
+
+def _checks(report):
+    return {c["name"]: c for c in report["checks"]}
+
+
+@pytest.mark.parametrize("status, severity", [("done", "fail"), ("accepted", "warn")])
+def test_verify_other_repo_unfinished_child_and_remainder(store, status, severity):
+    _epic(store, status)
+    _far(store, "SPEC-0002", status="accepted")
+    _far(store, "SPEC-0003", body=LEFT)
+    report = verify_spec(store.cfg, "SPEC-0001")
+    checks = _checks(report)
+    assert checks["epic_children"]["status"] == severity
+    assert checks["epic_children"]["detail"] == "unfinished children: boardwright/SPEC-0002=accepted"
+    assert checks["epic_remainders"]["status"] == severity
+    assert "boardwright/SPEC-0003: - Later — the rest" in checks["epic_remainders"]["detail"]
+    assert report["ok"] is (severity == "warn")
+
+
+def test_verify_tally_counts_other_repo_children(store):
+    _epic(store)
+    store.spec("SPEC-0004", status="done", parent="SPEC-0001")
+    _far(store, "SPEC-0002")
+    _far(store, "SPEC-0003", status="rejected")
+    check = _checks(verify_spec(store.cfg, "SPEC-0001"))["epic_children"]
+    assert check == {"name": "epic_children", "status": "pass",
+                     "detail": "3 children decided (2 delivered, 1 rejected)"}
+
+
+@pytest.mark.parametrize("child, want", [("done", ("pass", "1 children decided")),
+                                         ("rejected", ("fail", "every child was rejected"))])
+def test_verify_epic_with_other_repo_children_only(store, child, want):
+    _epic(store)
+    _far(store, "SPEC-0002", status=child)
+    check = _checks(verify_spec(store.cfg, "SPEC-0001"))["epic_children"]
+    assert check["status"] == want[0] and check["detail"].startswith(want[1])
+
+
+def test_verify_epic_repos_names_what_was_not_read(store, tmp_path):
+    path = _epic(store)
+    _far(store, "SPEC-0002")
+    clean = verify_spec(store.cfg, "SPEC-0001")
+    assert clean["ok"] and "epic_repos" not in _checks(clean)
+
+    store.cfg["outbox_targets"]["gone"] = {"repo_path": str(tmp_path / "nowhere")}
+    store.cfg["outbox_targets"]["lost"] = {"repo_path": str(tmp_path / "nowhere-else")}
+    report = verify_spec(store.cfg, "SPEC-0001")
+    assert _checks(report)["epic_repos"] == {
+        "name": "epic_repos", "status": "warn", "detail": "could not read: gone, lost"}
+    assert report["ok"] is True
+
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    copy = loose / path.name
+    copy.write_text(path.read_text())
+    report = V.verify_spec_copy(copy, "SPEC-0001", store.cfg)
+    check = _checks(report)["epic_repos"]
+    assert check["status"] == "warn" and str(loose) in check["detail"]
+    assert "no registered project" in check["detail"]
+
+
+def test_verify_without_cfg_or_for_a_feature_is_unchanged(store, tmp_path):
+    path = _epic(store)
+    _far(store, "SPEC-0002", status="accepted")
+    checks = _checks(V.verify_spec_file(path, specs_dir=path.parent))
+    assert checks["epic_children"]["detail"] == "epic has no parent: children on disk"
+    assert "epic_repos" not in checks
+    store.cfg["outbox_targets"]["gone"] = {"repo_path": str(tmp_path / "nowhere")}
+    feature = store.spec("SPEC-0005", body=PLAN)
+    assert "epic_repos" not in _checks(V.verify_spec_file(feature, specs_dir=feature.parent,
+                                                          cfg=store.cfg))
+    assert "epic_repos" not in _checks(V.verify_spec_file(path, cfg=store.cfg))
+
+
+def test_verify_from_a_linked_worktree_reads_other_repos(store, tmp_path, monkeypatch):
+    _epic(store)
+    _far(store, "SPEC-0002", status="accepted")
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(store.repo), "-c", "user.email=t@example.com",
+                        "-c", "user.name=t", *args], check=True, capture_output=True)
+
+    wt = tmp_path / "wt"
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-q", "-m", "c")
+    git("worktree", "add", "-q", "-b", "side", str(wt))
+    copy = wt / "docs" / "specs" / "0001-s.md"
+
+    in_wt = {**store.cfg, "specs_dir": str(wt / "docs" / "specs")}
+    for report in (verify_spec(in_wt, "SPEC-0001"),
+                   V.verify_spec_copy(copy, "SPEC-0001", store.cfg)):
+        checks = _checks(report)
+        assert "boardwright/SPEC-0002" in checks["epic_children"]["detail"]
+        assert "epic_repos" not in checks
+
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: store.cfg)
+    for extra in ((), ("--file", str(copy))):
+        r = CliRunner().invoke(cli, ["spec", "verify", "SPEC-0001", "--json", *extra])
+        assert r.exit_code == 0, r.output
+        data = json.loads(r.output)
+        assert data["path"].endswith("0001-s.md") and data["ok"] is False
+        assert "boardwright/SPEC-0002" in _checks(data)["epic_children"]["detail"]

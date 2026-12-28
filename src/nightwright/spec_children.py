@@ -1,7 +1,8 @@
 """SPEC-0813: an epic's children that sit in other projects' repos.
 
 A spec names such an epic with `parent: <Project>/<id>` (SPEC-0807). This reads the specs of every
-other registered project's checkout, from its main working tree. `tools/spec_lint.py` imports it.
+other registered project's checkout, from its main working tree. `tools/spec_lint.py` imports it,
+and so do `nw spec verify`, the next hints and the Roadmap (SPEC-0819).
 A bad file or config is never raised: the project is listed in `unreadable`. A missing dependency
 (ImportError) is raised, so the caller can say why nothing was read."""
 import os
@@ -90,7 +91,9 @@ class OtherRepos:
         self.project = project
         self.read: set = set()                  # names whose spec directory was read in full
         self.unreadable: set = set()
+        self.own: set = set()                   # other names of the epic project's directory
         self._specs: dict = {}                  # name -> `_read` of its directory, once each
+        self._holder: dict = {}                 # name -> the `_specs` name of its directory
 
     @classmethod
     def load(cls, cfg, project):
@@ -106,6 +109,7 @@ class OtherRepos:
         except Exception:                       # noqa: BLE001 - nothing to skip
             own = None
         found = {own: True} if own else {}      # directory -> read, False: unreadable, None: gone
+        holders: dict = {}                      # directory -> the name that holds its specs
         for name in names:
             try:
                 directory, readable = _directory(cfg, name)
@@ -123,12 +127,23 @@ class OtherRepos:
                         found[directory] = None if specs is None else True
                         if specs:
                             repos._specs[name] = specs
+                            holders[directory] = name
                 readable = found[directory] is not False
                 if found[directory]:
                     repos.read.add(name)
+                    if directory in holders:
+                        repos._holder[name] = holders[directory]
+                if directory == own and name != project:
+                    repos.own.add(name)
             if not readable:
                 repos.unreadable.add(name)
         return repos
+
+    def status(self, project, spec_id) -> str:
+        """The `status` of a spec as read for `project`, under any name of its directory; "" when
+        the project was not read or has no such spec."""
+        specs = self._specs.get(self._holder.get(project), {})
+        return str(specs.get(spec_id, ({},))[0].get("status") or "")
 
     def children(self, epic_id) -> list:
         """`(project, spec id, front matter)` of each spec whose `parent` is the qualified id."""

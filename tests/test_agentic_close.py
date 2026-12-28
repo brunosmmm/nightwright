@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from identity_fixtures import Store
 
 from nightwright import verify as V
 from nightwright.agentic import close as CL
@@ -955,3 +956,54 @@ def test_raising_record_merge_leaves_the_close_merged_with_a_finding(world, monk
     assert [f["title"] for f in finds] == ["cadence merge not recorded"]
     assert finds[0]["gate"] == "cadence" and finds[0]["severity"] == "minor"
     assert _cadence_state(world)["jobs"]["full"]["merges_since"] == 1
+
+
+# ---- children in other repos (SPEC-0819) -------------------------------------------------------
+
+def _far_epic(tmp_path, *, child="done", remainder=False):
+    store = Store(tmp_path / "far")
+    plan = "## Test plan\n\nt\n"
+    store.spec("SPEC-0001", kind="epic", status="done", body=plan)
+    store.spec("SPEC-0002", where=store.board / "docs" / "specs", status=child,
+               parent="Meta-Tools/SPEC-0001",
+               body="## Split remainders\n\n- Later — the rest\n" if remainder else "")
+    return store
+
+
+def _dod(store, cfg):
+    return CL.spec_dod(store.repo, "docs/specs/0001-s.md", None, (), cfg)
+
+
+@pytest.mark.parametrize("kw, check", [
+    ({"child": "accepted"}, "epic_children: unfinished children: boardwright/SPEC-0002=accepted"),
+    ({"remainder": True}, "epic_remainders: open remainders: boardwright/SPEC-0002"),
+])
+def test_spec_dod_counts_other_repos(tmp_path, kw, check):
+    store = _far_epic(tmp_path, **kw)
+    ok, gate = _dod(store, store.cfg)
+    assert not ok and gate["name"] == "spec-dod" and check in gate["tail"]
+    assert "epic_repos" not in gate["tail"]
+    assert _dod(store, None) == (True, None)          # without a config, same-repo only
+
+
+def test_spec_dod_names_unreadable_projects_only_when_it_fails(tmp_path):
+    store = _far_epic(tmp_path)
+    for name in ("gone", "lost"):
+        store.cfg["outbox_targets"][name] = {"repo_path": str(tmp_path / name)}
+    assert _dod(store, store.cfg) == (True, None)
+    store.spec("SPEC-0003", status="accepted", parent="SPEC-0001")
+    ok, gate = _dod(store, store.cfg)
+    assert not ok and "epic_repos: could not read: gone, lost" in gate["tail"]
+
+
+def test_close_passes_its_config_to_spec_dod(world, monkeypatch):
+    seen = []
+
+    def stub(*args):
+        seen.append(args)
+        return False, CL._dod_gate(["stop here"])
+
+    monkeypatch.setattr(CL, "spec_dod", stub)
+    out = CL.close_campaign(world["cfg"], world["state"], _pcfg(world))
+    assert out.next_state == "TRIAGING"
+    assert len(seen) == 1 and seen[0][4] is world["cfg"]

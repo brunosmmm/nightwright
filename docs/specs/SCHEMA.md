@@ -321,8 +321,12 @@ A large feature is modeled as an **epic** plus **child** specs:
 - **Children in other repos** ([SPEC-0813](./0813-count-children-in-other-repos-when-an-epic-closes.md)):
   the done rule and the ledger rollup of `tools/spec_lint.py` also read the main working tree of
   every other registered project (this needs `nightwright` importable and the checkout to be a
-  registered project). `nw spec verify`, the next hints and the dashboard tallies still count
-  same-repo children only.
+  registered project). `nw spec verify`, the campaign close audit, the next hints and the
+  dashboard tallies count other-repo children and remainders too
+  ([SPEC-0819](./0819-count-other-repo-children-in-verify-next-hints.md)); verify and the close
+  audit fail a `done` epic on an unfinished one or an open remainder, whether or not the change
+  closes it; verify warns (`epic_repos`) about what it could not read, and a failing close audit
+  names it; and an idea's `:SPEC:` is looked up in the specs of the idea's own project.
   - *Done rule:* an unfinished other-repo child and an open split remainder from another repo count,
     named `<Project>/<id>`, and `every child was rejected` is judged over all repos. They are errors
     only in the change that closes the epic (the merge base has no `done` status for it) and
