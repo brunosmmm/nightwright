@@ -281,8 +281,8 @@ resume the campaign.
 
 ## Split remainders
 
-- Count children in other repos when an epic closes — the done rule and ledger rollup of `tools/spec_lint.py`, the dashboard's epic tally and closable mark, `nw spec verify` and the next hints see only same-repo children; count qualified-parent children wherever the other repos can be read (needs: this)
-- Accept a qualified parent in other repos' linters — widen the `parent` pattern in `docs/specs/spec.schema.json` and make rules 6 and 7 of `tools/spec_lint.py` skip a qualified value in each project that carries its own copy, boardwright first if it has one by then (needs: this)
+- IDEA-1970 — Count children in other repos when an epic closes — the done rule and ledger rollup of `tools/spec_lint.py`, the dashboard's epic tally and closable mark, `nw spec verify` and the next hints see only same-repo children; count qualified-parent children wherever the other repos can be read (needs: this)
+- IDEA-1971 — Accept a qualified parent in other repos' linters — widen the `parent` pattern in `docs/specs/spec.schema.json` and make rules 6 and 7 of `tools/spec_lint.py` skip a qualified value in each project that carries its own copy, boardwright first if it has one by then (needs: this)
 
 ## Post-merge checks
 
