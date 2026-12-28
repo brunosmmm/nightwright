@@ -55,9 +55,9 @@ prompt. A key file that needs no passphrase, a public repository and a local rem
 A key that only an agent can use is therefore not tried in the background.
 
 A refused sign-in is remembered for the repository and remote. No further background call is made
-to it until the configuration or the remote changes, or the human acts (a manual run or an
-unpark). If the human fetches the branch, the daily check tests that ref and main status says how
-old it is.
+to it until the configuration or the remote changes, or the human acts (a manual run or a resume
+the human runs). If the human fetches the branch, the daily check tests that ref and main status
+says how old it is.
 
 One setting, `agentic.background_git.use_key_store` (default `false`), lets background git use the
 SSH agent and credential helpers. It exists because without it a user whose key lives only in an
@@ -145,8 +145,10 @@ rejected push) keep today's handling and retries.
 
 A refusal is written to `<agentic>/signin/<key>.<access>.json`, where `key` is derived from the
 repository root and remote name and `access` is `read` or `write`:
-`{root, remote, host, at, detail, config}`. A `read` record blocks reads and writes of that remote;
-a `write` record blocks only pushes. A blocked background call raises `git_net.SignInBlocked` (a
+`{root, remote, host, at, detail, config}`. `access` is `write` only when a push is refused
+permission after signing in (`returned error: 403`, `Permission to … denied`). Every other refusal,
+on a fetch or a push, is `read`. A `read` record blocks reads and writes of that remote; a `write`
+record blocks only pushes. A blocked background call raises `git_net.SignInBlocked` (a
 `GitError`) without starting git or ssh. One journal line `git_signin_failed` is written when the
 record is created.
 
@@ -154,8 +156,15 @@ record is created.
 `core.sshCommand`, `credential.*` and `url.*`; `.nw/project.yaml`; the size and time of
 `~/.ssh/config`; and `agentic.background_git`. All are read locally. A blocked call whose
 fingerprint differs removes the record and proceeds. A record is also removed by a successful
-foreground call, and by `nw queue unpark` for the repository of the unparked item, which allows one
-new background attempt under the same no-prompt rules.
+foreground call.
+
+A resume by the human removes the records of the resumed campaign's repository, which allows one
+new background attempt under the same no-prompt rules. That is `nw queue resume --yes` when the
+actor is `human` (`--by`, else `NW_MAILBOX_ADDR`, else `human`), and the resume of the dashboard's
+parked page and of the terminal app. A resume by the conductor or a steward, by the queue itself,
+by an applied automatic answer (`park_apply.py`) or by a federation peer (`federation_actions.py`)
+removes nothing, and neither does a dry run. The removal therefore belongs to the three human
+callers: `by="human"` alone does not show it, since the federation action passes it too.
 
 Callers keep their present failure handling, with the message "could not sign in to GitHub in the
 background" and how to fix it (a key usable without an agent, or `use_key_store`). `GitHub` is used
@@ -165,7 +174,13 @@ remainders treat `SignInBlocked` as nothing to do and journal nothing more.
 
 ### Testing what the human fetched
 
-While a `read` record exists, `sentinel.fetch_wanted` is false. A fetch by the human is **evidence**
+While a `read` record exists whose `config` fingerprint equals the current one,
+`sentinel.fetch_wanted` is false. When the fingerprint differs, `fetch_wanted` applies its normal
+rules, without the one-attempt-an-hour limit (it removes nothing itself); the fetch it starts
+removes the record and proceeds. So a project that only the daily check touches is tried again
+after a change.
+
+A fetch by the human is **evidence**
 when, after the record's `at`, either the reflog of `refs/remotes/<remote>/<base>` has a new entry,
 or `FETCH_HEAD` was written and names `<base>` with the commit at that ref's tip. Both are read from
 files. The fetch time is the newest such time.
@@ -225,9 +240,11 @@ remote, reading or writing, what git said, when).
       local-path fetches, and a test fails when one does.
 - [ ] After a refused sign-in, later runner ticks start no git or ssh network process for that
       remote, however much time passes; a network failure is still retried after an hour.
-- [ ] A change of the remote URL or of the configuration, a successful manual run and an unpark each
-      allow a new attempt.
-- [ ] A refused push does not block fetching.
+- [ ] A change of the remote URL or of the configuration, a successful manual run and a
+      `nw queue resume` by the human each allow a new attempt, also for a project that only the
+      daily check touches; a resume by the conductor or a steward does not.
+- [ ] A push refused for lack of permission does not block fetching; a sign-in refused during a push
+      does.
 - [ ] A campaign open blocked this way parks with a detail that says nw could not sign in and how to
       fix it.
 - [ ] After the human fetches the branch, the daily check tests the fetched commit without any
@@ -249,11 +266,16 @@ remote, reading or writing, what git said, when).
   real agent. It asserts the environment and options for all four functions, the user's
   `core.sshCommand`, the not-tried cases, `use_key_store`, the classification (refusal against
   network failure and timeout), the read and write records, each way a record is removed, and that
-  only `git_net.py` and the named local fetches contact a remote (a scan of `agentic/*.py`).
+  only `git_net.py` and the named local fetches contact a remote (a scan of `agentic/*.py`). For
+  pushes it asserts that `agent refused operation` writes a `read` record and no later fetch starts,
+  and that `Permission to … denied` writes a `write` record and a fetch still runs.
 - `tests/test_daily_main_check.py`: a refused fetch is not repeated after `FETCH_S`; a simulated
   human fetch (local bare remote, then `git fetch` in the test) makes the check run on that commit
   with no nw fetch; the manual commands fetch in the foreground; a blocked campaign open parks with
-  the sign-in detail.
+  the sign-in detail; after a refusal, changing the remote URL makes the next tick fetch again with
+  no campaign or manual run; `nw queue resume --yes` by the human, the dashboard's resume and the
+  terminal app's resume remove the record, while a resume by the conductor or a steward, an applied
+  automatic answer and a federation action leave it.
 - `tests/test_main_state.py`: every row of the status table, the `signin` and `fetched_at` keys, the
   `nw queue main-status` text, the watermark moving on a human fetch, and that `home.js` `mainRow`
   renders both keys.
