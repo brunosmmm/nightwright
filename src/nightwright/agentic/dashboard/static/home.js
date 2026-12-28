@@ -877,7 +877,10 @@ function createHome(h) {
     if (passing === rows.length) {
       return fact("", [el("span", "gd", "\u2713"), text(" main: " + passing + " passing")]);
     }
-    return fact("", text("main: " + passing + " passing, " + (rows.length - passing) + " not checked"));
+    var checking = rows.filter(function (r) { return r.state === "checking"; }).length;
+    var rest = rows.length - passing - checking;
+    return fact("", text("main: " + passing + " passing" + (checking ? ", " + checking + " checking" : "")
+      + (rest ? ", " + rest + " not checked" : "")));
   }
   /* what is being done about a failing main: the first that applies */
   function fixLine(r) {

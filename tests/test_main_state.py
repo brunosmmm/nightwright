@@ -3,6 +3,8 @@ import fcntl
 import json
 import os
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -401,12 +403,12 @@ def test_the_watermark_of_a_missing_data_dir_reads_no_project(cfg, tmp_path, mon
 # ---- checking now (AC5) --------------------------------------------------------------------
 
 def _files(cfg):
-    from pathlib import Path
     return {str(p): p.read_bytes() for p in Path(cfg["data_dir"]).rglob("*") if p.is_file()}
 
 
 def test_checking_while_the_lock_is_held_and_not_after(cfg, tmp_path, monkeypatch):
     _repo(cfg, tmp_path)
+    _record_job(cfg, "detached", project="other")
     with SN.run_lock(cfg, PROJECT):
         before = _files(cfg)
 
@@ -414,6 +416,7 @@ def test_checking_while_the_lock_is_held_and_not_after(cfg, tmp_path, monkeypatc
             raise AssertionError("statuses took a lock")
         monkeypatch.setattr(fcntl, "flock", no_lock)
         assert _row(cfg)["state"] == "checking"
+        assert ("held", f"{PROJECT}.lock") in MS.signature(cfg)
         assert _files(cfg) == before
         monkeypatch.undo()
     assert SN._holder(SN._side(cfg, PROJECT, ".lock")) == ""
@@ -426,24 +429,120 @@ def test_reading_without_records_writes_nothing(cfg, tmp_path):
     assert _files(cfg) == {}
 
 
-@pytest.mark.parametrize("text", ["999999999", "0", "-1", "garbage", "9" * 30])
+def _lock_file(cfg, text, name=PROJECT):
+    path = SN._side(cfg, name, ".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text if isinstance(text, bytes) else text.encode())
+    return path
+
+
+@pytest.mark.parametrize("text", ["", "999999999", "0", "-1", "garbage", "9" * 30, b"\xff\xfe"])
 def test_a_stale_or_unusable_lock_file_is_not_a_run(cfg, text):
-    path = SN._side(cfg, PROJECT, ".lock")
-    path.parent.mkdir(parents=True)
-    path.write_text(text)
+    _lock_file(cfg, text)
     assert MS.checking(cfg, PROJECT) is False
-    path.write_text(f"{os.getpid()}\n")
+    assert not any(e[0] == "held" for e in MS.signature(cfg))
+
+
+def test_a_live_process_that_holds_no_lock_on_the_file_is_not_a_run(cfg):
+    """SPEC-0860 AC1."""
+    assert MS.checking(cfg, PROJECT) is False           # no lock file
+    _lock_file(cfg, f"{os.getpid()}\n")
+    assert MS.checking(cfg, PROJECT) is False
+    with SN.run_lock(cfg, "other"):
+        assert MS.checking(cfg, "other") is True
+        assert MS.checking(cfg, PROJECT) is False
+
+
+_HOLDER = """import json, sys
+from nightwright.agentic import sentinel as SN
+with SN.run_lock(json.loads(sys.argv[1]), sys.argv[2]):
+    print("held", flush=True)
+    sys.stdin.read()
+"""
+
+
+@pytest.fixture
+def holder(cfg):
+    """A child process that holds the run lock of the project until it is killed."""
+    env = {**os.environ, "PYTHONPATH": str(Path(SN.__file__).parents[2])}
+    child = subprocess.Popen([sys.executable, "-c", _HOLDER, json.dumps(cfg), PROJECT],
+                             env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline() == "held\n"
+        yield child
+    finally:
+        child.kill()
+        child.communicate()
+
+
+def test_a_killed_holder_is_not_a_run_and_moves_the_watermark(cfg, holder):
+    """SPEC-0860 AC2 and AC6: the kill changes no file."""
+    path = SN._side(cfg, PROJECT, ".lock")
     assert MS.checking(cfg, PROJECT) is True
+    before, seen, stat = _files(cfg), MS.signature(cfg), os.stat(path)
+    assert MS.signature(cfg) == seen
+    holder.kill()
+    holder.wait()
+    assert _files(cfg) == before and os.stat(path).st_mtime_ns == stat.st_mtime_ns
+    assert SN._holder(path) == str(holder.pid)
+    assert MS.checking(cfg, PROJECT) is False
+    assert MS.signature(cfg) != seen
 
 
-def test_a_standalone_remote_job_is_a_run(cfg):
-    job = f"sentinel-{PROJECT}-gate-001-t1"
-    RJ.path(cfg, job).parent.mkdir(parents=True)
+@pytest.mark.parametrize("line,held", [
+    ("1: FLOCK  ADVISORY  WRITE {pid} fe:ff:{ino} 0 EOF", True),        # another device
+    ("1: -> FLOCK  ADVISORY  WRITE {pid} fe:ff:{ino} 0 EOF", False),    # only waiting
+    ("1: POSIX  ADVISORY  WRITE {pid} fe:ff:{ino} 0 EOF", False),
+    ("1: FLOCK  ADVISORY  WRITE 1{pid} fe:ff:{ino} 0 EOF", False),
+    ("1: FLOCK  ADVISORY  WRITE {pid} fe:ff:1{ino} 0 EOF", False),
+    ("1: FLOCK", False),
+    ("", False),
+], ids=["other-device", "waiting", "posix", "other-pid", "other-inode", "short", "empty"])
+def test_the_lock_table_is_matched_by_pid_and_inode(cfg, tmp_path, monkeypatch, line, held):
+    """SPEC-0860 AC3."""
+    path = _lock_file(cfg, "4321\n")
+    table = tmp_path / "locks"
+    table.write_text(line.format(pid=4321, ino=os.stat(path).st_ino) + "\n")
+    monkeypatch.setattr(MS, "LOCKS", table)
+    assert MS.checking(cfg, PROJECT) is held
+
+
+def test_an_unreadable_lock_table_holds_no_lock(cfg, tmp_path, monkeypatch):
+    """SPEC-0860 AC3: the state falls to the next one, with no error."""
+    _repo(cfg, tmp_path)
+    monkeypatch.setattr(MS, "LOCKS", tmp_path / "no-table")
+    with SN.run_lock(cfg, PROJECT):
+        assert MS.checking(cfg, PROJECT) is False
+        assert _state(_row(cfg)) == ("never", None, None)
+        assert not any(e[0] == "held" for e in MS.signature(cfg))
+
+
+def _record_job(cfg, state, project=PROJECT):
+    job = f"sentinel-{project}-gate-001-t1"
+    RJ.path(cfg, job).parent.mkdir(parents=True, exist_ok=True)
     RJ.path(cfg, job).write_text(json.dumps(
-        {"schema": RJ.SCHEMA, "job_id": job, "kind": "standalone", "project": PROJECT}))
-    assert MS.checking(cfg, PROJECT) is True and MS.checking(cfg, "other") is False
+        {"schema": RJ.SCHEMA, "job_id": job, "kind": "standalone", "project": project,
+         **({} if state is None else {"state": state})}))
+    return job
+
+
+@pytest.mark.parametrize("state", [*RJ.STATES, None])
+def test_a_standalone_remote_job_is_a_run_only_while_live(cfg, state):
+    """SPEC-0860 AC4."""
+    job = _record_job(cfg, state)
+    assert MS.checking(cfg, PROJECT) is (state in RJ.LIVE)
+    assert MS.checking(cfg, "other") is False
+    assert (("job", job) in MS.signature(cfg)) is (state in RJ.LIVE)
     RJ.path(cfg, job).unlink()
     assert MS.checking(cfg, PROJECT) is False
+
+
+def test_a_finished_job_moves_the_watermark(cfg):
+    """SPEC-0860 AC6."""
+    _record_job(cfg, "attached")
+    seen = MS.signature(cfg)
+    _record_job(cfg, "done")
+    assert MS.signature(cfg) != seen
 
 
 # ---- the merge record (AC4) ----------------------------------------------------------------

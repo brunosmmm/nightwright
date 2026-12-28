@@ -35,6 +35,7 @@ WORDS = {"failing": "failing", "not_checked": "not checked", "never": "never che
 ORDER = ("failing", "not_checked", "never", "not_set_up", "checking", "passing")
 _SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 _WATCHED: dict = {}     # agentic dir -> the ref and config files the last `statuses` read
+LOCKS = Path("/proc/locks")             # SPEC-0860: the kernel's table of file locks
 
 
 def record_path(cfg, project) -> Path:
@@ -122,7 +123,8 @@ def _tip(root, base, watch: set) -> str:
 
 def signature(cfg) -> tuple:
     """A cheap change signal for what `statuses` reads: the records, and the ref and config
-    files of its last call. A commit made outside the queue moves it."""
+    files of its last call. A commit made outside the queue moves it. A lock holder that dies
+    changes no file, so it also covers the held run locks and the live standalone jobs."""
     base = store.agentic_dir(cfg)
     if str(base) not in _WATCHED and Path(cfg["data_dir"]).is_dir():
         # the dashboard takes the watermark before its first build: list the same files both times
@@ -140,6 +142,9 @@ def signature(cfg) -> tuple:
             out.append((str(p), st.st_ino, st.st_size, st.st_mtime_ns))
         except OSError:
             out.append((str(p), None))
+    locks = _held_locks()
+    out += [("held", p.name) for p in sorted(base.glob("sentinel/*.lock")) if _is_held(p, locks)]
+    out += [("job", r["job_id"]) for r in _live_jobs(cfg)]
     return tuple(out)
 
 
@@ -159,20 +164,33 @@ def _config(cfg, project, watch: set) -> tuple[dict | None, str | None]:
     return pcfg, None if P.gates_for(pcfg, "close") else NO_TESTS
 
 
+def _held_locks() -> set:
+    """`(pid, inode)` of every held `flock`, as text; empty when the table cannot be read. By
+    inode, not device: on btrfs `stat` and `/proc/locks` give different device numbers."""
+    fields = (line.split() for line in _text(LOCKS).splitlines())
+    # `1: FLOCK ADVISORY WRITE <pid> <major>:<minor>:<inode> 0 EOF`; a waiter has `->` second
+    return {(f[4], f[5].rsplit(":", 1)[-1]) for f in fields if len(f) > 5 and f[1] == "FLOCK"}
+
+
+def _is_held(path: Path, locks: set) -> bool:
+    """The process named in `path` holds the lock on that very file."""
+    try:
+        inode = os.stat(path).st_ino
+    except OSError:
+        return False
+    return (_text(path).strip(), str(inode)) in locks
+
+
+def _live_jobs(cfg, project=None) -> list[dict]:
+    return [r for r in RJ.standalone(cfg, project) if r.get("state") in RJ.LIVE]
+
+
 def checking(cfg, project) -> bool:
-    """A sentinel or cadence run of `project` is going on: its run lock names a live process, or
-    it has a standalone remote job. Only reads; taking the lock to probe it could make the
-    runner's own run fail with `Busy`."""
-    pid = SN._holder(SN._side(cfg, project, ".lock"))
-    if pid.isdigit() and int(pid) > 0:
-        try:
-            os.kill(int(pid), 0)
-            return True
-        except PermissionError:
-            return True
-        except (OSError, OverflowError):
-            pass
-    return bool(RJ.standalone(cfg, project))
+    """A sentinel or cadence run of `project` is going on: the process its run lock names holds
+    that lock, or it has a live standalone remote job. Only reads; taking the lock to probe it
+    could make the runner's own run fail with `Busy`."""
+    return _is_held(SN._side(cfg, project, ".lock"), _held_locks()) \
+        or bool(_live_jobs(cfg, project))
 
 
 def _episode_fields(cfg, project, red: dict, pcfg) -> dict:

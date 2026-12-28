@@ -2,7 +2,7 @@
 id: SPEC-0860
 title: "Main status says 'checking now' only while a check really runs, and the strip counts it"
 short_title: "True 'checking now'"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -110,21 +110,21 @@ change.
 
 ## Acceptance criteria
 
-- [ ] AC1: A lock file that names a live process which holds no lock on it does not give
+- [x] AC1: A lock file that names a live process which holds no lock on it does not give
       `checking`, also when that process holds the run lock of another project.
-- [ ] AC2: A project reads `checking` while a process holds its run lock, and no longer after the
+- [x] AC2: A project reads `checking` while a process holds its run lock, and no longer after the
       lock is released or the holder is killed with its id left in the file.
-- [ ] AC3: A held lock is recognised when `/proc/locks` reports another device number than `stat`,
+- [x] AC3: A held lock is recognised when `/proc/locks` reports another device number than `stat`,
       a waiting `->` line does not count, and an unreadable lock table gives no `checking` from
       the lock and no error.
-- [ ] AC4: A standalone remote job gives `checking` in each live state and in no final state.
-- [ ] AC5: Reading the state and the watermark takes no lock and writes nothing to the run lock
+- [x] AC4: A standalone remote job gives `checking` in each live state and in no final state.
+- [x] AC5: Reading the state and the watermark takes no lock and writes nothing to the run lock
       files or job records.
-- [ ] AC6: The dashboard watermark changes when a lock holder dies without changing the file, and
+- [x] AC6: The dashboard watermark changes when a lock holder dies without changing the file, and
       when a standalone job reaches a final state.
-- [ ] AC7: With no failing project and not every project passing, the strip reads as in Design:
+- [x] AC7: With no failing project and not every project passing, the strip reads as in Design:
       `checking` projects are counted apart, empty parts are left out and there is no tick.
-- [ ] AC8: At 390 px wide the strip with passing, checking and not checked counts has no
+- [x] AC8: At 390 px wide the strip with passing, checking and not checked counts has no
       horizontal overflow.
 
 ## Test plan
@@ -148,6 +148,50 @@ change.
 - **Regression guard:** the test files above, `python3 tools/test_tiers.py --check` exits 0,
   `python3 tools/spec_lint.py` exits 0 and the project's gates pass.
 
+### Test record (2026-12-28)
+
+- `uv run pytest -q tests/test_main_state.py tests/test_dashboard_page_logic.py`: 113 passed.
+- `nw gate test --cmd 'uv run pytest -q tests/test_dashboard_layout.py'` (GATEJOB-5423): passed.
+- `python3 tools/test_tiers.py --check`: exit 0. `spec_lint` after `--write-ledger`: clean.
+- The other affected tests were left to gating.
+
+Tests per criterion (`tests/test_main_state.py` unless named):
+
+- AC1: `::test_a_live_process_that_holds_no_lock_on_the_file_is_not_a_run`,
+  `::test_a_stale_or_unusable_lock_file_is_not_a_run`.
+- AC2: `::test_a_killed_holder_is_not_a_run_and_moves_the_watermark`,
+  `::test_checking_while_the_lock_is_held_and_not_after`.
+- AC3: `::test_the_lock_table_is_matched_by_pid_and_inode`,
+  `::test_an_unreadable_lock_table_holds_no_lock`.
+- AC4: `::test_a_standalone_remote_job_is_a_run_only_while_live`.
+- AC5: `::test_checking_while_the_lock_is_held_and_not_after`,
+  `::test_reading_without_records_writes_nothing`.
+- AC6: `::test_a_killed_holder_is_not_a_run_and_moves_the_watermark`,
+  `::test_a_finished_job_moves_the_watermark`.
+- AC7: `tests/js/page_logic.test.js`, "SPEC-0846 the main fact".
+- AC8: `tests/test_dashboard_layout.py::test_the_main_fact_and_rows_do_not_scroll_sideways_on_a_phone`
+  (`not_checked` case, which now asserts the strip text with all three counts).
+
+Changed expectations, all from this spec's new rule: a lock file with a live process id and no held
+lock is no longer a run; a standalone job record counts only in a live state (the former
+`test_a_standalone_remote_job_is_a_run` is replaced by the per-state test); the strip counts a
+`checking` project as `checking`, not `not checked`.
+
+Manual verification, `uv run nw queue main-status` in the worktree against the real data:
+
+```
+Meta-Tools         not checked    main has changed, last check 22m ago
+boardwright        not checked    main has changed, last check 5m ago
+comfort-assistant  never checked
+pwrctl             not set up     no .nw/project.yaml
+jerome             checking now
+RatosBar           passing        checked 16m ago
+```
+
+The lock files of `jerome` and `Meta-Tools` both named the same live process. `/proc/locks` had a
+held `FLOCK` for it on the `jerome` file's inode only (device `00:27`), so only `jerome` read
+`checking now`.
+
 ## Rollout / migration
 
 No migration. A lock file left by older code stops reading as a run as soon as the dashboard and
@@ -159,11 +203,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

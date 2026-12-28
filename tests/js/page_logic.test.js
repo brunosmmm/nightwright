@@ -4395,10 +4395,15 @@ test("SPEC-0846 the main fact: each row of the table, and a tick only when every
   assert.deepEqual(await of(failRow("R", 60, { recheck: { job: "sentinel" } }), pass), ["main re-checking: R", "warn"]);
   assert.deepEqual(await of(), ["main: no projects", ""]);
   assert.deepEqual(await of(pass, prow("B", "passing")), ["\u2713 main: 2 passing", ""]);
-  for (const state of ["not_checked", "never", "not_set_up", "checking"]) {
+  for (const state of ["not_checked", "never", "not_set_up"]) {
     assert.deepEqual(await of(prow("B", state), pass), ["main: 1 passing, 1 not checked", ""], state);
   }
-  assert.deepEqual(await of(prow("B", "never"), prow("C", "checking")), ["main: 0 passing, 2 not checked", ""]);
+  // SPEC-0860: a project being checked is counted apart; empty parts are left out, no tick
+  assert.deepEqual(await of(prow("B", "checking"), pass), ["main: 1 passing, 1 checking", ""]);
+  assert.deepEqual(await of(prow("B", "checking"), prow("C", "checking")), ["main: 0 passing, 2 checking", ""]);
+  assert.deepEqual(await of(prow("B", "never"), prow("C", "not_checked")), ["main: 0 passing, 2 not checked", ""]);
+  assert.deepEqual(await of(prow("B", "never"), prow("C", "checking"), prow("D", "not_set_up"), prow("E", "checking"),
+    prow("F", "not_checked"), pass), ["main: 1 passing, 2 checking, 3 not checked", ""]);
 });
 
 test("SPEC-0846 the Main popover: a row per project in order, words, details and green marks", async () => {

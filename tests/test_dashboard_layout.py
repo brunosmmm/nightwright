@@ -379,7 +379,7 @@ LONG_NAME = "a-project-with-a-name-of-40-characters-x"
 
 @pytest.mark.parametrize("first", ["failing", "not_checked"])
 def test_the_main_fact_and_rows_do_not_scroll_sideways_on_a_phone(header_snapshot, tmp_path, first):
-    """SPEC-0846 AC9."""
+    """SPEC-0846 AC9, SPEC-0860 AC8."""
     assert len(LONG_NAME) == 40
     snap = crowded(header_snapshot, 1, 0, 1)
     at = snap["generated_at"]
@@ -404,6 +404,8 @@ def test_the_main_fact_and_rows_do_not_scroll_sideways_on_a_phone(header_snapsho
     got = measure(frame, 800)
     assert got["view"] <= 390 and got["scroll"] <= got["view"], got
     assert (LONG_NAME in got["fact"]) == (first == "failing"), got
+    if first != "failing":
+        assert got["fact"] == "main: 2 passing, 1 checking, 3 not checked", got
     assert got["factInside"] and got["pvInside"], got
     assert len(got["rows"]) == 6 and all(got["rows"]), got
 
