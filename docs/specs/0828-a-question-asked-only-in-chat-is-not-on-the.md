@@ -273,6 +273,13 @@ Three existing assertions on the exact result of `agent_permissions.sync`, on th
 writes and on the count of missing hooks were extended with the new `Stop` hook
 (`tests/test_agent_permissions.py`, `tests/test_rename_nightwright.py`). None was weakened.
 
+The first gate run failed `tests/test_rich_output_guard.py::test_no_unlisted_raw_writes` on the
+guard's `sys.stdout.write`. That write is now listed in the test's `ALLOWED`, beside the
+`git_guard.py` entry: it is the hook's JSON decision, and the module must not import `rich`. After
+it, `tests/test_rich_output_guard.py`, `tests/test_chat_question.py`,
+`tests/test_agent_permissions.py`, `tests/test_skills.py` and `tests/test_rename_nightwright.py`
+pass (261 tests).
+
 - AC1: `tests/test_chat_question.py::test_the_clear_question_blocks_and_the_printed_command_files_it`,
   `::test_the_printed_defer_command_files_a_parked_campaigns_question`
 - AC2: `::test_the_recorded_endings_without_a_request_are_silent`, `::test_a_courtesy_closer_is_silent`
@@ -308,6 +315,8 @@ Built to the Design, with these details settled:
   `git_guard` (for the conductor registry). It reads the record files itself instead of loading
   `escalations`.
 - A folder outside any git repository belongs to no project.
+- The guard writes its decision straight to stdout, so it is listed as an exception in the rich
+  output guard (`tests/test_rich_output_guard.py`, SPEC-0185).
 - `docs/specs/map/_records.yaml` is unchanged: the file of told sentences is bookkeeping of one
   session, like the session registries the drawing also leaves out.
 

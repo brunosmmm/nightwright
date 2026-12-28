@@ -111,6 +111,7 @@ ALLOWED = {
     ("agentic/cli_ordering.py", "_dump_json"): "JSON emitter (--json) (SPEC-0741)",
     ("agentic/dep_cache.py", "_say"): "plain step-log lines on the worker, including the `nw-dep-cache:` status line that `nw gate test` parses (SPEC-0804)",
     ("agentic/git_guard.py", "_deny"): "PreToolUse hook decision: JSON on stdout for Claude Code, a light script that must not import rich (SPEC-0550)",
+    ("agentic/chat_question_guard.py", "main"): "Stop hook decision: JSON on stdout for Claude Code, a light script that must not import rich (SPEC-0828)",
 }
 
 
