@@ -15104,15 +15104,17 @@ def _amend_commit(ctx: _Ctx, st: dict, data: bytes, status: str, reason: str) ->
         if status == "done" and any(not c["ticked"] for c in PM.criteria(data.decode("utf-8"))):
             SP.set_spec_status(worktree / rel, "in-progress")
         dirty = set(SW.changed_paths(worktree, "HEAD", ()))
-        for cmd in regen.values():
-            git.run_regenerate(worktree, cmd)
-        changed = set(SW.changed_paths(worktree, "HEAD", ()))
-        stray = sorted(changed - dirty - set(regen) - {rel})
-        if stray:
+        try:
+            for cmd in regen.values():
+                git.run_regenerate(worktree, cmd)
+        finally:                                # a failing command's strays go too
+            changed = set(SW.changed_paths(worktree, "HEAD", ()))
+            stray = sorted(changed - dirty - set(regen) - {rel})
             for p in stray:                     # clean before the commands ran
                 git.git(worktree, "reset", "-q", "HEAD", "--", p, check=False)
                 if git.git(worktree, "checkout", "HEAD", "--", p, check=False).returncode:
                     (worktree / p).unlink(missing_ok=True)
+        if stray:
             raise ValueError("regenerate commands changed undeclared files: "
                              + ", ".join(stray[:10]))
         paths = [rel, *sorted(p for p in regen if p != rel and p in changed)]

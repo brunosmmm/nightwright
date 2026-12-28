@@ -212,9 +212,14 @@ All in `tests/test_agentic_spec_amend.py`:
 - AC7, AC8: `::test_the_brief_counters_event_and_decision` (cut diff:
   `::test_a_long_diff_is_cut_in_the_note`)
 - AC9: `::test_a_failure_leaves_the_previous_trusted_copy`,
-  `::test_a_failed_commit_puts_the_files_back`
+  `::test_a_failed_commit_puts_the_files_back`; a failure after the state write keeps the new copy:
+  `::test_a_failure_after_the_state_write_keeps_the_new_copy`
 - AC10: `::test_a_later_unamended_edit_still_fails_the_guard`
 - AC11: `::test_the_conductor_skill_says_when_and_how`
+
+The default actor, `--json --yes` and a multi-line reason:
+`::test_the_actor_defaults_from_the_mailbox_address`,
+`::test_an_applied_amend_as_json_with_a_multi_line_reason`.
 
 ## Rollout / migration
 
@@ -227,7 +232,8 @@ merged if it is still `PARKED` and its worktree holds the amended spec with an a
 - The regenerate step also runs the implicit ledger entry of
   [SPEC-0399](./0399-pr-mode-with-auto-merge-merge-policy-pr-opens-a.md), as close does. It commits only the spec
   and the declared generated files. A command that changes another, until then clean, file refuses
-  the amend and that file is put back. Other uncommitted work is left alone.
+  the amend and that file is put back, also when a command fails. Other uncommitted work is left
+  alone.
 - `done` becomes `in-progress` when any Acceptance criteria box is unticked, including a new one
   added unticked.
 - An amend that makes a commit also records a `commit` event, before `spec_amend`.

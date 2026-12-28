@@ -10,6 +10,7 @@ from test_agentic_e2e import (PROJECT_YAML, SPEC_ACCEPTED, _git, _git_env,  # no
                               write_review)
 from nightwright.agentic import close as CL
 from nightwright.agentic import decisions as DEC
+from nightwright.agentic import escalations as ESC
 from nightwright.agentic import gitops as G
 from nightwright.agentic import journey as J
 from nightwright.agentic import queue as Q
@@ -309,9 +310,10 @@ def test_the_park_allowlist_does_not_apply(world, reason, resume_to):
     w = world
     w.change()
     w.patch(lambda st: st["park"].update(reason=reason, resume_to=resume_to))
-    if reason in Q.RESUME_ALLOWLIST:
+    if reason == "spec_status":
         r = run_cli(w.cfg, w.mp, ["queue", "resume", w.cid, "--to", "IMPLEMENTING", "--yes"])
         assert r.exit_code != 0 and w.state()["state"] == "PARKED", r.output
+        assert "resumetoCLOSINGorabandon,notIMPLEMENTING" in "".join(r.output.split())
     _assert_accepted(w, w.amended())
 
 
@@ -384,6 +386,44 @@ def test_a_failure_leaves_the_previous_trusted_copy(world, where):
     _assert_accepted(w, w.amended())                # the command can be run again
 
 
+def test_a_failure_after_the_state_write_keeps_the_new_copy(world):
+    w = world
+    w.change()
+
+    def later(*a, **k):
+        raise OSError("later failure")
+
+    with w.mp.context() as m:
+        m.setattr(ESC, "withdraw_for_campaign", later)
+        r = w.amend("--yes")
+        assert r.exit_code != 0 and "later failure" in r.output, r.output
+    _assert_accepted(w, w.state())
+
+
+def test_the_actor_defaults_from_the_mailbox_address(world):
+    w = world
+    w.change()
+    w.release_the_hold()
+    w.mp.setenv("NW_MAILBOX_ADDR", "conductor")
+    r = w.amend("--yes")
+    assert r.exit_code != 0 and "as conductor, pass --rule" in r.output, r.output
+    w.amended("--rule", "parked.amend")
+    assert w.events("spec_amend")[0]["by"] == "conductor"
+
+
+def test_an_applied_amend_as_json_with_a_multi_line_reason(world):
+    w = world
+    w.change()
+    reason = "the first line\nand the rest of it"
+    r = w.amend("--yes", "--json", reason=reason)
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.output)["written"] is True
+    assert _git(w.wt, "log", "-1", "--format=%s") == f"nw({w.cid}): amend SPEC-0001 — the first line"
+    assert "and the rest of it" not in _git(w.wt, "log", "-1", "--format=%B")
+    assert w.events("spec_amend")[0]["reason"] == reason
+    _assert_accepted(w, w.state())
+
+
 @pytest.mark.parametrize("fault", ["command", "stray"])
 def test_a_failed_commit_puts_the_files_back(world, fault):
     w = world
@@ -392,10 +432,10 @@ def test_a_failed_commit_puts_the_files_back(world, fault):
 
     def broken(wt, cmd):
         (Path(wt) / "gen.txt").write_text("half written\n")
-        if fault == "command":
-            raise G.GitError("regenerate", 1, "it broke")
         (Path(wt) / "stray.txt").write_text("x\n")
         (Path(wt) / "pyproject.toml").write_text("changed by the command\n")
+        if fault == "command":
+            raise G.GitError("regenerate", 1, "it broke")
 
     with w.mp.context() as m:
         m.setattr(G, "run_regenerate", broken)
