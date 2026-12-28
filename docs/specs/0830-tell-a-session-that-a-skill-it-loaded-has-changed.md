@@ -2,7 +2,7 @@
 id: SPEC-0830
 title: "Tell a session that a skill it loaded has changed"
 short_title: "Announce changed skills to sessions"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-28
@@ -307,6 +307,12 @@ hooks. Sessions started afterwards are noted. No data moves.
 ## Split remainders
 
 - Tell a session that a plugin skill it loaded has changed — a skill that comes from an agent plugin (`plugin:skill`) has no file in a user or project skill folder, so its loads are not noted (needs: this)
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-2019-20261228-645e — after `nw skills install`, in a scratch repository with a skill under `.claude/skills/`, load it once through the model and once by typing its name, edit it each time, run `nw next` and see the line.
+- AC11 — pending — IDEA-2019-20261228-645e — the same scratch skill in Cursor; also see that reads and prompts still go through, or record `failed` with what was seen.
+- AC12 — pending — IDEA-2019-20261228-645e — the same scratch skill in Pi, loaded by a read and by `/skill:<name>`.
 
 ## Definition of done
 
