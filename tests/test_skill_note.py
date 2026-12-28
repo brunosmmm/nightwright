@@ -1,14 +1,17 @@
 """SPEC-0830, SPEC-0839, SPEC-0841: a session is told that a skill it loaded has changed, also a
-plugin skill or one of a Pi package. HOME, the data and config dirs and the Pi folder are all temporary."""
+plugin skill or one of a Pi package. HOME, the data and config dirs, the Pi folder and the temporary folders are all temporary."""
 import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tomllib
+import uuid
 from pathlib import Path
 
 import click
@@ -39,6 +42,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("CLAUDE_PID", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_PLUGIN_DIRS", raising=False)
+    monkeypatch.setenv("TMPDIR", str(home / "tmp"))             # no real session folder is read
+    monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(home / "cctmp"))
     for var in SN.SESSION_VARS:
         monkeypatch.delenv(var, raising=False)
     return home, repo
@@ -1280,9 +1285,9 @@ def claude(monkeypatch):
     """Starts a stand-in for the `claude` process and puts its id in CLAUDE_PID."""
     started = []
 
-    def start(*args, cwd):
+    def start(*args, cwd, environ=None):
         code = "import sys; print(flush=True); sys.stdin.read()"
-        child = subprocess.Popen([sys.executable, "-c", code, *map(str, args)], cwd=cwd,
+        child = subprocess.Popen([sys.executable, "-c", code, *map(str, args)], cwd=cwd, env=environ,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         started.append(child)
         assert child.stdout.readline() == b"\n"              # it runs, its command line is set
@@ -1662,3 +1667,295 @@ def test_no_line_for_a_removed_synced_plugin_or_skill(env, monkeypatch, gone):
     result = _run(monkeypatch)
     assert result.exit_code == 0 and result.stderr == ""
     assert _record("s-claude-1") == _synced_entry(path)     # the entry stays
+
+
+# --- plugins loaded from a zip file or a URL (SPEC-0853) --------------------------------------
+
+def _unpack(home, folder="inline-0-kit", session="a", temp="cctmp", name="kit", wrap=None,
+            at=None, **kw):
+    """A plugin as Claude Code unpacks it; returns the file of its skill `demo`."""
+    root = home / temp / f"claude-plugin-session-{session}" / folder
+    path = _unlisted(root / wrap if wrap else root, name=name, **kw)
+    if at:
+        os.utime(root, (at, at))
+    return path
+
+
+def _unpacked_entry(path, name="kit:demo", text="v1"):
+    return {str(path): {"name": name, "sha256": _sha(text), "plugin": {
+        "source": "unpacked", "id": name.partition(":")[0], "project": ""}}}
+
+
+@pytest.mark.parametrize("fixture,over", [
+    ("claude_skill", {"tool_input": {"skill": "kit:demo"}}),
+    ("claude_prompt", {"prompt": "/kit:demo go"})])
+@pytest.mark.parametrize("args,variable,folder", [
+    (["--plugin-dir", "/gone/kit.zip"], None, "inline-0-kit"),
+    (["--plugin-dir=rel/KIT.ZIP"], None, "inline-0-KIT"),
+    (["--plugin-url", "http://127.0.0.1:1/p/kit.zip"], None, "inline-0-url-0-kit"),
+    (["--plugin-url=http://127.0.0.1:1/p/kit.zip?v=a/b.zip#c/d"], None, "inline-0-url-0-kit"),
+    (["--plugin-url", "http://[broken", "--plugin-url", "http://h/kit.ZIP"], None,
+     "inline-1-url-1-kit"),
+    ([], ["", "/gone/kit.zip"], "inline-0-kit")])
+def test_a_zip_or_url_skill_load_is_recorded(env, claude, monkeypatch, fixture, over, args,
+                                             variable, folder):
+    home, repo = env
+    if variable:
+        monkeypatch.setenv("CLAUDE_CODE_PLUGIN_DIRS", os.pathsep.join(variable))
+    claude(*args, cwd=repo)
+    path = _unpack(home, folder)
+    (path.parents[3] / "url-0-kit.zip").write_bytes(b"PK")   # the downloaded file
+    SN.note("claude", _payload(fixture, home, repo, **over))
+    assert _record("s-claude-1") == _unpacked_entry(path)
+
+
+def test_a_zip_with_one_wrapping_folder_is_noted(env, claude):
+    home, repo = env
+    claude("--plugin-dir", "kit.zip", cwd=repo)
+    path = _unpack(home, wrap="kit-main")
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _unpacked_entry(path)
+
+
+def test_a_zip_with_two_folders_is_not_unwrapped(env, claude):
+    home, repo = env
+    claude("--plugin-dir", "kit.zip", cwd=repo)
+    _unpack(home, wrap="one")
+    _unpack(home, wrap="two")
+    _load(home, repo, "kit:demo")
+    assert _nothing()
+
+
+def test_a_folder_with_a_manifest_and_no_skills_folder_is_not_unwrapped(env, claude):
+    home, repo = env
+    claude("--plugin-dir", "kit.zip", cwd=repo)
+    root = home / "cctmp" / "claude-plugin-session-a" / "inline-0-kit"
+    _write_json(root / ".claude-plugin" / "plugin.json", {"name": "kit", "skills": "./"})
+    (root / "SKILL.md").write_text("---\nname: demo\n---\n")
+    _load(home, repo, "kit:demo")
+    assert list(_record("s-claude-1")) == [str(root / "SKILL.md")]
+
+
+@pytest.mark.parametrize("args,folder,called", [
+    (["--plugin-dir", "a.zip"], "inline-0-a", "a"),
+    (["--plugin-url", "http://h/a.zip"], "inline-0-url-0-a", "url-0-a")])
+@pytest.mark.parametrize("wrap,manifest", [(None, False), (None, True), ("inside", False)])
+def test_an_unpacked_plugin_without_a_manifest_name_is_named_by_its_folder(
+        env, claude, args, folder, called, wrap, manifest):
+    home, repo = env
+    claude(*args, cwd=repo)
+    path = _unpack(home, folder, name=None, wrap=wrap, manifest=manifest)
+    _load(home, repo, f"{called}:demo")
+    assert _record("s-claude-1") == _unpacked_entry(path, f"{called}:demo")
+
+
+@pytest.mark.parametrize("args,folder", [
+    (["--plugin-dir", "my.kit.zip"], "inline-0-my-kit"),
+    (["--plugin-dir", "my%20kit.zip"], "inline-0-my-20kit"),
+    (["--plugin-dir", "my kit.zip"], "inline-0-my kit"),
+    (["--plugin-dir", "my kit.zip"], "inline-0-my-kit"),
+    (["--plugin-url", "http://h/my.%kit.zip"], "inline-0-url-0-my--kit"),
+    (["--plugin-url", "http://h/my.kit"], "inline-0-url-0-my-kit")])
+def test_a_name_with_other_characters_is_matched(env, claude, args, folder):
+    home, repo = env
+    claude(*args, cwd=repo)
+    path = _unpack(home, folder)
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _unpacked_entry(path)
+
+
+@pytest.mark.parametrize("process,hook,used", [
+    ({"CLAUDE_CODE_TMPDIR": "own", "TMPDIR": "other"}, None, "own"),
+    ({"CLAUDE_CODE_TMPDIR": "", "TMPDIR": "own"}, None, "own"),
+    ({"TMPDIR": "own"}, None, "own"),
+    ({"TMPDIR": "other"}, "own", "own")])
+def test_the_temporary_folder_of_the_process_is_looked_in(env, claude, monkeypatch, process, hook,
+                                                          used):
+    home, repo = env
+    environ = {k: v for k, v in os.environ.items() if k not in ("TMPDIR", "CLAUDE_CODE_TMPDIR")}
+    environ.update({k: v and str(home / v) for k, v in process.items()})
+    claude("--plugin-dir", "kit.zip", cwd=repo, environ=environ)
+    if hook:
+        monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(home / hook))
+    else:
+        monkeypatch.delenv("CLAUDE_CODE_TMPDIR")
+    monkeypatch.setenv("TMPDIR", str(home / "hooks-own"))       # not the hook's TMPDIR
+    _unpack(home, temp="other" if hook is None else "hooks-own")
+    _load(home, repo, "kit:demo")
+    assert _nothing()
+    path = _unpack(home, temp=used)
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _unpacked_entry(path)
+
+
+def test_the_temporary_folder_is_tmp_without_a_variable(env, claude, monkeypatch):
+    home, repo = env
+    stem = f"kit{uuid.uuid4().hex}"
+    environ = {k: v for k, v in os.environ.items() if k not in ("TMPDIR", "CLAUDE_CODE_TMPDIR")}
+    monkeypatch.delenv("CLAUDE_CODE_TMPDIR")
+    claude("--plugin-dir", f"{stem}.zip", cwd=repo, environ=environ)
+    session = Path(tempfile.mkdtemp(prefix="claude-plugin-session-", dir="/tmp"))
+    try:
+        path = _unlisted(session / f"inline-0-{stem}", name="kit")
+        _load(home, repo, "kit:demo")
+        assert _record("s-claude-1") == _unpacked_entry(path)
+    finally:
+        shutil.rmtree(session)
+
+
+@pytest.mark.parametrize("why", ["older than the process", "another plugin", "another url",
+                                 "a zip given as a url", "another user", "only a staging folder",
+                                 "no zip and no url", "a folder, not a zip"])
+def test_a_session_folder_that_cannot_be_this_sessions_is_not_used(env, claude, monkeypatch, why):
+    home, repo = env
+    before = time.time()
+    value = "kit" if why == "a folder, not a zip" else "kit.zip"
+    claude(*([] if why == "no zip and no url" else ["--plugin-dir", value]), cwd=repo)
+    folder = {"a zip given as a url": "inline-0-url-0-kit",
+              "only a staging folder": "inline-0-kit.tmp"}.get(why, "inline-0-kit")
+    _unpack(home, folder, at=before - 1 if why == "older than the process" else None)
+    if why.startswith("another"):
+        if why == "another user":
+            uid = os.getuid()
+            monkeypatch.setattr(os, "getuid", lambda: uid + 1)
+        else:
+            _unpack(home, "inline-1-other" if why == "another plugin" else "inline-1-url-0-kit",
+                    name="other")
+    _load(home, repo, "kit:demo")
+    assert _nothing()
+
+
+def test_a_time_just_before_the_start_is_within_the_slack(env, claude):
+    home, repo = env
+    child = claude("--plugin-dir", "kit.zip", cwd=repo)
+    path = _unpack(home, at=SN._start_time(str(child.pid)) - 0.05)
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _unpacked_entry(path)
+
+
+def test_a_staging_folder_and_other_folders_are_skipped(env, claude):
+    home, repo = env
+    claude("--plugin-dir", "kit.zip", cwd=repo)
+    path = _unpack(home)
+    _unpack(home, "inline-1-new.tmp", name="other")
+    _unpack(home, "notes", name="other")
+    (home / "cctmp" / "claude-plugin-session-gone").symlink_to(home / "gone")   # cannot be read
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _unpacked_entry(path)
+
+
+@pytest.mark.parametrize("first", ["a", "b"])
+def test_of_two_session_folders_the_one_unpacked_first_is_used(env, claude, first):
+    home, repo = env
+    claude("--plugin-dir", "kit.zip", "--plugin-dir", "more.zip", cwd=repo)
+    now = time.time()
+    paths = {}
+    for session in ("a", "b"):
+        # the oldest plugin of the first folder is older, its other one is the newest of all
+        oldest, other = (10, 50) if session == first else (20, 30)
+        paths[session] = _unpack(home, session=session, at=now + other)
+        _unpack(home, "inline-1-more", session=session, name="more", at=now + oldest)
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _unpacked_entry(paths[first])
+
+
+@pytest.mark.parametrize("second_has_it_only", [False, True])
+def test_unpacked_plugins_are_looked_in_by_number(env, claude, second_has_it_only):
+    home, repo = env
+    claude("--plugin-dir", "a.zip", "--plugin-dir", "b.zip", cwd=repo)
+    two = _unpack(home, "inline-2-b", skills=("else",) if second_has_it_only else ("demo",))
+    ten = _unpack(home, "inline-10-a")
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _unpacked_entry(ten if second_has_it_only else two)
+
+
+@pytest.mark.parametrize("has_skill", [True, False])
+def test_a_named_folder_comes_before_an_unpacked_plugin(env, tmp_path, claude, has_skill):
+    home, repo = env
+    named = _unlisted(tmp_path / "kit", skills=("demo",) if has_skill else ("else",))
+    claude("--plugin-dir", tmp_path / "kit", "--plugin-dir", "kit.zip", cwd=repo)
+    unpacked = _unpack(home)
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == (_entry(named) if has_skill else _unpacked_entry(unpacked))
+
+
+@pytest.mark.parametrize("args", [["--plugin-dir", "kit.zip"], ["--plugin-url", "http://h/kit.zip"]])
+@pytest.mark.parametrize("case", ["has the skill", "lacks the skill", "disabled"])
+def test_a_zip_plugin_replaces_the_installed_one(env, claude, args, case):
+    home, repo = env
+    installed = _plugin(home) / "skills" / "demo" / "SKILL.md"
+    claude(*args, cwd=repo)
+    path = _unpack(home, "inline-0-url-0-kit" if args[0] == "--plugin-url" else "inline-0-kit",
+                   skills=("else",) if case == "lacks the skill" else ("demo",))
+    if case == "disabled":
+        _write_json(home / ".claude" / "settings.json", {"enabledPlugins": {"kit@inline": False}})
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == {"has the skill": _unpacked_entry(path),
+                                     "lacks the skill": None,
+                                     "disabled": _claude_entry(installed)}[case]
+
+
+@pytest.mark.parametrize("text", ["v1", "v2"])
+def test_a_new_process_that_unpacked_a_changed_text_is_announced_once(env, claude, monkeypatch,
+                                                                      text):
+    home, repo = env
+    first = claude("--plugin-dir", "kit.zip", cwd=repo)
+    old = _unpack(home)
+    _load(home, repo, "kit:demo")
+    first.communicate()
+    shutil.rmtree(old.parents[3])                       # removed when the session ends
+    claude("--plugin-dir", "kit.zip", cwd=repo)
+    new = _unpack(home, session="b", text=text)
+    line = (f"nw: the skill kit:demo changed since this session loaded it; read {new} again\n"
+            if text == "v2" else "")
+    assert _run(monkeypatch).stderr == line
+    assert _run(monkeypatch).stderr == ""
+    assert _record("s-claude-1") == _unpacked_entry(new, text=text)
+
+
+@pytest.mark.parametrize("why", ["not given again", "not unpacked", "no CLAUDE_PID"])
+def test_without_a_folder_for_the_plugin_the_entry_stays(env, claude, monkeypatch, why):
+    home, repo = env
+    first = claude("--plugin-dir", "kit.zip", cwd=repo)
+    old = _unpack(home)
+    _load(home, repo, "kit:demo")
+    first.communicate()
+    shutil.rmtree(old.parents[3])
+    claude(*([] if why == "not given again" else ["--plugin-dir", "kit.zip"]), cwd=repo)
+    if why != "not unpacked":
+        _unpack(home, session="b", text="v2")
+    if why == "no CLAUDE_PID":
+        monkeypatch.delenv("CLAUDE_PID")
+    result = _run(monkeypatch)
+    assert result.exit_code == 0 and result.stderr == ""
+    assert _record("s-claude-1") == _unpacked_entry(old)
+
+
+@pytest.mark.parametrize("why", ["ended process", "not a number", "not unpacked", "sub-agent"])
+def test_a_zip_skill_that_cannot_be_found_writes_nothing(env, claude, monkeypatch, capsys, why):
+    home, repo = env
+    child = claude("--plugin-dir", "kit.zip", cwd=repo)
+    monkeypatch.setenv("CLAUDE_CODE_PLUGIN_DIRS", "kit.zip")
+    if why != "not unpacked":
+        _unpack(home)
+    if why == "ended process":
+        child.communicate()
+    elif why == "not a number":
+        monkeypatch.setenv("CLAUDE_PID", f"{child.pid}/../{child.pid}")
+    over = {"agent_id": "sub-1"} if why == "sub-agent" else {}
+    payload = _payload("claude_skill", home, repo, tool_input={"skill": "kit:demo"}, **over)
+    assert _main(monkeypatch, capsys, ["claude"], json.dumps(payload)) == ""
+    assert _nothing()
+
+
+@pytest.mark.parametrize("agent,fixture,over,answer", [
+    ("cursor", "cursor_prompt", {"prompt": "/kit:demo", "attachments": []}, {"continue": True}),
+    ("pi", "pi_input", {"prompt": "/skill:kit:demo"}, None)])
+def test_cursor_and_pi_do_not_look_in_unpacked_plugins(env, claude, monkeypatch, capsys, agent,
+                                                       fixture, over, answer):
+    home, repo = env
+    claude("--plugin-dir", "kit.zip", cwd=repo)
+    _unpack(home)
+    out = _main(monkeypatch, capsys, [agent], json.dumps(_payload(fixture, home, repo, **over)))
+    assert (json.loads(out) if out else None) == answer
+    assert _nothing()

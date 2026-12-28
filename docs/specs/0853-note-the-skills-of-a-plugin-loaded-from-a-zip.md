@@ -2,7 +2,7 @@
 id: SPEC-0853
 title: "Note the skills of a plugin loaded from a zip file or a URL"
 short_title: "Note skills of zip and URL plugins"
-status: accepted
+status: in-progress
 owner: user
 kind: feature
 created: 2026-12-28
@@ -149,25 +149,25 @@ printed. The notice line is unchanged.
 
 ## Acceptance criteria
 
-- [ ] A Claude Code `Skill` payload and a typed `/plugin:skill` prompt write a record with `source`
+- [x] A Claude Code `Skill` payload and a typed `/plugin:skill` prompt write a record with `source`
       `unpacked` and the unpacked file's path, for a plugin of a `--plugin-dir` zip, of a
       `--plugin-url` (also in the `=` form and with a query) and of a zip in
       `CLAUDE_CODE_PLUGIN_DIRS`.
-- [ ] A zip with one wrapping folder is noted, a plugin without a manifest is named by the unpacked
+- [x] A zip with one wrapping folder is noted, a plugin without a manifest is named by the unpacked
       folder without `inline-<n>-`, and a name with `.`, `%` or a space is matched.
-- [ ] The temporary folder is the process's `CLAUDE_CODE_TMPDIR`, else its `TMPDIR`.
-- [ ] A session folder older than the process, one with an unpacked plugin the process was not
+- [x] The temporary folder is the process's `CLAUDE_CODE_TMPDIR`, else its `TMPDIR`.
+- [x] A session folder older than the process, one with an unpacked plugin the process was not
       started with, and one of another user are not used; of two that qualify, the one unpacked
       first is used. A process started with no zip and no URL uses none.
-- [ ] A zip or URL plugin wins over an installed plugin of the same name, also when it lacks the
+- [x] A zip or URL plugin wins over an installed plugin of the same name, also when it lacks the
       skill (nothing is written then), and is skipped when `<plugin>@inline` is `false`.
-- [ ] After a new process of the same session has unpacked a changed text in another folder, the
+- [x] After a new process of the same session has unpacked a changed text in another folder, the
       next `nw` command prints exactly one line on stderr naming `plugin:skill` and the new file,
       and the command after it prints nothing. With an unchanged text nothing is printed. Without a
       folder for the plugin nothing is printed and the entry stays.
-- [ ] A process that has ended, a zip that was not unpacked, a sub-agent payload and a `cursor` or
+- [x] A process that has ended, a zip that was not unpacked, a sub-agent payload and a `cursor` or
       `pi` payload write nothing, and the hook exits 0 with its usual output.
-- [ ] The earlier cases of `tests/test_skill_note.py` pass with their assertions unchanged, and the
+- [x] The earlier cases of `tests/test_skill_note.py` pass with their assertions unchanged, and the
       hook still imports no `click`, `yaml`, `rich` or config.
 - [ ] (post-merge) A real Claude Code session is told about skills of zip and URL plugins. Check:
       (no person needed) run `claude -p --plugin-dir <scratch>.zip` with the prompt
@@ -191,6 +191,41 @@ printed. The notice line is unchanged.
 - **Tier check:** `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none before merge; the post-merge criterion covers the real program.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q tests/test_skill_note.py tests/test_no_settings_writes.py`: all passed.
+`python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py`: exit 0. The affected
+tests were left to gating. No manual verification before merge; the post-merge check is pending.
+
+The test for each criterion:
+
+- AC1: `tests/test_skill_note.py::test_a_zip_or_url_skill_load_is_recorded`
+- AC2: `tests/test_skill_note.py::test_a_zip_with_one_wrapping_folder_is_noted`,
+  `tests/test_skill_note.py::test_a_zip_with_two_folders_is_not_unwrapped`,
+  `tests/test_skill_note.py::test_a_folder_with_a_manifest_and_no_skills_folder_is_not_unwrapped`,
+  `tests/test_skill_note.py::test_an_unpacked_plugin_without_a_manifest_name_is_named_by_its_folder`,
+  `tests/test_skill_note.py::test_a_name_with_other_characters_is_matched`
+- AC3: `tests/test_skill_note.py::test_the_temporary_folder_of_the_process_is_looked_in`,
+  `tests/test_skill_note.py::test_the_temporary_folder_is_tmp_without_a_variable`
+- AC4: `tests/test_skill_note.py::test_a_session_folder_that_cannot_be_this_sessions_is_not_used`,
+  `tests/test_skill_note.py::test_a_time_just_before_the_start_is_within_the_slack`,
+  `tests/test_skill_note.py::test_a_staging_folder_and_other_folders_are_skipped`,
+  `tests/test_skill_note.py::test_of_two_session_folders_the_one_unpacked_first_is_used`
+- AC5: `tests/test_skill_note.py::test_a_zip_plugin_replaces_the_installed_one`,
+  `tests/test_skill_note.py::test_a_named_folder_comes_before_an_unpacked_plugin`,
+  `tests/test_skill_note.py::test_unpacked_plugins_are_looked_in_by_number`
+- AC6: `tests/test_skill_note.py::test_a_new_process_that_unpacked_a_changed_text_is_announced_once`,
+  `tests/test_skill_note.py::test_without_a_folder_for_the_plugin_the_entry_stays`
+- AC7: `tests/test_skill_note.py::test_a_zip_skill_that_cannot_be_found_writes_nothing`,
+  `tests/test_skill_note.py::test_cursor_and_pi_do_not_look_in_unpacked_plugins`
+- AC8: the earlier tests of the file with their assertions unchanged (the `env` fixture now sets the
+  two temporary-folder variables and the `claude` stand-in takes an environment), and
+  `tests/test_skill_note.py::test_the_script_runs_without_click_yaml_rich_or_the_config`
+
+### As shipped
+
+Built as designed.
+
 ## Rollout / migration
 
 None needed beyond the merge: the installed hooks call the new code, and earlier records stay
@@ -203,10 +238,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

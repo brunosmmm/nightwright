@@ -12,7 +12,10 @@ SPEC-0841: the Pi extension also sends the skills Pi says it loaded (name and fi
 a skill of a Pi package is found.
 
 SPEC-0843: a Claude Code session also has plugins that are not listed as installed: those it was
-started with, those under `.claude/skills/` and those synced from claude.ai."""
+started with, those under `.claude/skills/` and those synced from claude.ai.
+
+SPEC-0853: a plugin it was started with as a zip file or a URL is looked up in the copy Claude Code
+unpacked for the session."""
 from __future__ import annotations
 
 import contextlib
@@ -24,6 +27,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import paths
 
@@ -35,6 +39,8 @@ _SAFE = re.compile(r"[A-Za-z0-9._-]+")      # a session id or a skill name
 _TYPED = r"([A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?)(?=\s|$)"      # `skill` or `plugin:skill`
 _SLASH = re.compile("/" + _TYPED)
 _PI_SKILL = re.compile("/skill:" + _TYPED)
+_UNPACKED = re.compile(r"inline-([0-9]+)-([^.]+)")      # a `.` marks a staging folder
+_FROM_URL = re.compile(r"url-[0-9]+-(.+)")
 _SYNCED = "anthropic-skills"                # the plugin name of the skills synced from claude.ai
 _CURSOR_MANIFESTS = (".cursor-plugin", ".claude-plugin")    # the first with a plugin.json counts
 _CURSOR_ANSWERS = {"beforeReadFile": {"permission": "allow"},
@@ -228,22 +234,43 @@ def _plugin_name(folder: Path) -> str:
     return name if _safe(name) else folder.name
 
 
+def _claude_pid():
+    pid = os.environ.get("CLAUDE_PID") or ""
+    return pid if re.fullmatch("[0-9]+", pid) else None
+
+
+def _cmdline(pid: str) -> list[str]:
+    return os.fsdecode(Path(f"/proc/{pid}/cmdline").read_bytes()).split("\0")
+
+
+def _options(args: list, option: str) -> list[str]:
+    """The values of every `option` among the arguments, in both forms."""
+    found = []
+    for arg, after in zip(args, [*args[1:], ""]):
+        if arg == option:
+            found.append(after)
+        elif arg.startswith(f"{option}="):
+            found.append(arg.partition("=")[2])
+    return found
+
+
+def _plugin_dirs(args: list) -> list[str]:
+    """The `--plugin-dir` values of a process with the arguments `args`, then the parts of
+    `CLAUDE_CODE_PLUGIN_DIRS`."""
+    variable = os.environ.get("CLAUDE_CODE_PLUGIN_DIRS") or ""
+    return _options(args, "--plugin-dir") + variable.split(os.pathsep)
+
+
 def _inline_folders(cwds: list) -> list[Path]:
     """The plugin folders the session was started with: the `--plugin-dir` arguments of the
     `claude` process, then `CLAUDE_CODE_PLUGIN_DIRS`."""
-    named, base = [], cwds[0] if cwds else None
-    pid = os.environ.get("CLAUDE_PID") or ""
-    if re.fullmatch("[0-9]+", pid):
+    args, base = [], cwds[0] if cwds else None
+    if pid := _claude_pid():
         with contextlib.suppress(OSError):
             base = os.readlink(f"/proc/{pid}/cwd")
         with contextlib.suppress(OSError):
-            args = os.fsdecode(Path(f"/proc/{pid}/cmdline").read_bytes()).split("\0")
-            for arg, after in zip(args, [*args[1:], ""]):
-                if arg == "--plugin-dir":
-                    named.append(after)
-                elif arg.startswith("--plugin-dir="):
-                    named.append(arg.partition("=")[2])
-    named += (os.environ.get("CLAUDE_CODE_PLUGIN_DIRS") or "").split(os.pathsep)
+            args = _cmdline(pid)
+    named = _plugin_dirs(args)
     folders = []
     for value in named:
         if not value or not (base or os.path.isabs(value)):
@@ -267,6 +294,97 @@ def _in_folders(plugin: str, skill: str, folders: list):
     for folder in folders:
         if path := _skills(str(folder), (".claude-plugin",)).get(skill):
             return f"{plugin}:{skill}", path, None
+    return None
+
+
+# --- plugin zips and URLs, which Claude Code unpacks (SPEC-0853) ------------------------------
+
+def _slug(name: str) -> str:
+    return re.sub("[^A-Za-z0-9]", "-", name)
+
+
+def _stem(name: str) -> str:
+    return name[:-4] if name.lower().endswith(".zip") else name
+
+
+def _zipped(args: list) -> set:
+    """{(kind, slug)} of the plugin zips and URLs of a process with the arguments `args`."""
+    found = {("dir", _slug(_stem(os.path.basename(value))))
+             for value in _plugin_dirs(args) if value.lower().endswith(".zip")}
+    for url in _options(args, "--plugin-url"):
+        with contextlib.suppress(ValueError):               # no URL at all
+            found.add(("url", _slug(_stem(urlsplit(url).path.rpartition("/")[2]))))
+    return found
+
+
+def _start_time(pid: str) -> float:
+    """When process `pid` started, on the clock of file modification times."""
+    stat = Path(f"/proc/{pid}/stat").read_bytes().rpartition(b")")[2].split()
+    after_boot = int(stat[19]) / os.sysconf("SC_CLK_TCK")          # field 22, `starttime`
+    return time.time() - (time.clock_gettime(time.CLOCK_BOOTTIME) - after_boot)
+
+
+def _temp_folders(pid: str) -> list[str]:
+    """Where process `pid` may have unpacked: its temporary folder, and the one named here."""
+    text = os.fsdecode(Path(f"/proc/{pid}/environ").read_bytes())
+    env = dict(item.partition("=")[::2] for item in text.split("\0"))
+    folders = [env.get("CLAUDE_CODE_TMPDIR") or env.get("TMPDIR") or "/tmp",
+               os.environ.get("CLAUDE_CODE_TMPDIR")]
+    return list(dict.fromkeys(filter(None, folders)))
+
+
+def _session_plugins(folder: Path, loaded: set, since: float):
+    """(oldest time, [(n, name, folder)]) of the unpacked plugins of a session folder, or None
+    when it cannot be the folder of a process that loaded `loaded` and started at `since`."""
+    if folder.stat().st_uid != os.getuid():
+        return None
+    plugins, times = [], []
+    for sub in _folders(folder):
+        if not (m := _UNPACKED.fullmatch(sub.name)):
+            continue
+        url = _FROM_URL.fullmatch(m[2])
+        if (("url", _slug(url[1])) if url else ("dir", _slug(m[2]))) not in loaded:
+            return None
+        times.append(sub.stat().st_mtime)
+        plugins.append((int(m[1]), m[2], sub))
+    if not times or min(times) < since:
+        return None
+    return min(times), sorted(plugins)
+
+
+def _unpacked() -> list:
+    """[(plugin name, folder)] of the plugins Claude Code unpacked for this session, in the order
+    of their numbers."""
+    if not (pid := _claude_pid()):
+        return []
+    try:
+        if not (loaded := _zipped(_cmdline(pid))):
+            return []
+        since = _start_time(pid) - 0.1
+        temps = _temp_folders(pid)
+    except OSError:
+        return []
+    found = []
+    for temp in temps:
+        for folder in Path(temp).glob("claude-plugin-session-*"):
+            with contextlib.suppress(OSError):
+                if session := _session_plugins(folder, loaded, since):
+                    found.append(session)
+    plugins = []
+    # a process unpacks right after it starts: a later one has later times
+    for _, unnamed, folder in min(found)[1] if found else []:
+        if not (_manifest(folder).is_file() or (folder / "skills").is_dir()):
+            children = _folders(folder)                     # a zip of one wrapping folder
+            folder = children[0] if len(children) == 1 else folder
+        name = _json(_manifest(folder)).get("name")
+        plugins.append((name if _safe(name) else unnamed, folder))
+    return plugins
+
+
+def _in_unpacked(plugin: str, skill: str, plugins: list):
+    """(name, path, plugin) of `skill` in the first of the unpacked plugins that has it."""
+    if found := _in_folders(plugin, skill, plugins):
+        return _plugin_skill(plugin, skill, found[1], "unpacked", plugin)
     return None
 
 
@@ -299,9 +417,10 @@ def _in_session(plugin: str, skill: str, cwds: list):
         return enabled.get(f"{plugin}@{kind}") is not False
 
     if on("inline"):
-        inline = [f for f in _inline_folders(cwds) if _plugin_name(f) == plugin]
-        if inline:
-            return _in_folders(plugin, skill, inline)
+        named = [f for f in _inline_folders(cwds) if _plugin_name(f) == plugin]
+        unpacked = [f for name, f in _unpacked() if name == plugin]
+        if named or unpacked:
+            return _in_folders(plugin, skill, named) or _in_unpacked(plugin, skill, unpacked)
     if found := _in_claude(plugin, skill, cwds):
         return found
     if on("skills-dir"):
@@ -382,6 +501,10 @@ def _current(entry: dict):
             return _cursor_skills(market, name).get(skill)
         elif plugin["source"] == "synced":
             return _synced_plugin_skill(plugin["id"], skill)
+        elif plugin["source"] == "unpacked":
+            mine = [f for name, f in _unpacked() if name == plugin["id"]]
+            found = _in_unpacked(plugin["id"], skill, mine)
+            return found and found[1]
     return None
 
 
