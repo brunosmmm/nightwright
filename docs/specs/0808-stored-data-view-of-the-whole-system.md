@@ -123,8 +123,8 @@ do not change.
 
 One rule each, applying when the project has `docs/specs/map/_records.yaml`:
 
-- `pictures_spec_writer.md`: work that adds or removes a kind of stored record, or changes how records relate, writes the
-  change under `### Map changes`.
+- `pictures_spec_writer.md`: work that adds, removes or renames a kind of stored record, changes where one is kept or what
+  `_records.yaml` says it holds, or changes how records relate, writes the change under `### Map changes`.
 - `pictures_implementer.md`: apply it to `_records.yaml` in the same change.
 - `pictures_spec_reviewer.md`: check that such work holds it.
 
