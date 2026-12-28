@@ -45,9 +45,9 @@ Two things cause this:
 
 ## Decision
 
-1. A campaign gate or a red-main sentinel run that finds no placeable worker, but at least one
-   worker **draining for an update** within the wait limit, waits on that worker's pool. It takes a
-   slot when the update ends. The limit is `agentic.workers.update_gate_wait_max_min`, default 60,
+1. A campaign gate, a red-main sentinel run or a cadence run that finds no placeable worker, but
+   at least one worker **draining for an update** within the wait limit, waits on that worker's
+   pool. It takes a slot when the update ends. The limit is `agentic.workers.update_gate_wait_max_min`, default 60,
    counted from the start of that drain. `0` turns the wait off. After the limit the gate runs
    locally, as today.
 2. The wait records its reason, so the campaign shows the worker's name and the deadline.
@@ -62,9 +62,9 @@ part: Tests
 pictures:
   - type: order of events
     title: With no other worker, gates wait for an update to end, up to a limit
-    actors: [Queue, Gate, Test server]
+    actors: [You, Queue, Gate, Test server]
     steps:
-      - {from: Queue, to: Test server, says: drains it for an update}
+      - {from: You, to: Test server, says: drains it for an update}
       - {at: Gate, says: becomes due with no other worker free}
       - {at: Gate, says: waits and says why, mark: new}
       - {from: Queue, to: Test server, says: updates it once it is idle}
@@ -97,10 +97,13 @@ An unreadable `since` means no wait.
   worker to service (updated, unchanged, failed, old or timeout), the next poll takes its slot.
   When the limit passes, `repool` returns the local pool and SPEC-0667's `may_run_local` applies
   as for any local fall-back.
-- `sentinel._placement` uses `campaign_gate_pools` for both its pools and its `repool`, and its
-  `acquire` call passes the same `skip`.
-- The scheduler's two reads in `queue.py` (`_side_of`, and the remote capacity count next to it)
-  use `campaign_gate_pools`, so a held step stays on the remote side.
+- `sentinel._placement` uses `campaign_gate_pools` for both its pools and its `repool`, and the
+  sentinel's `acquire` call passes the same `skip` and `update_wait`.
+- `cadence.py`'s run takes its pools and `repool` from `sentinel._placement`. Its `acquire` call
+  passes the same `skip` and `update_wait`, so it holds no slot while the worker is draining and
+  runs there after `end_update`.
+- `queue._gate_side` (behind `_side_of`) uses `campaign_gate_pools`, so a held step is on the
+  remote side.
 - The standalone job's `skip` in `gate_jobs.py` also passes over a worker that is not placeable. A
   job that was already waiting therefore no longer takes a slot on a draining worker.
 - A gate that already holds a slot when the update drain is marked submits to that worker: the
@@ -108,17 +111,33 @@ An unreadable `since` means no wait.
   The held slot keeps the worker from being updated until the job ends. A plain drain or a disabled
   worker is still refused there.
 
+### Held waiters in the scheduler (`queue.py`)
+
+A **held waiter** is a `waiting` row that carries `update_wait` (below).
+
+- A normal tick starts gate steps through `_gate_starts`, which does not read waiter markers. Each
+  due campaign gate therefore starts, becomes a held waiter and shows the reason. Priority order
+  decides which takes the slot first. The exclusive rules (SPEC-0311, SPEC-0667) still apply, so a
+  gate held back by a waiting exclusive one starts after it.
+- Two places refuse to start work while any waiter exists: `_DrainSlots.take` (gate starts during
+  a runner-restart drain) and the check before new sentinel and cadence starts. Both ignore held
+  waiters. `_DrainSlots` does so for a local-side step, so a gate of an ineligible project still
+  starts. Its remote capacity still comes from `gate_pools`, so no held step starts in a draining
+  tick (SPEC-0678 starts only a step with a free slot). A sentinel or cadence run that is started
+  and placed remotely waits like any other.
+
 The tick runs gates as flights, so a waiting gate does not stop the tick that performs the update.
 In a one-shot `nw queue tick` the update can only start on a later tick; the limit bounds that wait.
-A stop or a runner restart ends the wait as for any slot wait, and the next runner computes the same
-deadline from `since`.
+A stop ends the wait as for any slot wait, and the next runner computes the same deadline from
+`since`. A runner-restart drain treats a waiting gate like any other gate flight; the limit bounds
+how long it can hold the restart.
 
 ### Showing the wait
 
 - `gate_slots.acquire` takes an optional `update_wait: Callable[[], dict | None]`, read on each
   attempt and written into the waiter marker as `update_wait` (absent when `None`; an exception is
-  ignored). `occupancy()` copies it onto the `waiting` row. Campaign gates and the sentinel pass
-  `lambda: WK.update_hold(cfg)`.
+  ignored). `occupancy()` copies it onto the `waiting` row. Campaign gates, the sentinel and
+  cadence runs pass `lambda: WK.update_hold(cfg)`.
 - The `gate_waiting` ledger entry (written after 30 s, as today) and its event carry `update_wait`
   when present.
 - `journey.waiting_for` keeps the kind `gate_slot` and adds `update_wait`. `journey.waiting_text`
@@ -132,11 +151,12 @@ deadline from `since`.
 ### Local cap
 
 `agentic.gates.local_cpus` (an integer of at least 1, default 5; anything else gives the default).
-In `gates._run_all_held`, when the coordinator is not itself inside a Slurm job, the run's
-`NW_GATE_CPUS` is the smaller of the job request and the cap, and
-`PYTEST_XDIST_AUTO_NUM_WORKERS` is set to `max(1, cap - 1)` unless already set, which covers
-`pytest -n auto`. It applies to every local campaign gate run, whatever the reason. A command with a
-fixed process count is not changed. Worker jobs are not changed.
+One helper sets `NW_GATE_CPUS` (the smaller of the job request and the cap) and
+`PYTEST_XDIST_AUTO_NUM_WORKERS` (`max(1, cap - 1)` unless already set, which covers
+`pytest -n auto`). `gates._run_all_held`, the local branch of the sentinel run and the local branch
+of the cadence run all use it, whatever the reason for the local run. The job request is that of
+the gates the run is about to execute. When the coordinator is itself inside a Slurm job the helper
+changes nothing. A command with a fixed process count is not changed. Worker jobs are not changed.
 
 ## Alternatives considered
 
@@ -158,7 +178,12 @@ fixed process count is not changed. Worker jobs are not changed.
       With the setting `0` it runs locally at once.
 - [ ] With a plain drain, a disabled worker or a cooled-down worker, placement is as before. With
       another placeable worker, gates go to that worker.
-- [ ] A sentinel run waits under the same rule, and the scheduler counts a held step as remote.
+- [ ] A sentinel run and a cadence run wait under the same rule: they hold no slot while the worker
+      is draining and run there after `end_update`. The scheduler counts a held step as remote.
+- [ ] With two campaigns' gates due during the drain (neither exclusive), both start waiting and both
+      show the worker and the deadline, and a gate of an ineligible project still starts locally.
+- [ ] Held waiters do not stop a new sentinel or cadence start. In a runner-restart draining tick
+      they do not stop a local-side gate step, and no held step starts.
 - [ ] A standalone job that is waiting takes no slot on a draining worker.
 - [ ] A gate holding a slot when the update drain is marked is submitted to that worker.
 - [ ] During the wait, `journey.waiting_for` carries the worker names and the deadline, and the wait
@@ -166,6 +191,8 @@ fixed process count is not changed. Worker jobs are not changed.
       during the wait carries `update_wait`.
 - [ ] A local gate run whose job request asks for 24 cpus gets `NW_GATE_CPUS=5` by default and the
       configured value otherwise; a smaller request is unchanged; inside a Slurm job no cap applies.
+      A local sentinel run and a local cadence run get the same two values, `NW_GATE_CPUS` and
+      `PYTEST_XDIST_AUTO_NUM_WORKERS`.
 
 ## Test plan
 
@@ -174,17 +201,20 @@ fixed process count is not changed. Worker jobs are not changed.
   remote run and the local gate run, and imports none of `remote_loopback`, `remote_support` or
   `remote_workers_golden`. It covers: the update-held rules (limit, `0`, bad values, unreadable
   `since`, cooldown, plain drain, second placeable worker); wait then worker run after
-  `end_update`; the mid-wait drain; expiry to a local run with its detail; sentinel placement and
-  the scheduler side; the standalone `skip`; the marker, the ledger entry, `waiting_for`,
-  `waiting_text` and the TUI label; the local cpu cap and `PYTEST_XDIST_AUTO_NUM_WORKERS`.
+  `end_update`; the mid-wait drain; expiry to a local run with its detail; the sentinel run and
+  the cadence run waiting without a slot and running after `end_update`; the scheduler side, two
+  due campaigns, an ineligible project's gate, the sentinel and cadence start check and the
+  draining tick with held waiters; the standalone `skip`; the marker, the ledger entry,
+  `waiting_for`, `waiting_text` and the TUI label; the local cpu cap and
+  `PYTEST_XDIST_AUTO_NUM_WORKERS` on a campaign gate, a sentinel run and a cadence run.
 - **Automated tests (extended):** `tests/test_remote_gates.py` gains two cases for the check before
   submit: an update drain submits, a plain drain is refused.
 - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none; the named tests cover each criterion.
 - **Regression guard:** `tests/test_gate_slots.py`, `tests/test_workers_drain.py`,
   `tests/test_workers_update_schedule.py`, `tests/test_agentic_sentinel.py`,
-  `tests/test_gate_jobs.py` and `tests/test_agentic_dashboard_journey.py` pass, and the project's
-  gates pass.
+  `tests/test_agentic_cadence.py`, `tests/test_agentic_cadence_run.py`, `tests/test_gate_jobs.py`
+  and `tests/test_agentic_dashboard_journey.py` pass, and the project's gates pass.
 
 ## Rollout / migration
 
