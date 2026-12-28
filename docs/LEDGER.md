@@ -442,6 +442,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0801](./specs/0801-pictures-on-a-phone-start-too-far-right-and-are.md) Pictures on a phone start at the left edge and are not cut off — done
   - [x] [SPEC-0805](./specs/0805-system-map-place-the-boxes-as-in-the-approved.md) System map: place the boxes as in the approved mockup — done
   - [x] [SPEC-0808](./specs/0808-stored-data-view-of-the-whole-system.md) Stored data view of the whole system — done
+  - _In boardwright:_ 1/1 done — SPEC-0003 (done)
 
 ## Active & planned
 
