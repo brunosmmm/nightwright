@@ -2,7 +2,7 @@
 id: SPEC-0838
 title: "Check chat questions in Cursor and Pi sessions"
 short_title: "Check Cursor and Pi chat questions"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-28
@@ -268,6 +268,11 @@ Built to the Design. Details it did not fix:
 - A further limit: an answer a Cursor or Pi chat records after the human replies is stored as given
   by the human, not as relayed by an agent session, because attribution for these clients is
   unchanged.
+- Merged with SPEC-0830, which landed first and installs its own Cursor and Pi files. One
+  `hooks.json` reader serves both, so a file of a `version` other than 1, or with a non-list under an
+  event either one uses, is refused by both, and an empty file is refused by both. A linked
+  `hooks.json` stays a link. `--cursor-dir` and `--pi-dir` name SPEC-0830's targets only. An absent
+  client still gets nothing written, and is named as not found by SPEC-0830's lines.
 
 ## Rollout / migration
 
@@ -277,6 +282,11 @@ see. New sessions pick it up; a running Pi session does after `/reload`.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC8 — pending — IDEA-2036-20261228-50f2 — after `nw skills install`, ask the agent to end with a question and look for the guard's reason; record what was seen, and `failed` if the transcript was not yet written or the hook did not run.
+- AC9 — pending — IDEA-2036-20261228-50f2 — after `nw skills install`, ask the agent to end with a question and look for the `nw-question-guard` message; record what was seen.
 
 ## Definition of done
 
