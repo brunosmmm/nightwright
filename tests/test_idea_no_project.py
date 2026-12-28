@@ -310,7 +310,7 @@ def test_pages_show_no_project(env):
     assert entry["project"] == ID.UNKNOWN and "action" not in entry
     counts = {p["name"]: p["ideas"] for p in doc["projects"]}
     assert counts[ID.UNKNOWN] == 1 and not counts.get(MT)
-    assert doc["summary"]["ideas"] == 0
+    assert doc["summary"]["ideas"] == 1             # SPEC-0861: one with no project counts
 
     row = next(r for r in Q.unqueued_view(env.cfg)["items"] if r["id"] == iid)
     assert row["project"] == ""

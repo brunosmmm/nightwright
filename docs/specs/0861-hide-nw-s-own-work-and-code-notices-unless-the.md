@@ -208,6 +208,12 @@ After the first gate run: `tests/test_assoc.py` (its `test_cli_projects_empty` e
 passed. The README note is a comment in its config block, which keeps the file within its 120 lines. Other test files
 were checked for the same pattern by reading them; the affected selection is left to the queue's gates.
 
+After the second gate run, `tests/test_idea_no_project.py` and the `test_dashboard_*` files that read the roadmap, ideas
+or snapshot documents or a project listing were run by name: 445 passed, 3 skipped, 2 failed. The two
+(`test_dashboard_roadmap.py::test_a_spec_file_edit_shows_after_max_stale`,
+`test_dashboard_server.py::test_snapshot_serves_full_inbox`) are intermittent 304 answers that the code without this
+change also gives: in 20 runs each on this computer they failed 19 and 11 times there, 8 and 1 times here.
+
 ### As shipped
 
 - A failing `Meta-Tools` main shows in `main.red` and `main.projects` while the project has a live campaign or an open
@@ -222,6 +228,7 @@ were checked for the same pattern by reading them; the affected selection is lef
 - `develops_nw: True` went into the shared test fixtures (`identity_fixtures.Store`, `dashboard_data.make_cfg`,
   `test_agentic_e2e.make_cfg`) and into the tests with their own config that expect nw's project. Two assertions changed with the behavior: `test_summary` counts 4 open ideas, not 2,
   because the total now covers every shown project; the snapshot's `health` keys include `develops_nw`.
+  `test_pages_show_no_project` now counts 1 open idea, not 0, for the same reason.
 
 ## Rollout / migration
 
