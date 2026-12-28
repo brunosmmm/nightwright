@@ -258,10 +258,12 @@ def test_dogfood_agents_are_told_both_heavy_entries(persona):
 
 def test_dogfood_agent_tests_left_the_other_settings_as_they_were():
     """SPEC-0803 added one block: gates, cadence, merge, worktree and agent settings are those
-    committed before it. A later spec that changes one of them updates this pin."""
+    committed before it. A later spec that changes one of them updates this pin. SPEC-0827 added
+    the `post_merge_checks` key."""
     raw = yaml.safe_load((ROOT / ".nw" / "project.yaml").read_text(encoding="utf-8"))
     assert set(raw) == {"schema", "project", "base", "gates", "cadence", "agent_tests", "merge",
-                        "worktrees", "agents"}
+                        "worktrees", "agents", "post_merge_checks"}
+    assert raw["post_merge_checks"] == {"enabled": True}
     assert [(g["name"], g.get("when"), g["timeout_s"], g.get("resources"), g["required"])
             for g in raw["gates"]] == [
         ("spec-lint", None, 120, None, True),

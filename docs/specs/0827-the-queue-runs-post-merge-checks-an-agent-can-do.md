@@ -294,6 +294,9 @@ spending counter of the runner, not a kind of record.
 
 - `uv run pytest -q tests/test_postmerge_run_e2e.py tests/test_postmerge_checks.py -n 4`: 167 passed;
   after the edge tests were added, `tests/test_postmerge_run_e2e.py` alone: 47 passed.
+- After the first gate, the key pin in `tests/test_agentic_dogfood_config.py` was updated for
+  `post_merge_checks`; that file, `tests/test_postmerge_run_e2e.py` and
+  `tests/test_postmerge_checks.py`: 191 passed.
 - `python3 tools/test_tiers.py --check`, `python3 tools/spec_lint.py` and
   `python3 tools/system_map.py` pass. The affected tests were left to gating.
 - Two haiku calls of the real `claude` with the argv `build_argv` makes (a throwaway repository):
