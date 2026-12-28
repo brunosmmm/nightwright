@@ -2,7 +2,7 @@
 id: SPEC-0828
 title: "A question asked only in chat is caught when the turn ends"
 short_title: "Catch questions asked only in chat"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-28
@@ -338,6 +338,10 @@ uses for hooks. New sessions pick the hook up.
 
 - Tell a session that a skill it loaded has changed — after a skill file changes, a running session that loaded the old text is told so on its next nw command, in one line naming the skill; for Claude Code, hooks installed by nw skills install note which skill text a session loaded (PreToolUse on Skill, UserPromptSubmit), and Cursor and Pi sessions are part of this line (needs: none)
 - Check chat questions in Cursor and Pi sessions — nw installs hooks only for Claude Code, so these sessions are not checked (needs: this)
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-2018-20261228-a482 — after `nw skills install`, search the session transcripts for the guard's reason; note that the check finished within its timer with the real config, or record `failed` with what was seen.
 
 ## Definition of done
 
