@@ -1,8 +1,9 @@
 name: Post-merge checks
-does: Runs pending checks and records the result
+does: Runs pending checks, by command or agent, and records results
 in: Queue
 uses:
   Agent runs: runs checker
+  Ideas and specs: reads the command form
   Your repositories: commits or proposes result
 owns:
   - src/nightwright/agentic/postcheck.py

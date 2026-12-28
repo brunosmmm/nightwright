@@ -20,6 +20,7 @@ import yaml
 
 from . import export_schemes as ES
 from . import pictures
+from . import postmerge
 from . import spec_links
 from . import specmeta
 from .export_schemes.canonical import (has_outcome_signal, missing_outcome_problem,
@@ -215,6 +216,9 @@ def lint_file(path, *, cfg=None, siblings=None):
         add("error", "link-keys", missing_link_message(key))
     for message in pictures.read(text)[1]:  # SPEC-0787
         add("error", "picture", message)
+
+    for message in postmerge.command_check_problems(body):  # SPEC-0858
+        add("error", "post-merge", message)
 
     # 5 sections
     secs = specmeta.sections(body)

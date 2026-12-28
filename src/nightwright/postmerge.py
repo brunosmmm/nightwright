@@ -4,8 +4,10 @@ by path) and the close step. Standard library only, so that loading it needs no 
 
 `AC<n>` is the 1-based position of a task bullet in Acceptance criteria. Fenced code blocks are
 never read, so a spec may show the forms it describes."""
+import fnmatch
 import hashlib
 import re
+import shlex
 
 HEADING = "Post-merge checks"
 MARKER = "(post-merge)"
@@ -107,12 +109,121 @@ def criteria(body) -> list[dict]:
     return out
 
 
+# ---- command checks (SPEC-0858) ------------------------------------------------------------------
+
+COMMAND_PREFIX = "command `"
+# the commands a check may run (SPEC-0827); both the agent's rules and `command_problem` use them
+COMMANDS = ("git log", "git show", "git diff", "git status", "git merge-base",
+            "nw campaign show", "nw campaign list", "nw campaign export --stdout",
+            "nw queue list", "nw queue events", "nw idea show", "nw idea list", "nw spec lint",
+            "nw workers list", "nw doctor", "journalctl --user", "systemctl --user status")
+PYTEST_RULES = ("Bash(uv run pytest tests/*)", "Bash(uv run pytest -q tests/*)")
+ALLOWED = ("Read", "Grep", "Glob", *(f"Bash({c}:*)" for c in COMMANDS), *PYTEST_RULES)
+# the flags of those commands that write or delete files or journals; a deny rule wins
+DENIED = tuple(f"Bash({c})" for c in (
+    "git *--output*", "journalctl *--vac*", "journalctl *--rot*", "uv run pytest *--junit*",
+    "uv run pytest *--basetemp*", "uv run pytest *--log-file*", "journalctl *--cursor-*",
+    "uv run pytest *--debug*", "uv run pytest *--pastebin*", "uv run pytest *log_file=*",
+    "uv run pytest *cache_dir=*"))
+# The long options a direct run refuses, by program, so that an abbreviation is refused too
+_REFUSED = {
+    "git": ("--output", "--ext-diff"),
+    "journalctl": ("--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush",
+                   "--sync", "--relinquish-var", "--smart-relinquish-var", "--setup-keys",
+                   "--update-catalog", "--cursor-file", "--follow"),
+    # `--force` makes `nw idea list` capture an idea
+    "nw": ("--for", "--ack", "--follow", "--out", "--force"),
+    "uv": ("--junit-xml", "--junitxml", "--junit-prefix", "--basetemp", "--log-file", "--debug",
+           "--pastebin"),
+}
+# short options, also inside a cluster (`-fn`) or with the value attached (`-o/tmp/x`)
+_REFUSED_SHORT = {"journalctl": re.compile(r"-[abeklmqrx]*f"), "nw": re.compile(r"-o")}
+_SHELL_WORDS = frozenset({"|", "||", "&&", ";", "&", "<", ">", ">>", "2>&1"})
+_COMMAND_RE = re.compile(r"command `(?P<command>[^`]*)` expects (?:exit (?P<exit>[0-9]+)"
+                         r"|output contains `(?P<contains>[^`]+)`"
+                         r"|value `(?P<path>[^`]+)` equals `(?P<value>[^`]+)`)\.?")
+_FORMS = ("command `<command line>` expects exit <N> | output contains `<text>` "
+          "| value `<path>` equals `<value>`")
+
+
+def parse_command(how) -> dict | None:
+    """None for a `Check:` text of the agent form; else `{command, kind, arg, value}` with
+    `kind` one of `exit`, `contains`, `value`, or `{problem}` for a malformed one."""
+    how = how or ""
+    if not how.startswith(COMMAND_PREFIX):
+        return None
+    m = _COMMAND_RE.fullmatch(how)
+    if m is None or "— evidence:" in how or not m["command"].strip():
+        return {"problem": f"malformed command check; the forms are {_FORMS}"}
+    got = {"command": m["command"], "value": m["value"]}
+    if m["exit"] is not None:
+        if len(m["exit"]) > 3 or int(m["exit"]) > 125:
+            return {"problem": "malformed command check: the exit code must be 0 to 125"}
+        return {**got, "kind": "exit", "arg": int(m["exit"])}
+    if m["contains"] is not None:
+        return {**got, "kind": "contains", "arg": m["contains"]}
+    if not all(m["path"].split(".")):
+        return {"problem": f"malformed command check: the path {m['path']!r} has an empty part"}
+    return {**got, "kind": "value", "arg": m["path"]}
+
+
+def command_problem(command) -> str | None:
+    """Why `command` may not run without an agent, else None."""
+    try:
+        words = shlex.split(command or "")
+    except ValueError as e:
+        return f"the command cannot be split into words: {e}"
+    listed = any(words[:len(c)] == c for c in (name.split() for name in COMMANDS))
+    pytest = words[:3] == ["uv", "run", "pytest"]
+    if pytest:
+        rest = words[4:] if words[3:4] == ["-q"] else words[3:]
+        listed = bool(rest) and rest[0].startswith("tests/")
+        if any(".." in w for w in words):
+            return "`..` is not allowed in a pytest run"
+    if not listed:
+        return "the command is not on the built-in list"
+    shell = next((w for w in words if w in _SHELL_WORDS), None)
+    if shell:
+        return f"`{shell}` is a shell operator, and the command runs without a shell"
+    joined = " ".join(words)
+    if any(fnmatch.fnmatchcase(joined, rule[len("Bash("):-1]) for rule in DENIED):
+        return "the command has a refused option"
+    short = _REFUSED_SHORT.get(words[0])
+    for word in words[1:]:
+        name = word.split("=", 1)[0]
+        if len(name) > 2 and name.startswith("--"):
+            if any(full.startswith(name) for full in _REFUSED.get(words[0], ())):
+                return f"the option `{name}` is refused"
+        elif short and short.match(word):
+            return f"the option `{word}` is refused"
+    return None
+
+
+def command_check_problem(how) -> str | None:
+    """Why the command check `how` is malformed or refused; None for a valid one and for the
+    agent form."""
+    got = parse_command(how)
+    if got is None:
+        return None
+    if "problem" in got:
+        return got["problem"]
+    why = command_problem(got["command"])
+    return why and f"refused command check: {why}"
+
+
+def command_check_problems(body) -> list[str]:
+    """The problems of the command checks of the unticked `(post-merge)` criteria."""
+    return [f"{c['key']}: {why}" for c in criteria(body)
+            if c["marked"] and not c["ticked"] and (why := command_check_problem(c["how"]))]
+
+
 def audit(body) -> dict:
     """`problems` (strings), the `pending` and `failed` keys, and `excused`: the unticked marked
     criteria that a pending or failed line stands for."""
     crit = {c["key"]: c for c in criteria(body)}
     problems = [f"{c['key']}: {MARKER} criterion has no `Check:` text"
                 for c in crit.values() if c["marked"] and not c["how"]]
+    problems += command_check_problems(body)
     state = {"pending": [], "failed": [], "passed": []}
     excused = {}
     for line in ac_lines(body):

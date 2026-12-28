@@ -2,7 +2,7 @@
 id: SPEC-0858
 title: Post-merge checks that a command can decide run without an agent
 short_title: "Command post-merge checks"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -201,29 +201,29 @@ a command check would read "not yet" as `failed`.
 
 ## Acceptance criteria
 
-- [ ] `parse_command` reads the three forms, returns `None` for any `Check:` text that does not
+- [x] `parse_command` reads the three forms, returns `None` for any `Check:` text that does not
       start with ``command ` ``, and returns a problem for a malformed one.
-- [ ] A command on the built-in list is allowed. A command off the list, a refused option or an
+- [x] A command on the built-in list is allowed. A command off the list, a refused option or an
       abbreviation of one, a lone shell operator, a `..` in a pytest run and a command allowed
       only by `allowed_tools` are refused, and none of them is run.
-- [ ] A due command check runs with no backend and no shell, records `passed` or `failed` through
+- [x] A due command check runs with no backend and no shell, records `passed` or `failed` through
       the same state, commit and ledger path as an agent check, and costs 0.
-- [ ] A command check starts when `daily_usd` is used up or `check_usd` is 0, also behind an
+- [x] A command check starts when `daily_usd` is used up or `check_usd` is 0, also behind an
       older agent check that the money cap blocks, and after `not_yet` it stays retryable until
       its attempts are used up. It does not start while a queued item wants a slot, usage is
       paused, another check runs or the project has the feature off.
-- [ ] Each row of *Deciding* gives the outcome named there (`expects exit 0` with stdout
+- [x] Each row of *Deciding* gives the outcome named there (`expects exit 0` with stdout
       `-- No entries --` gives `not_yet`); `error` and `not_yet` leave the line `pending`, count
       one attempt, set `next_at`, and end in `stopped` when attempts are used up.
-- [ ] A command that exceeds `timeout_s` is ended; a runner stop ends it and counts no attempt.
-- [ ] A malformed or refused command in a record makes the check `stopped` with the reason, with
+- [x] A command that exceeds `timeout_s` is ended; a runner stop ends it and counts no attempt.
+- [x] A malformed or refused command in a record makes the check `stopped` with the reason, with
       no agent run.
-- [ ] A `Check:` text without the command form, such as those already pending, goes to the checker
+- [x] A `Check:` text without the command form, such as those already pending, goes to the checker
       agent with the same request as before, and no spec line is rewritten.
-- [ ] `tools/spec_lint.py` (internal specs) and `nw spec lint` (outbound specs) report a
+- [x] `tools/spec_lint.py` (internal specs) and `nw spec lint` (outbound specs) report a
       malformed or refused command check on an unticked post-merge criterion, and accept a valid
       one.
-- [ ] The template, `SCHEMA.md` and the writer's and reviewer's notes ask for the command form as
+- [x] The template, `SCHEMA.md` and the writer's and reviewer's notes ask for the command form as
       described above.
 
 ## Test plan
@@ -248,6 +248,57 @@ a command check would read "not yet" as `failed`.
 - **Regression guard:** the existing tests of the post-merge and outbox lint modules pass, including those of
   the agent checker's request and allow list; the project's gates pass.
 
+### Test record (2026-12-28)
+
+- `uv run pytest -q -n 4 tests/test_postmerge_run_e2e.py tests/test_postmerge_checks.py
+  tests/test_outbox_lint.py tests/test_agentic_personas.py`: 597 passed.
+- `python3 tools/spec_lint.py` and `python3 tools/test_tiers.py --check` exit 0.
+- The affected tests and the other suites were left to gating.
+
+Tests by criterion (`checks` = `tests/test_postmerge_checks.py`, `e2e` =
+`tests/test_postmerge_run_e2e.py`):
+
+- AC1: `checks::test_parse_command_reads_the_three_forms`,
+  `::test_parse_command_leaves_the_agent_form`, `::test_parse_command_reports_a_malformed_text`
+- AC2: `checks::test_a_listed_command_is_allowed`,
+  `::test_an_unlisted_or_writing_command_is_refused`,
+  `e2e::test_a_bad_command_stops_the_check_and_runs_nothing`
+- AC3: `e2e::test_a_passing_command_is_recorded_on_the_base`,
+  `::test_a_failing_command_is_recorded_and_files_a_bug`,
+  `::test_the_process_has_no_shell_no_stdin_and_its_own_group`,
+  `::test_words_reach_the_program_unexpanded`, `::test_nw_is_the_runners_own_not_the_checkouts`
+- AC4: `e2e::test_money_limits_never_hold_a_command_check`,
+  `::test_a_command_check_starts_behind_a_blocked_agent_check`,
+  `::test_what_still_holds_a_command_check`
+- AC5: `checks::test_deciding`,
+  `::test_deciding_a_run_that_did_not_finish_or_was_cut_short`,
+  `e2e::test_no_data_stays_pending_until_the_attempts_are_used`,
+  `::test_a_missing_program_counts_an_attempt`
+- AC6: `e2e::test_a_command_that_runs_too_long_is_ended`,
+  `::test_a_stopping_runner_ends_the_command_and_counts_nothing`,
+  `::test_a_stop_kills_a_command_that_ignores_term`
+- AC7: `e2e::test_a_bad_command_stops_the_check_and_runs_nothing`
+- AC8: `e2e::test_an_agent_check_journals_its_form_and_request`
+- AC9: `checks::test_audit_reports_a_bad_command_check`,
+  `::test_spec_lint_reports_a_bad_command_check`,
+  `tests/test_outbox_lint.py::test_command_checks_of_post_merge_criteria`
+- AC10: `checks::test_documents_ask_for_the_command_form`
+
+### As shipped
+
+Built to the Design, with these additions and choices:
+
+- `--force` is also refused for `nw`: `nw idea list --force` would capture an idea.
+- An abbreviation is judged by the name before `=`, with at least one character after `--`; a
+  lone `--` is allowed. `-o` is refused for `nw` also with the value attached, and `-f` for
+  `journalctl` also inside a cluster such as `-fn`.
+- A command check's run folder holds `command.json`, `stdout.log`, `stderr.log`, `child.json`
+  and, when the runner ended it, `term.json`.
+- A worktree that cannot be made is an `error` with a counted attempt.
+- A refused or malformed command is journalled as `postmerge_check` with outcome `stopped`.
+- The writer's and reviewer's notes also say that the start of the output is committed, so a
+  command must not print secrets.
+
 ## Rollout / migration
 
 Nothing to migrate. The form is used by specs written after this lands; checks already pending
@@ -260,11 +311,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

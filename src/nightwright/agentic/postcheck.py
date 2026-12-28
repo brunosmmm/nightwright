@@ -1,7 +1,8 @@
 """SPEC-0827: the queue runs the pending post-merge checks an agent can do.
 
-One check at a time, in its own seat of the `StepPool`, never a campaign slot. The checker
-returns a verdict and changes nothing; the queue records `passed` / `failed` on the base branch
+One check at a time, in its own seat of the `StepPool`, never a campaign slot. A command check
+(SPEC-0858) is run here as a plain process and decided by fixed rules; for every other check the
+checker agent returns a verdict and changes nothing; the queue records `passed` / `failed` on the base branch
 with `postmerge.record_result`. Each deferral record holds
 `check: {state, reason, next_at, attempts, cost_usd, reserved_usd, run_dir, result}`.
 
@@ -16,7 +17,11 @@ import json
 import math
 import os
 import secrets
+import shlex
 import shutil
+import signal
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -24,6 +29,7 @@ from pathlib import Path
 from .. import postmerge as PM
 from ..specmeta import split_frontmatter
 from . import codewatch as CW
+from .gates import tmp_env
 from . import gitops as git
 from . import lease as L
 from . import persona_gate as PG
@@ -40,23 +46,14 @@ MAX_RETRY_HOURS = 720
 MAX_EVIDENCE = 1000                 # characters of evidence that are committed
 MONEY = ("run_usd", "check_usd", "daily_usd")          # 0 means: spend nothing
 STOP_WAIT_S = 10.0                  # after TERM, before the run is killed
+MAX_STDOUT = 1 << 20                # bytes of a command's output that are read
+EVIDENCE_STDOUT = 300               # characters of it that a result's evidence quotes
+NO_ENTRIES = "-- No entries --"     # what `journalctl` prints when nothing matches
 PR_POLICIES = ("pr", "draft-pr")
 NET_TIMEOUT_S = 60                  # every network call of the runner's tick
 SWEEP_BUDGET_S = 30
 RESULTS_BRANCH = "nw/postcheck-results/"
 TOOLS = ("Read", "Grep", "Glob", "Bash")
-ALLOWED = ("Read", "Grep", "Glob", *(f"Bash({c}:*)" for c in (
-    "git log", "git show", "git diff", "git status", "git merge-base",
-    "nw campaign show", "nw campaign list", "nw campaign export --stdout",
-    "nw queue list", "nw queue events", "nw idea show", "nw idea list", "nw spec lint",
-    "nw workers list", "nw doctor", "journalctl --user", "systemctl --user status")),
-    "Bash(uv run pytest tests/*)", "Bash(uv run pytest -q tests/*)")
-# the flags of those commands that write or delete files or journals; a deny rule wins
-DENIED = tuple(f"Bash({c})" for c in (
-    "git *--output*", "journalctl *--vac*", "journalctl *--rot*", "uv run pytest *--junit*",
-    "uv run pytest *--basetemp*", "uv run pytest *--log-file*", "journalctl *--cursor-*",
-    "uv run pytest *--debug*", "uv run pytest *--pastebin*", "uv run pytest *log_file=*",
-    "uv run pytest *cache_dir=*"))
 OUTCOMES = ("passed", "failed", "not_yet", "person_only")
 VERDICT = {"type": "object", "additionalProperties": False,
            "required": ["outcome", "evidence", "reason"],
@@ -281,7 +278,8 @@ def due(cfg, *, code_sha, code_root) -> list[tuple[dict, dict, dict]]:
                 at = _time(check.get("next_at"))
                 if not settings["enabled"] or (at and at > now) \
                         or int(check.get("attempts") or 0) >= settings["attempts"] \
-                        or float(check.get("cost_usd") or 0) >= settings["check_usd"] \
+                        or (not _is_command(record)      # a command costs nothing
+                            and float(check.get("cost_usd") or 0) >= settings["check_usd"]) \
                         or why_not(cfg, state, record, code_sha=code_sha, code_root=code_root) \
                         or not _pending(cfg, state, record["key"]):
                     continue
@@ -316,7 +314,6 @@ def request(cfg, state, record, settings, run_dir: Path, *, budget: float,
     """The checker's run: `dontAsk` without `--restricted` (which removes Bash), the built-in
     tools limited, no settings file and no MCP server."""
     from . import tiers as T
-    from .ordering_scout import tmp_env
     cwd, tmp = run_dir / "repo", run_dir / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
     root = Path(state["repo"]["root"])
@@ -333,12 +330,12 @@ def request(cfg, state, record, settings, run_dir: Path, *, budget: float,
         model=settings["model"] or row["model"], effort=row.get("effort"),
         max_budget_usd=budget, timeout_s=int(settings["timeout_s"]),
         permission_mode="dontAsk", read_only=False,
-        allowed_tools=(*ALLOWED, *settings["allowed_tools"]), add_dirs=(), json_schema=VERDICT,
+        allowed_tools=(*PM.ALLOWED, *settings["allowed_tools"]), add_dirs=(), json_schema=VERDICT,
         env={"NW_DATA_DIR": str(cfg.get("data_dir") or ""),
              "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), "NW_PERSONA_RUN": "1",
              **tmp_env(tmp)},
         run_dir=run_dir, tools=TOOLS, setting_sources="", strict_mcp=True,
-        disallowed_tools=DENIED)
+        disallowed_tools=PM.DENIED)
 
 
 def _run(backend, req, root, base):
@@ -354,8 +351,220 @@ def _run(backend, req, root, base):
             pass
 
 
+# ---- command checks (SPEC-0858) ------------------------------------------------------------------
+
+def _is_command(record) -> bool:
+    return PM.parse_command(record.get("how_to_check")) is not None
+
+
+def _command_argv(command: str, env) -> list[str]:
+    words = shlex.split(command)
+    if words[0] == "nw":            # the runner's own nightwright, never one of the checkout
+        return [sys.executable, "-P", "-m", "nightwright", *words[1:]]
+    return [RP._resolve_binary(words[0], env) or words[0], *words[1:]]
+
+
+def _command_env(cfg, tmp: Path) -> dict:
+    """The checker run's environment, pagers off, and `nw` not wrapping its lines."""
+    return RP.child_env({
+        "NW_DATA_DIR": str(cfg.get("data_dir") or ""),
+        "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), "NW_PERSONA_RUN": "1",
+        "PAGER": "cat", "GIT_PAGER": "cat", "SYSTEMD_PAGER": "cat", "COLUMNS": "10000",
+        **tmp_env(tmp)})
+
+
+def _spawn(run_dir: Path, argv, env, timeout_s: float) -> dict:
+    """Run `argv` in the run's worktree, without a shell, in its own process group."""
+    got = {"exit_code": None, "timed_out": False, "interrupted": False, "error": "",
+           "stdout": "", "truncated": False}
+    stop = run_dir / "term.json"                    # left by `_signal`
+    if stop.is_file():
+        return {**got, "interrupted": True}
+    with open(run_dir / "stdout.log", "wb") as out, open(run_dir / "stderr.log", "wb") as err:
+        try:
+            child = subprocess.Popen(argv, cwd=run_dir / "repo", env=env, stdout=out,
+                                     stderr=err, stdin=subprocess.DEVNULL,
+                                     start_new_session=True)
+        except OSError as e:
+            return {**got, "error": f"the program did not start: {e}"}
+        group = {"pid": child.pid, "pgid": child.pid, "start_ticks": RP.start_ticks(child.pid)}
+        RP.write_json_atomic(run_dir / "child.json", group)
+        try:
+            got["exit_code"] = child.wait(timeout_s)
+        except subprocess.TimeoutExpired:
+            got["timed_out"] = True
+        RP.kill_group(group, grace=2.0)             # also whatever it left behind
+        child.wait()
+    with open(run_dir / "stdout.log", "rb") as f:
+        data = f.read(MAX_STDOUT + 1)
+    got.update(stdout=data[:MAX_STDOUT].decode("utf-8", "replace"),
+               truncated=len(data) > MAX_STDOUT, interrupted=stop.is_file())
+    return got
+
+
+def _run_command(run_dir: Path, argv, env, timeout_s, root, base) -> dict:
+    """The pool thread of a command check: as `_run`, with the command as the run."""
+    try:
+        git.git(root, "worktree", "add", "--detach", str(run_dir / "repo"), base)
+        return _spawn(run_dir, argv, env, timeout_s)
+    finally:
+        shutil.rmtree(run_dir / "tmp", ignore_errors=True)
+        try:
+            git.worktree_remove(root, run_dir / "repo", force=True)
+        except Exception:                       # noqa: BLE001 — nothing was added
+            pass
+
+
+def _value_at(doc, path: str):
+    """`(found, value)` at the dot-separated keys and list indexes of `path`."""
+    for part in path.split("."):
+        if isinstance(doc, dict) and part in doc:
+            doc = doc[part]
+        elif isinstance(doc, list) and part.isascii() and part.isdigit() and int(part) < len(doc):
+            doc = doc[int(part)]
+        else:
+            return False, None
+    return True, doc
+
+
+def _same(a, b) -> bool:
+    """Equal with the same JSON type: `1` is neither `true` nor `"1"`."""
+    number = (int, float)
+    if isinstance(a, number) and isinstance(b, number):
+        return isinstance(a, bool) == isinstance(b, bool) and a == b
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_same(v, b[k]) for k, v in a.items())
+    if isinstance(a, list):
+        return len(a) == len(b) and all(map(_same, a, b))
+    return a == b
+
+
+def decide(check: dict, got: dict) -> tuple[str, str, str]:
+    """`(outcome, evidence, reason)` of the parsed command `check` and what its run `got`."""
+    words, code = shlex.split(check["command"]), got["exit_code"]
+    kind, arg, out = check["kind"], check["arg"], got["stdout"]
+    expected = kind == "exit" and arg == code
+    # 1 could not run
+    if got["error"]:
+        return "error", "", got["error"]
+    if got["timed_out"]:
+        return "error", "", "the command timed out"
+    if code is None or code < 0:
+        return "error", "", "the command was killed"
+    if code >= 126 or (code == 2 and not expected) \
+            or (words[:3] == ["uv", "run", "pytest"] and code not in (0, 1) and not expected):
+        return "error", "", f"the command could not run: exit {code}"
+    # 2 no entries
+    if out.strip() == NO_ENTRIES or (words[0] == "journalctl" and not out.strip()):
+        return "not_yet", "", "no entries yet"
+    # 3 match
+    matched, seen = False, None
+    if kind == "exit":
+        matched = expected
+    elif kind == "contains":
+        seen = next((line for line in out.splitlines() if arg in line), None)
+        matched = code == 0 and seen is not None
+    elif code == 0 and out.strip() and not got["truncated"]:
+        try:
+            found, value = _value_at(json.loads(out), arg)
+        except (ValueError, RecursionError):
+            return "not_yet", "", "the output is not JSON"
+        try:
+            want = json.loads(check["value"])
+        except ValueError:
+            want = check["value"]
+        matched = found and _same(value, want)
+        if not matched and (not found or value in (None, "", [], {})):
+            return "not_yet", "", f"no value at `{arg}` yet"
+    # 4 no data yet
+    if not matched and kind != "exit" and (code != 0 or not out.strip() or got["truncated"]):
+        return "not_yet", "", f"no data yet: exit {code}" if code else "no data yet"
+    # 5 anything else
+    what = {"exit": f"exit {arg}", "contains": f"output contains `{arg}`",
+            "value": f"value `{arg}` equals `{check['value']}`"}[kind]
+    quote = seen if matched and seen is not None else out[:EVIDENCE_STDOUT]
+    evidence = PM.one_line(f"`{check['command']}` exit {code}, expected {what}; "
+                           f"output: {quote.strip() or '(empty)'}")[:MAX_EVIDENCE]
+    return "passed" if matched else "failed", evidence, "as expected" if matched \
+        else "not as expected"
+
+
+def _start_command(cfg, pool, state, record, settings, check) -> bool:
+    """Start a due command check: no model, no money. False when it may not run at all."""
+    cid, key = state["id"], record["key"]
+    why = PM.command_check_problem(record.get("how_to_check"))
+    if why:
+        _update(cfg, cid, key, state="stopped", reason=why, next_at=None)
+        _report(cfg, cid, key, "stopped", why, form="command", cost=0.0,
+                attempts=int((record.get("check") or {}).get("attempts") or 0), run_dir=None)
+        return False
+    date = _now().date().isoformat()
+    run_id = f"{date}-{os.getpid()}-{secrets.token_hex(4)}"
+    run_dir = Path(cfg["data_dir"]) / "postcheck" / "runs" / run_id
+    (run_dir / "tmp").mkdir(parents=True)
+    env = _command_env(cfg, run_dir / "tmp")
+    argv = _command_argv(check["command"], env)
+    RP.write_json_atomic(run_dir / "command.json", {"argv": argv})
+    _update(cfg, cid, key, state="running", reason="", next_at=None, reserved_usd=0.0,
+            run_dir=str(run_dir))
+    pool.check = {"cid": cid, "key": key, "run_dir": run_dir, "settings": settings,
+                  "command": check,
+                  "future": pool.submit(_run_command, run_dir, argv, env,
+                                        float(settings["timeout_s"]), state["repo"]["root"],
+                                        base_ref(cfg, state))}
+    return True
+
+
+def _harvest_command(cfg, job) -> None:
+    """Apply a command check's run; it was cut when `_signal` ended it or it never returned."""
+    fut = job["future"]
+    got, failure = None, ""
+    if fut.done():
+        try:
+            got = fut.result()
+        except Exception as e:                  # noqa: BLE001 — recorded on the check
+            failure = f"{type(e).__name__}: {e}"
+    cid, key, settings = job["cid"], job["key"], job["settings"]
+    check = next((r.get("check") or {} for r in store.read_state(cfg, cid).get("deferrals") or []
+                  if r["key"] == key), {})
+    attempts, total = int(check.get("attempts") or 0), float(check.get("cost_usd") or 0)
+    fields = {"reserved_usd": 0.0, "result": None, "next_at": None}
+    if (got and got["interrupted"]) or (got is None and not failure):     # no attempt
+        outcome = "cut"
+        fields.update(state="waiting", reason="the runner ended the run")
+    else:
+        if got is None:
+            outcome, evidence, reason = "error", "", PM.one_line(failure)
+        else:
+            outcome, evidence, reason = decide(job["command"], got)
+        attempts += 1
+        fields.update(attempts=attempts, state=outcome, reason=reason)
+        if outcome in ("passed", "failed"):
+            fields.update(state="recording", result={
+                "outcome": outcome, "evidence": evidence,
+                "date": _now().date().isoformat()})
+        else:
+            fields.update(_after(settings, attempts, total, reason, money=False))
+    _update(cfg, cid, key, **fields)
+    _report(cfg, cid, key, outcome, fields.get("reason"), form="command",
+            cost=0.0, attempts=attempts, run_dir=job["run_dir"])
+
+
+def _report(cfg, cid, key, outcome, reason, *, form, cost, attempts, run_dir) -> None:
+    _journal(cfg, "postmerge_check", campaign=cid, key=key, outcome=outcome, cost_usd=cost,
+             attempts=attempts, run_dir=run_dir and str(run_dir), form=form)
+    store.append_event(cfg, cid, "note", {
+        "text": f"post-merge check {key}: {outcome}" + (f" — {reason}" if reason else "")})
+
+
 def start(cfg, pool, state, record, settings, *, code_sha, runner=None) -> bool:
-    """Start the run of one due check; False when a money cap leaves no room for it."""
+    """Start the run of one due check; False when a money cap leaves no room for it, or a
+    command check is malformed or refused."""
+    command = PM.parse_command(record.get("how_to_check"))
+    if command is not None:
+        return _start_command(cfg, pool, state, record, settings, command)
     check = record.get("check") or {}
     budget = round(min(settings["run_usd"],
                        settings["check_usd"] - float(check.get("cost_usd") or 0)), 6)
@@ -394,9 +603,9 @@ def _verdict(result) -> tuple[str, str, str, float]:
     return outcome, evidence, PM.one_line(got.get("reason")), hours
 
 
-def _after(settings, attempts, cost, reason, hours=0.0) -> dict:
+def _after(settings, attempts, cost, reason, hours=0.0, *, money=True) -> dict:
     """The fields of a `check` that may run again: `stopped` when its limits are used up."""
-    if attempts >= settings["attempts"] or cost >= settings["check_usd"]:
+    if attempts >= settings["attempts"] or (money and cost >= settings["check_usd"]):
         return {"state": "stopped", "next_at": None}
     wait = min(MAX_RETRY_HOURS,
                max(settings["retry_hours"] * 2 ** max(0, attempts - 1), hours))
@@ -406,6 +615,9 @@ def _after(settings, attempts, cost, reason, hours=0.0) -> dict:
 def harvest(cfg, pool, *, cut: bool = False) -> None:
     """Apply the finished run of the pool's check. `cut`: the runner ended it."""
     job, pool.check = pool.check, None
+    if "command" in job:
+        _harvest_command(cfg, job)
+        return
     fut = job["future"]
     result, failure = None, None
     if fut.done():
@@ -459,15 +671,21 @@ def harvest(cfg, pool, *, cut: bool = False) -> None:
         elif outcome in ("not_yet", "error"):
             fields.update(_after(settings, attempts, total, reason, hours))
     _update(cfg, cid, key, **fields)
-    _journal(cfg, "postmerge_check", campaign=cid, key=key, outcome=outcome, cost_usd=cost,
-             attempts=attempts, run_dir=str(job["run_dir"]))
-    store.append_event(cfg, cid, "note", {
-        "text": f"post-merge check {key}: {outcome}"
-                + (f" — {fields['reason']}" if fields.get("reason") else "")})
+    _report(cfg, cid, key, outcome, fields.get("reason"), form="agent", cost=cost,
+            attempts=attempts, run_dir=job["run_dir"])
 
 
 def _signal(run_dir, *, kill: bool) -> None:
-    if kill:
+    run_dir = Path(run_dir)
+    if (run_dir / "command.json").is_file():       # no wrapper: signal the group ourselves
+        RP.write_json_atomic(run_dir / "term.json", {"kill": kill})
+        child = RP.read_json(run_dir / "child.json")
+        if RP.group_alive(child):
+            try:
+                os.killpg(int(child["pgid"]), signal.SIGKILL if kill else signal.SIGTERM)
+            except OSError:
+                pass
+    elif kill:
         R.ClaudeRunner._kill(Path(run_dir))
     else:
         RP.terminate_run(run_dir)
@@ -514,7 +732,7 @@ def _reset_lost(cfg, pool) -> None:
             _update(cfg, state["id"], record["key"], **{
                 "state": "waiting", "reason": "the runner died during the run",
                 "attempts": attempts, "cost_usd": total, "reserved_usd": 0.0,
-                **_after(settings, attempts, total, "")})
+                **_after(settings, attempts, total, "", money=not _is_command(record))})
 
 
 # ---- recording a result -----------------------------------------------------------------------

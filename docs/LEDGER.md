@@ -358,7 +358,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (51/53 done · 6 breakdown open · 2 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (52/53 done · 6 breakdown open · 2 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -411,7 +411,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0837](./specs/0837-automatic-ordering-adds-a-shared-file-wait-the.md) A wait added by automatic ordering is not reported as unneeded, and a removed one is not re-added without a new shared file — done
   - [x] [SPEC-0840](./specs/0840-offer-review-leftovers-on-the-same-files-as-one.md) Offer review leftovers on the same files as one clean-up — done
   - [x] [SPEC-0845](./specs/0845-dashboard-loses-the-project-idea-and-spec-labels.md) One bad wait must not drop the dashboard's identity records for a whole list — done
-  - [ ] [SPEC-0858](./specs/0858-post-merge-checks-that-a-command-can-decide-run.md) Post-merge checks that a command can decide run without an agent — accepted
+  - [x] [SPEC-0858](./specs/0858-post-merge-checks-that-a-command-can-decide-run.md) Post-merge checks that a command can decide run without an agent — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -501,7 +501,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0858](./specs/0858-post-merge-checks-that-a-command-can-decide-run.md) | Post-merge checks that a command can decide run without an agent | feature | accepted | — | 2026-12-28 |
 
 ## Done
 
@@ -1276,6 +1275,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0853](./specs/0853-note-the-skills-of-a-plugin-loaded-from-a-zip.md) | Note the skills of a plugin loaded from a zip file or a URL | feature | done (pending post-merge: AC9) | — | 2026-12-28 |
 | [SPEC-0854](./specs/0854-setup-problems-are-reported-before-work-starts.md) | Setup problems are reported before work starts | feature | done | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0855](./specs/0855-answer-a-waiting-question-with-buttons-in-the.md) | Answer a waiting question with buttons in the ntfy notification | feature | done | M9: agentic workflow | 2026-12-28 |
+| [SPEC-0858](./specs/0858-post-merge-checks-that-a-command-can-decide-run.md) | Post-merge checks that a command can decide run without an agent | feature | done | — | 2026-12-28 |
 | [SPEC-0860](./specs/0860-main-status-says-checking-now-when-nothing-is.md) | Main status says 'checking now' only while a check really runs, and the strip counts it | feature | done | — | 2026-12-28 |
 
 ## Superseded / rejected

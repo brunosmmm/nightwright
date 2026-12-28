@@ -48,7 +48,13 @@ file_path:line where useful.>
 - [ ] …
 
 <!-- A criterion observable only after merge: `- [ ] (post-merge) <criterion>. Check: <how>`
-     (SCHEMA.md, Post-merge checks). -->
+     (SCHEMA.md, Post-merge checks). Use the command form whenever a command can decide the
+     check, and the agent form only when something must be looked at or judged:
+       Check: command `<command line>` expects exit <N>
+       Check: command `<command line>` expects output contains `<text>`
+       Check: command `<command line>` expects value `<path>` equals `<value>`
+     SCHEMA.md lists the allowed commands. "Not happened yet" must show as no data, not as a
+     mismatch. -->
 
 ## Test plan
 

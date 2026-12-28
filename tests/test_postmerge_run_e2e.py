@@ -6,11 +6,13 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
 import pytest
+import waits
 import yaml
 from test_postmerge_checks import (CID, REL, SPEC, _commit, _git, _idea, _prepare, _record,
                                    _world)
@@ -25,6 +27,7 @@ from nightwright.agentic import postcheck as PC
 from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
 from nightwright.agentic import runner as R
+from nightwright.agentic import runproc as RP
 from nightwright.agentic import store
 from nightwright.agentic.dashboard import campaign as DC
 from nightwright.agentic.dashboard import ideas_build as IB
@@ -1676,3 +1679,287 @@ def test_fetch_and_pr_create_take_a_timeout_and_keep_the_default(monkeypatch):
     G.gh_pr_create(".", **args)
     G.gh_pr_create(".", **args, timeout_s=60)
     assert got == [1800, 60, 1800, 60]
+
+
+# ---- command checks (SPEC-0858) ---------------------------------------------------------------
+
+class Boom:
+    """A runner that no command check may reach."""
+    detachable = False
+
+    def run(self, req, *, hooks=None):
+        raise AssertionError("a command check called a runner")
+
+
+@pytest.fixture
+def cmd(world, monkeypatch):
+    """`world`, its record given as a command check, with every way to an agent cut."""
+    def no_backend(*a, **k):
+        raise AssertionError("a command check asked for a backend")
+
+    monkeypatch.setattr(R, "select_runner", no_backend)
+
+    def use(command, expects="exit 0"):
+        st = world.state()
+        st["deferrals"][0]["how_to_check"] = f"command `{command}` expects {expects}"
+        store.write_state(world.cfg, CID, st)
+        return world
+
+    world.use = use
+    world.tick = lambda **kw: Q.tick(world.cfg, **{"runner": Boom(), **kw})
+    return world
+
+
+def _runs(w):
+    return sorted((Path(w.cfg["data_dir"]) / "postcheck" / "runs").glob("*"))
+
+
+def test_a_passing_command_is_recorded_on_the_base(cmd):
+    _commit(cmd.root, "later.txt", "x")                     # the check reads the base branch
+    head = _git(cmd.root, "rev-parse", "HEAD")
+    cmd.use("git log -1 --format=merged:%H", f"output contains `merged:{head}`")
+    cmd.tick()
+    line = cmd.line()
+    assert line["state"] == "passed" and f"output: merged:{head}" in line["evidence"]
+    assert "- [x] (post-merge)" in cmd.spec() and "post-merge check AC2 passed" in _git(
+        cmd.root, "log", "-1", "--format=%s", "main")
+    assert _git(cmd.root, "show", "main:docs/LEDGER.md") == cmd.spec()
+    check = cmd.check()
+    assert (check["state"], check["attempts"], check["cost_usd"], check["reserved_usd"]) == \
+        ("recorded", 1, 0.0, 0.0)
+    assert _spent(cmd.cfg) == 0
+    [row] = _journal(cmd, "postmerge_check")
+    assert (row["form"], row["outcome"], row["cost_usd"]) == ("command", "passed", 0.0)
+    [run_dir] = _runs(cmd)
+    assert row["run_dir"] == str(run_dir) and (run_dir / "stdout.log").read_text().strip() \
+        == f"merged:{head}"
+    assert not (run_dir / "repo").exists() and not (run_dir / "tmp").exists()
+
+
+def test_a_failing_command_is_recorded_and_files_a_bug(cmd):
+    cmd.use("git merge-base --is-ancestor HEAD HEAD~1")
+    for _ in range(3):                                      # the bug is filed by a later tick
+        cmd.tick()
+    assert len(_runs(cmd)) == 1
+    assert cmd.line()["state"] == "failed" and "exit 1, expected exit 0" in cmd.line()["evidence"]
+    assert len(_bugs(cmd)) == 1 and cmd.check()["cost_usd"] == 0
+
+
+def test_an_agent_check_journals_its_form_and_request(world):
+    how = _record(world.cfg)["how_to_check"]
+    spec = world.spec()
+    stub = Stub(_result(_says("passed")["verdict"]))
+    Q.tick(world.cfg, runner=stub)
+    [req] = stub.reqs
+    assert f"Check: {how}" in req.prompt and req.persona == PC.PERSONA
+    assert req.allowed_tools == PM.ALLOWED and req.disallowed_tools == PM.DENIED
+    assert _journal(world, "postmerge_check")[0]["form"] == "agent"
+    assert world.line()["how"] == PM.entries(spec)[0]["how"]
+
+
+@pytest.mark.parametrize("command,expects,outcome", [
+    ("git log --grep=nothing-like-this", "output contains `x`", "not_yet"),
+    ("git log -1 --format=--%x20No%x20entries%x20--", "exit 0", "not_yet"),
+    ("git show no-such-ref", "exit 0", "error"),
+])
+def test_no_data_stays_pending_until_the_attempts_are_used(cmd, command, expects, outcome):
+    cmd.cfg = cmd.configure({"attempts": 2, "retry_hours": 4})
+    cmd.use(command, expects)
+    cmd.tick()
+    check = cmd.check()
+    assert (check["state"], check["attempts"]) == (outcome, 1)
+    assert 3.9 < _hours_until(check["next_at"]) <= 4 and cmd.line()["state"] == "pending"
+    cmd.set_check(**{**check, "next_at": None})
+    cmd.tick()
+    assert (cmd.check()["state"], cmd.check()["attempts"], cmd.check()["next_at"]) == \
+        ("stopped", 2, None)
+    assert cmd.line()["state"] == "pending" and cmd.due() == []
+
+
+def test_a_missing_program_counts_an_attempt(cmd, monkeypatch):
+    monkeypatch.setattr(PC.RP, "_resolve_binary", lambda name, env: str(cmd.tmp / "absent"))
+    cmd.use("git log")
+    cmd.tick()
+    check = cmd.check()
+    assert (check["state"], check["attempts"]) == ("error", 1) and check["next_at"]
+    assert "did not start" in check["reason"] and cmd.line()["state"] == "pending"
+
+
+@pytest.mark.parametrize("money", [{"check_usd": 0}, {"daily_usd": 0}, {"run_usd": 0}])
+def test_money_limits_never_hold_a_command_check(cmd, money):
+    cmd.cfg = cmd.configure({"attempts": 3, **money})
+    cmd.use("git log --grep=nothing-like-this", "output contains `x`")
+    for attempt in (1, 2, 3):
+        cmd.tick()
+        check = cmd.check()
+        assert check["attempts"] == attempt and check["cost_usd"] == 0
+        assert check["state"] == ("stopped" if attempt == 3 else "not_yet")
+        cmd.set_check(**{**check, "next_at": None})
+
+
+def test_a_command_check_starts_behind_a_blocked_agent_check(cmd):
+    cmd.cfg = cmd.configure({"daily_usd": 0})
+    _second(cmd, "SPEC-0002-20261226-beef", ["AC1"], "2020-01-01T00:00:00+00:00")
+    cmd.use("git log -1")
+    assert cmd.due()[0][1]["how_to_check"] == "look"        # the older one, first in line
+    cmd.tick()
+    assert cmd.line()["state"] == "passed"
+
+
+@pytest.mark.parametrize("why", ["item_waiting", "usage", "running", "off"])
+def test_what_still_holds_a_command_check(cmd, monkeypatch, why):
+    cmd.use("git log -1")
+    pool = None
+    if why == "item_waiting":
+        queued = {"id": "q", "state": "QUEUED"}
+        PC.step(cmd.cfg, Q.StepPool(), runner=Boom(),
+                may_start=Q._post_merge_room([queued], ["q"], set(), 3))
+        assert cmd.check() == {} and _runs(cmd) == []
+        return
+    if why == "usage":
+        PG.note_usage(cmd.cfg, spec_review=True)
+    elif why == "off":
+        cmd.cfg = cmd.configure({"enabled": False})
+    elif why == "running":
+        pool = Q.StepPool()
+        monkeypatch.setattr(PC, "_command_argv", lambda *a: ["sleep", "30"])
+        PC.step(cmd.cfg, pool, may_start=True, runner=Boom())
+        first = pool.check
+        PC.step(cmd.cfg, pool, may_start=True, runner=Boom())
+        assert pool.check is first and len(_runs(cmd)) == 1
+        PC.terminate(cmd.cfg, pool)
+        pool.shutdown()
+        return
+    cmd.tick()
+    assert cmd.check() == {} and _runs(cmd) == []
+
+
+def test_the_process_has_no_shell_no_stdin_and_its_own_group(cmd, monkeypatch):
+    probe = ("import json, os, sys; print(json.dumps({'stdin': sys.stdin.read(), "
+             "'leader': os.getpgid(0) == os.getpid(), 'spec': os.path.isfile(sys.argv[1]), "
+             "**{k: os.environ.get(k) for k in ('NW_PERSONA_RUN', 'GIT_PAGER', 'COLUMNS')}}))")
+    monkeypatch.setattr(PC, "_command_argv", lambda *a: [sys.executable, "-c", probe, REL])
+    cmd.use("git log")
+    cmd.tick()
+    [run_dir] = _runs(cmd)
+    assert json.loads((run_dir / "stdout.log").read_text()) == {
+        "stdin": "", "leader": True, "spec": True, "NW_PERSONA_RUN": "1", "GIT_PAGER": "cat",
+        "COLUMNS": "10000"}
+    assert json.loads((run_dir / "child.json").read_text())["pgid"]
+
+
+def test_words_reach_the_program_unexpanded(cmd):
+    cmd.use("git log -1 '--format=tformat:$HOME;*'", "output contains `$HOME;*`")
+    cmd.tick()
+    assert cmd.line()["state"] == "passed"
+
+
+def test_nw_is_the_runners_own_not_the_checkouts(cmd):
+    _commit(cmd.root, "nightwright/__init__.py", "raise SystemExit(9)\n")
+    cmd.use("nw queue list --all", f"output contains `{CID}`")
+    assert PC._command_argv("nw doctor", {})[:4] == [sys.executable, "-P", "-m", "nightwright"]
+    cmd.tick()
+    assert cmd.line()["state"] == "passed", cmd.check()
+
+
+def test_a_command_that_runs_too_long_is_ended(cmd, monkeypatch):
+    cmd.cfg = cmd.configure({"timeout_s": 1})
+    monkeypatch.setattr(PC, "_command_argv", lambda *a: ["sleep", "30"])
+    cmd.use("git log")
+    started = time.monotonic()
+    cmd.tick()
+    assert time.monotonic() - started < 25
+    check = cmd.check()
+    assert (check["state"], check["attempts"]) == ("error", 1) and "timed out" in check["reason"]
+    [run_dir] = _runs(cmd)
+    assert not RP.group_alive(json.loads((run_dir / "child.json").read_text()))
+
+
+def test_a_stopping_runner_ends_the_command_and_counts_nothing(cmd, monkeypatch):
+    monkeypatch.setattr(PC, "_command_argv", lambda *a: ["sleep", "30"])
+    cmd.use("git log")
+    sent = []
+
+    def on_tick(report):
+        if not sent and any((d / "child.json").is_file() for d in _runs(cmd)):
+            sent.append(os.kill(os.getpid(), signal.SIGTERM))
+
+    Q.run(cmd.cfg, max_ticks=200, poll_interval_s=0.05, runner=Boom(), on_tick=on_tick)
+    check = cmd.check()
+    assert sent and (check["state"], check["attempts"], check["next_at"]) == ("waiting", 0, None)
+    assert "ended the run" in check["reason"] and cmd.line()["state"] == "pending"
+    [run_dir] = _runs(cmd)
+    assert not RP.group_alive(json.loads((run_dir / "child.json").read_text()))
+
+
+def test_a_command_cut_before_it_started_is_not_spawned(cmd):
+    cmd.use("git log")
+    run_dir = cmd.tmp / "cut"
+    run_dir.mkdir()
+    RP.write_json_atomic(run_dir / "command.json", {})
+    PC._signal(run_dir, kill=False)
+    got = PC._spawn(run_dir, ["sleep", "30"], {}, 1)
+    assert got["interrupted"] and not (run_dir / "child.json").exists()
+
+
+def test_a_dead_runners_command_check_is_reset_despite_the_money_cap(cmd):
+    cmd.cfg = cmd.configure({"check_usd": 0})
+    cmd.use("git log")
+    cmd.set_check(state="running", attempts=0, run_dir=str(cmd.tmp / "gone"))
+    PC._reset_lost(cmd.cfg, Q.StepPool())
+    check = cmd.check()
+    assert (check["state"], check["attempts"]) == ("waiting", 1) and check["next_at"]
+
+
+@pytest.mark.parametrize("how,word", [
+    ("command `git push` expects exit 0", "refused"),
+    ("command `git log` expects nothing", "malformed"),
+    ("command `git rev-parse HEAD` expects exit 0", "refused"),     # only `allowed_tools`
+])
+def test_a_bad_command_stops_the_check_and_runs_nothing(cmd, how, word):
+    cmd.cfg = cmd.configure({"allowed_tools": ["Bash(git rev-parse:*)"]})
+    st = cmd.state()
+    st["deferrals"][0]["how_to_check"] = how
+    store.write_state(cmd.cfg, CID, st)
+    cmd.tick()
+    check = cmd.check()
+    assert (check["state"], check["attempts"], check["cost_usd"]) == ("stopped", 0, 0.0)
+    assert word in check["reason"] and _runs(cmd) == [] and cmd.line()["state"] == "pending"
+    assert _journal(cmd, "postmerge_check")[0]["outcome"] == "stopped"
+    assert any(word in note for note in _notes(cmd))
+
+
+def test_only_the_first_part_of_a_long_output_is_read(cmd, monkeypatch):
+    monkeypatch.setattr(PC, "MAX_STDOUT", 8)
+    cmd.use("git log -1 --format=tformat:0123456789-end", "output contains `-end`")
+    cmd.tick()
+    assert cmd.check()["state"] == "not_yet" and cmd.line()["state"] == "pending"
+
+
+def test_a_worktree_that_cannot_be_made_is_an_error_with_an_attempt(cmd, monkeypatch):
+    def broken(*a, **k):
+        raise OSError("no room")
+
+    monkeypatch.setattr(PC, "_spawn", broken)
+    cmd.use("git log")
+    cmd.tick()
+    check = cmd.check()
+    assert (check["state"], check["attempts"], check["reserved_usd"]) == ("error", 1, 0.0)
+    assert "no room" in check["reason"] and check["next_at"]
+
+
+def test_a_stop_kills_a_command_that_ignores_term(cmd, monkeypatch):
+    monkeypatch.setattr(PC, "STOP_WAIT_S", 0.3)
+    deaf = ("import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "print('up', flush=True); time.sleep(30)")
+    monkeypatch.setattr(PC, "_command_argv", lambda *a: [sys.executable, "-c", deaf])
+    cmd.use("git log")
+    pool = Q.StepPool()
+    PC.step(cmd.cfg, pool, may_start=True, runner=Boom())
+    out = pool.check["run_dir"] / "stdout.log"
+    waits.until(lambda: out.is_file() and out.read_text())
+    started = time.monotonic()
+    PC.terminate(cmd.cfg, pool)
+    pool.shutdown()
+    assert time.monotonic() - started < 20 and pool.check is None
+    assert (cmd.check()["state"], cmd.check()["attempts"]) == ("waiting", 0)

@@ -510,3 +510,22 @@ def test_unfinished_is_reported_beside_a_placeholder_on_another_line(tmp_path):
 def test_lint_help_names_the_unfinished_warning():
     r = CliRunner().invoke(cli, ["spec", "lint", "--help"])
     assert "`unfinished` warning" in " ".join(r.output.split())
+
+
+@pytest.mark.parametrize("check,word", [
+    ("command `git log`", "malformed"),
+    ("command `git push` expects exit 0", "refused"),
+    ("command `git log -1` expects exit 0", None),
+])
+def test_command_checks_of_post_merge_criteria(tmp_path, check, word):
+    """SPEC-0858: `nw spec lint` reports a malformed or refused command check."""
+    path = tmp_path / "acme" / "ACME-0001-thing.md"
+    path.parent.mkdir()
+    path.write_text(GOOD.replace("- [ ] I can do the thing.",
+                                 f"- [ ] (post-merge) I can do the thing. Check: {check}"))
+    errors = [p for p in OL.lint_file(path) if p.severity == "error"]
+    if word is None:
+        assert errors == []
+    else:
+        [problem] = errors
+        assert problem.code == "post-merge" and word in problem.message

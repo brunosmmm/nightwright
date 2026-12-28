@@ -1366,3 +1366,206 @@ def test_a_bug_whose_log_failed_is_logged_later_and_not_filed_twice(env, tmp_pat
     assert AD.settle_postmerge(cfg) == []
     assert len(_bugs(cfg)) == 1 and _record(cfg)["bug"]
     assert "".join(_corpus(tmp_path).values()).count("Failed 2026-12-27: run 12") == 1
+
+
+# ---- command checks (SPEC-0858) ---------------------------------------------------------------
+
+def _how(command, expects="exit 0"):
+    return f"command `{command}` expects {expects}"
+
+
+@pytest.mark.parametrize("how,want", [
+    (_how("git log -1", "exit 0"), ("git log -1", "exit", 0, None)),
+    (_how("git log -1", "exit 125") + ".", ("git log -1", "exit", 125, None)),
+    (_how("nw doctor", "output contains `all ok. `"), ("nw doctor", "contains", "all ok. ", None)),
+    (_how("nw doctor --json", "value `checks.0.state` equals `ok`"),
+     ("nw doctor --json", "value", "checks.0.state", "ok")),
+])
+def test_parse_command_reads_the_three_forms(how, want):
+    got = PM.parse_command(how)
+    assert (got["command"], got["kind"], got["arg"], got["value"]) == want
+
+
+@pytest.mark.parametrize("how", [
+    "", None, "run `git log`", "Command `git log` expects exit 0", "watch the next command `x`",
+])
+def test_parse_command_leaves_the_agent_form(how):
+    assert PM.parse_command(how) is None and PM.command_check_problem(how) is None
+
+
+@pytest.mark.parametrize("how", [
+    "command `git log`",
+    "command `git log expects exit 0",
+    "command `` expects exit 0",
+    "command `  ` expects exit 0",
+    _how("git log", "exit 126"),
+    _how("git log", "exit -1"),
+    _how("git log", "exit 9999999"),
+    _how("git log", "exit zero"),
+    _how("git log", "exit 0") + "..",
+    _how("git log", "exit 0") + " and more",
+    _how("git log", "output contains ``"),
+    _how("git log", "output contains `a` `b`"),
+    _how("git log", "output contains `x — evidence: y`"),
+    _how("nw doctor --json", "value `a..b` equals `1`"),
+    _how("nw doctor --json", "value `a` equals ``"),
+])
+def test_parse_command_reports_a_malformed_text(how):
+    assert "malformed" in PM.parse_command(how)["problem"]
+    assert "malformed" in PM.command_check_problem(how)
+
+
+@pytest.mark.parametrize("command", [
+    "git log -1 --oneline", "git log HEAD -- path", "git show HEAD:a.py", "git diff --stat",
+    "git status --short", "git merge-base --is-ancestor a b", "git log --grep 'a|b'",
+    "nw campaign show X --json", "nw campaign list", "nw campaign export --stdout --format=csv",
+    "nw queue list", "nw queue events --text --type merged", "nw idea show IDEA-1",
+    "nw idea list", "nw spec lint", "nw workers list", "nw doctor",
+    "journalctl --user -u nw --since today -o json --facility=user", "journalctl --user -ufoo",
+    "systemctl --user status nw", "uv run pytest tests/test_a.py -k x",
+    "uv run pytest -q tests/test_a.py",
+])
+def test_a_listed_command_is_allowed(command):
+    assert PM.command_problem(command) is None
+
+
+@pytest.mark.parametrize("command", [
+    "rm -rf x", "git push", "git", "nw queue run", "nw idea close X", "nw campaign export",
+    "journalctl -u x", "systemctl --user restart nw", "uv run pytest", "uv run pytest -q",
+    "uv run pytest src", "uv run python tests/a.py", "uv run pytest -x tests/a.py",
+    "uv run pytest tests/../x.py", "uv run pytest tests/a.py --rootdir=..",
+    "git log 'unbalanced",
+    # refused options and their abbreviations
+    "git log --output=x", "git log --out x", "git diff --ext-diff", "git diff --ext",
+    "journalctl --user --flush", "journalctl --user --sync", "journalctl --user --relinquish-var",
+    "journalctl --user --smart-relinquish-var", "journalctl --user --setup-keys",
+    "journalctl --user --update-catalog", "journalctl --user --cursor-file=c",
+    "journalctl --user --cursor x", "journalctl --user --follow", "journalctl --user -f",
+    "journalctl --user -fn 5", "journalctl --user -qf", "journalctl --user --vacuum-size=1M",
+    "journalctl --user --vac=1M", "journalctl --user --rot", "journalctl --user --fl",
+    "nw queue events --for x", "nw queue events --for=x", "nw queue events --ack 3",
+    "nw queue events --follow", "nw queue events --fo", "nw campaign export --stdout --out d",
+    "nw campaign export --stdout -o d", "nw campaign export --stdout -od", "nw idea list --force",
+    "uv run pytest tests/a.py --junitxml=x", "uv run pytest tests/a.py --basetemp x",
+    "uv run pytest tests/a.py --log-file=x", "uv run pytest tests/a.py --debug",
+    "uv run pytest tests/a.py --pastebin=all", "uv run pytest tests/a.py -o log_file=x",
+    "uv run pytest tests/a.py -o cache_dir=x", "uv run pytest tests/a.py --deb",
+    # lone shell operators
+    *(f"git log {op} x" for op in ("|", "||", "&&", ";", "&", "<", ">", ">>", "2>&1")),
+])
+def test_an_unlisted_or_writing_command_is_refused(command):
+    assert PM.command_problem(command)
+    assert "refused" in PM.command_check_problem(_how(command))
+
+
+def test_allowed_tools_do_not_widen_a_command_check():
+    """`command_problem` takes no settings: a rule added by `allowed_tools` allows nothing."""
+    from nightwright.agentic import postcheck as PC
+    cfg = {"agentic": {"post_merge_checks": {"allowed_tools": ["Bash(make:*)"]}}}
+    assert PC.effective(cfg, "demo")[0]["allowed_tools"] == ["Bash(make:*)"]
+    assert PM.command_problem("make check")
+
+
+def _body(how, box=" ", mark="(post-merge) "):
+    return f"## Acceptance criteria\n\n- [{box}] {mark}It works. Check: {how}\n"
+
+
+@pytest.mark.parametrize("how,word", [("command `git log`", "malformed"),
+                                      (_how("git push"), "refused")])
+def test_audit_reports_a_bad_command_check(how, word):
+    [problem] = PM.audit(_body(how))["problems"]
+    assert problem.startswith("AC1: ") and word in problem
+    assert PM.audit(_body(how, box="x"))["problems"] == []
+    assert PM.audit(_body(how, mark=""))["problems"] == []
+    assert PM.audit(_body(_how("git log")))["problems"] == []
+
+
+def test_spec_lint_reports_a_bad_command_check(tmp_path):
+    lint = _lint_module()
+    assert any("refused" in p for p in lint.PM.audit(_body(_how("git push")))["problems"])
+
+
+def _decide(how, code, out, **got):
+    from nightwright.agentic import postcheck as PC
+    return PC.decide(PM.parse_command(how), {
+        "exit_code": code, "stdout": out, "timed_out": False, "interrupted": False, "error": "",
+        "truncated": False, **got})[0]
+
+
+_EXIT = _how("git log")
+_HAS = _how("git log", "output contains `ok`")
+_VAL = _how("nw doctor --json", "value `a.0.b` equals `1`")
+_J = _how("journalctl --user -u x")
+_PY = _how("uv run pytest tests/a.py")
+
+
+@pytest.mark.parametrize("how,code,out,want", [
+    # could not run
+    (_EXIT, None, "", "error"), (_EXIT, -9, "", "error"), (_EXIT, 126, "", "error"),
+    (_EXIT, 127, "", "error"), (_EXIT, 137, "", "error"), (_EXIT, 2, "", "error"),
+    (_HAS, 2, "ok", "error"), (_how("git log", "exit 2"), 2, "", "passed"),
+    (_PY, 4, "", "error"), (_PY, 5, "", "error"), (_PY, 1, "F", "failed"), (_PY, 0, ".", "passed"),
+    (_how("uv run pytest tests/a.py", "exit 5"), 5, "", "passed"),
+    # no entries
+    (_EXIT, 0, "-- No entries --\n", "not_yet"), (_HAS, 0, "-- No entries --\n", "not_yet"),
+    (_VAL, 1, "-- No entries --\n", "not_yet"), (_J, 0, "", "not_yet"), (_EXIT, 0, "", "passed"),
+    # exit
+    (_EXIT, 0, "x", "passed"), (_EXIT, 1, "", "failed"), (_how("git log", "exit 1"), 0, "", "failed"),
+    # output contains
+    (_HAS, 0, "a\nall ok\n", "passed"), (_HAS, 0, "nope\n", "failed"),
+    (_HAS, 1, "ok", "not_yet"), (_HAS, 0, "  \n", "not_yet"),
+    # value
+    (_VAL, 0, '{"a": [{"b": 1}]}', "passed"), (_VAL, 0, '{"a": [{"b": 1.0}]}', "passed"),
+    (_VAL, 0, '{"a": [{"b": 2}]}', "failed"), (_VAL, 0, '{"a": [{"b": true}]}', "failed"),
+    (_VAL, 0, '{"a": [{"b": "1"}]}', "failed"), (_VAL, 0, '{"a": [{"b": 0}]}', "failed"),
+    (_VAL, 1, '{"a": [{"b": 1}]}', "not_yet"), (_VAL, 0, "", "not_yet"),
+    (_VAL, 0, "text", "not_yet"), (_VAL, 0, "{}", "not_yet"), (_VAL, 0, '{"a": []}', "not_yet"),
+    (_VAL, 0, '{"a": {"0": 1}}', "not_yet"),
+    *((_VAL, 0, '{"a": [{"b": %s}]}' % empty, "not_yet") for empty in ("null", '""', "[]", "{}")),
+    (_how("nw doctor", "value `a` equals `null`"), 0, '{"a": null}', "passed"),
+    (_how("nw doctor", "value `a` equals `done`"), 0, '{"a": "done"}', "passed"),
+    (_how("nw doctor", "value `a` equals `[1]`"), 0, '{"a": [true]}', "failed"),
+    (_how("nw doctor", 'value `a` equals `{"b": [1]}`'), 0, '{"a": {"b": [1]}}', "passed"),
+])
+def test_deciding(how, code, out, want):
+    assert _decide(how, code, out) == want
+
+
+def test_deciding_a_run_that_did_not_finish_or_was_cut_short():
+    assert _decide(_EXIT, None, "", error="the program did not start") == "error"
+    assert _decide(_EXIT, 0, "", timed_out=True) == "error"
+    assert _decide(_HAS, 0, "nope", truncated=True) == "not_yet"
+    assert _decide(_HAS, 0, "ok", truncated=True) == "passed"
+    assert _decide(_VAL, 0, '{"a": [{"b": 1}]}', truncated=True) == "not_yet"
+
+
+def test_evidence_names_the_command_and_what_was_seen():
+    from nightwright.agentic import postcheck as PC
+    got = {"exit_code": 0, "timed_out": False, "error": "", "truncated": False,
+           "stdout": "first\nit is ok\n" + "z" * 2000}
+    _o, evidence, _r = PC.decide(PM.parse_command(_HAS), got)
+    assert evidence == "`git log` exit 0, expected output contains `ok`; output: it is ok"
+    _o, evidence, _r = PC.decide(PM.parse_command(_EXIT), got)
+    assert "\n" not in evidence and "expected exit 0; output: first it is ok z" in evidence
+    assert evidence.count("z") == PC.EVIDENCE_STDOUT - len("first\nit is ok\n")
+    long = _how("git log " + "a" * 2000)
+    assert len(PC.decide(PM.parse_command(long), got)[1]) == PC.MAX_EVIDENCE
+
+
+@pytest.mark.parametrize("path", [
+    "docs/specs/SCHEMA.md", "docs/specs/TEMPLATE.md",
+    _PERSONAS + "spec_writer.md", _PERSONAS + "spec_reviewer.md",
+])
+def test_documents_ask_for_the_command_form(path):
+    text = " ".join((ROOT / path).read_text().split())
+    for phrase in ("Use the command form whenever a command can decide the check",
+                   "expects exit <N>", "expects output contains `<text>`",
+                   "expects value `<path>` equals `<value>`"):
+        assert phrase in text
+    if path.endswith("TEMPLATE.md"):
+        return
+    for command in PM.COMMANDS:
+        assert f"`{command}`" in text
+    assert "no data and not as a mismatch" in text and "must not print secrets" in text
+    if path.endswith("spec_reviewer.md"):
+        assert "an agent-form check could be a command" in text

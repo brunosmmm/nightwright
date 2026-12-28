@@ -115,6 +115,33 @@ Rewordings for what falls outside the limits:
 before merge. A post-merge check is not a Test plan step: "Test plan executed" covers only steps
 that can run before merge.
 
+**Command checks (SPEC-0858).** Use the command form whenever a command can decide the check, and
+the agent form (any other `Check:` text) only when something must be looked at or judged. The queue
+runs the command itself, without a shell or a model. The three forms, one trailing `.` allowed and
+nothing after it:
+
+- ``Check: command `<command line>` expects exit <N>``
+- ``Check: command `<command line>` expects output contains `<text>` ``
+- ``Check: command `<command line>` expects value `<path>` equals `<value>` `` (`<path>`: dot-separated
+  keys and list indexes into the JSON printed on stdout; `<value>`: JSON, else a string)
+
+The allowed commands: `git log`, `git show`, `git diff`, `git status`, `git merge-base`,
+`nw campaign show`, `nw campaign list`, `nw campaign export --stdout`, `nw queue list`,
+`nw queue events`, `nw idea show`, `nw idea list`, `nw spec lint`, `nw workers list`, `nw doctor`,
+`journalctl --user`, `systemctl --user status`, `uv run pytest tests/…` and
+`uv run pytest -q tests/…`. Options that write, delete or follow are refused.
+
+- Use a command only when "not happened yet" shows as no data and not as a mismatch: a command
+  that prints nothing or `-- No entries --` until there is something to judge (a filtered journal
+  query, or `nw queue events --text` with `--type`), or a `value` form whose path is missing until
+  then. `nw queue events` without `--text` prints a JSON document even with no events, so do not
+  use `output contains` on it.
+- Use `expects exit N` only when the exit code itself answers the question and nothing has to happen
+  first (for example a test run of the merged code), never for a query that exits 0 with nothing
+  found.
+- The start of the command's output is committed with the result, so the command must not print
+  secrets.
+
 ## Verdict
 
 Finish with ONE JSON object and nothing after it:
