@@ -2,9 +2,10 @@
 id: SPEC-0849
 title: "An idea without a project is not nw's own work"
 short_title: "No project is not nw"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2065
 parent: SPEC-0844
 kind: feature
