@@ -2,7 +2,7 @@
 id: SPEC-0855
 title: "Answer a waiting question with buttons in the ntfy notification"
 short_title: Answer buttons on the phone
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -246,34 +246,34 @@ content on the lock screen, and for a lost phone: remove the device in Tailscale
 
 ## Acceptance criteria
 
-- [ ] A due question that meets Decision 2 is sent as its own message with one `http` action per
+- [x] A due question that meets Decision 2 is sent as its own message with one `http` action per
       option, in the shape of the Design, showing the whole question, every option and the
       recommendation. A question raised before its campaign parked gets its button message in the
       first pass after the park (also with `remind_s` 0).
-- [ ] No action is built for: each topic outside the allow list (`security`, `spend_ceiling`,
+- [x] No action is built for: each topic outside the allow list (`security`, `spend_ceiling`,
       `spend_diverging`, `push_main`, `pr_merge`, `human_checkout`, `human_settings`), no topic,
       an unknown topic, kind `cost`, 0 or 4 options, an option that waives or attests, a question
       or message over the limits, a question not waiting, or no tailnet listener. It is sent as in
       SPEC-0848, with SPEC-0848's link rule.
-- [ ] `security` is accepted by `nw queue escalate --topic`, is human-only, and the nw-conduct
+- [x] `security` is accepted by `nw queue escalate --topic`, is human-only, and the nw-conduct
       skill says when to use it and to give every question a topic.
-- [ ] Parks, stuck items and questions without buttons are grouped as before; a failed send does
+- [x] Parks, stuck items and questions without buttons are grouped as before; a failed send does
       not resend the delivered messages; `phone` and `desktop` behave as before.
-- [ ] At most 5 questions with buttons are sent per pass, and a sixth goes in a later pass with its
+- [x] At most 5 questions with buttons are sent per pass, and a sixth goes in a later pass with its
       own buttons. The grouped message never holds an eligible question, and an eligible question's
       sent time changes only with its own message.
-- [ ] No file under the data dir holds a plain code; `codes.json` is mode 0600.
-- [ ] A valid tap over the whois listener answers with `by="human"`, `choose` and no text, writes
+- [x] No file under the data dir holds a plain code; `codes.json` is mode 0600.
+- [x] A valid tap over the whois listener answers with `by="human"`, `choose` and no text, writes
       what the CLI writes plus `origin` (`via: ntfy`, login, node, node IP), and
       `human_decision` counts it; `nw escalations show` names the channel and device.
-- [ ] Every row of the route table refuses with its status and writes nothing but the audit line.
-- [ ] A code fails after use, after the question is answered elsewhere, withdrawn, no longer
+- [x] Every row of the route table refuses with its status and writes nothing but the audit line.
+- [x] A code fails after use, after the question is answered elsewhere, withdrawn, no longer
       waiting or changed, and after 24 hours; two concurrent taps record one answer.
-- [ ] A denied identity (unknown login, tagged node, failed whois) gets 403 even with a valid
+- [x] A denied identity (unknown login, tagged node, failed whois) gets 403 even with a valid
       code, and the code stays usable.
-- [ ] A matched code is followed by one result message saying recorded or not and why; an unknown
+- [x] A matched code is followed by one result message saying recorded or not and why; an unknown
       code sends nothing; a failed result message does not undo the answer.
-- [ ] The guide has the buttons section with the lost-phone steps, and `_records.yaml` has the new
+- [x] The guide has the buttons section with the lost-phone steps, and `_records.yaml` has the new
       record.
 
 ## Test plan
@@ -301,6 +301,70 @@ content on the lock screen, and for a lost phone: remove the device in Tailscale
 - **Regression guard:** the extended SPEC-0848 modules; `python3 tools/spec_lint.py`; the
   project's gates pass.
 
+### Test record (2026-12-28)
+
+Run on this computer:
+
+- `uv run pytest -q tests/test_dashboard_ntfy_buttons.py tests/test_dashboard_ntfy_buttons_e2e.py
+  tests/test_dashboard_ntfy.py tests/test_dashboard_ntfy_docs.py tests/test_system_map.py
+  tests/test_agentic_escalation_timeout.py`: 478 passed (before the last move of the result send
+  into `ntfy_buttons.report`; the two button modules were run again after it).
+- `NW_TEST_NTFY=<ntfy 2.40.0, release archive, checksum verified> uv run pytest -q
+  tests/test_dashboard_ntfy_e2e.py tests/test_dashboard_ntfy_script.py`: 24 passed. A real ntfy
+  accepted a message with three actions and returned them unchanged (but for the `id` it adds).
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: pass.
+
+The affected tests and the suites are left to the queue's gates. No check on a phone (see
+Rollout).
+
+Changed tests, none weakened: `test_dashboard_ntfy.py`'s grouping test now gives its question the
+topic `security`, because an eligible question is no longer grouped; the real-ntfy test expects
+the new message text; the pinned lists of human-only topics and of record kinds have the new
+entry.
+
+Criteria (`B` is `tests/test_dashboard_ntfy_buttons.py`, `E` is
+`tests/test_dashboard_ntfy_buttons_e2e.py`):
+
+- AC1: `B::test_message_and_actions_have_the_shape_of_the_design`,
+  `B::test_alone_and_grouped_and_sent_times`, `B::test_buttons_follow_once_the_campaign_has_parked`
+- AC2: `B::test_every_topic`, `B::test_options`, `B::test_character_limits`,
+  `B::test_the_message_is_at_most_3000_bytes`, `B::test_no_tailnet_listener_and_not_open`,
+  `B::test_a_question_not_waiting_and_one_not_parked_yet`,
+  `B::test_a_topic_less_recovery_kind_has_buttons_and_cost_never`
+- AC3: `B::test_security_can_be_named_and_is_human_only`,
+  `tests/test_dashboard_ntfy_docs.py::test_the_conductor_skill_says_to_give_a_topic_and_when_security`
+- AC4: `B::test_a_failed_message_does_not_resend_the_delivered_ones`,
+  `B::test_a_failed_grouped_message_does_not_resend_the_buttons`,
+  `B::test_phone_still_gets_every_question_in_one_push`,
+  `tests/test_dashboard_ntfy.py::test_hold_grouping_priority_repeat_and_click_with_web_push_off`
+- AC5: `B::test_five_per_pass_and_the_sixth_later`, `B::test_alone_and_grouped_and_sent_times`
+- AC6: `B::test_an_eligible_question_alone_sends_no_grouped_message`,
+  `B::test_codes_are_hashed_and_the_file_is_private`
+- AC7: `E::test_a_tap_records_what_the_cli_records_and_reports_back`,
+  `B::test_a_tap_answers_as_the_human_over_ntfy`
+- AC8: `E::test_every_refusal_of_the_route_changes_nothing`
+- AC9: `B::test_a_code_lasts_24_hours`, `B::test_a_changed_or_ended_question_refuses`,
+  `B::test_a_question_no_longer_waiting_refuses`, `E::test_a_stale_button_is_refused_and_the_phone_told_why`,
+  `E::test_two_concurrent_taps_record_one_answer`
+- AC10: `E::test_a_denied_identity_is_refused_with_a_valid_code_which_stays_usable`
+- AC11: `E::test_a_tap_records_what_the_cli_records_and_reports_back`,
+  `E::test_a_stale_button_is_refused_and_the_phone_told_why`,
+  `E::test_a_failed_result_message_does_not_undo_the_answer`,
+  `B::test_a_code_that_does_not_match_is_bad_and_says_nothing`
+- AC12: `tests/test_dashboard_ntfy_docs.py::test_the_buttons_section_says_which_what_and_the_lost_phone_steps`,
+  `tests/test_system_map.py::test_the_repositorys_own_list_of_records`
+
+### As shipped (2026-12-28)
+
+Built to the Design and its picture. Details it did not fix:
+
+- `docs/WORKFLOW.md` is unchanged: it has no list of topics.
+- When the ntfy server gives no answer at all, the watcher stops that pass after the first failed
+  message and retries later, so an unreachable server does not hold up the other channels.
+- When more than 5 questions are due, the ones never sent, then the longest ago, go first.
+- A failure inside nw while recording a tap is a 500, and the result message says it was not
+  recorded.
+
 ## Clock Log
 
 ## Rollout / migration
@@ -321,11 +385,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

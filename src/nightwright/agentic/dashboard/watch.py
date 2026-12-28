@@ -6,6 +6,9 @@ new mail). It writes only under `agentic/dashboard/`.
 A channel (`phone`, `desktop`, `ntfy`) has its own sent times. It sends only when one of its items is
 due, and the message then describes all of its items that are past their hold.
 
+SPEC-0855: on `ntfy`, a question that may have buttons (`ntfy_buttons.eligible`) is a message of
+its own, at most `MAX_PER_PASS` per pass; the grouped message holds the other items only.
+
 SPEC-0842: unread mail to `human` is a second notice of its own on the `phone` and `desktop`
 channels, sent once. Each of them keeps the highest inbox `seq` it has dealt with."""
 from __future__ import annotations
@@ -24,6 +27,7 @@ from ... import notify as NT
 from ...render import warn
 from . import notify_settings, push_settings
 from . import ntfy as NF
+from . import ntfy_buttons as NB
 from . import push_store as PS
 
 RETRY_S = 60
@@ -52,7 +56,7 @@ def _question_line(rec) -> str:
 
 def _escalations(cfg, now, confirm_s):
     # `_live` only reads: a stale record is left for a follower to withdraw
-    return [_decision(f"esc:{r['id']}", 0, text=_question_line(r))
+    return [{**_decision(f"esc:{r['id']}", 0, text=_question_line(r)), "rec": r}
             for r in ESC.list_all(cfg, "open") if ESC._live(cfg, r)]
 
 
@@ -176,8 +180,6 @@ class Watcher:
         channels = [("phone", items, self._push)] if phone else []
         if desktop:
             channels.append(("desktop", [i for i in items if i["desktop"]], self._desktop))
-        if ntfy:
-            channels.append(("ntfy", items, self._ntfy))
         every = remind_s(cfg)
         for name, mine, send in channels:
             held = [i for i in mine if stamp - seen[i["key"]]["first"] >= i["hold"]]
@@ -196,6 +198,9 @@ class Watcher:
                     seen[i["key"]][name] = stamp
             else:
                 new["retry"][name] = stamp + RETRY_S
+        if ntfy:
+            held = [i for i in items if stamp - seen[i["key"]]["first"] >= i["hold"]]
+            self._ntfy_channel(held, seen, new["retry"], stamp, every)
         try:                                            # after the items: their marks are kept
             self._mail(new, stamp, [n for n, on in (("phone", phone), ("desktop", desktop)) if on])
         except Exception as e:                          # noqa: BLE001 - the items' state is saved
@@ -265,6 +270,77 @@ class Watcher:
         if not out["ok"]:
             self._warn(f"desktop notice failed: {out['error']}")
         return out["ok"]
+
+    def _ntfy_channel(self, held, seen, retry, stamp, every):
+        """SPEC-0855: each due question that may have buttons alone, then one message about the
+        other items. Only what was delivered gets a sent time."""
+        def due(i):
+            sent = seen[i["key"]].get("ntfy")
+            return sent is None or (every > 0 and stamp - sent >= every)
+
+        base = NF.click_base(self.cfg)
+        alone, grouped = [], []
+        for i in held:
+            ok, why = self._may_have_buttons(i, base)
+            (alone if ok else grouped).append(i)
+            if why == NB.PARK_PENDING:          # sent without now, again once it has parked
+                seen[i["key"]]["ntfy_buttons"] = True
+        single = sorted((i for i in alone if due(i) or seen[i["key"]].get("ntfy_buttons")),
+                        key=lambda i: (seen[i["key"]].get("ntfy") or 0, i["key"]))
+        wanted = [i for i in grouped if due(i)]
+        if not (single or wanted) or stamp < retry.get("ntfy", 0):
+            return
+        failed = False
+        for i in single[:NB.MAX_PER_PASS]:
+            try:
+                out = self._ntfy_question(i, base, stamp)
+            except Exception as e:                      # noqa: BLE001 - keep serving
+                self._warn(f"ntfy send failed: {type(e).__name__}: {e}")
+                out = {"ok": False, "status": 0}
+            if out["ok"]:
+                seen[i["key"]]["ntfy"] = stamp
+                seen[i["key"]].pop("ntfy_buttons", None)
+                continue
+            failed = True
+            if out["status"] is None:           # no answer at all: do not wait for each one
+                wanted = []
+                break
+        if wanted:
+            try:
+                ok = self._ntfy(grouped, wanted)
+            except Exception as e:                      # noqa: BLE001 - keep serving
+                self._warn(f"ntfy send failed: {type(e).__name__}: {e}")
+                ok = False
+            if ok:
+                for i in grouped:
+                    seen[i["key"]]["ntfy"] = stamp
+            failed = failed or not ok
+        if failed:
+            retry["ntfy"] = stamp + RETRY_S
+        else:
+            retry.pop("ntfy", None)
+
+    def _may_have_buttons(self, item, base) -> tuple[bool, str]:
+        if "rec" not in item:
+            return False, "not a question"
+        try:
+            return NB.eligible(self.cfg, item["rec"], base)
+        except Exception as e:                          # noqa: BLE001 - then without buttons
+            self._warn(f"no buttons for {item['key']}: {type(e).__name__}: {e}")
+            return False, "unreadable"
+
+    def _ntfy_question(self, item, base, stamp) -> dict:
+        rec = item["rec"]
+        codes = NB.mint(self.cfg, rec, stamp)
+        out = {"ok": False}
+        try:
+            out = NF.publish(self.cfg, NB.message(title_of([item]), rec, base, codes))
+        finally:
+            if not out["ok"]:
+                NB.discard(self.cfg, codes, stamp)
+        if not out["ok"]:
+            self._warn(f"ntfy send failed: {out['error']}")
+        return out
 
     def _ntfy(self, held, due) -> bool:
         out = NF.publish(self.cfg, NF.message(title_of(held), held, due, NF.click_base(self.cfg)))

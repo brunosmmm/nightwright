@@ -55,7 +55,7 @@ def _backdate(cfg, esc_id, s=3600):
 def test_topic_sets():
     assert set(ESC.HUMAN_ONLY_TOPICS) == set(ESC.TOPICS) - {"recovery", "judgment"}
     assert {"scope", "product", "spend_ceiling", "spend_diverging", "manual_ac", "push_main",
-            "pr_merge", "human_checkout", "human_settings"} == set(ESC.HUMAN_ONLY_TOPICS)
+            "pr_merge", "human_checkout", "human_settings", "security"} == set(ESC.HUMAN_ONLY_TOPICS)
 
 
 def test_recommend_needs_a_topic_and_a_bad_topic_is_refused(tmp_path):

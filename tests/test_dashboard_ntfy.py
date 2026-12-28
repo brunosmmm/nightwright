@@ -192,6 +192,11 @@ class Rig:
         return self.stub.messages
 
 
+def set_topic(cfg, esc_id, topic):
+    path = ESC._path(cfg, esc_id)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "topic": topic}))
+
+
 def item(key, stuck=False, text=None):
     return {"key": key, "stuck": stuck, "text": text or key}
 
@@ -215,6 +220,7 @@ def test_hold_grouping_priority_repeat_and_click_with_web_push_off(tmp_path, mon
                 TAILNET)
     rig = Rig(cfg, stub)
     esc_id = ESC.list_all(cfg, "open")[0]["id"]
+    set_topic(cfg, esc_id, "security")      # SPEC-0855: no buttons, so it is grouped
 
     first, = rig.at(0)                                  # the escalation has no hold
     assert first == {"topic": "nw-alerts", "title": "nightwright: decision waiting",

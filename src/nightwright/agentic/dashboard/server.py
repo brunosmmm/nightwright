@@ -24,6 +24,8 @@
   `TailnetSupervisor`. Both share the snapshot cache, the stream hub and the CSRF secret; the
   auth mode belongs to the listening socket, never to a request header.
 
+- SPEC-0855: `POST /api/ntfy/answer` (`ntfy_buttons`), tailnet listeners only: a button of a
+  phone notification, its one-time code in place of the CSRF value; audited.
 - SPEC-0836: `GET /api/push/key`, `POST /api/push/subscribe|unsubscribe`, audited; the HTTPS
   listener is `https.py`, the watcher that sends is `watch.py`.
 
@@ -52,6 +54,7 @@ from . import dashboard_dir, push_settings, settings
 from . import identity_doc as ID
 from . import ideas as IDEAS
 from . import lifecycle as LC
+from . import ntfy_buttons as NB
 from . import push_store as PS
 from . import roadmap as ROAD
 from . import stream as ST
@@ -345,6 +348,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._refuse(405, "method_not_allowed", "method not allowed",
                                     headers=[("Allow", "POST")])
             return self._post_push(path.rsplit("/", 1)[1], n, body)
+        if path == NB.ROUTE:
+            return self._post_ntfy(n, body)
         try:
             asset = AS.read_asset(path)
         except Exception as e:                  # noqa: BLE001 - a broken install must not kill us
@@ -618,6 +623,60 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         AU.audit(srv.cfg, **base, result="ok", status=200, summary=summary,
                  detail=out.get("event_error") or out.get("mail_error"))
         self._send(200, out, headers=nostore)
+
+    # ---- notification buttons (SPEC-0855) ------------------------------------------------------
+
+    def _post_ntfy(self, n, raw):
+        """A tap on a notification button. The phone app is no page, so there is no CSRF value:
+        behind the identity gate the one-time code is the credential. The body is never
+        logged."""
+        srv = self.server
+        base = {"action": "ntfy_answer"}
+
+        def refuse(status, reason, error, **kw):
+            self._refuse(status, reason, error, result=str(status), **base, **kw)
+
+        if srv.mode != "whois":
+            return refuse(404, "not_tailnet", "not found")
+        if self.command != "POST":
+            return refuse(405, "method_not_allowed", "method not allowed",
+                          headers=[("Allow", "POST")])
+        if self.headers.get("Origin") is not None:
+            return refuse(403, "bad_origin", "no browser page may call this")
+        if (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower() \
+                != "application/json":
+            return refuse(415, "bad_content_type", "the body must be application/json")
+        if n is None or n > POST_MAX:
+            return refuse(413, "body_too_large", f"the body is over {POST_MAX} bytes")
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            body = None
+        if not (isinstance(body, dict) and set(body) == {"esc", "option", "code"}
+                and isinstance(body["esc"], str) and ANS.ID_RE.fullmatch(body["esc"])
+                and type(body["option"]) is int and 1 <= body["option"] <= NB.MAX_OPTIONS
+                and isinstance(body["code"], str) and len(body["code"]) <= NB.CODE_MAX):
+            return refuse(400, "bad_body", "the body must be exactly esc, option and code")
+        esc, option = body["esc"], body["option"]
+        line = {**base, "esc_id": esc[:40], "option": option, "method": "POST",
+                "path": self.path, "user_agent": self.headers.get("User-Agent"),
+                **self._who_fields()}
+        try:
+            status, why, told = NB.redeem(srv.cfg, esc, option, body["code"], self._who)
+        except Exception as e:                  # noqa: BLE001 - an answer, never a dropped socket
+            status, why, told = 500, type(e).__name__, None
+        if status == 200:
+            expire = getattr(srv.cache, "expire", None)
+            if expire is not None:              # SPEC-0434: the page's next poll sees it
+                expire(wrote=True)
+        AU.audit(srv.cfg, **line, status=status, detail=why,
+                 result="ok" if status == 200 else "bad_code" if status == 403 else str(status))
+        out = {"ok": True, "esc": esc, "option": option} if status == 200 else \
+            {"error": why, "reason": "bad_code" if status == 403 else "not_recorded"}
+        self._send(status, out, headers=[("Cache-Control", "no-store")])
+        if told is not None:                    # after the response; a failure changes nothing
+            with contextlib.suppress(Exception):
+                NB.report(srv.cfg, esc, told)
 
     # ---- streams (SPEC-0402, SPEC-0430) -------------------------------------------------------
 

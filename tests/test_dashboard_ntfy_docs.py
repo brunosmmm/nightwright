@@ -8,6 +8,7 @@ import pytest
 
 from nightwright.agentic import cli_dashboard as CLI
 from nightwright.agentic.dashboard import ntfy as N
+from nightwright.agentic.dashboard import ntfy_buttons as NB
 
 pytestmark = pytest.mark.fast
 
@@ -62,7 +63,7 @@ def test_every_command_and_option_it_names_exists():
 @pytest.mark.parametrize("section", [
     "What you get and what it needs", "Step 1: the server", "Step 2: nw's computer",
     "Step 3: the phone", "A second phone", "A lost or replaced phone",
-    "A new key, or a new nw computer", "Updating ntfy", "Removing everything",
+    "Answering with a button", "A new key, or a new nw computer", "Updating ntfy", "Removing everything",
     "What is stored where, and who could read it", "When something is wrong"])
 def test_it_has_every_section(section):
     body = TEXT.split(f"\n## {section}\n")
@@ -104,3 +105,21 @@ def test_the_commands_point_to_it():
     for name in ("group", "enroll"):
         cmd = CLI.ntfy_group if name == "group" else CLI.ntfy_group.commands[name]
         assert CLI.NTFY_GUIDE in cmd.help
+
+
+def test_the_buttons_section_says_which_what_and_the_lost_phone_steps():
+    section = " ".join(TEXT.split("\n## Answering with a button\n")[1].split("\n## ")[0].split())
+    for topic in NB.BUTTON_TOPICS:
+        assert f"`{topic}`" in section, topic
+    for said in ("`security`", "Recorded: ESC-0012", "Not recorded: ESC-0012",
+                 "lock screen", "remove the device in Tailscale first", "--new-phone-password",
+                 "nw dashboard ntfy remove", "another login, or a tagged node",
+                 "Another device logged in as you", "24 hours"):
+        assert said in section, said
+
+
+def test_the_conductor_skill_says_to_give_a_topic_and_when_security():
+    skill = " ".join((ROOT / "skills/nw-conduct/SKILL.md").read_text(encoding="utf-8").split())
+    assert "Give `--topic` on every question" in skill
+    assert "`security` for anything about security" in skill
+    assert "`human_settings`, `security` (and every `kind: cost` record)" in skill

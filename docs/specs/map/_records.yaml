@@ -31,6 +31,9 @@ records:
   - name: Phone channel
     where: dashboard folder
     fields: [server address, locked key for sending]
+  - name: Phone answer code
+    where: dashboard folder
+    fields: ["the question and option, as a hash", used or not]
   - name: Event
     where: one stream for all items
     fields: [what a person or agent should notice]
@@ -50,8 +53,9 @@ links:
   - [Queue item, Main check, may leave]
   - [Step, Event, some become]
   - [Idea, Work suggestion, may be offered as]
+  - [Question, Phone answer code, has many]
 rows:
   - [Idea, Spec, Queue item, Work suggestion]
   - [Question, Agent run, Step, Test result]
   - [Main check, ~, Event]
-  - [Skill load note, Phone subscription, Phone channel]
+  - [Skill load note, Phone subscription, Phone channel, Phone answer code]

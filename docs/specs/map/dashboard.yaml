@@ -1,5 +1,5 @@
 name: Dashboard
-does: The web pages and your notifications
+does: The web pages, your notifications and answers from them
 uses:
   Questions: your answers
   History: reads

@@ -8,6 +8,8 @@ Get told on your Android phone when nightwright waits for you, through your own
 A notification when a question waits for your answer (priority 4, high) or work is stuck
 (priority 5, max). It names what waits: each question's first line, a parked item, or what is
 stuck. A tap opens it on the nightwright dashboard. A reminder follows while it keeps waiting.
+A safe question with at most three options can also be [answered from the
+notification](#answering-with-a-button).
 
 You need:
 
@@ -101,6 +103,65 @@ HTTP 200
 The notification arrives within seconds. `nw dashboard status` shows the channel: the server,
 what the key is bound to, whether the server answers, and the last send.
 
+## Answering with a button
+
+A question that is safe to answer from the phone comes as a notification of its own, with the
+whole question, its options, the recommendation and one button per option. One tap chooses that
+option, as your answer. A tap on the notification itself still opens the dashboard. The phone
+must be connected to Tailscale.
+
+A question gets buttons only when all of this holds:
+
+- its topic is `recovery`, `judgment`, `scope`, `product` or `manual_ac`. A question about
+  `security`, spending, pushing or merging, your checkout or your settings never does, nor does
+  one without a topic or a cost question;
+- it has one to three options, and none of them waives a finding or attests a criterion;
+- the whole question (up to 1500 characters) and every option (up to 300) fit in the message:
+  nothing is cut in a message with buttons;
+- its campaign has parked (until then the question comes without buttons, and again with them),
+  and the dashboard listens on its tailnet address.
+
+At most five such notifications are sent at a time; the others follow. There is nothing to type:
+a note, your own words or a waiver need the dashboard page or the CLI. A button also cannot
+reverse an answer that was applied automatically.
+
+**It worked:** the ntfy app marks the button as done and removes the notification, and a second
+message says `Recorded: ESC-0012, 2. ...`. `nw escalations show ESC-0012` says
+`answered from: ntfy` with your login and the phone's name.
+
+**It did not work:** the app marks the button as failed and the notification stays. A message
+`Not recorded: ESC-0012 ...` says why: the question was already answered, was withdrawn or
+changed, or the button is over 24 hours old. If the app shows a failure and no message follows,
+the phone probably could not reach nw's computer: check Tailscale, or tap the notification and
+answer on the dashboard. A reminder carries new buttons.
+
+What protects the buttons:
+
+- Each button holds a random code that works once, for one question and one option, for at most
+  24 hours. nw keeps only a fingerprint of it. The code can do nothing but pick that option.
+- The tap goes from the phone straight to nw over Tailscale and passes the same device check as
+  the dashboard. A device of another login, or a tagged node, is refused even with a valid code,
+  and so is a web page in a browser.
+- Another device logged in as you passes that check. With a code it could answer that one
+  question, which it can already do on the dashboard page.
+- Someone who stole the phone's ntfy password or the server's database gets codes that are of no
+  use without such a device.
+- Someone with the send key could show you a false notification, but its buttons hold no code nw
+  knows, so nothing is recorded.
+- Someone who controls the ntfy computer, while it is logged in to your tailnet as you, could tap
+  the codes it stores; it could already use the dashboard page. The same holds for a program
+  running as you on nw's computer, which can answer with the CLI.
+- Nothing passes through a public server.
+
+Anyone who holds your unlocked phone, or sees the buttons on its lock screen, can press them.
+Hide the content of ntfy notifications on the lock screen (Android's notification settings,
+"Sensitive content" or "Notifications on lock screen").
+
+**If the phone is lost**, follow [A lost or replaced phone](#a-lost-or-replaced-phone): remove
+the device in Tailscale first (it stops its taps within a minute), then change the phone's
+password with `--new-phone-password`. To end every button at once, run
+`nw dashboard ntfy remove`, which also turns the notifications off.
+
 ## A second phone
 
 Connect it to Tailscale and follow step 3 with the same user `phone` and password. Nothing
@@ -108,7 +169,8 @@ changes on the server or on nw's computer.
 
 ## A lost or replaced phone
 
-1. In the Tailscale admin console, remove the lost device. It can then no longer reach the server.
+1. In the Tailscale admin console, remove the lost device. It can then no longer reach the server,
+   and within a minute its buttons no longer answer anything.
 2. On the server, change the phone's password:
 
 ```bash
@@ -165,6 +227,7 @@ phone, remove the subscription and the user.
 |---|---|---|
 | nw's computer, `<data_dir>/agentic/dashboard/ntfy/key.cred` | the key, encrypted by `systemd-creds` | only your user on that computer can decrypt it |
 | nw's computer, same folder | the server address, topic, last send and error | your user |
+| nw's computer, same folder, `codes.json` | a fingerprint of each button's code, with its question and option | your user |
 | the running dashboard | the key, in memory only | your user and root |
 | the server, ntfy's user database | password hashes, and the key **in plain text** (ntfy stores every access key that way) | root and the ntfy service |
 | the server, ntfy's message cache | sent messages, for 12 hours by default | root and the ntfy service |

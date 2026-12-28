@@ -371,10 +371,13 @@ Your context is not the record; the files are. `nw queue conductor-brief` shows
   judgment calls never go to the human. Every "escalate" in the table above means this:
   `nw queue escalate <campaign> --question "…" --option "…" --option "…" --recommend N
   --topic <topic> --fact "…" --yes` (no campaign for a runner or global matter). Every
-  `--recommend` needs `--topic` (SPEC-0425). `recovery` and `judgment` time out: 30 min
+  `--recommend` needs `--topic` (SPEC-0425). Give `--topic` on every question (without one the
+  phone gets no answer buttons, SPEC-0855), and `security` for anything about security.
+  `recovery` and `judgment` time out: 30 min
   unanswered, you auto-apply the recommendation (`escalation_timeout`). The human-only topics
   never time out: `scope`, `product`, `spend_ceiling`, `spend_diverging`, `manual_ac`,
-  `push_main`, `pr_merge`, `human_checkout`, `human_settings` (and every `kind: cost` record).
+  `push_main`, `pr_merge`, `human_checkout`, `human_settings`, `security` (and every
+  `kind: cost` record).
   Scope, split and product questions use `scope` / `product`. It writes the `ESC-NNNN`
   record, parks the campaign as `human_decision`, mails `human` and sends a desktop
   notification (SPEC-0232). Then give exactly one chat line:

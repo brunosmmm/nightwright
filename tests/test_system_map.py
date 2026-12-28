@@ -912,8 +912,8 @@ def test_the_repositorys_own_list_of_records():
     data = found["records"]
     assert [r["name"] for r in data["records"]] == [
         "Idea", "Spec", "Queue item", "Question", "Agent run", "Step", "Test result",
-        "Main check", "Phone subscription", "Phone channel", "Event", "Skill load note",
-        "Work suggestion"]
+        "Main check", "Phone subscription", "Phone channel", "Phone answer code", "Event",
+        "Skill load note", "Work suggestion"]
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
     assert {r["name"]: (r["where"], r["fields"]) for r in data["records"]} == {
@@ -927,6 +927,8 @@ def test_the_repositorys_own_list_of_records():
         "Main check": ("project folder", ["commit that passed", "when"]),
         "Phone subscription": ("dashboard folder", ["which device", "where to send"]),
         "Phone channel": ("dashboard folder", ["server address", "locked key for sending"]),
+        "Phone answer code": ("dashboard folder", ["the question and option, as a hash",
+                                                   "used or not"]),
         "Event": ("one stream for all items", ["what a person or agent should notice"]),
         "Skill load note": ("one file per session", ["skill", "its text, as a fingerprint",
                                                     "its plugin, if it has one"]),
@@ -937,10 +939,12 @@ def test_the_repositorys_own_list_of_records():
         ["Queue item", "Question", "may ask many"], ["Queue item", "Agent run", "has many"],
         ["Queue item", "Step", "has many"], ["Queue item", "Test result", "has many"],
         ["Queue item", "Main check", "may leave"],
-        ["Step", "Event", "some become"], ["Idea", "Work suggestion", "may be offered as"]]
+        ["Step", "Event", "some become"], ["Idea", "Work suggestion", "may be offered as"],
+        ["Question", "Phone answer code", "has many"]]
     assert data["rows"] == [["Idea", "Spec", "Queue item", "Work suggestion"],
                             ["Question", "Agent run", "Step", "Test result"], ["Main check", "", "Event"],
-                            ["Skill load note", "Phone subscription", "Phone channel"]]
+                            ["Skill load note", "Phone subscription", "Phone channel",
+                             "Phone answer code"]]
 
 
 def test_the_schema_describes_the_list_of_records():

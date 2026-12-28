@@ -30,7 +30,7 @@ MERGE_PRIORITY_DEFAULT = 2
 UNQUEUED_STATUSES = ("accepted", "proposed", "draft")
 ESCALATION_TOPICS = ("recovery", "judgment", "scope", "product", "spend_ceiling",
                      "spend_diverging", "manual_ac", "push_main", "pr_merge", "human_checkout",
-                     "human_settings")
+                     "human_settings", "security")
 RESUMABLE_STATES = ("SPEC_WRITING", "SPEC_REVIEW", "IMPLEMENTING", "GATING", "REVIEWING",
                     "DIVERGENCE_TRIAGE", "CLOSING", "QUEUED")
 # personas (sorted builtin names)

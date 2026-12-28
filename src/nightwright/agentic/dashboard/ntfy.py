@@ -127,8 +127,12 @@ def click_base(cfg) -> str | None:
     return None
 
 
+def question_url(base, esc_id) -> str:
+    return f"{base}/#/q/{quote(esc_id, safe='')}"
+
+
 def _question_url(base, item) -> str:
-    return f"{base}/#/q/{quote(item['key'][len('esc:'):], safe='')}"
+    return question_url(base, item['key'][len('esc:'):])
 
 
 def click_url(base, held, due) -> str:

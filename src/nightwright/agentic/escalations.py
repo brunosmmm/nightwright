@@ -33,7 +33,7 @@ DEFAULTS = {"notify": "auto", "remind_s": 3600, "auto_apply_after_s": 1800,
             "apply_remind_s": 1800, "park_apply_remind_s": 300}
 # SPEC-0425: every escalation names what it is about; only `AUTO_TOPICS` may time out
 TOPICS = ("recovery", "judgment", "scope", "product", "spend_ceiling", "spend_diverging",
-          "manual_ac", "push_main", "pr_merge", "human_checkout", "human_settings")
+          "manual_ac", "push_main", "pr_merge", "human_checkout", "human_settings", "security")
 AUTO_TOPICS = ("recovery", "judgment")
 HUMAN_ONLY_TOPICS = tuple(t for t in TOPICS if t not in AUTO_TOPICS)
 RECOVERY_KINDS = frozenset({"red_main", "worker_lost"})   # topic-less: counts as `recovery`
@@ -1074,7 +1074,7 @@ def human_decision(rec: dict) -> tuple[bool, str]:
     agent = a.get("relayed_by") or origin.get("agent")
     if agent:
         return False, f"answered from an agent session ({agent}), without the human's words"
-    if origin.get("via") in ("dashboard", "cli"):
+    if origin.get("via") in ("dashboard", "cli", "ntfy"):
         return True, "given by the human"
     if not origin:
         if human_only(rec):
@@ -1088,8 +1088,8 @@ def answered_from(rec: dict) -> str:
     a = rec.get("answer") if isinstance(rec.get("answer"), dict) else {}
     origin = a.get("origin") if isinstance(a.get("origin"), dict) else {}
     via = origin.get("via")
-    if via == "dashboard":
-        return (f"dashboard ({origin.get('login') or 'unknown'}, "
+    if via in ("dashboard", "ntfy"):
+        return (f"{via} ({origin.get('login') or 'unknown'}, "
                 f"{origin.get('node') or 'unknown'})")
     if via == "cli":
         return f"cli on {origin.get('host') or 'unknown'}"

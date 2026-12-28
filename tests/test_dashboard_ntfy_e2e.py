@@ -23,6 +23,7 @@ from nightwright.agentic import escalations as ESC
 from nightwright.agentic.dashboard import auth as A
 from nightwright.agentic.dashboard import lifecycle as LC
 from nightwright.agentic.dashboard import ntfy as N
+from nightwright.agentic.dashboard import ntfy_buttons as NB
 from nightwright.agentic.dashboard import ntfy_enroll as NE
 from nightwright.agentic.dashboard import watch as W
 from ntfy_support import run_script, stand_in
@@ -172,8 +173,18 @@ def test_script_enrollment_permissions_and_a_watcher_pass(server, tmp_path, monk
     got = json.loads(messages[-1])
     assert len(messages) == before + 1
     assert (got["title"], got["priority"], got["message"], got["click"]) == (
-        "nightwright: decision waiting", 4, f"{esc_id} {CID}: Ship it?",
+        "nightwright: decision waiting", 4, f"{esc_id} {CID}\nShip it?\n1. resume",
         f"http://100.64.0.7:8791/#/q/{esc_id}")
+
+    # SPEC-0855: a real ntfy takes three actions and hands them to the phone unchanged
+    three = NB.message("nightwright: buttons", {
+        "id": esc_id, "campaign": CID, "question": "Which?",
+        "options": [{"n": n, "label": f"option {n}"} for n in (1, 2, 3)]},
+        "http://100.64.0.7:8791", ["c" * 43, "d" * 43, "e" * 43])
+    assert N.publish(cfg, three)["status"] == 200
+    last = json.loads(call(read, auth=phone)[1].splitlines()[-1])
+    assert [{k: v for k, v in a.items() if k != "id"} for a in last["actions"]] \
+        == three["actions"]
 
     # ten long non-ASCII lines are still one plain message, not a refused attachment
     many = [{"key": f"stuck:{n}", "stuck": True, "text": "漢" * N.TEXT_MAX} for n in range(12)]
