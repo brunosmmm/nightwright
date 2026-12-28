@@ -354,6 +354,11 @@ Criteria (`B` is `tests/test_dashboard_ntfy_buttons.py`, `E` is
 - AC12: `tests/test_dashboard_ntfy_docs.py::test_the_buttons_section_says_which_what_and_the_lost_phone_steps`,
   `tests/test_system_map.py::test_the_repositorys_own_list_of_records`
 
+After the first gate run: `tests/test_dashboard_layout.py` pinned 12 boxes in this repository's
+Stored data view, which now has 13 with `Phone answer code`. The expected count is the only
+change. Run on a worker: `-k "stored_data or repositorys"` and then the whole module passed, and
+`-k stored_data` again with no test skipped.
+
 ### As shipped (2026-12-28)
 
 Built to the Design and its picture. Details it did not fix:
