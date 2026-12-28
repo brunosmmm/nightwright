@@ -453,6 +453,8 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0817](./specs/0817-the-system-map-is-hard-to-find-on-the-ideas-page.md) The system map link stands at the right end of the ideas page's project row — done
   - [x] [SPEC-0822](./specs/0822-picture-rules-arrows-through-the-part-that-does.md) Picture rules: arrows through the part that does the work, and exact words for conditions — done (pending post-merge: AC8)
   - _In boardwright:_ 1/1 done — SPEC-0003 (done)
+- **[SPEC-0844](./specs/0844-nw-ready-for-other-people.md) — nw ready for other people** · accepted · (0/0 done · 9 breakdown open)
+  - _(no child specs yet)_
 
 ## Active & planned
 
@@ -485,6 +487,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 
 ## Done
 
