@@ -2,9 +2,10 @@
 id: SPEC-0861
 title: "Hide nw's own work and code notices unless the user develops nw"
 short_title: "Hide nw's own work"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2064
 parent: SPEC-0844
 kind: feature

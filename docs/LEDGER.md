@@ -473,7 +473,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0856](./specs/0856-automatic-repair-of-a-failing-main-is-set-per.md) Automatic repair of a failing main is set per project — done
   - [x] [SPEC-0859](./specs/0859-the-daily-main-check-can-pop-up-a-key-prompt.md) Background git never asks for a key, and main status says why a project is unchecked — done (pending post-merge: AC12)
   - [x] [SPEC-0860](./specs/0860-main-status-says-checking-now-when-nothing-is.md) Main status says 'checking now' only while a check really runs, and the strip counts it — done
-  - [ ] [SPEC-0861](./specs/0861-hide-nw-s-own-work-and-code-notices-unless-the.md) Hide nw's own work and code notices unless the user develops nw — proposed
+  - [ ] [SPEC-0861](./specs/0861-hide-nw-s-own-work-and-code-notices-unless-the.md) Hide nw's own work and code notices unless the user develops nw — accepted
   - [x] [SPEC-0862](./specs/0862-machines-are-shown-by-name-never-as-laptop-or.md) Machines are shown by name, never as laptop or local — done
 - **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (0/0 done · 4 breakdown open)
   - _(no child specs yet)_
@@ -510,7 +510,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0861](./specs/0861-hide-nw-s-own-work-and-code-notices-unless-the.md) | Hide nw's own work and code notices unless the user develops nw | feature | proposed | — | 2026-12-28 |
+| [SPEC-0861](./specs/0861-hide-nw-s-own-work-and-code-notices-unless-the.md) | Hide nw's own work and code notices unless the user develops nw | feature | accepted | — | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
 
 ## Done
