@@ -254,7 +254,7 @@ pictures are the repeated test. Removing the key from the map turns the notes of
 
 ## Post-merge checks
 
-- AC8 — pending — IDEA-1895-20261227-a4ab — a separate agent that did not write or review them checks every fact and the need for each picture against its spec and code; record the counts with `nw spec postmerge SPEC-0791 AC8 --passed|--failed --evidence "…"`.
+- AC8 — failed 2026-12-27 — IDEA-1895-20261227-a4ab — a separate agent that did not write or review them checks every fact and the need for each picture against its spec and code; record the counts with `nw spec postmerge SPEC-0791 AC8 --passed|--failed --evidence "…"`. — evidence: 2026-12-27: 7 of 10 specs need no correction (target 8). Three separate agents checked SPEC-0796, 0798, 0800, 0802, 0804, 0807, 0808, 0809, 0812, 0821 (the first ten with pictures written after the rules were merged; 0791 and 0792 are older) against spec and code: 179 facts, 176 right, 3 misleading, 0 wrong; all 10 pictures needed. Need correction: 0804 (arrow skips a part drawn in the picture), 0812 ('no other worker free' for 'in service', close call), 0798 ('own slots' for 'own limit', close call).
 
 ## Definition of done
 

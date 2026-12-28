@@ -437,7 +437,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 - **[SPEC-0785](./specs/0785-architecture-and-design-pictures.md) — Architecture and design pictures in specs and ideas** · accepted · (11/11 done · 5 breakdown open · 1 remainders open)
   - [x] [SPEC-0787](./specs/0787-pictures-in-specs-step-1-the-block-in-the-spec.md) Pictures in specs, step 1: the block in the spec text and its check — done
   - [x] [SPEC-0788](./specs/0788-pictures-in-specs-step-2-nightwright-s-system-map.md) Pictures in specs, step 2: nightwright's system map and its check — done
-  - [x] [SPEC-0791](./specs/0791-pictures-in-specs-step-4-agents-write-check-and.md) Pictures in specs, step 4: agents write, check and correct the pictures — done (pending post-merge: AC8)
+  - [x] [SPEC-0791](./specs/0791-pictures-in-specs-step-4-agents-write-check-and.md) Pictures in specs, step 4: agents write, check and correct the pictures — done (failed post-merge: AC8)
   - [x] [SPEC-0793](./specs/0793-turn-pictures-on-by-default.md) Turn pictures on by default — done
   - [x] [SPEC-0796](./specs/0796-pictures-in-specs-step-3-the-dashboard-draws.md) Pictures in specs, step 3a: the dashboard draws an idea's part line and pictures — done
   - [x] [SPEC-0800](./specs/0800-pictures-in-specs-step-3b-the-dashboard-shows-a.md) Pictures in specs, step 3b: the dashboard shows a project's system map — done
@@ -1189,7 +1189,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0788](./specs/0788-pictures-in-specs-step-2-nightwright-s-system-map.md) | Pictures in specs, step 2: nightwright's system map and its check | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0789](./specs/0789-ideas-page-open-ideas-from-every-dashboard-page.md) | Ideas page: open ideas from every dashboard page, and add an idea to the queue from it | feature | done | — | 2026-12-27 |
 | [SPEC-0790](./specs/0790-ideas-page-read-one-idea-in-full.md) | Ideas page: read one idea in full | feature | done | — | 2026-12-27 |
-| [SPEC-0791](./specs/0791-pictures-in-specs-step-4-agents-write-check-and.md) | Pictures in specs, step 4: agents write, check and correct the pictures | feature | done (pending post-merge: AC8) | — | 2026-12-27 |
+| [SPEC-0791](./specs/0791-pictures-in-specs-step-4-agents-write-check-and.md) | Pictures in specs, step 4: agents write, check and correct the pictures | feature | done (failed post-merge: AC8) | — | 2026-12-27 |
 | [SPEC-0792](./specs/0792-a-steward-that-stops-watching-its-mailbox-while.md) | A steward that stops watching its mailbox while campaigns are open or parked is noticed and woken | feature | done (pending post-merge: AC10) | — | 2026-12-27 |
 | [SPEC-0793](./specs/0793-turn-pictures-on-by-default.md) | Turn pictures on by default | feature | done | — | 2026-12-27 |
 | [SPEC-0794](./specs/0794-show-where-the-time-goes-on-the-dashboard-working.md) | Show where the time goes on the dashboard: working against waiting, by cause | feature | done | — | 2026-12-27 |
