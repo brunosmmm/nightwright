@@ -2,7 +2,7 @@
 id: SPEC-0842
 title: "Notify on mail addressed to the human: desktop and phone notice for unread human mail"
 short_title: Notices for mail to you
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -131,25 +131,25 @@ what counts as unread, that mail already there at the first start is not reporte
 
 ## Acceptance criteria
 
-- [ ] A new message to `human` produces one desktop notice with the title and body of the Design,
+- [x] A new message to `human` produces one desktop notice with the title and body of the Design,
       and, with push enabled and a subscription, one push per device that decrypts to exactly
       `v` and `mail`. Later passes send nothing more for it, whatever `remind_s` is.
-- [ ] A message at or below the `mailbox:human` cursor, one from `human`, and one already in the
+- [x] A message at or below the `mailbox:human` cursor, one from `human`, and one already in the
       inbox at a channel's first pass produce no notice. Several new messages in one pass produce
       one notice per channel with their number.
-- [ ] An escalation announce mail produces no mail notice on either channel. An auto-applied
+- [x] An escalation announce mail produces no mail notice on either channel. An auto-applied
       escalation mail produces a phone notice and no desktop mail notice. Other mail from the
       escalation code, such as a withdrawal, is notified on both.
-- [ ] A failed send is retried after 60 s and not before. A mail notice and a decision notice due
+- [x] A failed send is retried after 60 s and not before. A mail notice and a decision notice due
       in the same pass are both sent, and the decision and stuck notices are otherwise unchanged.
-- [ ] With `notify.desktop: false` or a non-`auto` `escalations.notify` there is no desktop mail
+- [x] With `notify.desktop: false` or a non-`auto` `escalations.notify` there is no desktop mail
       notice; with push disabled or no subscription nothing is sent to a push service.
-- [ ] A mail push has no `Topic` header and `sw.js` shows `nightwright: N new message(s)` without
+- [x] A mail push has no `Topic` header and `sw.js` shows `nightwright: N new message(s)` without
       a `tag` or `renotify`; other pushes keep their `Topic`, `tag` and text.
-- [ ] A running `nw serve --dashboard` process sends a push for a message that
+- [x] A running `nw serve --dashboard` process sends a push for a message that
       `nw mailbox send --to human` appends, and the watcher writes nothing outside
       `agentic/dashboard/`.
-- [ ] `docs/WORKFLOW.md` describes the mail notices; `python3 tools/spec_lint.py` exits 0.
+- [x] `docs/WORKFLOW.md` describes the mail notices; `python3 tools/spec_lint.py` exits 0.
 
 ## Test plan
 
@@ -175,6 +175,46 @@ what counts as unread, that mail already there at the first start is not reporte
 - **Regression guard:** `tests/test_mailbox_follow_reload_e2e.py`,
   `tests/test_dashboard_push.py` and `tests/test_tui_mailbox_model.py` pass.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q -n 4` over `tests/test_dashboard_notify.py`, `test_agentic_mailbox.py`,
+`test_agentic_escalations.py`, `test_agentic_escalation_timeout.py`, `test_webpush.py`,
+`test_dashboard_push_page.py`, `test_dashboard_push_e2e.py`, `test_mailbox_follow_reload_e2e.py`,
+`test_dashboard_push.py` and `test_tui_mailbox_model.py`: 502 passed (the e2e module passed again,
+5 tests, after a last edit to it). `tools/test_tiers.py --check`, `tools/system_map.py` and
+`tools/spec_lint.py` exit 0. The affected tests were left to gating. No real push service or phone
+was used.
+
+- AC1: `tests/test_dashboard_notify.py::test_mail_is_notified_once_and_history_never`,
+  `::test_each_device_gets_the_mail_push_and_the_desktop_is_urgent`
+- AC2: `::test_read_mail_and_own_mail_are_not_notified`, `::test_several_messages_are_one_notice`,
+  `::test_mail_is_notified_once_and_history_never`
+- AC3: `::test_a_noticed_channel_is_skipped`,
+  `::test_escalation_mail_is_left_out_and_its_withdrawal_is_not`,
+  `tests/test_agentic_escalations.py::test_event_and_human_mail`,
+  `::test_withdraw_mails_human_info_for_manual_and_automatic_withdrawals`,
+  `tests/test_agentic_escalation_timeout.py::test_auto_success_path`
+- AC4: `tests/test_dashboard_notify.py::test_a_failed_mail_push_is_retried_after_60s`,
+  `::test_a_failed_mail_desktop_notice_is_retried_after_60s`,
+  `::test_a_mail_and_a_decision_notice_go_out_in_the_same_pass`,
+  `::test_a_failing_decision_send_or_reader_does_not_stop_mail`,
+  `::test_an_unreadable_inbox_keeps_the_marks_and_the_other_notices`
+- AC5: `::test_no_desktop_mail_notice_when_desktop_is_off`,
+  `::test_no_mail_push_without_push_and_a_subscription`
+- AC6: `tests/test_webpush.py::test_send_topic`, `::test_send_body_headers_and_vapid_jwt`,
+  `tests/test_dashboard_push_page.py::test_mail_notification_has_no_tag_so_notices_stack`,
+  `::test_notification_texts`,
+  `tests/test_dashboard_notify.py::test_a_mail_and_a_decision_notice_go_out_in_the_same_pass`
+- AC7: `tests/test_dashboard_push_e2e.py::test_serve_pushes_mail_sent_to_the_human`,
+  `tests/test_dashboard_notify.py::test_mail_notices_write_only_under_the_dashboard_dir`
+- AC8: `docs/WORKFLOW.md` (Notifications, **Mail**); `python3 tools/spec_lint.py`
+
+### As shipped
+
+Built to the Design. Two details it did not say: a pending retry wait is dropped when a channel has
+no unread mail left, so it does not delay the next message; a mark in `watch.json` that is not a
+number counts as no mark.
+
 ## Rollout / migration
 
 No data migration: the first pass adds the `mail` marks to `watch.json`, and messages without
@@ -188,11 +228,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests and the queue's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests and the queue's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

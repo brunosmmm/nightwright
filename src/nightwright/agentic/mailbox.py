@@ -80,9 +80,12 @@ def _last_seq(path: Path) -> int:
 
 def send(cfg, *, to, frm, text, kind="info", campaign=None, re=None, needs_reply=None,
          campaign_from=None, campaigns=None, cause_key=None, options=None,
-         recommendation=None, needs_user=None, covered_by=None, covered_campaigns=None) -> dict:
+         recommendation=None, needs_user=None, covered_by=None, covered_campaigns=None,
+         noticed=None) -> dict:
     """Append one message to `to`'s inbox; mirror conductor-bound mail into the event stream.
-    `campaign_from` (SPEC-0431) marks an inferred stamp: `"text"` or `"re"`, only with a campaign."""
+    `campaign_from` (SPEC-0431) marks an inferred stamp: `"text"` or `"re"`, only with a campaign.
+    `noticed` (SPEC-0842) lists the channels (`"phone"`, `"desktop"`) that already report the
+    message, so the dashboard's watcher sends no mail notice on them."""
     if campaign_from is not None and (campaign is None or campaign_from not in ("text", "re")):
         raise ValueError(f"campaign_from {campaign_from!r} needs a campaign and must be "
                          "'text' or 're'")
@@ -105,7 +108,7 @@ def send(cfg, *, to, frm, text, kind="info", campaign=None, re=None, needs_reply
         for key, value in (("campaigns", campaigns), ("cause_key", cause_key),
                            ("options", options), ("recommendation", recommendation),
                            ("needs_user", needs_user), ("covered_by", covered_by),   # SPEC-0769
-                           ("covered_campaigns", covered_campaigns)):
+                           ("covered_campaigns", covered_campaigns), ("noticed", noticed)):
             if value:                             # SPEC-0718: what a park question carries
                 rec[key] = value
         if to == "conductor" and (Path(cfg["config_dir"]) / "secrets" / "federation.json").is_file():

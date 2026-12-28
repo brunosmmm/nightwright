@@ -589,7 +589,8 @@ node, or any `whois` failure gets 403.
 
 ### Notifications (SPEC-0836)
 
-The running dashboard tells you when a decision waits for you or the queue is stuck.
+The running dashboard tells you when a decision waits for you, the queue is stuck or you have new
+mail.
 
 **Desktop** (on by default): `notify-send` / `osascript` for a human-owned park that has no
 escalation, a dead, stale or silent runner, and an overdue conductor park with no conductor.
@@ -621,6 +622,18 @@ One-time steps for the phone:
 4. Open `https://<host>.<tailnet>.ts.net:8792/` on the phone. On an iPhone, add the page to the
    home screen first and open it from there.
 5. Tap the bell in the header. Tap it again to turn this device off.
+
+**Mail** ([SPEC-0842](./specs/0842-notify-on-mail-addressed-to-the-human.md)): unread mail to
+`human` is notified once on each of the two channels above, with the same switches, and never
+reminded.
+
+- A message is unread while it is past the cursor of `nw mailbox follow --to human`.
+  `nw mailbox list` and the TUI move no cursor.
+- Mail already in the inbox the first time a channel runs is not reported.
+- The desktop notice names the sender and the start of each message (at most 5). A push carries
+  only the number of messages; `nw mailbox list --to human` shows the text.
+- Your own mail is not reported, nor is mail that another notice already covers (an escalation;
+  on the desktop also an auto-applied one).
 
 `nw dashboard push test` sends a test push to every subscribed device and prints the node and
 HTTP status per device. Turning `push.enabled` off keeps the subscriptions and sends nothing.

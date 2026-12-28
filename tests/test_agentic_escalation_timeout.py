@@ -247,7 +247,7 @@ def test_auto_success_path(tmp_path, calls):
     ev = [e for e in E.read_since(cfg, 0) if e["type"] == "escalation_answered"]
     assert len(ev) == 1 and ev[0]["data"]["auto"] is True and ev[0]["by"] == "conductor"
     infos = [m for m in M.read_inbox(cfg, "human") if m.get("kind") == "info"]
-    assert len(infos) == 1
+    assert len(infos) == 1 and infos[0]["noticed"] == ["desktop"]        # SPEC-0842
     assert (f"{rec['id']}: no answer in 30 min; applied option 1 (resume to CLOSING). "
             f"To reverse: nw escalations answer {rec['id']} --choose 2") in infos[0]["text"]
     assert [c[-2] for c in calls] == [f"nw: {rec['id']} auto-applied"]

@@ -280,6 +280,7 @@ def test_event_and_human_mail(tmp_path):
     assert msg["id"] == rec["mail_id"] and msg["campaign"] == CID
     assert "1. yes (recommended)" in msg["text"] and "2. no" in msg["text"]
     assert f"answer: nw escalations show {rec['id']}" in msg["text"]
+    assert msg["noticed"] == ["phone", "desktop"]                    # SPEC-0842
     assert M.unanswered(cfg, "human") == []
 
 
@@ -494,6 +495,7 @@ def test_withdraw_mails_human_info_for_manual_and_automatic_withdrawals(tmp_path
     ESC.withdraw(cfg, rec["id"], "not needed", "conductor")
     [m] = _infos(cfg)
     assert rec["id"] in m["text"] and m["from"] == "conductor"
+    assert "noticed" not in m                                        # SPEC-0842
     rec2 = _esc(cfg)
     Q.apply_resume(cfg, Q.plan_resume(cfg, CID))
     assert [rec["id"], rec2["id"]] == [r["id"] for r in reversed(ESC.list_all(cfg))]

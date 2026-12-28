@@ -115,7 +115,7 @@ def remove(cfg, endpoint: str) -> None:
         rows[:] = [r for r in rows if r["endpoint"] != endpoint]
 
 
-def send_all(cfg, payload: dict, *, poster=None) -> list[dict]:
+def send_all(cfg, payload: dict, *, poster=None, topic="nightwright") -> list[dict]:
     """One push per device: `{node, status, ok, error}` each. 404 / 410 removes the
     subscription; any other failure keeps it and records `last_error`. With push disabled
     nothing is sent and the list is empty. Never puts an endpoint or key in a result."""
@@ -129,7 +129,7 @@ def send_all(cfg, payload: dict, *, poster=None) -> list[dict]:
     for s in subs:
         status, error = None, None
         try:
-            status = WP.send(s, payload, key, sett["contact"], poster=poster)
+            status = WP.send(s, payload, key, sett["contact"], poster=poster, topic=topic)
             if not 200 <= status < 300:
                 error = f"HTTP {status}"
         except Exception as e:                  # noqa: BLE001 - one device never stops the rest

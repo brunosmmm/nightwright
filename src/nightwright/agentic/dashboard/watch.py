@@ -1,9 +1,13 @@
 """SPEC-0836: the dashboard's one watcher. Each pass reads current state (never the event
 stream), decides what waits on the human or is stuck, and sends at most one push per device and
-one desktop notice. It writes only under `agentic/dashboard/`.
+one desktop notice for it (and one of each for new mail). It writes only under
+`agentic/dashboard/`.
 
 A channel (`phone`, `desktop`) has its own sent times. It sends only when one of its items is
-due, and the message then describes all of its items that are past their hold."""
+due, and the message then describes all of its items that are past their hold.
+
+SPEC-0842: unread mail to `human` is a second notice of its own on each channel, sent once. Each
+channel keeps the highest inbox `seq` it has dealt with."""
 from __future__ import annotations
 
 import datetime as dt
@@ -13,6 +17,7 @@ import threading
 
 from .. import escalations as ESC
 from .. import events as EV
+from .. import mailbox as M
 from .. import queue as Q
 from .. import store
 from ... import notify as NT
@@ -21,6 +26,7 @@ from . import notify_settings, push_settings
 from . import push_store as PS
 
 RETRY_S = 60
+MAIL_LINES, MAIL_LINE_CHARS = 5, 120
 _WATCHDOG = ("runner_dead", "lease_stale", "runner_journal_silent")
 
 
@@ -89,6 +95,14 @@ def desktop_text(items) -> tuple[str, str]:
     return title, "\n".join(i["line"] for i in sorted(items, key=lambda i: i["stuck"]))
 
 
+def mail_text(msgs) -> tuple[str, str]:
+    lines = [" ".join(f"{m.get('from')}: {m.get('text')}".split())[:MAIL_LINE_CHARS]
+             for m in msgs[:MAIL_LINES]]
+    if len(msgs) > MAIL_LINES:
+        lines.append(f"and {len(msgs) - MAIL_LINES} more")
+    return "nightwright: new mail", "\n".join(lines)
+
+
 class Watcher:
     """Test seams: `clock` (an aware `datetime`), `poster` (the push POST) and `runner` (runs
     the desktop notifier's argv)."""
@@ -144,6 +158,8 @@ class Watcher:
                 items.append(i)
                 seen[i["key"]] = dict(old.get(i["key"]) or {"first": stamp})
         new = {"items": seen, "retry": dict(state.get("retry") or {})}
+        if isinstance(state.get("mail"), dict):
+            new["mail"] = dict(state["mail"])           # a channel that is off keeps its mark
         channels = [("phone", items, self._push)] if phone else []
         if desktop:
             channels.append(("desktop", [i for i in items if i["desktop"]], self._desktop))
@@ -165,20 +181,70 @@ class Watcher:
                     seen[i["key"]][name] = stamp
             else:
                 new["retry"][name] = stamp + RETRY_S
+        try:                                            # after the items: their marks are kept
+            self._mail(new, stamp, [n for n, on in (("phone", phone), ("desktop", desktop)) if on])
+        except Exception as e:                          # noqa: BLE001 - the items' state is saved
+            self._warn(f"cannot read mail: {type(e).__name__}: {e}")
         if new != state:
             PS.write_json(path, new)
+
+    def _mail(self, new, stamp, channels):
+        """SPEC-0842: one notice per channel for the unread mail it has not dealt with. Only
+        reads the inbox and the follower's cursor."""
+        inbox = sorted(M.read_inbox(self.cfg, "human"), key=lambda m: m["seq"])
+        cursor = EV.cursor_get(self.cfg, "mailbox:human")
+        last = inbox[-1]["seq"] if inbox else 0
+        marks = new.setdefault("mail", {})
+        for name in channels:
+            key = f"mail_{name}"
+            mark = marks.get(name)
+            if not isinstance(mark, int):
+                marks[name] = last                      # the history is not reported
+                continue
+            mark = marks[name] = min(mark, last)
+            unread = [m for m in inbox if m["seq"] > max(mark, cursor)
+                      and m.get("from") != "human" and name not in (m.get("noticed") or ())]
+            if not unread:
+                marks[name] = last
+                new["retry"].pop(key, None)
+                continue
+            if stamp < new["retry"].get(key, 0):
+                continue
+            send = self._push_mail if name == "phone" else self._desktop_mail
+            try:
+                ok = send(unread)
+            except Exception as e:                      # noqa: BLE001 - keep serving
+                self._warn(f"{name} send failed: {type(e).__name__}: {e}")
+                ok = False
+            if ok:
+                new["retry"].pop(key, None)
+                marks[name] = last
+            else:
+                new["retry"][key] = stamp + RETRY_S
 
     def _push(self, held) -> bool:
         payload = {"v": 1, "waiting": sum(not i["stuck"] for i in held),
                    "stuck": any(i["stuck"] for i in held)}
-        results = PS.send_all(self.cfg, payload, poster=self.poster)
+        return self._send_push(payload)
+
+    def _push_mail(self, unread) -> bool:
+        # no Topic: the push service must not replace one notice with another
+        return self._send_push({"v": 1, "mail": len(unread)}, topic=None)
+
+    def _send_push(self, payload, **kw) -> bool:
+        results = PS.send_all(self.cfg, payload, poster=self.poster, **kw)
         for r in results:
             if not r["ok"]:
                 self._warn(f"push to {r['node']} failed: {r['error']}")
         return any(r["ok"] for r in results)
 
     def _desktop(self, held) -> bool:
-        title, body = desktop_text(held)
+        return self._notice(*desktop_text(held))
+
+    def _desktop_mail(self, unread) -> bool:
+        return self._notice(*mail_text(unread))
+
+    def _notice(self, title, body) -> bool:
         via, argv, error = NT.auto_argv(title, body, urgency="critical")
         out = NT.run_argv(argv, via, error, runner=self.runner)
         if not out["ok"]:

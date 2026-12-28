@@ -456,3 +456,13 @@ def test_cli_send_is_append_only(tmp_path):
     before = M._inbox_path(cfg, "conductor").read_bytes()
     _send(cfg, "--to", "conductor", f"second {CA}")
     assert M._inbox_path(cfg, "conductor").read_bytes().startswith(before)
+
+
+def test_noticed_is_stored_only_when_given(tmp_path):
+    cfg = _cfg(tmp_path)
+    M.send(cfg, to="human", frm="conductor", text="a", noticed=["phone", "desktop"])
+    M.send(cfg, to="human", frm="conductor", text="b")
+    M.send(cfg, to="human", frm="conductor", text="c", noticed=[])
+    a, b, c = M.read_inbox(cfg, "human")
+    assert a["noticed"] == ["phone", "desktop"]
+    assert "noticed" not in b and "noticed" not in c

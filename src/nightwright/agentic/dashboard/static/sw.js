@@ -1,4 +1,4 @@
-/* SPEC-0836: the service worker. A push carries only a count and a stuck flag; the text is
+/* SPEC-0836: the service worker. A push carries only counts and a stuck flag; the text is
  * made here. It caches nothing and intercepts no request. */
 (function () {
   "use strict";
@@ -13,8 +13,15 @@
   self.addEventListener("push", function (e) {
     var d = {};
     try { d = e.data.json() || {}; } catch (err) { d = {}; }   /* still show something */
-    e.waitUntil(self.registration.showNotification(text(d),
-      { tag: "nightwright", renotify: true, icon: "/icon-192.png" }));
+    var opts = { icon: "/icon-192.png" }, title;
+    if (d.mail > 0) {                       /* SPEC-0842: no tag, so mail notices stack */
+      title = "nightwright: " + d.mail + " new message(s)";
+    } else {
+      title = text(d);
+      opts.tag = "nightwright";
+      opts.renotify = true;
+    }
+    e.waitUntil(self.registration.showNotification(title, opts));
   });
 
   self.addEventListener("notificationclick", function (e) {

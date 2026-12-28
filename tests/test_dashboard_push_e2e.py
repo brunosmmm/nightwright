@@ -67,6 +67,61 @@ def test_serve_pushes_an_open_escalation(tmp_path, monkeypatch):
     assert tree() == before
 
 
+def test_serve_pushes_mail_sent_to_the_human(tmp_path):
+    cfg = cfg_for(tmp_path, notify={"interval_s": 0.2, "desktop": False})
+    got = []
+
+    class Push(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append((self.headers["Topic"],
+                        self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(201)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    fake = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Push)
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
+    sub = Subscriber(f"http://127.0.0.1:{fake.server_address[1]}/push/1")
+    PS.write_json(PS.push_dir(cfg) / "subscriptions.json", [sub.flat()])
+    data = tmp_path / "data"
+
+    def tree():
+        skip = (data / "agentic" / "dashboard", data / "agentic" / "mailbox")
+        return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in data.rglob("*")
+                if p.is_file() and not any(s in p.parents for s in skip)}
+
+    def mark():
+        return PS.read_json(PS.path_of(cfg, "watch.json"), {}).get("mail", {}).get("phone")
+    before = tree()
+    env = {**os.environ, "NW_DATA_DIR": str(data), "NW_CONFIG_DIR": str(tmp_path / "config")}
+    nw = [sys.executable, "-c", "from nightwright.cli import cli; cli()"]
+    with open(tmp_path / "serve.log", "wb") as log:
+        proc = subprocess.Popen(
+            [*nw, "serve", "--dashboard", "--bind", "127.0.0.1:0", "--no-code-watch"],
+            env=env, stdout=log, stderr=log)
+    try:
+        assert waits.until(lambda: mark() == 0 or proc.poll() is not None)
+        assert mark() == 0, (tmp_path / "serve.log").read_text()
+        subprocess.run([*nw, "mailbox", "send", "--to", "human", "--from", "conductor", "hi"],
+                       env=env, check=True, capture_output=True, timeout=waits.WAIT_S)
+        assert waits.until(lambda: got or proc.poll() is not None)
+        assert got, (tmp_path / "serve.log").read_text()
+        topic, body = got[0]
+        assert topic is None and json.loads(sub.decrypt(body)) == {"v": 1, "mail": 1}
+        assert waits.until(lambda: mark() == 1)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=waits.WAIT_S)
+        fake.shutdown()
+        fake.server_close()
+    assert tree() == before
+    assert sorted(p.name for p in (data / "agentic" / "mailbox").iterdir()) == [
+        "human.jsonl", "human.lock"]
+
+
 FAKE_TAILSCALE = """#!/bin/sh
 case "$1" in
   ip) echo 100.101.102.103 ;;

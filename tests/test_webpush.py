@@ -33,6 +33,15 @@ def test_rfc8291_section_5_example():
         "SgSxsj_Qulcy4a-fN")
 
 
+@pytest.mark.parametrize("topic", [None, "other"])
+def test_send_topic(tmp_path, topic):
+    sent = []
+    WP.send(Subscriber().flat(), {"v": 1, "mail": 1}, WP.vapid_key(tmp_path),
+            "mailto:x@example.com", topic=topic,
+            poster=lambda url, h, b: sent.append(h) or 201)
+    assert sent[0].get("Topic") == topic and ("Topic" in sent[0]) is (topic is not None)
+
+
 def test_send_body_headers_and_vapid_jwt(tmp_path):
     sub, key, sent = Subscriber(), WP.vapid_key(tmp_path), []
     payload = {"v": 1, "waiting": 2, "stuck": True}

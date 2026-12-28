@@ -727,7 +727,8 @@ def _announce(cfg, rec: dict) -> dict:
     mail_id = None
     try:
         mail_id = M.send(cfg, to="human", frm=by, kind="question", campaign=rec["campaign"],
-                         needs_reply=False, text=_mail_text(rec))["id"]
+                         needs_reply=False, text=_mail_text(rec),
+                         noticed=["phone", "desktop"])["id"]     # SPEC-0842
     except (ValueError, OSError) as e:
         errors.append(f"mail: {e}")
     outcome = notify(cfg, rec)
@@ -1423,7 +1424,8 @@ def _announce_auto(cfg, rec: dict) -> dict:
     mail_id, err = None, None
     try:
         mail_id = M.send(cfg, to="human", frm="conductor", kind="info",
-                         campaign=rec.get("campaign"), text=text)["id"]
+                         campaign=rec.get("campaign"), text=text,
+                         noticed=["desktop"])["id"]              # SPEC-0842: the phone has none
     except (ValueError, OSError) as e:
         err = f"mail: {e}"[:300]
     outcome = notify(cfg, rec, title=f"nw: {rec['id']} auto-applied")

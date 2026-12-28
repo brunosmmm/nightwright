@@ -12,6 +12,7 @@ import waits
 from fixtures import dashboard_data as F
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as EV
+from nightwright.agentic import mailbox as M
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import notify_settings, push_settings
 from nightwright.agentic.dashboard import push_store as PS
@@ -29,6 +30,7 @@ class Rig:
     def __init__(self, cfg, *, subscribe=True):
         self.cfg, self.t0 = cfg, dt.datetime.now().astimezone()
         self.now, self.status, self.pushes, self.notices = self.t0, 201, [], []
+        self.headers = []
         self.sub = Subscriber()
         if subscribe:
             PS.add(cfg, self.sub.flat(), "me@x", "phone")
@@ -38,6 +40,7 @@ class Rig:
 
     def _post(self, url, headers, body):
         self.pushes.append(json.loads(self.sub.decrypt(body)))
+        self.headers.append(headers)
         return self.status
 
     def _run(self, argv):
@@ -48,6 +51,7 @@ class Rig:
         self.now = self.t0 + dt.timedelta(seconds=seconds)
         self.pushes.clear()
         self.notices.clear()
+        self.headers.clear()
         self.w.run_pass()
         return self
 
@@ -282,3 +286,299 @@ def test_one_accepting_device_is_enough_to_count_as_sent(tmp_path, monkeypatch):
     rig.at(60)                                          # sent: no retry for either device
     assert len(calls) == 2
     assert "notify: push to tablet failed: HTTP 500" in rig.lines
+
+
+# ---- mail to the human (SPEC-0842) ----------------------------------------------------------
+
+NEW_MAIL = "nightwright: new mail"
+
+
+def mail(cfg, text="hello", frm="conductor", **kw):
+    return M.send(cfg, to="human", frm=frm, text=text, **kw)
+
+
+def mail_rig(tmp_path, monkeypatch, *, seed=(), subscribe=True, **kw):
+    """A rig whose first pass (at 0) has set the mail marks."""
+    rig = Rig(make(tmp_path, monkeypatch, seed=seed, **kw), subscribe=subscribe)
+    return rig.at(0)
+
+
+def marks(rig):
+    return PS.read_json(PS.path_of(rig.cfg, "watch.json"), {}).get("mail")
+
+
+@pytest.mark.parametrize("remind", [3600, 1, 0])
+def test_mail_is_notified_once_and_history_never(tmp_path, monkeypatch, remind):
+    cfg = make(tmp_path, monkeypatch, seed=(), escalations={"remind_s": remind})
+    mail(cfg, "old one")
+    mail(cfg, "old two")
+    rig = Rig(cfg).at(0)
+    assert rig.pushes == [] and rig.notices == []
+    assert marks(rig) == {"phone": 2, "desktop": 2}
+    mail(cfg, "  the   build\n\tbroke  ")
+    rig.at(1)
+    assert rig.pushes == [{"v": 1, "mail": 1}]
+    assert "Topic" not in rig.headers[0]
+    assert rig.notices == [(NEW_MAIL, "conductor: the build broke")]
+    assert marks(rig) == {"phone": 3, "desktop": 3}
+    for later in (2, 3601, 10**6):
+        rig.at(later)
+        assert rig.pushes == [] and rig.notices == []
+
+
+def test_the_first_message_into_an_empty_inbox_is_notified(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch)
+    assert marks(rig) == {"phone": 0, "desktop": 0}
+    mail(rig.cfg)
+    rig.at(1)
+    assert rig.pushes == [{"v": 1, "mail": 1}] and len(rig.notices) == 1
+
+
+def test_each_device_gets_the_mail_push_and_the_desktop_is_urgent(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch)
+    tablet = Subscriber(ENDPOINT + "-2")
+    PS.add(rig.cfg, tablet.flat(), "me@x", "tablet")
+    got, argvs = {}, []
+
+    def post(url, headers, body):
+        who = tablet if url == tablet.endpoint else rig.sub
+        got.setdefault(url, []).append(json.loads(who.decrypt(body)))
+        return 201
+
+    def run(argv):
+        argvs.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    rig.w.poster, rig.w.runner = post, run
+    mail(rig.cfg)
+    rig.at(1).at(2)
+    assert got == {ENDPOINT: [{"v": 1, "mail": 1}], tablet.endpoint: [{"v": 1, "mail": 1}]}
+    argv, = argvs
+    assert "critical" in " ".join(argv)
+
+
+def test_read_mail_and_own_mail_are_not_notified(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch)
+    mail(rig.cfg)
+    mail(rig.cfg)
+    EV.cursor_set(rig.cfg, "mailbox:human", 2)          # at the cursor, and below it
+    mail(rig.cfg, frm="human")
+    rig.at(1)
+    assert rig.pushes == [] and rig.notices == []
+    assert marks(rig) == {"phone": 3, "desktop": 3}
+    mail(rig.cfg, "past the cursor")
+    rig.at(2)
+    assert rig.pushes == [{"v": 1, "mail": 1}]
+    assert rig.notices == [(NEW_MAIL, "conductor: past the cursor")]
+    assert EV.cursor_get(rig.cfg, "mailbox:human") == 2      # the watcher moves no cursor
+
+
+@pytest.mark.parametrize("count,tail", [(2, None), (5, None), (7, "and 2 more")])
+def test_several_messages_are_one_notice(tmp_path, monkeypatch, count, tail):
+    rig = mail_rig(tmp_path, monkeypatch)
+    for i in range(count):
+        mail(rig.cfg, f"m{i} " + "x" * 200)
+    rig.at(1)
+    assert rig.pushes == [{"v": 1, "mail": count}]
+    (title, body), = rig.notices
+    lines = body.split("\n")
+    shown = lines[:-1] if tail else lines
+    assert title == NEW_MAIL and len(shown) == min(count, 5)
+    assert shown == [f"conductor: m{i} {'x' * 200}"[:120] for i in range(len(shown))]
+    assert (lines[-1] == tail) if tail else "more" not in body
+
+
+@pytest.mark.parametrize("noticed,push,desktop", [(["phone", "desktop"], False, False),
+                                                  (["desktop"], True, False),
+                                                  (["phone"], False, True),
+                                                  (None, True, True)])
+def test_a_noticed_channel_is_skipped(tmp_path, monkeypatch, noticed, push, desktop):
+    rig = mail_rig(tmp_path, monkeypatch)
+    mail(rig.cfg, noticed=noticed)
+    rig.at(1)
+    assert rig.pushes == ([{"v": 1, "mail": 1}] if push else [])
+    assert bool(rig.notices) is desktop
+    assert marks(rig) == {"phone": 1, "desktop": 1}     # skipped mail is dealt with too
+
+
+def test_escalation_mail_is_left_out_and_its_withdrawal_is_not(tmp_path, monkeypatch):
+    monkeypatch.setattr(ESC, "_run_notify",
+                        lambda argv: subprocess.CompletedProcess(argv, 0, "", ""))
+    rig = mail_rig(tmp_path, monkeypatch)
+    escalate(rig.cfg, monkeypatch, ASK, rig.t0)
+    assert len(M.read_inbox(rig.cfg, "human")) == 1
+    rig.at(1)
+    assert rig.pushes == [{"v": 1, "waiting": 1, "stuck": False}] and rig.notices == []
+    record, = ESC.list_all(rig.cfg, "open")
+    ESC.withdraw(rig.cfg, record["id"], "moot", "conductor")
+    rig.at(2)
+    assert rig.pushes == [{"v": 1, "mail": 1}]
+    (title, body), = rig.notices
+    assert title == NEW_MAIL and "withdrawn by conductor: moot" in body
+
+
+@pytest.mark.parametrize("failure", ["status", "raise"])
+def test_a_failed_mail_push_is_retried_after_60s(tmp_path, monkeypatch, failure):
+    rig = mail_rig(tmp_path, monkeypatch, auto="none")
+    mail(rig.cfg)
+    real = PS.send_all
+    if failure == "status":
+        rig.status = 500
+    else:
+        def boom(*a, **k):
+            raise OSError("no key")
+        monkeypatch.setattr(PS, "send_all", boom)
+    rig.at(1)
+    assert marks(rig) == {"phone": 0}
+    monkeypatch.setattr(PS, "send_all", real)
+    rig.status = 201
+    mail(rig.cfg)                                       # arrives while waiting
+    assert rig.at(60).pushes == []
+    assert rig.at(61).pushes == [{"v": 1, "mail": 2}]
+    assert rig.at(121).pushes == []
+    assert any(("HTTP 500" if failure == "status" else "no key") in x for x in rig.lines)
+
+
+def test_a_failed_mail_desktop_notice_is_retried_after_60s(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch, push=False)
+    ok = rig.w.runner
+    rig.w.runner = lambda argv: subprocess.CompletedProcess(argv, 1, "", "no bus")
+    mail(rig.cfg)
+    rig.at(1)
+    assert marks(rig) == {"desktop": 0}
+    rig.w.runner = ok
+    assert rig.at(60).notices == []
+    assert len(rig.at(61).notices) == 1
+
+
+def test_mail_read_during_a_retry_wait_does_not_delay_the_next(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch, auto="none")
+    rig.status = 500
+    mail(rig.cfg)
+    rig.at(1)
+    EV.cursor_set(rig.cfg, "mailbox:human", 1)
+    rig.status = 201
+    assert rig.at(2).pushes == []
+    mail(rig.cfg)
+    assert rig.at(3).pushes == [{"v": 1, "mail": 1}]
+
+
+def test_a_mail_and_a_decision_notice_go_out_in_the_same_pass(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch, seed=("human",))
+    mail(rig.cfg)
+    rig.at(121)
+    assert rig.pushes == [{"v": 1, "waiting": 1, "stuck": False}, {"v": 1, "mail": 1}]
+    assert [h.get("Topic") for h in rig.headers] == ["nightwright", None]
+    assert rig.notices == [
+        ("nightwright: decision waiting", f"{HUMAN}: parked (main_not_on_base)"),
+        (NEW_MAIL, "conductor: hello")]
+
+
+def test_a_failing_decision_send_or_reader_does_not_stop_mail(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch, seed=("human",), auto="none")
+
+    def post(url, headers, body):
+        payload = json.loads(rig.sub.decrypt(body))
+        rig.pushes.append(payload)
+        return 500 if "waiting" in payload else 201
+    rig.w.poster = post
+
+    def boom(*a, **k):
+        raise RuntimeError("bad ledger")
+    monkeypatch.setattr(EV, "watchdog_checks", boom)
+    mail(rig.cfg)
+    rig.at(121)
+    assert rig.pushes == [{"v": 1, "waiting": 1, "stuck": False}, {"v": 1, "mail": 1}]
+    assert marks(rig) == {"phone": 1}
+
+
+def test_an_unreadable_inbox_keeps_the_marks_and_the_other_notices(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch, seed=("human",))
+    mail(rig.cfg)
+    real = M.read_inbox
+
+    def boom(*a, **k):
+        raise OSError("inbox gone")
+    monkeypatch.setattr(M, "read_inbox", boom)
+    rig.at(121)
+    assert rig.pushes == [{"v": 1, "waiting": 1, "stuck": False}] and len(rig.notices) == 1
+    assert marks(rig) == {"phone": 0, "desktop": 0}
+    rig.at(122)
+    assert sum("inbox gone" in x for x in rig.lines) == 1
+    monkeypatch.setattr(M, "read_inbox", real)
+    rig.at(123)
+    assert rig.pushes == [{"v": 1, "mail": 1}] and len(rig.notices) == 1
+
+
+def test_a_shorter_inbox_lowers_the_mark(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch)
+    for _ in range(3):
+        mail(rig.cfg)
+    rig.at(1)
+    (M.mailbox_dir(rig.cfg) / "human.jsonl").unlink()
+    rig.at(2)
+    assert marks(rig) == {"phone": 0, "desktop": 0}
+    mail(rig.cfg)
+    assert rig.at(3).pushes == [{"v": 1, "mail": 1}]
+
+
+def test_an_unusable_mark_is_a_first_pass(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch)
+    mail(rig.cfg)
+    PS.write_json(PS.path_of(rig.cfg, "watch.json"), {"mail": {"phone": "x", "desktop": None}})
+    rig.at(1)
+    assert rig.pushes == [] and rig.notices == [] and marks(rig) == {"phone": 1, "desktop": 1}
+
+
+def test_a_channel_that_was_off_reports_what_is_still_unread_once(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch, auto="none")
+    PS.remove(rig.cfg, rig.sub.endpoint)
+    mail(rig.cfg)
+    mail(rig.cfg)
+    mail(rig.cfg)
+    EV.cursor_set(rig.cfg, "mailbox:human", 1)
+    rig.at(1)
+    assert rig.pushes == []
+    PS.add(rig.cfg, rig.sub.flat(), "me@x", "phone")
+    assert rig.at(2).pushes == [{"v": 1, "mail": 2}]
+    assert rig.at(3).pushes == []
+
+
+def test_a_channel_that_first_runs_later_reports_no_history(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch, subscribe=False)
+    mail(rig.cfg)
+    rig.at(1)
+    PS.add(rig.cfg, rig.sub.flat(), "me@x", "phone")
+    rig.at(2)
+    assert rig.pushes == [] and marks(rig) == {"phone": 1, "desktop": 1}
+
+
+@pytest.mark.parametrize("auto,notify", [("auto", {"desktop": False}), ("none", None),
+                                         (["my-notifier"], None)])
+def test_no_desktop_mail_notice_when_desktop_is_off(tmp_path, monkeypatch, auto, notify):
+    rig = mail_rig(tmp_path, monkeypatch, auto=auto, notify=notify)
+    mail(rig.cfg)
+    rig.at(1)
+    assert rig.notices == [] and rig.pushes == [{"v": 1, "mail": 1}]
+
+
+@pytest.mark.parametrize("push,subscribe", [(False, True), (True, False)])
+def test_no_mail_push_without_push_and_a_subscription(tmp_path, monkeypatch, push, subscribe):
+    rig = mail_rig(tmp_path, monkeypatch, push=push, subscribe=subscribe)
+    mail(rig.cfg)
+    rig.at(1)
+    assert rig.pushes == [] and len(rig.notices) == 1
+    assert marks(rig) == {"desktop": 1}
+
+
+def test_mail_notices_write_only_under_the_dashboard_dir(tmp_path, monkeypatch):
+    rig = mail_rig(tmp_path, monkeypatch)
+    mail(rig.cfg)
+    root = tmp_path / "data"
+
+    def tree():
+        own = root / "agentic" / "dashboard"
+        return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in root.rglob("*")
+                if p.is_file() and own not in p.parents}
+    before = tree()
+    rig.at(1)
+    assert rig.pushes and rig.notices and tree() == before

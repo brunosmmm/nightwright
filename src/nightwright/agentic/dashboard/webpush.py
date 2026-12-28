@@ -115,11 +115,16 @@ def post(url: str, headers: dict, body: bytes) -> int:
         conn.close()
 
 
-def send(sub: dict, payload: dict, key, contact: str, *, poster=None) -> int:
-    """Encrypt `payload` for one stored subscription and POST it; returns the HTTP status."""
+def send(sub: dict, payload: dict, key, contact: str, *, poster=None,
+         topic: str | None = "nightwright") -> int:
+    """Encrypt `payload` for one stored subscription and POST it; returns the HTTP status. A push
+    service replaces an undelivered push with a later one of the same `topic`; `None` sends no
+    `Topic` header."""
     body = encrypt(json.dumps(payload, separators=(",", ":")).encode(),
                    unb64u(sub["p256dh"]), unb64u(sub["auth"]))
-    headers = {"TTL": str(TTL_S), "Urgency": "high", "Topic": "nightwright",
+    headers = {"TTL": str(TTL_S), "Urgency": "high",
                "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
                "Authorization": vapid_header(sub["endpoint"], key, contact)}
+    if topic is not None:
+        headers["Topic"] = topic
     return (poster or post)(sub["endpoint"], headers, body)

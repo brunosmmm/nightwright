@@ -60,7 +60,7 @@ WORKER = r"""
 const vm = require("vm"), fs = require("fs");
 const o = JSON.parse(process.argv[2]), on = {}, log = [];
 const self = {addEventListener: (n, f) => { on[n] = f; },
-  registration: {showNotification(t, opt) { log.push(["show", t, opt.tag]);
+  registration: {showNotification(t, opt) { log.push(["show", t, opt.tag, opt.renotify]);
     return Promise.resolve(); }},
   clients: {matchAll: () => Promise.resolve(o.open ? [{focus() { log.push(["focus"]); }}] : []),
     openWindow(u) { log.push(["open", u]); }}};
@@ -150,7 +150,13 @@ def test_ios_outside_the_home_screen(tmp_path):
 def test_notification_texts(tmp_path, payload, title):
     opts = {} if payload is None else {"payload": payload}
     assert node(tmp_path, WORKER, "sw.js", event="push", **opts) == [
-        ["show", title, "nightwright"]]
+        ["show", title, "nightwright", True]]
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_mail_notification_has_no_tag_so_notices_stack(tmp_path, count):
+    out = node(tmp_path, WORKER, "sw.js", event="push", payload={"v": 1, "mail": count})
+    assert out == [["show", f"nightwright: {count} new message(s)", None, None]]
 
 
 def test_click_focuses_or_opens_the_page(tmp_path):
