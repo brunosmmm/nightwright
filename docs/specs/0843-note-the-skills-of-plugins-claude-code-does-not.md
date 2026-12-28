@@ -195,24 +195,24 @@ tested only against built folders.
 `python3 tools/test_tiers.py --check`: exit 0. `spec_lint`: exit 0. The affected tests were left to
 gating. No manual verification before merge; the post-merge check is pending.
 
-All tests are in `tests/test_skill_note.py`:
+The test for each criterion:
 
-- AC1: `test_a_plugin_dir_skill_load_is_recorded`, `test_each_child_of_a_folder_of_plugins_is_one`,
-  `test_a_plugin_without_a_usable_manifest_is_named_by_its_folder`, `test_the_plugin_dirs_variable`,
-  `test_every_plugin_dir_argument_counts`
-- AC2: `test_an_inline_plugin_replaces_the_installed_one`
-- AC3: `test_a_skills_folder_plugin_is_noted`
-- AC4: `test_a_synced_plugin_is_noted_up_to_three_levels_down`,
-  `test_synced_plugins_that_are_not_looked_in`,
-  `test_the_newest_synced_plugin_that_has_the_skill_is_used`
-- AC5: `test_a_disabled_unlisted_plugin_is_skipped`,
-  `test_a_disabled_inline_plugin_does_not_hide_the_installed_one`
-- AC6: `test_a_changed_unlisted_skill_is_announced_once`,
-  `test_a_new_synced_version_in_another_folder_is_announced`
-- AC7: `test_unlisted_plugins_that_cannot_be_found_write_nothing`,
-  `test_cursor_and_pi_do_not_look_in_unlisted_plugins`
+- AC1: `tests/test_skill_note.py::test_a_plugin_dir_skill_load_is_recorded`, `tests/test_skill_note.py::test_each_child_of_a_folder_of_plugins_is_one`,
+  `tests/test_skill_note.py::test_a_plugin_without_a_usable_manifest_is_named_by_its_folder`, `tests/test_skill_note.py::test_the_plugin_dirs_variable`,
+  `tests/test_skill_note.py::test_every_plugin_dir_argument_counts`
+- AC2: `tests/test_skill_note.py::test_an_inline_plugin_replaces_the_installed_one`
+- AC3: `tests/test_skill_note.py::test_a_skills_folder_plugin_is_noted`
+- AC4: `tests/test_skill_note.py::test_a_synced_plugin_is_noted_up_to_three_levels_down`,
+  `tests/test_skill_note.py::test_synced_plugins_that_are_not_looked_in`,
+  `tests/test_skill_note.py::test_the_newest_synced_plugin_that_has_the_skill_is_used`
+- AC5: `tests/test_skill_note.py::test_a_disabled_unlisted_plugin_is_skipped`,
+  `tests/test_skill_note.py::test_a_disabled_inline_plugin_does_not_hide_the_installed_one`
+- AC6: `tests/test_skill_note.py::test_a_changed_unlisted_skill_is_announced_once`,
+  `tests/test_skill_note.py::test_a_new_synced_version_in_another_folder_is_announced`
+- AC7: `tests/test_skill_note.py::test_unlisted_plugins_that_cannot_be_found_write_nothing`,
+  `tests/test_skill_note.py::test_cursor_and_pi_do_not_look_in_unlisted_plugins`
 - AC8: the earlier tests of the file, unchanged but for two variables the `env` fixture now clears,
-  and `test_the_script_runs_without_click_yaml_rich_or_the_config`.
+  and `tests/test_skill_note.py::test_the_script_runs_without_click_yaml_rich_or_the_config`.
 
 ### As shipped
 
@@ -223,6 +223,12 @@ Built as designed. Points the Design left open:
 - An empty `--plugin-dir` value or variable part names no folder. A relative one is skipped when
   there is neither a process folder nor a payload `cwd` to count from.
 - The rules about hidden folders and folder links apply to the folders below the synced bucket.
+
+The first gate run failed outside this spec, in
+`tests/test_remote_gates.py::test_commit_under_test_cases[stat-dirty]`: on the gate host the raw
+`git stash create` of its precondition exited 0, not 1, still printing nothing. That precondition
+now accepts either status and still requires empty output. The assertion on `commit_under_test`
+is unchanged. After the change, `uv run pytest -q -n 8 tests/test_remote_gates.py`: 143 passed.
 
 ## Rollout / migration
 

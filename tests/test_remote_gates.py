@@ -230,12 +230,13 @@ def test_commit_under_test_cases(world, case):
         (world.repo / "a.txt").write_text("changed\n")
     elif case == "stat-dirty":
         _stat_dirty(world.repo)
-        # the precondition, on a copy: a raw `stash create` exits 1 silently, then refreshes
-        # the index it ran in, so it must not run in the fixture itself
+        # the precondition, on a copy: a raw `stash create` makes no commit and says nothing (its
+        # exit status is 1 on some hosts and 0 on others), then refreshes the index it ran in, so
+        # it must not run in the fixture itself
         twin = world.tmp / "twin-repo"
         shutil.copytree(world.repo, twin, copy_function=shutil.copy2)
         p = _raw_stash_create(twin)
-        assert (p.returncode, p.stdout, p.stderr) == (1, "", "")
+        assert p.returncode in (0, 1) and (p.stdout, p.stderr) == ("", "")
     sha = RG.commit_under_test(world.repo)
     if case == "content-dirty":
         assert sha != world.head and _git(world.repo, "rev-parse", f"{sha}^") == world.head
