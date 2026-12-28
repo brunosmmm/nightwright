@@ -10,12 +10,15 @@ import pytest
 from click.testing import CliRunner
 
 from test_agentic_close import _commit, _git, _git_env, _pcfg, _project_yaml, world  # noqa: F401
+from test_redmain_localize import _merged
 from nightwright.agentic import cadence as CAD
 from nightwright.agentic import close as CL
+from nightwright.agentic import gates as G
 from nightwright.agentic import gitops as git
 from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
 from nightwright.agentic import redmain as RM
+from nightwright.agentic import remote_gates as RG
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import sentinel as SN
 from nightwright.cli import cli
@@ -107,6 +110,9 @@ def test_broken_projects_do_not_stop_the_others(env, tmp_path):
     env.projects["gone"] = tmp_path / "nowhere"
     assert "gone" not in SN.candidates(env.cfg)
     assert _tick(env) == PROJECT
+    _tick(env)
+    assert [r["project"] for r in Q.read_journal(env.cfg)
+            if r["kind"] == "sentinel_failed"] == ["aaa"], "once per reason"
 
 
 def test_candidates_order_oldest_attempt_or_result_first(env, tmp_path):
@@ -478,8 +484,8 @@ def test_cadence_row_limit(env):
 
 # ---- finding the breaking merge ---------------------------------------------------------------
 
-def _episode(env, gates, failing, results=""):
-    pcfg = _yaml(env, gates=("sh check.sh",))
+def _episode(env, gates, failing, results="", yaml_gates=("sh check.sh",)):
+    pcfg = _yaml(env, gates=yaml_gates)
     if results:
         pcfg["gates"][0]["results"] = {"format": results}
     base = _commit(env.root, "check.sh", "test ! -f broken\n", "check")
@@ -647,3 +653,121 @@ def test_a_red_daily_check_journals_valid_records(env):
     assert {"sentinel_started", "sentinel_done", "sentinel_deferred"} \
         <= {r["kind"] for r in records}
     assert [p for r in records for p in SC.runner_problems(r)] == []
+
+
+# ---- the gate names a real red run records ----------------------------------------------------
+
+def test_a_red_run_records_the_failed_gates_and_localize_uses_them(env):
+    pcfg = _yaml(env, gates=("sh check.sh", "true", ("false", False)))
+    _commit(env.root, "check.sh", "test ! -f broken\n", "check")
+    assert SN.run(env.cfg, PROJECT, project_cfg=pcfg)["ok"] is True
+    for i, name in enumerate(("one", "broken", "three")):
+        target = _head(env.root)
+        _merged(env.cfg, f"c{i}", target, _new_commit(env, name, f"{i}\n"))
+    assert SN.run(env.cfg, PROJECT, project_cfg=pcfg)["ok"] is False
+    rec = RM.read(env.cfg, PROJECT)
+    assert rec["gates"] == ["g0"], "only the failing required gate"
+    assert [m["campaign"] for m in rec["merges"]] == ["c0", "c1", "c2"]
+    out = RM.localize(env.cfg, PROJECT, root=env.root, project_cfg=pcfg)
+    assert out["culprit"]["campaign"] == "c1", out
+
+
+def test_a_red_cadence_run_records_its_job_as_the_gate(env):
+    pcfg = _yaml(env, tail=CADENCE)
+    assert CAD.run(env.cfg, PROJECT, "nightly", project_cfg=pcfg)["ok"] is False
+    assert RM.read(env.cfg, PROJECT)["gates"] == ["nightly"]
+
+
+def test_gate_names_survive_a_deferred_red(env):
+    sha = _head(env.root)
+    for source, gate in ((RM.SENTINEL, "g0"), ("cadence:a", "a"), ("cadence:b", "b")):
+        RM.on_red(env.cfg, PROJECT, sha, [gate], root=env.root, base="main", source=source,
+                  gates=[gate])
+    RM.on_green(env.cfg, PROJECT, sha, root=env.root)
+    rec = RM.read(env.cfg, PROJECT)
+    assert rec["source"] == "cadence:a" and rec["gates"] == ["a"]
+    assert rec["deferred_reds"]["cadence:b"]["gates"] == ["b"]
+
+
+@pytest.mark.parametrize("how", ["run", "adopt"])
+def test_pr_cadence_red_with_a_diverged_local_branch_is_not_awaiting_refresh(env, tmp_path,
+                                                                             monkeypatch, how):
+    pcfg = _yaml(env, policy="pr", tail=CADENCE)
+    _git(env.root, "push", "-q", "origin", "main")
+    _new_commit(env)                                    # local only
+    SN.fetch(env.cfg, PROJECT, pcfg)
+    remote = _head(env.root, "origin/main")
+    assert remote != _head(env.root, "main")
+    if how == "run":
+        out = CAD.run(env.cfg, PROJECT, "nightly", project_cfg=pcfg)
+    else:
+        red = G.GateResult("nightly", True, False, 1, False, 1.0, "001-nightly.log", "")
+        monkeypatch.setattr(RG, "adopt_standalone",
+                            lambda *a, **k: G.GateRun(1, False, (red,), "", 1.0))
+        out = CAD.adopt(env.cfg, {
+            "campaign": CAD.campaign_id(PROJECT, "nightly"), "job_id": "j1", "worker": "box",
+            "project": PROJECT, "job": "nightly", "sha": remote, "seq_or_run": 1,
+            "reason": None, "logs_dir": str(tmp_path / "logs"),
+            "gate_defs": [P.cadence_gate(pcfg["cadence"][0])], "started_at": SN._iso(NOW)})
+    assert out["sha"] == remote and out["ok"] is False
+    rec = RM.read(env.cfg, PROJECT)
+    assert rec["open"] and not rec.get("awaiting_refresh")
+
+
+# ---- the probe with test ids ------------------------------------------------------------------
+
+@pytest.mark.parametrize("gates,yaml_gates,results", [
+    (["g0"], ("sh check.sh",), ""),                            # not a pytest gate
+    (["g0", "g1"], ("sh check.sh", "true"), "pytest"),         # one of two is not
+])
+def test_test_ids_with_a_gate_that_is_not_pytest_use_the_gate_probe(env, monkeypatch, gates,
+                                                                    yaml_gates, results):
+    pcfg = _episode(env, gates, ["t.py::test_x"], results, yaml_gates)
+    monkeypatch.setattr(RM, "_probe", lambda *a: pytest.fail("pytest probe"))
+    out = RM.localize(env.cfg, PROJECT, root=env.root, project_cfg=pcfg)
+    assert out["culprit"]["campaign"] == "c1", out
+
+
+# ---- not set up, with a cadence episode open --------------------------------------------------
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_not_set_up_still_runs_the_job_of_an_open_cadence_episode(env, monkeypatch, as_json):
+    _yaml(env, gates=(("true", False),), tail=CADENCE)
+    RM.on_red(env.cfg, PROJECT, _head(env.root), ["nightly"], root=env.root, base="main",
+              source="cadence:nightly", gates=["nightly"])
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: env.cfg)
+    res = CliRunner().invoke(cli, ["queue", "sentinel", "run", "--project", PROJECT]
+                             + (["--json"] if as_json else []))
+    assert res.exit_code == 1, res.output
+    row = CAD._read_doc(CAD.state_path(env.cfg, PROJECT))["jobs"]["nightly"]
+    assert row["last_run_sha"] == _head(env.root) and row["last_ok"] is False, "the job ran"
+    assert _last(env) is None, "no sentinel run"
+    if as_json:
+        doc = json.loads(res.output)
+        assert doc["not_set_up"] is True and doc["ok"] is None
+        assert (doc["episode_job"]["job"], doc["episode_job"]["ok"]) == ("nightly", False)
+    else:
+        lines = res.output.splitlines()
+        assert lines[0] == f"sentinel {PROJECT}: not set up (no required close gate)"
+        assert "cadence job nightly (episode 1): red, episode stays open: nightly" in res.output
+
+
+# ---- a confirming run that did not finish -----------------------------------------------------
+
+def test_an_unfinished_confirming_sentinel_run_waits_before_the_next(env):
+    wait = SN.AWAITED_RETRY_S
+    for ok in (False, False, None):
+        SN._note_run(env.cfg, PROJECT, sha="a", ok=ok, now=NOW)
+
+    def why(after):
+        return SN.backoff(env.cfg, PROJECT, "a", now=NOW + after, awaited=True, confirm=True)
+    assert why(wait - 1).startswith("failed at a; retry after")
+    assert why(wait) is None
+
+
+def test_an_unfinished_confirming_cadence_run_waits_before_the_next(env):
+    wait, job, row = SN.AWAITED_RETRY_S, {"name": "j"}, CAD.initial_row(NOW)
+    for ok in (False, False, None):
+        CAD._consume(row, None, ok, "a", NOW)
+    assert CAD._due_awaited(job, row, "a", NOW + wait - 1, confirm=True) is None
+    assert CAD._due_awaited(job, row, "a", NOW + wait, confirm=True) == "confirm"

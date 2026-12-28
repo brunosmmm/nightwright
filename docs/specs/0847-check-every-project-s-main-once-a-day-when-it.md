@@ -314,14 +314,14 @@ config, or a probe that cannot run, gives `probe failed: …` and names no culpr
   - AC3: `tests/test_daily_main_check.py::test_interval`, `tests/test_daily_main_check.py::test_interval_off_starts_no_daily_run`
   - AC4: `tests/test_daily_main_check.py::test_a_close_writes_the_merge_record_and_no_daily_run_follows`, `tests/test_daily_main_check.py::test_no_merge_record_unless_every_close_gate_passed`
   - AC5: `tests/test_daily_main_check.py::test_cadence_or_disabled_gets_no_daily_run`, `tests/test_daily_main_check.py::test_disabled_gets_no_automatic_run_of_a_red_episode`
-  - AC6: `tests/test_daily_main_check.py::test_not_set_up_runs_and_records_nothing`, `tests/test_daily_main_check.py::test_not_set_up_starts_nothing_in_the_runner_even_when_due`, `tests/test_daily_main_check.py::test_not_set_up_command`
+  - AC6: `tests/test_daily_main_check.py::test_not_set_up_runs_and_records_nothing`, `tests/test_daily_main_check.py::test_not_set_up_starts_nothing_in_the_runner_even_when_due`, `tests/test_daily_main_check.py::test_not_set_up_command`, `tests/test_daily_main_check.py::test_not_set_up_still_runs_the_job_of_an_open_cadence_episode`
   - AC7: `tests/test_daily_main_check.py::test_pr_project_tests_the_remote_base`, `tests/test_daily_main_check.py::test_pr_project_failed_fetch_records_nothing`, `tests/test_daily_main_check.py::test_manual_runs_of_a_pr_project_fetch_first`
   - AC8: `tests/test_daily_main_check.py::test_pr_project_red_episode_sees_a_pushed_commit_within_an_hour`
-  - AC9: `tests/test_daily_main_check.py::test_pr_project_red_with_a_diverged_local_branch_is_not_awaiting_refresh`
+  - AC9: `tests/test_daily_main_check.py::test_pr_project_red_with_a_diverged_local_branch_is_not_awaiting_refresh`, `tests/test_daily_main_check.py::test_pr_cadence_red_with_a_diverged_local_branch_is_not_awaiting_refresh`
   - AC10: `tests/test_daily_main_check.py::test_the_runner_runs_a_red_commit_exactly_twice`, `tests/test_daily_main_check.py::test_red_count`, `tests/test_daily_main_check.py::test_cadence_row_limit`
-  - AC11: `tests/test_daily_main_check.py::test_a_promoted_sentinel_episode_gets_one_confirming_run`, `tests/test_daily_main_check.py::test_a_promoted_cadence_episode_gets_one_confirming_run`
+  - AC11: `tests/test_daily_main_check.py::test_a_promoted_sentinel_episode_gets_one_confirming_run`, `tests/test_daily_main_check.py::test_a_promoted_cadence_episode_gets_one_confirming_run`, `tests/test_daily_main_check.py::test_an_unfinished_confirming_sentinel_run_waits_before_the_next`, `tests/test_daily_main_check.py::test_an_unfinished_confirming_cadence_run_waits_before_the_next`
   - AC12: `tests/test_daily_main_check.py::test_red_count`, `tests/test_daily_main_check.py::test_an_unfinished_run_at_a_new_commit_keeps_the_retry_and_the_wait`
-  - AC13: `tests/test_daily_main_check.py::test_localize_with_a_shell_gate`, `tests/test_daily_main_check.py::test_the_gate_probe_on_a_worker`
+  - AC13: `tests/test_daily_main_check.py::test_localize_with_a_shell_gate`, `tests/test_daily_main_check.py::test_the_gate_probe_on_a_worker`, `tests/test_daily_main_check.py::test_a_red_run_records_the_failed_gates_and_localize_uses_them`, `tests/test_daily_main_check.py::test_a_red_cadence_run_records_its_job_as_the_gate`, `tests/test_daily_main_check.py::test_test_ids_with_a_gate_that_is_not_pytest_use_the_gate_probe`
   - AC14: `tests/test_daily_main_check.py::test_a_pytest_episode_keeps_the_pytest_probe`
   - AC15: `tests/test_daily_main_check.py::test_broken_projects_do_not_stop_the_others`
 - Existing tests changed: the 6 h default expectations are 24 h; the sentinel fixture registers no
@@ -345,6 +345,10 @@ config, or a probe that cannot run, gives `probe failed: …` and names no culpr
   `Main check` (`test_system_map.py::test_the_repositorys_own_list_of_records`; the box count in
   `test_dashboard_layout.py` follows the list). Both files passed whole on a worker box, geometry
   checks included, with the record placed automatically.
+- After review: added the tests named above, plus `test_gate_names_survive_a_deferred_red` and a
+  once-per-reason journal check in `test_broken_projects_do_not_stop_the_others`. No production
+  code changed. `tests/test_daily_main_check.py` passed (74 tests), and removing each guarded
+  behavior in turn made its test fail.
 
 ### As shipped
 
