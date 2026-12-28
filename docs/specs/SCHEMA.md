@@ -312,8 +312,25 @@ A large feature is modeled as an **epic** plus **child** specs:
   the child's `parent` is `<Project>/<id>`. The idea's `:EPIC:` stays a bare id; it means the epic
   of that id whose Breakdown names the idea, else the idea's own project's, else `Meta-Tools`'s.
   The queue's spec writer finds it and writes the value. A linter sees one checkout, so it checks
-  only the form, and never counts such a child under a local epic of the same number. The done rule,
-  the ledger rollup and the epic tallies count same-repo children only.
+  only the form, and never counts such a child under a local epic of the same number.
+- **Children in other repos** ([SPEC-0813](./0813-count-children-in-other-repos-when-an-epic-closes.md)):
+  the done rule and the ledger rollup of `tools/spec_lint.py` also read the main working tree of
+  every other registered project (this needs `nightwright` importable and the checkout to be a
+  registered project). `nw spec verify`, the next hints and the dashboard tallies still count
+  same-repo children only.
+  - *Done rule:* an unfinished other-repo child and an open split remainder from another repo count,
+    named `<Project>/<id>`, and `every child was rejected` is judged over all repos. They are errors
+    only in the change that closes the epic (the merge base has no `done` status for it) and
+    warnings otherwise, also without a merge base. A judgement over local children alone is always
+    an error. For a project that cannot be read, its committed ledger line stands in for its
+    children in `every child was rejected`.
+  - *Warnings:* a closing change says when the other repos could not be consulted, and which project
+    with a committed line was not read. An unreadable project is named when any epic is `done`.
+  - *Ledger:* under the epic, after its local children, one line per other project with a child, in
+    project-name order, holding ids, statuses and counts and no titles:
+    `  - _In boardwright:_ 1/2 done · 1 rejected · 1 remainders open — SPEC-0012 (done), …`.
+    The freshness check ignores these lines. `--write-ledger` replaces them only for a project it
+    read and keeps the committed line of every other one.
 - **Recorded at creation** ([SPEC-0726](./0726-adding-a-campaign-whose-spec-has-no-idea-or-epic.md),
   [SPEC-0730](./0730-links-set-at-creation-and-enforced.md)): `nw queue add`,
   `nw spec new --from-idea` and `nw spec reserve --from-idea` refuse an item created on or after

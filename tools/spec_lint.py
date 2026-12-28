@@ -16,8 +16,11 @@ Checks:
   6. supersedes / depends_on / superseded_by / parent reference existing specs
   7. parent resolves to a spec whose kind is 'epic'
      (6 and 7 skip a `<Project>/<id>` parent, another repo's epic: SPEC-0807)
-  8. an epic marked done has every child done, superseded or rejected, and not all rejected
-  9. LEDGER's generated block is up to date (regenerate with --write-ledger)
+  8. an epic marked done has every child done, superseded or rejected, and not all rejected.
+     Children and open remainders in other projects' repos count too (SPEC-0813, `nightwright`
+     importable): an error when this change closes the epic (against `--base`), else a warning
+  9. LEDGER's generated block is up to date (regenerate with --write-ledger); the other-repo lines
+     are not compared
  10. accepted / in-progress / done specs have no leftover template placeholders (SPEC-0188)
  11. no two spec files share an id or a 4-digit filename prefix (SPEC-0274)
  12. an epic marked done has no unticked Breakdown box and no open split remainder (SPEC-0665)
@@ -31,8 +34,10 @@ Checks:
 import argparse
 import collections
 import datetime as dt
+import functools
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -100,6 +105,11 @@ DECIDED_CHILD = DELIVERED_CHILD | {"rejected"}
 _SEP = " — "
 _SPEC_REF_RE = re.compile(r"SPEC-\d{4}")
 _IDEA_REF_RE = re.compile(r"IDEA-\d+")
+# SPEC-0813: the ledger lines of other repos' children
+_EPIC_LINE_RE = re.compile(r"^- \*\*\[([^\]]+)\]\(")
+_OTHER_LINE_RE = re.compile(r"^  - _In ([^:]+):_ ")
+_OTHER_STATUS_RE = re.compile(r"-\d+ \(([^()]*)\)")
+_NO_CHILDREN = "  - _(no child specs yet)_"
 
 
 def _load_postmerge():
@@ -496,9 +506,64 @@ def conflict_findings(specs, base=None, why=None):
     return errors, warnings
 
 
+def other_repos():
+    """SPEC-0813: `(OtherRepos, None)` for the projects beside this checkout's, else `(None, why
+    they cannot be consulted)`. `nightwright` is optional here: the checkout's `src/` when it holds
+    the package, else the installed one."""
+    src = ROOT / "src"
+    local = (src / "nightwright" / "__init__.py").is_file()
+    if local:
+        sys.path.insert(0, str(src))
+    try:
+        from nightwright import spec_children
+        from nightwright.config import load_config
+        from nightwright.rules import registered_projects
+        cfg = load_config()
+        registered_projects(cfg)        # an unreadable registry is the reason, not "no project"
+        project = spec_children.project_of(cfg, SPECS)
+        if project is None:
+            return None, f"no registered project has the spec directory {SPECS}"
+        return spec_children.OtherRepos.load(cfg, project), None
+    except Exception as e:      # noqa: BLE001 - the linter stays usable alone
+        return None, f"{type(e).__name__}: {' '.join(str(e).split())}"
+    finally:
+        if local:
+            sys.path.remove(str(src))
+
+
+def committed_lines(text):
+    """`{epic id: {project: line}}` of the other-repo lines in a ledger's generated block."""
+    m = REGION_RE.search(text)
+    out, epic = {}, None
+    for line in m.group(0).split("\n") if m else ():
+        if head := _EPIC_LINE_RE.match(line):
+            epic = head.group(1)
+        elif epic and (other := _OTHER_LINE_RE.match(line)):
+            out.setdefault(epic, {})[other.group(1)] = line
+    return out
+
+
+def _ledger_lines():
+    """`committed_lines` of the ledger on disk."""
+    return committed_lines(LEDGER.read_text()) if LEDGER.exists() else {}
+
+
+def _done_in(texts, epic) -> bool:
+    """Whether the spec files `texts` (`base_specs`) hold `epic` as done."""
+    same = texts.get(epic["file"])
+    for text in texts.values() if same is None else [same]:
+        try:
+            fm = split_frontmatter(text)[0]
+        except (yaml.YAMLError, ValueError):
+            continue
+        if isinstance(fm, dict) and fm.get("id") == epic["id"]:
+            return fm.get("status") == "done"
+    return False
+
+
 def validate(specs, base=None, why=None):
-    """The problems of `specs`. `base` is the merge base commit link conflicts are judged against;
-    without it (`why`) they only warn. Warnings go to stderr."""
+    """The problems of `specs`. `base` is the merge base commit link conflicts and the closing of
+    an epic are judged against; without it (`why`) they only warn. Warnings go to stderr."""
     validator = schema_validator(json.loads(SCHEMA.read_text()))
     ids = {s["id"] for s in specs if s["id"]}
     by_id = {s["id"]: s for s in specs if s["id"]}
@@ -511,6 +576,31 @@ def validate(specs, base=None, why=None):
 
     def err(s, msg):
         problems.append(f"{s['file']}: {msg}")
+
+    def warn(s, msg):
+        print(f"warning: {s['file']}: {msg}", file=sys.stderr)
+
+    # SPEC-0813: what other repos hold, read only when an epic is done
+    repos = no_repos = None
+    if any(s["kind"] == "epic" and s["status"] == "done" for s in specs):
+        repos, no_repos = other_repos()
+    committed = _ledger_lines()
+    at_base = functools.cache(lambda: base_specs(base) if base else None)
+    unconsulted = []                                    # epics closed without the other repos
+
+    @functools.cache
+    def lines_at_base():
+        rel = os.path.relpath(LEDGER, SPECS)
+        out = _git("show", f"{base}:{rel if rel.startswith('..') else './' + rel}") if base else None
+        return committed_lines(out.decode("utf-8", "replace")) if out else {}
+
+    def closing(epic):
+        old = at_base()
+        return old is not None and not _done_in(old, epic)
+
+    def report(epic, msg):
+        """What another repo says is an error only in the change that closes the epic."""
+        (err if closing(epic) else warn)(epic, msg)
 
     for s in specs:
         if not s["raw_fm_ok"]:
@@ -576,13 +666,38 @@ def validate(specs, base=None, why=None):
                          if str(c["status"] or "").lower() not in DECIDED_CHILD]
             if open_kids:
                 err(s, f"epic 'done' but children not finished: {', '.join(open_kids)}")
-            if epic_tally(c["status"] for c in kids)["all_rejected"]:
-                err(s, "epic 'done' but every child was rejected")
+            far = repos.children(s["id"]) if repos else []
+            lines = committed.get(s["id"], {})
+            unread = [p for p in sorted(lines) if not (repos and p in repos.read)]
+            open_far = [f"{p}/{sid}" for p, sid, child in far
+                        if str(child.get("status") or "").lower() not in DECIDED_CHILD]
+            if open_far:
+                report(s, f"epic 'done' but children not finished: {', '.join(open_far)}")
+            statuses = [c["status"] for c in kids] + [child.get("status") for _, _, child in far]
+            statuses += [x for p in unread for x in _OTHER_STATUS_RE.findall(lines[p])]
+            if epic_tally(statuses)["all_rejected"]:
+                shared = far or lines or s["id"] in lines_at_base()
+                (report if shared else err)(s, "epic 'done' but every child was rejected")
             boxes = len(unchecked_boxes(s["sections"].get("Breakdown / sub-specs", "")))
             if boxes:
                 err(s, f"epic 'done' but {boxes} Breakdown box(es) unticked")
             for sid, line in open_remainders(s["id"], _spec_map(specs)):
                 err(s, f"epic 'done' but open remainder in {sid}: {line}")
+            for owner, line in repos.remainders(s["id"]) if repos else ():
+                report(s, f"epic 'done' but open remainder in {owner}: {line}")
+            if (repos is None or unread) and closing(s):
+                if repos is None:
+                    unconsulted.append(s["id"])
+                for p in unread:
+                    warn(s, f"this change closes the epic without reading {p}, which has a "
+                            "committed ledger line under it")
+
+    if unconsulted:
+        print(f"warning: this change closes {', '.join(unconsulted)} without consulting other "
+              f"repos: {no_repos}", file=sys.stderr)
+    for project in sorted(repos.unreadable) if repos else ():
+        print(f"warning: project {project} could not be read, so its children are not checked",
+              file=sys.stderr)
 
     # 11 duplicate ids / number prefixes
     for key, label in (("id", "id"), ("num", "number prefix")):
@@ -608,10 +723,10 @@ def validate(specs, base=None, why=None):
     else:
         text = LEDGER.read_text()
         m = REGION_RE.search(text)
-        want = _region(render_block(specs, children))
+        want = _region(render_block(specs, children, (None, {})))
         if not m:
             problems.append("LEDGER.md: missing specs markers (add them, then --write-ledger)")
-        elif m.group(0) != want:
+        elif _comparable(m.group(0)) != _comparable(want):
             problems.append("LEDGER.md: generated block is stale — run `--write-ledger`")
     return problems
 
@@ -679,7 +794,39 @@ def _table(rows):
     return "\n".join([head] + rows) if rows else "_None._"
 
 
-def render_block(specs, children=None):
+def _comparable(block):
+    """A generated block without what depends on other repos (SPEC-0813)."""
+    return "\n".join(line for line in block.split("\n")
+                     if line != _NO_CHILDREN and not _OTHER_LINE_RE.match(line))
+
+
+def _other_lines(epic_id, repos, committed):
+    """An epic's other-repo ledger lines, by project name: a current one for each project read
+    that has a child, the committed one for every project not read."""
+    lines = {p: line for p, line in committed.get(epic_id, {}).items()
+             if not (repos and p in repos.read)}
+    if repos:
+        kids = {}
+        for project, sid, fm in repos.children(epic_id):
+            status = " ".join(str(fm.get("status") or "").split()) or "no status"
+            kids.setdefault(project, []).append((sid, status))
+        remainders = collections.Counter(owner.partition("/")[0]
+                                         for owner, _ in repos.remainders(epic_id))
+        for project, rows in kids.items():
+            tally = epic_tally(status for _, status in rows)
+            count = f"{tally['delivered']}/{tally['total']} done"
+            if tally["rejected"]:
+                count += f" · {tally['rejected']} rejected"
+            if remainders[project]:
+                count += f" · {remainders[project]} remainders open"
+            ids = ", ".join(f"{sid} ({status})" for sid, status in rows)
+            lines[project] = f"  - _In {project}:_ {count} — {ids}"
+    return [lines[p] for p in sorted(lines)]
+
+
+def render_block(specs, children=None, other=None):
+    """The ledger's generated block. `other` is `(OtherRepos or None, committed lines)`
+    (SPEC-0813); by default both are read here."""
     if children is None:
         children = {}
         for s in specs:
@@ -688,6 +835,8 @@ def render_block(specs, children=None):
     by_num = sorted(specs, key=lambda s: s["num"] or "")
     epics = [s for s in by_num if s["kind"] == "epic"]
 
+    if other is None:
+        other = (other_repos()[0] if epics else None), _ledger_lines()
     spec_map = _spec_map(specs)
     lines = ["## Epics", ""]
     if not epics:
@@ -711,8 +860,10 @@ def render_block(specs, children=None):
                 status = str(c["status"] or "").lower()
                 box = "x" if status in DELIVERED_CHILD else "-" if status == "rejected" else " "
                 lines.append(f"  - [{box}] {_link(c)} {c['fm'].get('title','')} — {_status_text(c)}")
-            if not kids:
-                lines.append("  - _(no child specs yet)_")
+            others = _other_lines(e["id"], *other)
+            lines += others
+            if not (kids or others):
+                lines.append(_NO_CHILDREN)
         lines.append("")
 
     lines += ["## Active & planned", ""]

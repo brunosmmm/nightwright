@@ -2,7 +2,7 @@
 id: SPEC-0813
 title: Count other-repo children in the epic done rule and ledger
 short_title: "Other-repo children in lint and ledger"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -159,34 +159,34 @@ next hints and the dashboard tallies count same-repo children only.
 
 ## Acceptance criteria
 
-- [ ] With temporary registered repos, the reader returns the child whose `parent` is the qualified
+- [x] With temporary registered repos, the reader returns the child whose `parent` is the qualified
       value of the epic, with its open remainders, and nothing for a bare or differently qualified
       `parent` or an equal spec number in the other repo. It reads a directory shared by two project
       names once, and lists an unreadable project in `unreadable`, not in `read`, without raising.
-- [ ] `project_of` names the project from a linked git worktree, including when no `specs_dir` is
+- [x] `project_of` names the project from a linked git worktree, including when no `specs_dir` is
       configured and the internal spec directory is found module-relatively from the worktree's own
       `src/`.
-- [ ] `tools/spec_lint.py` fails a change that sets an epic `done` while an other-repo child is
+- [x] `tools/spec_lint.py` fails a change that sets an epic `done` while an other-repo child is
       unfinished or has an open remainder, or while every judged child, other repos' included, is
       rejected. The first two findings name `<Project>/<id>`.
-- [ ] For an epic already `done` at the merge base, or without a merge base, those findings are
+- [x] For an epic already `done` at the merge base, or without a merge base, those findings are
       warnings and the run passes, including when the only delivered other-repo child of such an
       epic becomes rejected.
-- [ ] A `done` epic whose local children were all rejected and which has a delivered child in
+- [x] A `done` epic whose local children were all rejected and which has a delivered child in
       another repo passes with that repo readable, and with only the committed line, also when the
       config cannot be loaded.
-- [ ] `--write-ledger` writes one line per other project with a child, holding ids, statuses and
+- [x] `--write-ledger` writes one line per other project with a child, holding ids, statuses and
       counts and no titles, with no "no child specs yet" placeholder for that epic.
-- [ ] The freshness check passes after a child's status changes in the other repo, and still fails
+- [x] The freshness check passes after a child's status changes in the other repo, and still fails
       when a local line of the block is stale.
-- [ ] `--write-ledger` keeps a committed other-repo line when its project is unreadable,
+- [x] `--write-ledger` keeps a committed other-repo line when its project is unreadable,
       unregistered or without a repo on this machine, when `nightwright` or its config cannot be
       loaded, and when the checkout is no registered project.
-- [ ] When other repos cannot be consulted, lint raises no new error apart from the
+- [x] When other repos cannot be consulted, lint raises no new error apart from the
       `every child was rejected` judgement over committed lines, and a closing change prints one
       warning with the reason. A closing change also warns about a committed line whose project was
       not read.
-- [ ] `docs/specs/SCHEMA.md` describes the done rule and ledger counting, and says that only
+- [x] `docs/specs/SCHEMA.md` describes the done rule and ledger counting, and says that only
       `nw spec verify`, the next hints and the dashboard still count same-repo children alone.
 
 ## Test plan
@@ -208,6 +208,47 @@ next hints and the dashboard tallies count same-repo children only.
 - **Regression guard:** the existing tests of the named files; `python3 tools/spec_lint.py` exits 0;
   the project's gates pass.
 
+### Test record (2026-12-27)
+
+`uv run pytest -q tests/test_spec_children.py tests/test_spec_lint_epic_children.py`: 51 passed.
+`tests/test_specs.py`, `tests/test_spec_lint_duplicates.py`, `tests/test_spec_link_keys.py`,
+`tests/test_spec_remainders.py` and `tests/test_postmerge_checks.py`: 358 passed.
+`python3 tools/test_tiers.py --check`, `python3 tools/spec_lint.py` and `python3 tools/system_map.py`
+exit 0. The affected tests were left to gating.
+
+`C` is `tests/test_spec_children.py`, `L` is `tests/test_spec_lint_epic_children.py`.
+
+- AC1: `C::test_children_and_remainders_by_exact_qualified_parent`,
+  `C::test_a_shared_directory_is_read_once_and_the_epics_own_is_skipped`,
+  `C::test_an_unreadable_project_is_listed_and_nothing_is_raised`
+- AC2: `C::test_linked_worktrees_stand_for_the_main_working_tree`,
+  `C::test_project_of_a_worktree_with_no_configured_specs_dir`
+- AC3: `L::test_closing_change_fails_on_other_repo_children`,
+  `L::test_closing_change_fails_when_every_child_of_every_repo_is_rejected`
+- AC4: `L::test_without_a_closing_change_other_repos_only_warn`,
+  `L::test_done_epic_losing_its_only_delivered_other_repo_child_warns`
+- AC5: `L::test_delivered_other_repo_child_beside_rejected_local_ones`
+- AC6: `L::test_write_ledger_lines_hold_ids_statuses_and_counts`
+- AC7: `L::test_freshness_ignores_other_repos_and_not_local_lines`
+- AC8: `L::test_write_ledger_keeps_the_line_of_a_project_it_did_not_read`
+- AC9: `L::test_closing_change_without_other_repos_warns_and_raises_nothing`,
+  `L::test_committed_lines_alone_can_reject_every_child`,
+  `L::test_delivered_other_repo_child_beside_rejected_local_ones`
+- AC10: `L::test_schema_describes_counting_children_in_other_repos`
+
+### As shipped
+
+Built to the Design.
+
+- The gate runs `python3 tools/spec_lint.py`. An interpreter without `orgparse` (the system
+  `python3` of the machine this was built on) cannot import `spec_write._repo_specs`, so there the
+  linter reads no other repo: a closing change prints the warning with that reason, and
+  `--write-ledger` keeps the committed other-repo lines and adds none. `uv run python` reads them.
+- A directory that two registered names share is read under one of them, `Meta-Tools` first, and
+  `project_of` names that one.
+- A project whose configured repo does not exist on this machine is listed in `unreadable`, as
+  `spec_write` reports it. One with no repo or no spec directory is neither read nor unreadable.
+
 ## Rollout / migration
 
 No data moves. Existing ledger blocks stay valid: other-repo lines appear at the next
@@ -219,11 +260,11 @@ No data moves. Existing ledger blocks stay valid: other-repo lines appear at the
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
