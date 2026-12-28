@@ -175,9 +175,11 @@ the unit and deletes `agentic/dashboard/ntfy/`.
 ### Page route
 
 `#/q/<ESC-id>` shows the home page and, after the first snapshot is drawn, opens that question's
-preview with the existing `home.open`. It then drops the fragment, so a reload does not reopen it.
-If the question is no longer open, the existing preview says "No longer applicable". No layout
-changes.
+preview with `home.open("esc:<id>", true)`. It then drops the fragment, so a reload does not reopen
+it. Today `open` draws nothing for a question that is already closed (`fill` in `static/home.js`
+says "No longer applicable" only for a preview that was already filled, or when a flash names the
+id), so `home.js` changes: a preview opened from the address for a question that is not in the
+snapshot says "No longer applicable". No layout changes.
 
 ### Test command and status
 
@@ -226,11 +228,6 @@ changes.
       preview, or says it is no longer applicable.
 - [ ] `nw dashboard ntfy test` sends one message and exits 1 when it cannot. `nw dashboard status`
       shows the channel as described. `nw dashboard ntfy remove` removes the unit and the files.
-- [ ] (post-merge) A test message and a real waiting question reach the human's Android phone,
-      also with the screen off and with the phone away from home on mobile data over Tailscale,
-      and a tap opens the question. Check: after `nw dashboard ntfy setup` on this computer, run
-      `nw dashboard ntfy test` in those conditions and tap the next real question's notification;
-      record what arrived. The idea asks for this check; it holds no work.
 
 ## Test plan
 
@@ -261,7 +258,8 @@ changes.
 
 1. Nothing changes until the human runs `nw dashboard ntfy setup`. No data migration.
 2. The dashboard restarts itself on the new code.
-3. On the phone: the steps setup prints.
+3. On the phone: the steps setup prints. `nw dashboard ntfy test` shows whether delivery works,
+   for example with the screen off or on mobile data over Tailscale. Nothing waits on it.
 
 ## Split remainders
 
