@@ -2,9 +2,10 @@
 id: SPEC-0842
 title: "Notify on mail addressed to the human: desktop and phone notice for unread human mail"
 short_title: Notices for mail to you
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 kind: feature
 parent: SPEC-0400
 source_idea: IDEA-2054
