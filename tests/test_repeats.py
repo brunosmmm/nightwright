@@ -7,8 +7,10 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 
 import pytest
+import waits
 
 from nightwright import explore as EX
 from nightwright import org_write as OW
@@ -568,23 +570,93 @@ def test_the_campaigns_of_an_open_bug(env, source):
 
 
 @pytest.mark.parametrize("case", ["other_error", "no_shared_campaign", "other_file",
-                                  "other_project", "closed"])
+                                  "other_project", "same_id_other_project", "closed"])
 def test_cases_that_do_not_join_the_open_bug(env, case):
     cfg, _ = env
     idea = open_bug(cfg)
     old = summary(cfg, idea)
-    test = "tests/test_b.py::t" if case == "other_file" else B
+    # `A` is on a `- test:` line of the open bug
+    test = {"other_file": "tests/test_b.py::t", "same_id_other_project": A}.get(case, B)
+    project = "Other" if case.endswith("other_project") else P
     if case == "closed":
         close(cfg, idea.properties["ID"])
+    apart = case == "no_shared_campaign" or project != P
     both(cfg, {test: "Other" if case == "other_error" else "Boom"},
-         ("Y-1", "Y-2") if case in ("no_shared_campaign", "other_project") else ("X-1", "X-2"),
-         at=ago(hours=1), project="Other" if case == "other_project" else P)
+         ("Y-1", "Y-2") if apart else ("X-1", "X-2"), at=ago(hours=1), project=project)
     R.tick(cfg, now=later(minutes=16))
     first, new = ideas(cfg)
     assert summary(cfg, first) == old
     assert R._values(summary(cfg, new), "- test: ") == [test]
     assert state_doc(cfg)["markers"][R.marker(new.properties["PROJECT"], "test", test)][
         "idea_id"] == new.properties["ID"]
+
+
+def test_an_appended_block_lists_at_most_ten_new_errors(env):
+    cfg, _ = env
+    open_bug(cfg)
+    words = [f"Error{c}" for c in "abcdefghijkl"]
+    for word in words:
+        failed(cfg, "X-1", ago(hours=1), {B: word})
+    both(cfg, {B: "Boom"}, at=ago(hours=1))
+    R.tick(cfg, now=later(minutes=16))
+    [idea] = ideas(cfg)
+    assert error_lines(cfg, idea) == ["Boom", *words[:10]]
+
+
+def test_a_failure_outside_the_window_gives_an_open_bug_no_error(env):
+    cfg, _ = env
+    open_bug(cfg)
+    failed(cfg, "X-1", ago(days=9), {A: "Other"})
+    both(cfg, {B: "Other"}, at=ago(hours=1))
+    R.tick(cfg, now=later(minutes=16))
+    assert listed_tests(cfg) == [[A], [B]]
+
+
+def test_a_failure_that_does_not_count_gives_a_new_bug_no_error(env):
+    cfg, _ = env
+    R.path(cfg).write_text(json.dumps({**R._fresh(), "since": ago(days=3).isoformat()}))
+    failed(cfg, "X-1", ago(days=9), {A: "Outside the window"})
+    failed(cfg, "X-1", ago(days=4), {A: "Before the cutoff"})
+    both(cfg, {A: "Boom"})
+    R.tick(cfg, now=NOW)
+    [idea] = ideas(cfg)
+    assert error_lines(cfg, idea) == ["Boom"]
+
+
+def test_logs_of_a_bug_with_no_shared_campaign_are_not_read(env):
+    cfg, _ = env
+    idea = open_bug(cfg)
+    iid = idea.properties["ID"]
+    found = [{"at": ago(hours=1), "logs": ["a.log"]}]
+    cache: dict = {}
+    assert R._matching_bug(P, B, {"Y-1": None}, {"Boom"}, {iid: (P, summary(cfg, idea))},
+                           {A: {"X-1": found}}, cache, NOW) is None
+    assert cache == {}
+
+
+def test_a_summary_write_during_an_append_is_not_lost(env, monkeypatch):
+    cfg, _ = env
+    iid = open_bug(cfg).properties["ID"]
+    both(cfg, {B: "Boom"}, at=ago(hours=1))
+    real = EX.set_summary
+
+    def note():
+        with OW.org_write_lock(cfg):
+            old = EX.read_idea_enrichment(cfg, EX.resolve_selector(cfg, iid))["summary"]
+            real(cfg, iid, old + "\nHuman note", apply_markup=False)
+
+    writer = threading.Thread(target=note)
+
+    def interleaved(*a, **k):                        # the runner has read the Summary
+        writer.start()
+        writer.join(timeout=1)                       # the lock holds it back
+        return real(*a, **k)
+
+    monkeypatch.setattr(EX, "set_summary", interleaved)
+    R.tick(cfg, now=later(minutes=16))
+    waits.join(writer)
+    text = summary(cfg, ideas(cfg)[0])
+    assert f"- test: {B}" in text and "Human note" in text
 
 
 def test_a_failed_summary_write_is_retried(env, monkeypatch):
@@ -633,6 +705,20 @@ def test_setup(broken):
 class TestThing:
     def test_method(self):
         raise KeyError("in a class")
+
+    @pytest.mark.parametrize("value", ["a::b"])
+    def test_param(self, value):
+        raise ValueError("param " + value)
+
+
+@pytest.fixture
+def leaky():
+    yield
+    raise RuntimeError("left over 3")
+
+
+def test_teardown(leaky):
+    pass
 """
 
 
@@ -653,20 +739,25 @@ def test_error_texts_of_real_pytest_output(tmp_path):
     assert texts("test_call") == {"ValueError: call boom <n>"}
     assert texts("test_setup") == {"AssertionError: thread still running after <n>s"}
     assert texts("TestThing::test_method") == {"KeyError: 'in a class'"}
+    assert texts("TestThing::test_param[a::b]") == {"ValueError: param a::b"}
+    assert texts("test_teardown") == {"RuntimeError: left over <n>"}
 
 
-def test_a_retry_log_gives_the_text_the_result_log_lacks(env):
+@pytest.mark.parametrize("own,used", [
+    ("no sections here\n", "Right: from the retry"),
+    (section(A, "First: from the result"), "First: from the result")])
+def test_a_retry_log_gives_the_text_the_result_log_lacks(env, own, used):
     cfg, _ = env
     for day, cid in ((2, "X-1"), (1, "X-2")):
         attempts = [{"failing": [B], "log": "gates/001-test.r1.log"},
                     {"failing": [A], "log": "gates/001-test.r2.log"}]
         ledger(cfg, [gate(ago(days=day), [A], attempts=attempts)], cid=cid)
-        write_log(cfg, cid, "gates/001-test.log", "no sections here\n")
+        write_log(cfg, cid, "gates/001-test.log", own)
         write_log(cfg, cid, "gates/001-test.r1.log", section(A, "Wrong: not named"))
         write_log(cfg, cid, "gates/001-test.r2.log", section(A, "Right: from the retry"))
     R.tick(cfg, now=NOW)
     [idea] = [i for i in ideas(cfg) if f"- test: {A}" in summary(cfg, i)]
-    assert error_lines(cfg, idea) == ["Right: from the retry"]
+    assert error_lines(cfg, idea) == [used]
 
 
 @pytest.mark.parametrize("kind", ["missing", "directory", "not_pytest", "empty_e_line"])

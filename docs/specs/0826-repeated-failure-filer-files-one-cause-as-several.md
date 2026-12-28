@@ -178,7 +178,7 @@ it is filed again from failures after the bug closed (SPEC-0742's `cutoff`).
 
 ### Test record (2026-12-28)
 
-`uv run pytest -q tests/test_repeats.py`: 80 passed. `python3 tools/test_tiers.py --check` and
+`uv run pytest -q tests/test_repeats.py tests/test_test_waits.py`: 92 passed. `python3 tools/test_tiers.py --check` and
 `python3 tools/spec_lint.py` exit 0. The affected tests were left to gating. All tests below are in
 `tests/test_repeats.py`.
 
@@ -195,6 +195,18 @@ it is filed again from failures after the bug closed (SPEC-0742's `cutoff`).
 - AC10: `::test_error_texts_of_real_pytest_output`, `::test_a_retry_log_gives_the_text_the_result_log_lacks`
 - AC11: `::test_a_failed_summary_write_is_retried`
 
+Added after review:
+
+- teardown and parametrized header names: `::test_error_texts_of_real_pytest_output`
+- a test id listed in another project's bug: `::test_cases_that_do_not_join_the_open_bug`
+  (`same_id_other_project`)
+- the result log before a retry log: `::test_a_retry_log_gives_the_text_the_result_log_lacks`
+- failures that give no text: `::test_a_failure_outside_the_window_gives_an_open_bug_no_error`,
+  `::test_a_failure_that_does_not_count_gives_a_new_bug_no_error`
+- the cap of an appended block: `::test_an_appended_block_lists_at_most_ten_new_errors`
+- no log read without a shared campaign: `::test_logs_of_a_bug_with_no_shared_campaign_are_not_read`
+- the Summary lock: `::test_a_summary_write_during_an_append_is_not_lost`
+
 ### As shipped (2026-12-28)
 
 As designed, with these details:
@@ -203,6 +215,8 @@ As designed, with these details:
   kept, as pytest prints it.
 - An `E ` line that is empty after normalizing is skipped.
 - An appended block writes at most 10 new `- error:` lines, as a new bug does.
+- The Summary is read and rewritten under the org write lock.
+- An open bug's logs are read only when it shares a campaign with the test.
 
 ## Rollout / migration
 

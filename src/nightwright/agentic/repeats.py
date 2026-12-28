@@ -404,14 +404,19 @@ def _matching_bug(project, test: str, campaigns: dict, errors: set, bugs: dict, 
         if owner != project or not tests:
             continue
         seen = set(_CAMPAIGN_LINE.findall(text))
-        texts = set(_values(text, _ERROR_LINE))
+        windows = []                        # (test, its failures of one campaign)
         for name in filter(by_line.__contains__, tests):
             for cid, found in failures[by_line[name]].items():
                 window = [e for e in found if now - WINDOW < e["at"] <= now]
                 if window:
                     seen.add(cid)
-                    texts |= _error_texts(by_line[name], window, cache)
-        if seen & campaigns.keys() and _same_errors(errors, texts):
+                    windows.append((by_line[name], window))
+        if not seen & campaigns.keys():
+            continue                        # before reading any log
+        texts = set(_values(text, _ERROR_LINE))
+        for name, window in windows:
+            texts |= _error_texts(name, window, cache)
+        if _same_errors(errors, texts):
             return iid
     return None
 
@@ -419,16 +424,17 @@ def _matching_bug(project, test: str, campaigns: dict, errors: set, bugs: dict, 
 def _add_to_bug(cfg, doc: dict, project, idea_id: str, test: str, by_cid: dict, errors: set,
                 now) -> str:
     """Append `test` to the Summary of an open bug and mark it; the new Summary."""
-    old = EX.read_idea_enrichment(cfg, EX.resolve_selector(cfg, idea_id))["summary"]
-    new = sorted(errors - set(_values(old, _ERROR_LINE)))[:ERRORS_MAX]
-    lines = [old, "",
-             f"Added {store.now_iso(now)}: this test has the same cause.",
-             _TEST_LINE + _one_line(test),
-             *(_ERROR_LINE + e for e in new),
-             "", *_gate_lines(by_cid)]
-    text = "\n".join(lines)
-    # no org markup conversion, as in `_file`
-    EX.set_summary(cfg, idea_id, text, apply_markup=False)
+    with OW.org_write_lock(cfg):            # no other write between the read and the rewrite
+        old = EX.read_idea_enrichment(cfg, EX.resolve_selector(cfg, idea_id))["summary"]
+        new = sorted(errors - set(_values(old, _ERROR_LINE)))[:ERRORS_MAX]
+        lines = [old, "",
+                 f"Added {store.now_iso(now)}: this test has the same cause.",
+                 _TEST_LINE + _one_line(test),
+                 *(_ERROR_LINE + e for e in new),
+                 "", *_gate_lines(by_cid)]
+        text = "\n".join(lines)
+        # no org markup conversion, as in `_file`
+        EX.set_summary(cfg, idea_id, text, apply_markup=False)
     campaign = next((m["campaign"] for m in doc["markers"].values()
                      if m.get("idea_id") == idea_id and m.get("campaign")), None)
     _entry(doc, marker(project, "test", test), project).update(
