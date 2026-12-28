@@ -2,9 +2,10 @@
 id: SPEC-0819
 title: Count other-repo children in verify, next hints and the dashboard
 short_title: "Other-repo children in verify and hints"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1991
 parent: none
 kind: feature
