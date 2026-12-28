@@ -235,6 +235,17 @@ def test_cli_skills_list(tmp_path):
     assert "linked" in r2.output
 
 
+def test_cli_skills_list_counts_the_stop_hook_until_installed(tmp_path):     # SPEC-0828
+    dest, settings = str(tmp_path / "dest"), str(tmp_path / "settings.json")
+    listing = ["skills", "list", "--dest", dest, "--settings", settings]
+    r = CliRunner().invoke(cli, listing)
+    assert "hooks  3 missing (run nw skills install)" in r.output.splitlines(), r.output
+    r = CliRunner().invoke(cli, ["skills", "install", "--dest", dest, "--settings", settings])
+    assert r.exit_code == 0 and "question-guard hook" in r.output, r.output
+    r = CliRunner().invoke(cli, listing)
+    assert "hooks  present" in r.output.splitlines(), r.output
+
+
 def test_skills_never_claim_docs_outbox_path():
     """SPEC-0051: live skills must not point agents at the retired docs/outbox/ store."""
     for name in _repo_skill_names():

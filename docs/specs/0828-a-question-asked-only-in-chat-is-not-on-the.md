@@ -2,7 +2,7 @@
 id: SPEC-0828
 title: "A question asked only in chat is caught when the turn ends"
 short_title: "Catch questions asked only in chat"
-status: accepted
+status: in-progress
 owner: user
 kind: feature
 created: 2026-12-28
@@ -207,29 +207,29 @@ added to the map and no `does` changes.
 
 ## Acceptance criteria
 
-- [ ] The recorded clear question blocks the turn's end with `decision: block`; the reason quotes
+- [x] The recorded clear question blocks the turn's end with `decision: block`; the reason quotes
       the question, names the "no decision" way out and `--another`, and each command it prints
       carries `--yes`. The test runs the printed filing command and finds an open record.
-- [ ] The recorded rhetorical question, the recorded ending with no question and a courtesy closer
+- [x] The recorded rhetorical question, the recorded ending with no question and a courtesy closer
       produce no output.
-- [ ] A question covered by an open record (by its id, and by word overlap with a record this
+- [x] A question covered by an open record (by its id, and by word overlap with a record this
       session filed) produces no output, a closed record covers nothing, and of two questions with
       one filed only the unfiled one is quoted.
-- [ ] No output when `stop_hook_active` is true, when the same sentence was already flagged in this
+- [x] No output when `stop_hook_active` is true, when the same sentence was already flagged in this
       session, for the conductor (address or registry), for each agent-run marker of step 2, for a
       payload with `agent_id` and for a `cwd` outside every registered project; a linked worktree of
       a project counts as that project.
-- [ ] Without `last_assistant_message` the text comes from `transcript_path`; unreadable input, an
+- [x] Without `last_assistant_message` the text comes from `transcript_path`; unreadable input, an
       unreadable store and a hanging lookup (ended by the timer) give exit 0 with no output; a
       message with no request is judged without importing `click`, `yaml`, `rich` or the config.
-- [ ] A record filed or joined from a session holds its id in `sessions`. In an agent session
+- [x] A record filed or joined from a session holds its id in `sessions`. In an agent session
       outside a steward, the printed close command followed by the printed `applied` command closes
       the record and leaves nothing for the steward to apply.
-- [ ] With an open record on an idea, the printed filing command with `--idea` and `--another`
+- [x] With an open record on an idea, the printed filing command with `--idea` and `--another`
       files a second, separate question.
-- [ ] `nw skills install` adds the `Stop` entry once and keeps existing entries, and
+- [x] `nw skills install` adds the `Stop` entry once and keeps existing entries, and
       `nw skills list` reports it missing before and present after.
-- [ ] `skills/nw-orient/SKILL.md` says the rule is checked at the end of a turn and which `--from`
+- [x] `skills/nw-orient/SKILL.md` says the rule is checked at the end of a turn and which `--from`
       a session outside a steward uses.
 - [ ] (post-merge) In a real interactive Claude Code session of a registered project, a turn that
       ends with an unfiled question is blocked once. Check: after `nw skills install`, search the
@@ -254,6 +254,63 @@ added to the map and no `does` changes.
   `tests/test_agentic_conductor_guard.py` pass; the project's gates pass.
 - **Manual verification:** none before merge; the post-merge criterion covers the real binary.
 
+### Test record (2026-12-28)
+
+Run on this computer, all green:
+`uv run pytest -q tests/test_chat_question.py tests/test_agent_permissions.py tests/test_skills.py tests/test_no_settings_writes.py tests/test_agentic_conductor_guard.py`,
+and, for the code and map this touches, `tests/test_agentic_escalations.py`,
+`tests/test_agentic_escalations_cli.py`, `tests/test_agentic_launch.py`, `tests/test_doctor.py`,
+`tests/test_nw_checkout.py`, `tests/test_rename_nightwright.py`,
+`tests/test_docs_product_capabilities.py`, `tests/test_system_map.py`, `tests/test_test_waits.py`,
+`tests/test_picture_notes.py`, `tests/test_agentic_dogfood_config.py` and
+`tests/test_dashboard_ideas_integration.py`. `python3 tools/test_tiers.py --check` exits 0.
+The affected tests as a whole are left to the queue's gates.
+
+By hand: the installed `nw-question-guard`, with the real config and an empty data dir, blocked a
+request in a registered repository in 0.3 s. This is not the post-merge check.
+
+Three existing assertions on the exact result of `agent_permissions.sync`, on the settings it
+writes and on the count of missing hooks were extended with the new `Stop` hook
+(`tests/test_agent_permissions.py`, `tests/test_rename_nightwright.py`). None was weakened.
+
+- AC1: `tests/test_chat_question.py::test_the_clear_question_blocks_and_the_printed_command_files_it`,
+  `::test_the_printed_defer_command_files_a_parked_campaigns_question`
+- AC2: `::test_the_recorded_endings_without_a_request_are_silent`, `::test_a_courtesy_closer_is_silent`
+- AC3: `::test_a_record_named_by_id_covers_and_a_closed_one_does_not`,
+  `::test_of_two_questions_with_one_filed_only_the_other_is_quoted`,
+  `::test_an_overlapping_record_of_another_session_or_a_closed_one_covers_nothing`
+- AC4: `::test_payloads_that_are_left_alone`, `::test_a_session_is_told_once_per_sentence`,
+  `::test_agent_runs_and_the_conductor_address_are_silent`, `::test_the_registered_conductor_is_silent`,
+  `::test_only_a_registered_project_is_checked_and_a_linked_worktree_is_one`
+- AC5: `::test_the_message_comes_from_the_transcript_when_the_payload_has_none`,
+  `::test_unreadable_input_is_silent`, `::test_an_unreadable_store_is_silent`,
+  `::test_a_hanging_lookup_is_ended_by_the_timer`,
+  `::test_a_message_with_no_request_is_judged_without_the_heavy_imports`
+- AC6: `::test_filed_and_joined_records_hold_the_session`,
+  `::test_a_campaigns_record_holds_the_session_when_filed_and_joined`,
+  `::test_closing_from_chat_leaves_nothing_for_the_steward`
+- AC7: `::test_the_printed_command_with_idea_and_another_files_a_second_question`
+- AC8: `tests/test_agent_permissions.py::test_the_stop_entry_is_added_once_and_existing_entries_are_kept`,
+  `tests/test_skills.py::test_cli_skills_list_counts_the_stop_hook_until_installed`
+- AC9: `tests/test_chat_question.py::test_the_orient_skill_says_the_rule_is_checked`
+
+### As shipped
+
+Built to the Design, with these details settled:
+
+- `nw skills install` also warns when `nw-question-guard` is not on the `PATH`, because the hook's
+  `|| true` would hide it.
+- The "Not a request" rules win over every request rule.
+- A `.` before a lower-case letter ends no sentence ("e.g. this"), and a piece without a word, such
+  as a closing emoji, is no sentence.
+- Only the sentences quoted (at most three) are remembered, so the others are quoted in a later turn.
+- Before the project lookup the guard also imports its light neighbors `chat_question` and
+  `git_guard` (for the conductor registry). It reads the record files itself instead of loading
+  `escalations`.
+- A folder outside any git repository belongs to no project.
+- `docs/specs/map/_records.yaml` is unchanged: the file of told sentences is bookkeeping of one
+  session, like the session registries the drawing also leaves out.
+
 ## Rollout / migration
 
 After merge, run `nw skills install` once, with the new console script on the `PATH` Claude Code
@@ -267,10 +324,10 @@ uses for hooks. New sessions pick the hook up.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

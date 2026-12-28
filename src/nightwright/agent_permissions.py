@@ -49,6 +49,13 @@ GIT_GUARD_COMMAND = f"{GIT_GUARD_EXECUTABLE} || true"
 GIT_GUARD_ENTRY = {"matcher": "Bash",
                    "hooks": [{"type": "command", "command": GIT_GUARD_COMMAND}]}
 
+# SPEC-0828: the `Stop` hook that catches a question asked only in chat (no matcher: every turn
+# end). `|| true` for the same reason as above.
+STOP_EVENT = "Stop"
+QUESTION_GUARD_EXECUTABLE = "nw-question-guard"
+QUESTION_GUARD_COMMAND = f"{QUESTION_GUARD_EXECUTABLE} || true"
+QUESTION_GUARD_ENTRY = {"hooks": [{"type": "command", "command": QUESTION_GUARD_COMMAND}]}
+
 
 def default_settings_path() -> Path:
     return Path.home() / ".claude" / "settings.json"
@@ -70,14 +77,15 @@ def _load(path: Path) -> dict:
         raise ValueError(f"{path}: permissions.allow must be a list")
     hooks = doc.get("hooks")
     hooks = {} if hooks is None else hooks      # `"hooks": null` is treated as {}
-    if not isinstance(hooks, dict) or not isinstance(hooks.get(HOOK_EVENT, []), list):
-        raise ValueError(f"{path}: hooks.{HOOK_EVENT} must be a list")
+    for event in (HOOK_EVENT, STOP_EVENT):
+        if not isinstance(hooks, dict) or not isinstance(hooks.get(event, []), list):
+            raise ValueError(f"{path}: hooks.{event} must be a list")
     return doc
 
 
-def _has_hook(doc, command=HOOK_COMMAND) -> bool:
-    """True when some PreToolUse entry already runs `command`."""
-    for entry in (doc.get("hooks") or {}).get(HOOK_EVENT, []):
+def _has_hook(doc, command=HOOK_COMMAND, event=HOOK_EVENT) -> bool:
+    """True when some `event` entry already runs `command`."""
+    for entry in (doc.get("hooks") or {}).get(event, []):
         for h in (entry.get("hooks") or []) if isinstance(entry, dict) else []:
             if isinstance(h, dict) and h.get("command") == command:
                 return True
@@ -92,6 +100,19 @@ def hook_missing(path=None) -> bool:
 def git_guard_hook_missing(path=None) -> bool:
     """True when the SPEC-0550 git-guard hook is not yet in the settings file."""
     return not _has_hook(_load(Path(path or default_settings_path())), GIT_GUARD_COMMAND)
+
+
+def question_guard_hook_missing(path=None) -> bool:
+    """True when the SPEC-0828 `Stop` hook is not yet in the settings file."""
+    return not _has_hook(_load(Path(path or default_settings_path())), QUESTION_GUARD_COMMAND,
+                         STOP_EVENT)
+
+
+def question_guard_executable(env=None):
+    """Path of the `nw-question-guard` console script on `env`'s PATH, else None (see
+    `git_guard_executable`)."""
+    path = (os.environ if env is None else env).get("PATH")
+    return shutil.which(QUESTION_GUARD_EXECUTABLE, path=path)
 
 
 def git_guard_executable(env=None):
@@ -123,9 +144,11 @@ def install(path=None) -> list[str]:
 
 def sync(path=None) -> dict:
     """Merge the missing ALLOW_RULES into `permissions.allow` and drop every LEGACY_RULES entry
-    (SPEC-0330), and add the conductor-guard PreToolUse hook (SPEC-0382) unless present; returns
+    (SPEC-0330), and add the conductor-guard PreToolUse hook (SPEC-0382) and the question-guard
+    Stop hook (SPEC-0828) unless present; returns
     {"added": [...], "removed": [...], "hook": bool (added now), "git_guard_hook": bool (the
-    SPEC-0550 Bash git-guard entry, added now)}. When there is nothing to do the
+    SPEC-0550 Bash git-guard entry, added now), "question_guard_hook": bool}. When there is
+    nothing to do the
     file is left untouched. Other keys and entries are kept as they are; the write is atomic."""
     path = Path(path or default_settings_path())
     doc = _load(path)
@@ -135,16 +158,20 @@ def sync(path=None) -> dict:
     removed = [r for r in current if r in legacy]
     hook = not _has_hook(doc)
     git_guard = not _has_hook(doc, GIT_GUARD_COMMAND)
-    if not added and not removed and not hook and not git_guard:
-        return {"added": [], "removed": [], "hook": False, "git_guard_hook": False}
+    question = not _has_hook(doc, QUESTION_GUARD_COMMAND, STOP_EVENT)
+    if not added and not removed and not hook and not git_guard and not question:
+        return {"added": [], "removed": [], "hook": False, "git_guard_hook": False,
+                "question_guard_hook": False}
     if added or removed:
         perms = doc.setdefault("permissions", {})
         perms["allow"] = [r for r in current if r not in legacy] + added
-    for wanted, entry in ((hook, HOOK_ENTRY), (git_guard, GIT_GUARD_ENTRY)):
+    for wanted, event, entry in ((hook, HOOK_EVENT, HOOK_ENTRY),
+                                 (git_guard, HOOK_EVENT, GIT_GUARD_ENTRY),
+                                 (question, STOP_EVENT, QUESTION_GUARD_ENTRY)):
         if wanted:
             if doc.get("hooks") is None:
                 doc["hooks"] = {}
-            doc["hooks"].setdefault(HOOK_EVENT, []).append(json.loads(json.dumps(entry)))
+            doc["hooks"].setdefault(event, []).append(json.loads(json.dumps(entry)))
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".settings.", suffix=".json")
     try:
@@ -157,4 +184,5 @@ def sync(path=None) -> dict:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
-    return {"added": added, "removed": removed, "hook": hook, "git_guard_hook": git_guard}
+    return {"added": added, "removed": removed, "hook": hook, "git_guard_hook": git_guard,
+            "question_guard_hook": question}

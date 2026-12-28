@@ -10,4 +10,5 @@ owns:
   - src/nightwright/agentic/quiet.py
   - src/nightwright/agentic/brief.py
   - src/nightwright/agentic/git_guard*.py
+  - src/nightwright/agentic/chat_question*.py
   - src/nightwright/notify.py

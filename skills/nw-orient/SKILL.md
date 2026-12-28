@@ -41,6 +41,8 @@ These apply to every session that touches nightwright — conductor, steward, bu
   **A question for the human that is not an `ESC-NNNN` record does not exist (SPEC-0704):** in any
   session, open it with `nw queue escalate` (`<campaign> --defer`, or `--idea` / `--spec`) before
   or as you ask in chat, and close it with `nw escalations answer <id> … --human-said "…"`.
+  A hook checks this at the end of a turn (SPEC-0828); a session outside a steward files with
+  `--from steward:<P>`.
 - **Gating on the worker box (`nw gate run`, SPEC-0381).** To verify a worktree, branch or stash,
   run the project's gates on a worker box instead of a heavy local pytest: the box has gate
   slots, the local machine must not run heavy suites. Forms (exact flags: `nw gate run --help`):

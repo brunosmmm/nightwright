@@ -29,7 +29,8 @@ def test_install_creates_a_missing_file(tmp_path):
     added = AP.install(p)
     assert added == list(AP.ALLOW_RULES)
     assert _read(p) == {"permissions": {"allow": list(AP.ALLOW_RULES)},
-                        "hooks": {"PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY]}}
+                        "hooks": {"PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY],
+                                  "Stop": [AP.QUESTION_GUARD_ENTRY]}}
 
 
 def test_install_merges_and_keeps_everything_else(tmp_path):
@@ -41,8 +42,8 @@ def test_install_merges_and_keeps_everything_else(tmp_path):
     added = AP.install(p)
     doc = _read(p)
     assert added == list(AP.ALLOW_RULES[1:])
-    assert doc["model"] == "opus" and doc["hooks"] == {"Stop": [], "PreToolUse": [AP.HOOK_ENTRY,
-                                                                    AP.GIT_GUARD_ENTRY]}
+    assert doc["model"] == "opus" and doc["hooks"] == {
+        "Stop": [AP.QUESTION_GUARD_ENTRY], "PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY]}
     assert doc["permissions"]["deny"] == ["Read(.env)"]
     assert doc["permissions"]["allow"][:2] == ["Bash(ls)", AP.ALLOW_RULES[0]]
     assert doc["permissions"]["allow"].count(AP.ALLOW_RULES[0]) == 1
@@ -114,10 +115,11 @@ def test_hook_installed_once_and_unrelated_hooks_kept(tmp_path):
     assert AP.sync(p)["hook"] is True
     doc = _read(p)
     assert doc["hooks"]["PreToolUse"] == [other, AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY]
-    assert doc["hooks"]["Stop"] == [{"hooks": []}]
+    assert doc["hooks"]["Stop"] == [{"hooks": []}, AP.QUESTION_GUARD_ENTRY]
     before = p.read_text()
     res = AP.sync(p)
-    assert res == {"added": [], "removed": [], "hook": False, "git_guard_hook": False}
+    assert res == {"added": [], "removed": [], "hook": False, "git_guard_hook": False,
+                   "question_guard_hook": False}
     assert p.read_text() == before and not AP.hook_missing(p)
     assert _read(p)["hooks"]["PreToolUse"].count(AP.HOOK_ENTRY) == 1
 
@@ -126,7 +128,8 @@ def test_null_hooks_value_is_treated_as_empty(tmp_path):
     p = tmp_path / "settings.json"
     p.write_text(json.dumps({"hooks": None}))
     assert AP.sync(p)["hook"] is True
-    assert _read(p)["hooks"] == {"PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY]}
+    assert _read(p)["hooks"] == {"PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY],
+                                 "Stop": [AP.QUESTION_GUARD_ENTRY]}
 
 
 def test_hook_added_when_rules_already_present(tmp_path):
@@ -177,13 +180,14 @@ def test_git_guard_entry_added_once_beside_the_other_hooks(tmp_path):
     assert AP.git_guard_hook_missing(p) and not AP.hook_missing(p)
     res = AP.sync(p)
     assert res["git_guard_hook"] is True and res["hook"] is False
-    assert set(res) == {"added", "removed", "hook", "git_guard_hook"}
+    assert set(res) == {"added", "removed", "hook", "git_guard_hook", "question_guard_hook"}
     doc = _read(p)
     assert doc["model"] == "opus"
     assert doc["hooks"]["PreToolUse"] == [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY]
     before = p.read_text()
     res = AP.sync(p)
-    assert res == {"added": [], "removed": [], "hook": False, "git_guard_hook": False}
+    assert res == {"added": [], "removed": [], "hook": False, "git_guard_hook": False,
+                   "question_guard_hook": False}
     assert p.read_text() == before and not AP.git_guard_hook_missing(p)
 
 
@@ -194,14 +198,15 @@ def test_skills_install_reports_the_git_guard_hook(tmp_path):
     assert r.exit_code == 0 and "conductor-git-guard hook" in r.output, r.output
 
 
-@pytest.mark.parametrize("hooks,line", [
-    ([], "hooks  2 missing (run nw skills install)"),
-    ([AP.HOOK_ENTRY], "hooks  1 missing (run nw skills install)"),
-    ([AP.GIT_GUARD_ENTRY], "hooks  1 missing (run nw skills install)"),
-    ([AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY], "hooks  present")])
-def test_skills_list_reports_the_hooks_line(tmp_path, hooks, line):
+@pytest.mark.parametrize("hooks,stop,line", [
+    ([], [], "hooks  3 missing (run nw skills install)"),
+    ([AP.HOOK_ENTRY], [AP.QUESTION_GUARD_ENTRY], "hooks  1 missing (run nw skills install)"),
+    ([AP.GIT_GUARD_ENTRY], [AP.QUESTION_GUARD_ENTRY], "hooks  1 missing (run nw skills install)"),
+    ([AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY], [], "hooks  1 missing (run nw skills install)"),
+    ([AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY], [AP.QUESTION_GUARD_ENTRY], "hooks  present")])
+def test_skills_list_reports_the_hooks_line(tmp_path, hooks, stop, line):
     p = tmp_path / "settings.json"
-    p.write_text(json.dumps({"hooks": {"PreToolUse": hooks}}))
+    p.write_text(json.dumps({"hooks": {"PreToolUse": hooks, "Stop": stop}}))
     r = CliRunner().invoke(cli, ["skills", "list", "--dest", str(tmp_path / "d"),
                                  "--settings", str(p)])
     assert r.exit_code == 0, r.output
@@ -216,3 +221,66 @@ def test_git_guard_executable_resolves_on_the_given_path(tmp_path, monkeypatch):
     exe.chmod(0o755)
     assert AP.git_guard_executable({"PATH": str(exe.parent)}) == str(exe)
     assert AP.git_guard_executable({"PATH": str(tmp_path)}) is None
+
+
+# SPEC-0828: the question-guard `Stop` hook
+def test_question_guard_entry_has_no_matcher_and_the_exact_command():
+    assert AP.QUESTION_GUARD_ENTRY == {"hooks": [
+        {"type": "command", "command": "nw-question-guard || true"}]}
+
+
+def test_the_stop_entry_is_added_once_and_existing_entries_are_kept(tmp_path):
+    p = tmp_path / "settings.json"
+    other = {"hooks": [{"type": "command", "command": "echo bye"}]}
+    p.write_text(json.dumps({"hooks": {"Stop": [other]}}))
+    assert AP.question_guard_hook_missing(p)
+    assert AP.sync(p)["question_guard_hook"] is True
+    assert _read(p)["hooks"]["Stop"] == [other, AP.QUESTION_GUARD_ENTRY]
+    before = p.read_bytes()
+    assert AP.sync(p)["question_guard_hook"] is False
+    assert p.read_bytes() == before and not AP.question_guard_hook_missing(p)
+
+
+def test_only_the_stop_hook_missing_is_still_installed(tmp_path):
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"permissions": {"allow": list(AP.ALLOW_RULES)},
+                             "hooks": {"PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY]}}))
+    res = AP.sync(p)
+    assert res == {"added": [], "removed": [], "hook": False, "git_guard_hook": False,
+                   "question_guard_hook": True}
+    assert _read(p)["hooks"]["Stop"] == [AP.QUESTION_GUARD_ENTRY]
+
+
+def test_a_guard_command_under_pretooluse_does_not_count_as_the_stop_hook(tmp_path):
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"hooks": {"PreToolUse": [AP.QUESTION_GUARD_ENTRY]}}))
+    assert AP.question_guard_hook_missing(p)
+
+
+@pytest.mark.parametrize("bad", ["x", {}, 0, None])
+def test_a_stop_value_that_is_no_list_is_an_error_not_a_rewrite(tmp_path, bad):
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"hooks": {"Stop": bad}}))
+    with pytest.raises(ValueError, match="hooks.Stop must be a list"):
+        AP.sync(p)
+    assert _read(p) == {"hooks": {"Stop": bad}}
+
+
+@pytest.mark.parametrize("found", [None, "/bin/nw-question-guard"])
+def test_skills_install_warns_when_the_guard_is_not_on_path(tmp_path, monkeypatch, found):
+    monkeypatch.setattr(AP, "question_guard_executable", lambda env=None: found)
+    p = tmp_path / "settings.json"
+    args = ["skills", "install", "--dest", str(tmp_path / "d"), "--settings", str(p)]
+    r = CliRunner().invoke(cli, args)
+    assert r.exit_code == 0 and "question-guard hook" in r.output, r.output
+    assert ("nw-question-guard is not on PATH" in " ".join(r.output.split())) is (found is None)
+
+
+def test_question_guard_executable_resolves_on_the_given_path(tmp_path, monkeypatch):
+    monkeypatch.undo()          # the autouse fixture fakes `which`
+    exe = tmp_path / "bin" / AP.QUESTION_GUARD_EXECUTABLE
+    exe.parent.mkdir()
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    assert AP.question_guard_executable({"PATH": str(exe.parent)}) == str(exe)
+    assert AP.question_guard_executable({"PATH": str(tmp_path)}) is None

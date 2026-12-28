@@ -395,12 +395,19 @@ def _match(cfg, plan: dict) -> dict | None:
 
 
 def _join(cfg, esc_id, frm) -> dict:
-    """Add `frm` to the askers of an open record (the escalations lock is held)."""
+    """Add `frm` to the askers of an open record, and the Claude session to its `sessions`
+    (SPEC-0828) (the escalations lock is held)."""
     rec = read(cfg, esc_id)
     if rec.get("status") != "open":
         raise ValueError(f"{esc_id} changed since the plan; re-run")
-    if frm not in askers(rec):
+    changed = frm not in askers(rec)
+    if changed:
         rec["askers"] = [*askers(rec), frm]
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if sid and sid not in (rec.get("sessions") or []):
+        rec["sessions"] = [*(rec.get("sessions") or []), sid]
+        changed = True
+    if changed:
         _write(cfg, rec)
     return {**rec, "existing": True}
 
@@ -625,6 +632,8 @@ def apply_escalate(cfg, plan: dict) -> dict:
               "facts": plan["facts"], "park": plan["park"], "kind": plan.get("kind"),
               "topic": plan.get("topic"), "idea_id": plan.get("idea_id"),
               "askers": [plan["by"]]}
+    if os.environ.get("CLAUDE_CODE_SESSION_ID"):    # SPEC-0828: which chat filed it
+        fields["sessions"] = [os.environ["CLAUDE_CODE_SESSION_ID"]]
     for key in ("campaigns", "cause_key", "steward", "asked_at", "questions", "parks", "intro",
                 "asked", "after_seq",                               # SPEC-0718, SPEC-0769
                 "followed", "answers", "answers_more"):             # SPEC-0786

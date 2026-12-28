@@ -1,0 +1,9 @@
+{
+  "session_id": "5c1d9b7e-0828-4a57-9d0c-2f4b6a1e8c11",
+  "transcript_path": "/nonexistent/5c1d9b7e-0828-4a57-9d0c-2f4b6a1e8c11.jsonl",
+  "cwd": "/replaced/by/the/test",
+  "permission_mode": "default",
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "Both layouts are built and the tests pass on the branch.\n\nShould I merge the branch now, or wait until you have looked at it?"
+}
