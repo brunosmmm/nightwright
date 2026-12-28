@@ -73,7 +73,10 @@ on the viewing device. In `dashboard/static/home.js`:
 
 The strip no longer sums the workers under "server". On a phone (`body.home.phone`) each machine name in the strip is its
 own element, limited to about 10 characters with an ellipsis; its count is never cut. The popover shows full names and
-lets them wrap. On a desktop the strip shows full names and may wrap as other long facts do.
+lets them wrap. On a desktop the strip shows full names; the checks fact wraps onto a second line inside its own
+button, as the slots fact with `counts` text does, and no name, count or later fact is cut off. `body.home #h-strip`
+(`app.css`) is a fixed 42px with hidden overflow today: that height becomes a minimum, so the strip grows only if the
+wrapped fact needs more.
 
 ### Command line, campaign texts and gates
 
@@ -83,7 +86,9 @@ lets them wrap. On a desktop the strip shows full names and may wrap as other lo
   `· local: <reason> (…)` becomes `· on studio: <reason> (…)`, and is left out with one machine. Reason codes stay as
   they are. The detail texts that reach a row are reworded the same way: the placement details in `gates.py` ("the caller
   asked for a local run"), the fall-back errors in `remote_gates.py` ("re-running locally") and the fall-back note in
-  `queue.py` ("the local run …"). History timeline rows from `nw campaign timeline` that name a place follow the rule.
+  `queue.py` ("the local run …"). `nw campaign timeline`
+  (`history.py`) shows recorded text as it is, so it needs no change: texts recorded from now on already follow the
+  rule.
 - **`nw campaign show`**: `remote_gate_line` ends `→ ran on studio` instead of `→ ran locally`. The "cost by worker" line
   shows `studio` for the `local` key, and is left out when there is one machine and `local` is its only key.
 - **Out-of-memory park text** (`queue.py`, the `gate_oom` step for a local limit): `ran out of memory on studio twice`
@@ -111,6 +116,8 @@ lets them wrap. On a desktop the strip shows full names and may wrap as other lo
 - [ ] The strip shows one name and count for each enabled worker.
 - [ ] At phone width, two long machine names are cut with an ellipsis, both counts stay visible, nothing scrolls
       sideways, and the popover shows the full names.
+- [ ] At desktop width, with two long-named workers, every name and count in the strip and every later fact is fully
+      visible.
 - [ ] `nw queue watch`, the campaign timeline and `nw campaign show` show the machine name where they showed "local",
       and a one-machine campaign's timeline and show name no place.
 - [ ] The out-of-memory park text and the remote gate findings and notices follow the rule of *Design*.
@@ -126,10 +133,13 @@ lets them wrap. On a desktop the strip shows full names and may wrap as other lo
   of every `nw gate` command; stored `local` values unchanged.
 - **Page tests:** extend `tests/test_dashboard_layout.py` (no second marker): render the home page with no worker and
   with two long-named workers, at desktop and phone width, and check the strip, popover and running item texts, the
-  ellipsis, the visible counts and no sideways scroll.
+  ellipsis, the visible counts and no sideways scroll. At desktop width, check that each name and count in the strip and
+  every later fact lies inside the strip's visible box, since hidden overflow passes a scroll check.
 - **Existing tests updated for the new words:** `tests/test_agentic_watch_idle_cost.py`,
   `tests/test_agentic_queue_visibility.py`, `tests/test_gates_placement_reason.py`, `tests/test_gate_jobs.py`,
-  `tests/test_gate_docs.py`, and `tests/test_remote_gates.py` if an assertion reads a changed text.
+  `tests/test_gate_docs.py`, `tests/test_remote_gates.py` if an assertion reads a changed text, and
+  `tests/js/page_logic.test.js` (it asserts `checks: laptop 1/2`, `checks: laptop 2/2 server 5/7` and
+  `This laptop2 of 2`), run through `tests/test_dashboard_page_logic.py`.
 - **Test tiers:** `python3 tools/test_tiers.py --check` exits 0.
 - **Regression guard:** the project's gates pass.
 
