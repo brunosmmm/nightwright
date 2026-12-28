@@ -292,3 +292,24 @@ def test_verify_from_a_linked_worktree_reads_other_repos(store, tmp_path, monkey
         data = json.loads(r.output)
         assert data["path"].endswith("0001-s.md") and data["ok"] is False
         assert "boardwright/SPEC-0002" in _checks(data)["epic_children"]["detail"]
+
+
+def test_verify_in_another_projects_checkout_reads_other_repos(store, monkeypatch):
+    """The foreign-scope path: the epic is boardwright's, its child a Meta-Tools spec."""
+    board_specs = store.board / "docs" / "specs"
+    epic = store.spec("SPEC-0007", where=board_specs, kind="epic", status="done", body=PLAN)
+    store.spec("SPEC-0008", status="accepted", parent="boardwright/SPEC-0007", body=LEFT)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(store.board)], check=True,
+                   capture_output=True)
+    monkeypatch.delenv("NW_CAMPAIGN", raising=False)
+    monkeypatch.chdir(store.board)
+
+    report = verify_spec(store.cfg, "SPEC-0007")
+
+    assert report["path"] == str(epic.resolve()) and report["ok"] is False
+    checks = _checks(report)
+    assert checks["epic_children"]["status"] == "fail"
+    assert checks["epic_children"]["detail"] == "unfinished children: Meta-Tools/SPEC-0008=accepted"
+    assert checks["epic_remainders"]["status"] == "fail"
+    assert "Meta-Tools/SPEC-0008: - Later — the rest" in checks["epic_remainders"]["detail"]
+    assert "epic_repos" not in checks

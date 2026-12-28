@@ -214,7 +214,8 @@ close audit names it; and an idea's `:SPEC:` is looked up in the specs of the id
 - AC2: `tests/test_verify.py::test_verify_tally_counts_other_repo_children`,
   `::test_verify_epic_with_other_repo_children_only`
 - AC3: `tests/test_verify.py::test_verify_epic_repos_names_what_was_not_read`
-- AC4: `tests/test_verify.py::test_verify_from_a_linked_worktree_reads_other_repos`
+- AC4: `tests/test_verify.py::test_verify_from_a_linked_worktree_reads_other_repos` (the foreign-scope path of
+  `verify_spec`: `::test_verify_in_another_projects_checkout_reads_other_repos`)
 - AC5: `tests/test_agentic_close.py::test_spec_dod_counts_other_repos`,
   `::test_spec_dod_names_unreadable_projects_only_when_it_fails`,
   `::test_close_passes_its_config_to_spec_dod`
