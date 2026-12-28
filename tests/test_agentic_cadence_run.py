@@ -399,7 +399,8 @@ def scan(cw, monkeypatch):
         (p, job, kw.get("reason"))) or {"project": p, "job": job, "ok": True, "sha": "s",
                                         "interrupted": False, "error": None,
                                         "deferred": False})
-    ctx = SimpleNamespace(cfg=cw["cfg"], stop=threading.Event())
+    ctx = SimpleNamespace(cfg=cw["cfg"], stop=threading.Event(),
+                          hold_config=lambda project, error: False)    # not stale
     pool = Q.StepPool()
     yield cw, ctx, pool, started
     pool.shutdown()
@@ -575,7 +576,8 @@ def test_red_main_step_visits_a_cadence_project_without_sentinel_state(cw, monke
     acts = []
     monkeypatch.setattr(Q, "_red_act", lambda ctx, pool, report, project, pcfg, red, action,
                         why, own: acts.append((project, action)))
-    ctx = SimpleNamespace(cfg=cfg, stop=threading.Event(), progress=lambda: None)
+    ctx = SimpleNamespace(cfg=cfg, stop=threading.Event(), progress=lambda: None,
+                          hold_config=lambda project, error: False)    # not stale
     Q._red_main_step(ctx, Q.StepPool(), Q.TickReport(), own=True)
     assert acts == [(PROJECT, "open_fixforward")]
     # a project whose config fails to load is skipped

@@ -914,6 +914,21 @@ def test_a_stale_runner_holds_a_queued_campaign(tmp_path, monkeypatch):
     assert held["to_sha"] == _git(pool.watch_root, "rev-parse", "HEAD")
 
 
+def test_a_stale_runner_holds_on_an_unreadable_config(tmp_path, monkeypatch):
+    _repo, cfg, cid = _queued(tmp_path, monkeypatch)
+    pool = _stale_pool(tmp_path)
+
+    def unreadable(cfg, project):
+        raise PermissionError("project.yaml: permission denied")
+
+    monkeypatch.setattr(Q.P, "project_config", unreadable)
+    Q.tick(cfg, pool=pool)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "QUEUED" and not st.get("park")
+    held, = _records(cfg, "config_stale_hold")
+    assert "permission denied" in held["error"]
+
+
 def test_a_newer_head_journals_the_hold_again(tmp_path, monkeypatch):
     repo, cfg, _cid = _queued(tmp_path, monkeypatch)
     pool = _stale_pool(tmp_path)

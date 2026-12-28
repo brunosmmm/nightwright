@@ -2795,12 +2795,16 @@ class _Ctx:
                     error=" ".join(str(error).split())[:500])
         return True
 
-    def config_held(self, project) -> bool:
-        """SPEC-0851: whether `project` is held: its config does not load on a stale runner."""
+    def config_held(self, state) -> bool:
+        """SPEC-0851: whether the project of `state` (a whole campaign state) is held: its config
+        does not load on a stale runner. A config this tick already loaded is not asked again."""
+        name = state.get("project")
+        if name in self._projects:
+            return False
         try:
-            self.project({"project": project})
+            self.project(state)
         except (ValueError, OSError) as e:
-            return self.hold_config(project, e)
+            return self.hold_config(name, e)
         return False
 
 
@@ -9060,7 +9064,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     # SPEC-0851: the campaigns of a held project (its config does not load, the runner is behind
     # its own code): nothing admits, opens, resumes or plans them until the re-exec
     listed = store.list_campaigns(cfg)
-    held_projects = {p for p in {s.get("project") for s in listed} if ctx.config_held(p)}
+    held_projects = {p for p, s in {s.get("project"): s for s in listed}.items()
+                     if ctx.config_held(s)}
     held = {s["id"] for s in listed if s.get("project") in held_projects}
 
     # 0a. parks the queue decided itself (SPEC-0302): write their `wait` record, resume the due

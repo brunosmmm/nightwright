@@ -149,13 +149,18 @@ picture: none
 
 ### Test record (2026-12-28)
 
-- `uv run pytest -q tests/test_agentic_reexec.py`: 87 passed (the existing park and recovery tests
+- `uv run pytest -q` on `tests/test_agentic_reexec.py`, `test_campaign_hold.py`,
+  `test_agentic_cadence_run.py`, `test_agentic_sentinel.py`, `test_redmain.py` and
+  `test_gate_update_wait.py`: all passed (the existing tests of `test_agentic_reexec.py`
   unchanged). `python3 tools/test_tiers.py --check` exits 0.
+- Two `SimpleNamespace` tick contexts in `test_agentic_cadence_run.py` gained
+  `hold_config` (not stale); no assertion changed.
 - Mutation check: with the tick's held set, the single-step hold, the fan-out hold or the
   sentinel / cadence / red-main hold removed, the matching new tests fail.
 - The affected tests are left to the queue's gates.
 - AC1: `tests/test_agentic_reexec.py::test_a_stale_runner_holds_a_queued_campaign`,
-  `tests/test_agentic_reexec.py::test_a_newer_head_journals_the_hold_again`
+  `tests/test_agentic_reexec.py::test_a_newer_head_journals_the_hold_again`,
+  `tests/test_agentic_reexec.py::test_a_stale_runner_holds_on_an_unreadable_config`
 - AC2: `tests/test_agentic_reexec.py::test_a_stale_runner_leaves_a_started_campaign_as_it_is`,
   `tests/test_agentic_reexec.py::test_a_held_campaign_is_not_expired_or_queued_behind_a_close`,
   `tests/test_agentic_reexec.py::test_a_held_park_is_not_auto_resumed_or_given_up`
@@ -173,7 +178,8 @@ picture: none
 ### As shipped (2026-12-28)
 
 - As designed, in `queue.py`: `_stale_head`, `_Ctx.hold_config` / `_Ctx.config_held`, and a held
-  set computed once per tick after step 0.
+  set computed once per tick after step 0. A project whose config this tick already loaded is
+  not asked again. An unreadable file (`OSError`) holds like a config that does not validate.
 - The held set also keeps those campaigns out of the auto-resume step, the park judge's automatic
   apply, the gate start selection (an exclusive marker does not expire) and the close train (no
   `queued_behind`).
