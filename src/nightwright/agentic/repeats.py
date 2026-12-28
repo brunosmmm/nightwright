@@ -8,13 +8,18 @@ queued at default priority. A marker (`nwrep:<hex>`) deduplicates, a project get
 
 `<agentic_dir>/repeats.json` (`nw.repeats.v1`, replaced atomically under `repeats.lock`) holds the
 markers, the `filed` record the daily limit is counted from, and `since`, the first pass: no test
-failure before it counts (SPEC-0748)."""
+failure before it counts (SPEC-0748).
+
+Failing tests of one file have one cause, and so one bug, when their campaigns overlap and the
+errors read from their gate logs are not clearly different (SPEC-0826)."""
 from __future__ import annotations
 
 import datetime as dt
 import hashlib
 import json
 import logging
+import os
+import re
 import statistics
 from pathlib import Path
 
@@ -41,7 +46,19 @@ STAGE_RATIO = 2
 STAGE_RISE_S = 60
 DAILY_MAX = 3
 EVIDENCE_SAMPLES = 10
+LOG_MAX = 20 * 1024 * 1024  # of a larger gate log only the end is read
+ERRORS_MAX = 10             # `- error:` lines written at once
+ERROR_CHARS = 200
 _TEST_LINE = "- test: "
+_ERROR_LINE = "- error: "
+_CAMPAIGN_LINE = re.compile(r"^- (\S+): \d{4}-\d\d-\d\dT[^,]*, gate [^,]*, (?:failed|flaky), log ",
+                            re.MULTILINE)
+# a pytest section header; the lookahead leaves out the traceback's `_ _ _` separators
+_HEADER = re.compile(r"^_+ (?![_ ]+$)(.+?) _+$")
+_RULE = re.compile(r"^=+ .* =+$")
+_PHASE = re.compile(r"^ERROR at (?:setup|teardown) of ")
+_ADDRESS = re.compile(r"0x[0-9a-fA-F]+")
+_ABS_PATH = re.compile(r"""(?<![\w.<~/-])/[^\s/'"`:,;()\[\]{}<>]+(?:/[^\s/'"`:,;()\[\]{}<>]*)*""")
 
 log = logging.getLogger("repeats")
 
@@ -125,6 +142,71 @@ def _one_line(text) -> str:
     return " ".join(str(text).split())
 
 
+def _values(text: str, prefix: str) -> list[str]:
+    """What follows `prefix` on the lines of a Summary that start with it."""
+    return [line[len(prefix):].strip() for line in text.splitlines() if line.startswith(prefix)]
+
+
+def _file_of(test: str) -> str:
+    return test.split("::", 1)[0]
+
+
+# ---- error texts ---------------------------------------------------------------------------------
+
+def _normalize(text: str) -> str:
+    """An error line without what differs between two runs of one failure."""
+    text = _ABS_PATH.sub("<path>", _ADDRESS.sub("<addr>", _one_line(text)))
+    return re.sub(r"\d+", "<n>", text)[:ERROR_CHARS].rstrip()
+
+
+def _log_errors(path: str, cache: dict) -> dict:
+    """`{section name: {error text}}` of one gate log, read once per pass; empty when the log
+    cannot be read or is not pytest output."""
+    if path in cache:
+        return cache[path]
+    out = cache[path] = {}
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - LOG_MAX))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return out
+    name = None
+    for line in text.split("\n"):
+        line = line.rstrip()
+        header = _HEADER.match(line)
+        if header:
+            name = _PHASE.sub("", header[1])
+        elif _RULE.match(line):
+            name = None
+        elif name and line.startswith("E "):
+            error = _normalize(line[1:])
+            if error:
+                out.setdefault(name, set()).add(error)
+                name = None                  # only the first one of a section
+    return out
+
+
+def _error_texts(test: str, failures: list, cache: dict) -> set:
+    """The error texts of `test` in `failures`, each from its first log that has one."""
+    # the name in the header: `Class.method[params]`
+    head, bracket, params = test.partition("::")[2].partition("[")
+    name = head.replace("::", ".") + bracket + params
+    out: set = set()
+    for failure in failures:
+        for path in failure["logs"]:
+            found = _log_errors(path, cache).get(name)
+            if found:
+                out |= found
+                break
+    return out
+
+
+def _same_errors(a: set, b: set) -> bool:
+    """Not clearly different: a side has no error text, or a text is common to both."""
+    return not a or not b or bool(a & b)
+
+
 # ---- ledgers -------------------------------------------------------------------------------------
 
 def _campaigns(cfg, now) -> dict:
@@ -189,10 +271,14 @@ def _test_failures(cfg, rows) -> dict:
                     and passed[result.get("name")] > when else set()
                 for test in (failed | flaky) - own:
                     log_file = result.get("log")
+                    retries = [a.get("log") for a in result.get("attempts") or []
+                               if isinstance(a, dict) and test in (a.get("failing") or [])]
                     out.setdefault(test, {}).setdefault(cid, []).append({
                         "at": when, "gate": event.get("gate_seq"),
                         "how": "flaky" if test in flaky else "failed",
-                        "log": str(store.campaign_dir(cfg, cid) / log_file) if log_file else "-"})
+                        "log": str(store.campaign_dir(cfg, cid) / log_file) if log_file else "-",
+                        "logs": list(dict.fromkeys(str(store.campaign_dir(cfg, cid) / p)
+                                                   for p in [log_file, *retries] if p))})
     for by_cid in out.values():
         for found in by_cid.values():
             found.sort(key=lambda e: e["at"])
@@ -279,15 +365,15 @@ def _today(now) -> str:
     return now.astimezone().date().isoformat()
 
 
-def _open_repeat_ideas(cfg, ideas: dict) -> dict:
-    """`{(project, test): idea id}` from the Summaries of the open `nwrep:` ideas."""
+def _open_repeat_bugs(cfg, ideas: dict) -> dict:
+    """`{idea id: (project, Summary)}` of the open `nwrep:` ideas that list tests."""
     out: dict = {}
     for iid, task in ideas.items():
         if task.is_done or PREFIX not in (task.heading or ""):
             continue
-        for line in EX.read_idea_enrichment(cfg, task)["summary"].splitlines():
-            if line.startswith(_TEST_LINE):
-                out[(task.properties.get("PROJECT"), line[len(_TEST_LINE):].strip())] = iid
+        text = EX.read_idea_enrichment(cfg, task)["summary"]
+        if _values(text, _TEST_LINE):
+            out[iid] = (task.properties.get("PROJECT"), text)
     return out
 
 
@@ -302,34 +388,113 @@ def _adopt(doc: dict, mark: str, project, idea_id, ideas: dict, now) -> None:
 
 # ---- candidates ----------------------------------------------------------------------------------
 
-def _test_candidates(cfg, doc: dict, project, rows, red: set, ideas: dict, listed: dict,
-                     now) -> list[dict]:
-    qualifying = {}
-    for test, by_cid in _test_failures(cfg, rows).items():
+def _gate_lines(by_cid: dict) -> list[str]:
+    return ["Latest failing gate per campaign:",
+            *(f"- {cid}: {ev['at'].isoformat(timespec='seconds')}, gate {ev['gate']}, "
+              f"{ev['how']}, log {ev['log']}" for cid, ev in sorted(by_cid.items()))]
+
+
+def _matching_bug(project, test: str, campaigns: dict, errors: set, bugs: dict, failures: dict,
+                  cache: dict, now) -> str | None:
+    """The lowest-numbered open repeat bug of `project` with the file and cause of `test`."""
+    by_line = {_one_line(t): t for t in failures}
+    for iid in sorted(bugs, key=lambda i: [int(n) for n in re.findall(r"\d+", i)]):
+        owner, text = bugs[iid]
+        tests = [t for t in _values(text, _TEST_LINE) if _file_of(t) == _file_of(test)]
+        if owner != project or not tests:
+            continue
+        seen = set(_CAMPAIGN_LINE.findall(text))
+        texts = set(_values(text, _ERROR_LINE))
+        for name in filter(by_line.__contains__, tests):
+            for cid, found in failures[by_line[name]].items():
+                window = [e for e in found if now - WINDOW < e["at"] <= now]
+                if window:
+                    seen.add(cid)
+                    texts |= _error_texts(by_line[name], window, cache)
+        if seen & campaigns.keys() and _same_errors(errors, texts):
+            return iid
+    return None
+
+
+def _add_to_bug(cfg, doc: dict, project, idea_id: str, test: str, by_cid: dict, errors: set,
+                now) -> str:
+    """Append `test` to the Summary of an open bug and mark it; the new Summary."""
+    old = EX.read_idea_enrichment(cfg, EX.resolve_selector(cfg, idea_id))["summary"]
+    new = sorted(errors - set(_values(old, _ERROR_LINE)))[:ERRORS_MAX]
+    lines = [old, "",
+             f"Added {store.now_iso(now)}: this test has the same cause.",
+             _TEST_LINE + _one_line(test),
+             *(_ERROR_LINE + e for e in new),
+             "", *_gate_lines(by_cid)]
+    text = "\n".join(lines)
+    # no org markup conversion, as in `_file`
+    EX.set_summary(cfg, idea_id, text, apply_markup=False)
+    campaign = next((m["campaign"] for m in doc["markers"].values()
+                     if m.get("idea_id") == idea_id and m.get("campaign")), None)
+    _entry(doc, marker(project, "test", test), project).update(
+        idea_id=idea_id, filed_at=store.now_iso(now), campaign=campaign)
+    _save(cfg, doc)
+    return text
+
+
+def _by_cause(tests: list, campaigns: dict, errors: dict) -> list[list[str]]:
+    """The sorted `tests` of one file in groups of one cause."""
+    groups = [[t] for t in tests]
+    i = 0
+    while i < len(groups):
+        for j in range(i + 1, len(groups)):
+            pairs = [(a, b) for a in groups[i] for b in groups[j]]
+            if any(campaigns[a].keys() & campaigns[b].keys() for a, b in pairs) \
+                    and all(_same_errors(errors[a], errors[b]) for a, b in pairs):
+                groups[i] = sorted(groups[i] + groups.pop(j))
+                break
+        else:
+            i += 1
+    return groups
+
+
+def _test_candidates(cfg, doc: dict, project, rows, red: set, ideas: dict, bugs: dict,
+                     cache: dict, now) -> list[dict]:
+    """The new test bugs of one project. A test with the cause of an open bug is added to that
+    bug here, and `bugs` is updated."""
+    qualifying, errors = {}, {}
+    failures = _test_failures(cfg, rows)
+    listed = {test: iid for iid, (owner, text) in bugs.items() if owner == project
+              for test in _values(text, _TEST_LINE)}
+    for test, by_cid in failures.items():
         if test in red:
             continue
         mark = marker(project, "test", test)
         cutoff = _at(_latest(doc.get("since"), (doc["markers"].get(mark) or {}).get("cutoff")))
-        recent = {}
+        recent, counted = {}, []
         for cid, found in by_cid.items():
             kept = [e for e in found if now - WINDOW < e["at"] <= now
                     and (cutoff is None or e["at"] > cutoff)]
             if kept:
                 recent[cid] = kept[-1]
+                counted += kept
         if len(recent) < TEST_CAMPAIGNS or (doc["markers"].get(mark) or {}).get("idea_id"):
             continue
-        found_id = listed.get((project, _one_line(test))) \
-            or FU.find_marker(cfg, mark, open_only=True)
+        found_id = listed.get(_one_line(test)) or FU.find_marker(cfg, mark, open_only=True)
         if found_id:
             _adopt(doc, mark, project, found_id, ideas, now)
             continue
         qualifying[test] = recent
-    groups: dict = {}
+        errors[test] = _error_texts(test, counted, cache)
+    files: dict = {}
     for test in sorted(qualifying):
-        key = (test.split("::", 1)[0], frozenset(qualifying[test]))
-        groups.setdefault(key, []).append(test)
+        iid = _matching_bug(project, test, qualifying[test], errors[test], bugs, failures, cache,
+                            now)
+        if iid is None:
+            files.setdefault(_file_of(test), []).append(test)
+            continue
+        try:
+            bugs[iid] = (project, _add_to_bug(cfg, doc, project, iid, test, qualifying[test],
+                                              errors[test], now))
+        except (Exception, SystemExit):                      # noqa: BLE001 - a later pass retries
+            log.exception("could not add %s to %s", test, iid)
     out = []
-    for tests in groups.values():
+    for tests in (g for found in files.values() for g in _by_cause(found, qualifying, errors)):
         by_cid: dict = {}
         for test in tests:
             for cid, ev in qualifying[test].items():
@@ -338,9 +503,9 @@ def _test_candidates(cfg, doc: dict, project, rows, red: set, ideas: dict, liste
         more = f" (+{len(tests) - 1} more)" if len(tests) > 1 else ""
         lines = ["These tests failed or flaked in several campaigns.", ""]
         lines += [_TEST_LINE + _one_line(t) for t in tests]
-        lines += ["", "Latest failing gate per campaign:"]
-        lines += [f"- {cid}: {ev['at'].isoformat(timespec='seconds')}, gate {ev['gate']}, "
-                  f"{ev['how']}, log {ev['log']}" for cid, ev in sorted(by_cid.items())]
+        texts = set().union(*(errors[t] for t in tests))
+        lines += [_ERROR_LINE + e for e in sorted(texts)[:ERRORS_MAX]]
+        lines += ["", *_gate_lines(by_cid)]
         first = marker(project, "test", tests[0])
         out.append({
             "order": (0, -len(by_cid), -max(e["at"] for e in by_cid.values()).timestamp(),
@@ -452,7 +617,8 @@ def _pass(cfg, now) -> None:
         _save(cfg, doc)                      # a pass that raises still waits its turn
         ideas = {(t.properties.get("ID") or t.id): t for t in Q._ideas(cfg)}
         _close_markers(doc, ideas, now)
-        listed = _open_repeat_ideas(cfg, ideas)
+        bugs = _open_repeat_bugs(cfg, ideas)
+        logs: dict = {}                      # gate log -> its errors, read once per pass
         projects = _campaigns(cfg, now)
         marked = {str(m["project"]) for m in doc["markers"].values() if m.get("red") is not None}
         candidates = []
@@ -460,7 +626,7 @@ def _pass(cfg, now) -> None:
             rows = projects.get(project, [])
             red = _red(cfg, doc, project, now)
             candidates += [(project, c) for c in _test_candidates(
-                cfg, doc, project, rows, red, ideas, listed, now)]
+                cfg, doc, project, rows, red, ideas, bugs, logs, now)]
             candidates += [(project, c)
                            for c in _stage_candidates(cfg, doc, project, rows, ideas, now)]
         _prune(doc, now)

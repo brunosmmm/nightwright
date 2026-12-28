@@ -5,6 +5,8 @@ import itertools
 import json
 import os
 import shutil
+import subprocess
+import sys
 
 import pytest
 
@@ -191,7 +193,7 @@ def test_one_file_same_campaigns_is_one_idea(env):
     assert len(ideas(cfg)) == 1
 
 
-def test_same_file_with_other_campaigns_is_another_idea(env):
+def test_same_file_with_no_shared_campaign_is_another_idea(env):
     cfg, _ = env
     two_failures(cfg, "tests/test_a.py::test_a")
     two_failures(cfg, "tests/test_a.py::test_b")
@@ -327,6 +329,368 @@ def test_red_episode_cuts_at_closed_at(env, seen_open):
     fail(cfg, ago(hours=1), T)
     R.tick(cfg, now=later(minutes=16))
     assert len(ideas(cfg)) == 1
+
+
+# ---- one cause, one bug (SPEC-0826) --------------------------------------------------------------
+
+SCOUT = "thread still running after 60s"
+A, B, C_ = (f"tests/test_a.py::test_{n}" for n in "abc")
+
+
+def section(test, *errors, phase="setup"):
+    """A pytest section of `test` with one `E ` line per error."""
+    name = test.split("::", 1)[1].replace("::", ".")
+    title = name if phase == "call" else f"ERROR at {phase} of {name}"
+    return "".join([f"_________ {title} _________\n", "    def x():\n",
+                    *(f"E   {e}\n" for e in errors), "_ _ _ _ _ _\n", "t.py:1: Error\n"])
+
+
+def write_log(cfg, cid, rel, text):
+    path = S.campaign_dir(cfg, cid) / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def failed(cfg, cid, at, errors, *, project=P):
+    """One gate of campaign `cid` in which `errors` (`{test: error text or None}`) failed."""
+    seq = next(_seq)
+    ledger(cfg, [gate(at, list(errors), seq=seq)], cid=cid, project=project)
+    write_log(cfg, cid, f"gates/{seq:03d}-test.log",
+              "".join(section(t, e) for t, e in errors.items() if e is not None))
+
+
+def both(cfg, errors, cids=("X-1", "X-2"), *, at=None, **kw):
+    for cid, days in zip(cids, (2, 1)):
+        failed(cfg, cid, at or ago(days=days), errors, **kw)
+
+
+def listed_tests(cfg):
+    """The `- test:` lines of each repeat bug."""
+    return sorted(R._values(summary(cfg, i), "- test: ") for i in ideas(cfg))
+
+
+def error_lines(cfg, idea):
+    return R._values(summary(cfg, idea), "- error: ")
+
+
+SETS = {
+    "2007": "1736 1795 1833 1852 1853 1879 1887 1894 1908 1930 1943 1967 1984",
+    "2008": "1736 1795 1833 1852 1853 1879 1887 1894 1908 1930 1936 1943 1984",
+    "2009": "1736 1846 1852 1879 1887 1894 1895 1908 1930 1943 1967 2003",
+}
+
+
+@pytest.mark.parametrize("logs", [True, False])
+def test_replay_of_one_cause_in_four_tests_is_one_bug(env, logs):
+    cfg, _ = env
+    sets = dict(zip(("a", "b", "c", "d"), ("2007", "2007", "2008", "2009")))
+    tests = {f"tests/test_order_scout_integration.py::test_{n}": set(SETS[k].split())
+             for n, k in sets.items()}
+    for hours, number in enumerate(sorted(set().union(*tests.values())), 1):
+        errors = {t: f"AssertionError: {SCOUT}" for t, have in tests.items() if number in have}
+        if logs:
+            failed(cfg, f"C-{number}", ago(hours=hours), errors)
+        else:
+            fail(cfg, ago(hours=hours), *errors, cid=f"C-{number}")
+    R.tick(cfg, now=NOW)
+    [idea] = ideas(cfg)
+    assert listed_tests(cfg) == [sorted(tests)]
+    assert error_lines(cfg, idea) == (
+        ["AssertionError: thread still running after <n>s"] if logs else [])
+    assert len(campaigns(cfg)) == 1
+
+
+@pytest.mark.parametrize("first,second,bugs", [
+    ("AssertionError: assert False", "KeyError: 'b'", 2),
+    ("Boom: 3 of 10 at 0x7f1a in /tmp/pytest-1/x.py", "Boom: 4 of 7 at 0xbeef in /home/u/y", 1)])
+def test_errors_decide_between_overlapping_tests(env, first, second, bugs):
+    cfg, _ = env
+    failed(cfg, "X-1", ago(days=3), {A: first})
+    failed(cfg, "X-2", ago(days=2), {A: first, B: second})       # one campaign shared
+    failed(cfg, "X-3", ago(days=1), {B: second})
+    R.tick(cfg, now=NOW)
+    assert len(ideas(cfg)) == bugs
+    if bugs == 1:
+        assert error_lines(cfg, ideas(cfg)[0]) == ["Boom: <n> of <n> at <addr> in <path>"]
+
+
+def test_other_files_stay_separate(env):
+    cfg, _ = env
+    both(cfg, {"tests/test_a.py::t": "Boom", "tests/test_b.py::t": "Boom"})
+    R.tick(cfg, now=NOW)
+    assert listed_tests(cfg) == [["tests/test_a.py::t"], ["tests/test_b.py::t"]]
+
+
+@pytest.mark.parametrize("errors,groups", [
+    ((None, "X", "Y"), [[A, B], [C_]]),
+    (("X", None, "Y"), [[A, B], [C_]]),
+    (("X", "Y", None), [[A, C_], [B]])])
+def test_a_test_without_error_text_does_not_join_two_causes(env, errors, groups):
+    cfg, _ = env
+    both(cfg, dict(zip((A, B, C_), errors)))
+    R.tick(cfg, now=NOW)
+    assert listed_tests(cfg) == groups
+
+
+def test_tests_join_through_a_third(env):
+    cfg, _ = env
+    both(cfg, {A: "Boom"}, ("X-1", "X-2"))
+    both(cfg, {C_: "Boom"}, ("X-3", "X-4"))
+    both(cfg, {B: "Boom"}, ("X-1", "X-3"))            # shares one with each of the others
+    R.tick(cfg, now=NOW)
+    assert listed_tests(cfg) == [[A, B, C_]]
+
+
+def test_new_bug_lists_the_errors_of_all_failures(env):
+    cfg, _ = env
+    failed(cfg, "X-1", ago(days=3), {A: "Zed"})          # not the latest of its campaign
+    failed(cfg, "X-1", ago(days=2), {A: "Mid"})
+    failed(cfg, "X-2", ago(days=1), {A: "Mid", B: "Mid"})
+    failed(cfg, "X-3", ago(days=1), {B: "Ab " + "x" * 300})
+    R.tick(cfg, now=NOW)
+    [idea] = ideas(cfg)
+    assert error_lines(cfg, idea) == [("Ab " + "x" * 300)[:200], "Mid", "Zed"]
+
+
+def test_new_bug_lists_at_most_ten_errors(env):
+    cfg, _ = env
+    words = [f"Error{c}" for c in "abcdefghijkl"]
+    both(cfg, {f"tests/test_a.py::test_{w}": None for w in words})
+    for word in words:
+        failed(cfg, "X-1", ago(hours=1), {f"tests/test_a.py::test_{word}": "Common"})
+        failed(cfg, "X-1", ago(hours=1), {f"tests/test_a.py::test_{word}": word})
+    R.tick(cfg, now=NOW)
+    [idea] = ideas(cfg)
+    assert error_lines(cfg, idea) == ["Common", *words[:9]]
+
+
+def open_bug(cfg, *, errors="Boom"):
+    """A filed and queued bug for `A`, failed in X-1 and X-2."""
+    both(cfg, {A: errors})
+    R.tick(cfg, now=NOW)
+    [idea] = ideas(cfg)
+    return idea
+
+
+def test_a_later_test_is_added_to_the_open_bug(env):
+    cfg, _ = env
+    idea = open_bug(cfg)
+    for name in "de":                                    # the daily limit is now reached
+        two_failures(cfg, f"tests/test_{name}.py::t")
+    R.tick(cfg, now=later(minutes=16))
+    assert len(ideas(cfg)) == 3 and len(campaigns(cfg)) == 3
+    iid = idea.properties["ID"]
+    [bug] = [i for i in ideas(cfg) if i.properties["ID"] == iid]
+    old = summary(cfg, bug)
+    queued = state_doc(cfg)["markers"][R.marker(P, "test", A)]["campaign"]
+    failed(cfg, "X-2", later(minutes=20), {B: "Boom"})
+    failed(cfg, "X-2", later(minutes=21), {B: "Other"})
+    failed(cfg, "X-9", later(minutes=22), {B: "Boom"})
+    now = later(minutes=32)
+    R.tick(cfg, now=now)
+    assert len(ideas(cfg)) == 3 and len(campaigns(cfg)) == 3
+    [bug] = [i for i in ideas(cfg) if i.properties["ID"] == iid]
+    text = summary(cfg, bug)
+    assert text.startswith(old + "\n\n")
+    added = text[len(old):].strip().splitlines()
+    assert added[0] == f"Added {S.now_iso(now)}: this test has the same cause."
+    assert added[1:5] == [f"- test: {B}", "- error: Other", "",
+                          "Latest failing gate per campaign:"]
+    assert added[5].startswith(f"- X-2: {later(minutes=21).isoformat()}, gate ")
+    assert added[6].startswith(f"- X-9: {later(minutes=22).isoformat()}, gate ")
+    assert len(added) == 7
+    doc = state_doc(cfg)
+    assert doc["markers"][R.marker(P, "test", B)] == {
+        "project": P, "idea_id": iid, "filed_at": S.now_iso(now), "campaign": queued,
+        "cutoff": None}
+    assert len(doc["filed"]) == 3
+    R.tick(cfg, now=later(minutes=48))
+    assert summary(cfg, bug) == text and len(ideas(cfg)) == 3
+
+
+def test_an_added_test_is_part_of_the_bug_for_the_next_one(env):
+    cfg, _ = env
+    open_bug(cfg)
+    both(cfg, {B: "Boom"}, ("X-2", "X-3"), at=ago(hours=1))
+    both(cfg, {C_: "Boom"}, ("X-3", "X-4"), at=ago(hours=1))     # shares none with `A`
+    R.tick(cfg, now=later(minutes=16))
+    assert listed_tests(cfg) == [[A, B, C_]]
+
+
+def test_the_lowest_numbered_of_two_matching_bugs_gets_the_test(env):
+    cfg, _ = env
+    both(cfg, {A: "Boom", B: "Other"})
+    R.tick(cfg, now=NOW)
+    first, second = sorted(ideas(cfg), key=lambda i: int(i.properties["ID"].split("-")[1]))
+    first_id, second_id = first.properties["ID"], second.properties["ID"]
+    both(cfg, {C_: None}, at=ago(hours=1))
+    R.tick(cfg, now=later(minutes=16))
+    marks = state_doc(cfg)["markers"]
+    assert marks[R.marker(P, "test", C_)]["idea_id"] == first_id != second_id
+
+
+@pytest.mark.parametrize("lost", ["error_lines", "state"])
+@pytest.mark.parametrize("error,bugs", [("Boom", 1), ("Other", 2)])
+def test_an_old_bug_is_compared_by_its_logs(env, lost, error, bugs):
+    cfg, _ = env
+    idea = open_bug(cfg)
+    [queued] = campaigns(cfg)
+    if lost == "error_lines":                            # filed before this spec
+        text = "\n".join(ln for ln in summary(cfg, idea).splitlines()
+                         if not ln.startswith("- error: "))
+        EX.set_summary(cfg, idea.properties["ID"], text, apply_markup=False)
+        assert error_lines(cfg, ideas(cfg)[0]) == []
+    else:
+        R.path(cfg).unlink()
+        R.tick(cfg, now=later(minutes=16))               # sets `since`
+    both(cfg, {B: error}, at=later(minutes=20))
+    R.tick(cfg, now=later(minutes=32))
+    assert len(ideas(cfg)) == bugs
+    assert listed_tests(cfg) == ([[A, B]] if bugs == 1 else [[A], [B]])
+    if bugs == 1:
+        assert state_doc(cfg)["markers"][R.marker(P, "test", B)]["campaign"] == queued["id"]
+        assert len(campaigns(cfg)) == 1
+
+
+@pytest.mark.parametrize("source", ["summary_lines", "window_failures"])
+def test_the_campaigns_of_an_open_bug(env, source):
+    cfg, _ = env
+    open_bug(cfg)
+    if source == "summary_lines":                       # `A`'s failures left the window
+        now = later(days=9)
+        both(cfg, {B: "Boom"}, at=later(days=8))
+    else:                                               # campaigns the Summary does not have
+        now = later(minutes=16)
+        failed(cfg, "X-7", ago(hours=1), {A: "Boom", B: "Boom"})
+        failed(cfg, "X-8", ago(hours=1), {B: "Boom"})
+    R.tick(cfg, now=now)
+    assert listed_tests(cfg) == [[A, B]]
+
+
+@pytest.mark.parametrize("case", ["other_error", "no_shared_campaign", "other_file",
+                                  "other_project", "closed"])
+def test_cases_that_do_not_join_the_open_bug(env, case):
+    cfg, _ = env
+    idea = open_bug(cfg)
+    old = summary(cfg, idea)
+    test = "tests/test_b.py::t" if case == "other_file" else B
+    if case == "closed":
+        close(cfg, idea.properties["ID"])
+    both(cfg, {test: "Other" if case == "other_error" else "Boom"},
+         ("Y-1", "Y-2") if case in ("no_shared_campaign", "other_project") else ("X-1", "X-2"),
+         at=ago(hours=1), project="Other" if case == "other_project" else P)
+    R.tick(cfg, now=later(minutes=16))
+    first, new = ideas(cfg)
+    assert summary(cfg, first) == old
+    assert R._values(summary(cfg, new), "- test: ") == [test]
+    assert state_doc(cfg)["markers"][R.marker(new.properties["PROJECT"], "test", test)][
+        "idea_id"] == new.properties["ID"]
+
+
+def test_a_failed_summary_write_is_retried(env, monkeypatch):
+    cfg, _ = env
+    idea = open_bug(cfg)
+    old = summary(cfg, idea)
+    both(cfg, {B: "Boom", "tests/test_b.py::t": "Boom"}, at=ago(hours=1))
+    real = EX.set_summary
+
+    def refuse(c, selector, text, **kw):
+        if selector == idea.properties["ID"]:
+            raise ValueError("no")
+        return real(c, selector, text, **kw)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(EX, "set_summary", refuse)
+        R.tick(cfg, now=later(minutes=16))
+    assert listed_tests(cfg) == [[A], ["tests/test_b.py::t"]]    # the pass went on
+    assert summary(cfg, ideas(cfg)[0]) == old
+    assert R.marker(P, "test", B) not in state_doc(cfg)["markers"]
+    R.tick(cfg, now=later(minutes=32))
+    assert listed_tests(cfg) == [[A, B], ["tests/test_b.py::t"]]
+
+
+PYTEST_MODULE = """\
+import pytest
+
+
+def helper():
+    raise ValueError("call boom 17")
+
+
+def test_call():
+    helper()
+
+
+@pytest.fixture
+def broken():
+    raise AssertionError("thread still running after 60s")
+
+
+def test_setup(broken):
+    pass
+
+
+class TestThing:
+    def test_method(self):
+        raise KeyError("in a class")
+"""
+
+
+def test_error_texts_of_real_pytest_output(tmp_path):
+    (tmp_path / "test_real.py").write_text(PYTEST_MODULE)
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", ".",
+         "test_real.py"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
+    assert run.returncode == 1, run.stdout + run.stderr
+    log = tmp_path / "gate.log"
+    log.write_text(run.stdout)
+
+    def texts(name):
+        return R._error_texts(f"test_real.py::{name}", [{"logs": [str(log)]}], {})
+
+    assert texts("test_call") == {"ValueError: call boom <n>"}
+    assert texts("test_setup") == {"AssertionError: thread still running after <n>s"}
+    assert texts("TestThing::test_method") == {"KeyError: 'in a class'"}
+
+
+def test_a_retry_log_gives_the_text_the_result_log_lacks(env):
+    cfg, _ = env
+    for day, cid in ((2, "X-1"), (1, "X-2")):
+        attempts = [{"failing": [B], "log": "gates/001-test.r1.log"},
+                    {"failing": [A], "log": "gates/001-test.r2.log"}]
+        ledger(cfg, [gate(ago(days=day), [A], attempts=attempts)], cid=cid)
+        write_log(cfg, cid, "gates/001-test.log", "no sections here\n")
+        write_log(cfg, cid, "gates/001-test.r1.log", section(A, "Wrong: not named"))
+        write_log(cfg, cid, "gates/001-test.r2.log", section(A, "Right: from the retry"))
+    R.tick(cfg, now=NOW)
+    [idea] = [i for i in ideas(cfg) if f"- test: {A}" in summary(cfg, i)]
+    assert error_lines(cfg, idea) == ["Right: from the retry"]
+
+
+@pytest.mark.parametrize("kind", ["missing", "directory", "not_pytest", "empty_e_line"])
+def test_a_log_without_texts(tmp_path, kind):
+    log = tmp_path / "gate.log"
+    if kind == "directory":
+        log.mkdir()
+    elif kind == "not_pytest":
+        log.write_bytes(b"\xff\xfe make: *** [all] Error 1\nE not in a section\n")
+    elif kind == "empty_e_line":
+        log.write_text("___ test_a ___\nE   \n=== short test summary info ===\nE later\n")
+    assert R._error_texts(A, [{"logs": [str(log)]}], {}) == set()
+
+
+def test_only_the_end_of_a_large_log_is_read_and_only_once(tmp_path, monkeypatch):
+    log = tmp_path / "gate.log"
+    end = section(B, "Late")
+    log.write_text(section(A, "Early") + "x\n" * 100 + end)
+    monkeypatch.setattr(R, "LOG_MAX", len(end))
+    cache: dict = {}
+    found = [{"logs": [str(log)]}]
+    assert R._error_texts(A, found, cache) == set()
+    log.unlink()
+    assert R._error_texts(B, found, cache) == {"Late"}
 
 
 # ---- stages --------------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 id: SPEC-0826
 title: The repeated-failure filer files one cause as one bug
 short_title: "One cause, one repeat bug"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -136,26 +136,26 @@ it is filed again from failures after the bug closed (SPEC-0742's `cutoff`).
 
 ## Acceptance criteria
 
-- [ ] Four tests of one file with the campaign sets of IDEA-2007 (two tests), IDEA-2008 and
+- [x] Four tests of one file with the campaign sets of IDEA-2007 (two tests), IDEA-2008 and
       IDEA-2009 and one common setup error yield one bug that lists all four tests, and one queued
       campaign; the same holds when the gate logs are missing.
-- [ ] Two tests of one file with overlapping campaigns and different errors yield two bugs. Errors
+- [x] Two tests of one file with overlapping campaigns and different errors yield two bugs. Errors
       that differ only in numbers, addresses or paths yield one.
-- [ ] Tests of different files yield separate bugs, also with equal campaigns and errors.
-- [ ] Two tests of one file with no shared campaign yield two bugs.
-- [ ] Two tests with different errors are not put in one bug by a third test that has no error text.
-- [ ] A test that qualifies while a repeat bug of its file and cause is open is appended to that
+- [x] Tests of different files yield separate bugs, also with equal campaigns and errors.
+- [x] Two tests of one file with no shared campaign yield two bugs.
+- [x] Two tests with different errors are not put in one bug by a third test that has no error text.
+- [x] A test that qualifies while a repeat bug of its file and cause is open is appended to that
       bug's Summary, with the earlier text unchanged, and gets its marker. No idea or campaign is
       added, also when the daily limit is reached, and a later pass appends nothing more.
-- [ ] The same happens for an open bug whose Summary has no `- error:` line, and after
+- [x] The same happens for an open bug whose Summary has no `- error:` line, and after
       `repeats.json` is deleted.
-- [ ] A test with a clearly different error, or with no shared campaign, is not added to the open
+- [x] A test with a clearly different error, or with no shared campaign, is not added to the open
       bug and is filed on its own. A closed bug gets nothing.
-- [ ] A new bug's Summary has the group's error texts as `- error:` lines.
-- [ ] The error text is read from the output of a real pytest run for a failed call, an error at
+- [x] A new bug's Summary has the group's error texts as `- error:` lines.
+- [x] The error text is read from the output of a real pytest run for a failed call, an error at
       setup and a method of a test class, and from a retry attempt's log when the result's own log
       does not hold it.
-- [ ] A failed Summary write files no second bug for that test, leaves it for a later pass and does
+- [x] A failed Summary write files no second bug for that test, leaves it for a later pass and does
       not stop the pass.
 
 ## Test plan
@@ -176,6 +176,34 @@ it is filed again from failures after the bug closed (SPEC-0742's `cutoff`).
   exits 0.
 - **Manual verification:** none.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q tests/test_repeats.py`: 80 passed. `python3 tools/test_tiers.py --check` and
+`python3 tools/spec_lint.py` exit 0. The affected tests were left to gating. All tests below are in
+`tests/test_repeats.py`.
+
+- AC1: `::test_replay_of_one_cause_in_four_tests_is_one_bug` (with and without logs)
+- AC2: `::test_errors_decide_between_overlapping_tests`
+- AC3: `::test_other_files_stay_separate`
+- AC4: `::test_same_file_with_no_shared_campaign_is_another_idea` (SPEC-0742's "other campaigns"
+  case, renamed; its sets share no campaign, so its body holds under the new rule)
+- AC5: `::test_a_test_without_error_text_does_not_join_two_causes`
+- AC6: `::test_a_later_test_is_added_to_the_open_bug`, `::test_an_added_test_is_part_of_the_bug_for_the_next_one`
+- AC7: `::test_an_old_bug_is_compared_by_its_logs`
+- AC8: `::test_cases_that_do_not_join_the_open_bug`
+- AC9: `::test_new_bug_lists_the_errors_of_all_failures`, `::test_new_bug_lists_at_most_ten_errors`
+- AC10: `::test_error_texts_of_real_pytest_output`, `::test_a_retry_log_gives_the_text_the_result_log_lacks`
+- AC11: `::test_a_failed_summary_write_is_retried`
+
+### As shipped (2026-12-28)
+
+As designed, with these details:
+
+- Only the `::` before a parameter list becomes `.` in a section name; a `::` inside `[...]` is
+  kept, as pytest prints it.
+- An `E ` line that is empty after normalizing is skipped.
+- An appended block writes at most 10 new `- error:` lines, as a new bug does.
+
 ## Rollout / migration
 
 1. Land the change. No data migration; open repeat bugs are read from their Summaries.
@@ -188,11 +216,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
