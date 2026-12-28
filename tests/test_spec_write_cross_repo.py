@@ -218,6 +218,18 @@ def test_a_child_known_only_from_a_breakdown_line(store):
     assert f"`parent: {VALUE}`" in rules
 
 
+def test_a_breakdown_line_gives_no_epic_when_two_list_the_idea_or_it_is_outbound(store):
+    """SPEC-0807: without `:EPIC:`, only one epic that is in a repo counts."""
+    child_idea(store)
+    store.epic("BW-0001", "existing IDEA-001", where=store.outbox / CHILD)
+    assert Q._idea_record_epic(store.cfg, task(store), CHILD) is None
+    (store.outbox / CHILD / "BW-0001-s.md").unlink()
+    store.epic(EPIC, "existing IDEA-001")
+    assert Q._idea_record_epic(store.cfg, task(store), CHILD) == EPIC
+    store.epic("SPEC-0786", "existing IDEA-001")
+    assert Q._idea_record_epic(store.cfg, task(store), CHILD) is None
+
+
 @pytest.mark.parametrize("rule", [{"pattern": "^(SPEC-[0-9]{4}|none)$"}, {"enum": ["none"]}])
 def test_a_schema_that_rejects_the_qualified_value(store, rule):
     schema = here(store) / "spec.schema.json"

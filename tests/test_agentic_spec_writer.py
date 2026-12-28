@@ -1331,16 +1331,18 @@ def _lacking(**links):
     return amended(fm={"updated": "2026-10-27", **links}, drop_fm=drop)
 
 
-def _amend_spec_campaign(tmp_path, monkeypatch, ideas, *, names_idea=False):
+def _amend_spec_campaign(tmp_path, monkeypatch, ideas, *, names_idea=False, parent=None):
     """SPEC-0707: a spec campaign (no `state["idea"]`) amending a spec without link lines, with
     the org ideas `ideas(cfg)` creates. With `names_idea`, `ideas(cfg)` returns one id and the
-    spec has it as its `source_idea` (SPEC-0723)."""
+    spec has it as its `source_idea` (SPEC-0723). With `parent`, the spec keeps that line."""
     repo = make_project(tmp_path, with_epic=True)
     cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
     made = ideas(cfg)
     drop = ("parent",) if names_idea else ("source_idea", "parent")
+    if parent:
+        drop = tuple(k for k in drop if k != "parent")
     _write(repo, AMEND_PATH, _spec_md(5, made if names_idea else None, status="accepted",
-                                      drop_fm=drop))
+                                      drop_fm=drop, epic=parent))
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "an accepted spec without links")
     from test_agentic_e2e import added, write_review
@@ -2677,20 +2679,53 @@ def test_a_schema_without_the_qualified_form_parks_before_a_writer_run(tmp_path,
     assert S.read_state(cfg, cid)["counters"]["runs"] == 0
 
 
-def test_amend_adds_the_qualified_parent_of_an_epic_in_another_repo(tmp_path, monkeypatch):
-    def ideas(cfg):
-        other = tmp_path / "other"
-        cfg["outbox_targets"]["other"] = {"repo_path": str(other)}
-        iid = _spec_idea(cfg, epic="SPEC-0200")
-        _write(other, "docs/specs/0200-e.md", _spec_md(
-            200, None, status="accepted", kind="epic",
-            extra_body=f"## Breakdown / sub-specs\n\n- [ ] existing {iid}: the child"))
-        return iid
+def _idea_of_the_other_repo_s_epic(tmp_path, cfg):
+    """An idea claiming the amended spec, whose SPEC-0200 epic is in the project `other`."""
+    other = tmp_path / "other"
+    cfg["outbox_targets"]["other"] = {"repo_path": str(other)}
+    iid = _spec_idea(cfg, epic="SPEC-0200")
+    _write(other, "docs/specs/0200-e.md", _spec_md(
+        200, None, status="accepted", kind="epic",
+        extra_body=f"## Breakdown / sub-specs\n\n- [ ] existing {iid}: the child"))
+    return iid
 
-    cfg, cid, iid = _amend_spec_campaign(tmp_path, monkeypatch, ideas)
+
+def test_amend_adds_the_qualified_parent_of_an_epic_in_another_repo(tmp_path, monkeypatch):
+    cfg, cid, iid = _amend_spec_campaign(
+        tmp_path, monkeypatch, lambda cfg: _idea_of_the_other_repo_s_epic(tmp_path, cfg))
     script(tmp_path, [_lacking(source_idea=iid, parent="other/SPEC-0200")])
     Q.tick(cfg)
     Q.tick(cfg)
     assert "`parent: other/SPEC-0200`" in prompt(cfg, cid, 1)
     assert "parent: other/SPEC-0200\n" in (wtree(cfg, cid) / AMEND_PATH).read_text()
     assert S.read_state(cfg, cid)["state"] != "PARKED"
+
+
+def test_amend_parks_before_a_writer_run_when_the_schema_rejects_the_parent(tmp_path,
+                                                                            monkeypatch):
+    def ideas(cfg):
+        schema = Path(cfg["nw_checkout"]) / "docs/specs/spec.schema.json"    # committed below
+        schema.write_text(schema.read_text().replace(
+            "|[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Z][A-Z0-9]*-[0-9]{4}", ""))
+        return _idea_of_the_other_repo_s_epic(tmp_path, cfg)
+
+    cfg, cid, _iid = _amend_spec_campaign(tmp_path, monkeypatch, ideas)
+    Q.tick(cfg)
+    Q.tick(cfg)
+    park = parked(cfg, cid)
+    assert park["reason"] == "spec_write_failed"
+    assert "other/SPEC-0200" in park["detail"] and "spec.schema.json" in park["detail"]
+    assert S.read_state(cfg, cid)["counters"]["runs"] == 0
+
+
+def test_amend_of_a_spec_with_a_parent_never_resolves_the_idea_s_epic(tmp_path, monkeypatch):
+    """SPEC-0807: an amend that adds no `parent` does not park on an `:EPIC:` that names nothing."""
+    cfg, cid, iid = _amend_spec_campaign(
+        tmp_path, monkeypatch, lambda cfg: _spec_idea(cfg, epic="SPEC-0999"), parent="SPEC-0100")
+    script(tmp_path, [_lacking(source_idea=iid, parent="SPEC-0100")])
+    Q.tick(cfg)
+    Q.tick(cfg)
+    st = S.read_state(cfg, cid)
+    assert st["state"] != "PARKED", st["park"]
+    assert st["counters"]["runs"] == 1 and st["spec_write"]["link_idea"]["epic"] == "SPEC-0999"
+    assert f"source_idea: {iid}\n" in (wtree(cfg, cid) / AMEND_PATH).read_text()

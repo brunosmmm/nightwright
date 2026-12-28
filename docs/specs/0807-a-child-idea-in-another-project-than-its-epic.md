@@ -245,6 +245,12 @@ rewritten. After that fix `tests/test_identity.py` and `tests/test_spec_write_cr
 - AC11: `tests/test_agentic_remainders.py::test_a_part_and_a_follow_up_of_a_qualified_parent`
 - AC12: `XR::test_schema_doc_describes_the_qualified_form`
 
+Added after review, for edge cases: `SWR::test_amend_of_a_spec_with_a_parent_never_resolves_the_idea_s_epic`
+(checked to fail without the guard),
+`SWR::test_amend_parks_before_a_writer_run_when_the_schema_rejects_the_parent` and
+`XR::test_a_breakdown_line_gives_no_epic_when_two_list_the_idea_or_it_is_outbound`. The amend and
+`two_list` tests of both files passed (26).
+
 ## Rollout / migration
 
 No data moves. Existing bare `parent:` values keep their meaning. A repo with its own copy of
