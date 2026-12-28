@@ -651,9 +651,12 @@ def find_epic(cfg, worktree, project, epic, task=None) -> tuple:
                          "idea; remove the line from one")
     old = main.get((project, sid))
     if (not any(e.id == sid for e in listing) and not index._is_epic((project, sid))
-            and old is not None and old.fm.get("kind") == "epic" and not old.branch_only):
-        raise ValueError(f":EPIC: {sid} is in {project}'s main checkout ({old.path}) but not in "
-                         "the campaign's worktree: update the branch, then resume")
+            and old is not None and old.fm.get("kind") == "epic"):
+        # never another repo's epic in place of the project's own
+        where, then = (("only on a live campaign's branch", "merge it, update this branch")
+                       if old.branch_only else (f"in {project}'s main checkout", "update the branch"))
+        raise ValueError(f":EPIC: {sid} is {where} ({old.path}) but not in the campaign's "
+                         f"worktree: {then}, then resume")
     if not found:
         other = "".join(f"; {p}'s {s} is not kind: epic" for p, s in index.specs
                         if s == sid and not index._is_epic((p, s)))

@@ -251,6 +251,10 @@ Added after review, for edge cases: `SWR::test_amend_of_a_spec_with_a_parent_nev
 `XR::test_a_breakdown_line_gives_no_epic_when_two_list_the_idea_or_it_is_outbound`. The amend and
 `two_list` tests of both files passed (26).
 
+After the second review: `XR::test_an_own_epic_only_on_a_live_branch_is_not_replaced_by_another_repo_s`
+(AC4, AC5) and `tests/test_identity.py::test_a_breakdown_line_picks_the_epic_of_an_outbound_spec_s_bare_parent`
+(AC8). `XR` and `tests/test_identity.py` passed.
+
 ## Rollout / migration
 
 No data moves. Existing bare `parent:` values keep their meaning. A repo with its own copy of
@@ -270,6 +274,8 @@ resume the campaign.
 - The roadmap also sets `parent` on the row of another project's campaign, read from the campaign's
   spec when its value is qualified. A child in another repo has no listed spec row, so without this
   it would not be grouped under the epic.
+- An epic of the idea's own project that is only on another live campaign's branch parks the writer
+  too, rather than another repo's epic of that number standing in for it.
 - An amend resolves its `link_idea`'s epic only when the spec has no `parent` line, so an amend that
   adds no `parent` never parks on it.
 

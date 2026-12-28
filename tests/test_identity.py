@@ -557,3 +557,18 @@ def test_a_breakdown_line_picks_between_two_epics_of_one_number(store):
     assert idx.of_idea("IDEA-001")[0]["epic_project"] == "Meta-Tools"
     repair = SimpleNamespace(index=idx, _home=lambda t: "boardwright")
     assert LR.Plan._idea_ref(repair, task, "SPEC-0785") == ("Meta-Tools", "SPEC-0785")
+
+
+def test_a_breakdown_line_picks_the_epic_of_an_outbound_spec_s_bare_parent(store):
+    store.epic("SPEC-0785", "existing IDEA-001")
+    store.epic("SPEC-0785", where=store.board / "docs" / "specs")
+    store.idea("IDEA-001", project="boardwright")
+    store.spec("BOARDWRIGHT-0003", where=store.outbox / "boardwright", source_idea="IDEA-001",
+               parent="SPEC-0785")
+    idx = index(store)
+    record = idx.of_spec("boardwright", "BOARDWRIGHT-0003")
+    assert (record["epic_project"], record["epic"]) == ("Meta-Tools", "SPEC-0785")
+    spec = idx.specs["boardwright", "BOARDWRIGHT-0003"]
+    repair = SimpleNamespace(index=idx, spec_ideas={spec.key: [idx.ideas["IDEA-001"][0]]},
+                             _home=lambda t: "boardwright")
+    assert LR.Plan._parent_ref(repair, spec, "SPEC-0785") == ("Meta-Tools", "SPEC-0785")

@@ -189,6 +189,19 @@ def test_an_own_epic_missing_from_the_worktree_is_reported_as_such(store, tmp_pa
         SW.find_epic(store.cfg, worktree, CHILD, EPIC, task(store))
 
 
+def test_an_own_epic_only_on_a_live_branch_is_not_replaced_by_another_repo_s(store, tmp_path):
+    branch = tmp_path / "branch"
+    store.epic(EPIC, where=branch / "docs" / "specs")
+    store.campaign("c-epic", state="IMPLEMENTING", project=CHILD, spec_id=EPIC,
+                   repo={"root": str(store.board), "worktree": str(branch)},
+                   spec={"rel_path": "docs/specs/0785-s.md"})
+    store.epic(EPIC)                        # the internal one must not stand in for it
+    child_idea(store, epic=EPIC)
+    with pytest.raises(ValueError, match="only on a live campaign's branch") as e:
+        find(store)
+    assert str(branch / "docs" / "specs" / "0785-s.md") in str(e.value)
+
+
 def test_a_same_repo_epic_is_unchanged(store):
     store.epic(EPIC, where=here(store))
     store.spec("SPEC-0001", where=here(store), parent=EPIC, title="Sibling")

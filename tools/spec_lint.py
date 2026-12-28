@@ -15,6 +15,7 @@ Checks:
   5. done specs have no unchecked boxes under Acceptance criteria / Definition of done
   6. supersedes / depends_on / superseded_by / parent reference existing specs
   7. parent resolves to a spec whose kind is 'epic'
+     (6 and 7 skip a `<Project>/<id>` parent, another repo's epic: SPEC-0807)
   8. an epic marked done has every child done, superseded or rejected, and not all rejected
   9. LEDGER's generated block is up to date (regenerate with --write-ledger)
  10. accepted / in-progress / done specs have no leftover template placeholders (SPEC-0188)
