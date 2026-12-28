@@ -2,9 +2,10 @@
 id: SPEC-0811
 title: Turn on the dependency cache for nightwright
 short_title: "Dependency cache on for nightwright"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1964
 parent: SPEC-0552
 kind: feature
