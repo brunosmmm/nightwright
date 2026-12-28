@@ -2,7 +2,7 @@
 id: SPEC-0854
 title: Setup problems are reported before work starts
 short_title: "Setup problems reported early"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -159,29 +159,29 @@ has one) says that `nw doctor` warns, and `tests/test_get_started_guide_e2e.py` 
 
 ## Acceptance criteria
 
-- [ ] With no `claude` to be found, `nw spec review` exits non-zero and its message holds
+- [x] With no `claude` to be found, `nw spec review` exits non-zero and its message holds
       `claude not found`, the install step, `nw doctor` and the command to repeat.
-- [ ] A review run that fails for another reason prints the run's reason when it has one, the next
+- [x] A review run that fails for another reason prints the run's reason when it has one, the next
       step and the run folder; a run that timed out prints `no result within <timeout_s> s` as the
       reason. The message holds no raw stream JSON, and a failure that wrote only to stderr shows
       that text.
-- [ ] For a `pr` or `draft-pr` project without its remote, `nw queue add` of a spec id and of an
+- [x] For a `pr` or `draft-pr` project without its remote, `nw queue add` of a spec id and of an
       idea id is refused, as a dry run and with `--yes`, writes nothing, and names both ways out.
       With the remote, or with `merge.policy: merge`, it is accepted as before.
-- [ ] `nw doctor` reports `project.<Name>.remote` as `fail` for such a project, `ok` when the
+- [x] `nw doctor` reports `project.<Name>.remote` as `fail` for such a project, `ok` when the
       configured remote exists, and emits no such check for a `merge`-policy project.
-- [ ] `nw spec export` refuses a freshly scaffolded outbound spec, and one with a template prompt
+- [x] `nw spec export` refuses a freshly scaffolded outbound spec, and one with a template prompt
       left in any section except `Clock Log` and `Definition of done`, Design included, writing
       nothing; `--force` exports it with a warning; a finished `draft` spec exports, and so does a
       finished spec that keeps the `Clock Log` and `Definition of done` prompts.
-- [ ] `nw spec lint` reports `unfinished` as a warning for a `draft` spec and as an error for an
+- [x] `nw spec lint` reports `unfinished` as a warning for a `draft` spec and as an error for an
       `accepted` one, unless `placeholder` already reports that line.
-- [ ] After an edit of the outbox spec, `nw spec export` overwrites nw's unedited copy without
+- [x] After an edit of the outbox spec, `nw spec export` overwrites nw's unedited copy without
       `--force`, for the native scheme, an owned file and a spliced block.
-- [ ] A copy whose body or status the target changed is still refused when the source changed, and
+- [x] A copy whose body or status the target changed is still refused when the source changed, and
       still keeps its `status` when the source did not; a copy with no recorded hash is refused as
       before.
-- [ ] `nw doctor` exits 0 with `agentic.prices` as `warn` when no price is configured and nothing
+- [x] `nw doctor` exits 0 with `agentic.prices` as `warn` when no price is configured and nothing
       else fails, and fails it when prices are configured and miss a launch model.
 
 ## Test plan
@@ -206,6 +206,52 @@ has one) says that `nw doctor` warns, and `tests/test_get_started_guide_e2e.py` 
 - **Regression guard:** the named test files and the project's gates pass, and
   `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q -n 4` on `test_spec_review_store`, `test_queue_add_links`, `test_doctor`,
+`test_export`, `test_export_schemes`, `test_outbox_lint`, `test_get_started_guide_e2e`,
+`test_agentic_e2e` and `test_fit_log`: 379 passed. `python3 tools/spec_lint.py` and
+`python3 tools/test_tiers.py --check` pass. The affected tests were left to gating.
+
+- AC1: `tests/test_spec_review_store.py::test_missing_claude_names_the_reason_and_the_install_step`,
+  `::test_launch_error_result_gets_the_install_step`
+- AC2: `tests/test_spec_review_store.py::test_failed_review_prints_the_runs_reason`,
+  `::test_timed_out_review_prints_the_limit_not_the_cut_stream`,
+  `::test_stream_without_a_result_falls_back_to_stderr`,
+  `::test_stderr_only_failure_shows_that_text`, `::test_failure_without_any_text_has_no_reason_part`,
+  `::test_long_reason_keeps_its_last_500_characters_on_one_line`,
+  `::test_schema_mismatch_has_no_reason_part`
+- AC3: `tests/test_queue_add_links.py::test_add_without_the_remote_is_refused`,
+  `::test_add_refuses_each_item_of_a_batch_without_the_remote`,
+  `::test_add_with_the_remote_or_merge_policy_is_accepted`,
+  `::test_a_remote_that_cannot_be_asked_counts_as_missing`
+- AC4: `tests/test_doctor.py::test_project_remote_fails_without_it_and_is_ok_with_it`,
+  `::test_project_remote_is_not_checked_for_a_merge_project`
+- AC5: `tests/test_export.py::test_export_refuses_a_fresh_scaffold_and_writes_nothing`,
+  `::test_export_refuses_one_leftover_in_a_section`,
+  `::test_export_force_writes_an_unfinished_spec_with_a_warning`,
+  `::test_export_accepts_a_finished_draft_keeping_clock_log_and_done_prompts`,
+  `::test_unfinished_ignores_what_is_not_a_template_prompt`,
+  `::test_cli_spec_export_refuses_an_unfinished_spec`
+- AC6: `tests/test_outbox_lint.py::test_unfinished_is_a_warning_before_accepted_and_an_error_from_it`,
+  `::test_unfinished_is_not_repeated_where_placeholder_reports_the_line`
+- AC7: `tests/test_export.py::test_reexport_after_an_edit_overwrites_the_unedited_copy`,
+  `tests/test_export_schemes.py::test_reexport_of_an_owned_file_and_a_spliced_block`
+- AC8: `tests/test_export.py::test_reexport_refuses_a_copy_the_target_changed_when_the_source_changed`,
+  `::test_reexport_keeps_target_status_and_records_no_hash_for_it`,
+  `::test_reexport_refuses_a_copy_with_no_recorded_hash`
+- AC9: `tests/test_doctor.py::test_exit_codes_warn_only_then_missing_price`
+
+### As shipped
+
+- The `nw queue add` refusal and the doctor fix name the project's configured remote
+  (`git remote add <remote> <url>`), not always `origin`.
+- No shipped scheme emits a spliced block, so its re-export is tested through a scheme the test
+  defines.
+- Test fixtures changed because of the new refusals: tests that export a scaffolded spec fill the
+  template's prompts first (`tests/outbound_fixtures.py`), and `make_repo` gives a pull-request
+  project an `origin`. The guide test follows the reworded prices sentence.
+
 ## Rollout / migration
 
 One change, no data migration. Older `PROVENANCE.md` lines stay as they are.
@@ -216,11 +262,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

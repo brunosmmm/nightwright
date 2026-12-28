@@ -459,11 +459,11 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0817](./specs/0817-the-system-map-is-hard-to-find-on-the-ideas-page.md) The system map link stands at the right end of the ideas page's project row — done
   - [x] [SPEC-0822](./specs/0822-picture-rules-arrows-through-the-part-that-does.md) Picture rules: arrows through the part that does the work, and exact words for conditions — done (pending post-merge: AC8)
   - _In boardwright:_ 1/1 done — SPEC-0003 (done)
-- **[SPEC-0844](./specs/0844-nw-ready-for-other-people.md) — nw ready for other people** · accepted · (3/4 done · 9 breakdown open)
+- **[SPEC-0844](./specs/0844-nw-ready-for-other-people.md) — nw ready for other people** · accepted · (4/4 done · 9 breakdown open)
   - [x] [SPEC-0847](./specs/0847-check-every-project-s-main-once-a-day-when-it.md) Check every project's main once a day when it changed — done
   - [x] [SPEC-0849](./specs/0849-an-idea-without-a-project-is-not-nw-s-own-work.md) An idea without a project is not nw's own work — done
   - [x] [SPEC-0850](./specs/0850-the-get-started-guide-works-exactly-as-written.md) The Get started guide works exactly as written — done
-  - [ ] [SPEC-0854](./specs/0854-setup-problems-are-reported-before-work-starts.md) Setup problems are reported before work starts — in-progress
+  - [x] [SPEC-0854](./specs/0854-setup-problems-are-reported-before-work-starts.md) Setup problems are reported before work starts — done
 
 ## Active & planned
 
@@ -497,7 +497,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0854](./specs/0854-setup-problems-are-reported-before-work-starts.md) | Setup problems are reported before work starts | feature | in-progress | M9: agentic workflow | 2026-12-28 |
 
 ## Done
 
@@ -1269,6 +1268,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0851](./specs/0851-runner-parks-every-campaign-config-invalid-when.md) | A runner behind its own code holds campaigns on a project config it cannot load, and does not park them | feature | done | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0852](./specs/0852-post-merge-checks-for-projects-that-merge-by-pull.md) | Post-merge checks for projects that merge by pull request | feature | done | — | 2026-12-28 |
 | [SPEC-0853](./specs/0853-note-the-skills-of-a-plugin-loaded-from-a-zip.md) | Note the skills of a plugin loaded from a zip file or a URL | feature | done (pending post-merge: AC9) | — | 2026-12-28 |
+| [SPEC-0854](./specs/0854-setup-problems-are-reported-before-work-starts.md) | Setup problems are reported before work starts | feature | done | M9: agentic workflow | 2026-12-28 |
 
 ## Superseded / rejected
 

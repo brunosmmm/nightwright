@@ -2317,7 +2317,8 @@ def spec_lint_cmd(cfg, outbound_ids, project, as_json, strict):
     No ids lints the whole outbox (narrow with --project). Errors exit 1; warnings only with
     --strict. Includes the resolved export scheme's own validation, so a spec that passes is
     one a non-forced export accepts, unless it has the `unfinished` warning (a spec before
-    `accepted` that still holds template text; export refuses it). Read-only. Internal SPEC-NNNN ids: tools/spec_lint.py.
+    `accepted` that still holds template text; export refuses it). Read-only. Internal
+    SPEC-NNNN ids: tools/spec_lint.py.
 
     \b
     nw spec lint                      every outbound spec
