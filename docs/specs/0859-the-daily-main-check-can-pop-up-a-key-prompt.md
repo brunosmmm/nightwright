@@ -2,9 +2,10 @@
 id: SPEC-0859
 title: "Background git never asks for a key, and main status says why a project is unchecked"
 short_title: "No key prompts from background git"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2117
 parent: SPEC-0844
 kind: feature
