@@ -2,9 +2,10 @@
 id: SPEC-0835
 title: "Stale-worker messages say `nw workers update`, not `nw workers bootstrap --reinstall`"
 short_title: "Stale worker: advise update"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-810
 parent: none
 kind: feature
