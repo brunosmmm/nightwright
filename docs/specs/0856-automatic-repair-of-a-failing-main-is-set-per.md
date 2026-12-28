@@ -312,6 +312,10 @@ Built to Design, with these additions:
   merge (no repair could start), or when the open escalation cannot be withdrawn.
 - When the repair cannot start on the next tick, `resume-fix` says that it has to wait, and why.
 - Each `resume-fix` asks for one attempt. Asking again while a one-time fix runs asks for one more.
+- SPEC-0846 names each project in the main status, so the text is on the project's entry: the top
+  strip adds it when the project it names has `nobody`, and that project's row in the Main panel
+  says `Nobody is working on it` in place of `no fix yet`, before any escalation it waits on. The
+  rows of `main.projects` carry `nobody` too.
 
 ## Rollout / migration
 
