@@ -36,7 +36,8 @@ project:
 - Every registered project with close gates has its changed main checked within a day.
 - A project with no tests never passes.
 - The check of a project that merges by pull request is about the remote's main.
-- A main that stays red is run twice, then left until it changes.
+- A main that stays red is run twice, then left until it changes. One more run is made only to
+  confirm a red episode that is awaiting refresh.
 - The breaking merge is found in a project that does not use pytest.
 
 **Non-goals**
@@ -57,12 +58,20 @@ hours old. A merge whose full close gates passed on the commit counts as a resul
 
 A project without a required close gate is not set up: nothing runs and nothing is recorded as
 passing. For projects that merge by pull request the check fetches first and tests the remote
-branch. A red commit is run once more and then waits for main to move. The search for the breaking
+branch. A red commit is run once more and then waits for main to move, apart from one run that
+confirms a red episode. The search for the breaking
 merge re-runs the failed gates unless they report pytest results.
 
 ```nw-picture
 part: Tests
-picture: none
+pictures:
+  - type: stored data
+    title: A merge whose gates all ran and passed now counts as a check of main
+    records:
+      - {name: Queue item, where: campaign folder}
+      - {name: Main check, where: project folder, fields: [commit that passed, when], mark: new}
+    links:
+      - [Queue item, Main check, may leave]
 ```
 
 ## Design
@@ -96,7 +105,8 @@ gate with `required` not false.
 
 The **last result** of a project is the newest of these, each a commit and a time:
 
-- the sentinel's `.last.json` when `ok` is true or false;
+- the sentinel's record: `result` in `.last.json` (see *One retry of a red commit*), or, in an
+  old file without it, the top-level fields when `ok` is true or false;
 - `last_green_sha` / `last_green_at` in `gate_reuse.json`;
 - the merge record (below).
 
@@ -130,17 +140,26 @@ it.
 
 `sentinel.check_ref(project_cfg)` returns `<merge.remote>/<base>` when `merge.policy` is `pr` or
 `draft-pr`, else the local base. The sentinel's due check, backoff and run, and the cadence jobs'
-due check and run, resolve their commit through it. The name passed to gates as `NW_BASE` and used
-for red-main merges stays the base branch name. Any code that reads "the commit the sentinel
-tests" (such as `main_state`, when present) calls `check_ref`.
+due check and run, resolve their commit through it. The name passed to gates as `NW_BASE` stays the
+base branch name. Wherever red-main resolves the base tip, for sentinel and cadence runs, it
+resolves `check_ref`, never the local branch of a `pr` or `draft-pr` project:
+
+- `redmain.on_red` receives `check_ref` as `base` from `sentinel._outcome` (through `settle`) and
+  from `cadence._finished`;
+- `_promote` through `on_green` takes its tip from the green run, which tested `check_ref`;
+- the `base_sha` that `queue` gives to `redmain.base_moved` is resolved from `check_ref`.
+
+Any code that reads "the commit the sentinel tests" (such as `main_state`, when present) calls
+`check_ref`.
 
 Fetching is `git fetch <remote> <base>` with a 60 s timeout:
 
 - The runner fetches on a background thread, one project at a time, so a slow remote does not stop
   the tick. It takes no gate slot and no run lock.
-- It fetches only when a check could become due: the daily check when the last result is at least
-  `interval_hours` old (at any age with no result), and a cadence or retry run when its time has
-  come. At most one fetch per project per hour.
+- It fetches when a check could become due: the daily check when the last result is at least
+  `interval_hours` old (at any age with no result); a cadence or retry run when its time has come;
+  and at any age while a red episode waits on the project's sentinel or cadence job, or `redmain`
+  or reuse state marks a sentinel run due. At most one fetch per project per hour.
 - The due check uses the remote ref only after a fetch of that project succeeded within the last
   hour. Until then nothing is due for it.
 - A failed fetch is journalled `sentinel_failed` once per reason. The old local branch is never
@@ -150,24 +169,35 @@ Fetching is `git fetch <remote> <base>` with a 60 s timeout:
 
 ### One retry of a red commit
 
-`.last.json` gains `red_tries`: the number of finished red runs at `sha`. A run at another commit
-starts again, a green run sets 0, and a run that did not finish keeps the count.
+`.last.json` gains `red_tries` (the number of finished red runs at one commit), `red_sha` (that
+commit) and `result` (`{sha, at, ok}` of the last finished run). A finished red run at `red_sha`
+adds 1; a finished red run at another commit sets `red_sha` to it and the count to 1; a green run
+sets 0. A run that did not finish changes none of the three. The limit applies only when the
+checked tip is `red_sha`.
 
-`sentinel.backoff` at an unmoved commit:
+`sentinel.backoff` when the checked tip is `red_sha`:
 
-- last run red, `red_tries` 1: retry after `RETRY_S`;
+- `red_tries` 1: a red run is retried after `RETRY_S`;
 - `red_tries` 2 or more: no automatic run until the commit changes. The reason reads
   `red twice at <sha>; waiting for the base to move`. This holds for awaited runs too.
 
-After one red run the retry is due for every set-up project without `cadence:`, whether or not a
-reuse or a red episode asks for it. A manual `nw queue sentinel run` ignores the backoff, so an
-environment fault that was repaired can be re-checked without a new commit.
+The retry is its own due reason in `_sentinel_due`, separate from the daily check: the tip is
+`red_sha` and `red_tries` is 1. It applies to every set-up, enabled project without `cadence:`,
+whether or not a reuse or a red episode asks for a run, and whether or not the clock is on. A
+manual `nw queue sentinel run` ignores the backoff, so an environment fault that was repaired can
+be re-checked without a new commit.
+
+The limit does not block the run that confirms an episode. While the open episode of that source
+is `awaiting_refresh` and no run of that source has finished (red or green) at the checked tip
+since the episode opened, one awaited run is allowed, whatever `red_tries` says. It is a due reason
+of its own, for the sentinel and for a cadence job.
 
 A run that did not finish (infrastructure or setup error) is not a failing main and keeps today's
-retry (`RETRY_S`, or `AWAITED_RETRY_S` when awaited).
+retry (`RETRY_S`, or `AWAITED_RETRY_S` when awaited), except at a `red_sha` already run twice.
 
-Cadence rows follow the same rule: `red_tries` in the row, maintained by `cadence._consume`, and
-`cadence.due` returns no `retry` at the same commit once it is 2. `forced` still wins.
+Cadence rows follow the same rules: `red_tries` and `red_sha` in the row, maintained by
+`cadence._consume`; `cadence.due` and `_due_awaited` start no retry when the tip is `red_sha` and
+`red_tries` is 2 or more, apart from the confirming run. `forced` still wins.
 
 ### Finding the breaking merge without pytest
 
@@ -221,8 +251,16 @@ config, or a probe that cannot run, gives `probe failed: …` and names no culpr
       and records no green result.
 - [ ] For `pr` and `draft-pr` policies the tested commit is the remote branch's after a fetch; a
       failed fetch records nothing and the local branch is unchanged throughout.
-- [ ] A red commit is run at most twice by the runner, awaited or not, for sentinel and cadence
-      runs alike; a new commit or a manual run runs again. Unfinished runs keep today's retry.
+- [ ] A `pr` project with an open red episode and a last result younger than 24 hours sees a commit
+      pushed to the remote within an hour and runs it.
+- [ ] In a `pr` project whose local branch differs from the remote, a red episode compares against
+      the remote branch: a red run at the remote tip opens an episode that is not awaiting refresh.
+- [ ] The runner retries a red commit once after `RETRY_S`, with no reuse or red episode asking
+      for it, and then starts no further run of it, awaited or not; cadence jobs follow the same
+      limit. A new commit or a manual run runs again. Unfinished runs keep today's retry.
+- [ ] An episode awaiting refresh at a commit already run red twice gets one confirming run, for
+      the sentinel and for a cadence job.
+- [ ] A run that did not finish leaves the last result, its time and the red count as they were.
 - [ ] With two or more suspect merges and a failing gate without pytest results, `localize` names
       the first merge at which that gate fails.
 - [ ] A pytest episode is still localized with the pytest probe.
@@ -239,9 +277,17 @@ config, or a probe that cannot run, gives `probe failed: …` and names no culpr
   - the merge record written or not by a close, and its effect on due;
   - no close gate and only optional gates, through the runner check, `sentinel.run` and the command;
   - a `pr` project with a local bare remote that is ahead: tested commit, local branch unchanged,
-    removed remote records nothing;
+    removed remote records nothing; with an open red episode and a young last result, a pushed
+    commit is fetched and run an hour later; a red run with a diverged local branch opens an
+    episode that is not left awaiting refresh;
   - `red_tries` across red, unfinished, new commit, green and manual runs, awaited and not, and the
-    cadence row;
+    cadence row:
+    - exactly two runner runs of a red commit for a project with no reuse and no episode
+      (red-main off), with the clock on and off, and still two with red-main on;
+    - red, red, then an unfinished run at a new commit still retries that commit, and the
+      unfinished run does not reset the 24 h wait;
+    - a promoted episode at a commit already run red twice gets exactly one confirming run, for
+      the sentinel and for a cadence job;
   - `localize` with a shell-script gate over three merges, and the probe choice for a pytest
     episode.
 - **Changed tests:** existing assertions of the 6 h default, hourly repeat of a red run or a pass
@@ -255,8 +301,9 @@ config, or a probe that cannot run, gives `probe failed: …` and names no culpr
 
 ## Rollout / migration
 
-No data moves. `.last.json` files and cadence rows without `red_tries` read as 0, and `red.json`
-without `gates` keeps the pytest probe. The first ticks after the runner reloads may find several
+No data moves. `.last.json` files and cadence rows without `red_tries` read as 0, a `.last.json`
+without `result` is read by its top-level fields, and `red.json` without `gates` keeps the pytest
+probe. The first ticks after the runner reloads may find several
 projects due; they run one at a time, behind waiting campaigns.
 
 ## Split remainders
