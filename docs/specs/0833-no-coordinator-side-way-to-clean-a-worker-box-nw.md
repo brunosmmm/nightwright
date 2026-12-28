@@ -2,9 +2,10 @@
 id: SPEC-0833
 title: "nw workers gc: clean a worker box from the coordinator, show its free disk, and clean up before refusing a job"
 short_title: "Clean a worker box from the coordinator"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 kind: feature
 tags: [workers, remote-gates, disk]
 depends_on: [SPEC-0387, SPEC-0388]
