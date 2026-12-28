@@ -341,6 +341,10 @@ config, or a probe that cannot run, gives `probe failed: …` and names no culpr
   `test_worker_job_retry.py` and `test_remote_persona_limits.py`.
 - Journal records: `test_every_sentinel_and_red_main_writer_matches_the_record_schema` and
   `test_a_red_daily_check_journals_valid_records`.
+- After the second gate run: two tests pin this repository's own record list, so they now include
+  `Main check` (`test_system_map.py::test_the_repositorys_own_list_of_records`; the box count in
+  `test_dashboard_layout.py` follows the list). Both files passed whole on a worker box, geometry
+  checks included, with the record placed automatically.
 
 ### As shipped
 
