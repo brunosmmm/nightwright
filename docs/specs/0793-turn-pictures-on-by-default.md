@@ -2,7 +2,7 @@
 id: SPEC-0793
 title: "Turn pictures on by default"
 short_title: "Pictures on by default"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -89,16 +89,16 @@ nightwright's own `_map.yaml` keeps its `pictures: true` line. No part is added 
 
 ## Acceptance criteria
 
-- [ ] `pictures_on` is true for a map whose `_map.yaml` has no `pictures` key or has `true`. It is false for no map, `false`,
+- [x] `pictures_on` is true for a map whose `_map.yaml` has no `pictures` key or has `true`. It is false for no map, `false`,
       a non-boolean value, an empty value and a `_map.yaml` that is unreadable or not YAML.
-- [ ] A missing key is no map format problem; a non-boolean or empty value still is one.
-- [ ] For a map with no `pictures` key, the prompts of `build_request` for the four personas and of `run_spec_review` hold the
+- [x] A missing key is no map format problem; a non-boolean or empty value still is one.
+- [x] For a map with no `pictures` key, the prompts of `build_request` for the four personas and of `run_spec_review` hold the
       role's note and the shared rules. With no map or with `pictures: false` they hold neither.
-- [ ] `picture_rules.md` shows the format without requiring a "Picture blocks" section in the project's `SCHEMA.md`, and states
+- [x] `picture_rules.md` shows the format without requiring a "Picture blocks" section in the project's `SCHEMA.md`, and states
       the limits listed in the Design.
-- [ ] The `nw-explore` skill offers the sketch for a map that does not say `pictures: false`, and its example block still
+- [x] The `nw-explore` skill offers the sketch for a map that does not say `pictures: false`, and its example block still
       passes `pictures.read` and `pictures.sketch_problems` with no problem.
-- [ ] `docs/specs/SCHEMA.md` says that `pictures` is on by default and that `false` turns it off.
+- [x] `docs/specs/SCHEMA.md` says that `pictures` is on by default and that `false` turns it off.
 
 ## Test plan
 
@@ -115,6 +115,23 @@ nightwright's own `_map.yaml` keeps its `pictures: true` line. No part is added 
 - **Regression guard:** `tests/test_agentic_personas.py`, `tests/test_agentic_spec_review.py`,
   `tests/test_agentic_spec_writer.py` and `tests/test_pictures.py` pass, and the project's gates pass.
 
+### Test record (2026-12-27)
+
+`uv run pytest -q tests/test_picture_notes.py tests/test_system_map.py tests/test_skills.py tests/test_agentic_personas.py
+tests/test_agentic_spec_review.py tests/test_agentic_spec_writer.py tests/test_pictures.py`: 791 passed.
+`python3 tools/test_tiers.py --check` exits 0. The affected tests and the other suites were left to gating.
+
+- AC1: `tests/test_system_map.py::test_pictures_switch`, `::test_pictures_switch_never_raises`,
+  `::test_pictures_stay_off_for_a_map_file_that_is_not_a_mapping`,
+  `::test_pictures_stay_off_without_a_map_file_or_with_bad_bytes`
+- AC2: `tests/test_system_map.py::test_pictures_switch`
+- AC3: `tests/test_picture_notes.py::test_a_map_without_the_key_gives_the_note_and_the_prompt`,
+  `::test_nw_spec_review_adds_the_reviewers_note_only_when_on`, `::test_note_is_empty_when_the_switch_is_off`,
+  `::test_build_request_adds_the_note_only_when_on`, `::test_a_project_without_a_map_gets_no_note_in_the_prompt`
+- AC4: `tests/test_picture_notes.py::test_the_shared_rules_stand_alone_and_state_the_limits`
+- AC5: `tests/test_skills.py::test_explore_skill_describes_the_sketch_and_its_example_is_valid`
+- AC6: `tests/test_system_map.py::test_nightwrights_own_map_turns_pictures_on`
+
 ## Rollout / migration
 
 No data moves. This is built without waiting for SPEC-0791's AC8 (IDEA-1912); an earlier `blocked` stop on that line no
@@ -129,11 +146,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

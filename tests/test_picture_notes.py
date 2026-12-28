@@ -56,10 +56,38 @@ def test_note_is_the_role_text_and_the_shared_rules(tmp_path, persona):
         assert note == f"{role}\n\n{rules}"
 
 
-@pytest.mark.parametrize("value", [None, "false", "yes please", "1"])
+@pytest.mark.parametrize("value", ["false", "yes please", "1", ""])
 def test_note_is_empty_when_the_switch_is_off(tmp_path, value):
     _switch(tmp_path, value)
     assert [PN.note(p, tmp_path) for p in ROLES] == ["", "", "", ""]
+
+
+@pytest.mark.parametrize("persona", ROLES)
+def test_a_map_without_the_key_gives_the_note_and_the_prompt(tmp_path, persona):    # SPEC-0793
+    root = tmp_path / "root"
+    _switch(root, None)
+    role, rules = _read(f"pictures_{persona}.md"), _read("picture_rules.md")
+    note = PN.note(persona, root)
+    assert note.startswith(role) and note.endswith(rules)
+    prompt = _request(tmp_path, persona, root).prompt
+    assert "\n\n" + role in prompt and prompt.endswith(rules + "\n")
+
+
+@pytest.mark.parametrize("persona", ROLES)
+def test_a_project_without_a_map_gets_no_note_in_the_prompt(tmp_path, persona):    # SPEC-0793
+    prompt = _request(tmp_path, persona, tmp_path / "root").prompt
+    assert _read(f"pictures_{persona}.md") not in prompt and _read("picture_rules.md") not in prompt
+
+
+def test_the_shared_rules_stand_alone_and_state_the_limits():                     # SPEC-0793
+    rules = _flat(_read("picture_rules.md"))
+    assert ('The format is shown below, and the "Picture blocks" section of '
+            "`docs/specs/SCHEMA.md` says more where the project has one.") in rules
+    for needle in ("`part`, `inside` and each name at most 40",
+                   "a link label at most 40 (and 4 words)",
+                   "`says`, `where` and each field at most 60", "`file` at most 120",
+                   "at most 6 `fields`", "at most 20 `links`"):
+        assert needle in rules, needle
 
 
 def test_note_is_empty_without_a_map_a_root_or_a_role(tmp_path):
@@ -133,12 +161,13 @@ def test_a_continued_session_and_its_fallback_get_the_note(tmp_path, monkeypatch
         assert sent.endswith(_read("picture_rules.md") + "\n")
 
 
-def test_nw_spec_review_adds_the_reviewers_note_only_when_on(tmp_path, monkeypatch):
+@pytest.mark.parametrize("value", ["true", None])     # None: a map with no key (SPEC-0793)
+def test_nw_spec_review_adds_the_reviewers_note_only_when_on(tmp_path, monkeypatch, value):
     repo = make_repo(tmp_path, review=False)
     verdict = {"verdict": "approve", "size": "s", "tone": "cost-effective", "rationale": "ok",
                "findings": [], "suggested_splits": []}
     cfg = make_cfg(tmp_path, repo, script(tmp_path, [
-        {"persona": "spec_reviewer", "verdict": verdict, "cost_usd": 0.1}] * 2))
+        {"persona": "spec_reviewer", "verdict": verdict, "cost_usd": 0.1}] * 3))
     seen, real = [], SR.select_runner
 
     class Spy:
@@ -150,11 +179,14 @@ def test_nw_spec_review_adds_the_reviewers_note_only_when_on(tmp_path, monkeypat
             return self.runner.run(req)
 
     monkeypatch.setattr(SR, "select_runner", lambda c, **k: Spy(real(c, **k)))
+    SR.review_spec(cfg, "SPEC-0001")                        # no map
+    _switch(repo, "false")
     SR.review_spec(cfg, "SPEC-0001")
-    _switch(repo)
+    _switch(repo, value)
     SR.review_spec(cfg, "SPEC-0001")
-    off, on = seen
+    off, false, on = seen
     assert _read("pictures_spec_reviewer.md") not in off and _read("picture_rules.md") not in off
+    assert false == off
     assert on == PN.append(off, PN.note("spec_reviewer", repo))
     assert _read("pictures_spec_reviewer.md") in on
 

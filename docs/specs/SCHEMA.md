@@ -100,11 +100,13 @@ pictures:
 
 A block with no picture is two lines, `part: Queue` and `picture: none`.
 
-**Who writes and checks it.** In a project whose system map says `pictures: true` (see
-*System map*), the queue's spec writer writes the block, the spec reviewer checks it, the
-implementer corrects it under As shipped when what was built differs, and the conformance reviewer
-checks the result ([SPEC-0791](./0791-pictures-in-specs-step-4-agents-write-check-and.md)).
-An exploring agent may add a sketch to an idea.
+**Who writes and checks it.** In a project with a system map (see *System map*), the queue's spec
+writer writes the block, the spec reviewer checks it, the implementer corrects it under As shipped
+when what was built differs, and the conformance reviewer checks the result
+([SPEC-0791](./0791-pictures-in-specs-step-4-agents-write-check-and.md)). This is on by default;
+`pictures: false` in `_map.yaml` turns it off
+([SPEC-0793](./0793-turn-pictures-on-by-default.md)). An exploring agent may add a sketch to an
+idea.
 
 **Format.** `part` (required) and exactly one of `picture: none` or `pictures` (a list of 1 or 2).
 Every picture has `type` and `title`, plus the keys of its type:
@@ -212,7 +214,7 @@ A project without the folder is not checked. `_map.yaml` says which files the ma
 
 ```yaml
 title: "nightwright: the main parts"   # optional
-pictures: true                         # optional boolean, default false: agents write pictures
+pictures: true                         # optional boolean, default true: agents write pictures
 covers:                                # non-empty; nothing else is judged
   - src/**
 rows:                                  # optional: where the drawing's boxes stand
@@ -230,9 +232,12 @@ draw leaves its place empty. A view without rows is placed automatically. A view
 with nothing inside it is ignored. A `quiet` use has no arrow until one of its two entries is
 selected; selecting moves no box. Picture blocks take neither key.
 
-With `pictures: true` the prompts of the spec writer, spec reviewer, implementer and conformance
-reviewer hold the picture rules ([SPEC-0791](./0791-pictures-in-specs-step-4-agents-write-check-and.md));
-any other value than `true` or `false` is a format problem and counts as off.
+`pictures` is on by default: the prompts of the spec writer, spec reviewer, implementer and
+conformance reviewer hold the picture rules
+([SPEC-0791](./0791-pictures-in-specs-step-4-agents-write-check-and.md),
+[SPEC-0793](./0793-turn-pictures-on-by-default.md)) unless the key says `false`, which turns it off.
+Any other value than `true` or `false`, an empty one included, is a format problem and counts as
+off.
 
 Every other `*.yaml` file in the folder, except `_records.yaml`, is one entry; unknown keys are errors:
 

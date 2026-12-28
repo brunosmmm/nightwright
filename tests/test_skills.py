@@ -799,9 +799,11 @@ def test_who_carries_out_an_answer_spec_0766():
 def test_explore_skill_describes_the_sketch_and_its_example_is_valid():      # SPEC-0791
     text = (REPO_SKILLS_DIR / "nw-explore" / "SKILL.md").read_text(encoding="utf-8")
     flat = " ".join(text.split())
-    for needle in ("Optional sketch", "`pictures: true`", "exactly three backticks",
-                   'exception to the "write org markup" rule'):
+    for needle in ("Optional sketch",
+                   "with a `docs/specs/map/_map.yaml` that does not say `pictures: false`",
+                   "exactly three backticks", 'exception to the "write org markup" rule'):
         assert needle in flat
+    assert "`pictures: true`" not in flat
     content, problems = pictures.read(text)
     assert problems == [] and content["pictures"][0]["type"] == "design change"
     assert pictures.sketch_problems(text) == []

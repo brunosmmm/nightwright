@@ -379,8 +379,8 @@ def load_map(root):
 
 
 def pictures_on(root) -> bool:
-    """SPEC-0791: whether the project's `_map.yaml` says `pictures: true`. Never raises: a
-    missing or unreadable map is off."""
+    """SPEC-0793: whether the project has a `_map.yaml` whose `pictures` is absent or `true`.
+    Never raises: a missing or unreadable map is off, and so is any other value."""
     if not root:
         return False
     try:
@@ -388,7 +388,7 @@ def pictures_on(root) -> bool:
     except OSError:
         return False
     doc, _why = _mapping(data)
-    return doc is not None and doc.get("pictures") is True
+    return doc is not None and doc.get("pictures", True) is True
 
 
 # ---- files and base ------------------------------------------------------------------------

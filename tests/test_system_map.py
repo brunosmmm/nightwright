@@ -701,7 +701,8 @@ def test_schema_doc_describes_the_map():
 # ---- SPEC-0791: the pictures switch -----------------------------------------------------------
 
 @pytest.mark.parametrize("line, on", [("pictures: true\n", True), ("pictures: false\n", False),
-                                      ("", False), ("pictures: 1\n", False),
+                                      ("", True), ("pictures: 1\n", False),
+                                      ("pictures: 'false'\n", False),
                                       ("pictures: 'true'\n", False), ("pictures:\n", False)])
 def test_pictures_switch(tmp_path, line, on):
     put(tmp_path, f"{SM.MAP_DIR}/_map.yaml", f"{line}covers: [src/**]\n")
@@ -710,6 +711,19 @@ def test_pictures_switch(tmp_path, line, on):
     found = [p for p in SM.load_map(tmp_path)["problems"] if "'pictures'" in p]
     assert bool(found) is (line not in ("", "pictures: true\n", "pictures: false\n"))
     assert not [p for p in SM.load_map(tmp_path)["problems"] if "unknown key" in p]
+
+
+@pytest.mark.parametrize("text", ["", "- covers\n", "pictures\n"])
+def test_pictures_stay_off_for_a_map_file_that_is_not_a_mapping(tmp_path, text):    # SPEC-0793
+    put(tmp_path, f"{SM.MAP_DIR}/_map.yaml", text)
+    assert SM.pictures_on(tmp_path) is False
+
+
+def test_pictures_stay_off_without_a_map_file_or_with_bad_bytes(tmp_path):        # SPEC-0793
+    put(tmp_path, f"{SM.MAP_DIR}/a.yaml", entry())
+    assert SM.pictures_on(tmp_path) is False                # entries but no _map.yaml
+    (tmp_path / SM.MAP_DIR / "_map.yaml").write_bytes(b"\xff\xfe covers")
+    assert SM.pictures_on(tmp_path) is False
 
 
 def test_pictures_switch_never_raises(tmp_path):
@@ -729,7 +743,12 @@ def test_nightwrights_own_map_turns_pictures_on():
     assert builder["does"] == "Role, spec, earlier findings and picture rules"
     assert "src/nightwright/agentic/picture_notes.py" in builder["owns"]
     schema = (root / "docs" / "specs" / "SCHEMA.md").read_text(encoding="utf-8")
-    assert "pictures: true                         # optional boolean" in schema
+    assert "pictures: true                         # optional boolean, default true:" in schema
+    flat = " ".join(schema.split())
+    assert "`pictures` is on by default" in flat
+    assert "unless the key says `false`, which turns it off." in flat
+    assert "This is on by default; `pictures: false` in `_map.yaml` turns it off" in flat
+    assert "default false: agents write pictures" not in schema
 
 
 # ---- SPEC-0808: the list of stored records --------------------------------------------------

@@ -2,9 +2,9 @@
 
 This project puts pictures in specs. A person who directs the product, and does not read code line
 by line, opens the spec in the dashboard. A picture may help them see what the work does to the
-design of the system. The block holds only the content; the dashboard draws it. The format and its
-limits are in the "Picture blocks" section of `docs/specs/SCHEMA.md`, and the system map is in
-`docs/specs/map/`.
+design of the system. The block holds only the content; the dashboard draws it. The format is shown
+below, and the "Picture blocks" section of `docs/specs/SCHEMA.md` says more where the project has
+one. The system map is in `docs/specs/map/`.
 
 1. A spec always has `part`: the one main part of the system map the work belongs to.
 2. The work deserves a picture if at least one is true:
@@ -75,4 +75,8 @@ The block stands in the spec's Markdown, fenced with the info string `nw-picture
     ```
 
 (The three entries above show the three types; a real block holds at most two.) `mark` is `new`,
-`changed` or `removed`; `says` is at most 60 characters.
+`changed` or `removed`.
+
+Limits, in characters: `part`, `inside` and each name at most 40; a link label at most 40 (and 4
+words); `says`, `where` and each field at most 60; `file` at most 120. A record has at most 6
+`fields`, and a picture at most 20 `links`.

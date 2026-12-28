@@ -1,5 +1,6 @@
-"""SPEC-0791: what four roles are told about pictures in a project whose map turns them on
-(`pictures: true` in `docs/specs/map/_map.yaml`). The texts are beside the persona templates."""
+"""SPEC-0791: what four roles are told about pictures in a project with a system map, unless its
+`docs/specs/map/_map.yaml` says `pictures: false` (SPEC-0793). The texts are beside the persona
+templates."""
 from __future__ import annotations
 
 from pathlib import Path
