@@ -231,7 +231,7 @@ stay valid. A skill loaded before the merge was not noted and is not announced.
 
 ## Split remainders
 
-- Note the skills of a plugin loaded from a zip file or a URL — a `--plugin-dir` that names a `.zip`, and `--plugin-url`, unpack the plugin in a folder the command line does not name, so loads of its skills are still not noted (needs: this)
+- IDEA-2086 — Note the skills of a plugin loaded from a zip file or a URL — a `--plugin-dir` that names a `.zip`, and `--plugin-url`, unpack the plugin in a folder the command line does not name, so loads of its skills are still not noted (needs: this)
 
 ## Post-merge checks
 
