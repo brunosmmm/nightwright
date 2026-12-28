@@ -137,6 +137,7 @@ class Stub:
     def run(self, req, *, hooks=None):
         self.reqs.append(req)
         self.cwd_existed = (req.cwd / REL).is_file()
+        self.head = _git(req.cwd, "rev-parse", "HEAD")     # what the checker reads
         if self.launched:
             (req.run_dir / "child.json").write_text("{}")
         assert self.signalled.wait(30)
@@ -1201,7 +1202,11 @@ def test_pr_tick_sweeps_fetches_and_checks_the_remote_base(pr):
     stub = Stub(_result(_says("passed")["verdict"]))
     Q.tick(pr.cfg, runner=stub)
     assert pr.state()["state"] == "MERGED" and pr.state()["close"]["merged_sha"] == pr.merged
-    assert len(stub.reqs) == 1 and stub.cwd_existed     # the spec is only on the remote base
+    assert len(stub.reqs) == 1
+    # the run's worktree is the remote base, which holds the merged commit; the local one does not
+    assert stub.head == _git(pr.root, "rev-parse", "refs/remotes/upstream/main") != pr.local
+    assert G.is_ancestor(pr.root, pr.merged, stub.head)
+    assert not G.is_ancestor(pr.root, pr.merged, pr.local)
     assert _lines(pr, BRANCH) == ["passed"]
     _untouched(pr)
 
@@ -1235,6 +1240,13 @@ def test_pr_sweep_and_fetch_once_per_interval_and_never_at_zero(pr, monkeypatch)
     PC.follow_remotes(zero)
     assert pr.hub.viewed == [] and seen == []
     on = pr.configure()
+    handed = store.read_state(on, CID2)
+    store.write_state(on, CID2, {**handed, "deferrals": []})
+    PC.follow_remotes(on)
+    assert pr.hub.viewed == []                              # nothing deferred: no sweep
+    store.write_state(on, CID2, handed)
+    seen.clear()
+    PC._save_entry(on, PC._slot(str(pr.root), "main"), fetched_at=None)
     PC.follow_remotes(on)
     PC.follow_remotes(on)
     assert pr.hub.viewed == [work] and [c for c, _t in seen] == ["fetch"]
@@ -1587,6 +1599,34 @@ def test_pr_an_error_in_following_the_remotes_is_journaled(pr, monkeypatch, brok
     PC.follow_remotes(pr.cfg)
     [row] = _journal(pr, kind)
     assert "boom" in row["error"]
+
+
+def test_pr_a_verdict_ignores_a_close_and_the_main_checkout(pr):
+    store.campaign_dir(pr.cfg, CID2).mkdir(parents=True)
+    store.write_state(pr.cfg, CID2, {"id": CID2, "state": "CLOSING", "project": "demo",
+                                     "repo": {"root": str(pr.root)}})
+    _git(pr.root, "checkout", "-q", "-b", "side")
+    (pr.root / "docs" / "LEDGER.md").write_text("dirty\n")
+    before = _git(pr.root, "status", "--porcelain")
+    _propose(pr)
+    assert pr.check()["state"] == "recorded" and _record(pr.cfg)["passed"]
+    assert _lines(pr, BRANCH) == ["passed"]
+    assert _git(pr.root, "status", "--porcelain") == before
+    assert _git(pr.root, "symbolic-ref", "--short", "HEAD") == "side"
+    assert _git(pr.root, "rev-parse", "main") == pr.local
+
+
+def test_a_merge_project_makes_no_sweep_or_fetch(world, monkeypatch):
+    seen = _net_spy(monkeypatch)
+    viewed = []
+    monkeypatch.setattr(PC.git, "gh_pr_view", lambda url, **kw: viewed.append(url))
+    store.campaign_dir(world.cfg, CID2).mkdir(parents=True)
+    store.write_state(world.cfg, CID2, {**world.state(), "id": CID2, "state": "HANDED_OFF",
+                                        "close": {"pr_url": URL + "work"}})
+    world.script(_says("passed"))
+    Q.tick(world.cfg)
+    assert world.line()["state"] == "passed"
+    assert seen == [] and viewed == [] and not PC._results_path(world.cfg).exists()
 
 
 def test_push_leased_creates_and_overwrites_only_its_own_tip(pr, monkeypatch):

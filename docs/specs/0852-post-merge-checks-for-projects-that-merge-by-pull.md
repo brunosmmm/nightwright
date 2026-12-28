@@ -232,7 +232,7 @@ page through the existing lines. No panel or column is added.
 ### Test record (2026-12-28)
 
 `uv run pytest -q -n 4 tests/test_postmerge_run_e2e.py tests/test_agentic_pr_sweep.py
-tests/test_postmerge_checks.py`: 272 passed. `python3 tools/test_tiers.py --check` and
+tests/test_postmerge_checks.py`: 274 passed. `python3 tools/test_tiers.py --check` and
 `python3 tools/spec_lint.py` pass. The affected tests were left to gating.
 
 Tests are in `tests/test_postmerge_run_e2e.py`:
@@ -243,6 +243,7 @@ Tests are in `tests/test_postmerge_run_e2e.py`:
   `test_pr_sweep_and_fetch_once_per_interval_and_never_at_zero`
 - AC3: `test_pr_verdict_takes_effect_before_the_results_merge`
 - AC4: `test_pr_verdict_takes_effect_before_the_results_merge`,
+  `test_pr_a_verdict_ignores_a_close_and_the_main_checkout`,
   `test_pr_an_unreadable_project_file_never_commits_on_the_base`
 - AC5: `test_pr_a_later_result_joins_and_a_moved_base_rebuilds`,
   `test_pr_a_verdict_after_a_merged_result_proposes_only_the_new_one`,
@@ -257,7 +258,8 @@ Tests are in `tests/test_postmerge_run_e2e.py`:
   `test_pr_every_network_call_has_a_short_timeout`
 - AC9: `test_pr_verdict_takes_effect_before_the_results_merge` (URL and why, `show`, idea reader,
   run page), `test_pr_a_closed_result_is_not_proposed_again` (declined)
-- AC10: the unchanged `merge` tests of the file and `tests/test_postmerge_checks.py`
+- AC10: `test_a_merge_project_makes_no_sweep_or_fetch`, the unchanged `merge` tests of the file and
+  `tests/test_postmerge_checks.py`
 
 ### As shipped (2026-12-28)
 
