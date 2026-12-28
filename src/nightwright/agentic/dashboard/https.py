@@ -78,7 +78,8 @@ class HttpsSupervisor(DS.TailnetSupervisor):
         except Exception as e:              # noqa: BLE001 - missing binary, timeout
             error = f"tailscale cert failed: {type(e).__name__}: {e}"[:220]
         try:                                # a failed refresh keeps the certificate we have
-            os.chmod(key, 0o600)
+            for f in (crt, key):
+                os.chmod(f, 0o600)
             context = self._context or ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(crt, key)
             self._context = context

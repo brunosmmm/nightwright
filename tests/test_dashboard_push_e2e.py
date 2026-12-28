@@ -56,6 +56,9 @@ def test_serve_pushes_an_open_escalation(tmp_path, monkeypatch):
         assert got, (tmp_path / "serve.log").read_text()
         assert json.loads(sub.decrypt(got[0])) == {"v": 1, "waiting": 1, "stuck": False}
         assert waits.until(lambda: PS.path_of(cfg, "watch.json").exists())
+        # push is on, but an explicit loopback bind gets no HTTPS listener
+        record = data / "agentic" / "dashboard" / "server.json"
+        assert [x["name"] for x in json.loads(record.read_text())["listeners"]] == ["local"]
     finally:
         proc.terminate()
         proc.wait(timeout=waits.WAIT_S)

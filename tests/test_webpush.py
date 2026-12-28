@@ -1,6 +1,8 @@
 """SPEC-0836: Web Push encryption (RFC 8291), VAPID (RFC 8292) and the subscription store."""
+import http.server
 import json
 import stat
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -106,3 +108,31 @@ def test_concurrent_first_use_makes_one_key(tmp_path):
         keys = list(pool.map(lambda _: WP.public_key_b64(WP.vapid_key(tmp_path)), range(32)))
     assert len(set(keys)) == 1
     assert [p.name for p in tmp_path.iterdir()] == ["vapid.pem"]
+
+
+def test_post_returns_a_redirect_without_following_it():
+    paths = []
+
+    class Redirect(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            paths.append(self.path)
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(302)
+            self.send_header("Location", "/elsewhere")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_POST
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_address[1]}/push/1?k=v"
+        assert WP.post(url, {}, b"x") == 302
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert paths == ["/push/1?k=v"]

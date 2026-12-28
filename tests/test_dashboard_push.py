@@ -5,6 +5,7 @@ import json
 import re
 import socket
 import ssl
+import stat
 import subprocess
 import threading
 
@@ -267,6 +268,8 @@ def test_https_serves_page_and_api_to_an_allowed_peer(tmp_path, https):
     cfg = cfg_for(tmp_path)
     cert = Cert()
     sup, primary = https(cfg, cert=cert)
+    for name in ("tls.crt", "tls.key"):                      # the fake wrote them by umask
+        assert stat.S_IMODE((PS.push_dir(cfg) / name).stat().st_mode) == 0o600, name
     argv, = cert.calls
     assert argv[:2] == ["tailscale", "cert"] and argv[-1] == MAGIC
     assert sup.listener() == {"name": "https", "auth": "whois", "state": "listening",
@@ -445,3 +448,32 @@ def test_a_stopped_supervisor_does_not_bind_again(tmp_path, https):
     sup.stop()
     sup.poll()
     assert sup.server is None
+
+
+def test_a_listening_https_url_reaches_status_and_the_page(tmp_path, https, monkeypatch,
+                                                           no_unit):
+    cfg = cfg_for(tmp_path)
+    cert, now = Cert(), [0.0]
+    sup, primary = https(cfg, cert=cert, clock=lambda: now[0])
+    url = f"https://{MAGIC}:{sup.server.server_address[1]}"
+    monkeypatch.setattr(LC, "record_live", lambda rec: True)
+
+    def check(reason):
+        DS.write_server_json(cfg, primary, listeners=[
+            DS.listener_entry("local", primary, auth="local"), sup.listener()])
+        push = json.loads(nw(cfg, monkeypatch, "dashboard", "status", "--json"))["push"]
+        assert push["secure_url"] == url
+        line = next(x for x in nw(cfg, monkeypatch, "dashboard", "status").splitlines()
+                    if x.startswith("push "))
+        doc = tls_client(sup).get("/api/push/key")[1]
+        assert url in line and doc["secure_url"] == url
+        if reason is None:
+            assert push["reason"] is None and doc["reason"] is None
+            assert "failed" not in line
+        else:
+            assert reason in push["reason"] and reason in doc["reason"] and reason in line
+
+    check(None)
+    cert.fail, now[0] = True, 86400                          # the daily refresh fails
+    sup.poll()
+    check("not enabled")

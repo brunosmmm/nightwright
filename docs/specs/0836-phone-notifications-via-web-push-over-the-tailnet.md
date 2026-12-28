@@ -275,14 +275,14 @@ names every park and stuck condition in the message, one per line, parks first:
 ### Test record (2026-12-28)
 
 - AC1: `tests/test_dashboard_push.py::test_disabled_push`, `tests/test_dashboard_push_e2e.py::test_serve_has_an_https_listener_only_with_push_on`, `tests/test_dashboard_notify.py::test_push_disabled_sends_nothing_and_keeps_subscriptions`, `tests/test_dashboard_push_page.py::test_button_hidden_unless_push_is_enabled`
-- AC2: `tests/test_dashboard_notify.py::test_every_row_holds_coalesces_and_repeats` (and `test_watchdog_types`, `test_failed_send_is_retried_after_60s`, `test_stuck_only_title_and_an_item_that_comes_back_is_new`, `test_desktop_off_modes`)
+- AC2: `tests/test_dashboard_notify.py::test_every_row_holds_coalesces_and_repeats` (and `test_one_accepting_device_is_enough_to_count_as_sent`, `test_watchdog_types`, `test_failed_send_is_retried_after_60s`, `test_stuck_only_title_and_an_item_that_comes_back_is_new`, `test_desktop_off_modes`)
 - AC3: `tests/test_webpush.py::test_rfc8291_section_5_example`, `::test_send_body_headers_and_vapid_jwt`, `::test_send_all_prunes_only_gone_subscriptions`
 - AC4: `tests/test_dashboard_push.py::test_writes_need_csrf_and_same_origin`, `::test_subscribe_refuses_invalid_input`, `::test_seventeenth_device_is_409`, `::test_key_subscribe_unsubscribe_and_audit`
 - AC5: `tests/test_dashboard_push.py::test_https_serves_page_and_api_to_an_allowed_peer`, `::test_https_refuses_a_denied_peer`, `::test_failing_cert_waits_with_the_reason_and_retries_hourly`
 - AC6: `tests/test_dashboard_push_e2e.py::test_serve_pushes_an_open_escalation`
 - AC7: `tests/test_dashboard_push.py::test_assets_and_csp`, `tests/test_dashboard_packaging.py`, `tests/test_dashboard_layout.py::test_the_notifications_button_does_not_grow_the_header`
 - AC8: `tests/test_dashboard_push_page.py` (all), `tests/js/page_logic.test.js` ("a push note stays in the banner")
-- AC9: `tests/test_dashboard_push.py::test_status_and_push_test`, `::test_disabled_push`
+- AC9: `tests/test_dashboard_push.py::test_status_and_push_test`, `::test_a_listening_https_url_reaches_status_and_the_page`, `::test_disabled_push`
 - AC10: `python3 tools/spec_lint.py` exits 0.
 
 The new and extended test files and the regression guard passed, and
@@ -320,6 +320,36 @@ Existing tests updated for this change, with no assertion removed:
 - A TLS socket cannot be peeked, so over HTTPS any readable byte on a live stream ends it and
   the page reconnects. A test shows an idle stream stays open.
 - Not exercised: delivery through a real push service, a real `tailscale cert`, and a phone.
+- The picture as built: the watcher asks the subscription store to send, and the store calls
+  the push sender. The web server also uses the sender, for the public key.
+
+```nw-picture
+part: Dashboard
+pictures:
+  - type: design change
+    title: The dashboard can tell you a decision waits or the queue is stuck
+    inside: Dashboard
+    parts:
+      - {name: Queue}
+      - {name: History}
+      - {name: Questions}
+      - {name: Web server, mark: changed, says: "Adds HTTPS and turning a device on or off", file: server.py}
+      - {name: Waiting watcher, mark: new, says: "Looks for what waits on you or is stuck", file: watch.py}
+      - {name: Phone subscriptions, mark: new, says: "Which devices asked to be told, and sends to each", file: push_store.py}
+      - {name: Push sender, mark: new, says: "Used only if phone push is turned on", file: webpush.py}
+      - {name: Push service, mark: new, says: "Run by Apple, Google or Mozilla"}
+      - {name: Your phone}
+    links:
+      - [Waiting watcher, Queue, reads parks]
+      - [Waiting watcher, History, reads stuck signs]
+      - [Waiting watcher, Questions, reads and notifies]
+      - [Web server, Phone subscriptions, saves and reads]
+      - [Web server, Push sender, reads public key]
+      - [Waiting watcher, Phone subscriptions, asks to send]
+      - [Phone subscriptions, Push sender, sends through]
+      - [Push sender, Push service, sends a count]
+      - [Push service, Your phone, delivers]
+```
 
 ## Rollout / migration
 

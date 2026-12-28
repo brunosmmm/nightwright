@@ -16,7 +16,7 @@ from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import notify_settings, push_settings
 from nightwright.agentic.dashboard import push_store as PS
 from nightwright.agentic.dashboard import watch as W
-from push_support import Subscriber, cfg_for, escalate
+from push_support import ENDPOINT, Subscriber, cfg_for, escalate
 
 pytestmark = pytest.mark.fast
 
@@ -266,3 +266,19 @@ def test_without_a_log_a_problem_goes_to_stderr(tmp_path, capsys):
     W.Watcher(cfg_for(tmp_path))._warn("desktop notice failed: [no bus]")
     out = capsys.readouterr()
     assert out.out == "" and "notify: desktop notice failed: [no bus]" in out.err
+
+
+def test_one_accepting_device_is_enough_to_count_as_sent(tmp_path, monkeypatch):
+    rig = Rig(make(tmp_path, monkeypatch, seed=("ask",)))
+    PS.add(rig.cfg, Subscriber(ENDPOINT + "-2").flat(), "me@x", "tablet")
+    calls = []
+
+    def post(url, headers, body):
+        calls.append(url)
+        return 201 if url == rig.sub.endpoint else 500
+    rig.w.poster = post
+    rig.at(0)
+    assert sorted(calls) == [ENDPOINT, ENDPOINT + "-2"]
+    rig.at(60)                                          # sent: no retry for either device
+    assert len(calls) == 2
+    assert "notify: push to tablet failed: HTTP 500" in rig.lines
