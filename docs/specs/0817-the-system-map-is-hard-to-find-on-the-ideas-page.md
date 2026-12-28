@@ -166,6 +166,17 @@ JS tests are in `tests/js/ideas.test.js`, browser tests in `tests/test_dashboard
 - Before the list loads: `tests/js/ideas.test.js::the System map group is empty and hidden until the list has loaded`
 - Long names wrap on a phone: `tests/test_dashboard_layout.py::test_long_project_names_wrap_inside_the_system_map_group_on_a_phone`
 
+After the first gate run (2026-12-27):
+
+- `tests/test_dashboard_assets.py::test_the_ideas_page_follows_the_theme_and_is_one_column_on_a_phone`
+  held two CSS rules this spec changes. It now expects `.prow` (not `.projects`) to hide while
+  reading and the new `.projects` flex rule, and also holds the `.prow` rule so the row still does
+  not shrink. `uv run pytest -q tests/test_dashboard_assets.py`: 57 passed.
+- The `tests/test_dashboard_*.py` files other than the layout one: 1109 passed, 3 skipped, 2 failed
+  in a parallel run (`test_dashboard_roadmap.py::test_a_spec_file_edit_shows_after_max_stale`,
+  `test_dashboard_server.py::test_ledger_only_change_gives_a_new_etag_after_refresh`). Both passed
+  when rerun on their own.
+
 ## Rollout / migration
 
 One change to two static files and their tests; no data or API change. The running dashboard picks it up as any page change.

@@ -374,10 +374,12 @@ def test_the_ideas_page_follows_the_theme_and_is_one_column_on_a_phone():
     phone = css[css.index("@media (max-width: 47.5em)"):]
     for rule in ("#ideas .desk { grid-template-columns: minmax(0, 1fr); }",
                  "body.ideas:not(.reading) #ideas .reader { display: none; }",
-                 "body.ideas.reading #ideas .list, body.ideas.reading #ideas .projects { display: none; }"):
+                 "body.ideas.reading #ideas .list, body.ideas.reading #ideas .prow { display: none; }"):
         assert rule in phone
     assert declared("body.ideas #legend") == {"display": "none"}
-    assert "#ideas .projects { flex: none; display: flex; gap: 6px; padding: 10px .75rem; overflow-x: auto; }" in css
+    assert "#ideas .prow { flex: none; display: flex; flex-wrap: wrap; align-items: center; }" in css   # no shrink
+    assert ("#ideas .projects { flex: 1 1 14rem; min-width: 0; display: flex; gap: 6px; padding: 10px .75rem; "
+            "overflow-x: auto; }") in css
 
 
 def test_the_ideas_reader_styles_are_with_the_ideas_styles():
