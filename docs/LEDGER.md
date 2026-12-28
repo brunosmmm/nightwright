@@ -339,9 +339,9 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0782](./specs/0782-spec-review-sends-back-criteria-and-test-steps.md) Spec review sends back criteria and test steps the implementer may not carry out — done
   - [x] [SPEC-0798](./specs/0798-campaign-agents-can-run-their-heavy-tests-browser.md) Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box — done
   - [x] [SPEC-0803](./specs/0803-turn-on-agent-test-runs-for-nightwright.md) Turn on agent test runs for nightwright — done
-  - [x] [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) Dependency cache for agent test jobs — done (pending post-merge: AC13)
-  - [x] [SPEC-0806](./specs/0806-dependency-cache-for-python-virtual-environments.md) Dependency cache for Python virtual environments — done (pending post-merge: AC9)
-  - [x] [SPEC-0811](./specs/0811-turn-on-the-dependency-cache-for-nightwright.md) Turn on the dependency cache for nightwright — done (pending post-merge: AC5)
+  - [x] [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) Dependency cache for agent test jobs — done
+  - [x] [SPEC-0806](./specs/0806-dependency-cache-for-python-virtual-environments.md) Dependency cache for Python virtual environments — done
+  - [x] [SPEC-0811](./specs/0811-turn-on-the-dependency-cache-for-nightwright.md) Turn on the dependency cache for nightwright — done
 - **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (7/7 done · 6 breakdown open)
   - [x] [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) Flow V1: flow definition and campaign overlay — done
   - [x] [SPEC-0610](./specs/0610-flow-v2-run-cards-on-the-dashboard.md) Flow V2: run cards on the dashboard — done
@@ -1200,14 +1200,14 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0801](./specs/0801-pictures-on-a-phone-start-too-far-right-and-are.md) | Pictures on a phone start at the left edge and are not cut off | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0802](./specs/0802-reorder-the-queue-by-hand-from-the-dashboard.md) | Reorder the queue by hand from the dashboard | feature | done | — | 2026-12-27 |
 | [SPEC-0803](./specs/0803-turn-on-agent-test-runs-for-nightwright.md) | Turn on agent test runs for nightwright | feature | done | — | 2026-12-27 |
-| [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) | Dependency cache for agent test jobs | feature | done (pending post-merge: AC13) | — | 2026-12-27 |
+| [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) | Dependency cache for agent test jobs | feature | done | — | 2026-12-27 |
 | [SPEC-0805](./specs/0805-system-map-place-the-boxes-as-in-the-approved.md) | System map: place the boxes as in the approved mockup | feature | done | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0806](./specs/0806-dependency-cache-for-python-virtual-environments.md) | Dependency cache for Python virtual environments | feature | done (pending post-merge: AC9) | — | 2026-12-27 |
+| [SPEC-0806](./specs/0806-dependency-cache-for-python-virtual-environments.md) | Dependency cache for Python virtual environments | feature | done | — | 2026-12-27 |
 | [SPEC-0807](./specs/0807-a-child-idea-in-another-project-than-its-epic.md) | A child idea in another project than its epic gets a spec | feature | done | — | 2026-12-27 |
 | [SPEC-0808](./specs/0808-stored-data-view-of-the-whole-system.md) | Stored data view of the whole system | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0809](./specs/0809-automatic-reordering-with-undo.md) | Automatic reordering with undo | feature | done | — | 2026-12-27 |
 | [SPEC-0810](./specs/0810-a-passed-post-merge-check-leaves-its-idea-open.md) | A passed post-merge check closes its idea and releases what waits for it | feature | done | — | 2026-12-27 |
-| [SPEC-0811](./specs/0811-turn-on-the-dependency-cache-for-nightwright.md) | Turn on the dependency cache for nightwright | feature | done (pending post-merge: AC5) | — | 2026-12-27 |
+| [SPEC-0811](./specs/0811-turn-on-the-dependency-cache-for-nightwright.md) | Turn on the dependency cache for nightwright | feature | done | — | 2026-12-27 |
 | [SPEC-0812](./specs/0812-gates-run-on-the-laptop-while-the-only-worker.md) | Gates wait for a worker that is draining for an update, and local gate runs are capped | feature | done | — | 2026-12-27 |
 | [SPEC-0813](./specs/0813-count-children-in-other-repos-when-an-epic-closes.md) | Count other-repo children in the epic done rule and ledger | feature | done | — | 2026-12-27 |
 | [SPEC-0814](./specs/0814-accept-a-qualified-parent-in-other-repos-linters.md) | No other project has a spec linter to widen for a qualified parent | feature | done | — | 2026-12-27 |

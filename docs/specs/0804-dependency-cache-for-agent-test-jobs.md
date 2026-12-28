@@ -199,7 +199,7 @@ under the worker's `HOME` already give. Gates do not read this cache.
       and does not remove from a directory whose lock a job holds.
 - [x] `nw gate test` prints the `dependencies:` line for each of the three statuses.
 - [x] `docs/specs/map/` has the `Dependency cache` part and `python3 tools/system_map.py` exits 0.
-- [ ] (post-merge) On a real worker running the new code, a second job of an npm project reuses
+- [x] (post-merge) On a real worker running the new code, a second job of an npm project reuses
       the first job's `node_modules` and its tests run. Check: in a scratch npm project with a
       `cache` block, run `nw gate test --cmd 'npm test'` twice; the second run passes and prints
       `dependencies: reused`.
@@ -260,7 +260,7 @@ The affected tests and the other suites are left to gating. No manual verificati
   `D::test_a_hit_counts_as_a_use_so_eviction_keeps_the_entry`
 - AC11: `A::test_the_dependencies_line_is_read_from_the_end_of_the_steps_log`
 - AC12: `python3 tools/system_map.py`
-- AC13: (post-merge), not run.
+- AC13: (post-merge), passed 2026-12-27; see Post-merge checks.
 
 ### As shipped (2026-12-27)
 
@@ -301,11 +301,11 @@ as before.
 
 ## Post-merge checks
 
-- AC13 — pending — IDEA-1936-20261227-f42f — in a scratch npm project with a `cache` block, run `nw gate test --cmd 'npm test'` twice; the second run passes and prints `dependencies: reused`.
+- AC13 — passed 2026-12-27 — IDEA-1936-20261227-f42f — in a scratch npm project with a `cache` block, run `nw gate test --cmd 'npm test'` twice; the second run passes and prints `dependencies: reused`. — evidence: run on the real npm project boardwright instead of a scratch one, with 'npx vitest run' instead of 'npm test', morais-server, cache key 1b95458d92f9: GATEJOB-5281 installed and saved node_modules (setup 4.4 s); GATEJOB-5296 and GATEJOB-5303 reused them (setup 0.5 s and 0.6 s) and passed (35 and 8 tests)
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.

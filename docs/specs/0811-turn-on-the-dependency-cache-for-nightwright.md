@@ -104,7 +104,7 @@ agent_tests:
 - [x] The cache key of the committed block can be computed in the repository root: every `key` file
       exists and every `toolchain` command succeeds.
 - [x] The committed gates, cadence jobs, merge, worktree and agent settings are unchanged.
-- [ ] (post-merge) On a worker running SPEC-0806's code, a second nightwright agent test job reuses
+- [x] (post-merge) On a worker running SPEC-0806's code, a second nightwright agent test job reuses
       the first one's `.venv` and its tests run. Check: in the Meta-Tools checkout run
       `nw gate test --cmd 'uv run pytest -q tests/test_agentic_dogfood_config.py'` until two runs
       report the same worker; the later one exits 0 and prints `dependencies: reused`. The evidence
@@ -137,7 +137,7 @@ agent_tests:
 - AC2: `tests/test_agentic_dogfood_config.py::test_dogfood_dependency_cache_installs_what_the_worktree_setup_does`
 - AC3: `tests/test_agentic_dogfood_config.py::test_dogfood_dependency_cache_key_can_be_computed_in_the_repo_root`
 - AC4: `tests/test_agentic_dogfood_config.py::test_dogfood_agent_tests_left_the_other_settings_as_they_were`
-- AC5: post-merge, not run.
+- AC5: post-merge, passed 2026-12-27; see Post-merge checks.
 
 ## Rollout / migration
 
@@ -152,11 +152,11 @@ None.
 
 ## Post-merge checks
 
-- AC5 — pending — IDEA-1964-20261227-2928 — in the Meta-Tools checkout run `nw gate test --cmd 'uv run pytest -q tests/test_agentic_dogfood_config.py'` until two runs report the same worker; the later one exits 0 and prints `dependencies: reused`. The evidence records the setup duration printed by a run that installed and by the run that reused.
+- AC5 — passed 2026-12-27 — IDEA-1964-20261227-2928 — in the Meta-Tools checkout run `nw gate test --cmd 'uv run pytest -q tests/test_agentic_dogfood_config.py'` until two runs report the same worker; the later one exits 0 and prints `dependencies: reused`. The evidence records the setup duration printed by a run that installed and by the run that reused. — evidence: morais-server, cache key b60769def1f0: GATEJOB-5293 installed and saved .venv (setup 10.0 s); GATEJOB-5302 and GATEJOB-5305 ran the check's command, exit 0, 'dependencies: reused' (setup 2.3 s and 5.5 s), 19 tests passed in 5302
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.

@@ -173,7 +173,7 @@ As designed, with these details:
 - [x] A cached directory without a `pyvenv.cfg` is restored unchanged, the checkout path in its
       files included, and an absolute symlink into the checkout is still refused.
 - [x] The key of unchanged inputs differs from the one format 1 gave.
-- [ ] (post-merge) On a real worker running the new code, a second job of a uv project reuses the
+- [x] (post-merge) On a real worker running the new code, a second job of a uv project reuses the
       first job's `.venv` and its tests run. Check: in a scratch uv project with `pytest` and a
       `cache` block for `.venv`, run `nw gate test --cmd 'uv run pytest'` until two runs report the
       same worker; the later one passes and prints `dependencies: reused`.
@@ -231,11 +231,11 @@ each worker install once more for entries it already holds.
 
 ## Post-merge checks
 
-- AC9 — pending — IDEA-1952-20261227-3689 — in a scratch uv project with `pytest` and a `cache` block for `.venv`, run `nw gate test --cmd 'uv run pytest'` until two runs report the same worker; the later one passes and prints `dependencies: reused`.
+- AC9 — passed 2026-12-27 — IDEA-1952-20261227-3689 — in a scratch uv project with `pytest` and a `cache` block for `.venv`, run `nw gate test --cmd 'uv run pytest'` until two runs report the same worker; the later one passes and prints `dependencies: reused`. — evidence: run on the real uv project nightwright instead of a scratch one, morais-server, cache key b60769def1f0: GATEJOB-5293 installed and saved .venv; GATEJOB-5302 and GATEJOB-5305 ran 'uv run pytest -q tests/test_agentic_dogfood_config.py', exit 0, 'dependencies: reused'
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
