@@ -2,7 +2,7 @@
 id: SPEC-0817
 title: "The system map link stands at the right end of the ideas page's project row"
 short_title: "System map link in the project row"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -97,6 +97,12 @@ leave the heading line. The one added line is the wrapped group on a narrow scre
 
 No approval step: the place, the wording and the behavior are the ones IDEA-1986 states.
 
+### As shipped (2026-12-27)
+
+Built as designed. One detail the Design does not state: each link and the caption reach 1.5px
+over the box's top and bottom border, so a link is a 44px target on a phone while the box stays as
+high as a project button.
+
 ## Alternatives considered
 
 - **Put the links inside `nav.projects`** — they would scroll out of sight with a long project row.
@@ -107,23 +113,23 @@ No approval step: the place, the wording and the behavior are the ones IDEA-1986
 
 ## Acceptance criteria
 
-- [ ] The links are in `div.maps` in the project row's wrapper, outside `nav.projects`, and they are there with the overview,
+- [x] The links are in `div.maps` in the project row's wrapper, outside `nav.projects`, and they are there with the overview,
       with an open idea and with an open map.
-- [ ] With one project chosen that has a map, the group holds one link reading `System map` to that project's map; with a
+- [x] With one project chosen that has a map, the group holds one link reading `System map` to that project's map; with a
       chosen project without a map, the group is hidden and holds no link.
-- [ ] With All projects, the group is one box with the words `System map` and one link per project with a map, named by the
+- [x] With All projects, the group is one box with the words `System map` and one link per project with a map, named by the
       project and sorted by name, also when only one project has a map; with no map at all it is hidden.
-- [ ] The overview's heading line holds no system map link and no `.oh` element.
-- [ ] A redraw keeps the focus on a focused map link.
-- [ ] In a browser, at a desktop width, the group's right edge is at the right end of the project row, also when the project
+- [x] The overview's heading line holds no system map link and no `.oh` element.
+- [x] A redraw keeps the focus on a focused map link.
+- [x] In a browser, at a desktop width, the group's right edge is at the right end of the project row, also when the project
       buttons overflow and scroll; the box is as high as a project button; each link's text is centered vertically in it
       (within 2px).
-- [ ] In a browser, at 390px, the list view shows the group with 44px targets and the page does not scroll sideways: with one
+- [x] In a browser, at 390px, the list view shows the group with 44px targets and the page does not scroll sideways: with one
       link beside the project buttons, and with All projects and two maps on its own line under them.
-- [ ] In a browser, at a desktop width, the project row has the same height and the list starts at the same place with a group
+- [x] In a browser, at a desktop width, the project row has the same height and the list starts at the same place with a group
       and without one.
-- [ ] In a browser, at 390px with an idea open, neither the project row nor the group shows.
-- [ ] A project name holding HTML shows as characters in the group.
+- [x] In a browser, at 390px with an idea open, neither the project row nor the group shows.
+- [x] A project name holding HTML shows as characters in the group.
 
 ## Test plan
 
@@ -139,6 +145,27 @@ No approval step: the place, the wording and the behavior are the ones IDEA-1986
 - **Regression guard:** the other tests of `tests/js/ideas.test.js`, `tests/js/map_view.test.js` and
   `tests/test_dashboard_layout.py` pass unchanged; the project's gates pass.
 
+### Test record (2026-12-27)
+
+- `node --test tests/js/ideas.test.js tests/js/map_view.test.js`: 68 passed.
+- `uv run pytest -q tests/test_dashboard_page_logic.py`: 25 passed.
+- On a worker (`nw gate test`): `tests/test_dashboard_layout.py` passed as a whole, and its three
+  `system_map_group` tests ran in Chromium and passed (the last one was added after the whole-file run).
+- `python3 tools/spec_lint.py` and `python3 tools/test_tiers.py --check` for the tree.
+- The affected tests were left to gating.
+
+JS tests are in `tests/js/ideas.test.js`, browser tests in `tests/test_dashboard_layout.py`.
+
+- AC1: `tests/js/ideas.test.js::the System map group stands in the project row with the overview, an idea and a map`
+- AC2: `tests/js/ideas.test.js::the System map group: nothing without a map, one link for a chosen project, a box of names under All`
+- AC3: the same test as AC2.
+- AC4: the same test as AC1.
+- AC5: `tests/js/ideas.test.js::a redraw keeps the focus on a system map link`
+- AC6, AC7, AC8, AC9: `tests/test_dashboard_layout.py::test_the_system_map_group_stands_at_the_right_end_of_the_project_row`
+- AC10: `tests/js/ideas.test.js::a project name with HTML shows as characters in the System map group`
+- Before the list loads: `tests/js/ideas.test.js::the System map group is empty and hidden until the list has loaded`
+- Long names wrap on a phone: `tests/test_dashboard_layout.py::test_long_project_names_wrap_inside_the_system_map_group_on_a_phone`
+
 ## Rollout / migration
 
 One change to two static files and their tests; no data or API change. The running dashboard picks it up as any page change.
@@ -149,8 +176,8 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).

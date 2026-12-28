@@ -1362,7 +1362,18 @@ body.ideas #legend { display: none; }
 #ideas button { font: inherit; color: inherit; cursor: pointer; max-width: none; border-radius: 0; text-align: center; }
 #ideas :focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 #ideas h1, #ideas h2, #ideas h3, #ideas p { margin-top: 0; }
-#ideas .projects { flex: none; display: flex; gap: 6px; padding: 10px .75rem; overflow-x: auto; }
+/* SPEC-0817: the project buttons and, at the right end, the system map links; the group wraps under
+   them when the buttons would get less than 14rem */
+#ideas .prow { flex: none; display: flex; flex-wrap: wrap; align-items: center; }
+#ideas .projects { flex: 1 1 14rem; min-width: 0; display: flex; gap: 6px; padding: 10px .75rem; overflow-x: auto; }
+#ideas .maps { margin-left: auto; min-width: 0; max-width: 100%; padding: 10px .75rem; }
+#ideas .sysmaps { box-sizing: border-box; display: flex; flex-wrap: wrap; min-height: 40px; font-weight: 600;
+  background: var(--card); border: 1.5px solid var(--grey); border-radius: 6px; }
+/* each reaches over the box's border, so a link is as high as the box */
+#ideas .sysmaps > * { box-sizing: border-box; display: inline-flex; align-items: center; min-width: 0; min-height: 40px;
+  margin: -1.5px 0; padding: 0 12px; overflow-wrap: anywhere; }
+#ideas .sysmaps > * + * { border-left: 1.5px solid var(--grey); }
+#ideas .sysmaps a:hover { text-decoration: underline; }
 #ideas .projects button { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px;
   font-weight: 600; background: var(--card); border: 1.5px solid var(--grey); border-radius: 6px; white-space: nowrap; }
 #ideas .projects button[aria-current] { background: var(--fg); border-color: var(--fg); color: var(--card); }
@@ -1457,7 +1468,7 @@ body.ideas #legend { display: none; }
   #ideas .desk { grid-template-columns: minmax(0, 1fr); }
   #ideas .list { border-right: 0; }
   body.ideas:not(.reading) #ideas .reader { display: none; }
-  body.ideas.reading #ideas .list, body.ideas.reading #ideas .projects { display: none; }
+  body.ideas.reading #ideas .list, body.ideas.reading #ideas .prow { display: none; }
   #ideas .idea, #ideas .over { padding: .75rem .9rem 3rem; }
   #ideas .idea h1 { font-size: 1.3rem; }
   #ideas .bar { padding: 0 .9rem; }
@@ -1465,6 +1476,7 @@ body.ideas #legend { display: none; }
   #ideas .slim { display: inline; }
   #ideas .gs .pill { min-height: 44px; padding: 0 .9rem; }
   #ideas .projects button, #ideas .tabs button, #ideas .find, #ideas .sub label, #ideas .more { min-height: 44px; }
+  #ideas .sysmaps, #ideas .sysmaps > * { min-height: 44px; }
   #ideas .act a { grid-template-columns: 3rem minmax(0, 1fr); }
   #ideas .act a .st:last-child { grid-column: 2; }
 }
@@ -1639,7 +1651,6 @@ body.ideas #legend { display: none; }
 }
 
 /* SPEC-0800: the system map view and the ways to it, from docs/design/spec-pictures. */
-#ideas .oh { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5rem 1rem; }
 #ideas .see { display: inline-block; min-height: 24px; margin-left: .4rem; }
 #ideas .second .see { margin: .5rem 0 0; }
 #ideas .mapv { padding: 1.25rem 2rem 3rem; max-width: 72rem; min-width: 0; overflow-wrap: anywhere; }

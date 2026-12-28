@@ -2099,3 +2099,128 @@ def test_the_moves_panel_is_inside_the_window(header_snapshot, tmp_path, width, 
     got = measure(frame, max(width, 800))
     assert min(got["left"], got["top"], got["right"], got["below"]) >= -1, got
     assert got["wide"] <= 0, got
+
+
+MAPS_MEASURE = """
+setTimeout(function () {
+  var d = document.documentElement;
+  var all = function (s) { return Array.from(document.querySelectorAll("#ideas " + s)); };
+  var one = function (s) { return all(s)[0]; };
+  var box = function (e) {
+    var r = e.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+  };
+  var text = function (e) { var r = document.createRange(); r.selectNodeContents(e); return box(r); };
+  var state = function () {
+    var nav = one(".projects");
+    nav.scrollLeft = 0;
+    return { view: d.clientWidth, scroll: d.scrollWidth, row: box(one(".prow")), nav: box(nav),
+      overflows: nav.scrollWidth > nav.clientWidth, button: box(one(".projects button")),
+      shown: one(".maps").getClientRects().length, list: box(one(".list")),
+      boxes: all(".sysmaps").map(box),
+      items: all(".sysmaps > *").map(function (e) {
+        return { tag: e.tagName, words: e.textContent, box: box(e), text: text(e) }; }) };
+  };
+  var choose = function (name) {
+    all(".projects button").filter(function (b) { return b.textContent.indexOf(name + " ") === 0; })[0].click();
+  };
+  var got = { all: state() };
+  choose("jerome");
+  got.one = state();
+  choose("project-number-01");
+  got.none = state();
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify(got);
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+HIDDEN_MEASURE = """
+setTimeout(function () {
+  var shown = function (s) { return document.querySelector("#ideas " + s).getClientRects().length; };
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ row: shown(".prow"), nav: shown(".projects"), maps: shown(".maps"),
+    links: document.querySelectorAll("#ideas .sysmap").length, idea: shown(".idea") });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+def many_projects():
+    """The (list, detail) of 16 projects, two of them with a map; `id` "" opens the overview."""
+    listing, detail = one_idea()
+    names = ["Meta-Tools", "jerome", *(f"project-number-{n:02}" for n in range(1, 15))]
+    listing["ideas"] = [{**listing["ideas"][0], "id": f"IDEA-{n:03}", "title": "an idea", "project": p}
+                        for n, p in enumerate(names, 1)]
+    listing["maps"] = {p: {"title": p, "parts": []} for p in ("Meta-Tools", "jerome")}
+    return listing, detail
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_system_map_group_stands_at_the_right_end_of_the_project_row(header_snapshot, tmp_path, scheme):
+    """SPEC-0817: at desktop width and 390 px, with a project row that overflows and two maps."""
+    listing, detail = many_projects()
+    overview = page(header_snapshot, MAPS_MEASURE, stored=scheme, idea=(listing, {**detail, "id": ""}))
+    reading = page(header_snapshot, HIDDEN_MEASURE, stored=scheme,
+                   idea=(listing, {**detail, "id": "IDEA-001"}))
+    for width, target in ((1440, 40), (390, 44)):
+        got = road_framed(tmp_path, "overview", overview, width)
+        for name, words in (("all", ["System map", "jerome", "Meta-Tools"]), ("one", ["System map"])):
+            at = (width, name, got[name])
+            now = got[name]
+            assert now["scroll"] <= now["view"], at
+            assert now["shown"] == 1 and len(now["boxes"]) == 1, at
+            assert [i["words"] for i in now["items"]] == words, at
+            assert [i["tag"] for i in now["items"]] == (["SPAN", "A", "A"] if name == "all" else ["A"]), at
+            box, = now["boxes"]
+            assert abs(now["row"]["right"] - box["right"] - 12) <= 1, at     # the row's .75rem padding
+            assert abs(box["height"] - target) <= 1 and abs(now["button"]["height"] - target) <= 1, at
+            for item in now["items"]:
+                off = (item["text"]["top"] + item["text"]["bottom"]) - (item["box"]["top"] + item["box"]["bottom"])
+                assert abs(off / 2) <= 2, at
+                assert item["box"]["height"] >= target - 0.5, at
+                if width == 390 and item["tag"] == "A":
+                    assert item["box"]["width"] >= 44, at
+        assert got["all"]["overflows"] and got["one"]["overflows"], (width, got)
+        assert got["none"]["shown"] == 0 and not got["none"]["boxes"], (width, got["none"])
+        one, two, none = got["one"], got["all"], got["none"]
+        assert one["boxes"][0]["left"] >= one["nav"]["right"] - 1, (width, one)     # beside the buttons
+        assert one["boxes"][0]["top"] < one["nav"]["bottom"], (width, one)
+        if width == 390:
+            assert two["boxes"][0]["top"] >= two["nav"]["bottom"] - 1, (width, two)  # its own line
+            assert two["nav"]["width"] == two["row"]["width"], (width, two)
+        else:
+            assert two["boxes"][0]["left"] >= two["nav"]["right"] - 1, (width, two)
+            for with_group in (one, two):
+                assert with_group["row"]["height"] == none["row"]["height"], (width, got)
+                assert with_group["list"]["top"] == none["list"]["top"], (width, got)
+    got = road_framed(tmp_path, "reading", reading, 390)
+    assert got == {"row": 0, "nav": 0, "maps": 0, "links": 2, "idea": 1}, got
+
+
+WRAP_MEASURE = """
+setTimeout(function () {
+  var d = document.documentElement;
+  var box = function (e) { var r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top }; };
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ view: d.clientWidth, scroll: d.scrollWidth,
+    box: box(document.querySelector("#ideas .sysmaps")),
+    links: Array.from(document.querySelectorAll("#ideas .sysmap"), box) });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+def test_long_project_names_wrap_inside_the_system_map_group_on_a_phone(header_snapshot, tmp_path):
+    """SPEC-0817."""
+    listing, detail = one_idea()
+    listing["maps"] = {name * 60: {"title": name, "parts": []} for name in ("a", "b")}
+    doc = page(header_snapshot, WRAP_MEASURE, idea=(listing, {**detail, "id": ""}))
+    got = road_framed(tmp_path, "wrap", doc, 390)
+    assert got["scroll"] <= got["view"], got
+    assert len(got["links"]) == 2 and got["links"][1]["top"] > got["links"][0]["top"], got
+    for link in got["links"]:
+        assert got["box"]["left"] <= link["left"] and link["right"] <= got["box"]["right"] <= got["view"], got

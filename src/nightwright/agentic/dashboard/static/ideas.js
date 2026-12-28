@@ -220,9 +220,11 @@
 
     function build() {
       var host = doc.getElementById("ideas");
-      ui = { projects: el("nav", "projects"), stale: el("p", "stale hidden"), find: el("input", "find"),
+      ui = { projects: el("nav", "projects"), maps: el("div", "maps hidden"), stale: el("p", "stale hidden"), find: el("input", "find"),
              tabs: el("div", "tabs"), sub: el("div", "sub"), rows: el("ul", "rows"), reader: el("article", "reader") };
       ui.projects.setAttribute("aria-label", "Project");
+      ui.maps.setAttribute("role", "group");
+      ui.maps.setAttribute("aria-label", "System map");
       ui.stale.setAttribute("role", "status");
       ui.find.setAttribute("type", "search");
       ui.find.setAttribute("maxlength", String(QUERY_MAX));
@@ -232,7 +234,7 @@
       var list = el("section", "list");
       list.setAttribute("aria-label", "Ideas");
       add(list, ui.stale, add(el("div", "tools"), ui.find, ui.tabs, ui.sub), ui.rows);
-      put(host, [ui.projects, add(el("div", "desk"), list, ui.reader), reader.card()]);
+      put(host, [add(el("div", "prow"), ui.projects, ui.maps), add(el("div", "desk"), list, ui.reader), reader.card()]);
       ui.reader.addEventListener("scroll", function () { reader.scrolled(); });
       ui.find.addEventListener("input", onSearch);
       ui.rows.addEventListener("scroll", function () {
@@ -263,6 +265,22 @@
         if (view.p === p) b.setAttribute("aria-current", "true");
         return b;
       }));
+    }
+
+    /* SPEC-0817: the "System map" links of the chosen project, or of every project with a map */
+    function paintMaps() {
+      var all = (m && m.doc.maps) || {}, names = Object.keys(all).sort(function (a, b) { return a.localeCompare(b); });
+      if (view.p !== null) names = own(all, view.p) ? [view.p] : [];
+      ui.maps.classList.toggle("hidden", !names.length);
+      if (!names.length) { put(ui.maps, []); return; }
+      var box = el("span", "sysmaps");
+      if (view.p === null) add(box, el("span", "cap", "System map"));
+      names.forEach(function (p) {
+        var a = link("sysmap", maps.href(p), "map:" + p);
+        a.textContent = view.p === null ? p : "System map";
+        add(box, a);
+      });
+      put(ui.maps, [box]);
     }
 
     function row(i) {
@@ -409,17 +427,6 @@
       return [bar, mapView.nodes(m, keep)];
     }
 
-    /* SPEC-0800: the "System map" links of the chosen project, or of every project with a map */
-    function mapLinks() {
-      var all = m.doc.maps || {}, names = Object.keys(all).sort(function (a, b) { return a.localeCompare(b); });
-      if (view.p !== null) names = own(all, view.p) ? [view.p] : [];
-      return names.map(function (p) {
-        var a = link("plain sysmap", maps.href(p), "map:" + p);
-        a.textContent = view.p === null && names.length > 1 ? "System map: " + p : "System map";
-        return a;
-      });
-    }
-
     function overview() {
       var now = env.now(), last = "";
       var feed = el("div", "act"), count = 0;
@@ -448,9 +455,7 @@
       });
       if (!move.children.length) add(move, el("span", "muted", "No new or built ideas."));
       var title = "What changed lately" + (view.p === null ? "" : " in " + view.p);
-      var head = el("h1", "", title), links = mapLinks();
-      if (links.length) head = add.apply(null, [el("div", "oh"), head].concat(links));
-      return [add(el("div", "over"), head,
+      return [add(el("div", "over"), el("h1", "", title),
                   add(el("div", "cols"), feed, add(el("section"), el("h2", "", "Last 7 days"), move)))];
     }
 
@@ -467,11 +472,12 @@
       if (!m) {
         shown = [];
         sheet = null;
-        put(ui.projects, []); put(ui.tabs, []); put(ui.sub, []); put(ui.reader, []);
+        put(ui.projects, []); paintMaps(); put(ui.tabs, []); put(ui.sub, []); put(ui.reader, []);
         put(ui.rows, [el("li", "empty", problem === "loading" ? "Loading the ideas\u2026" : problem)]);
         return;
       }
       paintProjects();
+      paintMaps();
       paintList();
       reader.select(current ? current.id : wanted);
       reader.hide();

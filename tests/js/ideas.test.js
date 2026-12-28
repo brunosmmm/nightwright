@@ -819,21 +819,83 @@ function mapped(maps, more) {
 const sysmaps = (p) => p.by("sysmap").map((a) => [a.textContent, a.href]);
 const aMap = { title: "t", parts: [] };
 
-test("the System map button: the chosen project's, the one map, or one for each", async () => {
-  const none = mapped(undefined);
-  await none.go("#/ideas");
-  assert.deepEqual([sysmaps(none), none.by("oh").length], [[], 0]);
+/* SPEC-0817: the group at the right end of the project row */
+const group = (p) => p.one("maps");
+const shownGroup = (p) => !group(p).classList.contains("hidden");
+const boxed = (p) => group(p).children.map((b) => [b.tag, b.classList.contains("sysmaps"), b.children.map((c) => [c.tag, c.textContent])]);
+
+test("the System map group: nothing without a map, one link for a chosen project, a box of names under All", async () => {
+  for (const maps of [undefined, {}]) {
+    const none = mapped(maps);
+    await none.go("#/ideas");
+    assert.deepEqual([shownGroup(none), group(none).children.length, sysmaps(none)], [false, 0, []]);
+  }
+
   const one = mapped({ "Meta-Tools": aMap });
   await one.go("#/ideas");
-  assert.deepEqual(sysmaps(one), [["System map", "#/ideas/map/Meta-Tools"]]);
+  assert.equal(shownGroup(one), true);
+  assert.deepEqual(boxed(one), [["span", true, [["span", "System map"], ["a", "Meta-Tools"]]]]);
+  assert.deepEqual(sysmaps(one), [["Meta-Tools", "#/ideas/map/Meta-Tools"]]);
   one.one("projects").children[1].click();                     /* jerome has no map */
-  assert.deepEqual(sysmaps(one), []);
-  const two = mapped({ jerome: aMap, "Meta-Tools": aMap });
+  assert.deepEqual([shownGroup(one), group(one).children.length, sysmaps(one)], [false, 0, []]);
+  one.one("projects").children[2].click();                     /* Meta-Tools */
+  assert.equal(shownGroup(one), true);
+  assert.deepEqual(boxed(one), [["span", true, [["a", "System map"]]]]);
+  assert.deepEqual(sysmaps(one), [["System map", "#/ideas/map/Meta-Tools"]]);
+
+  const two = mapped({ "Meta-Tools": aMap, jerome: aMap });
   await two.go("#/ideas");
-  assert.deepEqual(sysmaps(two), [["System map: jerome", "#/ideas/map/jerome"],
-                                  ["System map: Meta-Tools", "#/ideas/map/Meta-Tools"]]);
+  assert.deepEqual(boxed(two), [["span", true, [["span", "System map"], ["a", "jerome"], ["a", "Meta-Tools"]]]]);
+  assert.deepEqual(sysmaps(two), [["jerome", "#/ideas/map/jerome"], ["Meta-Tools", "#/ideas/map/Meta-Tools"]]);
   two.one("projects").children[1].click();
   assert.deepEqual(sysmaps(two), [["System map", "#/ideas/map/jerome"]]);
+});
+
+test("the System map group stands in the project row with the overview, an idea and a map", async () => {
+  const p = mapped({ jerome: aMap, "Meta-Tools": aMap });
+  await p.go("#/ideas");
+  const row = p.host.children[0];
+  assert.ok(row.classList.contains("prow"));
+  assert.deepEqual(row.children, [p.one("projects"), group(p)]);
+  assert.deepEqual([group(p).tag, group(p).attrs.role, group(p).attrs["aria-label"]], ["div", "group", "System map"]);
+  assert.equal(p.one("projects").find((e) => e.classList.contains("sysmap")).length, 0);
+  for (const [hash, open] of [["#/ideas", "over"], ["#/ideas/IDEA-001", "idea"], ["#/ideas/map/jerome", "mapv"]]) {
+    await p.go(hash);
+    assert.ok(p.one(open), hash);
+    assert.equal(shownGroup(p), true, hash);
+    assert.equal(group(p).find((e) => e.classList.contains("sysmap")).length, 2, hash);
+    assert.equal(p.by("sysmap").length, 2, hash);              /* none anywhere else */
+    assert.equal(p.by("oh").length, 0, hash);
+  }
+  await p.go("#/ideas");
+  assert.deepEqual(p.one("over").children.map((c) => c.tag), ["h1", "div"]);
+});
+
+test("the System map group is empty and hidden until the list has loaded", async () => {
+  const p = page("#/ideas", () => answer(503, { loading: true }));
+  await p.go("#/ideas");
+  assert.ok(p.one("empty"));
+  assert.deepEqual([shownGroup(p), group(p).children.length], [false, 0]);
+});
+
+test("a redraw keeps the focus on a system map link", async () => {
+  const p = mapped({ jerome: aMap, "Meta-Tools": aMap });
+  await p.go("#/ideas");
+  const before = p.by("sysmap")[1];
+  before.focus();
+  await p.go("#/ideas/IDEA-001");                              /* draws the group again */
+  const after = p.by("sysmap")[1];
+  assert.notEqual(after, before);
+  assert.equal(p.doc.activeElement, after);
+  assert.equal(after.href, "#/ideas/map/Meta-Tools");
+});
+
+test("a project name with HTML shows as characters in the System map group", async () => {
+  const name = "<img src=x onerror=alert(1)>";
+  const p = mapped({ [name]: aMap });
+  await p.go("#/ideas");
+  assert.deepEqual(sysmaps(p), [[name, "#/ideas/map/" + encodeURIComponent(name)]]);
+  assert.equal(p.host.find((e) => e.tag === "img").length, 0);
 });
 
 test("a map address opens the map in the ideas view, and Escape leaves it", async () => {
