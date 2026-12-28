@@ -488,7 +488,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0841](./specs/0841-tell-a-pi-session-that-a-skill-from-a-pi-package.md) | Tell a Pi session that a skill from a Pi package it loaded has changed | feature | proposed | — | 2026-12-28 |
+| [SPEC-0841](./specs/0841-tell-a-pi-session-that-a-skill-from-a-pi-package.md) | Tell a Pi session that a skill from a Pi package it loaded has changed | feature | accepted | — | 2026-12-28 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 
 ## Done

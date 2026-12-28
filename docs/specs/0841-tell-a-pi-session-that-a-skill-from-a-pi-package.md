@@ -2,10 +2,11 @@
 id: SPEC-0841
 title: "Tell a Pi session that a skill from a Pi package it loaded has changed"
 short_title: "Announce changed Pi package skills"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2056
 parent: none
 depends_on: [SPEC-0839]
