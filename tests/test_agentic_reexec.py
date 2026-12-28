@@ -856,3 +856,314 @@ def test_runner_draining_event_carries_restart_wait(tmp_path):
         "waiting for the runner restart, blocked by the close of C-close"
     assert data["deferred"] == ["C-wait"]
     E.validate("runner_draining", data)
+
+
+# ---- SPEC-0851: a stale runner holds a config it cannot load, and does not park it ----------
+
+PROJECT = "Meta-Tools"
+
+
+def _stale_pool(tmp_path, rel="src/nightwright/x.py"):
+    """A pool whose runner started before one later commit of `rel` (None: HEAD unchanged)."""
+    root = _code_repo(tmp_path)
+    pool = Q.StepPool()
+    pool.watch_root, pool.code_sha = root, _git(root, "rev-parse", "HEAD")
+    if rel:
+        _commit(root, rel, "A = 2\n", "newer")
+    return pool
+
+
+def _queued(tmp_path, monkeypatch, entries=(), **cfg_kw):
+    repo = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, list(entries)), **cfg_kw)
+    return repo, cfg, added(cfg, monkeypatch)
+
+
+def _plant(cfg, cid, **fields):
+    state = dict(S.read_state(cfg, cid), **fields)
+    S.write_state(cfg, cid, state)
+    return S.read_state(cfg, cid)
+
+
+def _clone(cfg, cid, new_id, **fields):
+    state = dict(S.read_state(cfg, cid), id=new_id, **fields)
+    S.create_campaign(cfg, state)
+    return new_id
+
+
+def _records(cfg, kind):
+    return [r for r in Q.read_journal(cfg) if r["kind"] == kind]
+
+
+def _events(cfg, cid, *types):
+    return S.read_ledger(cfg, cid, types=list(types))
+
+
+def test_a_stale_runner_holds_a_queued_campaign(tmp_path, monkeypatch):
+    repo, cfg, cid = _queued(tmp_path, monkeypatch)
+    pool = _stale_pool(tmp_path)
+    _break_config(repo)
+    for _ in range(2):
+        report = Q.tick(cfg, pool=pool)
+        assert report.admitted == 0 and report.steps == [] and report.idle is False
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "QUEUED" and not st.get("park")
+    assert not _events(cfg, cid, "park", "transition", "run.start")
+    held, = _records(cfg, "config_stale_hold")
+    assert held["project"] == PROJECT and "bogus_key" in held["error"]
+    assert held["to_sha"] == _git(pool.watch_root, "rev-parse", "HEAD")
+
+
+def test_a_newer_head_journals_the_hold_again(tmp_path, monkeypatch):
+    repo, cfg, _cid = _queued(tmp_path, monkeypatch)
+    pool = _stale_pool(tmp_path)
+    _break_config(repo)
+    Q.tick(cfg, pool=pool)
+    head = _commit(pool.watch_root, "src/nightwright/x.py", "A = 3\n", "newer still")
+    Q.tick(cfg, pool=pool)
+    Q.tick(cfg, pool=pool)
+    assert [r["to_sha"] for r in _records(cfg, "config_stale_hold")][1:] == [head]
+
+
+@pytest.mark.parametrize("fields", [
+    {},                                                          # IMPLEMENTING, holds its slot
+    {"slot": None},                                              # IMPLEMENTING, needs a slot
+    {"state": "WAITING", "slot": None, "waiting": {"resume_to": "IMPLEMENTING"}},
+])
+def test_a_stale_runner_leaves_a_started_campaign_as_it_is(tmp_path, monkeypatch, fields):
+    repo, cfg, cid = _queued(tmp_path, monkeypatch, [impl_done()])
+    Q.tick(cfg)                                          # admit + open → IMPLEMENTING
+    before = S.read_state(cfg, cid)
+    assert before["state"] == "IMPLEMENTING"
+    if fields:
+        state = dict(before, **fields)
+        if state.get("slot") is None:
+            state.pop("slot", None)
+        S.write_state(cfg, cid, state)
+        before = S.read_state(cfg, cid)
+    n = len(_events(cfg, cid, "park", "transition", "run.start"))
+    pool = _stale_pool(tmp_path)
+    _break_config(repo)
+    for _ in range(2):
+        report = Q.tick(cfg, pool=pool)
+        assert report.steps == [] and report.started == []
+    st = S.read_state(cfg, cid)
+    for key in ("state", "park", "counters", "slot", "slot_wait", "waiting", "cost"):
+        assert st.get(key) == before.get(key), key
+    assert len(_events(cfg, cid, "park", "transition", "run.start")) == n
+    assert len(_records(cfg, "config_stale_hold")) == 1
+
+
+def test_a_held_campaign_is_not_expired_or_queued_behind_a_close(tmp_path, monkeypatch):
+    repo, cfg, cid = _queued(tmp_path, monkeypatch)
+    marker = {"entered_at": "2000-01-01T00:00:00+00:00"}
+    _plant(cfg, cid, state="GATING", gate_exclusive=marker)
+    for other in ("C-close-1", "C-close-2"):
+        _clone(cfg, cid, other, state="CLOSING", gate_exclusive=None)
+    pool = _stale_pool(tmp_path)
+    _break_config(repo)
+    report = Q.tick(cfg, pool=pool)
+    assert report.steps == [] and report.started == []
+    assert S.read_state(cfg, cid)["gate_exclusive"] == marker
+    for other in ("C-close-1", "C-close-2"):
+        assert not (S.read_state(cfg, other).get("closing") or {}).get("queued_behind")
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_a_held_park_is_not_auto_resumed_or_given_up(tmp_path, monkeypatch, stale):
+    from nightwright.agentic import park_apply as PA
+    repo, cfg, cid = _queued(tmp_path, monkeypatch)
+    cfg["agentic"]["conductor"] = {"auto": {"enabled": False}}
+    park = {"reason": "gate_timeout", "detail": "x", "resume_to": "GATING",
+            "auto": {"rule": "gate_timeout"}}
+    _plant(cfg, cid, state="PARKED", park=park)
+    seen = []
+    monkeypatch.setattr(PA, "auto_apply", lambda cfg, flying=(): seen.append(set(flying)))
+    pool = _stale_pool(tmp_path, "src/nightwright/x.py" if stale else None)
+    _break_config(repo)
+    Q.tick(cfg, pool=pool)
+    assert (S.read_state(cfg, cid)["park"].get("auto") == park["auto"]) is stale
+    assert seen == [{cid} if stale else set()]
+
+
+@pytest.mark.parametrize("from_state,kind,want", [
+    ("OPENING", "open", "QUEUED"),
+    ("IMPLEMENTING", "open", "IMPLEMENTING"),
+    ("CLOSING", "update", "CLOSING"),
+])
+def test_a_config_error_applied_while_stale_parks_nothing(tmp_path, monkeypatch, from_state,
+                                                          kind, want):
+    repo, cfg, cid = _queued(tmp_path, monkeypatch)
+    st = _plant(cfg, cid, state=from_state, counters={"loop": 1})
+    pool = _stale_pool(tmp_path)
+    _break_config(repo)
+    decisions = []
+    monkeypatch.setattr(Q, "_record_queue_decision", lambda *a, **k: decisions.append(a))
+    row = Q._apply(Q._Ctx(cfg, pool=pool), st, Q.StepResult(
+        cid, Q.Step(kind), from_state, error="bogus_key", config_error=True,
+        events_before=[("note", {"text": "kept", "author": "queue"})]))
+    after = S.read_state(cfg, cid)
+    assert after["state"] == want and row["to"] == want and row["reason"] == "config_stale"
+    assert not after.get("park") and after["counters"] == st["counters"]
+    assert not _events(cfg, cid, "park") and decisions == []
+    assert [e["text"] for e in _events(cfg, cid, "note")][-1] == "kept"
+    moved = [(e["to"], e["reason"]) for e in _events(cfg, cid, "transition")
+             if e["reason"] == "config_stale"]
+    assert moved == ([("QUEUED", "config_stale")] if want != from_state else [])
+
+
+@pytest.mark.parametrize("error,pool_rel,detail", [
+    ("bogus_key", None, "project config: bogus_key"),                  # not stale
+    ("profile: unknown", "src/nightwright/x.py", "profile: unknown"),  # not a config load
+])
+def test_apply_still_parks_config_invalid(tmp_path, monkeypatch, error, pool_rel, detail):
+    repo, cfg, cid = _queued(tmp_path, monkeypatch)
+    st = _plant(cfg, cid, state="IMPLEMENTING")
+    pool = _stale_pool(tmp_path, pool_rel)
+    _break_config(repo)
+    Q._apply(Q._Ctx(cfg, pool=pool), st, Q.StepResult(
+        cid, Q.Step("open"), "IMPLEMENTING", error=error, config_error=True))
+    park = S.read_state(cfg, cid)["park"]
+    assert park["reason"] == "config_invalid" and park["detail"] == detail
+
+
+@pytest.mark.parametrize("reviewers", [
+    ["conformance_reviewer"], ["conformance_reviewer", "test_reviewer"]])
+@pytest.mark.parametrize("stale", [True, False])
+def test_a_review_fanout_config_error_while_stale_parks_nothing(tmp_path, monkeypatch, stale,
+                                                                reviewers):
+    repo, cfg, cid = _queued(tmp_path, monkeypatch, profile={"reviewers": reviewers})
+    st = _plant(cfg, cid, state="REVIEWING", counters={})
+    pool = _stale_pool(tmp_path, "src/nightwright/x.py" if stale else None)
+    _break_config(repo)
+    step = Q.Step("review", personas=tuple(reviewers))
+    results = [Q.StepResult(cid, Q.Step("review", persona=p, personas=tuple(reviewers)),
+                            "REVIEWING", error="bogus_key", config_error=True)
+               for p in reviewers]
+    row = Q._apply(Q._Ctx(cfg, pool=pool), st,
+                   Q.StepResult(cid, step, "REVIEWING", reviews=results))
+    after = S.read_state(cfg, cid)
+    if not stale:
+        assert after["park"]["reason"] == "config_invalid"
+        return
+    assert after["state"] == "REVIEWING" and not after.get("park")
+    assert row["reason"] == "config_stale" and not after["counters"].get("review_retries")
+    assert not after["counters"].get("review_retries_by_persona")
+    assert not _events(cfg, cid, "park", "transition")[1:]
+
+
+def test_a_held_project_does_not_delay_another(tmp_path, monkeypatch):
+    repo, cfg, cid = _queued(tmp_path, monkeypatch, profile={"slots": 1})
+    (tmp_path / "second").mkdir()
+    other_repo = make_repo(tmp_path / "second")
+    cfg["outbox_targets"] = {"other": {"repo_path": str(other_repo)}}
+    repo_row = dict(S.read_state(cfg, cid)["repo"], root=str(other_repo),
+                    worktree=str(tmp_path / "second" / "wt"))
+    other = _clone(cfg, cid, "IDEA-901-20261228-aaaa", project="other", repo=repo_row)
+    pool = _stale_pool(tmp_path)
+    _break_config(repo)
+    Q.tick(cfg, pool=pool)
+    assert S.read_state(cfg, other)["state"] == "IMPLEMENTING"
+    assert S.read_state(cfg, cid)["state"] == "QUEUED"
+    report = Q.tick(cfg, pool=pool, admit=True)
+    pool.wait_all()
+    assert cid not in (report.blocked or {}).get("ready", [])      # it waits for no slot
+    pool.end(timeout=5.0)
+    assert [r["project"] for r in _records(cfg, "config_stale_hold")] == [PROJECT]
+
+
+def _sentinel_setup(tmp_path, monkeypatch, stale, source=None):
+    repo, cfg, _cid = _queued(tmp_path, monkeypatch)
+    state = SN.state_path(cfg, PROJECT)
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text("{}")
+    if source:
+        Q.RM.on_red(cfg, PROJECT, "a" * 40, ["t::a"], source=source)
+    pool = _stale_pool(tmp_path, "src/nightwright/x.py" if stale else None)
+    _break_config(repo)
+    return cfg, pool, Q._Ctx(cfg, pool=pool)
+
+
+@pytest.mark.parametrize("stale", [True, False])
+@pytest.mark.parametrize("path,source,failed", [
+    ("sentinel", None, "sentinel_failed"),
+    ("cadence", None, "cadence_failed"),
+    ("awaited_cadence", "cadence:tui", "cadence_failed"),
+    ("red_main", None, "red_main_failed"),
+])
+def test_a_held_project_journals_no_load_failure(tmp_path, monkeypatch, stale, path, source,
+                                                 failed):
+    cfg, pool, ctx = _sentinel_setup(tmp_path, monkeypatch, stale, source)
+    for _ in range(2):
+        if path == "sentinel":
+            assert Q._sentinel_due(ctx, pool, PROJECT) is None
+        elif path == "cadence":
+            assert Q._cadence_scan(ctx, pool) is None
+        elif path == "awaited_cadence":
+            assert Q._awaited_start(ctx, pool) is None
+        else:
+            Q._red_main_step(ctx, pool, Q.TickReport(), own=False)
+    assert len(_records(cfg, failed)) == (0 if stale else 1)
+    assert len(_records(cfg, "config_stale_hold")) == (1 if stale else 0)
+
+
+@pytest.mark.parametrize("case", ["unchanged_head", "docs_only", "no_reexec"])
+def test_a_runner_that_is_not_stale_parks_and_recovers(tmp_path, monkeypatch, case):
+    repo, cfg, cid = _queued(tmp_path, monkeypatch)
+    pool = _stale_pool(tmp_path, {"unchanged_head": None, "docs_only": "docs/notes.md",
+                                  "no_reexec": "src/nightwright/x.py"}[case])
+    if case == "no_reexec":
+        pool.watch_root = None
+    fix = _break_config(repo)
+    Q.tick(cfg, pool=pool)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "PARKED" and st["park"]["reason"] == "config_invalid"
+    assert not _records(cfg, "config_stale_hold")
+    fix()
+    report = Q.tick(cfg, pool=pool)
+    assert any(r["reason"] == "config_recovered" for r in report.steps)
+    assert not S.read_state(cfg, cid)["park"]
+
+
+def test_a_failed_diff_counts_as_stale(tmp_path, monkeypatch):
+    from nightwright.agentic import codewatch as CW
+    repo, cfg, cid = _queued(tmp_path, monkeypatch)
+    pool = _stale_pool(tmp_path, "docs/notes.md")
+    monkeypatch.setattr(CW, "_changed_paths", lambda *a: None)
+    _break_config(repo)
+    Q.tick(cfg, pool=pool)
+    assert S.read_state(cfg, cid)["state"] == "QUEUED"
+    assert len(_records(cfg, "config_stale_hold")) == 1
+
+
+def test_a_profile_error_parks_while_stale(tmp_path, monkeypatch):
+    _repo, cfg, cid = _queued(tmp_path, monkeypatch, [impl_done()])
+    Q.tick(cfg)
+    _plant(cfg, cid, profile="no-such-profile")
+    Q.tick(cfg, pool=_stale_pool(tmp_path))
+    park = S.read_state(cfg, cid)["park"]
+    assert park["reason"] == "config_invalid" and park["detail"].startswith("profile: ")
+
+
+def test_loop_reexecs_on_a_merge_that_adds_a_config_key_without_parking(tmp_path, monkeypatch):
+    repo, cfg, cid = _queued(tmp_path, monkeypatch, [impl_done()])
+    root = _code_repo(tmp_path)
+    real_tick, fix, calls = Q.tick, [], []
+
+    def tick(*a, **k):
+        if not fix:                              # one merge: the new key and the code for it
+            fix.append(_break_config(repo))
+            _commit(root, "src/nightwright/x.py", "A = 9\n", "code")
+        return real_tick(*a, **k)
+
+    monkeypatch.setattr(Q, "tick", tick)
+    monkeypatch.setattr(Q, "_EXEC", lambda *a: calls.append(a))
+    Q.run(cfg, max_ticks=5, poll_interval_s=0, reexec=True, code_root=root)
+    assert len(calls) == 1
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "QUEUED" and not st.get("park")
+    assert not _events(cfg, cid, "park")
+    assert len(_records(cfg, "config_stale_hold")) == 1
+    fix[0]()                                     # the new image can load it
+    real_tick(cfg)
+    assert S.read_state(cfg, cid)["state"] == "IMPLEMENTING"

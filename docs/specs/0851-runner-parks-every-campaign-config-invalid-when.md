@@ -2,7 +2,7 @@
 id: SPEC-0851
 title: "A runner behind its own code holds campaigns on a project config it cannot load, and does not park them"
 short_title: "Stale runner holds, does not park"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -110,24 +110,24 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] With a stale runner and a project config that has an unknown key, a QUEUED campaign of that
+- [x] With a stale runner and a project config that has an unknown key, a QUEUED campaign of that
       project is still QUEUED after two ticks, has no park and no open attempt, and the journal
       holds exactly one `config_stale_hold` naming the project.
-- [ ] Under the same conditions a campaign in an active state gets no step, keeps its state and
+- [x] Under the same conditions a campaign in an active state gets no step, keeps its state and
       counters, and is not parked.
-- [ ] A step result carrying a project config error, applied while the runner is stale, writes no
+- [x] A step result carrying a project config error, applied while the runner is stale, writes no
       park: a failed admission open returns to QUEUED, any other step leaves the state as it was.
-- [ ] A review fan-out with such an error, applied while stale, writes no park and counts no retry.
-- [ ] While one project is held, a QUEUED campaign of a project whose config loads is admitted.
-- [ ] For a held project the sentinel check, the cadence scan and the red-main step journal no
+- [x] A review fan-out with such an error, applied while stale, writes no park and counts no retry.
+- [x] While one project is held, a QUEUED campaign of a project whose config loads is admitted.
+- [x] For a held project the sentinel check, the cadence scan and the red-main step journal no
       `sentinel_failed`, `cadence_failed` or `red_main_failed`.
-- [ ] A runner that is not stale (HEAD unchanged, only docs commits, or no re-exec) parks a broken
+- [x] A runner that is not stale (HEAD unchanged, only docs commits, or no re-exec) parks a broken
       config `config_invalid` as before, and the campaign recovers once the config loads.
-- [ ] A failed `git diff` after HEAD moved counts as stale.
-- [ ] In the run loop, a commit that changes code while the config stops loading leads to the
+- [x] A failed `git diff` after HEAD moved counts as stale.
+- [x] In the run loop, a commit that changes code while the config stops loading leads to the
       re-exec with no `config_invalid` park, and a later tick with a loadable config admits the
       campaign.
-- [ ] A profile error parks `config_invalid` while the runner is stale, as before.
+- [x] A profile error parks `config_invalid` while the runner is stale, as before.
 
 ## Test plan
 
@@ -147,6 +147,41 @@ picture: none
   `config_invalid` park and recovery ones, pass unchanged; `python3 tools/test_tiers.py --check`
   exits 0; the project's gates pass.
 
+### Test record (2026-12-28)
+
+- `uv run pytest -q tests/test_agentic_reexec.py`: 87 passed (the existing park and recovery tests
+  unchanged). `python3 tools/test_tiers.py --check` exits 0.
+- Mutation check: with the tick's held set, the single-step hold, the fan-out hold or the
+  sentinel / cadence / red-main hold removed, the matching new tests fail.
+- The affected tests are left to the queue's gates.
+- AC1: `tests/test_agentic_reexec.py::test_a_stale_runner_holds_a_queued_campaign`,
+  `tests/test_agentic_reexec.py::test_a_newer_head_journals_the_hold_again`
+- AC2: `tests/test_agentic_reexec.py::test_a_stale_runner_leaves_a_started_campaign_as_it_is`,
+  `tests/test_agentic_reexec.py::test_a_held_campaign_is_not_expired_or_queued_behind_a_close`,
+  `tests/test_agentic_reexec.py::test_a_held_park_is_not_auto_resumed_or_given_up`
+- AC3: `tests/test_agentic_reexec.py::test_a_config_error_applied_while_stale_parks_nothing`
+- AC4: `tests/test_agentic_reexec.py::test_a_review_fanout_config_error_while_stale_parks_nothing`
+- AC5: `tests/test_agentic_reexec.py::test_a_held_project_does_not_delay_another`
+- AC6: `tests/test_agentic_reexec.py::test_a_held_project_journals_no_load_failure`
+- AC7: `tests/test_agentic_reexec.py::test_a_runner_that_is_not_stale_parks_and_recovers`,
+  `tests/test_agentic_reexec.py::test_apply_still_parks_config_invalid`
+- AC8: `tests/test_agentic_reexec.py::test_a_failed_diff_counts_as_stale`
+- AC9: `tests/test_agentic_reexec.py::test_loop_reexecs_on_a_merge_that_adds_a_config_key_without_parking`
+- AC10: `tests/test_agentic_reexec.py::test_a_profile_error_parks_while_stale`,
+  `tests/test_agentic_reexec.py::test_apply_still_parks_config_invalid`
+
+### As shipped (2026-12-28)
+
+- As designed, in `queue.py`: `_stale_head`, `_Ctx.hold_config` / `_Ctx.config_held`, and a held
+  set computed once per tick after step 0.
+- The held set also keeps those campaigns out of the auto-resume step, the park judge's automatic
+  apply, the gate start selection (an exclusive marker does not expire) and the close train (no
+  `queued_behind`).
+- `_admit_red_fix` has no check of its own: `_red_main_step` fails to load a held project's config
+  before it can reach the admission.
+- A pending exclusive re-gate of a held campaign still counts where closes and a routine sentinel
+  wait for it, so it can delay them until the re-exec.
+
 ## Rollout / migration
 
 No data moves and no new config key. The rule works from the first re-exec onto the merged code.
@@ -157,11 +192,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions (the queue's gates pass).
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions (the queue's gates pass).
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

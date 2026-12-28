@@ -2691,11 +2691,22 @@ class StepResult:
 _PROGRESS_MIN_INTERVAL_S = 1.0      # SPEC-0313: at most one `progress_at` lease write per second
 
 
+def _stale_head(pool) -> str | None:
+    """SPEC-0851: the checkout's HEAD when the code the runner runs is older than it, else None.
+    Runs git, so it is asked only after a project config failed to load."""
+    if pool is None or not pool.watch_root:
+        return None
+    head, changed = code_changes(pool.watch_root, pool.code_sha)
+    return head if changed is None or changed else None     # a failed diff is a change
+
+
 class _Ctx:
     """Per-tick context: cfg, resolved profiles / project configs, the runner, the stop flag."""
 
-    def __init__(self, cfg, *, stop: threading.Event | None = None, runner=None, lease=None):
+    def __init__(self, cfg, *, stop: threading.Event | None = None, runner=None, lease=None,
+                 pool=None):
         self.cfg = cfg
+        self.pool = pool              # SPEC-0851: the code the runner runs; None is never stale
         self.stop = stop or threading.Event()
         self.lease = lease            # SPEC-0228: where `_busy` declares long main-thread steps
         self._injected_runner = runner
@@ -2769,6 +2780,28 @@ class _Ctx:
             except ValueError as e:
                 raise ProjectConfigError(str(e)) from e
         return self._projects[name]
+
+    def hold_config(self, project, error) -> bool:
+        """SPEC-0851: `project`'s config failed to load with `error`. True when the runner is
+        behind its own code, so the new code judges that config after the re-exec and nothing is
+        started or parked for the project now. Journalled once per project and checkout HEAD."""
+        head = _stale_head(self.pool)
+        if head is None:
+            return False
+        key = ("config_stale_hold", project, head)
+        if key not in self.pool.deferred_noted:
+            self.pool.deferred_noted.add(key)
+            journal(self.cfg, "config_stale_hold", project=project, to_sha=head,
+                    error=" ".join(str(error).split())[:500])
+        return True
+
+    def config_held(self, project) -> bool:
+        """SPEC-0851: whether `project` is held: its config does not load on a stale runner."""
+        try:
+            self.project({"project": project})
+        except (ValueError, OSError) as e:
+            return self.hold_config(project, e)
+        return False
 
 
 @contextmanager
@@ -5148,6 +5181,17 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
         return row
     if res.error and res.config_error:
         resume = "QUEUED" if kind == "open" and res.from_state == "OPENING" else res.from_state
+        if not res.error.startswith("profile: ") \
+                and ctx.hold_config(state.get("project"), res.error):
+            # SPEC-0851: no park and no retry; the new code judges the config after the re-exec
+            if resume != res.from_state:
+                return finish(resume, "config_stale")
+            with store.item_lock(cfg, cid):
+                for etype, payload in events:
+                    store.append_event(cfg, cid, etype, payload)
+                _write_snapshot(cfg, cid, state)
+            row["to"], row["reason"] = res.from_state, "config_stale"
+            return row
         return finish("PARKED", "config_invalid", park={
             "reason": "config_invalid",
             "detail": res.error if res.error.startswith("profile: ")
@@ -6984,7 +7028,8 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
     bad = next((r for r in res.reviews if r.config_error), None)
     interrupted = any(r.interrupted or (r.run_result and r.run_result.interrupted)
                       for r in res.reviews) or (multi and ctx.stop.is_set())
-    if interrupted:
+    held = bad is not None and ctx.hold_config(state.get("project"), bad.error)   # SPEC-0851
+    if interrupted or held:
         # No decision, no retry counted: the next tick re-spawns the reviewers still lacking a
         # valid verdict (one reviewer: state unchanged, as SPEC-0187).
         if multi:
@@ -6994,7 +7039,7 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
             for etype, payload in events:
                 store.append_event(cfg, cid, etype, payload)
             _write_snapshot(cfg, cid, state)
-        row["to"], row["reason"] = res.from_state, "interrupted"
+        row["to"], row["reason"] = res.from_state, "interrupted" if interrupted else "config_stale"
         return row
     if bad is not None:
         return finish("PARKED", "config_invalid", park={
@@ -8085,6 +8130,7 @@ def _sentinel_due(ctx: _Ctx, pool: StepPool, project: str, *, own=False) -> dict
     a failure or a backoff is journaled once per reason. `own` (SPEC-0680): the run lock is
     held by the runner's own flight, so it is not probed."""
     cfg = ctx.cfg
+    pcfg = None
     try:
         pcfg = P.project_config(cfg, project)
         awaited = RM.waits_on(cfg, project, RM.SENTINEL)
@@ -8105,6 +8151,8 @@ def _sentinel_due(ctx: _Ctx, pool: StepPool, project: str, *, own=False) -> dict
             return None
         why = SN.backoff(cfg, project, base_sha, awaited=awaited)
     except (GitError, ValueError, OSError) as e:            # never out of the tick
+        if pcfg is None and ctx.hold_config(project, e):    # SPEC-0851: tried again later
+            return None
         err = " ".join(str(e).split())[:500]
         key = ("sentinel", project, err)
         if key not in pool.deferred_noted:                  # once per reason, not per tick
@@ -8154,6 +8202,7 @@ def _awaited_start(ctx: _Ctx, pool: StepPool) -> tuple | None:
                 continue
         except (ValueError, OSError):
             continue
+        pcfg = None
         try:
             pcfg = P.project_config(cfg, project)
             if not pcfg.get("cadence") or (project != flying and SN.running(cfg, project)):
@@ -8166,7 +8215,8 @@ def _awaited_start(ctx: _Ctx, pool: StepPool) -> tuple | None:
                 hit = CAD.pick(cfg, project, project_cfg=pcfg, base_sha=base_sha, only=job)
                 why = hit[1] if hit else None
         except (GitError, ValueError, OSError) as e:        # never out of the tick
-            _cadence_scan_failed(cfg, pool, project, e)
+            if pcfg is not None or not ctx.hold_config(project, e):         # SPEC-0851
+                _cadence_scan_failed(cfg, pool, project, e)
             continue
         if why is not None:
             return project, job, pcfg, why
@@ -8313,6 +8363,7 @@ def _cadence_scan(ctx: _Ctx, pool: StepPool) -> str | None:
                 continue                            # no repo / not a nightwright-run project
         except (ValueError, OSError):
             continue
+        pcfg = None
         try:
             pcfg = P.project_config(cfg, project)
             if not pcfg.get("cadence") or SN.running(cfg, project):
@@ -8321,7 +8372,8 @@ def _cadence_scan(ctx: _Ctx, pool: StepPool) -> str | None:
                                      SN._base(pcfg))
             hit = CAD.pick(cfg, project, project_cfg=pcfg, base_sha=base_sha)
         except (GitError, ValueError, OSError) as e:         # never out of the tick
-            _cadence_scan_failed(cfg, pool, project, e)
+            if pcfg is not None or not ctx.hold_config(project, e):         # SPEC-0851
+                _cadence_scan_failed(cfg, pool, project, e)
             continue
         if hit is None:
             continue
@@ -8353,7 +8405,7 @@ def tick(cfg, *, stop: threading.Event | None = None, runner=None, admit=True,
     creds = CR.ensure(cfg)  # SPEC-0483: a credential missing so far is retried every tick
     _publish_credentials(lease, creds)
     RNJ.service(cfg, stop=stop)          # SPEC-0487: CLI persona runs, with these credentials
-    ctx = _Ctx(cfg, stop=stop, runner=runner, lease=lease)
+    ctx = _Ctx(cfg, stop=stop, runner=runner, lease=lease, pool=pool)
     report = TickReport()
     try:
         _tick(cfg, ctx, pool, report, admit=admit, own=own, draining=draining and not own)
@@ -8538,6 +8590,7 @@ def _red_main_step(ctx: _Ctx, pool: StepPool, report: TickReport, *, own: bool) 
     projects += [p for p in _cadence_projects(cfg) if p not in projects]   # SPEC-0493
     for project in projects:
         ctx.progress()
+        pcfg = None
         try:
             pcfg = P.project_config(cfg, project)
             try:
@@ -8570,6 +8623,8 @@ def _red_main_step(ctx: _Ctx, pool: StepPool, report: TickReport, *, own: bool) 
                                   red=red, project_cfg=pcfg)
             _red_act(ctx, pool, report, project, pcfg, red, action, why, own=own)
         except (GitError, ValueError, OSError) as e:
+            if pcfg is None and ctx.hold_config(project, e):        # SPEC-0851
+                continue
             err = " ".join(str(e).split())[:500]
             key = ("red_main", project, err)
             if key not in pool.deferred_noted:
@@ -9002,9 +9057,16 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         elif st["state"] == "QUEUED":
             queued.append(st)
 
+    # SPEC-0851: the campaigns of a held project (its config does not load, the runner is behind
+    # its own code): nothing admits, opens, resumes or plans them until the re-exec
+    listed = store.list_campaigns(cfg)
+    held_projects = {p for p in {s.get("project") for s in listed} if ctx.config_held(p)}
+    held = {s["id"] for s in listed if s.get("project") in held_projects}
+
     # 0a. parks the queue decided itself (SPEC-0302): write their `wait` record, resume the due
     #     ones, hand the rest back to the conductor when the feature is off
-    for st in _auto_resume_step(cfg, flying, busy_count=n_busy, slots=slots, report=report):
+    for st in _auto_resume_step(cfg, flying | held, busy_count=n_busy, slots=slots,
+                                report=report):
         if st["state"] in ACTIVE_STATES:
             busy.append(st)
         elif st["state"] == "QUEUED":
@@ -9030,7 +9092,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     # SPEC-0772, admitting or not: a campaign with a run in flight holds a grant whatever the
     # count (it starts nothing new); any other that needs one waits for it from now
     for st in busy:
-        if _wants_slot(st):
+        if _wants_slot(st) and st["id"] not in held:
             _write_slot(cfg, st, grant=st["id"] in agent)
 
     # 1. hand out the free slots (serial), by priority across the started campaigns waiting for
@@ -9044,12 +9106,13 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         admit_new = False                             # WAITING campaigns still continue
     candidates = []
     if admit_new:           # every ready item, park requests left out: the walk counts the slots
-        backlog = [s for s in queued if s["id"] not in flying]
+        backlog = [s for s in queued if s["id"] not in flying | held]
         candidates = pick_admissions(backlog, 0, len(backlog), lambda s: ready[s["id"]])
     waiting = [s for s in items if s.get("state") == "WAITING"]
     # SPEC-0772: and those that wait for a slot in their own state
     waiting += [s for s in busy if _wants_slot(s) and s["id"] not in flying
                 and not s.get("park_requested")]
+    waiting = [s for s in waiting if s["id"] not in held]
     repairs = {s["id"] for s in waiting + candidates if _is_repair(cfg, s)}
     capped: set = set()              # SPEC-0772: queued items their project's cap holds
     free = slots - n_busy()
@@ -9105,7 +9168,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         if st.get("state") in ACTIVE_STATES:
             busy.append(st)
     waiting_ready = sorted(s["id"] for s in queued if s["id"] not in admitted_ids
-                           and s["id"] not in flying and ready[s["id"]][0]
+                           and s["id"] not in flying | held and ready[s["id"]][0]
                            and s["id"] not in capped and not s.get("park_requested"))
     for st in busy:                  # SPEC-0772: still without the grant it needs
         if _wants_slot(st) and st["id"] not in agent:
@@ -9138,11 +9201,12 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     # `items` was read); `busy` holds the newest dict of each id.
     close_roots = {cid: _repo_root(fl.state) for cid, fl in pool.flights.items()
                    if fl.tasks and fl.tasks[0][0].kind == "close"}
-    members = {s["id"]: s for s in items}
-    members.update((s["id"], s) for s in busy)
+    live = [s for s in busy if s["id"] not in held]     # SPEC-0851: what may be planned
+    members = {s["id"]: s for s in items if s["id"] not in held}
+    members.update((s["id"], s) for s in live)
     trains = close_train(members.values(), set(close_roots), _area_held(cfg, members.values()))
     train_pos = {cid: (ids[0], i) for ids in trains.values() for i, cid in enumerate(ids)}
-    gate_starts = _gate_starts(ctx, pool, busy, admitted_ids, flying)
+    gate_starts = _gate_starts(ctx, pool, live, admitted_ids, flying)
     exclusive_held = {side: _exclusive_held(ctx, pool, busy, side)   # SPEC-0507: closes yield
                       for side in ("local", "remote")}                # SPEC-0667: per side
     _publish_local_blocked(ctx, pool, busy)                 # SPEC-0667: for the fall-backs
@@ -9152,7 +9216,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     ctx._slot_reservations = pgate._slot_reservations
     ctx._pgate = pgate
     drain_slots = _DrainSlots(ctx, pool)
-    for st in busy:
+    for st in live:
         ctx.progress()
         if st.get("state") not in ACTIVE_STATES or st["id"] in admitted_ids \
                 or st["id"] in flying:
@@ -9280,7 +9344,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     if admit_new and not draining:          # SPEC-0710: judge new `spec_status` parks
         try:                                # SPEC-0728: first, the listed choices of `auto` mode
             from . import park_apply as PA
-            PA.auto_apply(cfg, flying)
+            PA.auto_apply(cfg, flying | held)
         except Exception as e:           # noqa: BLE001 — never let it cost the tick
             journal(cfg, "park_judge_apply_failed", error=f"{type(e).__name__}: {e}")
         for st in store.list_campaigns(cfg, state="PARKED"):
