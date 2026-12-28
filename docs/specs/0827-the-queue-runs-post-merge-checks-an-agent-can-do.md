@@ -310,6 +310,12 @@ spending counter of the runner, not a kind of record.
   `tests/test_agentic_lease.py`: 106 passed.
 - `python3 tools/test_tiers.py --check`, `python3 tools/spec_lint.py` and
   `python3 tools/system_map.py` pass. The affected tests were left to gating.
+- After the fourth review: `tests/test_postmerge_run_e2e.py`, `tests/test_postmerge_checks.py`,
+  `tests/test_agentic_lease.py`, `tests/test_agentic_queue_restart.py`,
+  `tests/test_agentic_dogfood_config.py` and `tests/test_agentic_project.py` pass. One case of
+  `test_a_bad_value_is_reported_and_counts_as_the_default` changed from `run_usd: 0` to a
+  negative value, because 0 is now a valid cap (As shipped). A haiku call of the real `claude`:
+  `journalctl --cursor-file=` and `pytest -o log_file=` were denied and made no file.
 - Two haiku calls of the real `claude` with the argv `build_argv` makes (a throwaway repository):
   `git log` ran under `dontAsk`; `touch` was denied and made no file.
 
@@ -328,15 +334,21 @@ Criteria (all in `tests/test_postmerge_run_e2e.py`):
   `test_the_view_uses_the_watched_code`
 - AC7: `test_the_request_is_limited_and_its_worktree_removed`,
   `test_a_default_request_has_none_of_the_new_flags`
-- AC8: `test_not_yet_backs_off_and_stops`, `test_person_only_never_runs_again`
+- AC8: `test_not_yet_backs_off_and_stops`, `test_person_only_never_runs_again`,
+  `test_the_retry_delay_doubles`
 - AC9: `test_an_error_records_no_result`, `test_an_unreported_cost_counts_the_reservation`,
   `test_runs_that_count_no_attempt`, `test_the_daily_cap_is_one_for_all_projects`,
   `test_a_running_record_of_a_dead_runner_is_reset`,
   `test_uncounted_runs_that_use_up_check_usd_stop_the_check`,
-  `test_a_run_cut_before_claude_ran_costs_nothing`, `test_a_launched_run_that_vanished_is_charged`
+  `test_a_run_cut_before_claude_ran_costs_nothing`, `test_a_launched_run_that_vanished_is_charged`,
+  `test_a_launched_run_that_raises_counts_and_keeps_the_reservation`,
+  `test_the_record_holds_the_reservation_while_the_run_is_in_flight`,
+  `test_a_money_cap_of_zero_spends_nothing`
 - AC10: `test_settings_precedence`, `test_the_project_file_sets_only_enabled`,
   `test_this_repo_turns_it_on_and_the_default_is_off`,
-  `test_a_bad_value_is_reported_and_counts_as_the_default`
+  `test_a_bad_value_is_reported_and_counts_as_the_default`,
+  `test_a_bad_overlay_value_keeps_the_base_value`,
+  `test_config_problems_are_shown_and_journaled_once`
 - AC11: `test_show_and_dashboard_carry_the_facts`, `test_the_pages_print_the_facts`,
   `test_the_view_shows_a_result_over_an_older_state`,
   `test_a_reexec_drops_the_old_images_watched_code`
@@ -356,8 +368,19 @@ Criteria (all in `tests/test_postmerge_run_e2e.py`):
 - The run page's lines are built in `runpage.js` and drawn by `app.js` in the header.
 - The allow list also holds `uv run pytest -q tests/*`. Deny rules (`--disallowedTools`, a new
   `RunRequest` field) refuse the flags of the allowed commands that write or delete:
-  `git ... --output`, `journalctl` `--vacuum-*` and `--rotate`, pytest `--junitxml`,
-  `--basetemp` and `--log-file`.
+  `git ... --output`, `journalctl` `--vacuum-*`, `--rotate` and `--cursor-file`, pytest
+  `--junitxml`, `--basetemp`, `--log-file`, `--debug`, `--pastebin` and the `log_file` and
+  `cache_dir` overrides.
+- A money cap (`run_usd`, `check_usd`, `daily_usd`) of 0 is a valid value and spends nothing.
+- A bad value in the per-project overlay keeps the valid value of the base layer; without one it
+  counts as the default.
+- `nw campaign show` prints setting problems as `config problem:` lines, and a runner journals
+  each once as `postmerge_check_config`.
+- A backend that raises after `claude` started is an `error`: one attempt, and the reservation
+  is kept.
+- A usage-limited run also sets `next_at` `retry_hours` ahead. A check that cannot be started is
+  journaled and the next due one starts. Committed evidence is cut at 1000 characters, and the
+  run's `tmp` folder is removed.
 - No check starts in a tick after which the runner's watched code has moved, or cannot be
   compared: the drain would end the run at once.
 - A run cut before `claude` ran (no `child.json`) costs nothing and releases the reservation.

@@ -706,7 +706,9 @@ def test_the_request_is_limited_and_its_worktree_removed(world):
     assert denied == [
         "Bash(git *--output*)", "Bash(journalctl *--vac*)", "Bash(journalctl *--rot*)",
         "Bash(uv run pytest *--junit*)", "Bash(uv run pytest *--basetemp*)",
-        "Bash(uv run pytest *--log-file*)"]
+        "Bash(uv run pytest *--log-file*)", "Bash(journalctl *--cursor-*)",
+        "Bash(uv run pytest *--debug*)", "Bash(uv run pytest *--pastebin*)",
+        "Bash(uv run pytest *log_file=*)", "Bash(uv run pytest *cache_dir=*)"]
     for text in (REL, "AC2", world.merged, "watch the next cadence job", "no dashboard runs"):
         assert text in req.prompt
     req.run_dir.mkdir(parents=True, exist_ok=True)
@@ -839,7 +841,7 @@ def test_this_repo_turns_it_on_and_the_default_is_off(tmp_path):
 
 
 @pytest.mark.parametrize("key, value", [
-    ("run_usd", 0), ("check_usd", -1), ("daily_usd", float("inf")), ("daily_usd", float("nan")),
+    ("run_usd", -0.5), ("check_usd", -1), ("check_usd", "0"), ("daily_usd", float("inf")), ("daily_usd", float("nan")),
     ("timeout_s", True), ("retry_hours", "6"), ("attempts", 1.5), ("attempts", 0),
     ("enabled", "yes"), ("allowed_tools", "Bash"), ("allowed_tools", [""]),
     ("allowed_tools", [1]), ("model", ""), ("model", 3)])
@@ -878,3 +880,167 @@ def test_the_pages_print_the_facts():
     assert lines == ["Post-merge check AC2 not yet: needs time"]
     assert rows == [["Post-merge check", "AC2 not yet: needs time"]]
     assert "i.checks" in (static / "app.js").read_text()
+
+
+# ---- a run that raises, state in flight, backoff ----------------------------------------------
+
+def test_a_launched_run_that_raises_counts_and_keeps_the_reservation(world):
+    class Broken(Stub):
+        def run(self, req, *, hooks=None):
+            self.reqs.append(req)
+            (req.run_dir / "child.json").write_text("{}")
+            raise OSError("lost the pipe")
+
+    stub = Broken()
+    _step(world, stub)
+    check = world.check()
+    assert (check["state"], check["attempts"], check["cost_usd"], check["reserved_usd"]) == \
+        ("error", 1, 1.0, 0.0)
+    assert "lost the pipe" in check["reason"] and check["next_at"] and _spent(world.cfg) == 1.0
+    [req] = stub.reqs
+    assert str(req.cwd) not in _git(world.root, "worktree", "list")
+    assert not req.cwd.exists() and not (req.run_dir / "tmp").exists()
+
+
+def test_the_record_holds_the_reservation_while_the_run_is_in_flight(world):
+    pool, stub = Q.StepPool(), Stub(block=True)
+    PC.step(world.cfg, pool, may_start=True, runner=stub)
+    check = world.check()
+    assert (check["state"], check["reserved_usd"], check["run_dir"]) == \
+        ("running", 1.0, str(pool.check["run_dir"]))
+    assert _spent(world.cfg) == 1.0
+    stub.signalled.set()
+    pool.check["future"].exception()
+    pool.shutdown()
+
+
+def test_the_retry_delay_doubles(world):
+    world.set_check(state="not_yet", attempts=1, cost_usd=0.2)
+    world.script(_says("not_yet", reason="needs time"))
+    Q.tick(world.cfg)
+    check = world.check()
+    assert check["attempts"] == 2 and 11.9 < _hours_until(check["next_at"]) <= 12
+
+
+def test_a_usage_limit_is_not_retried_in_the_next_tick(world):
+    _step(world, Stub(_result(exit_code=1, is_error=True, cost_usd=None,
+                              result_text="You've hit your 5-hour limit")))
+    assert 5.9 < _hours_until(world.check()["next_at"]) <= 6 and world.due() == []
+
+
+def test_committed_evidence_is_capped(world):
+    world.script(_says("passed", evidence="y" * 5000))
+    Q.tick(world.cfg)
+    assert world.line()["evidence"] == "y" * PC.MAX_EVIDENCE
+
+
+# ---- settings that are wrong or zero ----------------------------------------------------------
+
+def test_config_problems_are_shown_and_journaled_once(world):
+    world.cfg = world.configure({"daily_usd": "2"},
+                                project_post_merge_checks={"demo": {"enable": False}})
+    lines = [x for x in AD.show_lines(world.cfg, world.state()) if "post_merge_checks" in x]
+    assert len(lines) == 2 and all(x.startswith("config problem: ") for x in lines)
+    assert "daily_usd: '2'" in lines[0] and "demo.enable: unknown setting" in lines[1]
+    pool = Q.StepPool()
+    PC.step(world.cfg, pool, may_start=False)
+    PC.step(world.cfg, pool, may_start=False)
+    rows = _journal(world, "postmerge_check_config")
+    assert ["config problem: " + r["problem"] for r in rows] == lines
+
+
+@pytest.mark.parametrize("key", PC.MONEY)
+def test_a_money_cap_of_zero_spends_nothing(world, key):
+    world.cfg = world.configure({key: 0})
+    assert PC.effective(world.cfg, "demo") == ({**PC.DEFAULTS, "enabled": True, key: 0}, [])
+    stub = Stub(_result(_says("passed")["verdict"]))
+    _step(world, stub)
+    assert not stub.reqs and world.check() == {} and _spent(world.cfg) == 0.0
+
+
+def test_a_bad_overlay_value_keeps_the_base_value():
+    cfg = {"agentic": {"post_merge_checks": {"check_usd": 0.5, "attempts": "x", "enabled": False},
+                       "project_post_merge_checks": {"demo": {
+                           "check_usd": "9", "attempts": 0, "enabled": "yes"}}}}
+    got, problems = PC.effective(cfg, "demo", {"post_merge_checks": {"enabled": True}})
+    assert (got["check_usd"], got["attempts"], got["enabled"]) == (0.5, 5, False)
+    assert len(problems) == 4 and "using 0.5" in "".join(problems)
+
+
+# ---- smaller paths ----------------------------------------------------------------------------
+
+def test_a_check_that_cannot_start_does_not_block_the_next(world, monkeypatch):
+    other = "SPEC-0002-20261226-beef"
+    _second(world, other, ["AC1"], "2026-01-01T00:00:00+00:00")
+    real = PC.request
+
+    def request(cfg, state, *a, **k):
+        if state["id"] == other:
+            raise KeyError("how_to_check")
+        return real(cfg, state, *a, **k)
+
+    monkeypatch.setattr(PC, "request", request)
+    stub = Stub(_result(_says("not_yet")["verdict"]))
+    _step(world, stub)
+    assert len(stub.reqs) == 1 and world.check()["state"] == "not_yet"
+    [row] = _journal(world, "postmerge_check_skipped")
+    assert row["campaign"] == other
+
+
+def test_the_timeout_and_model_reach_the_request(world):
+    world.cfg = world.configure({"timeout_s": 77, "model": "some-model"})
+    stub = Stub(_result(_says("not_yet")["verdict"]))
+    _step(world, stub)
+    assert (stub.reqs[0].timeout_s, stub.reqs[0].model) == (77, "some-model")
+
+
+def test_a_damaged_spend_file_counts_as_nothing_and_is_rewritten(world):
+    path = PC._spend_path(world.cfg)
+    path.parent.mkdir(parents=True)
+    path.write_text("[not json")
+    assert _spent(world.cfg) == 0.0
+    world.script(_says("not_yet"))
+    Q.tick(world.cfg)
+    assert _spent(world.cfg) == 0.2
+
+
+def test_a_lost_runs_worktree_is_removed(world, monkeypatch):
+    monkeypatch.setattr(PC, "_signal", lambda run_dir, *, kill: None)
+    run_dir = world.tmp / "lost"
+    _git(world.root, "worktree", "add", "--detach", str(run_dir / "repo"), "main")
+    world.set_check(state="running", reserved_usd=1.0, run_dir=str(run_dir))
+    PC.step(world.cfg, Q.StepPool(), may_start=False)
+    assert not (run_dir / "repo").exists()
+    assert str(run_dir) not in _git(world.root, "worktree", "list")
+
+
+def test_a_run_that_ignores_the_stop_is_killed(world, monkeypatch):
+    class Stubborn(Stub):
+        def signal(self, run_dir, *, kill):
+            self.signals.append(kill)
+            if kill:
+                self.signalled.set()
+
+    stub = Stubborn(block=True)
+    monkeypatch.setattr(PC, "_signal", stub.signal)
+    monkeypatch.setattr(PC, "STOP_WAIT_S", 0.3)
+    pool = Q.StepPool()
+    PC.step(world.cfg, pool, may_start=True, runner=stub)
+    PC.terminate(world.cfg, pool)
+    pool.shutdown()
+    assert stub.signals[0] is False and stub.signals[-1] is True
+    assert world.check()["state"] == "waiting" and pool.check is None
+
+
+def test_a_crashing_runner_terminates_the_run(world, monkeypatch):
+    stub = Stub(block=True)
+    monkeypatch.setattr(PC, "_signal", stub.signal)
+
+    def on_tick(report):
+        if stub.reqs:
+            raise RuntimeError("crash")
+
+    with pytest.raises(RuntimeError, match="crash"):
+        Q.run(world.cfg, max_ticks=50, poll_interval_s=0.05, runner=stub, on_tick=on_tick)
+    assert stub.signals and world.check()["state"] == "waiting"
+    assert world.check()["reserved_usd"] == 0.0

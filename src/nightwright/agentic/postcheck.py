@@ -11,6 +11,7 @@ import json
 import math
 import os
 import secrets
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -31,6 +32,8 @@ DEFAULTS = {"enabled": False, "attempts": 5, "run_usd": 1.0, "check_usd": 3.0,
             "daily_usd": 10.0, "timeout_s": 900, "retry_hours": 6, "allowed_tools": [],
             "model": None}
 MAX_RETRY_HOURS = 720
+MAX_EVIDENCE = 1000                 # characters of evidence that are committed
+MONEY = ("run_usd", "check_usd", "daily_usd")          # 0 means: spend nothing
 STOP_WAIT_S = 10.0                  # after TERM, before the run is killed
 TOOLS = ("Read", "Grep", "Glob", "Bash")
 ALLOWED = ("Read", "Grep", "Glob", *(f"Bash({c}:*)" for c in (
@@ -42,7 +45,9 @@ ALLOWED = ("Read", "Grep", "Glob", *(f"Bash({c}:*)" for c in (
 # the flags of those commands that write or delete files or journals; a deny rule wins
 DENIED = tuple(f"Bash({c})" for c in (
     "git *--output*", "journalctl *--vac*", "journalctl *--rot*", "uv run pytest *--junit*",
-    "uv run pytest *--basetemp*", "uv run pytest *--log-file*"))
+    "uv run pytest *--basetemp*", "uv run pytest *--log-file*", "journalctl *--cursor-*",
+    "uv run pytest *--debug*", "uv run pytest *--pastebin*", "uv run pytest *log_file=*",
+    "uv run pytest *cache_dir=*"))
 OUTCOMES = ("passed", "failed", "not_yet", "person_only")
 VERDICT = {"type": "object", "additionalProperties": False,
            "required": ["outcome", "evidence", "reason"],
@@ -74,7 +79,10 @@ def _checked(key, value) -> tuple:
         return value is None or (isinstance(value, str) and bool(value.strip())), \
             "null or a model id"
     number = isinstance(value, (int, float)) and not isinstance(value, bool) \
-        and math.isfinite(value) and value > 0
+        and math.isfinite(value) and value >= 0
+    if key in MONEY:
+        return number, "a finite number, 0 or above"
+    number = number and value > 0
     if key == "attempts":
         return number and isinstance(value, int), "a whole number above 0"
     return number, "a finite number above 0"
@@ -86,6 +94,7 @@ def effective(cfg, project, pcfg=None) -> tuple[dict, list[str]]:
     `agentic.post_merge_checks` sets `daily_usd`."""
     agentic = (cfg or {}).get("agentic") or {}
     out, problems = {**DEFAULTS, "allowed_tools": []}, []
+    base: set[str] = set()          # the keys the base layer set to a valid value
     mine = ((pcfg or {}).get("post_merge_checks") or {}).get("enabled")
     if isinstance(mine, bool):
         out["enabled"] = mine
@@ -110,12 +119,24 @@ def effective(cfg, project, pcfg=None) -> tuple[dict, list[str]]:
                                 "set agentic.post_merge_checks.daily_usd")
                 continue
             ok, what = _checked(key, value)
-            if not ok:          # a bad value counts as the default
-                problems.append(f"{where}.{key}: {value!r} is not {what}; "
-                                f"using {DEFAULTS[key]!r}")
-                value = DEFAULTS[key]
-            out[key] = value
+            if ok:
+                out[key] = value
+                if not overlay:
+                    base.add(key)
+                continue
+            if not (overlay and key in base):   # else a bad value counts as the default
+                out[key] = DEFAULTS[key]
+            problems.append(f"{where}.{key}: {value!r} is not {what}; using {out[key]!r}")
     return out, problems
+
+
+def config_problems(cfg) -> list[str]:
+    """Every problem of the user config's post-merge check settings, each once."""
+    per = ((cfg or {}).get("agentic") or {}).get("project_post_merge_checks")
+    out: list[str] = []
+    for name in (None, *(per if isinstance(per, dict) else ())):
+        out += [p for p in effective(cfg, name)[1] if p not in out]
+    return out
 
 
 def _project(cfg, state) -> dict:
@@ -306,6 +327,7 @@ def _run(backend, req, root, base):
         git.git(root, "worktree", "add", "--detach", str(req.cwd), base)
         return backend.run(req)
     finally:
+        shutil.rmtree(req.run_dir / "tmp", ignore_errors=True)
         try:
             git.worktree_remove(root, req.cwd, force=True)
         except Exception:                       # noqa: BLE001 — nothing was added
@@ -313,12 +335,12 @@ def _run(backend, req, root, base):
 
 
 def start(cfg, pool, state, record, settings, *, code_sha, runner=None) -> bool:
-    """Start the run of one due check; False when `daily_usd` leaves no room for it."""
+    """Start the run of one due check; False when a money cap leaves no room for it."""
     check = record.get("check") or {}
     budget = round(min(settings["run_usd"],
                        settings["check_usd"] - float(check.get("cost_usd") or 0)), 6)
     date = _now().date().isoformat()
-    if spent(cfg, date) + budget > settings["daily_usd"]:
+    if budget <= 0 or spent(cfg, date) + budget > settings["daily_usd"]:
         return False
     cid, key = state["id"], record["key"]
     run_id = f"{date}-{os.getpid()}-{secrets.token_hex(4)}"
@@ -342,7 +364,7 @@ def _verdict(result) -> tuple[str, str, str, float]:
                else "the answer does not match the schema")
         return "error", "", why, 0.0
     got = result.verdict or {}
-    outcome, evidence = got.get("outcome"), PM.one_line(got.get("evidence"))
+    outcome, evidence = got.get("outcome"), PM.one_line(got.get("evidence"))[:MAX_EVIDENCE]
     hours = got.get("retry_after_hours")
     hours = float(hours) if isinstance(hours, (int, float)) and math.isfinite(hours) else 0.0
     if outcome not in OUTCOMES:
@@ -379,9 +401,9 @@ def harvest(cfg, pool, *, cut: bool = False) -> None:
     cost = result.cost_usd if result else None
     launched = (job["run_dir"] / "child.json").is_file()        # `claude` itself ran
     interrupted = result is not None and result.interrupted
-    unstarted = failure is not None or (result is not None and cost is None and not launched
-                                        and result.exit_code in (-1, 126, 127)
-                                        and not result.timed_out and not interrupted)
+    unstarted = not launched and (failure is not None or (
+        result is not None and cost is None and result.exit_code in (-1, 126, 127)
+        and not result.timed_out and not interrupted))
     usage = result is not None and PG.is_usage_exhausted(result)
     if usage:
         PG.note_usage(cfg, result=result)
@@ -398,13 +420,16 @@ def harvest(cfg, pool, *, cut: bool = False) -> None:
         fields.update(state="waiting", reason={
             "cut": "the runner ended the run", "usage_limit": "usage limit",
             "not_started": failure or "the backend did not start"}[outcome])
-        if outcome == "not_started":            # no attempt, but not again in the next tick
+        if outcome != "cut":                    # no attempt, but not again in the next tick
             fields["next_at"] = (_now() + dt.timedelta(
                 hours=settings["retry_hours"])).isoformat(timespec="seconds")
         if total >= settings["check_usd"]:      # no attempt, but nothing left to run it with
             fields.update(state="stopped", next_at=None)
     else:
-        outcome, evidence, reason, hours = _verdict(result)
+        if result is None:                      # the backend raised after `claude` started
+            outcome, evidence, reason, hours = "error", "", PM.one_line(failure), 0.0
+        else:
+            outcome, evidence, reason, hours = _verdict(result)
         attempts += 1
         fields.update(attempts=attempts, state=outcome, reason=reason, next_at=None)
         if outcome in ("passed", "failed"):
@@ -563,6 +588,10 @@ def step(cfg, pool, *, may_start: bool, wait: bool = False, runner=None) -> None
     """The end of a tick: apply a finished run, record saved results and, when `may_start`,
     start the oldest due check. `wait` (a single-shot tick) waits for it. Never raises."""
     try:
+        for problem in config_problems(cfg):
+            if problem not in pool.check_problems:          # once per runner, not per tick
+                pool.check_problems.add(problem)
+                _journal(cfg, "postmerge_check_config", problem=problem)
         if pool.check and pool.check["future"].done():
             harvest(cfg, pool)
         _reset_lost(cfg, pool)
@@ -577,8 +606,12 @@ def step(cfg, pool, *, may_start: bool, wait: bool = False, runner=None) -> None
         code_sha = pool.code_sha or (
             git.rev_parse(code_root) if code_root else None)
         for state, rec, settings in due(cfg, code_sha=code_sha, code_root=code_root):
-            if start(cfg, pool, state, rec, settings, code_sha=code_sha, runner=runner):
-                break
+            try:
+                if start(cfg, pool, state, rec, settings, code_sha=code_sha, runner=runner):
+                    break
+            except Exception as e:              # noqa: BLE001 — the next due check still starts
+                _journal(cfg, "postmerge_check_skipped", campaign=state["id"],
+                         error=f"{type(e).__name__}: {e}")
         if wait and pool.check:
             pool.check["future"].exception()            # waits; harvest reads the outcome
             harvest(cfg, pool)
@@ -621,8 +654,10 @@ def view(cfg, state: dict, key: str | None = None) -> list[dict]:
 
 
 def show_lines(cfg, state: dict) -> list[str]:
-    """One line per record for `nw campaign show`."""
-    return [f"check {c['key']}: {c['state']}"
+    """Config problems and one line per record for `nw campaign show`."""
+    problems = effective(cfg, state.get("project"))[1]
+    return [f"config problem: {p}" for p in problems] + [
+            f"check {c['key']}: {c['state']}"
             + (f" — {c['reason']}" if c["reason"] else "")
             + f"; attempts {c['attempts']}, cost ${c['cost_usd']:.2f}"
             + (f", next {c['next_at']}" if c["next_at"] else "")

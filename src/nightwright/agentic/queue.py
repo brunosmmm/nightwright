@@ -7275,6 +7275,7 @@ class StepPool:
         self.restart_set: list = []                # SPEC-0678: (campaign id, future) pairs
         self.ordering_failed: str | None = None    # SPEC-0751: the change key that failed
         self.check: dict | None = None             # SPEC-0827: the post-merge check in flight
+        self.check_problems: set = set()           # SPEC-0827: config problems already journaled
         self.code_sha: str | None = None           # SPEC-0827: the code the runner runs
         self.watch_root = None                     # SPEC-0827: the checkout it re-execs on
         self.last_tick = False                     # SPEC-0827: the loop exits after this tick
