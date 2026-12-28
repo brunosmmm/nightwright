@@ -225,7 +225,7 @@ def test_lease_expiry_cancels_only_when_the_executor_says_so(tmp_path):
     (job / "lease.json").write_text(json.dumps({"lease_until": 1.0}))     # long expired
     for lease_cancels, expect in ((False, False), (True, True)):
         cancel, stop = threading.Event(), threading.Event()
-        t = threading.Thread(target=WJ._watch, args=(job, {}, cancel, stop, lease_cancels),
+        t = threading.Thread(target=WJ._watch, args=(job, cancel, stop, lease_cancels),
                              daemon=True)
         t.start()
         if expect:

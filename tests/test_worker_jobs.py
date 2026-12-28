@@ -17,11 +17,12 @@ import pytest
 import yaml
 
 import remote_loopback as LB
+from nightwright.agentic import gates as G
 from nightwright.agentic import worker as W
 from nightwright.agentic import worker_job as WJ
 from test_worker import (Job, Src, _alive, _bundle_job, _gate, _header, _job_dir,  # noqa: F401
                          _no_finish_gc, _sleep_pid, _sleeper, src, wenv)
-from waits import WAIT_S, until
+from waits import WAIT_S, join, until
 
 pytestmark = pytest.mark.remote
 
@@ -461,22 +462,168 @@ def test_a_dead_job_process_is_lost_and_attach_exits_4(src, tmp_path, wenv):
     t = threading.Thread(target=lambda: lines.extend(p.stdout), daemon=True)
     t.start()
     sleep_pid = _sleep_pid(pidfile)
-    assert until(lambda: any(json.loads(ln)["type"] == "started" for ln in lines))
-    os.kill(_proc(env, h["job_id"])["pid"], signal.SIGKILL)
-    t0 = time.monotonic()
-    assert p.wait(timeout=WAIT_S) == 4
-    assert time.monotonic() - t0 <= 2.0
-    t.join(WAIT_S)
-    last = json.loads(lines[-1])
-    assert last["type"] == "status" and last["state"] == "lost" and "heartbeat_age_s" in last
-    at_exit = _read(job / "lease.json")["lease_until"]
-    time.sleep(2.5)                                     # over one 2 s rewrite interval
-    assert _read(job / "lease.json")["lease_until"] == at_exit     # no renewal after the exit
-    assert _poll(env, h["job_id"])[-1]["state"] == "lost"
-    assert _read(job / "job.json")["state"] == "lost"   # job.json mirrors the derived state
-    # the orphaned gate is reaped by cancel's kill path
-    assert LB.run(env, f"nw worker cancel {h['job_id']}").returncode == 0
-    assert until(lambda: not _alive(sleep_pid))
+    pgid = os.getpgid(sleep_pid)
+    try:
+        assert until(lambda: any(json.loads(ln)["type"] == "started" for ln in lines))
+        # SPEC-0831: killed only once the kill path can know the gate's group
+        assert until(lambda: any(g["pgid"] == pgid
+                                 for g in (_read(job / "proc.json") or {}).get("gates") or []))
+        os.kill(_proc(env, h["job_id"])["pid"], signal.SIGKILL)
+        t0 = time.monotonic()
+        assert p.wait(timeout=WAIT_S) == 4
+        assert time.monotonic() - t0 <= 2.0
+        t.join(WAIT_S)
+        last = json.loads(lines[-1])
+        assert last["type"] == "status" and last["state"] == "lost" and "heartbeat_age_s" in last
+        at_exit = _read(job / "lease.json")["lease_until"]
+        time.sleep(2.5)                                     # over one 2 s rewrite interval
+        assert _read(job / "lease.json")["lease_until"] == at_exit     # no renewal after the exit
+        assert _poll(env, h["job_id"])[-1]["state"] == "lost"
+        assert _read(job / "job.json")["state"] == "lost"   # job.json mirrors the derived state
+        # the orphaned gate is reaped by cancel's kill path
+        assert LB.run(env, f"nw worker cancel {h['job_id']}").returncode == 0
+        assert until(lambda: not _alive(sleep_pid))
+    finally:
+        if _alive(sleep_pid):               # a failing run leaves no `sleep 600` behind
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(pgid, signal.SIGKILL)
+
+
+# ---- gate process groups in proc.json (SPEC-0831) --------------------------------------------
+
+def _recorded_gates(env, tmp_path, src, gates):
+    h, data = _bundle_job(src, tmp_path, gates)
+    assert _submit(env, h, data).returncode == 0
+    assert _result(env, h["job_id"])["state"] == "done"
+    assert _poll(env, h["job_id"])[-2]["ok"] is True
+    return _read(_job_dir(env, h["job_id"]) / "proc.json")["gates"]
+
+
+def test_a_gate_that_ends_at_once_is_recorded_in_proc_json(src, tmp_path, wenv):
+    # over well before a watch tick: only recording at spawn sees it
+    (g,) = _recorded_gates(wenv, tmp_path, src, [_gate("quick", "true")])
+    assert set(g) == {"pid", "pgid", "start_ticks"}
+    assert g["pid"] == g["pgid"] > 0 and isinstance(g["start_ticks"], int)
+
+
+def test_both_gates_of_a_parallel_group_are_recorded(src, tmp_path, wenv):
+    gates = _recorded_gates(wenv, tmp_path, src, [_gate("a", "true", parallel="g"),
+                                                  _gate("b", "true", parallel="g")])
+    assert len({g["pid"] for g in gates}) == len(gates) == 2
+    assert all(g["pid"] == g["pgid"] and isinstance(g["start_ticks"], int) for g in gates)
+
+
+def test_a_raising_spawn_hook_never_fails_the_gate(tmp_path, capsys):
+    calls = []
+
+    def hook(pid):
+        calls.append((pid, G._LOCK.locked(), [d["name"] for d in G.live_deadlines()]
+                      if not G._LOCK.locked() else None))
+        raise RuntimeError("boom")
+
+    def run():
+        return G.run_gate(_gate("pid", "echo $$ > pid"), tmp_path, {}, tmp_path / "gate.log", {})
+
+    G.set_spawn_hook(hook)
+    try:
+        assert run().ok is True
+        pid = int((tmp_path / "pid").read_text())
+        # called once, outside `_LOCK`, with the gate already registered as live
+        assert calls == [(pid, False, ["pid"])]
+        assert "RuntimeError: boom" in capsys.readouterr().err
+        G.terminate_all()                   # a gate that never starts has no process to report
+        assert run().interrupted is True and len(calls) == 1
+        G.reset()                           # clears the stop, never the hook
+        assert run().ok is True and len(calls) == 2
+    finally:
+        G.set_spawn_hook(None)
+        G.reset()
+
+
+@pytest.mark.parametrize("error", [None, RuntimeError, KeyboardInterrupt])
+def test_the_job_process_clears_its_spawn_hook(wenv, monkeypatch, error):
+    job = _async_dir(wenv, "j-hook")
+    (job / "header.json").write_text(json.dumps({"job_id": "j-hook", "kind": "gate"}) + "\n")
+    seen = []
+
+    def run_gates(*_a):
+        seen.append(G._spawn_hook)
+        if error:
+            raise error("boom")
+
+    for mod, name, fake in ((W, "_checkout", lambda *a, **k: None), (W, "_run_gates", run_gates),
+                            (W, "_cleanup", lambda *a, **k: None),
+                            (W, "_start_gc", lambda *a: None),
+                            (WJ, "_heartbeat", lambda *a: None), (WJ, "_watch", lambda *a: None)):
+        monkeypatch.setattr(mod, name, fake)
+    escapes = pytest.raises(error) if error is KeyboardInterrupt else contextlib.nullcontext()
+    with escapes:
+        WJ.run_job(_cfg(wenv), job, {"gates": []})
+    assert len(seen) == 1 and seen[0] is not None and G._spawn_hook is None
+
+
+def test_a_failed_proc_json_write_is_made_good_by_the_next_gate(tmp_path, monkeypatch):
+    real, failures = WJ._write_atomic, [OSError(28, "no space left")]
+
+    def write(path, rec):
+        if failures:
+            raise failures.pop()
+        real(path, rec)
+
+    monkeypatch.setattr(WJ, "_write_atomic", write)
+    monkeypatch.setattr(WJ.runproc, "start_ticks", {11: 1, 12: 2, 13: None}.get)
+    record = WJ._gate_recorder(tmp_path, {"pid": 1, "gates": []})
+    record(11)                                          # the error is not raised
+    assert not (tmp_path / "proc.json").exists()
+    record(12)
+    record(13)                                          # no start ticks: never signalled
+    rec = _read(tmp_path / "proc.json")
+    assert rec["pid"] == 1
+    assert rec["gates"] == [{"pid": 11, "pgid": 11, "start_ticks": 1},
+                            {"pid": 12, "pgid": 12, "start_ticks": 2}]
+
+
+def test_gates_spawning_together_write_proc_json_one_at_a_time(tmp_path, monkeypatch):
+    real = WJ._write_atomic
+    entered, second, release = threading.Event(), threading.Event(), threading.Event()
+
+    def write(path, rec):
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(WAIT_S)
+        else:
+            second.set()
+        real(path, rec)
+
+    monkeypatch.setattr(WJ, "_write_atomic", write)
+    monkeypatch.setattr(WJ.runproc, "start_ticks", lambda pid: 1)
+    record = WJ._gate_recorder(tmp_path, {"gates": []})
+    threads = [threading.Thread(target=record, args=(pid,), daemon=True) for pid in (11, 12)]
+    threads[0].start()
+    assert entered.wait(WAIT_S)
+    threads[1].start()
+    assert not second.wait(0.3)             # held back while the first write is under way
+    release.set()
+    for t in threads:
+        join(t)
+    assert [g["pid"] for g in _read(tmp_path / "proc.json")["gates"]] == [11, 12]
+
+
+def test_the_watch_thread_never_records_gate_groups(tmp_path, monkeypatch):
+    writes, cancel, stop = [], threading.Event(), threading.Event()
+    (tmp_path / "cancel").touch()
+    with monkeypatch.context() as m:        # undone before the fixtures' `gates.reset()`
+        m.setattr(WJ, "_write_atomic", lambda *a: writes.append(a))
+        m.setattr(G, "_LIVE", None)         # a read of it would end the thread
+        m.setattr(G, "terminate_all", lambda: None)
+        t = threading.Thread(target=WJ._watch, args=(tmp_path, cancel, stop), daemon=True)
+        t.start()
+        try:
+            assert cancel.wait(WAIT_S)      # a whole tick ran
+        finally:
+            stop.set()
+            join(t)
+    assert writes == []
 
 
 # ---- cancel ----------------------------------------------------------------------------------

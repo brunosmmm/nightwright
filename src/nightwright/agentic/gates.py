@@ -15,6 +15,7 @@ import re
 import shlex
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -61,6 +62,7 @@ SHARED_KEY = "_shared"      # SPEC-0714: set on a gate that runs beside others i
 _LOCK = threading.Lock()
 _LIVE: dict = {}    # SPEC-0392: proc -> {name, campaign, started_at, deadline_at} (epoch seconds)
 _stopping = False
+_spawn_hook = None    # SPEC-0831: `fn(pid)`, called as each gate process starts
 
 
 @dataclass(frozen=True)
@@ -160,6 +162,25 @@ def terminate_all() -> None:
         _kill_group(proc)
     for th in others:
         th.join()
+
+
+def set_spawn_hook(fn) -> None:
+    """SPEC-0831: call `fn(pid)` for each gate process `run_gate` spawns, in the spawning thread
+    and before the gate is waited on (`None`: no hook). `reset()` keeps it: it belongs to the
+    process that set it, not to a run."""
+    global _spawn_hook
+    _spawn_hook = fn
+
+
+def _spawned(pid: int) -> None:
+    hook = _spawn_hook
+    if hook is None:
+        return
+    try:
+        hook(pid)
+    except Exception as e:                      # never fails or stops the gate
+        print(f"nw gates: the spawn hook failed for pid {pid}: {type(e).__name__}: {e}",
+              file=sys.stderr)
 
 
 def reset() -> None:
@@ -605,6 +626,7 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
             error = f"failed to start: {e}"
         if proc is not None:
             try:
+                _spawned(proc.pid)
                 exit_code = _wait_deadline(proc, started + timeout_s, cut)
                 if exit_code is None:
                     cut_hit = (cut is not None and cut.is_set()

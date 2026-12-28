@@ -37,7 +37,7 @@ from .store import now_iso
 DEFAULTS = {"job_lease_s": 900.0, "job_heartbeat_s": 10.0, "job_lost_after_s": 60.0}
 STATES = ("accepted", "running", "done", "error", "lost")
 FOLLOW_TICK_S = 0.5             # attach's follow tick
-WATCH_TICK_S = 0.25             # the job process's cancel / lease / gate-group checks
+WATCH_TICK_S = 0.25             # the job process's cancel / lease checks
 LEASE_REWRITE_MAX_S = 30.0
 # the TERM -> KILL grace of the lost-job kill path (tests shorten it)
 KILL_GRACE_ENV = "NW_WORKER_KILL_GRACE_S"
@@ -939,25 +939,30 @@ def _heartbeat(job: Path, every: float, stop: threading.Event) -> None:
             return
 
 
-def _watch(job: Path, proc: dict, cancel: threading.Event, stop: threading.Event,
-           lease_cancels: bool = True) -> None:
-    """Every `WATCH_TICK_S`: record new gate process groups in `proc.json`; cancel the job on
-    a `cancel` file or (when its executor's `lease_cancels`, SPEC-0503) an expired lease."""
+def _gate_recorder(job: Path, proc: dict):
+    """The gate runner's spawn hook (SPEC-0831): add each gate's process group to `proc.json`
+    as the gate starts, so the kill path knows it even if the job process dies right after."""
     recorded: dict[int, dict] = {}
-    while not stop.wait(WATCH_TICK_S):
-        with G._LOCK:
-            live = [p.pid for p in G._LIVE]
-        new = [pid for pid in live if pid not in recorded]
-        if new:
-            for pid in new:                     # a gate runs in a session of its own
-                # a gate already gone has no start ticks: nothing to record (or ever signal)
-                ticks = runproc.start_ticks(pid)
-                recorded[pid] = {"pid": pid, "pgid": pid, "start_ticks": ticks}
+    lock = threading.Lock()                     # a parallel group spawns from several threads
+
+    def record(pid: int) -> None:
+        # a gate runs in a session of its own. It is not waited on yet, so even one that has
+        # exited still has start ticks (without them there is nothing to ever signal)
+        entry = {"pid": pid, "pgid": pid, "start_ticks": runproc.start_ticks(pid)}
+        with lock:
+            recorded[pid] = entry
             proc["gates"] = [g for g in recorded.values() if g["start_ticks"] is not None]
-            try:
+            with contextlib.suppress(OSError):  # the next gate's write holds this one too
                 _write_atomic(job / "proc.json", proc)
-            except OSError:
-                pass
+
+    return record
+
+
+def _watch(job: Path, cancel: threading.Event, stop: threading.Event,
+           lease_cancels: bool = True) -> None:
+    """Every `WATCH_TICK_S`: cancel the job on a `cancel` file or (when its executor's
+    `lease_cancels`, SPEC-0503) an expired lease."""
+    while not stop.wait(WATCH_TICK_S):
         if cancel.is_set():
             continue
         why = None
@@ -1029,9 +1034,10 @@ def run_job(cfg, job: Path, proc: dict) -> int:
         _cancel_on_term(cancel, job, frames, outside)
     threading.Thread(target=_heartbeat, args=(job, sett["job_heartbeat_s"], stop),
                      daemon=True).start()
-    threading.Thread(target=_watch, args=(job, proc, cancel, stop, ex.lease_cancels),
+    threading.Thread(target=_watch, args=(job, cancel, stop, ex.lease_cancels),
                      daemon=True).start()
     stage, state, extra = "checkout", "error", {}
+    G.set_spawn_hook(_gate_recorder(job, proc))     # SPEC-0831: before any gate can start
     try:
         bundle = job / "bundle"
         if attempt > 1 and not bundle.exists():
@@ -1059,6 +1065,8 @@ def run_job(cfg, job: Path, proc: dict) -> int:
         # the file (and on ENOSPC the disk and the job's directory sizes)
         extra = {"stage": frames.stage or stage, "error": f"{type(e).__name__}: {e}",
                  **W.error_detail(cfg, e, job)}
+    finally:
+        G.set_spawn_hook(None)
     if outside.is_set():
         return _await_slurm_end(stop)
     if extra:

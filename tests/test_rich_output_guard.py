@@ -62,6 +62,7 @@ ALLOWED = {
     ("agentic/executor_slurm.py", "state"): "stderr diagnostic on the worker host: Slurm unavailable (SPEC-0510)",
     ("agentic/executor_slurm.py", "_pending"): "stderr diagnostic on the worker host (SPEC-0510)",
     ("agentic/executor_slurm.py", "_backstop"): "stderr diagnostic on the worker host (SPEC-0510)",
+    ("agentic/gates.py", "_spawned"): "stderr diagnostic: a failed gate spawn hook (SPEC-0831)",
     ("agentic/worker_job.py", "_acct_extra"): "stderr diagnostic outside the frame protocol (SPEC-0514)",
     ("agentic/remote_gates.py", "accounting"): "stderr diagnostic of a best-effort merge (SPEC-0514)",
     ("agentic/cli_worker.py", "worker_slurm_jobs"): "machine JSON on stdout for the coordinator over SSH (SPEC-0512)",

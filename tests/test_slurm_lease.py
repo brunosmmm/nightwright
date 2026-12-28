@@ -33,7 +33,7 @@ def _watch(tmp_path, lease_cancels):
     job.mkdir()
     WJ._write_atomic(job / "lease.json", {"lease_until": time.time() - 3600})
     cancel, stop = threading.Event(), threading.Event()
-    t = threading.Thread(target=WJ._watch, args=(job, {}, cancel, stop, lease_cancels),
+    t = threading.Thread(target=WJ._watch, args=(job, cancel, stop, lease_cancels),
                          daemon=True)
     t.start()
     return cancel, stop, t

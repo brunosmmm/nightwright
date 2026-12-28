@@ -2,7 +2,7 @@
 id: SPEC-0831
 title: A worker job records each gate's process group as the gate starts
 short_title: "Lost jobs no longer orphan new gates"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -110,16 +110,16 @@ wait (`tests/waits.py` `until`) until `proc.json` `gates` holds an entry whose `
 
 ## Acceptance criteria
 
-- [ ] A submitted job whose gate ends at once (`true`) has that gate's entry, with `pid`, `pgid` and
+- [x] A submitted job whose gate ends at once (`true`) has that gate's entry, with `pid`, `pgid` and
       `start_ticks`, in `proc.json` `gates`.
-- [ ] A submitted job with two such gates in one parallel group has both entries in `proc.json`
+- [x] A submitted job with two such gates in one parallel group has both entries in `proc.json`
       `gates`.
-- [ ] With a spawn hook that raises, `gates.run_gate` still runs the gate and returns `ok`, and the
+- [x] With a spawn hook that raises, `gates.run_gate` still runs the gate and returns `ok`, and the
       hook was called once with the gate's pid.
-- [ ] `test_a_dead_job_process_is_lost_and_attach_exits_4` waits for the gate's group in
+- [x] `test_a_dead_job_process_is_lost_and_attach_exits_4` waits for the gate's group in
       `proc.json` before it kills the job process, and passes: after `nw worker cancel` the sleeper
       is gone.
-- [ ] `_watch` neither reads `gates._LIVE` nor writes `proc.json`.
+- [x] `_watch` neither reads `gates._LIVE` nor writes `proc.json`.
 
 ## Test plan
 
@@ -137,6 +137,28 @@ wait (`tests/waits.py` `until`) until `proc.json` `gates` holds an entry whose `
 - **Regression guard:** the other cancel, lost-job and reap tests of `tests/test_worker_jobs.py`,
   and the project's gates pass.
 
+### Test record (2026-12-28)
+
+- `uv run pytest -q tests/test_worker_jobs.py`: 101 passed.
+- `tests/test_slurm_lease.py`, `tests/test_worker_executor_seam.py` (their `_watch` calls drop the
+  `proc` argument it no longer takes; no assertion changed), `tests/test_rich_output_guard.py` (one
+  allowlist entry for the hook's stderr line) and `tests/test_test_waits.py`: passed.
+- With the hook call removed from `run_gate`, the two recording tests, the raising-hook test and the
+  dead-job test fail; restored afterwards.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- The affected tests were left to gating.
+
+All in `tests/test_worker_jobs.py`:
+
+- AC1: `test_a_gate_that_ends_at_once_is_recorded_in_proc_json`
+- AC2: `test_both_gates_of_a_parallel_group_are_recorded`
+- AC3: `test_a_raising_spawn_hook_never_fails_the_gate`
+- AC4: `test_a_dead_job_process_is_lost_and_attach_exits_4`
+- AC5: `test_the_watch_thread_never_records_gate_groups`
+- Edge cases: `test_the_job_process_clears_its_spawn_hook`,
+  `test_a_failed_proc_json_write_is_made_good_by_the_next_gate`,
+  `test_gates_spawning_together_write_proc_json_one_at_a_time`
+
 ## Clock Log
 
 ## Rollout / migration
@@ -151,11 +173,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
