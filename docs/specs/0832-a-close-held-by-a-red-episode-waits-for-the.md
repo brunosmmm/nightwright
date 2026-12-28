@@ -2,9 +2,10 @@
 id: SPEC-0832
 title: A close held by a red episode waits for the episode to change instead of restarting every 2 to 3 seconds
 short_title: "Held closes wait for a change"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 kind: feature
 source_idea: IDEA-1638
 parent: SPEC-0552
