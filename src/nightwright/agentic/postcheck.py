@@ -810,7 +810,8 @@ def publish(cfg, root, base, mcfg) -> bool:
 
 def _push_results(cfg, root, base, mcfg, records) -> str | None:
     """Build the results branch anew on the fetched base, push it and see that its pull request
-    is open. Returns why nothing was proposed, else None."""
+    is open. Returns why nothing was proposed, else None. The worktree is detached: a local
+    branch of the same name is a person's and is left alone."""
     from . import close as CL
     slot, remote = _slot(root, base), mcfg.get("remote") or "origin"
     entry = _entry(cfg, slot)
@@ -826,12 +827,10 @@ def _push_results(cfg, root, base, mcfg, records) -> str | None:
     def clear():
         if wt.exists():
             git.worktree_remove(root, wt, force=True)
-        if git.branch_exists(root, branch):
-            git.branch_delete(root, branch, force=True)
 
     clear()
     try:
-        git.worktree_add(root, wt, branch, base_sha)
+        git.git(root, "worktree", "add", "--detach", str(wt), base_sha)
         keys, refused, lines = [], [], []
         for state, r in records:
             result, rel = r["check"]["result"], state["spec"]["rel_path"]

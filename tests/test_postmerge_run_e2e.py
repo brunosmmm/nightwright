@@ -1629,6 +1629,20 @@ def test_a_merge_project_makes_no_sweep_or_fetch(world, monkeypatch):
     assert seen == [] and viewed == [] and not PC._results_path(world.cfg).exists()
 
 
+def test_pr_a_local_branch_of_the_results_name_is_left_alone(pr):
+    _git(pr.root, "checkout", "-q", "-b", BRANCH)          # a person's, and checked out
+    _commit(pr.root, "mine.txt", "not pushed")
+    mine = _git(pr.root, "rev-parse", "HEAD")
+    _pr_second(pr)
+    _propose(pr)
+    _propose(pr, CID2)                                      # and a rebuild
+    assert _git(pr.root, "rev-parse", BRANCH) == mine
+    assert _git(pr.root, "symbolic-ref", "--short", "HEAD") == BRANCH
+    assert len(pr.hub.created) == 1 and _lines(pr, BRANCH) == ["passed"]
+    assert _lines(pr, BRANCH, REL2) == ["passed"]
+    assert len(_git(pr.root, "worktree", "list").splitlines()) == 2
+
+
 def test_push_leased_creates_and_overwrites_only_its_own_tip(pr, monkeypatch):
     root = pr.root
     first = G.push_leased(root, "upstream", "topic", None)

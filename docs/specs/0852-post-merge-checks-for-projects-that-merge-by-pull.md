@@ -232,7 +232,7 @@ page through the existing lines. No panel or column is added.
 ### Test record (2026-12-28)
 
 `uv run pytest -q -n 4 tests/test_postmerge_run_e2e.py tests/test_agentic_pr_sweep.py
-tests/test_postmerge_checks.py`: 274 passed. `python3 tools/test_tiers.py --check` and
+tests/test_postmerge_checks.py`: 275 passed. `python3 tools/test_tiers.py --check` and
 `python3 tools/spec_lint.py` pass. The affected tests were left to gating.
 
 Tests are in `tests/test_postmerge_run_e2e.py`:
@@ -251,7 +251,8 @@ Tests are in `tests/test_postmerge_run_e2e.py`:
   `test_pr_draft_takes_the_projects_prefix_and_labels`
 - AC6: `test_pr_a_closed_result_is_not_proposed_again`
 - AC7: `test_pr_a_foreign_commit_on_the_results_branch_survives`,
-  `test_push_leased_creates_and_overwrites_only_its_own_tip`
+  `test_push_leased_creates_and_overwrites_only_its_own_tip`,
+  `test_pr_a_local_branch_of_the_results_name_is_left_alone`
 - AC8: `test_pr_a_failed_call_is_journaled_and_retried_without_a_run`,
   `test_pr_a_failed_fetch_of_a_waiting_check_is_journaled`,
   `test_pr_a_failed_sweep_is_journaled_and_changes_nothing`,
@@ -271,6 +272,9 @@ As designed, with these details:
 - `record` reads the project file strictly. While it cannot be read, a result waits, so a pull
   request project is never treated as a `merge` one there.
 - A verdict also waits while the remote base ref is missing, instead of being dropped.
+- The results commit is made in a detached worktree and pushed to the remote branch
+  `nw/postcheck-results/<base>`. The queue creates and deletes no local branch (Design steps 3
+  and 6), so a person's local branch of that name is left alone.
 - `results.json` also keeps the records the spec refused (`refused`), so they do not rebuild the
   branch at every interval. A refused record shows its own reason.
 
