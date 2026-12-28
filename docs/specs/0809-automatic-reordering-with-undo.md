@@ -2,9 +2,10 @@
 id: SPEC-0809
 title: Automatic reordering with undo
 short_title: "Automatic reordering"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1793
 parent: SPEC-0651
 kind: feature
