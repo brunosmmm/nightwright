@@ -1198,7 +1198,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) | Dependency cache for agent test jobs | feature | done (pending post-merge: AC13) | — | 2026-12-27 |
 | [SPEC-0805](./specs/0805-system-map-place-the-boxes-as-in-the-approved.md) | System map: place the boxes as in the approved mockup | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0806](./specs/0806-dependency-cache-for-python-virtual-environments.md) | Dependency cache for Python virtual environments | feature | done (pending post-merge: AC9) | — | 2026-12-27 |
-| [SPEC-0807](./specs/0807-a-child-idea-in-another-project-than-its-epic.md) | A child idea in another project than its epic gets a spec | feature | done (pending post-merge: AC13) | — | 2026-12-27 |
+| [SPEC-0807](./specs/0807-a-child-idea-in-another-project-than-its-epic.md) | A child idea in another project than its epic gets a spec | feature | done | — | 2026-12-27 |
 | [SPEC-0808](./specs/0808-stored-data-view-of-the-whole-system.md) | Stored data view of the whole system | feature | done (pending post-merge: AC11) | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0810](./specs/0810-a-passed-post-merge-check-leaves-its-idea-open.md) | A passed post-merge check closes its idea and releases what waits for it | feature | done | — | 2026-12-27 |
 | [SPEC-0811](./specs/0811-turn-on-the-dependency-cache-for-nightwright.md) | Turn on the dependency cache for nightwright | feature | done (pending post-merge: AC5) | — | 2026-12-27 |

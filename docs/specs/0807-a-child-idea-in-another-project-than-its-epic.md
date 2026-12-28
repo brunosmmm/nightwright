@@ -177,7 +177,7 @@ child give the same `(project, id)` and do not report `conflicting_epic`.
 - [x] A follow-up or remainder idea made from such a child gets the bare `:EPIC:`, or none when
       the child repo has its own epic with that number.
 - [x] `docs/specs/SCHEMA.md` describes the qualified form.
-- [ ] (post-merge) Campaign IDEA-1896-20261227-c91d, resumed, gets past spec writing with
+- [x] (post-merge) Campaign IDEA-1896-20261227-c91d, resumed, gets past spec writing with
       `parent: Meta-Tools/SPEC-0785`. Check: resume the campaign and read the `parent:` line of the
       spec it writes.
 
@@ -286,11 +286,11 @@ resume the campaign.
 
 ## Post-merge checks
 
-- AC13 — pending — IDEA-1955-20261227-892f — resume the campaign and read the `parent:` line of the spec it writes.
+- AC13 — passed 2026-12-27 — IDEA-1955-20261227-892f — resume the campaign and read the `parent:` line of the spec it writes. — evidence: 2026-12-27: IDEA-1896-20261227-c91d was resumed at 21:11 with the runner on 5c489581. Its spec was written at 21:22 and accepted at 21:23; boardwright's docs/specs/0003-system-map-for-boardwright.md on the campaign branch has 'parent: Meta-Tools/SPEC-0785'.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
