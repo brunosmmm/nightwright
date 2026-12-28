@@ -126,7 +126,8 @@ The notice line is unchanged.
 
 Known limits, accepted: SPEC-0839's limits about a session that keeps an old version; and a plugin
 loaded from a zip file or a URL that has the name of an installed plugin gets the installed
-plugin's file noted.
+plugin's file noted. The folders inside a synced bucket have not been seen; the synced lookup is
+tested only against built folders.
 
 ## Alternatives considered
 
@@ -143,7 +144,9 @@ plugin's file noted.
 - [ ] A Claude Code `Skill` payload and a typed `/plugin:skill` prompt write a record for a skill of
       a plugin named by `--plugin-dir <path>` or `--plugin-dir=<path>` on the `CLAUDE_PID` process,
       with a relative path, a folder of plugins, a plugin without a manifest and a
-      `CLAUDE_CODE_PLUGIN_DIRS` entry each covered. The entry has no `plugin` key.
+      `CLAUDE_CODE_PLUGIN_DIRS` entry each covered. The entry has no `plugin` key. A plugin whose
+      `plugin.json` is broken is named by its folder, its `skills/` are still noted, and the hook
+      exits 0.
 - [ ] An inline plugin wins over an installed plugin of the same name, also when the inline one
       lacks the skill (nothing is written then).
 - [ ] A skill of a plugin folder under the Claude folder's `skills/` or a project's
@@ -157,18 +160,18 @@ plugin's file noted.
       prints nothing. This holds too when the synced plugin's new version is in another folder, and
       the line then names the new path.
 - [ ] A missing or non-numeric `CLAUDE_PID`, a process that has ended, a `--plugin-dir` that names a
-      zip file or a missing folder, a broken `plugin.json`, a sub-agent payload and a `cursor` or
+      zip file or a missing folder, a sub-agent payload and a `cursor` or
       `pi` payload that only an unlisted plugin could answer write nothing, and the hook exits 0
       with its usual output.
 - [ ] The earlier cases of `tests/test_skill_note.py` pass unchanged, and the hook still imports no
       `click`, `yaml`, `rich` or config.
-- [ ] (post-merge) A real Claude Code session is told about skills of unlisted plugins. Check: start
-      `claude --plugin-dir` on a scratch plugin with one skill, load the skill through the model and,
-      in a second session, by typing `/plugin:skill`; change the text, run `nw next` and see the
-      line. Repeat with a plugin folder under `~/.claude/skills/`.
-- [ ] (post-merge) A real synced plugin's skill is noted. Check: turn on a plugin with a skill in
-      claude.ai, load the skill in a new Claude Code session and see its path under
-      `plugins/synced`, with its `plugin` key, in the session's record.
+- [ ] (post-merge) A real Claude Code session is told about skills of unlisted plugins. Check: (no
+      person needed) run `claude -p --plugin-dir <scratch plugin with one skill>` once asking the
+      model to use `<plugin>:<skill>` and once with the prompt `/<plugin>:<skill>`, and see the
+      skill's entry in each session's record under `agentic/skill_loads/`; change the text, resume a
+      session with `claude -p --resume <id> --plugin-dir <scratch plugin>
+      --allowedTools 'Bash(nw *)'` asking it to run `nw next`, and see the line. Repeat with a
+      plugin folder under `~/.claude/skills/`.
 
 ## Test plan
 
@@ -182,7 +185,8 @@ plugin's file noted.
 - **Regression guard:** the earlier tests of `tests/test_skill_note.py` and
   `tests/test_no_settings_writes.py` pass; the project's gates pass.
 - **Tier check:** `python3 tools/test_tiers.py --check` exits 0.
-- **Manual verification:** none before merge; the post-merge criteria cover the real program.
+- **Manual verification:** none before merge; the post-merge criterion covers `--plugin-dir` and
+  skills-folder plugins in the real program; synced plugins are covered by the tests only.
 
 ## Rollout / migration
 
