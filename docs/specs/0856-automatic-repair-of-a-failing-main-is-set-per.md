@@ -248,11 +248,17 @@ unchanged.
 - AC3: `tests/test_red_main_repair_setting.py::test_undo_needs_repair_revert_and_no_global_veto`, `tests/test_red_main_repair_setting.py::test_repair_for`
 - AC4: `tests/test_red_main_repair_setting.py::test_repair_for`
 - AC5: `tests/test_red_main_repair_setting.py::test_the_repair_off_escalation_is_human_only_and_filed_once`,
-  `tests/test_red_main_repair_setting.py::test_an_unconfirmed_red_escalates_late_with_the_repair_off_text`
+  `tests/test_red_main_repair_setting.py::test_an_unconfirmed_red_escalates_late_with_the_repair_off_text`,
+  `tests/test_red_main_repair_setting.py::test_resume_fix_on_an_unconfirmed_red_does_not_refile_and_reports_the_failure`
 - AC6: `tests/test_red_main_repair_setting.py::test_a_fix_that_can_still_fail_files_nothing_however_old`,
   `tests/test_red_main_repair_setting.py::test_a_merged_one_time_fix_files_nothing_until_its_run_is_red`,
   `tests/test_red_main_repair_setting.py::test_a_handed_off_fix_escalates_late_saying_the_pull_request_awaits_a_merge`
-- AC7: `tests/test_red_main_repair_setting.py::test_one_time_repair_opens_one_campaign_and_reports_its_failure`
+- AC7: `tests/test_red_main_repair_setting.py::test_one_time_repair_opens_one_campaign_and_reports_its_failure`,
+  `tests/test_red_main_repair_setting.py::test_resume_fix_on_an_unconfirmed_red_does_not_refile_and_reports_the_failure`,
+  `tests/test_red_main_repair_setting.py::test_an_escalation_filed_while_resume_fix_ran_does_not_hide_the_failure`,
+  `tests/test_red_main_repair_setting.py::test_asking_twice_before_the_tick_is_one_repair`,
+  `tests/test_red_main_repair_setting.py::test_asking_again_while_the_one_time_fix_runs_is_one_more_request`,
+  `tests/test_red_main_repair_setting.py::test_resume_fix_refuses_while_a_pull_request_awaits_a_merge`
 - AC8: `tests/test_red_main_repair_setting.py::test_turning_repair_off_and_on_replaces_the_escalation`,
   `tests/test_red_main_repair_setting.py::test_turning_repair_off_withdraws_while_a_fix_is_in_flight`
 - AC9: `tests/test_red_main_repair_setting.py::test_nobody_is_working_on_it_until_something_is`, `tests/test_red_main_repair_setting.py::test_a_fix_in_flight_is_somebody`,
@@ -277,6 +283,10 @@ that failure, so these then ran without `-x` and passed on a worker: every test 
 red-main handling, with `test_agentic_dogfood_config` and `test_agentic_project` (GATEJOB-5424),
 and the dashboard, docs, queue CLI and conductor files near the change (GATEJOB-5430).
 
+After the review: the new and extended tests passed with `test_redmain`, `test_thrash_brakes`,
+`test_work_names_messages`, `test_order_late` and `test_skills`, and every test file that mentions
+red-main handling passed again on a worker.
+
 ### As shipped
 
 Built to Design, with these additions:
@@ -290,6 +300,12 @@ Built to Design, with these additions:
   `re-runs at the tip; nobody is working on it`.
 - The conductor's `repeat_test` row also excludes a red main with repair off.
 - `nw queue sentinel status` prints `repair` and `revert` with no episode too.
+- While a one-time repair is asked for, no escalation is filed for the age of the episode. When its
+  campaign starts, any escalation still on the episode is withdrawn, so that a failure is reported.
+- With repair off, `resume-fix` refuses and changes nothing while a fix's pull request awaits a
+  merge (no repair could start), or when the open escalation cannot be withdrawn.
+- When the repair cannot start on the next tick, `resume-fix` says that it has to wait, and why.
+- Each `resume-fix` asks for one attempt. Asking again while a one-time fix runs asks for one more.
 
 ## Rollout / migration
 

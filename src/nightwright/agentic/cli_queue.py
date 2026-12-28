@@ -3331,16 +3331,26 @@ def attach(queue_group):
         if not RM.is_red(cfg, project):
             raise click.ClickException(f"{project} has no open red episode")
         repair = RM.repair_for(cfg, project)[0]
+        refusal = RM.resume_refusal(cfg, project)
+        if refusal:
+            raise click.ClickException(refusal)
         if not do_write:
             what = ("allow one more fix-forward attempt" if repair
                     else "ask for one repair attempt (automatic repair is off)")
             console.print(f"would {what} for {project} (dry-run; --yes to apply)",
                           highlight=False, soft_wrap=True)
             return
-        rec = RM.resume_fix(cfg, project, by=by)
+        try:
+            rec = RM.resume_fix(cfg, project, by=by)
+        except ValueError as e:
+            raise click.ClickException(str(e))
         if not repair:
+            action, why = RM.step(cfg, project,
+                                  active=store.list_campaigns(cfg, project=project))
+            when = ("the next tick opens it" if action == "open_fixforward"
+                    else f"it has to wait: {why}")
             console.print(f"[green]✓[/] {project}: episode {rec['episode']}, one repair attempt "
-                          "asked for (automatic repair is off); the next tick opens it",
+                          f"asked for (automatic repair is off); {when}",
                           highlight=False, soft_wrap=True)
             return
         console.print(f"[green]✓[/] {project}: episode {rec['episode']}, failed fix-forwards now "

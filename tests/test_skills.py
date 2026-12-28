@@ -803,6 +803,9 @@ def test_conduct_skill_says_not_to_repair_with_repair_off_spec_0856():
     assert "`agentic.red_main.projects.<P>.repair`" in main and "**Repair off**" in main
     assert "neither fix its red main through a sub-agent nor run `resume-fix`" in main
     assert "never apply a timed-out recommendation" in row("escalation.red_main")
+    request = row("message.request")
+    assert "With the project's repair off, only when the human answered so" in request
+    assert "a human's or steward's own `--fixes-red` request is unchanged" in request
     late = [r for r in lines if r.startswith(("| `red_main` |", "| `merge_held` |",
                                               "| `repeat_test` |")) and "SPEC-0420" not in r]
     assert sum("repair off" in r for r in late) == len(late) == 3

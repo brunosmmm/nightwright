@@ -330,6 +330,109 @@ def test_a_new_episode_does_not_inherit_a_one_time_request(env):
     assert rec["episode"] == 2 and not rec["repair_once"] and not rec["escalation_repair_off"]
 
 
+def test_resume_fix_on_an_unconfirmed_red_does_not_refile_and_reports_the_failure(env):
+    _red(env)                                   # opened at NOW: far older than escalate_after_s
+    _edit(env, awaiting_refresh=True)
+    _tick(env)
+    (first,) = _open_escs(env)
+    out = _cli("resume-fix", "--project", B, "--yes")
+    assert "it has to wait: awaiting a refreshing sentinel run" in out
+    assert "next tick opens it" not in out
+    assert _step(env, now=LATE)[0] == "none"
+    for _ in range(2):
+        _tick(env)
+    assert _open_escs(env) == [] and _fixes(env) == []
+
+    rec = _rec(env)
+    del rec["awaiting_refresh"]                 # a run at the tip confirmed the red
+    RM._save(env.cfg, B, rec)
+    _tick(env)
+    (fix,) = _fixes(env)
+    assert _open_escs(env) == []
+    _set_campaign(env, fix["id"], state="ABANDONED")
+    for _ in range(2):
+        _tick(env)
+    (second,) = _open_escs(env)
+    assert second["id"] != first["id"] and "The one-time repair" in second["question"]
+
+
+def test_a_handed_off_fix_is_not_escalated_over_a_pending_request(env):
+    _red(env)
+    _edit(env, repair_once=True,
+          fixes=[{"campaign": "F1", "kind": "merge", "outcome": "merged"}])
+    assert _step(env, now=LATE)[0] == "none"
+
+
+@pytest.mark.parametrize("yes", [[], ["--yes"]])
+def test_resume_fix_refuses_while_a_pull_request_awaits_a_merge(env, yes):
+    _red(env)
+    _edit(env, fixes=[{"campaign": "F1", "kind": "fixforward", "outcome": "merged"}])
+    esc = RM.escalate(env.cfg, B, "x")
+    before = _rec(env)
+    res = CliRunner().invoke(cli, ["queue", "sentinel", "resume-fix", "--project", B, *yes])
+    assert res.exit_code == 1 and "awaits a merge" in res.output, res.output
+    assert _rec(env) == before and [r["id"] for r in _open_escs(env)] == [esc["id"]]
+    with pytest.raises(ValueError, match="awaits a merge"):
+        RM.resume_fix(env.cfg, B)
+    _set(env, on=[B])                           # repair on: as before
+    assert RM.resume_refusal(env.cfg, B) is None
+
+
+def test_resume_fix_changes_nothing_when_the_withdraw_fails(env, monkeypatch):
+    _red(env)
+    _tick(env)
+    (esc,) = _open_escs(env)
+    before = _rec(env)
+
+    def broken(*a, **k):
+        raise OSError("disk")
+    monkeypatch.setattr(ESC, "withdraw", broken)
+    res = CliRunner().invoke(cli, ["queue", "sentinel", "resume-fix", "--project", B, "--yes"])
+    assert res.exit_code == 1 and f"{esc['id']} could not be withdrawn" in res.output, res.output
+    assert _rec(env) == before
+
+
+def test_an_escalation_filed_while_resume_fix_ran_does_not_hide_the_failure(env):
+    _red(env)
+    RM.resume_fix(env.cfg, B)
+    raced = RM.escalate(env.cfg, B, "x")        # the tick's escalate lands after the request
+    _tick(env)
+    (fix,) = _fixes(env)
+    assert ESC.read(env.cfg, raced["id"])["status"] == "withdrawn" and _open_escs(env) == []
+    assert _rec(env)["escalation"] is None
+    _set_campaign(env, fix["id"], state="ABANDONED")
+    _tick(env)
+    (esc,) = _open_escs(env)
+    assert "The one-time repair" in esc["question"]
+
+
+def test_asking_twice_before_the_tick_is_one_repair(env):
+    _red(env)
+    for _ in range(2):
+        _cli("resume-fix", "--project", B, "--yes")
+    _tick(env)
+    (fix,) = _fixes(env)
+    _set_campaign(env, fix["id"], state="ABANDONED")
+    for _ in range(3):
+        _tick(env)
+    assert len(_fixes(env)) == 1 and len(_open_escs(env)) == 1
+
+
+def test_asking_again_while_the_one_time_fix_runs_is_one_more_request(env):
+    _red(env)
+    RM.resume_fix(env.cfg, B)
+    _tick(env)
+    (fix,) = _fixes(env)
+    out = _cli("resume-fix", "--project", B, "--yes")
+    assert f"it has to wait: fix in flight: {fix['id']}" in out
+    _tick(env)
+    assert len(_fixes(env)) == 1
+    _set_campaign(env, fix["id"], state="ABANDONED")
+    for _ in range(3):
+        _tick(env)
+    assert len(_fixes(env)) == 2
+
+
 # ---- turning repair on or off during an episode ----------------------------------------------
 
 def _filed_with_repair_on(env, *, predates=False):
@@ -387,6 +490,18 @@ def test_a_failed_withdraw_keeps_the_escalation_for_the_next_tick(env, monkeypat
     monkeypatch.setattr(ESC, "withdraw", broken)
     assert RM.sync_escalation(env.cfg, B)["escalation"] == old["id"]
     assert _rec(env)["escalation"] == old["id"]
+
+
+def test_an_escalation_replaced_during_the_withdraw_is_kept(env, monkeypatch):
+    _filed_with_repair_on(env)
+    _set(env)
+
+    def replaced(*a, **k):
+        _edit(env, escalation="ESC-9999", escalation_repair_off=True)
+        return True
+    monkeypatch.setattr(RM, "_withdraw_open", replaced)
+    assert RM.sync_escalation(env.cfg, B)["escalation"] == "ESC-9999"
+    assert _rec(env)["escalation_repair_off"] is True
 
 
 def test_turning_repair_on_drops_an_unused_one_time_request(env):

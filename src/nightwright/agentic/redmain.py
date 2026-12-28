@@ -871,18 +871,20 @@ def step(cfg, project, *, now=None, active=(), red=None, project_cfg=None) -> tu
     escalated = bool(rec.get("escalation"))
     age = _now(now) - (_ts(rec.get("opened_at")) or _now(now))
     pending = _pending(rec, active, project)
+    asked = not repair and bool(rec.get("repair_once"))
+    overdue = not escalated and not asked and age > sett["escalate_after_s"]
     if pending and not repair:          # SPEC-0856: a fix that can still fail files nothing yet
         waiting = next((f.get("campaign") for f in _merged_fixes(rec)), None) \
             or _parked_fix(rec, active, project)
         if waiting:
             return "none", f"{waiting} awaits the next {source_label(source_of(rec))} run"
     if pending:
-        if not escalated and age > sett["escalate_after_s"]:
+        if overdue:
             return "escalate", (f"red for {int(age)} s with no fix in flight ({pending} "
                                 "awaits the sentinel)")
         return "none", f"{pending} awaits the next {source_label(source_of(rec))} run"
     if rec.get("awaiting_refresh"):     # SPEC-0493: a promoted (deferred) red; SPEC-0708: or late
-        if not escalated and age > sett["escalate_after_s"]:
+        if overdue:
             return "escalate", f"red for {int(age)} s and no run at the tip has confirmed it"
         return "none", f"awaiting a refreshing {source_label(source_of(rec))} run"
     if not repair and not rec.get("repair_once"):   # SPEC-0856: report only
@@ -1022,13 +1024,19 @@ def _open(cfg, project, kind, *, now=None, extra=None) -> dict:
         st.update(extra(rec, st) if extra else {})
         store.create_campaign(cfg, st, by="queue")
         entry = {"campaign": st["id"], "kind": kind, "opened_at": _iso(now), "outcome": None}
+        stale = None
         if kind == "fixforward" and rec.get("repair_once"):     # SPEC-0856
             rec["repair_once"] = False
             if not repair_for(cfg, project)[0]:
                 entry["once"] = True
+                # one filed while `resume_fix` ran would hide this attempt's failure
+                stale = rec.get("escalation")
+                rec.update(escalation=None, escalation_repair_off=False)
         rec.setdefault("fixes", []).append(entry)
         _hist(rec, f"opened {kind} {st['id']}", now)
         _save(cfg, project, rec)
+    if stale:
+        _withdraw(cfg, stale, f"one-time repair of {project} started")
     _event(cfg, "red_main_fix_opened", project, {"campaign": st["id"], "kind": kind,
                                                  "attempt": st["red_attempt"],
                                                  "episode": rec["episode"]})
@@ -1345,12 +1353,33 @@ def escalate(cfg, project, why, *, now=None) -> dict | None:
     return out
 
 
+def resume_refusal(cfg, project) -> str | None:
+    """Why no one-time repair can be asked for (SPEC-0856), else None: repair is off and a fix's
+    pull request awaits a merge, so no repair would ever start."""
+    rec = read(cfg, project)
+    if repair_for(cfg, project)[0] or not rec or not rec.get("open") or not _handed_off(rec):
+        return None
+    return f"{project}: a fix's pull request awaits a merge; no repair can start before that"
+
+
 def resume_fix(cfg, project, *, by="conductor", now=None) -> dict:
     """Escalation choice 1. With repair on, one more fix-forward attempt (the failed count drops
-    by one). With repair off (SPEC-0856), one repair: sets `repair_once`, and withdraws and
-    clears the escalation so that a failed attempt is reported again."""
+    by one). With repair off (SPEC-0856), one repair: withdraws the escalation, sets
+    `repair_once` and clears `escalation` so that a failed attempt is reported again. ValueError,
+    with nothing changed, when a fix's pull request awaits a merge (no repair could start) or
+    the escalation cannot be withdrawn."""
     repair = repair_for(cfg, project)[0]
     esc = None
+    refusal = resume_refusal(cfg, project)
+    if refusal:
+        raise ValueError(refusal)
+    if not repair:
+        rec = read(cfg, project)
+        if rec and rec.get("open"):
+            esc = rec.get("escalation")
+            if esc and not _withdraw_open(cfg, esc,
+                                          f"one-time repair of {project} requested by {by}"):
+                raise ValueError(f"{project}: {esc} could not be withdrawn; run it again")
     with locked(cfg, project):
         rec = _load(cfg, project)
         if rec is None or not rec.get("open"):
@@ -1360,12 +1389,11 @@ def resume_fix(cfg, project, *, by="conductor", now=None) -> dict:
             rec["resume_credit"] = int(rec.get("resume_credit") or 0) + 1
             _hist(rec, "resume-fix: one more fix-forward attempt", now, by=by)
         else:
-            esc = rec.get("escalation")
-            rec.update(repair_once=True, escalation=None, escalation_repair_off=False)
+            rec["repair_once"] = True
+            if rec.get("escalation") == esc:
+                rec.update(escalation=None, escalation_repair_off=False)
             _hist(rec, "resume-fix: one repair, automatic repair is off", now, by=by)
         _save(cfg, project, rec)
-    if esc:
-        _withdraw(cfg, esc, f"one-time repair of {project} requested by {by}")
     return rec
 
 
