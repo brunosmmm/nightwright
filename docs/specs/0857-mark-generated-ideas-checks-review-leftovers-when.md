@@ -1,6 +1,6 @@
 ---
 id: SPEC-0857
-title: "Generated ideas are marked with where they came from when they are created"
+title: "Generated ideas get an :ORIGIN: field that nw's decisions read"
 short_title: "Mark generated ideas"
 status: proposed
 owner: user
@@ -24,10 +24,10 @@ text in the title:
   (`src/nightwright/agentic/followups.py`).
 
 A hand edit of a title changes what nw thinks the idea is: a check idea is then not closed after its
-result, and a review group is filed a second time. `nw ideas` and the ideas page list checks and
-failed checks among the person's own ideas; only review leftovers are behind a checkbox, and only on
-the page. A closed idea in state `RESEARCHED` (IDEA-1941, IDEA-1978) is counted as Open on the page,
-because `ideas_board.classify` does not know that state.
+result, a wait on it stays unmet, and a review group is filed a second time.
+
+This spec is the first part of IDEA-2024: the field and the decisions that read it. How the lists
+show generated ideas is in *Split remainders*.
 
 ## Goals / Non-goals
 
@@ -35,25 +35,23 @@ because `ideas_board.classify` does not know that state.
 - Every idea says, in one field that only nw code sets, where it came from: post-merge check, failed
   check, review leftover, or none.
 - What nw decides about a generated idea follows that field, not its title.
-- The person's Open lists and count hold their own ideas; each generated class is one switch away.
-- A `RESEARCHED` idea is not counted as open.
 
 **Non-goals**
 - A fifth class. The human named four values. Repeated-failure bugs
   (`src/nightwright/agentic/repeats.py`), split remainders and the clean-up idea a person files from
-  suggested leftovers are `none`; the repeated-failure bug is still recognized by its title.
+  suggested leftovers are `none`; the repeated-failure bug is still found and recognized by its
+  title.
 - Having the queue handle generated ideas by itself in new ways (IDEA-2025, IDEA-2027).
 - Changing titles. The markers stay in the headings for people to read.
-- The roadmap's idea filters, `nw hub` and the TUI ideas tab: they list what they list today (the
-  roadmap's `Review follow-ups` filter reads the field).
 - A command or page control that sets or edits the field.
 
 ## Decision
 
 An idea gets the org property `:ORIGIN:`, written by the nw code that creates it. It holds the class
 and the key of what caused the idea. No `:ORIGIN:` means `none`. Every reader that decides from a
-title marker today reads this property instead. Existing ideas get it once from their markers.
-`nw ideas`, `nw next` and the ideas page leave generated ideas out unless asked for, per class.
+generated-idea title marker reads this property instead. The one exception is the ideas page's
+review follow-up checkbox, which moves with the listings (*Split remainders*). Existing ideas get
+the property once from their markers.
 
 ## Design
 
@@ -70,14 +68,15 @@ picture: none
 
 | `:ORIGIN:` value | Class | Written by |
 |---|---|---|
-| `postmerge-check <campaign> ACn` | `postmerge-check` | the deferral capture in `auto_decisions.py` |
-| `check-failed <campaign> ACn` | `check-failed` | the failed-check filing in `auto_decisions.py` |
+| `postmerge-check <campaign> ACn` | `postmerge-check` | `capture_followups` in `auto_decisions.py` |
+| `check-failed <campaign> ACn` | `check-failed` | `_file_check_bug` in `auto_decisions.py` |
 | `review-leftover <token>` | `review-leftover` | both group filings in `followups.py` |
 | absent | `none` | everything else |
 
-`<token>` is what follows the marker's colon: the campaign id of a group, or the 12-hex finding key
-of a single. The module formats and parses the value, and derives it from a heading (used only by
-the backfill and the two fallbacks below). An unknown or malformed value reads as `none`.
+`<token>` is what follows the marker's colon: the campaign id or `legacy-SPEC-NNNN` of a group, or
+the 12-hex finding key of a single. The module formats and parses the value, and derives it from a
+heading (used only by the backfill and the two fallbacks below). An unknown or malformed value reads
+as `none`.
 
 `org_write.add_idea` gets an `origin=` argument, passed to `add_task` as an extra property. No CLI
 command, web action or agent prompt passes it. Editing a heading does not touch the property.
@@ -90,26 +89,31 @@ campaign, criterion or finding it belongs to:
 - `auto_decisions.py`: the lookup of an already filed check idea and of an already filed failed
   check bug; the lookup of the check idea whose epic the bug takes; the guard of
   `_close_check_idea` (the id must carry `postmerge-check <campaign> ACn`).
-- `followups.py`: `find_marker`, `open_group_keys`, `_open_group`, `group_legacy`, and the check of
-  a campaign's own group. `is_follow_up` and `follow_up_kind` take the property. `follow_up_kind`
-  keeps its four return strings; the `repeated-failure bug` one still comes from the heading.
+- `queue._passed_checks` and `_idea_itself_met`: the idea of a passed record is met when it carries
+  `postmerge-check <campaign> ACn` in `:ORIGIN:`. An archived or removed idea stays met, as now.
+- `followups.py`:
+  - `find_marker` keeps matching headings, because `repeats.py` finds repeated-failure bugs with it.
+    The review group lookup of a campaign's own group (and the check of the group it just filed)
+    uses a new lookup by `:ORIGIN:`: ideas file only, open ideas only, and, as `find_marker` does,
+    an error for a match without `:ID:`.
+  - `open_group_keys` reads every open idea whose origin is `review-leftover` and no longer filters
+    on `[<spec>]` in the heading; a finding key already includes the spec id.
+  - `_open_group` and `group_legacy` find groups and singles by the property. `group_legacy` still
+    reads a single's key, spec and text from its heading and skips one whose heading does not parse.
+  - `is_follow_up` and `follow_up_kind` take the property. `follow_up_kind` keeps its four return
+    strings; the `repeated-failure bug` one still comes from the heading.
 - `remainders.py`, `roadmap_view.py`, `roadmap_map.py`: their `is_follow_up` filters and the
   `follow_up` flag of the roadmap document.
-- `queue.follow_up_of` (SPEC-0818). The idea snapshot a campaign stores gains `origin` (the value or
-  null) wherever it stores `heading`. A snapshot with that key is authoritative. A snapshot stored
-  before this change has no such key, and the markers of its stored heading decide; the ideas file
-  is not parsed for it (SPEC-0454).
+- `queue.follow_up_of` (SPEC-0818). The idea snapshot a campaign stores (from
+  `explore.idea_show_payload`) gains `origin`, the value or null; later refreshes of its heading and
+  summary keep it. A snapshot with that key is authoritative. A snapshot without the key is decided
+  by the markers of its stored heading; the ideas file is not parsed for it (SPEC-0454).
 - `suggest.py` (`nw queue suggest`): uses the property of the idea; only when no idea entry exists
   does the campaign's stored title decide.
 - `dashboard/ideas_build.py`: `_postmerge_check` takes campaign and criterion from the property.
 
-The finding key, spec id and count that code parses out of a group or single heading stay parsed
-from the heading: they are content, not the class.
-
 The post-merge check runner (`postcheck.py`), `nw queue unqueued` and `nw next` do not match on a
-title today. The runner needs no change: it finds its idea by the id in the deferral record.
-`unqueued_view` rows of kind `idea` gain `origin`, and the text output names a generated class on
-its row; no row is hidden. `nw next` changes as below.
+title today and need no change here. The runner finds its idea by the id in the deferral record.
 
 ### One-time backfill
 
@@ -122,29 +126,23 @@ present it does nothing.
 
 It runs when the queue runner starts, before the first dispatch, and by hand as
 `nw ideas backfill-origin`, which prints how many ideas it marked, or that it already ran. A failure
-is journaled, leaves no done file, is tried again at the next start and does not stop the runner.
+is journaled, leaves no done file and does not stop the runner.
 
-### `nw ideas` and `nw next`
+### No action on unmarked ideas
 
-Three flags on both: `--checks`, `--failed-checks`, `--leftovers`. Without its flag a class is left
-out of the table, `--tree` and `--json`, and out of any count shown. `--all` includes all three, and
-so does `nw ideas --query`. When the text output left some out, one last line says how many per
-class and names the flag. JSON idea rows gain `"origin"`: `postmerge-check`, `check-failed`,
-`review-leftover` or `none`. `nw ideas export` is unchanged.
+Every path that files, finds or closes an idea by `:ORIGIN:` (`capture_followups`,
+`_file_check_bug`, `_close_check_idea`, the group filing, `group_legacy`) first calls
+`idea_origin.backfill(cfg)`, before it takes the org write lock. If the backfill fails, the path
+fails as a filing or close failure does there today and files and closes nothing:
 
-### Ideas page
+- a check idea capture, a failed-check bug and a close record their error and the next tick retries
+  them; no record is marked `closed`;
+- the group filing reports its findings as unfiled, and the merge goes on;
+- `group_legacy` ends with the error.
 
-- The `nw.ideas` rows built in `ideas_build.py` gain `origin`, with the same four strings.
-- `static/ideas.js` takes the class from `origin`, not from the title. The title rewrite of a group
-  heading stays as it is.
-- The one checkbox becomes up to three, in the same place: `Include N post-merge checks`,
-  `Include N failed checks`, `Include N review follow-ups`. Each shows when the open tab has such
-  ideas, starts unticked and works on its own.
-- The Open tab's number counts the ideas of class `none` plus the ticked classes. The other tabs'
-  numbers are unchanged.
-- `ideas_board.classify`: an idea in state `RESEARCHED` goes to `built` when its spec is `done`,
-  else to `dropped`, where `identity.py` already counts it in epic roll-ups. Its pill reads
-  `Researched`, not `Dropped`.
+Taking a campaign's idea snapshot does not run the backfill. While the done file is absent the
+snapshot omits the `origin` key, so the markers of its heading decide. This also keeps a command run
+next to a not yet restarted runner from declaring the backfill done.
 
 ## Alternatives considered
 
@@ -153,57 +151,51 @@ class and names the flag. JSON idea rows gain `"origin"`: `postmerge-check`, `ch
   still stop the check idea from closing.
 - **Fall back to the title whenever the property is absent** — a title edit would keep changing what
   an idea is.
-- **A new `Closed` tab for `RESEARCHED`** — it would change the page's approved layout for a state
-  that is already counted as dropped.
 
 ## Acceptance criteria
 
 - [ ] A newly filed post-merge check idea, failed-check bug and review leftover group each carry the
       `:ORIGIN:` value of the table; an idea captured with `nw idea add` carries none, even when its
       text holds a marker.
-- [ ] With the title of a check idea replaced by hand, a passed result still closes it, and no second
-      check idea or failed-check bug is filed for the same record.
+- [ ] With the title of a check idea replaced by hand, a passed result still closes it, a wait on
+      that idea is met, and no second check idea or failed-check bug is filed for the same record.
 - [ ] With the title of a review group replaced by hand, further findings of its campaign go to the
-      same idea, and it is still classified as a review follow-up.
-- [ ] An idea with a marker in its title and no `:ORIGIN:` is treated as `none` by the SPEC-0818 wait
-      rule, `nw queue suggest`, the roadmap filters and the ideas page.
+      same idea, it is still classified as a review follow-up, and another campaign of the same spec
+      does not file its findings again.
+- [ ] A repeated-failure bug, which has a heading marker and no `:ORIGIN:`, is still found and not
+      filed a second time.
+- [ ] An idea with a generated-idea marker in its title and no `:ORIGIN:` is treated as `none` by
+      the SPEC-0818 wait rule (for a snapshot that has the `origin` key), `nw queue suggest` and the
+      roadmap filters.
 - [ ] A campaign snapshot stored without the `origin` key is classified by its stored heading.
 - [ ] The backfill gives marked ideas in the ideas file, a rotated file and the archive their value,
       leaves `:UPDATED:` and all other ideas unchanged, and a second run writes nothing.
 - [ ] A runner start runs the backfill once; a failing backfill does not stop the runner and is
-      tried again at the next start.
-- [ ] `nw ideas` and `nw next` leave out each generated class unless its flag or `--all` is given,
-      in text and JSON; the text output says how many are left out; `nw ideas --query` finds them.
-- [ ] `nw queue unqueued` reports the `origin` of idea rows.
-- [ ] On the ideas page each generated class has its own checkbox, unticked at first, and the Open
-      number leaves out the unticked classes.
-- [ ] A `RESEARCHED` idea without a done spec is counted under Dropped with the pill `Researched`,
-      one with a done spec under Built, and neither under Open.
-- [ ] (post-merge) The live ideas are marked. Check: `<data_dir>/idea-origin-backfill.done` exists
-      and every idea in `nw ideas --all --json` whose title carries one of the markers has an
-      `origin` other than `none`, unless its title was edited after the backfill.
+      tried again.
+- [ ] While the done file is absent and the backfill fails, no check record is marked closed, no
+      check idea, failed-check bug or review group is filed, and a new campaign snapshot has no
+      `origin` key.
+- [ ] (post-merge) The live ideas are marked. Check: `<data_dir>/idea-origin-backfill.done` exists,
+      and every heading in the ideas files that carries one of the markers has an `:ORIGIN:`
+      property, unless its title was edited after the backfill.
 
 ## Test plan
 
 - **Automated tests**
   - New `tests/test_idea_origin.py` with `pytestmark = pytest.mark.fast`: format and parse of the
-    values including the legacy `wt` prefixes and malformed input; `add_idea` with and without
-    `origin`; the backfill over ideas, rotated and archive files (values, `:UPDATED:` unchanged,
-    second run, failure leaves no done file); the runner start calling it; the three flags, `--all`,
-    `--query`, the hidden-count line and JSON of `nw ideas` and `nw next`.
-    `python3 tools/test_tiers.py --check` exits 0.
-  - `tests/test_postmerge_checks.py`: property on both filed ideas; close and dedupe with replaced
-    titles.
-  - `tests/test_ideas_group_followups.py`: group reuse with a replaced title; `group_legacy` by
-    property.
+    values including `legacy-SPEC-NNNN`, the legacy `wt` prefixes and malformed input; `add_idea`
+    with and without `origin`; the backfill over ideas, rotated and archive files (values,
+    `:UPDATED:` unchanged, second run, failure leaves no done file); the runner start calling it;
+    `find_marker` still finds a heading marker on an idea without `:ORIGIN:`; with the backfill
+    failing, a snapshot has no `origin` key. `python3 tools/test_tiers.py --check` exits 0.
+  - `tests/test_postmerge_checks.py`: property on both filed ideas; close, wait met and dedupe with
+    replaced titles; settling and filing while the done file is absent and the backfill fails.
+  - `tests/test_ideas_group_followups.py`: group reuse with a replaced title; a second campaign of
+    the same spec files nothing again; `group_legacy` by property; group filing and `group_legacy`
+    while the backfill fails.
   - `tests/test_followup_waits.py`: classification by property, title ignored, old snapshot.
   - `tests/test_queue_suggest.py`, `tests/test_roadmap_map.py`, `tests/test_roadmap_view.py`: title
     marker without property is an ordinary idea, property without marker is a follow-up.
-  - `tests/test_agentic_queue_visibility.py`: `origin` on unqueued idea rows.
-  - `tests/test_tui_ideas_board.py`: `classify` for `RESEARCHED` with and without a done spec.
-  - `tests/test_dashboard_ideas_integration.py`: `origin` in the served rows.
-  - `tests/js/ideas.test.js` (run by `tests/test_dashboard_page_logic.py`): three checkboxes, Open
-    number, `Researched` pill.
   - Existing fixtures that mark a generated idea only by its title get the property.
 - **Manual verification:** none before merge.
 - **Regression guard:** the named files above and the project's gates pass.
@@ -215,7 +207,19 @@ The merge restarts the runner, and its start runs the backfill. A host without a
 
 ## Split remainders
 
-None.
+- Listings keep generated ideas apart, and RESEARCHED ideas are not Open — `nw ideas` and `nw next`
+  leave each generated class out unless its flag (`--checks`, `--failed-checks`, `--leftovers`) or
+  `--all` is given, in the table, `--tree`, `--json` and counts, with a last line that says how many
+  were left out; `nw ideas --query` searches all. JSON idea rows, `nw queue unqueued` idea rows and
+  the ideas page's `nw.ideas` rows gain `origin`. The ideas page takes the class from `origin`, not
+  the title, and has one checkbox per class where the review follow-ups one is. In every tab the
+  list hides each class until its box is ticked, and each box shows when the selected tab has ideas
+  of that class. The Open tab's number and each project's `N open` count the ideas of class `none`
+  plus the ticked classes; the other tabs' numbers are unchanged. Opening a generated idea by its
+  address ticks its class's box. A `RESEARCHED` idea goes to Built when its spec is `done`, else to
+  Dropped with the pill `Researched`, never to Open (`ideas_board.classify` does not know the
+  state). That bucketing is shared, so the TUI ideas tab moves such ideas out of Open too. The
+  roadmap's idea filters, `nw hub` and the TUI ideas tab keep listing generated ideas. (needs: this)
 
 ## Definition of done
 
