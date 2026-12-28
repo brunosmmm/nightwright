@@ -101,6 +101,7 @@ def ideas_fixture(root):
     idea("IDEA-3051", created="2026-11-01", state="INCUBATE", title="Incubating kites")
     for n in range(3):
         idea(f"IDEA-{3060 + n}", created="2026-11-03", title=f"{FU.MARKER} tidy part {n + 1}",
+             origin=f"review-leftover {n + 1:012x}",
              **({"explored": "1"} if n == 2 else {}))           # explored, yet only a follow-up
     idea("IDEA-3100", title="Chain root")
     idea("IDEA-3101", after="IDEA-3100", title="Chain middle")
@@ -110,7 +111,8 @@ def ideas_fixture(root):
     idea("IDEA-3111", title="Waited for")
     idea("IDEA-3200", title="Quill one", project="quill")
     idea("IDEA-3201", title="Quill two", project="quill")
-    idea("IDEA-3300", title=f"{FU.MARKER} vellum", project="vellum")
+    idea("IDEA-3300", title=f"{FU.MARKER} vellum", project="vellum",
+         origin="review-leftover 00000000000f")
     doc = json.loads(ROAD.build(store.cfg).body)
     assert "map" in doc, "the map failed to build"
     return doc
