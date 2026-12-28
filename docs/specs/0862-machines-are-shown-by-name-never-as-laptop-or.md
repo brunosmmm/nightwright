@@ -2,9 +2,10 @@
 id: SPEC-0862
 title: "Machines are shown by name, never as laptop or local"
 short_title: "Machines by name"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2066
 parent: SPEC-0844
 kind: feature
