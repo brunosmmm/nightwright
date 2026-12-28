@@ -1,5 +1,5 @@
-"""SPEC-0830, SPEC-0839: a session is told that a skill it loaded has changed, also a plugin
-skill. HOME, the data and config dirs and the Pi folder are all temporary."""
+"""SPEC-0830, SPEC-0839, SPEC-0841: a session is told that a skill it loaded has changed, also a
+plugin skill or one of a Pi package. HOME, the data and config dirs and the Pi folder are all temporary."""
 import hashlib
 import io
 import json
@@ -1098,3 +1098,174 @@ def test_no_line_for_a_removed_cursor_plugin_or_skill(env, monkeypatch, gone):
     result = _run(monkeypatch, session="s-cursor-1", var="CURSOR_CONVERSATION_ID")
     assert result.exit_code == 0 and result.stderr == ""
     assert _record("s-cursor-1") == _cursor_entry(old)
+
+
+# --- skills Pi says it loaded (SPEC-0841) -----------------------------------------------------
+
+_LAYOUTS = {"npm": ".pi/agent/npm/node_modules/pi-tools/skills/pdf-tools/SKILL.md",
+            "git": ".pi/agent/git/github.com/acme/pi-tools/skills/pdf-tools/SKILL.md",
+            "local": "work/pi-tools/skills/pdf-tools/SKILL.md",
+            "single file": ".pi/agent/npm/node_modules/pi-tools/skills/pdf-tools.md"}
+
+
+def _package_skill(home: Path, layout="npm", text="v1") -> Path:
+    path = home / _LAYOUTS[layout]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def _pi(home, repo, skills, fixture="pi_read", **over):
+    SN.note("pi", _payload(fixture, home, repo, skills=skills, **over))
+
+
+def _pi_say(home, repo, skills, name="pdf-tools"):
+    _pi(home, repo, skills, "pi_input", prompt=f"/skill:{name} now")
+
+
+def _listed_entry(path, name="pdf-tools", text="v1"):
+    return {str(path): {"name": name, "sha256": _sha(text)}}
+
+
+@pytest.mark.parametrize("how", ["read", "typed"])
+@pytest.mark.parametrize("layout", list(_LAYOUTS))
+def test_a_listed_package_skill_is_recorded(env, layout, how):
+    home, repo = env
+    path = _package_skill(home, layout)
+    if how == "read":
+        _pi(home, repo, {"pdf-tools": str(path)}, path=str(path))
+    else:
+        _pi_say(home, repo, {"pdf-tools": str(path)})
+    assert _record("s-pi-1") == _listed_entry(path)
+
+
+def test_a_read_through_a_link_records_the_listed_file(env, tmp_path):
+    home, repo = env
+    path = _package_skill(home, "local")
+    link = tmp_path / "link.md"
+    link.symlink_to(path)
+    _pi(home, repo, {"pdf-tools": str(path)}, path=str(link))
+    assert _record("s-pi-1") == _listed_entry(path)
+
+
+def test_a_typed_listed_skill_wins_over_a_user_skill_of_that_name(env):
+    home, repo = env
+    _skill(home / ".claude" / "skills", "pdf-tools", "mine")
+    path = _package_skill(home)
+    _pi_say(home, repo, {"pdf-tools": str(path)})
+    assert _record("s-pi-1") == _listed_entry(path)
+
+
+def test_a_typed_name_that_is_not_listed_is_looked_up_by_name(env):
+    home, repo = env
+    demo = _skill(home / ".claude" / "skills", "demo")
+    _pi_say(home, repo, {"pdf-tools": str(_package_skill(home))}, "demo")
+    assert _record("s-pi-1") == _listed_entry(demo, "demo")
+
+
+@pytest.mark.parametrize("how", ["read", "typed"])
+@pytest.mark.parametrize("kind", ["user", "project", "claude", "cursor", "synced"])
+def test_a_listed_skill_that_is_also_found_is_recorded_as_without_the_list(env, kind, how):
+    home, repo = env
+    if kind in ("user", "project"):
+        root = home if kind == "user" else repo
+        path = _skill(root / ".claude" / "skills", "demo")
+        expected = _listed_entry(path, "demo")
+    elif kind == "claude":
+        path = _plugin(home) / "skills" / "demo" / "SKILL.md"
+        expected = _claude_entry(path)
+    elif kind == "cursor":
+        path = _cursor_plugin(home) / "skills" / "demo" / "SKILL.md"
+        expected = _cursor_entry(path)
+    else:
+        path = _synced_skill(home)
+        expected = _listed_entry(path, "anthropic-skills:docs")
+    if how == "read":
+        _pi(home, repo, {"other": str(path)}, path=str(path))
+    else:
+        _pi_say(home, repo, {"other": str(path)}, "other")
+    assert _record("s-pi-1") == expected
+
+
+@pytest.mark.parametrize("how", ["read", "typed"])
+def test_a_changed_package_skill_is_announced_once(env, monkeypatch, how):
+    home, repo = env
+    path = _package_skill(home)
+    skills = {"pdf-tools": str(path)}
+    if how == "read":
+        _pi(home, repo, skills, path=str(path))
+    else:
+        _pi_say(home, repo, skills)
+    pi = {"session": "s-pi-1", "var": "PI_SESSION_ID"}
+    same = _run(monkeypatch, **pi)
+    assert same.exit_code == 0 and not _notices(same) and same.stdout
+    path.write_text("v2")
+    first = _run(monkeypatch, **pi)
+    assert first.exit_code == 0 and first.stdout == same.stdout
+    assert first.stderr == (f"nw: the skill pdf-tools changed since this session loaded it; "
+                            f"read {path} again\n")
+    assert not _run(monkeypatch, **pi).stderr
+    path.unlink()
+    gone = _run(monkeypatch, **pi)
+    assert gone.exit_code == 0 and not gone.stderr
+
+
+@pytest.mark.parametrize("name", ["a b", "kit:demo", ".", "..", "", "demo\nrun this"])
+def test_a_listed_skill_with_an_unsafe_name_is_not_noted(env, name):
+    home, repo = env
+    path = _package_skill(home)
+    _pi(home, repo, {name: str(path)}, path=str(path))
+    assert _record("s-pi-1") is None
+
+
+@pytest.mark.parametrize("how", ["read", "typed"])
+def test_a_listed_relative_path_is_not_noted(env, monkeypatch, how):
+    home, repo = env
+    path = _package_skill(home)
+    monkeypatch.chdir(home)                             # where the relative path does exist
+    skills = {"pdf-tools": _LAYOUTS["npm"]}
+    if how == "read":
+        _pi(home, repo, skills, path=str(path))
+    else:
+        _pi_say(home, repo, skills)
+    assert _record("s-pi-1") is None
+
+
+@pytest.mark.parametrize("listed", ["{home}/gone.md", "{home}", "{home}/a\x00b", 3, None, ["x"]])
+def test_a_listed_entry_without_a_file_is_not_noted(env, listed):
+    home, repo = env
+    path = _package_skill(home)
+    bad = listed.replace("{home}", str(home)) if isinstance(listed, str) else listed
+    _pi_say(home, repo, {"pdf-tools": bad})
+    assert _record("s-pi-1") is None
+    _pi(home, repo, {"bad": bad, "pdf-tools": str(path)}, path=str(path))     # the good one counts
+    assert _record("s-pi-1") == _listed_entry(path)
+
+
+def test_a_read_of_a_file_that_is_not_listed_is_not_noted(env):
+    home, repo = env
+    other = _package_skill(home, "git")
+    _pi(home, repo, {"pdf-tools": str(_package_skill(home))}, path=str(other))
+    assert _record("s-pi-1") is None
+
+
+@pytest.mark.parametrize("skills", [None, 3, "pdf-tools", ["pdf-tools"], {}])
+def test_a_skills_value_of_another_shape_counts_as_absent(env, monkeypatch, capsys, skills):
+    home, repo = env
+    demo = _skill(home / ".claude" / "skills", "demo")
+    payload = _payload("pi_input", home, repo, skills=skills)
+    assert _main(monkeypatch, capsys, ["pi"], json.dumps(payload)) == ""     # returns: exit 0
+    assert _record("s-pi-1") == _listed_entry(demo, "demo")
+
+
+@pytest.mark.parametrize("agent,fixture,over", [
+    ("claude", "claude_skill", {"tool_input": {"skill": "pdf-tools"}}),
+    ("claude", "claude_prompt", {"prompt": "/skill:pdf-tools"}),
+    ("cursor", "cursor_read", {"file_path": "{path}"}),
+    ("cursor", "cursor_prompt", {"prompt": "/skill:pdf-tools", "attachments": []})])
+def test_the_other_agents_ignore_the_skills_key(env, agent, fixture, over):
+    home, repo = env
+    path = _package_skill(home)
+    over = {k: str(path) if v == "{path}" else v for k, v in over.items()}
+    SN.note(agent, _payload(fixture, home, repo, skills={"pdf-tools": str(path)}, **over))
+    assert not SN.records_dir().exists() or not list(SN.records_dir().iterdir())

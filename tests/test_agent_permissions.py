@@ -1,6 +1,10 @@
 """SPEC-0320: `nw skills install` merges the conductor/steward allow rules into the Claude Code
 user settings. ALL tests use a tmp settings path — never the real ~/.claude/settings.json."""
 import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -417,3 +421,58 @@ def test_foreign_pi_extension_is_refused_unless_forced(tmp_path):
     assert p.read_text() == "// mine\n"
     assert AP.pi_sync(tmp_path, force=True) is True
     assert p.read_text().startswith(AP.PI_MARKER)
+
+
+def _node_strips_types() -> bool:
+    node = shutil.which("node")
+    if not node:
+        return False
+    version = subprocess.run([node, "--version"], capture_output=True, text=True).stdout
+    major, minor = version.strip().lstrip("v").split(".")[:2]
+    return (int(major), int(minor)) >= (22, 6)
+
+
+# loads the extension with a fake `pi`, fires the events and reports what escaped a handler
+_DRIVE = """
+import extension from "./extension.mts";
+const commands = [
+  { name: "skill:pdf-tools", source: "skill", sourceInfo: { path: "/p/pdf-tools/SKILL.md" } },
+  { name: "skill:notes", source: "skill", sourceInfo: { path: "/p/notes.md" } },
+  { name: "deploy", source: "extension", sourceInfo: { path: "/p/deploy.ts" } },
+  { name: "review", source: "prompt", sourceInfo: { path: "/p/review.md" } },
+];
+const handlers = {};
+const pi = { on: (name, handler) => { handlers[name] = handler; } };
+if (process.argv[2] === "lists") pi.getCommands = () => commands;
+if (process.argv[2] === "throws") pi.getCommands = () => { throw new Error("no commands"); };
+extension(pi);
+const ctx = { cwd: "/work", sessionManager: { getSessionId: () => "s-pi-1" } };
+await handlers.tool_call({ toolName: "read", input: { path: "/p/notes.md" } }, ctx);
+await handlers.tool_call({ toolName: "bash", input: { command: "ls" } }, ctx);
+await handlers.input({ text: "/skill:pdf-tools now" }, ctx);
+await handlers.input({ text: "hello" }, ctx);
+"""
+
+
+@pytest.mark.skipif(not _node_strips_types(), reason="needs node 22.6 or later")
+@pytest.mark.parametrize("commands", ["lists", "throws", "missing"])
+def test_pi_extension_sends_the_loaded_skills(tmp_path, commands):
+    source = Path(AP.__file__).with_name("skill_note_pi.ts")
+    (tmp_path / "extension.mts").write_text(source.read_text())
+    (tmp_path / "drive.mjs").write_text(_DRIVE)
+    hook = tmp_path / "bin" / "nw-skill-note"
+    hook.parent.mkdir()
+    hook.write_text('#!/bin/sh\ncat >> "$SENT"\necho >> "$SENT"\n')
+    hook.chmod(0o755)
+    sent = tmp_path / "sent"
+    env = {**os.environ, "SENT": str(sent),
+           "PATH": f"{hook.parent}{os.pathsep}{os.environ['PATH']}"}
+    proc = subprocess.run(["node", "--experimental-strip-types", "drive.mjs", commands],
+                          cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr        # no error left a handler
+    skills = ({"skills": {"pdf-tools": "/p/pdf-tools/SKILL.md", "notes": "/p/notes.md"}}
+              if commands == "lists" else {})
+    base = {"session_id": "s-pi-1", "cwd": "/work"}
+    assert [json.loads(line) for line in sent.read_text().splitlines()] == [
+        {**base, "path": "/p/notes.md", **skills},
+        {**base, "prompt": "/skill:pdf-tools now", **skills}]

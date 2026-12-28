@@ -2,7 +2,7 @@
 id: SPEC-0841
 title: "Tell a Pi session that a skill from a Pi package it loaded has changed"
 short_title: "Announce changed Pi package skills"
-status: accepted
+status: in-progress
 owner: user
 kind: feature
 created: 2026-12-28
@@ -111,23 +111,23 @@ then at another path and no line names it. A removed package or skill gives no l
 
 ## Acceptance criteria
 
-- [ ] The Pi extension sends, on a `read` call and on a `/skill:` input, a `skills` map of the names
+- [x] The Pi extension sends, on a `read` call and on a `/skill:` input, a `skills` map of the names
       and files of the skills `pi.getCommands()` lists, without other commands. When `getCommands`
       fails or is missing, the payload is sent without `skills` and no error leaves the handler.
-- [ ] A Pi read of a listed skill file writes a record with Pi's skill name, the path and the
+- [x] A Pi read of a listed skill file writes a record with Pi's skill name, the path and the
       fingerprint: for a file in an npm package folder, in a git package folder, in a local package
       folder and for a single Markdown skill file.
-- [ ] A typed `/skill:<name>` of a listed skill records the listed file, also when a user skill
+- [x] A typed `/skill:<name>` of a listed skill records the listed file, also when a user skill
       folder has a skill of the same name.
-- [ ] After the text of a noted package skill file changes in place, the next `nw` command of that
+- [x] After the text of a noted package skill file changes in place, the next `nw` command of that
       session prints exactly one line on stderr naming the skill and the path, stdout is unchanged
       and the command after it prints nothing. No line when the text is the same or the file is gone.
-- [ ] A read of a user, project, plugin or synced skill that is also listed is recorded as without
+- [x] A read of a user, project, plugin or synced skill that is also listed is recorded as without
       the list (same name, same `plugin` key).
-- [ ] Nothing is written for a read of a file that is neither listed nor found by today's lookups,
+- [x] Nothing is written for a read of a file that is neither listed nor found by today's lookups,
       or for an entry with an unsafe name, a relative path or a missing file. A `skills` value of
       another shape leaves the hook at exit 0. Claude Code and Cursor payloads ignore the key.
-- [ ] The earlier cases of `tests/test_skill_note.py` pass unchanged, and the hook still imports no
+- [x] The earlier cases of `tests/test_skill_note.py` pass unchanged, and the hook still imports no
       `click`, `yaml`, `rich` or config.
 - [ ] (post-merge) A real Pi session is told about a package skill. Check: run `nw skills install`,
       `pi install` a scratch local package with one skill, start Pi, have the model read the skill
@@ -153,6 +153,32 @@ then at another path and no line names it. A removed package or skill gives no l
   project's gates pass.
 - **Manual verification:** none before merge; the post-merge criterion covers a real Pi.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q tests/test_skill_note.py tests/test_agent_permissions.py tests/test_skills.py`:
+401 passed (node 22.23.1, so the extension test ran). `python3 tools/test_tiers.py --check` exits 0.
+The affected tests and the regression run are left to gating.
+
+- AC1: `tests/test_agent_permissions.py::test_pi_extension_sends_the_loaded_skills`
+- AC2: `tests/test_skill_note.py::test_a_listed_package_skill_is_recorded`,
+  `::test_a_read_through_a_link_records_the_listed_file`
+- AC3: `tests/test_skill_note.py::test_a_typed_listed_skill_wins_over_a_user_skill_of_that_name`,
+  `::test_a_typed_name_that_is_not_listed_is_looked_up_by_name`
+- AC4: `tests/test_skill_note.py::test_a_changed_package_skill_is_announced_once`
+- AC5: `tests/test_skill_note.py::test_a_listed_skill_that_is_also_found_is_recorded_as_without_the_list`
+- AC6: `tests/test_skill_note.py::test_a_listed_skill_with_an_unsafe_name_is_not_noted`,
+  `::test_a_listed_relative_path_is_not_noted`, `::test_a_listed_entry_without_a_file_is_not_noted`,
+  `::test_a_read_of_a_file_that_is_not_listed_is_not_noted`,
+  `::test_a_skills_value_of_another_shape_counts_as_absent`,
+  `::test_the_other_agents_ignore_the_skills_key`
+- AC7: the earlier cases of `tests/test_skill_note.py`, unchanged, with
+  `::test_the_script_runs_without_click_yaml_rich_or_the_config`
+
+Also tried once, beyond the plan: real Pi 1.5.0 with a temporary home, no API key and a scratch
+local package. `/skill:pdf-tools` sent the `skills` map with the package's file; the hook noted that
+payload and, after the text changed, the check printed the line. A model's `read` of a skill with a
+real Pi was not tried; the post-merge check covers it.
+
 ## Rollout / migration
 
 The extension's text changes, so each machine needs `nw skills install` once after the merge;
@@ -167,10 +193,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

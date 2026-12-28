@@ -6,7 +6,10 @@
 hook always exits 0 and the check never fails a command.
 
 SPEC-0839: a `plugin:skill` of an agent plugin is looked up where that plugin is installed, at the
-load and again at the check, because an update puts the new text in another folder."""
+load and again at the check, because an update puts the new text in another folder.
+
+SPEC-0841: the Pi extension also sends the skills Pi says it loaded (name and file), which is how
+a skill of a Pi package is found."""
 from __future__ import annotations
 
 import contextlib
@@ -303,8 +306,19 @@ def _by_name(agent: str, name, cwds: list):
     return _in_claude(plugin, skill, cwds)
 
 
-def _by_path(agent: str, read, cwds: list):
-    """(name, path, plugin) of the skill whose file `read` is, links resolved, or None."""
+def _listed(payload: dict) -> dict:
+    """{name: file} of the skills Pi says it loaded (SPEC-0841); another shape counts as absent."""
+    skills = payload.get("skills")
+    if not isinstance(skills, dict):
+        return {}
+    return {name: path for name, path in skills.items()
+            if _safe(name) and isinstance(path, str) and os.path.isabs(path)
+            and os.path.isfile(path)}
+
+
+def _by_path(agent: str, read, cwds: list, listed=None):
+    """(name, path, plugin) of the skill whose file `read` is, links resolved, or None. A file
+    that none of the lookups knows may be one of the `listed` skills."""
     if not isinstance(read, str) or not read:
         return None
     if agent == "pi":
@@ -327,7 +341,10 @@ def _by_path(agent: str, read, cwds: list):
                         and os.path.realpath(path) == target):
                     matches.append((folder.name, str(path), None))
     exact = [m for m in matches if m[1] == os.path.normpath(read)]
-    return (exact or matches or [_in_caches(target, cwds)])[0]
+    if found := (exact or matches or [_in_caches(target, cwds)])[0]:
+        return found
+    return next(((name, path, None) for name, path in (listed or {}).items()
+                 if os.path.realpath(path) == target), None)
 
 
 def _loaded(agent: str, payload: dict) -> list:
@@ -354,9 +371,12 @@ def _loaded(agent: str, payload: dict) -> list:
                 if isinstance(item, dict):
                     found.append(_by_path(agent, item.get("file_path"), cwds))
     elif agent == "pi":
-        found.append(_by_path(agent, payload.get("path"), cwds))
+        listed = _listed(payload)
+        found.append(_by_path(agent, payload.get("path"), cwds, listed))
         if m := _PI_SKILL.match(prompt):
-            found.append(_by_name(agent, m[1], cwds))
+            # Pi expands the file it listed, whatever else has that name
+            found.append(_by_path(agent, listed[m[1]], cwds, listed) if m[1] in listed
+                         else _by_name(agent, m[1], cwds))
     return [f for f in found if f]
 
 
