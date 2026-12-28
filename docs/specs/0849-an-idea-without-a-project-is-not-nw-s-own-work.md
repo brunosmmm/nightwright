@@ -249,6 +249,14 @@ tests): `test_links_at_creation.py`, `test_identity.py`, `test_dashboard_identit
 `test_queue_suggest_integration.py`, `test_queue_suggest_cleanup.py`, `test_idea_no_project.py`
 and `test_ideas_group_followups.py`.
 
+After the second gate: `test_links_check.py::test_every_code_json_and_writes_nothing` expected
+`missing_project` for an idea with a `SPEC-` `:SPEC:`, which now reads as `Meta-Tools`. The fixture
+gained `IDEA-010`, with no project and no work, which is reported instead; the test also asserts
+that `IDEA-006` is not. Then passed, by file name: `test_links*.py`, `test_identity*.py`,
+`test_work_names*.py`, `test_roadmap*.py`, `test_ideas*.py`, `test_queue*.py`, `test_orders*.py`
+and `test_dashboard*.py` (`test_dashboard_layout.py` on a worker). Under the parallel run, two
+ETag refresh tests and one 60 s subprocess call failed; all three passed run alone.
+
 ### As shipped (2026-12-28)
 
 - `owns_idea` and the reconcile and spec-link guards in `specs.py` treat a project-less idea as

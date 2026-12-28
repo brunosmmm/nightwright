@@ -29,7 +29,8 @@ def broken(store):
     store.spec("SPEC-0005", source_idea="IDEA-005", parent="none", created="2026-01-01",
                depends_on=["SPEC-0999"])
     store.idea("IDEA-005")
-    store.idea("IDEA-006", spec="SPEC-0888", epic="none")               # no :PROJECT:
+    store.idea("IDEA-006", spec="SPEC-0888", epic="none")   # its `SPEC-` id makes it Meta-Tools
+    store.idea("IDEA-010", epic="none")                     # no :PROJECT:, no work
     store.idea("IDEA-009", project="Meta-Tools")
     store.spec("BOARDWRIGHT-0001", where=store.outbox / "boardwright")
     for iid, state in (("IDEA-007", "PROMOTED"), ("IDEA-008", "DROPPED")):     # closed: not listed
@@ -48,11 +49,12 @@ def test_every_code_json_and_writes_nothing(store):
     doc = json.loads(result.output)
     assert doc["schema"] == "nw.links.v1"
     found = {(f["code"], f["id"]) for f in doc["findings"]}
-    assert {("missing_project", "IDEA-006"), ("missing_idea", "SPEC-0003"),
+    assert {("missing_project", "IDEA-010"), ("missing_idea", "SPEC-0003"),
             ("missing_epic", "SPEC-0003"), ("unresolved_idea", "SPEC-0004"),
             ("unresolved_epic", "SPEC-0004"), ("unresolved_spec", "IDEA-006"),
             ("unresolved_wait", "SPEC-0005"), ("reused_id_mismatch", "SPEC-0005"),
             ("conflicting_epic", "IDEA-009")} <= found
+    assert ("missing_project", "IDEA-006") not in found                 # SPEC-0849
     explained = {("missing_idea", "SPEC-0004"), ("missing_epic", "SPEC-0004"),
                  ("missing_idea", "SPEC-0005"), ("missing_epic", "IDEA-009")}
     assert not explained & found
