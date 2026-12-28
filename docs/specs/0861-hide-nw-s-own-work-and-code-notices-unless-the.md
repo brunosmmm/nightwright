@@ -175,9 +175,9 @@ picture: none
 
 ## Rollout / migration
 
-1. The owner's `config.yaml` gets `develops_nw: true` before the merge or with it. Code without this spec ignores the
-   key, so it is safe to add early. The implementer does not edit that file. The conductor asks the owner for their OK
-   with `nw queue escalate` and adds the line; the build and the merge do not wait for it.
+1. The owner's `config.yaml` needs `develops_nw: true` before the merge or with it. Code without this spec ignores the
+   key, so it is safe to add early. The implementer does not edit that file, and nobody edits it for the owner: the
+   conductor sends the owner a notice with the line to add. Nothing waits for an answer.
 2. Merge. The runner and dashboard restart onto the new code.
 3. If the line is missing, nw's project is hidden from the owner until it is added and the dashboard restarted. No data
    changes.
