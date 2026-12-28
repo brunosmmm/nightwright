@@ -111,6 +111,8 @@ class GateRun:
     selection: dict | None = None   # SPEC-0685: a loop run's `gate_selection.record`
 
 
+DEFAULT_LOCAL_CPUS = 5      # SPEC-0812
+XDIST_AUTO_ENV = "PYTEST_XDIST_AUTO_NUM_WORKERS"
 LOCAL_REASONS = ("requested_local", "ineligible", "no_placeable_worker", "transport", "tree",
                  "rejected", "retries_exhausted", "no_retry_pool", "adopt_fell_back",
                  "node_fail",                   # SPEC-0515: a Slurm node failure, re-gated once
@@ -188,6 +190,31 @@ def tmp_env(path) -> dict[str, str]:
     """`TMPDIR` & co. pointing at a child's private directory (SPEC-0253): pytest's default
     basetemp follows `tempfile.gettempdir()`, so no gate command needs `--basetemp`."""
     return {"TMPDIR": str(path), "TEMP": str(path), "TMP": str(path)}
+
+
+def local_cpus(cfg) -> int:
+    """SPEC-0812: `agentic.gates.local_cpus` (default 5): the most cpus a gate run on the
+    coordinator sizes itself from. Anything but an int of at least 1 gives the default."""
+    raw = (((cfg.get("agentic") or {}).get("gates")) or {}).get("local_cpus")
+    ok = isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1
+    return raw if ok else DEFAULT_LOCAL_CPUS
+
+
+def cap_local_sizing(cfg, env: dict, gates: list, environ=None) -> dict:
+    """SPEC-0812: size a local run of `gates`, into `env`: `NW_GATE_CPUS` is the job request
+    capped by `local_cpus`, and `PYTEST_XDIST_AUTO_NUM_WORKERS` follows the cap for
+    `pytest -n auto` unless already set. Inside a Slurm job it changes nothing: the
+    allocation stands."""
+    from . import gate_resources as GR
+    environ = os.environ if environ is None else environ
+    if environ.get(GR.SLURM_JOB_ENV):
+        return env
+    cap = local_cpus(cfg)
+    req = GR.job_request(gates, cfg, time_s=0, parallel=False)      # one gate at a time here
+    env["NW_GATE_CPUS"] = str(min(req["cpus"], cap))
+    if not environ.get(XDIST_AUTO_ENV) and not env.get(XDIST_AUTO_ENV):
+        env[XDIST_AUTO_ENV] = str(max(1, cap - 1))
+    return env
 
 
 def gate_env(cfg, state: dict, seq: int | None = None) -> dict[str, str]:
@@ -995,9 +1022,12 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
         raise ValueError(f"campaign {cid} has no worktree recorded")
 
     def announce(occ, waited_s):
-        store.append_event(cfg, cid, "gate_waiting",
-                           {"slots": occ["slots"], "held": occ["held"], "waited_s": waited_s},
-                           by="gates")
+        data = {"slots": occ["slots"], "held": occ["held"], "waited_s": waited_s}
+        wait = next((w.get("update_wait") for w in occ.get("waiting") or []
+                     if w.get("campaign") == cid), None)
+        if wait:                                        # SPEC-0812: what the wait is for
+            data["update_wait"] = wait
+        store.append_event(cfg, cid, "gate_waiting", data, by="gates")
 
     if adopt is None and lost is None:
         seq, owner = _claim_seq(cfg, cid, seq)
@@ -1008,7 +1038,7 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
                  worktree=worktree, seq=seq, stop=stop, tier=tier, announce=announce,
                  may_run_local=may_run_local)
     try:                                        # SPEC-0253: only the owner removes its dir
-        pools = skip = repool = None
+        pools = skip = repool = update_wait = None
         if adopt is not None or lost is not None:
             from . import remote_gates as RG
             head, tree = head_tree(worktree)    # SPEC-0359: adoption requires the same tree
@@ -1037,9 +1067,10 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
                 from . import workers as WK     # over (`--worker` has no other pool to take)
                 skip = lambda p: not WK.placeable_by_name(cfg, p)   # noqa: E731
                 if pools is not None:           # SPEC-0374: re-read placement while waiting
-                    repool = lambda: WK.gate_pools(cfg)                 # noqa: E731
+                    repool = lambda: WK.campaign_gate_pools(cfg)        # noqa: E731
+                    update_wait = lambda: WK.update_hold(cfg)           # noqa: E731
         with gate_slots.acquire(cfg, cid, stop=stop, on_wait=announce, pools=pools,
-                                skip=skip, repool=repool) as hold:
+                                skip=skip, repool=repool, update_wait=update_wait) as hold:
             if hold.interrupted:                # SPEC-0229: stopped while waiting, nothing ran (ok=False: never counted green)
                 return GateRun(seq, False, (), store.now_iso(), 0.0, interrupted=True,
                                slot_wait_s=hold.waited_s)
@@ -1051,12 +1082,13 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
                     why = local_placement("requested_local", "the caller asked for a local run")
                 elif why_pools.get("ineligible"):
                     why = local_placement("ineligible", why_pools["ineligible"])
-                elif pools is None:
-                    why = local_placement("no_placeable_worker",
-                                          "no remote worker is enabled for gates")
                 else:
-                    why = local_placement("no_placeable_worker",
-                                          "every remote worker is cooled down, drained or off")
+                    from . import workers as WK     # SPEC-0812: a wait that ran out is named
+                    why = local_placement(
+                        "no_placeable_worker",
+                        WK.expired_update_detail(cfg)
+                        or ("no remote worker is enabled for gates" if pools is None
+                            else "every remote worker is cooled down, drained or off"))
                 if may_run_local is not None and not may_run_local():      # SPEC-0667
                     return _yielded(seq, why, hold.waited_s)
                 run = _run_all_held(project_cfg, campaign_state, cfg, cid, worktree, seq, stop,
@@ -1127,6 +1159,7 @@ def _run_all_held(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, ti
     # SPEC-0714: here a parallel group runs one gate after another, like any other gates
     env.update(GR.sizing_env(GR.job_request(project_cfg.get("gates") or [], cfg, time_s=0,
                                             parallel=False), os.environ))
+    cap_local_sizing(cfg, env, project_cfg.get("gates") or [])     # SPEC-0812
     ph = placeholders(campaign_state)
     cdir = store.campaign_dir(cfg, cid)
     started_at = store.now_iso()

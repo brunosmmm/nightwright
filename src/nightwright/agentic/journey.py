@@ -197,7 +197,8 @@ def waiting_for(state: dict, ledger: list, occupancy=None, *, busy=None, total=N
             return None
         return {"kind": "gate_slot", "slots": occupancy.get("slots"),
                 "held": [h.get("campaign") for h in occupancy.get("held") or []],
-                "since": w.get("since"), "waited_s": _age(w.get("since"), now)}
+                "since": w.get("since"), "waited_s": _age(w.get("since"), now),
+                **({"update_wait": w["update_wait"]} if w.get("update_wait") else {})}
     idx_t = max((i for i, e in enumerate(ledger) if e.get("type") == "transition"), default=-1)
     idx_w = max((i for i, e in enumerate(ledger) if e.get("type") == "gate_waiting"), default=-1)
     if idx_w <= idx_t or any(e.get("type") in ("gate", "run.start") for e in ledger[idx_w + 1:]):
@@ -205,12 +206,28 @@ def waiting_for(state: dict, ledger: list, occupancy=None, *, busy=None, total=N
     ev = ledger[idx_w]
     held = [h.get("campaign") if isinstance(h, dict) else h for h in ev.get("held") or []]
     return {"kind": "gate_slot", "slots": ev.get("slots"), "held": held, "since": None,
-            "waited_s": ev.get("waited_s")}
+            "waited_s": ev.get("waited_s"),
+            **({"update_wait": ev["update_wait"]} if ev.get("update_wait") else {})}
+
+
+def _update_wait_text(wait) -> str | None:
+    """SPEC-0812: the text of a wait for a worker's update, the deadline in local time; None
+    when `wait` is not usable."""
+    try:
+        names = ", ".join(str(n) for n in wait["workers"])
+        until = dt.datetime.fromisoformat(wait["until"]).astimezone()
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not names:
+        return None
+    return f"waiting for {names} to finish updating (runs here after {until:%H:%M})"
 
 
 def waiting_text(w: dict) -> str:
     kind = (w or {}).get("kind")
     if kind == "gate_slot":
+        if text := _update_wait_text(w.get("update_wait")):
+            return text
         held = w.get("held") or []
         who = f": {', '.join(short_id(c) for c in held)}" if held else ""
         return f"waiting for a gate slot ({len(held)}/{w.get('slots')} held{who})"
@@ -382,6 +399,8 @@ def _event_text(ev: dict) -> str:
                           for r in bad)
         return f"gates #{ev.get('gate_seq')} failed: {names or '?'}"
     if t == "gate_waiting":
+        if text := _update_wait_text(ev.get("update_wait")):
+            return text
         held = [h.get("campaign") if isinstance(h, dict) else h for h in ev.get("held") or []]
         return (f"waiting for a gate slot ({len(held)}/{ev.get('slots')} held: "
                 f"{', '.join(short_id(c) for c in held)})")

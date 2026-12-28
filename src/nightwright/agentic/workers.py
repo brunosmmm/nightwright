@@ -304,6 +304,7 @@ def draining_jobs(cfg) -> dict:
 
 
 UPDATE_DRAIN_TIMEOUT_H = 6.0
+UPDATE_GATE_WAIT_MAX_MIN = 60.0
 
 
 def _workers_cfg(cfg) -> dict:
@@ -318,6 +319,15 @@ def update_drain_timeout_h(cfg) -> float:
     raw = _workers_cfg(cfg).get("update_drain_timeout_h")
     ok = isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0
     return float(raw) if ok else UPDATE_DRAIN_TIMEOUT_H
+
+
+def update_gate_wait_max_min(cfg) -> float:
+    """SPEC-0812: `agentic.workers.update_gate_wait_max_min` (default 60): how long after a drain
+    for an update started gates still wait for that worker; 0 turns the wait off. A negative
+    number, a boolean or a non-number gives the default."""
+    raw = _workers_cfg(cfg).get("update_gate_wait_max_min")
+    ok = isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw >= 0
+    return float(raw) if ok else UPDATE_GATE_WAIT_MAX_MIN
 
 
 def auto_update(cfg) -> bool:
@@ -336,6 +346,75 @@ def update_pending(rec: dict) -> dict | None:
     The marker counts only together with `draining: true` (`on` / `off` clear both)."""
     m = rec.get("update_pending")
     return m if isinstance(m, dict) and rec.get("draining") is True else None
+
+
+def _update_waits(cfg, now=None) -> list[tuple[dict, dt.datetime]]:
+    """SPEC-0812: `(record, deadline)` of every worker gates may wait for: enabled, taking
+    gates, draining for an update, not in cooldown, and its drain started less than the limit
+    ago. Empty while any worker is placeable and out of cooldown. An unreadable `since`, or one
+    too large a limit cannot be added to, means no wait."""
+    records = load(cfg)
+    if any(placeable(w) and not in_cooldown(w, now) for w in records):
+        return []
+    now = now or dt.datetime.now()
+    if now.tzinfo is None:
+        now = now.astimezone()
+    out = []
+    for w in records:
+        m = update_pending(w)
+        if m is None or not w["enabled"] or "gate" not in w["kinds"] or in_cooldown(w, now):
+            continue
+        since = _parse_ts(m.get("since"))
+        if since is None:
+            continue
+        try:
+            until = since + dt.timedelta(minutes=update_gate_wait_max_min(cfg))
+        except (OverflowError, ValueError):
+            continue
+        if now < until:
+            out.append((w, until))
+    return out
+
+
+def update_hold(cfg, now=None) -> dict | None:
+    """SPEC-0812: `{"workers": [names], "until": ISO}` while gates wait for a worker's update,
+    else None; `until` is the latest deadline of those workers."""
+    waits = _update_waits(cfg, now)
+    if not waits:
+        return None
+    return {"workers": [w["name"] for w, _u in waits],
+            "until": max(u for _w, u in waits).isoformat(timespec="seconds")}
+
+
+def campaign_gate_pools(cfg, now=None) -> list[tuple]:
+    """SPEC-0812: `gate_pools` for a campaign gate, sentinel or cadence run: the update-held
+    workers' pools while there is nothing else to run on. Standalone jobs keep `gate_pools`."""
+    held = [(w["name"], w["slots"]) for w, _u in _update_waits(cfg, now)]
+    return held or gate_pools(cfg, now)
+
+
+def expired_update_detail(cfg, now=None) -> str | None:
+    """SPEC-0812: the placement detail of a local run whose wait for an update ran out, naming
+    the worker and the limit; None when no drain for an update has passed the limit (or the wait
+    is off)."""
+    limit = update_gate_wait_max_min(cfg)
+    if not limit:
+        return None
+    now = now or dt.datetime.now()
+    if now.tzinfo is None:
+        now = now.astimezone()
+    names = []
+    for w in load(cfg):
+        m = update_pending(w)
+        if m is None or not w["enabled"] or "gate" not in w["kinds"]:
+            continue
+        since = _parse_ts(m.get("since"))
+        if since is not None and (now - since).total_seconds() >= limit * 60:
+            names.append(w["name"])
+    if not names:
+        return None
+    return (f"waited for the update of {', '.join(names)} up to the limit of {limit:g} min "
+            "(agentic.workers.update_gate_wait_max_min)")
 
 
 def mark_update(rec: dict, since: str) -> None:

@@ -1696,3 +1696,27 @@ def test_a_delta_round_on_the_worker_and_the_fallback_of_an_older_one(world, rem
     else:
         assert "NW_GREEN_BASE" not in env
         assert (p["selection"], p["selection_base"]) == ("branch", world.base)
+
+
+def test_update_drain_submits_the_held_job(world, remote, monkeypatch):
+    """SPEC-0812: the drain for an update was marked after the slot was taken: the job is sent."""
+    from nightwright.agentic import remote_gates as RG
+    from nightwright.agentic import workers as WK
+    WK.update(world.cfg, lambda records: WK.mark_update(records[0], "2026-12-27T10:00:00+00:00"))
+    monkeypatch.setattr(RG, "pools_for", lambda *a, **k: [("box", 1), (None, 2)])
+    monkeypatch.setattr(WK, "placeable_by_name", lambda cfg, name: True)    # the race
+    run = G.run_all(world.project, world.state, world.cfg, seq=1)
+    assert run.worker == "box" and run.ok
+    assert not world.ledger(["worker_failed"])
+
+
+def test_plain_drain_refuses_the_held_job(world, remote, monkeypatch):
+    from nightwright.agentic import remote_gates as RG
+    from nightwright.agentic import workers as WK
+    WK.update(world.cfg, lambda records: records[0].update(draining=True))
+    monkeypatch.setattr(RG, "pools_for", lambda *a, **k: [("box", 1), (None, 2)])
+    monkeypatch.setattr(WK, "placeable_by_name", lambda cfg, name: True)    # the race
+    run = G.run_all(world.project, world.state, world.cfg, seq=1)
+    assert run.worker is None and run.ok
+    (ev,) = world.ledger(["worker_failed"])
+    assert ev["stage"] == "registry" and "draining or disabled" in ev["error"]

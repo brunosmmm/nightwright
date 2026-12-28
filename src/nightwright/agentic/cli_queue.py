@@ -1009,7 +1009,8 @@ def _cards_rows(items: list, limit=None) -> Table:
         why = _human_title(it)
         w = it.get("waiting_for")
         if w and w.get("kind") == "gate_slot":
-            why.append("  gate slot", style="yellow")
+            why.append("  worker update" if w.get("update_wait") else "  gate slot",
+                       style="yellow")
         if it.get("why"):
             why.append("  " + str(it.get("why")), style="dim")
         t.add_row(it["campaign"], state, _run_glyph(it), f"loop {it.get('loops')}",

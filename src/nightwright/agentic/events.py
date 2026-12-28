@@ -706,7 +706,9 @@ def _project_ledger_event(ev: dict, st: dict, sett: dict, warned: bool):
             return "cost_warning", {"total_usd": total, "cap_usd": cap}
     if t == "gate_waiting":                                 # SPEC-0309
         return "gate_waiting", {"slots": ev.get("slots"), "held": ev.get("held") or [],
-                                "waited_s": ev.get("waited_s")}
+                                "waited_s": ev.get("waited_s"),
+                                **({"update_wait": ev["update_wait"]}      # SPEC-0812
+                                   if ev.get("update_wait") else {})}
     if t == "worker_failed":                                # SPEC-0338: informational
         return "worker_failed", {k: ev.get(k) for k in ("worker", "stage", "error", "job_id")}
     if t == "worker_job_lost":                              # SPEC-0341: informational

@@ -226,7 +226,7 @@ def pools_for(cfg, project_cfg: dict, campaign_state: dict, *, seq: int,
                              "(see `nw workers list`)")
         pools = [(worker, rec["slots"])]
     else:
-        pools = WK.gate_pools(cfg)
+        pools = WK.campaign_gate_pools(cfg)
     if all(name is WK.LOCAL for name, _n in pools):
         return None
     worktree = (campaign_state.get("repo") or {}).get("worktree")
@@ -854,6 +854,13 @@ def _require_async(worker: dict) -> None:
                                         f"run nw workers check {name}", cooldown=False)
 
 
+def _takes_held_job(rec: dict) -> bool:
+    """A job whose slot is already held may be sent to `rec`: placeable, or (SPEC-0812) draining
+    for an update, which the held slot keeps from starting until the job ends."""
+    return WK.placeable(rec) or bool(rec["enabled"] and "gate" in rec["kinds"]
+                                     and WK.update_pending(rec))
+
+
 def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, owner: str,
         stop: threading.Event | None = None, *, tier: str | None = None,
         bind_commit: str | None = None) -> Outcome:
@@ -879,7 +886,7 @@ def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, own
         if rec is None:
             raise RemoteFailure("registry", f"worker {worker!r} is no longer registered",
                                 cooldown=False)
-        if not WK.placeable(rec):               # SPEC-0343: drained or disabled since the take
+        if not _takes_held_job(rec):            # SPEC-0343: drained or disabled since the take
             why = "takes no gates (no 'gate' in kinds)" \
                 if rec["enabled"] and not rec["draining"] else "is draining or disabled"
             raise RemoteFailure("registry", f"worker {worker} {why}", cooldown=False)
@@ -927,7 +934,7 @@ def run_detached(worker: str, project_cfg: dict, state: dict, cfg, seq: int, gat
     try:
         _check_stop(stop)
         rec = next((w for w in WK.load(cfg) if w["name"] == worker), None)
-        if rec is None or not WK.placeable(rec):
+        if rec is None or not _takes_held_job(rec):
             raise RemoteFailure("registry", f"worker {worker!r} is not placeable", cooldown=False)
         _require_async(rec)
         header = prepare(rec, project_cfg, state, cfg, seq, job_id, bundle, stop=stop)

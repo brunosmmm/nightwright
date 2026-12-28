@@ -158,6 +158,8 @@ def _wait_label(wf) -> str:
     """The short label of what a campaign waits on (`journey.waiting_for`)."""
     kind = (wf or {}).get("kind")
     if kind == "gate_slot":
+        if wf.get("update_wait"):                               # SPEC-0812
+            return "waiting for a worker update"
         return "waiting for a gate slot"
     if kind == "red_base":
         return "merge held: main is failing"

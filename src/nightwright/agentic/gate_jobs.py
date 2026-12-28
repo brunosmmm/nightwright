@@ -668,7 +668,9 @@ def execute(cfg, job_id: str, *, stop: threading.Event | None = None,
         holder = {"job": job_id, "by": by, "project": rec.get("project"),
                   "branch": rec.get("branch")}
         with GS.acquire(cfg, job_id, stop=wait_ev, poll_s=poll_s, pools=pools,
-                        skip=lambda _pool: campaign_waiting(cfg),
+                        # SPEC-0812: nor on a worker that no longer takes gates
+                        skip=lambda p: campaign_waiting(cfg)
+                        or not WK.placeable_by_name(cfg, p),
                         repool=lambda: worker_pools(cfg), holder=holder) as hold:
             done.set()
             if hold.interrupted or hold.pool is None:

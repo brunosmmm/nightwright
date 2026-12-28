@@ -526,8 +526,9 @@ def _run_job(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable)
         results, interrupted, failure = [], False, None
         SN.slot_waiting(cut, pools is not None)
         priority = 1 if RM.waits_on(cfg, project, source) else None      # SPEC-0680
-        with gate_slots.acquire(cfg, owner, stop=stop, pools=pools, repool=repool,
-                                priority=priority) as hold:
+        skip, update_wait = SN._wait_args(cfg, pools)
+        with gate_slots.acquire(cfg, owner, stop=stop, pools=pools, repool=repool, skip=skip,
+                                update_wait=update_wait, priority=priority) as hold:
             SN.slot_waiting(cut, False)
             if hold.interrupted:
                 interrupted = True
@@ -548,6 +549,7 @@ def _run_job(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable)
                 interrupted = True
             else:
                 rel = f"{seq:03d}-{gate['name']}.log"
+                G.cap_local_sizing(cfg, env, [gate])                # SPEC-0812
                 results.append(G.run_gate_with_retries(
                     LM.limited(gate, cfg), wt, env, logs / rel, ph, log_rel=rel, stop=stop,
                     cut=cut))

@@ -21,7 +21,8 @@ one whose red result was cleared by `nw queue sentinel clear`, until the base mo
 SPEC-0379: the sentinel is also due on a clock (`time_due`): the base moved since the last green
 run and that run is older than `agentic.sentinel.interval_hours` (default 6; 0 / false / null
 turn it off). A run takes a worker-box gate slot whenever a worker is placeable (SPEC-0374's
-`workers.gate_pools`) and runs there; the local pool only when none is."""
+`workers.campaign_gate_pools`) and runs there, waiting out a worker's update (SPEC-0812); the
+local pool only when none is."""
 from __future__ import annotations
 
 import datetime as dt
@@ -736,8 +737,9 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested,
     pools, repool, state = _placement(cfg, project, pcfg, wt, seq)
     slot_waiting(cut, pools is not None)
     priority = 1 if RM.waits_on(cfg, project, RM.SENTINEL) else None     # SPEC-0680
-    with gate_slots.acquire(cfg, owner, stop=stop, pools=pools, repool=repool,
-                            priority=priority) as hold:
+    skip, update_wait = _wait_args(cfg, pools)
+    with gate_slots.acquire(cfg, owner, stop=stop, pools=pools, repool=repool, skip=skip,
+                            update_wait=update_wait, priority=priority) as hold:
         slot_waiting(cut, False)
         if hold.interrupted:
             interrupted = True
@@ -756,7 +758,9 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested,
             results = list(run.results) if run is not None else []
             interrupted = run is None or run.interrupted
         else:
-            for gate in P.gates_for(pcfg, "close"):
+            close_gates = P.gates_for(pcfg, "close")
+            G.cap_local_sizing(cfg, env, close_gates)               # SPEC-0812
+            for gate in close_gates:
                 if stop is not None and stop.is_set():
                     interrupted = True
                     break
@@ -797,9 +801,18 @@ def _outcome(cfg, project, pcfg, root, sha, results, interrupted, logs, now, hoo
     return out
 
 
+def _wait_args(cfg, pools):
+    """SPEC-0812: the `(skip, update_wait)` of a worker-placed run's `acquire`: it holds no slot
+    on a draining worker, and its waiter says which update it waits for. Both None when local."""
+    from . import workers as WK
+    if pools is None:
+        return None, None
+    return (lambda p: not WK.placeable_by_name(cfg, p)), (lambda: WK.update_hold(cfg))
+
+
 def _placement(cfg, project, pcfg, wt, seq):
     """SPEC-0379: `(pools, repool, state)` for the run's slot. Worker pools while a worker is
-    placeable (`workers.gate_pools`, SPEC-0374: no local overflow unless configured), and the
+    placeable or draining for an update (`workers.campaign_gate_pools`, SPEC-0812; SPEC-0374: no local overflow unless configured), and the
     campaign-shaped `state` a remote run reads; `(None, None, state)` (local only) when no worker
     is placeable or the project's close gates cannot run remotely (`remote_gates.ineligible`,
     a header the worker would refuse)."""
@@ -807,14 +820,14 @@ def _placement(cfg, project, pcfg, wt, seq):
     from . import workers as WK
     state = {"id": run_id(project), "project": project, "spec_id": None,
              "repo": {"worktree": str(wt), "base": _base(pcfg)}}
-    pools = WK.gate_pools(cfg)
+    pools = WK.campaign_gate_pools(cfg)
     if all(name is WK.LOCAL for name, _n in pools):
         return None, None, state
     close_cfg = {**pcfg, "gates": P.gates_for(pcfg, "close")}
     if RG.ineligible(close_cfg, str(wt)) is not None \
             or RG.header_refusal(close_cfg, state, cfg, seq) is not None:
         return None, None, state
-    return pools, (lambda: WK.gate_pools(cfg)), state
+    return pools, (lambda: WK.campaign_gate_pools(cfg)), state
 
 
 def _orphans(root, base, suspects) -> list:

@@ -7524,7 +7524,8 @@ def _predict_side(ctx: _Ctx, state: dict, step_kind: str, pcfg: dict | None) -> 
             return "local"
     elif (state.get("closing") or {}).get("gate_local"):
         return "local"
-    pools = {name for name, _slots in workers.gate_pools(cfg) if name is not workers.LOCAL}
+    pools = {name for name, _slots in workers.campaign_gate_pools(cfg)
+             if name is not workers.LOCAL}
     if not any(w["name"] in pools and RJ.has_async(w) for w in workers.load(cfg)):
         return "local"
     pcfg = pcfg or ctx.project(state)
@@ -7697,11 +7698,16 @@ class _DrainSlots:
         cfg = self.ctx.cfg
         side = _side_of(self.ctx, self.pool, st, "gate", pcfg)
         occ = gate_slots.occupancy(cfg)
-        if occ.get("waiting"):
+        # SPEC-0812: a waiter held for a worker's update does not hold up a local-side step
+        waiting = occ.get("waiting") or []
+        if side == "local":
+            waiting = [w for w in waiting if not w.get("update_wait")]
+        if waiting:
             return False
         if side == "local":
             capacity, held = occ["slots"], list(occ["held"])
         else:
+            # not `campaign_gate_pools`: no step starts onto a worker held for its update
             pools = [(w, n) for w, n in workers.gate_pools(cfg) if w is not workers.LOCAL]
             capacity = sum(n for _w, n in pools)
             workers_occ = occ.get("workers") or {}
@@ -8098,7 +8104,9 @@ def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
     flying = pool.ids()
     if any(_awaits_gate(s) and s["id"] not in flying for s in busy):
         return None
-    if gate_slots.occupancy(cfg).get("waiting"):
+    # SPEC-0812: waiters held for a worker's update do not hold up a new run
+    if any(not w.get("update_wait")
+           for w in gate_slots.occupancy(cfg).get("waiting") or []):
         return None
     for project in candidates:
         pcfg = _sentinel_due(ctx, pool, project)

@@ -274,7 +274,8 @@ def occupancy(cfg) -> dict:
                       key=lambda r: (0, _rank_key(r)) if _ranks(r, now)
                       else (1, (str(r.get("since")),)))
         waiting = [{**{k: rec.get(k) for k in ("campaign", "pid", "since", "priority")},
-                    **{k: rec[k] for k in HOLDER_KEYS if k in rec}} for rec in live]
+                    **{k: rec[k] for k in (*HOLDER_KEYS, "update_wait") if k in rec}}
+                   for rec in live]
     out = {"slots": settings(cfg)["slots"], "held": held, "waiting": waiting}
     registered = WK.load(cfg)
     if registered:
@@ -330,7 +331,8 @@ def _repooled(cfg, repool, current: list) -> list:
 @contextmanager
 def acquire(cfg, campaign_id, *, stop=None, poll_s=None, on_wait=None,
             wait_event_s=None, pools=None, skip=None, repool=None,
-            holder=None, priority: int | None = None) -> Iterator[SlotHold]:
+            holder=None, priority: int | None = None,
+            update_wait=None) -> Iterator[SlotHold]:
     """Hold one slot for the `with` body. `pools` is an ordered list of `(pool_name, n_slots)`
     (`pool_name` a worker name, `None` for local; default local only): each poll tries them in
     order and takes the first free slot, so earlier pools are preferred; the pool list is
@@ -347,7 +349,9 @@ def acquire(cfg, campaign_id, *, stop=None, poll_s=None, on_wait=None,
     the local pool comes in), so a waiter is never stranded on a pool that no longer takes
     gates. An exception, an empty list or a bad pool name keeps the current list. SPEC-0381:
     `holder` (`{job, by, project, branch}`) is written into the hold file and the waiter marker.
-    SPEC-0680: `priority` overrides the rank `gate_priority` would give."""
+    SPEC-0680: `priority` overrides the rank `gate_priority` would give. SPEC-0812:
+    `update_wait() -> dict | None`, read on each attempt, is written into the waiter marker as
+    `update_wait` (absent for None or an exception)."""
     from . import gates as G                    # lazy: gates imports this module
     poll_s = POLL_S if poll_s is None else poll_s
     wait_event_s = WAIT_EVENT_S if wait_event_s is None else wait_event_s
@@ -384,6 +388,13 @@ def acquire(cfg, campaign_id, *, stop=None, poll_s=None, on_wait=None,
                     **_holder(holder), "priority": priority, "queued_at": queued_at,
                     "pools": [p for p, _n in usable], "slots": [n for _p, n in usable],
                     "seen": time.time(), "fresh_s": max(FRESH_MIN_S, 5 * poll_s)}
+            if update_wait is not None:
+                try:
+                    held_for = update_wait()
+                except Exception:               # informational: never abort the wait
+                    held_for = None
+                if held_for is not None:
+                    body["update_wait"] = held_for
             try:
                 _atomic_write(marker, json.dumps(body) + "\n")
             except OSError:

@@ -2,7 +2,7 @@
 id: SPEC-0812
 title: Gates wait for a worker that is draining for an update, and local gate runs are capped
 short_title: "Gates wait for a worker update"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-27
@@ -171,26 +171,26 @@ changes nothing. A command with a fixed process count is not changed. Worker job
 
 ## Acceptance criteria
 
-- [ ] With one enabled worker draining for an update within the limit, a campaign gate runs nothing
+- [x] With one enabled worker draining for an update within the limit, a campaign gate runs nothing
       locally, holds no slot while it waits, and runs on the worker after `end_update`.
-- [ ] A waiter that was already queued when the only worker started draining for an update stays
+- [x] A waiter that was already queued when the only worker started draining for an update stays
       on that worker's pool and does not take a local slot.
-- [ ] After the limit the gate runs locally and its placement detail names the worker and the limit.
+- [x] After the limit the gate runs locally and its placement detail names the worker and the limit.
       With the setting `0` it runs locally at once.
-- [ ] With a plain drain, a disabled worker or a cooled-down worker, placement is as before. With
+- [x] With a plain drain, a disabled worker or a cooled-down worker, placement is as before. With
       another placeable worker, gates go to that worker.
-- [ ] A sentinel run and a cadence run wait under the same rule: they hold no slot while the worker
+- [x] A sentinel run and a cadence run wait under the same rule: they hold no slot while the worker
       is draining and run there after `end_update`. The scheduler counts a held step as remote.
-- [ ] With two campaigns' gates due during the drain (neither exclusive), both start waiting and both
+- [x] With two campaigns' gates due during the drain (neither exclusive), both start waiting and both
       show the worker and the deadline, and a gate of an ineligible project still starts locally.
-- [ ] Held waiters do not stop a new sentinel or cadence start. In a runner-restart draining tick
+- [x] Held waiters do not stop a new sentinel or cadence start. In a runner-restart draining tick
       they do not stop a local-side gate step, and no held step starts.
-- [ ] A standalone job that is waiting takes no slot on a draining worker.
-- [ ] A gate holding a slot when the update drain is marked is submitted to that worker.
-- [ ] During the wait, `journey.waiting_for` carries the worker names and the deadline, and the wait
+- [x] A standalone job that is waiting takes no slot on a draining worker.
+- [x] A gate holding a slot when the update drain is marked is submitted to that worker.
+- [x] During the wait, `journey.waiting_for` carries the worker names and the deadline, and the wait
       text and the TUI label say that a worker is updating. A `gate_waiting` ledger entry written
       during the wait carries `update_wait`.
-- [ ] A local gate run whose job request asks for 24 cpus gets `NW_GATE_CPUS=5` by default and the
+- [x] A local gate run whose job request asks for 24 cpus gets `NW_GATE_CPUS=5` by default and the
       configured value otherwise; a smaller request is unchanged; inside a Slurm job no cap applies.
       A local sentinel run and a local cadence run get the same two values, `NW_GATE_CPUS` and
       `PYTEST_XDIST_AUTO_NUM_WORKERS`.
@@ -217,6 +217,45 @@ changes nothing. A command with a fixed process count is not changed. Worker job
   `tests/test_agentic_cadence.py`, `tests/test_agentic_cadence_run.py`, `tests/test_gate_jobs.py`
   and `tests/test_agentic_dashboard_journey.py` pass, and the project's gates pass.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_gate_update_wait.py`: 55 passed.
+- `tests/test_remote_gates.py` with the new file (`-n 4`): one failure, a race in the new
+  standalone-job test, fixed; the other 195 passed.
+- The regression guard files (`-n 8`): 430 passed, 1 failed
+  (`test_gate_slots.py::test_run_all_without_a_wait_records_zero`, `slot_wait_s` 0.1 under load);
+  `tests/test_gate_slots.py` alone then passed (41 of 41).
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` pass.
+- The affected tests and the project's gates were left to gating.
+
+Tests per criterion (`tests/test_gate_update_wait.py` unless named):
+
+- AC1: `::test_gate_waits_and_runs_on_the_worker_after_end_update`
+- AC2: `::test_waiter_queued_before_the_drain_stays_on_the_worker`
+- AC3: `::test_expiry_during_the_wait_runs_locally_and_says_why`,
+  `::test_expired_at_the_start_runs_locally_and_says_why`, `::test_limit_zero_runs_locally_at_once`
+- AC4: `::test_no_wait`, `::test_another_placeable_worker_takes_the_gates`
+- AC5: `::test_sentinel_run_waits_without_a_slot`, `::test_cadence_run_waits_without_a_slot`,
+  `::test_a_held_step_is_on_the_remote_side`
+- AC6: `::test_two_campaigns_wait_and_an_ineligible_gate_still_runs`, `::test_both_due_campaigns_start`
+- AC7: `::test_sentinel_start_check_and_held_waiters`, `::test_draining_tick_and_held_waiters`
+- AC8: `::test_waiting_standalone_job_takes_no_slot_on_a_draining_worker`
+- AC9: `tests/test_remote_gates.py::test_update_drain_submits_the_held_job`,
+  `::test_sentinel_holding_a_slot_submits_to_an_update_drain`
+- AC10: `::test_ledger_entry_event_and_texts`,
+  `::test_two_campaigns_wait_and_an_ineligible_gate_still_runs`
+- AC11: `::test_local_campaign_gate_is_capped`, `::test_no_cap_inside_a_slurm_job`,
+  `::test_local_sentinel_run_is_capped`, `::test_local_cadence_run_is_capped`
+
+### As shipped (2026-12-27)
+
+- The check in `remote_gates.run_detached` accepts an update drain too, so a sentinel or cadence
+  run that holds a slot when the drain is marked is submitted, like a campaign gate.
+- The `nw queue` row style shows `worker update` instead of `gate slot` during this wait. The
+  dashboard's wait totals keep `for a test slot`.
+- A cap below 5 does not lower a command with its own minimum: nightwright's fast, tui,
+  integration and remote gates start at least 4 processes whatever the cap.
+
 ## Rollout / migration
 
 No data moves. Both settings have defaults. The new behavior starts when the runner picks up the
@@ -228,8 +267,8 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).

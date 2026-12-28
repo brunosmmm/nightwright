@@ -703,7 +703,9 @@ def workers_config(cfg, name, op, args, as_json):
               help="schedule instead: drain NAME now (no new gates); before treating it idle the "
                    "queue reconciles its live records against nw worker jobs and a non-renewing "
                    "poll and marks records those agree are gone as lost, then runs this update "
-                   "(never --force) and returns it to service (SPEC-0386, SPEC-0534)")
+                   "(never --force) and returns it to service (SPEC-0386, SPEC-0534). With no "
+                   "other worker free, gates wait for it, up to "
+                   "agentic.workers.update_gate_wait_max_min (default 60)")
 @click.pass_obj
 def workers_update(cfg, name, force, dry_run, when_idle):
     """Upgrade a worker to this checkout's build over its restricted key (SPEC-0385): builds a
@@ -714,7 +716,9 @@ def workers_update(cfg, name, force, dry_run, when_idle):
     a queue tick that finds it idle updates it after reconciling any ghost live records (SPEC-0534),
     verifies the build id, and puts it back in service; on failure or after
     `agentic.workers.update_drain_timeout_h` (default 6) it is returned to service anyway and the
-    conductor is told. Needs a ticking runner."""
+    conductor is told. Needs a ticking runner. While no other worker can take them, gates wait
+    for the update up to `agentic.workers.update_gate_wait_max_min` minutes from the start of
+    the drain (default 60, 0 = off) before they run here (SPEC-0812)."""
     if when_idle:
         if force or dry_run:
             raise click.UsageError("--when-idle cannot be combined with --force or --dry-run")
