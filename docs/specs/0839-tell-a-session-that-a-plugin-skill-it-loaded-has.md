@@ -2,10 +2,11 @@
 id: SPEC-0839
 title: "Tell a session that a plugin skill it loaded has changed"
 short_title: "Announce changed plugin skills"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2039
 parent: none
 depends_on: [SPEC-0830]
