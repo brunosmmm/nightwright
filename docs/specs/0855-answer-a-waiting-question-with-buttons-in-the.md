@@ -89,7 +89,7 @@ pictures:
       - {name: Answer buttons, mark: new, says: "Makes one-time codes and checks each tap", file: ntfy_buttons.py}
       - {name: Web server, mark: changed, says: "Takes a tap over the tailnet", file: server.py}
       - {name: Message sender, mark: changed, says: "Sends the buttons and the result", file: ntfy.py}
-      - {name: Questions, says: "Records the answer as yours"}
+      - {name: Questions, mark: changed, says: "Counts a tap as yours; knows security", file: escalations.py}
       - {name: Notification server, says: "Your ntfy, on another computer"}
       - {name: Your phone}
     links:
@@ -153,11 +153,21 @@ priority 4; `click` the question; and per option
  "body": "{\"esc\":\"ESC-0012\",\"option\":2,\"code\":\"...\"}", "clear": true}
 ```
 
-In the `ntfy` channel of `watch.py`, each **due** question that is eligible is sent alone, at most
-5 per pass. The other held items go in one grouped message as today, sent only when one of them is
-due; it has no buttons and does not repeat a question just sent. The channel stamps the sent time
-only of the items that were delivered and retries the rest, so one failed message does not send
-the delivered ones again. The `phone` and `desktop` channels do not change.
+In the `ntfy` channel of `watch.py` each due eligible question is sent alone, at most 5 per pass;
+the rest keep no new sent time and go in later passes. The grouped message holds the other held
+items and never an eligible question, whether or not it was already sent, so an eligible question's
+sent time changes only with its own message. The grouped message is sent only when one of its items
+is due, has no buttons and keeps SPEC-0848's link rule. The channel stamps the sent time only of
+the items that were delivered and retries the rest, so one failed message does not send the
+delivered ones again. The `phone` and `desktop` channels do not change.
+
+A question raised while its campaign step is running is due at once, but its campaign has not
+parked yet (pending `human_decision` park request), so `answers.classify` refuses it. A question
+that fails `eligible` only for that reason is sent at once without buttons, as in SPEC-0848, and
+marked in `watch.json` as waiting for buttons. In the first pass in which it is eligible it is due
+again, even if `remind_s` is 0, and is sent once, alone, with buttons. The mark stays until that
+message is delivered (through the limit of 5 and a failed send), and reminders after it follow
+`remind_s`.
 
 ### The route
 
@@ -237,16 +247,20 @@ content on the lock screen, and for a lost phone: remove the device in Tailscale
 
 - [ ] A due question that meets Decision 2 is sent as its own message with one `http` action per
       option, in the shape of the Design, showing the whole question, every option and the
-      recommendation.
+      recommendation. A question raised before its campaign parked gets its button message in the
+      first pass after the park (also with `remind_s` 0).
 - [ ] No action is built for: each topic outside the allow list (`security`, `spend_ceiling`,
       `spend_diverging`, `push_main`, `pr_merge`, `human_checkout`, `human_settings`), no topic,
       an unknown topic, kind `cost`, 0 or 4 options, an option that waives or attests, a question
-      or message over the limits, a question not waiting, or no tailnet listener. The message
-      still has its link.
+      or message over the limits, a question not waiting, or no tailnet listener. It is sent as in
+      SPEC-0848, with SPEC-0848's link rule.
 - [ ] `security` is accepted by `nw queue escalate --topic`, is human-only, and the nw-conduct
       skill says when to use it and to give every question a topic.
 - [ ] Parks, stuck items and questions without buttons are grouped as before; a failed send does
       not resend the delivered messages; `phone` and `desktop` behave as before.
+- [ ] At most 5 questions with buttons are sent per pass, and a sixth goes in a later pass with its
+      own buttons. The grouped message never holds an eligible question, and an eligible question's
+      sent time changes only with its own message.
 - [ ] No file under the data dir holds a plain code; `codes.json` is mode 0600.
 - [ ] A valid tap over the whois listener answers with `by="human"`, `choose` and no text, writes
       what the CLI writes plus `origin` (`via: ntfy`, login, node, node IP), and
@@ -266,8 +280,11 @@ content on the lock screen, and for a lost phone: remove the device in Tailscale
 - **Automated tests:**
   - `tests/test_dashboard_ntfy_buttons.py` (new, `pytestmark = pytest.mark.fast`): eligibility
     table over every value of `TOPICS`, none and an unknown one; message and action shape;
-    limits; codes (hashed, mode, pruning, 24 h, digest, use); grouping, per-item sent times and
-    partial failure; `human_decision` and `answered_from` for `ntfy`.
+    limits; codes (hashed, mode, pruning, 24 h, digest, use); grouping, the 5-per-pass limit with
+    a sixth question, an already-sent question left out of the grouped message, per-item sent times
+    and partial failure; a question whose campaign has not parked yet (sent without buttons, then
+    once with buttons in the first pass after the park, also with `remind_s` 0);
+    `human_decision` and `answered_from` for `ntfy`.
   - `tests/test_dashboard_ntfy_buttons_e2e.py` (new, `pytestmark = pytest.mark.integration`): a
     real HTTP server over a seeded data dir, in `whois` mode with an injected gate and peer; the
     request is made exactly from a published action (URL, headers, body) captured by a local
