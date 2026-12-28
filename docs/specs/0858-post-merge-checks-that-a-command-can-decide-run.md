@@ -1,0 +1,248 @@
+---
+id: SPEC-0858
+title: Post-merge checks that a command can decide run without an agent
+short_title: "Command post-merge checks"
+status: proposed
+owner: user
+created: 2026-12-28
+source_idea: IDEA-2025
+parent: SPEC-0651
+kind: feature
+depends_on: [SPEC-0827, SPEC-0849, SPEC-0854]
+---
+
+## Context
+
+[SPEC-0827](./0827-the-queue-runs-post-merge-checks-an-agent-can-do.md) makes the queue pick each
+pending post-merge check by fixed rules (`due`, `src/nightwright/agentic/postcheck.py`), but an
+agent carries it out and decides the result. Many checks are one read-only command and a known
+answer. For those, an agent costs money and time, and its judgment can differ from run to run.
+
+The human ordered on 2026-12-28 that checks run automatically and deterministically (IDEA-2025).
+
+## Goals / Non-goals
+
+**Goals**
+- A criterion can give its check as a command with an expected result.
+- The queue runs such a check itself, with no agent, and decides by fixed rules.
+- Scheduling, limits and the way of recording are those of SPEC-0827.
+- The spec template and the writer's and reviewer's notes ask for this form whenever a command
+  can decide the check.
+
+**Non-goals**
+- Rewriting checks already pending, or turning their wording into commands.
+- Widening what a check may run. The command form allows less than the agent form.
+- Pipes, redirects or several commands in one check.
+- Changing how a `passed` or `failed` line closes an idea or files a bug.
+
+```nw-picture
+part: Queue
+pictures:
+  - type: design change
+    title: The queue runs a check given as a command itself, with no agent
+    inside: system
+    parts:
+      - {name: Queue, says: "Schedules checks as before", file: queue.py}
+      - {name: Post-merge checks, mark: changed, says: "Runs the command and decides by rules", file: postcheck.py}
+      - {name: Agent runs, says: "Only for checks that need judgment"}
+      - {name: Your repositories, says: "Main gets the result, or a pull request"}
+    links:
+      - [Queue, Post-merge checks, starts]
+      - [Post-merge checks, Agent runs, runs checker]
+      - [Post-merge checks, Your repositories, records result]
+```
+
+## Decision
+
+A `Check:` text that starts with ``command ` `` is a command check. The queue runs its command as a
+plain process, without a shell and without a model, and compares the result with the expectation:
+a match is `passed`, a mismatch is `failed`, and a command that could not run or has no data yet
+leaves the line `pending`. Every other `Check:` text goes to the checker agent as before.
+
+## Design
+
+### The form
+
+The form is read from the criterion's `Check:` text, in which runs of whitespace are already one
+space:
+
+```
+command `<command line>` expects exit <N>
+command `<command line>` expects output contains `<text>`
+command `<command line>` expects value `<path>` equals `<value>`
+```
+
+One trailing `.` is allowed and nothing else may follow. `<N>` is 0 to 125. No part holds a
+backtick or `— evidence:`. `<path>` is dot-separated object keys and list indexes into the JSON
+printed on stdout. `<value>` is read as JSON when it parses, else as a string, and must equal the
+value at `<path>` with the same JSON type.
+
+### Parser and allow list
+
+Both live in `src/nightwright/postmerge.py` (standard library only), so that the linter and the
+queue cannot disagree:
+
+- `parse_command(how)` gives `None` for a text that does not start with ``command ` `` (agent
+  form), else the command and expectation, or a problem.
+- `command_problem(command)` gives why a command may not run. The command is split with
+  `shlex.split`. The built-in allow list and refused patterns of SPEC-0827 (`ALLOWED`, `DENIED`)
+  move here, and `postcheck.py` builds the agent's rules from the same lists.
+
+A command is allowed only when all of these hold:
+
+- its first words are one of the listed commands; `uv run pytest` takes a `tests/…` path directly
+  or after `-q`, and no word of it holds `..`;
+- the words joined by one space match no `DENIED` pattern;
+- no word is a lone shell operator (`|`, `||`, `&&`, `;`, `&`, `<`, `>`, `>>`, `2>&1`).
+
+No permission layer of Claude Code stands behind a direct run, so these are refused too:
+
+- a long option whose name is the start of a refused option's name (an abbreviation);
+- for `journalctl`: `--flush`, `--sync`, `--relinquish-var`, `--smart-relinquish-var`,
+  `--setup-keys`, `--update-catalog`, `--cursor-file`, `--follow`, `-f`;
+- for `nw`: `--for` (it saves a cursor), `--follow`, `--out`, `-o`;
+- for `git`: `--ext-diff`.
+
+The `allowed_tools` setting of SPEC-0827 does not apply to command checks: nothing says that an
+added rule only reads, and the linter does not see user settings.
+
+### Running it
+
+`due` and the start conditions of SPEC-0827 are unchanged (enabled, live, one check at a time, a
+free slot that no item wants, usage not paused, the check's state, `next_at` and attempts). Money
+limits do not apply, because a command costs nothing: `daily_usd`, `run_usd` and `check_usd`
+neither block nor reserve, and no backend is needed. When the money caps block an older agent
+check, a due command check still starts.
+
+`start` reads the record's `how_to_check` with `parse_command`. For a command check it takes the
+same seat in `StepPool` and the same throwaway detached worktree of the base branch as `_run`:
+
+- the process has no shell, `stdin` is empty, and it runs in its own process group, recorded in
+  the run folder's `child.json` as an agent run is, so that a stop, drain or re-exec terminates it
+  and does not count it;
+- the environment is that of the checker run, with `NW_PERSONA_RUN=1`, and pagers turned off;
+- `nw` means the runner's own nightwright (`sys.executable -P -m nightwright`), never one found in
+  the checkout;
+- it is ended after `timeout_s`; stdout and stderr go to files in the run folder, and at most
+  1 MiB of stdout is read.
+
+A command that is malformed or refused is never run. Its check becomes `stopped` with the reason,
+is not handed to an agent and uses no attempt.
+
+### Deciding
+
+The rules are applied in this order:
+
+1. **Could not run** → `error`: the program did not start, timed out or was killed; exit 126, 127
+   or 128 and above; exit 2 (usage error) unless `exit 2` is expected; for `uv run pytest`, any
+   exit but 0 and 1 unless that code is expected.
+2. **Match** → `passed`. `exit N`: the exit code is N. `output contains`: exit 0 and stdout holds
+   the text. `value`: exit 0, stdout is JSON and the value at the path equals the expected one.
+3. **No data yet** → `not_yet`. All forms: stdout is `-- No entries --`. `output contains` and
+   `value`: also a non-zero exit, empty stdout, or stdout cut at the size limit. `value`: also
+   stdout that is not JSON, a missing path, or `null`, `""`, `[]` or `{}` at the path.
+4. **Anything else** → `failed`.
+
+`error` and `not_yet` stay `pending` and use attempts and the retry delay exactly as in SPEC-0827.
+
+The evidence of a `passed` or `failed` result is one line: the command, the exit code, the
+expectation and the line of stdout that matched or the first 300 characters of stdout, cut to
+`MAX_EVIDENCE`. It takes the same path as an agent's verdict: `check.result` with state
+`recording`, then the commit on the base branch or the pull request of
+[SPEC-0852](./0852-post-merge-checks-for-projects-that-merge-by-pull.md). The journal entry
+`postmerge_check` says `form: command` or `form: agent`.
+
+### Lint
+
+`PM.audit` reports a problem for an unticked `(post-merge)` criterion whose `Check:` text starts
+with ``command ` `` and is malformed or names a refused command. `tools/spec_lint.py`,
+`nw spec lint` and `nw spec verify` already report its problems.
+
+### Notes for writers and reviewers
+
+The *Post-merge checks* section of `docs/specs/SCHEMA.md`, the comment in
+`docs/specs/TEMPLATE.md`, `personas/spec_writer.md` and `personas/spec_reviewer.md` say:
+
+- use the command form whenever a command can decide the check, and the agent form only when
+  something must be looked at or judged;
+- the three forms and the allowed commands;
+- use it only when "not happened yet" shows as no data and not as a mismatch: choose a command
+  that prints nothing until there is something to judge (a filtered journal or event query).
+
+The reviewer's note also asks for a finding when an agent-form check could be a command, and when
+a command check would read "not yet" as `failed`.
+
+## Alternatives considered
+
+- **Give the agent the command and let it run it** — still costs a model run and still lets a
+  model decide.
+- **Run the command through a shell** — pipes would help, but a prefix allow list cannot bound a
+  shell line.
+- **Hand a refused command to the agent** — the author asked for a fixed rule, and lint already
+  reports the line before merge.
+- **A new front matter field for checks** — the `Check:` text already travels to the pending line
+  and the queue's record.
+
+## Acceptance criteria
+
+- [ ] `parse_command` reads the three forms, returns `None` for any `Check:` text that does not
+      start with ``command ` ``, and returns a problem for a malformed one.
+- [ ] A command on the built-in list is allowed. A command off the list, a refused option or an
+      abbreviation of one, a lone shell operator, a `..` in a pytest run and a command allowed
+      only by `allowed_tools` are refused, and none of them is run.
+- [ ] A due command check runs with no backend and no shell, records `passed` or `failed` through
+      the same state, commit and ledger path as an agent check, and costs 0.
+- [ ] A command check starts when `daily_usd` is used up, also behind an older agent check that
+      the money cap blocks, and does not start while a queued item wants a slot, usage is paused,
+      another check runs or the project has the feature off.
+- [ ] Each row of *Deciding* gives the outcome named there; `error` and `not_yet` leave the line
+      `pending`, count one attempt, set `next_at`, and end in `stopped` when attempts are used up.
+- [ ] A command that exceeds `timeout_s` is ended; a runner stop ends it and counts no attempt.
+- [ ] A malformed or refused command in a record makes the check `stopped` with the reason, with
+      no agent run.
+- [ ] A `Check:` text without the command form, such as those already pending, goes to the checker
+      agent with the same request as before, and no spec line is rewritten.
+- [ ] `tools/spec_lint.py` and `nw spec lint` report a malformed or refused command check on an
+      unticked post-merge criterion, and accept a valid one.
+- [ ] The template, `SCHEMA.md` and the writer's and reviewer's notes ask for the command form as
+      described above.
+
+## Test plan
+
+- **Automated tests**, extending modules that keep their one speed-tier marker:
+  - `tests/test_postmerge_checks.py` (`fast`): `parse_command` on each form and on malformed
+    texts; `command_problem` on a table of allowed and refused commands; the audit problem in both
+    linters; every row of *Deciding* as a pure function of exit code and stdout; the template,
+    schema and persona notes name the command form.
+  - `tests/test_postmerge_run_e2e.py` (`integration`): in a temporary repository, command checks
+    that pass and fail are recorded on the base branch with a runner that fails the test if
+    called; no data and a missing program stay `pending` with a counted attempt; money caps used
+    up; a queued item waiting; timeout; runner stop; a refused command; a prose check still calls
+    the fake agent. Waits use `tests/waits.py`.
+  - `tests/test_agentic_personas.py`: passes with the changed notes.
+- `python3 tools/test_tiers.py --check` exits 0 and `python3 tools/spec_lint.py` exits 0.
+- **Manual verification:** none; the queue path is covered by the end-to-end tests.
+- **Regression guard:** the existing tests of the two post-merge modules pass, including those of
+  the agent checker's request and allow list; the project's gates pass.
+
+## Rollout / migration
+
+Nothing to migrate. The form is used by specs written after this lands; checks already pending
+stay in the agent form. Projects with post-merge checks enabled get command checks with no new
+setting.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
