@@ -248,6 +248,8 @@ Built to the Design; the picture above holds. Where the Design left a point open
 - `tests/test_system_map.py` lists the new part and record the Map changes add, and
   `tests/test_dashboard_layout.py` draws 10 stored-data boxes instead of 9 for that record.
 - `hide` and `unhide` complete their KEY in the shell (listed and hidden keys), reading only.
+- `nw queue suggest --json` writes its JSON with `click.echo`, as machine output, so
+  `tests/test_rich_output_guard.py` lists it in `ALLOWED`.
 
 ## Alternatives considered
 
@@ -328,6 +330,8 @@ After the first gate run, `tests/test_completion.py`, the two suggestion test fi
 `tests/test_dashboard_page_logic.py` passed on a worker (GATEJOB-5347). The gate's
 `test_page_logic_under_node` failure did not come back, here or there. The key completers are covered
 by `tests/test_queue_suggest_integration.py::test_key_completion_reads_only`.
+After the second gate run, all test files marked `tree_guard`, `tests/test_rich_output_guard.py`
+among them, passed (920).
 
 - AC1: `tests/test_queue_suggest_integration.py::test_checks_only_when_idle_and_lists_without_writing`
 - AC2: `tests/test_queue_suggest.py::test_idle_clock`, `::test_busy_causes`
