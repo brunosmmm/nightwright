@@ -2,9 +2,10 @@
 id: SPEC-0834
 title: nw queue status does not crash when a queued item has no backlog entry
 short_title: "Queue status without a backlog entry"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-1676
 parent: none
 kind: feature
