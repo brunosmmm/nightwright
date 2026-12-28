@@ -58,6 +58,11 @@ _earlier: set[threading.Thread] = set()        # the scout threads this test did
 
 
 @pytest.fixture(autouse=True)
+def _no_background_order_scout():
+    """SPEC-0825: replaces the shared fixture of the same name; these tests run the real `start`."""
+
+
+@pytest.fixture(autouse=True)
 def _no_leftover_scout():
     """A scout thread may already be running in this process; the thread counts here are of this
     test's own. It is not joined: it holds the call lock of another data dir."""

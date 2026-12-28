@@ -2,7 +2,7 @@
 id: SPEC-0825
 title: Tests start no background order scout unless they are the order scout's own
 short_title: "No stray order scout in tests"
-status: accepted
+status: done
 kind: feature
 owner: user
 created: 2026-12-28
@@ -99,17 +99,17 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] `tests/conftest.py` has the autouse fixture `_no_background_order_scout`, which makes
+- [x] `tests/conftest.py` has the autouse fixture `_no_background_order_scout`, which makes
       `ordering_scout.start` start nothing for every test that does not override it.
-- [ ] `tests/test_order_scout_integration.py` overrides that fixture, and all its tests pass,
+- [x] `tests/test_order_scout_integration.py` overrides that fixture, and all its tests pass,
       including the two tests named in IDEA-2007.
-- [ ] In a module that does not override the fixture, a runner tick on a queue with missing scout
+- [x] In a module that does not override the fixture, a runner tick on a queue with missing scout
       entries and `auto` on starts no `nw-order-scout` thread and journals no `ordering_scout`
       line (`tests/test_order_scout_isolation_integration.py`).
-- [ ] One serial pytest process that runs `tests/test_agentic_exit_paths.py` and then
+- [x] One serial pytest process that runs `tests/test_agentic_exit_paths.py` and then
       `tests/test_order_scout_integration.py` passes with no setup error.
-- [ ] No file under `src/` changes.
-- [ ] `python3 tools/test_tiers.py --check` exits 0.
+- [x] No file under `src/` changes.
+- [x] `python3 tools/test_tiers.py --check` exits 0.
 
 ## Test plan
 
@@ -125,6 +125,24 @@ picture: none
 - **Regression guard:** the order scout's own tests keep running the real `start`; the project's
   gates pass.
 
+### Test record (2026-12-28)
+
+- `uv run pytest tests/test_order_scout_isolation_integration.py tests/test_order_scout_integration.py`:
+  16 passed.
+- `uv run pytest tests/test_agentic_exit_paths.py tests/test_order_scout_integration.py` (serial,
+  one process): 59 passed, no setup error.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual: with the body of `_no_background_order_scout` disabled, the isolation test failed (an
+  `ordering_scout` line was in the runner journal); with the fixture restored it passed.
+- AC1, AC3: `tests/test_order_scout_isolation_integration.py::test_a_tick_starts_no_background_scout`.
+- AC2: `tests/test_order_scout_integration.py`, including
+  `::test_tick_does_not_retry_a_failed_call_on_unchanged_facts` and
+  `::test_tick_is_not_stopped_by_an_error_of_the_call`.
+- AC4: the serial run above.
+- AC5: `git diff --stat` shows no file under `src/`.
+- AC6: the `test_tiers.py --check` run above.
+- The affected tests and the regression suites were left to gating.
+
 ## Rollout / migration
 
 None. The change is in tests only and takes effect on merge.
@@ -135,11 +153,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

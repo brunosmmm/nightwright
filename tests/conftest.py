@@ -320,6 +320,15 @@ def _no_host_tmp_state(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_background_order_scout(monkeypatch):
+    """SPEC-0825: a runner tick starts the order scout in a daemon thread that nothing waits for.
+    It outlives its test and fails later tests on the same xdist worker, so no test starts one.
+    `test_order_scout_integration.py` overrides this and keeps the real function."""
+    from nightwright.agentic import ordering_scout
+    monkeypatch.setattr(ordering_scout, "start", lambda cfg, facts: None)
+
+
+@pytest.fixture(autouse=True)
 def _own_ssh_dirs_removed(monkeypatch):
     """SPEC-0713: a data dir with a long path puts its ssh control folder in the real /tmp
     (`nw-ssh-<uid>-<hash>`). Remove the ones this test created, and only those."""
