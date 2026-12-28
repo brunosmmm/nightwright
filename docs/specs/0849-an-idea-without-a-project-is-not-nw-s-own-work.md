@@ -243,6 +243,12 @@ relied on the old fallback, the 51 test files that promote, reserve or queue ide
 All passed there except one timing assertion in `test_worker_jobs.py`, which passes run alone.
 `test_tiers.py --check` and `spec_lint.py` exit 0. The affected tests are left to gating.
 
+After the first gate: `test_filed_ideas_carry_an_epic` handed `followups._apply_group` a stand-in
+with no `properties`; the stand-in now has them, and its assertions are unchanged. Passed (210
+tests): `test_links_at_creation.py`, `test_identity.py`, `test_dashboard_identity.py`,
+`test_queue_suggest_integration.py`, `test_queue_suggest_cleanup.py`, `test_idea_no_project.py`
+and `test_ideas_group_followups.py`.
+
 ### As shipped (2026-12-28)
 
 - `owns_idea` and the reconcile and spec-link guards in `specs.py` treat a project-less idea as

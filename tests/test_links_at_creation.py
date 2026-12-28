@@ -354,7 +354,8 @@ def test_filed_ideas_carry_an_epic(env, monkeypatch):
     assert prop(cfg, under["deferrals"][0]["idea_id"]) == "SPEC-0010"
     group = {"spec_id": "SPEC-0002", "group_id": None, "lines": ["- [ ] x"], "_text": "",
              "singles": [], "_fold": {},
-             "_first": type("T", (), {"project": "Meta-Tools", "epic": None})()}
+             "_first": type("T", (), {"project": "Meta-Tools", "epic": None,
+                                      "properties": {"PROJECT": "Meta-Tools"}})()}
     FU._apply_group(cfg, group)
     assert prop(cfg, group["group_id"]) == "none"
 
