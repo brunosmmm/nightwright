@@ -225,11 +225,18 @@ cadence:
 # SPEC-0803: the implementer and conflict_resolver send these heavy tests to a worker box with
 # `nw gate test` (SPEC-0798). `heavy` is text for their prompt; the second entry is a description,
 # so it does not read as matching every single-file pytest run. One size for the whole block, that
-# of the `pytest` close gate. `setup` is left out: it defaults to `worktrees.setup`.
+# of the `pytest` close gate. SPEC-0811: a job whose `cache.key` files and toolchain match an earlier
+# job's on the same worker reuses its `.venv`, else it runs `cache.install` (keep it equal to
+# `worktrees.setup`) and saves it. `setup` is left out: with `cache` that adds no step.
 agent_tests:
   heavy:
     - tests/test_dashboard_layout.py
     - 'whole-suite or whole-tier pytest runs (no test files named), in single quotes: uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} - 1 ))'
+  cache:
+    install: ["uv sync"]
+    key: [uv.lock, pyproject.toml]
+    toolchain: ["uv --version", "python3 --version"]
+    paths: [.venv]
   resources: {cpus: 16, mem: 8G}
   timeout_s: 2400
 merge:

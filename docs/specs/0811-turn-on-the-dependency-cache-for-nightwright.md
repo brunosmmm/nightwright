@@ -2,7 +2,7 @@
 id: SPEC-0811
 title: Turn on the dependency cache for nightwright
 short_title: "Dependency cache on for nightwright"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -97,13 +97,13 @@ agent_tests:
 
 ## Acceptance criteria
 
-- [ ] The committed `.nw/project.yaml` loads without a problem or warning, and its `agent_tests`
+- [x] The committed `.nw/project.yaml` loads without a problem or warning, and its `agent_tests`
       block is the one in *Design*, with no `setup` key and with `heavy`, `resources` and
       `timeout_s` as before.
-- [ ] `agent_tests.cache.install` equals `worktrees.setup`.
-- [ ] The cache key of the committed block can be computed in the repository root: every `key` file
+- [x] `agent_tests.cache.install` equals `worktrees.setup`.
+- [x] The cache key of the committed block can be computed in the repository root: every `key` file
       exists and every `toolchain` command succeeds.
-- [ ] The committed gates, cadence jobs, merge, worktree and agent settings are unchanged.
+- [x] The committed gates, cadence jobs, merge, worktree and agent settings are unchanged.
 - [ ] (post-merge) On a worker running SPEC-0806's code, a second nightwright agent test job reuses
       the first one's `.venv` and its tests run. Check: in the Meta-Tools checkout run
       `nw gate test --cmd 'uv run pytest -q tests/test_agentic_dogfood_config.py'` until two runs
@@ -127,6 +127,18 @@ agent_tests:
   `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0; the project's
   gates pass.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_agentic_dogfood_config.py`: 19 passed.
+- `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/system_map.py`: OK.
+- `python3 tools/spec_lint.py --write-ledger`, then `python3 tools/spec_lint.py`: exit 0.
+- The affected tests and the project's gates are left to gating.
+- AC1: `tests/test_agentic_dogfood_config.py::test_dogfood_agent_tests_block_is_the_specs_and_sized_like_the_fast_suite_gate`
+- AC2: `tests/test_agentic_dogfood_config.py::test_dogfood_dependency_cache_installs_what_the_worktree_setup_does`
+- AC3: `tests/test_agentic_dogfood_config.py::test_dogfood_dependency_cache_key_can_be_computed_in_the_repo_root`
+- AC4: `tests/test_agentic_dogfood_config.py::test_dogfood_agent_tests_left_the_other_settings_as_they_were`
+- AC5: post-merge, not run.
+
 ## Rollout / migration
 
 1. Merge. Agent test jobs that start afterwards carry the `dependencies` step.
@@ -141,10 +153,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -2,6 +2,7 @@
 and declares the repo's DoD gates with merge-to-main."""
 from pathlib import Path
 
+from nightwright.agentic import dep_cache as DC
 from nightwright.agentic import gate_agent_tests as AT
 from nightwright.agentic import gate_groups as GG
 from nightwright.agentic import gates as G
@@ -199,13 +200,19 @@ def test_spec_lint_gate_still_fails_when_the_linter_does(tmp_path):
     assert _gate_sh(tmp_path, "spec-lint").returncode == 1
 
 
-# SPEC-0803: the block as the spec's Design gives it
+# SPEC-0803, SPEC-0811: the block as the specs' Designs give it
 _AGENT_TESTS = {
     "heavy": [
         "tests/test_dashboard_layout.py",
         "whole-suite or whole-tier pytest runs (no test files named), in single quotes: "
         "uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} - 1 ))",
     ],
+    "cache": {
+        "install": ["uv sync"],
+        "key": ["uv.lock", "pyproject.toml"],
+        "toolchain": ["uv --version", "python3 --version"],
+        "paths": [".venv"],
+    },
     "resources": {"cpus": 16, "mem": "8G"},
     "timeout_s": 2400,
 }
@@ -213,11 +220,24 @@ _AGENT_TESTS = {
 
 def test_dogfood_agent_tests_block_is_the_specs_and_sized_like_the_fast_suite_gate():
     doc = P.load_project_config(ROOT / ".nw" / "project.yaml")
-    assert doc["agent_tests"] == _AGENT_TESTS      # no `setup`: worktrees.setup is used
+    assert doc["agent_tests"] == _AGENT_TESTS      # no `setup`: with `cache`, no step
     assert P.config_warnings(doc) == []
     fast = {g["name"]: g for g in doc["gates"]}["pytest"]
     for key in ("resources", "timeout_s"):
         assert doc["agent_tests"][key] == fast[key], key
+
+
+def test_dogfood_dependency_cache_installs_what_the_worktree_setup_does():
+    doc = P.load_project_config(ROOT / ".nw" / "project.yaml")
+    assert doc["agent_tests"]["cache"]["install"] == doc["worktrees"]["setup"]
+
+
+def test_dogfood_dependency_cache_key_can_be_computed_in_the_repo_root(monkeypatch):
+    """SPEC-0811: a missing key file or a failing toolchain command raises `Skip`, and then no
+    job saves or reuses anything."""
+    doc = P.load_project_config(ROOT / ".nw" / "project.yaml")
+    monkeypatch.chdir(ROOT)
+    assert DC.compute_key(doc["agent_tests"]["cache"])
 
 
 def test_dogfood_heavy_test_paths_exist():
