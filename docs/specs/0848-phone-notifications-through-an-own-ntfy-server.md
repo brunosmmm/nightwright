@@ -2,7 +2,7 @@
 id: SPEC-0848
 title: "Phone notifications through an own ntfy server"
 short_title: Phone notices through ntfy
-status: done
+status: accepted
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -17,51 +17,62 @@ depends_on: [SPEC-0404, SPEC-0427, SPEC-0432, SPEC-0836]
 ## Context
 
 In ESC-0120 the human chose how nw notifies their phone: "ntfy on our own server, with buttons. I
-have an android phone". The buttons are IDEA-2082. This spec covers the channel.
+have an android phone". The buttons are IDEA-2082. This spec covers the channel and enrollment.
+
+Amended on 2026-12-28, on the human's order. The first text put the server on nw's own computer
+and kept the key in a plain file. The human said: "the server must run on morais-server";
+"Plaintext passwords are not secure"; and, on a send-only key kept encrypted (ESC-0122), "that is
+OK but then enrollment becomes a process that is manual and we need documentation for".
 
 What exists today:
 
 - The dashboard's watcher ([SPEC-0836](./0836-phone-notifications-via-web-push-over-the-tailnet.md),
   `agentic/dashboard/watch.py`) already decides what waits on the human or is stuck, holds new
   items, repeats old ones and groups them into one message per channel (`phone`, `desktop`).
-- Web Push (IDEA-878 / SPEC-0836) stays off (`agentic.dashboard.push.enabled: false`). This spec
-  does not change it.
+- Web Push (IDEA-878 / SPEC-0836) stays off. This spec does not change it.
 - The page has no link that opens one question. `home.open("esc:<id>", true)` opens a question's
   preview (`static/app.js`, `static/home.js`), but no route calls it from the address.
-- No ntfy is installed on this computer.
+- The human's ntfy server runs on a second computer in the tailnet: tailnet address only, port
+  2586, `deny-all`, topic `nw-alerts`, user `nw` (send only) and user `phone` (read only). A test
+  message reached the phone. nw's computer has systemd 262 and a TPM;
+  `systemd-creds encrypt --user --with-key=host+tpm2` and its `decrypt` work there with no prompt
+  (`--with-key=tpm2` alone is refused for a user).
 
 ## Goals / Non-goals
 
 **Goals**
-- An Android phone on the tailnet is told when a decision waits or work is stuck, through a
-  notification server that runs on this computer.
-- One command sets the server up. A test command and `nw dashboard status` show that it works.
+- An Android phone on the tailnet is told when a decision waits or work is stuck, through an ntfy
+  server on another computer of the tailnet.
+- nw holds no password. Its only secret is a send-only key, never on disk in plain text.
+- Enrolling a server, nw's computer and a phone is guided by commands and one written guide, which
+  also covers a lost phone, a new key and removal.
 - A tap on the notification opens the question on the dashboard.
 
 **Non-goals**
 - Buttons that answer from the notification (IDEA-2082).
+- nw connecting to the ntfy computer to install or administer it: a person runs one script there.
 - Mail addressed to the human (IDEA-2054 / SPEC-0842).
 - iPhone delivery. It needs an outside push service (`upstream-base-url`).
 - Changing Web Push, the desktop notice or the escalation notifier.
 - Public exposure, Tailscale Funnel, TLS for the notification server (the tailnet encrypts the
   traffic), or any message through `ntfy.sh`.
+- A fallback that stores the key unencrypted, on any system.
 
 ## Decision
 
 1. **`ntfy` is a third channel of the existing watcher**, beside `phone` and `desktop`. What is
    due, the hold, the repeat and the grouping are SPEC-0836's, unchanged.
-2. **nw runs its own ntfy server**: a pinned official release binary under a systemd user unit
-   (`nw-ntfy.service`), listening only on this computer's own tailnet IPv4 address. Anonymous
-   access is denied.
-3. **Two users:** `nw` may only publish (access token in a 0600 file), `phone` may only read. The
-   human types the phone's password at setup; nw never keeps, prints or logs it.
-4. **One command, `nw dashboard ntfy setup`,** says what it will install, asks, installs, and
-   prints what to enter in the app.
-5. **Off by default.** The channel exists only after a successful setup. There is no config key
-   to edit.
-6. **Priority:** a waiting decision is sent with ntfy priority 4 (high), stuck work with 5 (max).
-7. **The message names what waits.** It stays on this computer and the phone, so it carries each
-   question's first line, unlike the content-free Web Push payload.
+2. **The server is the human's**, on any computer of the tailnet. nw ships the script that sets it
+   up and never runs it. No host name is written in nw's code.
+3. **nw uses an ntfy access key (`tk_...`), never a password.** It is encrypted with
+   `systemd-creds --user`, bound to this computer (`host+tpm2`, or `host` without a TPM). Where
+   that does not work, enrollment refuses and the channel stays off.
+4. **Off by default.** The channel exists only after a successful enrollment. There is no config
+   key to edit.
+5. **Priority:** a waiting decision is sent with ntfy priority 4 (high), stuck work with 5 (max).
+6. **The message names what waits.** It goes only to the human's own server and phone, so it
+   carries each question's first line, unlike the content-free Web Push payload. The guide says
+   that ntfy keeps messages on the server for a while (12 hours by default).
 
 ## Design
 
@@ -74,84 +85,94 @@ pictures:
     parts:
       - {name: Waiting watcher, mark: changed, says: "Also tells the phone through ntfy", file: watch.py}
       - {name: Message sender, mark: new, says: "Writes the message and its link", file: ntfy.py}
-      - {name: Setup command, mark: new, says: "Nothing is sent until you run it", file: ntfy_setup.py}
-      - {name: Notification server, mark: new, says: "ntfy on this computer, tailnet only"}
+      - {name: Enrollment command, mark: new, says: "Checks the server and locks away the key", file: ntfy_enroll.py}
       - {name: Dashboard page, mark: changed, says: "A link can open one question", file: static/app.js}
+      - {name: Notification server, says: "Your ntfy, on another computer"}
       - {name: Your phone}
     links:
       - [Waiting watcher, Message sender, asks to send]
       - [Message sender, Notification server, publishes]
-      - [Setup command, Notification server, installs and starts]
+      - [Enrollment command, Notification server, checks]
       - [Your phone, Notification server, listens to]
       - [Your phone, Dashboard page, tap opens]
 ```
 
 ### Files
 
-Everything nw keeps is under `agentic/dashboard/ntfy/` (directory 0700):
+Everything nw keeps is under `agentic/dashboard/ntfy/` (directory 0700, files 0600):
 
 | file | content |
 |---|---|
-| `bin/ntfy` | the pinned binary (0755) |
-| `server.yml` | server config (0600) |
-| `auth.db`, `cache.db` | ntfy's own users and message cache |
-| `publisher.token` | the publish-only access token (0600) |
-| `channel.json` | `{url, topic, version, unit, created}` (0600); **its presence turns the channel on** |
+| `key.cred` | the send-only key, encrypted by `systemd-creds` |
+| `channel.json` | `{url, topic, key_bound_to, created}`; **its presence turns the channel on** |
 | `last.json` | `{last_ok, last_error}` of sends |
 
-New modules: `agentic/dashboard/ntfy.py` (channel record, message, send, status) and
-`agentic/dashboard/ntfy_setup.py` (download, config, unit, users). The commands are in
-`cli_dashboard.py`. Only the standard library is used.
+New modules: `agentic/dashboard/ntfy.py` (channel record, key, message, send, status) and
+`agentic/dashboard/ntfy_enroll.py` (checks and enrollment), and the package file
+`agentic/dashboard/ntfy_server_setup.sh`. The commands are in `cli_dashboard.py`. Only the
+standard library is used. The dashboard service decrypts the key when it needs it first and when
+`key.cred` changes, and keeps it in memory only.
 
-### Server config
+### Step 1, the server: `nw dashboard ntfy server-script`
 
-`server.yml` holds `listen-http: <tailnet-ip>:<port>` (default port 8793), `base-url:
-http://<tailnet-ip>:<port>`, `auth-file`, `cache-file`, `auth-default-access: deny-all`,
-`enable-signup: false` and `web-root: disable`. It never sets `upstream-base-url`, a TLS, Unix
-socket or mail listener. The address is one that `auth.own_tailnet_ips` reports; setup refuses
-(exit 2, with the fix) when there is none. It never listens on a wildcard, LAN or public address.
-The function that writes the config takes the address as a parameter, so that the end-to-end test
-can use loopback; the CLI has no option for it.
+Prints the script to standard output and does nothing else. The person copies it to the other
+computer, reads it and runs it with sudo. The script (Linux with systemd, ntfy already installed;
+it says how to install it when missing):
 
-The unit runs `<bin> serve --config <server.yml>` with `Restart=always`, `RestartSec=10`,
-`StartLimitIntervalSec=0` (it retries until the tailnet is up after a boot) and
-`WantedBy=default.target`. The unit name, file and `systemctl --user` calls reuse the helpers in
-`lifecycle.py` / `cli_dashboard.py`.
+- installs Tailscale if missing and connects it with `--accept-dns=false`;
+- keeps the existing `server.yml` once as `server.yml.before-nw`, and writes one that listens on
+  the tailnet IPv4 address only, with `auth-default-access: deny-all`, no `upstream-base-url`, no
+  signup and no web app; a drop-in keeps ntfy retrying until the address exists after a boot;
+- with firewalld active, opens the port for that one address only;
+- stops ntfy and fails if it listens on any other address or accepts a message without a login;
+- creates `nw` (send only) with a random password that is neither shown nor stored, and `phone`
+  (read only) with a password the person types; an existing `nw` password is replaced the same way;
+- creates a key for `nw` and shows it once, at the end, on the terminal only.
 
-### Setup: `nw dashboard ntfy setup [--port N] [--yes] [--dry-run] [--new-phone-password]`
+A re-run is safe: it keeps the phone's password and an existing key. `--new-key` cancels all keys
+of `nw` and shows a new one. `--new-phone-password` asks for a new one. It needs a terminal, and
+passwords never appear in process arguments.
 
-1. Preflight: Linux on x86_64 or aarch64, a systemd user manager, a tailnet IPv4 address. A
-   failure exits 2, names the fix and changes nothing.
-2. Print what will be installed (ntfy version, download URL, SHA-256, directory, unit, address)
-   and ask `Proceed?`, default no. `--yes` skips this question only. `--dry-run` stops here,
-   changes nothing and exits 0.
-3. Ask for the phone's password, hidden and twice, at least 8 characters, unless the `phone` user
-   exists and `--new-phone-password` was not given. No answer (closed input) aborts.
-4. Download the pinned release from the ntfy project's GitHub releases, compare its SHA-256 with
-   the constant for the architecture, extract only the `ntfy` program, and install it atomically.
-   A mismatch aborts and installs nothing.
-5. Write `server.yml` and the unit, `daemon-reload`, `enable --now` (restart if it runs), and
-   wait up to 15 s for `GET /v1/health`.
-6. With the installed binary's `user`, `access` and `token` commands, pointed at our
-   `server.yml` / `auth.db` and never at `/etc/ntfy`: create `nw` (random password, discarded)
-   with `write-only` on topic `nightwright`, create `phone` with `read-only` on it, and create the
-   token for `nw` unless the stored one works. Passwords travel in the environment
-   (`NTFY_PASSWORD`), never in argv. If the pinned binary has no non-interactive way through
-   these commands, use `auth-users` / `auth-access` provisioning in `server.yml` with a bcrypt
-   hash from `ntfy user hash`. The token is read from captured output and never echoed.
-7. Write `channel.json`.
-8. Print the steps for the phone: install the ntfy app; add the subscription with "use another
-   server", the URL, topic `nightwright`, user `phone` and "the password you just typed"; keep
-   instant delivery on; exclude ntfy from battery optimization; keep Tailscale connected (turn on
-   always-on VPN); then run `nw dashboard ntfy test`. Also print the `loginctl enable-linger`
-   command when linger is off (never run it), and say so when the dashboard service is not
-   running, because only a running dashboard sends.
+### Step 2, nw's computer: `nw dashboard ntfy enroll URL [--topic nw-alerts]`
 
-A failed step exits 1, names the step and leaves `channel.json` absent (or unchanged on a re-run).
-A re-run is safe.
+1. Refuse (exit 2, with the fix, changing nothing) unless `URL` is `http://<tailnet IP>:<port>`
+   (`auth.is_tailnet_ip`; no host names, so that the key can only go to that address), and a
+   dummy value survives `systemd-creds` encrypt and decrypt for this user.
+2. `GET /v1/health` answers. A message and a read without a login are both refused; otherwise stop
+   and say that the server is open to anyone on the tailnet.
+3. Ask for the key, hidden, on a terminal only. Something that is not `tk_...` is refused with
+   "this is not a key; do not enter a password here".
+4. Check that the key cannot read the topic; a key that can is refused. Send a test message with
+   it. A refusal names the likely cause.
+5. Encrypt the key through standard input, decrypt it back to compare, then write `key.cred` and,
+   last, `channel.json`, each atomically. A failed step leaves a previous enrollment as it was.
+6. Print step 3.
 
-`nw dashboard ntfy remove` says what it deletes and asks (`--yes` skips): it disables and removes
-the unit and deletes `agentic/dashboard/ntfy/`.
+A second run replaces the key or the address after asking.
+
+### Step 3, the phone: `nw dashboard ntfy phone`
+
+Prints the steps with the real address and topic, also at the end of enrollment: connect
+Tailscale; install the ntfy app; add the server with user `phone` and its password; subscribe to
+the topic with "use another server"; choose WebSockets as the connection protocol; allow
+notifications and unrestricted battery use; then run `nw dashboard ntfy test`. It never asks for
+or shows the phone's password.
+
+### Removal: `nw dashboard ntfy remove`
+
+Says what it deletes and asks (`--yes` skips), deletes `agentic/dashboard/ntfy/`, and reminds the
+person to cancel the key on the server, with the command.
+
+### The guide
+
+`docs/product/guides/phone-notifications.md`, linked from the guide index and navigation, from
+`docs/WORKFLOW.md` and from the output of the commands. It is written for someone who has never
+seen nw's code, and names no computer of the author. Sections: what you get and what it needs;
+the three steps, with expected output; a second phone; **a lost or replaced phone** (remove the
+device in Tailscale, then `--new-phone-password`); **a new key**, and when nw's computer is
+replaced (the stored key does not work on another computer: enroll again); updating ntfy;
+removing everything; what is stored where, who could read it, and what someone with the key or the
+phone's password could and could not do; and what to do for each problem that `status` can report.
 
 ### Watcher and message
 
@@ -161,7 +182,7 @@ the unit and deletes `agentic/dashboard/ntfy/`.
 - Each item gains a `text`: `ESC-NNNN <campaign>: <first line of the question>` (cut at 200
   characters), `<cid>: parked (<reason>)`, or the stuck line the desktop notice uses.
 - One pass sends at most one message, as JSON to the server root (so non-ASCII text works):
-  `{topic, title, message, priority, click}` with `Authorization: Bearer <token>`, a 10 s timeout,
+  `{topic, title, message, priority, click}` with `Authorization: Bearer <key>`, a 10 s timeout,
   no redirects and no proxy from the environment.
 - `title` is `desktop_text`'s. `message` is one line per item, decisions first, at most 10 lines,
   then `and N more`.
@@ -170,8 +191,8 @@ the unit and deletes `agentic/dashboard/ntfy/`.
   due in this pass, it is `<url>/#/q/<id>`. Otherwise, a message with one item opens that item (a
   question as above, a park `<url>/#/c/<cid>`), and any other message opens `<url>/`, where the
   inbox lists all of them. Without a tailnet listener the message has no `click`.
-- A 2xx answer marks the items sent. Anything else records `last_error`, is logged without the
-  token and is retried after `RETRY_S`.
+- A 2xx answer marks the items sent. Anything else, an unreachable server included, records
+  `last_error`, is logged without the key and is retried after `RETRY_S`.
 
 ### Page route
 
@@ -185,134 +206,92 @@ snapshot says "No longer applicable". No layout changes.
 ### Test command and status
 
 - `nw dashboard ntfy test` sends one message (title `nightwright: test`, priority 4, `click` the
-  dashboard home) and prints the HTTP status. It exits 1 if the channel is not set up or the send
-  fails.
-- `nw dashboard status [--json]` gains `ntfy`: set up or not, server URL, unit state, whether
-  `/v1/health` answers, last successful send and last error. Set up with a unit that is not
-  active, or an address that is no longer this computer's (fix: run setup again), is a problem
-  (exit 1). No password or token appears.
-- `docs/WORKFLOW.md` documents the three commands, the phone steps and the priorities.
+  dashboard home) and prints the HTTP status. It exits 1 if not enrolled or the send fails.
+- `nw dashboard status [--json]` gains `ntfy`: enrolled or not, server URL and topic, what the key
+  is bound to, whether `/v1/health` answers, last successful send and last error. Each of these is
+  a problem (exit 1) with its own words and fix: the server does not answer, it refuses the key,
+  the key cannot be decrypted here, the server accepts messages without a login. No key appears.
 
 ### Map changes
 
 - `_records.yaml`: add record `Phone channel`, where `dashboard folder`, fields `server address`,
-  `key for sending`.
+  `locked key for sending`.
 
 ## Alternatives considered
 
-- **Web Push (SPEC-0836)** — the human chose ntfy.
-- **A distribution package or a container** — a pinned, checksummed release needs no root and no
-  image store, and runs the same on every systemd host.
-- **Listening on loopback behind `tailscale serve`** — adds a proxy and host settings; the server
-  can bind the tailnet address itself.
-- **A generated phone password kept in a file** — the human would have to open and copy it; typing
-  their own keeps nw from ever holding it.
+- **Web Push (SPEC-0836)**: the human chose ntfy.
+- **The server on nw's own computer**: the human wants it on another one.
+- **A password, or a key in a 0600 file**: the human refused secrets in plain text.
+- **The key in a password manager**: it would have to be unlocked while nobody is there.
+- **Exchanging the `nw` password for a key during enrollment**: the person would have to choose
+  and type a password that nothing needs afterwards.
+- **A client certificate for the phone**: needs a proxy and more setup for a read-only login; the
+  human accepted the password in the app (ESC-0122).
 
 ## Acceptance criteria
 
-- [x] Without a successful setup, the watcher sends nothing to any ntfy server and `nw dashboard
-      status` says the channel is not set up.
-- [x] `nw dashboard ntfy setup` lists what it will install and changes nothing when the answer is
-      no or `--dry-run` is given. Without a tailnet address it exits 2. A checksum mismatch
-      installs nothing and leaves the channel off.
-- [x] After setup, the generated config listens only on the own tailnet address, denies anonymous
-      access, has no `upstream-base-url`, and the unit restarts on failure. The output names the
-      URL, topic and user to enter in the app.
-- [x] With a real ntfy server: anonymous publish and read are refused, `nw`'s token can publish
-      and cannot read, `phone` can read and cannot publish.
-- [x] Neither the phone's password nor the token appears in command output, logs, argv,
-      `status`, `server.yml`, `channel.json` or `last.json`.
-- [x] The watcher sends a due decision or stuck item to ntfy with SPEC-0836's hold, repeat and
+- [ ] Without an enrollment, the watcher sends nothing to any ntfy server and `nw dashboard
+      status` says the channel is not enrolled.
+- [ ] `enroll` refuses, without changing anything: an address outside the tailnet or a host name,
+      a computer where `systemd-creds` does not work, a server that accepts a message or a read
+      without a login, a value that is not a `tk_` key, and a key that can read the topic.
+- [ ] No key or password is ever on disk in plain text, in command output, logs, process
+      arguments, the environment of a child process, `status`, `channel.json` or `last.json`. The
+      server script alone shows a new key, once, on the terminal of the server.
+- [ ] A copied `key.cred` that cannot be decrypted makes `status` report it with the fix, and
+      nothing is sent.
+- [ ] The generated server config listens only on the tailnet address, denies anonymous access and
+      has no `upstream-base-url`; a re-run of the script keeps the key and the phone's password;
+      `--new-key` makes the old key stop working.
+- [ ] With a real ntfy server: anonymous publish and read are refused, `nw`'s key can publish and
+      cannot read, `phone` can read and cannot publish.
+- [ ] The watcher sends a due decision or stuck item to ntfy with SPEC-0836's hold, repeat and
       grouping, also while Web Push is off. A failed send is retried and not marked sent.
-- [x] A decision message has priority 4 and a message with stuck work has priority 5.
-- [x] `click` follows the rule in *Watcher and message*, and `#/q/<id>` opens that question's
+- [ ] A decision message has priority 4 and a message with stuck work has priority 5.
+- [ ] `click` follows the rule in *Watcher and message*, and `#/q/<id>` opens that question's
       preview, or says it is no longer applicable.
-- [x] `nw dashboard ntfy test` sends one message and exits 1 when it cannot. `nw dashboard status`
-      shows the channel as described. `nw dashboard ntfy remove` removes the unit and the files.
+- [ ] `test`, `phone`, `remove` and `status` behave as described.
+- [ ] The guide exists with every section listed above, is linked as described, and a test checks
+      that each command and option it names exists and that every problem `status` can report is in
+      it.
 
 ## Test plan
 
 - **Automated tests:**
   - `tests/test_dashboard_ntfy.py` (`pytestmark = pytest.mark.fast`): the watcher channel against
     a stub HTTP server on loopback, with the injected clock (off without `channel.json`, hold,
-    repeat, grouping, Web Push off, retry, priority, `click` cases, message cap); setup, remove
-    and `test` through `CliRunner` with a fake command runner, a fake download (a small local
-    archive) and a fake `tailscale` answer (refusals, decline, `--dry-run`, checksum mismatch,
-    config and unit content, re-run); `status` output; no secret in any output, argv or file
-    other than `publisher.token`. No test touches the real user's systemd.
+    repeat, grouping, Web Push off, retry, priority, `click` cases, message cap); `enroll`,
+    `phone`, `remove`, `test` and `status` through `CliRunner` with a fake `systemd-creds` and an
+    injected address check (each refusal, replacement, a failed step keeping the old enrollment);
+    no secret in any output, argv, child environment or file. No test touches the real user's
+    systemd or enrollment.
+  - `tests/test_dashboard_ntfy_docs.py` (`pytestmark = pytest.mark.fast`): the guide's commands,
+    options, sections and `status` problems.
   - `tests/test_dashboard_ntfy_page.py` (`pytestmark = pytest.mark.fast`): the `#/q/<id>` route
     in the page's JS under node, for an open and a gone question.
   - `tests/test_dashboard_ntfy_e2e.py` (`pytestmark = pytest.mark.integration`): a real
-    `ntfy serve` on loopback with the generated config, users and token made by the setup
-    functions; the four permission cases; one watcher pass whose message is read back as `phone`
-    (`/nightwright/json?poll=1`) with its title, priority and `click`. The binary is
-    `NW_TEST_NTFY`, else `ntfy` on `PATH`; the module skips only without one.
+    `ntfy serve` on loopback with the script's config, users and key; the permission cases; one
+    watcher pass whose message is read back as `phone` (`/nw-alerts/json?poll=1`) with its title,
+    priority and `click`. The binary is `NW_TEST_NTFY`, else `ntfy` on `PATH`; the module skips
+    only without one.
+  - The server script runs in a test with stand-ins for `ntfy`, `tailscale`, `systemctl` and
+    `firewall-cmd`: first run, re-run, `--new-key`, `--new-phone-password`, a server on a wildcard
+    address, and one that accepts anonymous messages. `bash -n` passes.
   - `python3 tools/test_tiers.py --check` exits 0.
-- **Manual verification:** the implementer fetches the pinned release into a temporary directory
-  with the setup module's download function (which checks the SHA-256), runs the end-to-end file
-  with `NW_TEST_NTFY` set to it, and records version, checksums and result under `### Test
-  record`. A skipped end-to-end run does not satisfy this.
+- **Manual verification:** the implementer fetches the ntfy release into a temporary directory,
+  compares it with the release's published checksum, runs the end-to-end file with `NW_TEST_NTFY`
+  set to it, runs one real `systemd-creds --user` encrypt and decrypt with a dummy value, and
+  records versions and results under `### Test record`. A skipped end-to-end run does not satisfy
+  this. No agent uses the human's real server, key or passwords.
 - **Regression guard:** `tests/test_dashboard_notify.py` and `tests/test_dashboard_push.py`, and
   the project's gates pass.
 
-### Test record (2026-12-28)
-
-`tests/test_dashboard_ntfy.py`, `tests/test_dashboard_ntfy_page.py` and
-`tests/test_dashboard_ntfy_e2e.py` (with the real server) passed: 56 tests.
-`tests/test_dashboard_notify.py` and `tests/test_dashboard_push.py` passed.
-`python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests
-were left to gating.
-
-Manual verification: `ntfy_setup.download` fetched ntfy 2.40.0 for x86_64 into a temporary
-directory and checked SHA-256
-`bd35242484a6603988a1cde2a456275b7d28dabdf1ae2d87ef95e9bdc9555879`; the end-to-end file passed
-with `NW_TEST_NTFY` set to that binary (not skipped). The aarch64 checksum
-`0285621249b7e2539a7d0df96c34c73cc324dd7bbba2bb188883077832e37df8` is the digest GitHub's release
-API reports; that archive was not downloaded. `systemd-analyze --user verify` accepted the
-generated unit. Not exercised: `setup` against this computer's real systemd and tailnet address,
-and a phone.
-
-- AC1: `test_dashboard_ntfy.py::test_without_a_channel_nothing_is_sent_and_status_says_so`,
-  `::test_status_shows_the_channel_and_its_problems`
-- AC2: `::test_declined_or_dry_run_changes_nothing`, `::test_preflight_refusals_exit_2_and_change_nothing`,
-  `::test_checksum_mismatch_installs_nothing`, `::test_setup_installs_the_server_users_and_channel`
-- AC3: `::test_setup_installs_the_server_users_and_channel`,
-  `::test_setup_names_the_linger_command_without_running_it`
-- AC4: `test_dashboard_ntfy_e2e.py::test_permissions_and_one_watcher_pass_read_back_as_the_phone`
-- AC5: `test_dashboard_ntfy.py::test_setup_installs_the_server_users_and_channel`,
-  `::test_a_failed_step_exits_1_names_it_and_leaves_the_channel_off`,
-  `::test_a_failed_send_is_not_marked_sent_and_is_retried`, `::test_status_shows_the_channel_and_its_problems`
-- AC6: `::test_hold_grouping_priority_repeat_and_click_with_web_push_off`,
-  `::test_a_failed_send_is_not_marked_sent_and_is_retried`
-- AC7: `::test_hold_grouping_priority_repeat_and_click_with_web_push_off`,
-  `::test_stuck_alone_has_the_stuck_title_and_priority_5`
-- AC8: `::test_click_and_message_cap`, `::test_no_click_without_a_listening_tailnet_listener`,
-  all of `test_dashboard_ntfy_page.py`
-- AC9: `test_dashboard_ntfy.py::test_the_test_command`, `::test_status_shows_the_channel_and_its_problems`,
-  `::test_remove`, `::test_remove_reports_a_failed_systemctl_and_still_removes`
-
-### As shipped
-
-- ntfy 2.40.0. Its `user`, `access` and `token` commands work without a terminal
-  (`NTFY_PASSWORD`), so no `auth-users` provisioning is used. They need the server to have started
-  once, which setup's order already does.
-- `click` is built on the `url` of the `tailnet` item (state `listening`) in `server.json`'s
-  `listeners`, never the top-level `url`. A single undecided-park stuck item also opens its
-  campaign.
-- A message is cut at 4000 bytes and sent as unescaped JSON: ntfy refuses a longer one unless
-  attachments are on.
-- `#/q/<id>`: a restored or held snapshot that lacks the question waits for the next one before
-  saying "No longer applicable". A preview with nothing on the page to stand by is centered in the
-  window.
-- `status` also reports a problem when the computer has no tailnet address at all.
-- Setup's notices (linger command, dashboard not running) are printed as designed, and
-  `docs/WORKFLOW.md` documents the commands, phone steps and priorities.
-
 ## Rollout / migration
 
-1. Nothing changes until the human runs `nw dashboard ntfy setup`. No data migration.
+1. Nothing changes until the human enrolls. No data migration.
 2. The dashboard restarts itself on the new code.
-3. On the phone: the steps setup prints. `nw dashboard ntfy test` shows whether delivery works,
+3. The human re-runs the new script on their server (it replaces the `nw` password and shows a
+   key), then `nw dashboard ntfy enroll`. `nw dashboard ntfy test` shows whether delivery works,
    for example with the screen off or on mobile data over Tailscale. Nothing waits on it.
 
 ## Split remainders
@@ -321,11 +300,11 @@ None.
 
 ## Definition of done
 
-- [x] Acceptance criteria all met.
-- [x] Test plan executed; automated tests pass.
-- [x] No regressions.
-- [x] Spec body updated to match what shipped.
-- [x] `docs/LEDGER.md` updated (status + date).
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
