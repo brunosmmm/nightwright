@@ -74,8 +74,17 @@ picture: none
 
 ### The decision (`redmain.step`)
 
-The checks for a fix in flight, a pending fix and `awaiting_refresh` stay as they are. Then, with
-repair off:
+The check for a fix in flight stays as it is. With repair on, the checks for a pending fix and
+`awaiting_refresh` do too. With repair off:
+
+- A pending fix that can still be marked failed (merged with a `merged_sha`, or parked with an
+  automatic resume) returns `none` and files no escalation, whatever the episode's age. The
+  escalation follows once the fix is failed.
+- A handed-off pull request fix (merged without a `merged_sha`) escalates after `escalate_after_s`
+  as today, with the pull request text below.
+- `awaiting_refresh` stays as it is.
+
+Then, with repair off:
 
 - `repair_once` set in `red.json`: `open_fixforward`, reason `one-time repair`, whatever the
   attempt count is. The usage-exhausted wait still applies.
@@ -83,8 +92,8 @@ repair off:
 - Else: `none`.
 
 This holds for sentinel and cadence episodes. Every escalation filed while repair is off uses the
-repair-off text below, including the ones `step` files after `escalate_after_s` for a pending or
-unconfirmed red.
+repair-off text below, including the one `step` files after `escalate_after_s` for an unconfirmed
+red.
 
 With repair on the flow is as today, with `undo` in place of the global `revert` for localizing and
 reverting.
@@ -103,14 +112,24 @@ is opened.
 - Facts: the failing tests, the fix campaigns so far, and the setting that turns repair on
   (`agentic.red_main.projects.<project>.repair`).
 - Options: (1) repair it once: `nw queue sentinel resume-fix --project <project> --yes`;
-  (2) fix or revert it by hand (`nw queue merge <name> --fixes-red`), naming the newest suspect
-  merge; (3) accept red for now: `nw queue sentinel clear --project <project>`.
+  (2) I will fix or revert it by hand (`nw queue merge <name> --fixes-red`), naming the newest
+  suspect merge; (3) accept red for now: `nw queue sentinel clear --project <project>`.
+- For a handed-off pull request fix, the question says that automatic repair is off and that the
+  fix's pull request awaits a merge, in place of `so nobody is working on it`. Option 1 is left out.
 - Topic `scope` and no recommendation, so only the human answers it and it never times out into a
   repair. With repair on, the record stays as today (recommendation 1, `recovery`).
 
-`red.json` gains `escalation_repair_off`, true for such an escalation. When repair is on for a
-project whose open episode has one, the next tick withdraws it and clears both fields, so the
-normal flow can escalate again later.
+`red.json` gains `escalation_repair_off`, true for such an escalation and absent or false for any
+other. An escalation filed under the other setting does not stay:
+
+- With repair off, an open episode whose `escalation` is set without `escalation_repair_off` (filed
+  while repair was on, or before this change) has that record withdrawn by the next tick if it is
+  still open, and `escalation` cleared, so `step` files the repair-off one.
+- With repair on, an open episode whose escalation has `escalation_repair_off` has it withdrawn in
+  the same way, and both fields cleared, so the normal flow can escalate again later.
+
+A new `redmain.sync_escalation` does this. `queue._red_main_step` calls it for each open episode
+before `step`, whether or not a fix is in flight.
 
 ### One-time repair
 
@@ -143,6 +162,14 @@ The command's output and help say which of the two it did. `repair_once` and
 the default and the one-time repair. Shipped skill text that says a red main is repaired
 automatically says that this needs the project's `repair` switch.
 
+With repair off for a project, the conductor neither fixes its red main through a sub-agent nor runs
+`resume-fix` unless the human answered so. This includes a recommendation that timed out before the
+record was withdrawn. `skills/nw-conduct/SKILL.md` (the `red_main` rows, `escalation.red_main`, the
+`--fixes-red` sentence and the late-order rows) and the `red_main` and `merge_held` actions in
+`agentic/order_late.py` say this. A late order for such a red is recorded with `nw order act` as
+waiting for the human, without `--queue-owns`. A human's or steward's own `--fixes-red` request is
+unchanged.
+
 ## Alternatives considered
 
 - **The switch in the project's `.nw/project.yaml`** — a cloned repository could then turn repair on
@@ -162,18 +189,25 @@ automatically says that this needs the project's `repair` switch.
 - [ ] Undo runs only with `repair: true` and `revert: true` for the project, and never with a global
       `revert: false`.
 - [ ] A value of the wrong type turns nothing on.
-- [ ] With repair off, one escalation is filed per episode. It says repair is off and nobody is
-      working on it, does not say fixing is exhausted, offers the one-time repair, and is
-      human-only, so it is never auto-applied.
+- [ ] With repair off, at most one escalation is open per episode, and a new one follows only a
+      failed one-time repair or a change of the setting. It says repair is off and nobody is working
+      on it, does not say fixing is exhausted, offers the one-time repair, and is human-only, so it
+      is never auto-applied.
+- [ ] With repair off, a merged fix that awaits its run files no escalation, however old the episode
+      is; a later red run of it files the failure escalation. A handed-off pull request fix
+      escalates after `escalate_after_s`, saying the pull request awaits a merge and not that nobody
+      is working on it.
 - [ ] `resume-fix --yes` with repair off opens exactly one fix campaign; if it fails, no second one
       opens and a new escalation says so. No undo follows.
-- [ ] Turning repair on during an open episode withdraws the repair-off escalation and starts the
-      normal flow.
+- [ ] Turning repair on or off during an open episode withdraws the escalation filed under the other
+      setting, one filed before this change included. No escalation with a recommendation stays open
+      for a project with repair off, and with repair on the normal flow starts.
 - [ ] With repair off and nothing working on it, the merge hold reason, the dashboard's main status
       and its Main panel say `nobody is working on it`; with a fix in flight they do not.
 - [ ] On a 390 px wide dashboard the added text causes no sideways scrolling.
 - [ ] `agentic.red_main.enabled: false` behaves as before.
-- [ ] The documentation states the default and how to turn repair on.
+- [ ] The documentation states the default and how to turn repair on, and the shipped conductor
+      instructions say not to repair a project with repair off.
 
 ## Test plan
 
@@ -181,12 +215,18 @@ automatically says that this needs the project's `repair` switch.
   `pytestmark = pytest.mark.fast`, on temporary repositories and an isolated data directory:
   - `repair_for` with no entry, each switch, wrong types and the global veto;
   - `step` and the tick for two red projects, one with repair on, for a sentinel and a cadence red;
-  - the repair-off escalation: text, options, human-only, one per episode, also for a pending and an
-    unconfirmed red;
+  - the repair-off escalation: text, options, human-only, at most one open per episode, also for an
+    unconfirmed red and a handed-off pull request fix;
   - the one-time repair: dry run, one campaign, its failure, the new escalation, no undo;
-  - repair turned on and off during an episode;
+  - a one-time fix that merges on an episode older than `escalate_after_s` files nothing until its
+    run is red, then files the failure escalation;
+  - repair turned on and off during an episode, including an open record with a recommendation and
+    no `escalation_repair_off`;
   - `hold_cause` and the `_main_red` rows, with and without a fix or a `--fixes-red` merge;
   - `enabled: false`.
+- **Conductor instructions:** `tests/test_order_late.py` asserts that the `red_main` and
+  `merge_held` actions name the repair-off rule, and `tests/test_skills.py` that the conductor skill
+  does.
 - **Dashboard:** `tests/test_dashboard_layout.py` gains a case at 390 and 1280 px with a repair-off
   red: the strip and the Main panel show the text and nothing scrolls sideways.
   `tests/test_dashboard_home_data.py` covers the row field if it asserts the `main` rows.
@@ -195,7 +235,7 @@ automatically says that this needs the project's `repair` switch.
   `tests/test_agentic_reexec.py`, `tests/test_campaign_limit_integration.py`,
   `tests/test_daily_main_check.py`, `tests/test_order_actions.py`,
   `tests/test_order_provenance.py`, `tests/test_thrash_brakes.py` and `tests/test_skills.py`.
-  These files, the new one and the two dashboard files pass.
+  These files, the new one, `tests/test_order_late.py` and the two dashboard files pass.
 - **Tier check:** `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none before merge.
 - **Regression guard:** the project's gates pass.
