@@ -6781,3 +6781,145 @@ test("SPEC-0809 a refused Undo shows on its row", async () => {
   await settled(t);
   assert.ok(t.cls("h-pv", "sug")[0].textContent.includes("already started"));
 });
+
+// ---- SPEC-0816: a parked item on the main page ----
+
+const NOTE = "decision wait (park-wait): waits for the merge of SPEC-9\nsecond line";
+const parkedItem = (campaign, over = {}) => item(campaign, { state: "PARKED", activity: null, cost_usd: 0,
+  waits_for_text: "the merge of SPEC-9", progress: prog({ attempts: [att(1)] }),
+  park: { reason: "rebase_conflict", detail: "conflict in x", decision: { text: NOTE } }, ...over });
+const busyItems = (n) => Array.from({ length: n }, (_, i) => item("N" + i, { cost_usd: 5, created_at: at(5000),
+  progress: prog({ attempts: [back(1, 50), att(2)] }) }));
+const cardIds = (t) => t.cls("h-body", "it").map((e) => e.attrs["data-pv"]);
+const spans = (node, ...classes) => node.find((e) => classes.every((c) => e.classList.contains(c)));
+const occurrences = (text, words) => text.split(words).length - 1;
+
+function assertParkedCard(t, id) {
+  const k = t.trigger("item:" + id);
+  for (const c of ["it", "pk", "parked"]) assert.ok(k.classList.contains(c), c + " in " + k.classList.toString());
+  assert.deepEqual(spans(k, "st", "wt").map((e) => e.textContent), ["Parked, waits for the merge of SPEC-9"]);
+  assert.deepEqual(spans(k, "el", "wt").filter((e) => !e.classList.contains("st")).map((e) => e.textContent),
+    ["waits for the merge of SPEC-9"]);
+  assert.ok(!k.textContent.includes("Between steps") && !k.textContent.includes("second line"), k.textContent);
+  assert.ok(k.textContent.includes("$0.00") && k.textContent.includes("of $15"), "cost and cap stay");
+  assert.equal(spans(k, "gauge").length, k.classList.contains("L") ? 1 : 0, "no run gauge; L keeps the cost one");
+  assert.equal(spans(k, "steps")[0].find((e) => e.tag === "u" && e.classList.contains("c")).length, 1, "the dot the rule colors");
+  return k;
+}
+
+test("SPEC-0816 one conductor-owned park: amber line, amber card with its reason, first in the grid", async () => {
+  const t = await homePage(hsnap({ active: [item("A", { created_at: at(5000) })], conductor_handling: [parkedItem("K")] }));
+  assert.equal(t.text("reason"), "1 parked");
+  const line = HOME.homeView(hsnap({ conductor_handling: [parkedItem("K")] })).trouble;
+  assert.deepEqual([line.dot, line.msg], ["w", "1 parked"]);
+  assert.deepEqual(cardIds(t), ["item:K", "item:A"]);
+  assertParkedCard(t, "K");
+  const a = t.trigger("item:A");
+  assert.ok(!a.classList.contains("pk") && !a.classList.contains("parked") && !spans(a, "wt").length);
+  assert.ok(a.textContent.includes("Implementer"), "a running card keeps its run line");
+});
+
+test("SPEC-0816 the drawn parked card at densities L, M and S", async () => {
+  const body = (n) => hsnap({ active: busyItems(n), conductor_handling: [parkedItem("K")] });
+  const large = await homePage(hsnap({ conductor_handling: [parkedItem("K")] }));
+  assert.ok(assertParkedCard(large, "K").classList.contains("L"));
+  const phone = await homePage(body(1), 390, 800);
+  const m = assertParkedCard(phone, "K");
+  assert.ok(!m.classList.contains("L") && m.textContent.includes("The spec was accepted"), "M has its third line");
+  assert.equal(HOME.gridLayout(21, 1280, 800, false, false).density, "S");
+  const small = await homePage(body(20));
+  const s = assertParkedCard(small, "K");
+  assert.ok(!s.classList.contains("L") && !s.textContent.includes("The spec was accepted"), "S has no third line");
+  assert.equal(s.children.length, m.children.length - 1);
+});
+
+test("SPEC-0816 troubleModel: parks by owner, a pending request, a red state and no park", () => {
+  const line = (over, conn = "ok") => {
+    const t = HOME.homeView(hsnap(over), { conn }).trouble;
+    return [t.dot, t.msg];
+  };
+  const mine = { escalations: [], parks: [{ campaign: "H", park: { reason: "budget_cap" } }] };
+  const down = { ...hsnap().health, runner: { lease: { held: false } } };
+  assert.deepEqual(line({ inbox: mine, conductor_handling: [parkedItem("K")] }), ["w", "1 need you, 1 parked"]);
+  assert.deepEqual(line({ inbox: mine }), ["w", "1 need you"], "a human-owned park is not counted twice");
+  assert.deepEqual(line({ conductor_handling: [parkedItem("K"), parkedItem("J")] }), ["w", "2 parked"]);
+  assert.deepEqual(line({ active: [item("A")], conductor_handling: [item("A", { state: "IMPLEMENTING" })] }), ["w", "1 parked"]);
+  assert.deepEqual(line({ health: down, conductor_handling: [parkedItem("K")] }), ["r", "runner down, 1 parked"]);
+  assert.deepEqual(line({ conductor_handling: [parkedItem("K")] }, "stale"), ["g", "stale"]);
+  assert.deepEqual(line({}), ["ok", "all good"]);
+  assert.deepEqual(line({ conductor_handling: { error: "x" } }), ["w", "1 section in error"]);
+});
+
+test("SPEC-0816 homeView: parked, running, waiting, oldest first; a pending request stays running", async () => {
+  const body = hsnap({ active: [item("A2", { created_at: at(100) }), item("A1", { created_at: at(700) })],
+    waiting: [item("W", { state: "WAITING", created_at: at(9000) })],
+    conductor_handling: [parkedItem("K2", { created_at: at(200) }), parkedItem("K1", { created_at: at(8000) }),
+      item("A1", { created_at: at(700) }), parkedItem("W", { created_at: at(9000) })] });
+  const view = HOME.homeView(body);
+  assert.deepEqual(view.cards.map((c) => [c.campaign, c.kind]),
+    [["K1", "conductor"], ["K2", "conductor"], ["A1", "active"], ["A2", "active"], ["W", "waiting"]]);
+  const t = await homePage(body);
+  assert.deepEqual(cardIds(t), ["item:K1", "item:K2", "item:A1", "item:A2", "item:W"]);
+  const a = t.trigger("item:A1");
+  assert.ok(!a.classList.contains("parked") && !a.classList.contains("pk"), a.classList.toString());
+});
+
+test("SPEC-0816 cardModel: the reason line's three sources, its prefix, several lines and the detail", () => {
+  const park = (p, over = {}) => {
+    const m = card({ park: p, ...over }, "conductor");
+    return [m.parkText, m.parkDetail];
+  };
+  assert.deepEqual(park({ decision: { text: NOTE }, detail: "conflict in x", reason: "r" }),
+    ["waits for the merge of SPEC-9", "conflict in x"]);
+  assert.deepEqual(park({ decision: { text: "\n  a plain note \nmore" }, detail: "d" }), ["a plain note", "d"]);
+  assert.deepEqual(park({ decision: { text: "a decision wait (r): inside" } }), ["a decision wait (r): inside", null]);
+  assert.deepEqual(park({ decision: { text: "decision wait (r): " }, detail: "only detail" }), ["only detail", null]);
+  assert.deepEqual(park({ detail: "first\nsecond", reason: "r" }), ["first", "first\nsecond"]);
+  assert.deepEqual(park({ detail: "", reason: "loop_exhausted" }), ["Loop exhausted", null]);
+  assert.deepEqual(park({}, { progress: prog({ park_reason: "budget_cap" }) }), ["Budget cap", null]);
+  assert.deepEqual(park(undefined), ["Parked", null]);
+  assert.deepEqual([card({}).parkText, card({}).parkDetail], [null, null]);
+});
+
+test("SPEC-0816 the parked card's preview: the reason in full and, when different, the detail", async () => {
+  const long = "waits for " + "a very long reason ".repeat(20).trim();
+  const t = await homePage(hsnap({ conductor_handling: [
+    parkedItem("K", { park: { detail: "conflict in x\nand y", decision: { text: "decision wait (r): " + long } } }),
+    parkedItem("J", { park: { detail: "out of loops" } })] }));
+  t.trigger("item:K").click();
+  assert.ok(t.text("h-pv").includes("Parked" + long + "conflict in x\nand y"), t.text("h-pv"));
+  t.trigger("item:J").click();
+  assert.ok(t.text("h-pv").includes("Parkedout of loops"), t.text("h-pv"));
+  assert.equal(occurrences(t.text("h-pv"), "out of loops"), 1, "the same words once");
+});
+
+test("SPEC-0816 a small window folds running cards, never a parked one", async () => {
+  const t = await homePage(hsnap({ active: busyItems(40), conductor_handling: [parkedItem("K"), parkedItem("J")] }));
+  assert.deepEqual(cardIds(t).slice(0, 2), ["item:K", "item:J"]);
+  const inGrid = cardIds(t).length, folded = 42 - inGrid;
+  assert.ok(folded > 0);
+  assert.ok(t.text("h-body").includes(`+ ${folded} more runningthose sent back least`), t.text("h-body"));
+  t.trigger("list:cards").click();
+  const listed = t.find("h-pv", (e) => e.attrs["data-pv"] !== undefined).map((e) => e.attrs["data-pv"]);
+  assert.equal(listed.length, folded);
+  assert.ok(listed.every((k) => k.startsWith("item:N")), listed.join());
+});
+
+test("SPEC-0816 foldCalm and the page: parked cards over capacity are all drawn, with no tile", async () => {
+  const c = [{ campaign: "p", kind: "conductor", backs: 0, cost: 0 }, { campaign: "a", kind: "active", backs: 3, cost: 9 },
+    { campaign: "w", kind: "waiting", backs: 1, cost: 1 }];
+  const ids = (split) => split.map((x) => x.map((y) => y.campaign));
+  assert.deepEqual(ids(HOME.foldCalm(c, 1)), [["p", "a"], ["w"]]);
+  assert.deepEqual(ids(HOME.foldCalm(c, 3)), [["p"], ["w", "a"]]);
+  assert.deepEqual(ids(HOME.foldCalm([c[0]], 1)), [["p"], []]);
+
+  const parks = Array.from({ length: 40 }, (_, i) => parkedItem("K" + i));
+  assert.ok(HOME.gridLayout(40, 1280, 800, false, false).folded > 0, "they do not all fit");
+  const only = await homePage(hsnap({ conductor_handling: parks }));
+  assert.equal(cardIds(only).length, 40);
+  assert.ok(!only.text("h-body").includes("more running") && !only.trigger("list:cards"));
+
+  const mixed = await homePage(hsnap({ active: busyItems(3), conductor_handling: parks }));
+  assert.equal(cardIds(mixed).length, 40, "every parked card, no running one");
+  assert.ok(mixed.text("h-body").includes("+ 3 more running"), mixed.text("h-body"));
+});

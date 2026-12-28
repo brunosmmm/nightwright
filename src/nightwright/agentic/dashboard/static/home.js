@@ -104,6 +104,9 @@ function troubleModel(snap, conn, needs) {
   if (red.length && !rechecking) bad.push("main red");
   if (rechecking) warn.push("main re-checking");
   if (needs) warn.push(needs + " need you");
+  /* SPEC-0816: parks as the shared header counts them (SPEC-0618) */
+  var parks = list(snap.conductor_handling).length;
+  if (parks) warn.push(parks + " parked");
   if (runner && runner.draining) warn.push("draining");
   if (runner && runner.runner_code && runner.runner_code.stale) warn.push("stale code");
   if (errors) warn.push(counted(errors, "section") + " in error");
@@ -136,6 +139,15 @@ function heldShare(projects) {
   return work + held ? Math.round(held / (work + held) * 100) : 0;
 }
 
+/* SPEC-0816: why a row is parked, in one line: the latest note, else the detail, else the reason */
+function parkLine(park, reason) {
+  function first(s) {
+    return String(s || "").split("\n").map(function (l) { return l.trim(); }).filter(Boolean)[0] || "";
+  }
+  var note = String((park.decision || {}).text || "").replace(/^decision [\w-]+ \([^)]*\): /, "");
+  return first(note) || first(park.detail) || first(cap(String(reason || "parked").replace(/_/g, " ")));
+}
+
 /* what one row of the grid says; `kind` is "active", "waiting" or "conductor" */
 function cardModel(row, kind, ctx) {
   ctx = ctx || {};
@@ -150,7 +162,7 @@ function cardModel(row, kind, ctx) {
   var red = list(ctx.red).filter(function (r) { return r.project === row.project; })[0];
   var held = kind === "active" && !!red && at === "close" && red.fix_campaign !== row.campaign;
   var nth = att.length ? (ORD[att.length] || att.length + "th") + " attempt" : "";
-  var short, long, parkText = null, waitText = null;
+  var short, long, parkText = null, parkDetail = null, waitText = null;
   if (kind === "waiting") {
     short = long = "Waiting";
     waitText = row.wait_text ? cap(row.wait_text) : "Waiting";
@@ -158,8 +170,8 @@ function cardModel(row, kind, ctx) {
     var park = row.park || {};
     short = long = (row.waits_for_text ? "Parked, waits for " + row.waits_for_text : "Parked, the conductor has it") +
       (park.overdue ? ", overdue" : "");
-    parkText = park.detail || (park.decision && park.decision.text) ||
-      cap(String(park.reason || p.park_reason || "parked").replace(/_/g, " "));
+    parkText = parkLine(park, park.reason || p.park_reason);
+    parkDetail = park.detail && park.detail !== parkText ? park.detail : null;
   } else {
     var head = row.state === "OPENING" ? "Opening" : row.state === "DIVERGENCE_TRIAGE" ? "Triage" : cap(verb);
     short = ctx.dead ? "Frozen: " + verb : held ? "Held, main is red" : head;
@@ -213,6 +225,7 @@ function cardModel(row, kind, ctx) {
     hold: kind === "conductor" ? null : row.hold || null,
     stages: list(p.stages), at: at, attempts: att, pass: p.pass_score || 80, backs: n,
     sentWords: words, rounds: rounds, left: left, now: now, waitText: waitText, parkText: parkText,
+    parkDetail: parkDetail,
     model: run && run.model ? String(run.model).replace("claude-", "") +
       (run.effort ? ", " + run.effort + " effort" : "") + ", run " + run.run_id : null,
     cost: num(row.cost_usd) || 0, cap: num(row.cap_usd), runs: row.runs || 0,
@@ -222,7 +235,8 @@ function cardModel(row, kind, ctx) {
   };
 }
 
-/* active, then waiting, then conductor-parked, one card a campaign, oldest first in each */
+/* one card a campaign (`active` and `waiting` keep theirs), oldest first in each; SPEC-0816:
+   conductor-parked, then active, then waiting */
 function cardsOf(snap, ctx) {
   var seen = {}, out = [];
   [["active", "active"], ["waiting", "waiting"], ["conductor_handling", "conductor"]].forEach(function (s) {
@@ -233,7 +247,8 @@ function cardsOf(snap, ctx) {
         out.push(cardModel(r, s[1], ctx));
       });
   });
-  return out;
+  function parked(c) { return c.kind === "conductor"; }
+  return out.filter(parked).concat(out.filter(function (c) { return !parked(c); }));
 }
 
 /* SPEC-0692: the key of `identity.refs` that names the current row `it`: by campaign id, idea id,
@@ -337,9 +352,11 @@ function homeView(snap, opts) {
 
 /* ---- layout (the mockup's render() and dock()) ---- */
 
-/* the `k` sent back least (ties: cheapest) leave the grid; order is kept */
+/* the `k` sent back least (ties: cheapest) leave the grid; order is kept. SPEC-0816: a parked card
+   never leaves */
 function foldCalm(cards, k) {
-  var calm = cards.slice().sort(function (a, b) { return a.backs - b.backs || a.cost - b.cost; }).slice(0, k);
+  var calm = cards.filter(function (c) { return c.kind !== "conductor"; })
+    .sort(function (a, b) { return a.backs - b.backs || a.cost - b.cost; }).slice(0, k);
   return [cards.filter(function (c) { return calm.indexOf(c) < 0; }), calm];
 }
 
@@ -1054,7 +1071,10 @@ function createHome(h) {
                  el("div", "r", [el("b", "el", m.now.who), el("span", "g", nowGauge(m.now, "t wide")),
                                  nowText(m.now, "sm nw1")]));
         if (m.model) out.push(el("div", "sm mu", m.model));
-      } else out.push(h4(c.kind === "waiting" ? "Waiting for" : "Parked"), el("div", "", m.wait));
+      } else {
+        out.push(h4(c.kind === "waiting" ? "Waiting for" : "Parked"), el("div", "", m.wait),
+                 c.parkDetail ? el("div", "sm pre", c.parkDetail) : null);
+      }
       out = out.concat(landNodes(c.forecast, c.project), timeNodes(c.time));
       out.push(h4("Cost"), costRow(c), h4("Last moves"));
       m.moves.forEach(function (x) {
@@ -1453,7 +1473,9 @@ function createHome(h) {
   }
 
   function card(c, d) {
-    var cls = "it" + (d === "L" ? " L" : "") + (c.hold ? " pk" : "") + (c.kind !== "active" ? " still" : "");
+    var parked = c.kind === "conductor";      /* SPEC-0816: amber, with the reason as the run line */
+    var cls = "it" + (d === "L" ? " L" : "") + (c.hold || parked ? " pk" : "") + (parked ? " parked" : "") +
+      (c.kind !== "active" ? " still" : "");
     var sent = c.backs ? el("span", "rp nw1", "\u21a9 " + c.backs) : null;
     var tag = c.hold ? el("span", "wt nw1", "\u2016 parks " + (d === "L" ? "after this step" : "next")) : null;
     var third = c.why;
@@ -1465,24 +1487,26 @@ function createHome(h) {
       return trig(cls, c.key, [
         el("span", "r hd", who(c.identity, c.id).concat([plainProject(c, "mu sm nw1"), el("span", "el", c.title),
                          aged("sp mu sm nw1", c.stateAge, "", " in this state")])),
-        el("span", "r", [el("span", "st", c.sayLong), words]),
+        el("span", "r", [el("span", parked ? "st wt" : "st", c.sayLong), words]),
         time ? el("span", "r sm", [el("span", "el mu", c.hold ? tag : third), el("span", "sp mu nw1", "lands " + time)]) :
           el("span", "el sm mu", c.hold ? tag : third),
         el("span", "trk", [c.backs ? bars(ended, c.pass, { h: 26, w: 18, lab: true, max: width() < 1400 && view.cards.length > 1 ? 3 : 4 }) : null,
                            el("span", "box", steps(c, true))]),
-        el("span", "r sm", [el("b", "el", c.now.who), nowGauge(c.now, "t"), nowText(c.now, "mu nw1"),
+        el("span", "r sm", (parked ? [el("span", "el wt", c.parkText)] :
+          [el("b", "el", c.now.who), nowGauge(c.now, "t"), nowText(c.now, "mu nw1")]).concat([
           el("span", "sp mu nw1", c.behind.length ? c.behind.length + " queued behind it" : ""),
-          el("b", "", usd(c.cost)), costGauge(c), el("span", "mu", capText(c))])]);
+          el("b", "", usd(c.cost)), costGauge(c), el("span", "mu", capText(c))]))]);
     }
     var line = d === "M" ? [third, c.behind.length ? c.behind.length + " queued behind it" : ""].filter(Boolean).join(", ") : null;
     return trig(cls, c.key, [
       el("span", "r sm hd", who(c.identity, c.id).concat([plainProject(c, "mu el"), aged("sp mu nw1", c.stateAge)])),
       el("span", "el full", c.title),
-      el("span", "r", [el("span", "st el", c.say), el("span", "sp sm nw1", [sent, " ", c.hold ? tag :
+      el("span", "r", [el("span", parked ? "st el wt" : "st el", c.say), el("span", "sp sm nw1", [sent, " ", c.hold ? tag :
         c.left === null ? null : el("span", "mu", counted(c.left, "fix", "fixes") + " left")])]),
       d !== "M" ? null : time ? el("span", "r sm mu full", [el("span", "el", line), el("span", "sp nw1", "lands " + time)]) :
         el("span", "el sm mu full", line),
-      el("span", "r sm", [el("span", "el", c.now.who), el("span", "sp"), nowGauge(c.now, "t"), nowText(c.now, "mu nw1")]),
+      el("span", "r sm", parked ? el("span", "el wt", c.parkText) :
+        [el("span", "el", c.now.who), el("span", "sp"), nowGauge(c.now, "t"), nowText(c.now, "mu nw1")]),
       el("span", "r sm", [steps(c), el("span", "sp"), el("b", "", usd(c.cost)), el("span", "mu nw1", capText(c))])]);
   }
 

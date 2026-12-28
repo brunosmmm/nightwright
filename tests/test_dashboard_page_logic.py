@@ -323,3 +323,8 @@ def test_map_view_under_node():
     r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / "map_view.test.js")], cwd=ROOT,
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, f"node --test map_view.test.js failed:\n{r.stdout}\n{r.stderr}"
+
+
+def test_a_parked_cards_current_step_dot_is_amber():
+    """SPEC-0816: the running card's dot is `--c-ok`; the parked one takes `--c-wait`."""
+    assert declared("body.home .it.parked .steps u.c") == {"border-color": "var(--c-wait)"}

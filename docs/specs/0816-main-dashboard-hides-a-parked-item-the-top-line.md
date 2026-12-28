@@ -2,7 +2,7 @@
 id: SPEC-0816
 title: "Main dashboard shows a parked item: top line, card, order and fold"
 short_title: "Parked items show on the main page"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -131,24 +131,24 @@ words. When the parked cards alone do not fit, the grid holds them all and `#mai
 
 ## Acceptance criteria
 
-- [ ] AC1: With a healthy runner and conductor and one conductor-owned park, the main page's top
+- [x] AC1: With a healthy runner and conductor and one conductor-owned park, the main page's top
       line reads "1 parked" with the amber dot, not "all good".
-- [ ] AC2: With one human-owned park and one conductor-owned park the line reads
+- [x] AC2: With one human-owned park and one conductor-owned park the line reads
       "1 need you, 1 parked"; with a down runner and a park the dot stays red; with no park it is
       as before.
-- [ ] AC3: Parked cards come before running and waiting cards, oldest first among themselves; a
+- [x] AC3: Parked cards come before running and waiting cards, oldest first among themselves; a
       running campaign with a pending park request is one running card.
-- [ ] AC4: A parked card has the classes `pk` and `parked` and an amber headline that says what it
+- [x] AC4: A parked card has the classes `pk` and `parked` and an amber headline that says what it
       waits for, at densities L, M and S.
-- [ ] AC5: A parked card shows one reason line, chosen as in the Design (latest note without its
+- [x] AC5: A parked card shows one reason line, chosen as in the Design (latest note without its
       `decision …:` prefix, else the park detail, else the reason words), and does not show
       "Between steps".
-- [ ] AC6: The current step dot of a parked card is styled amber by the new `app.css` rule.
-- [ ] AC7: The parked card's preview shows the reason in full and, when different, the park
+- [x] AC6: The current step dot of a parked card is styled amber by the new `app.css` rule.
+- [x] AC7: The parked card's preview shows the reason in full and, when different, the park
       detail.
-- [ ] AC8: When cards are folded, no parked card is folded, even when it has the fewest
+- [x] AC8: When cards are folded, no parked card is folded, even when it has the fewest
       send-backs and the lowest cost; the tile's count and list hold only other cards.
-- [ ] AC9: When all cards that do not fit are parked, every parked card is in the grid and there is
+- [x] AC9: When all cards that do not fit are parked, every parked card is in the grid and there is
       no "more running" tile.
 
 ## Test plan
@@ -173,6 +173,22 @@ words. When the parked cards alone do not fit, the grid holds them all and `#mai
 - **Manual verification:** none.
 - **Regression guard:** the two test files above; the project's gates pass.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_dashboard_page_logic.py tests/test_dashboard_assets.py`: 83 passed.
+- `node --test tests/js/page_logic.test.js`: 131 passed, 0 failed (fixture-only tests skip
+  without the pytest driver, which runs them above).
+- AC1: `tests/js/page_logic.test.js::SPEC-0816 one conductor-owned park: amber line, amber card with its reason, first in the grid`
+- AC2: `…::SPEC-0816 troubleModel: parks by owner, a pending request, a red state and no park`
+- AC3: `…::SPEC-0816 homeView: parked, running, waiting, oldest first; a pending request stays running`
+- AC4, AC5: `…::SPEC-0816 the drawn parked card at densities L, M and S`
+- AC5: `…::SPEC-0816 cardModel: the reason line's three sources, its prefix, several lines and the detail`
+- AC6: `tests/test_dashboard_page_logic.py::test_a_parked_cards_current_step_dot_is_amber`
+- AC7: `…::SPEC-0816 the parked card's preview: the reason in full and, when different, the detail`
+- AC8: `…::SPEC-0816 a small window folds running cards, never a parked one`
+- AC9: `…::SPEC-0816 foldCalm and the page: parked cards over capacity are all drawn, with no tile`
+- The affected tests and the no-regressions run were left to gating.
+
 ## Clock Log
 
 ## Rollout / migration
@@ -185,11 +201,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -963,6 +963,7 @@ body.home .steps u { width: 11px; height: 11px; border-radius: 50%; border: 2px 
 body.home .steps u.d { background: var(--grey); border-color: var(--grey); }
 body.home .steps u.c { width: 15px; height: 15px; border: 4px solid var(--c-ok); background: var(--card); }
 body.home.dead .steps u.c { border-color: var(--grey); }
+body.home .it.parked .steps u.c { border-color: var(--c-wait); }   /* SPEC-0816 */
 body.home .steps s { width: 9px; height: 2px; background: var(--line); flex: none; }
 body.home .steps s.d { background: var(--grey); }
 body.home .steps.lab span { margin: 0 0 0 5px; color: var(--muted); font-size: 13px; }
