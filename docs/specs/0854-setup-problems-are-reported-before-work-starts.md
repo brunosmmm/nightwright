@@ -71,9 +71,14 @@ The error for a run that timed out, failed or returned a bad verdict becomes:
 
     spec review of ID <why>: <reason>. Next: <step> (run folder: <dir>)
 
-- `<reason>`: the last non-empty lines of `result.result_text`, on one line, at most 500
-  characters. When there is no text, the message has no `: <reason>` part. A schema mismatch keeps
-  its own `<why>` and has no reason part.
+- `<reason>`: for a run that timed out, `no result within <timeout_s> s`. Otherwise the last
+  non-empty lines of `result.result_text`; raw stream JSON is never used. `parse_result`
+  (`agentic/runner.py`) puts the tail of stdout there when the stream holds no `result` event, so a
+  line that starts with `{` is dropped (a whole event, or one cut at its end), and so is the first
+  line of a text that fills the whole tail (`_TAIL_CHARS`, an event cut at its start). When that
+  leaves nothing, the last non-empty lines of the run's `stderr.log`, filtered the same way. On one
+  line, at most 500 characters. With neither, the message has no `: <reason>` part. A schema
+  mismatch keeps its own `<why>` and has no reason part.
 - `<step>` when the reason says `claude not found`: "install Claude Code
   (https://docs.anthropic.com/en/docs/claude-code), run `nw doctor`, then `nw spec review ID`".
 - `<step>` otherwise: "run `nw doctor`, then `nw spec review ID` again".
@@ -100,8 +105,9 @@ The remote is `merge.remote`, else `origin`, as in `_open_start`.
 `specmeta.unfinished(text) -> (line, description) | None` finds, outside fenced blocks:
 
 1. what `first_placeholder` finds, at any status;
-2. in `Context`, `Decision`, `Acceptance criteria` or `Test plan`, a paragraph that starts with
-   `<` and a capital letter and ends with `>` and holds a space (a template prompt);
+2. in any section except `Clock Log` and `Definition of done` (whose prompts a finished spec may
+   keep), a paragraph that starts with `<` and a capital letter, ends with `>` and holds a space
+   (a template prompt);
 3. in `Acceptance criteria`, a task bullet whose only text is `…`.
 
 - `export_spec` raises for an unfinished spec, for every scheme, and names the line. The check is
@@ -154,16 +160,19 @@ has one) says that `nw doctor` warns, and `tests/test_get_started_guide_e2e.py` 
 
 - [ ] With no `claude` to be found, `nw spec review` exits non-zero and its message holds
       `claude not found`, the install step, `nw doctor` and the command to repeat.
-- [ ] A review run that fails for another reason, or times out, prints the run's reason when it has
-      one, the next step and the run folder.
+- [ ] A review run that fails for another reason prints the run's reason when it has one, the next
+      step and the run folder; a run that timed out prints `no result within <timeout_s> s` as the
+      reason. The message holds no raw stream JSON, and a failure that wrote only to stderr shows
+      that text.
 - [ ] For a `pr` or `draft-pr` project without its remote, `nw queue add` of a spec id and of an
       idea id is refused, as a dry run and with `--yes`, writes nothing, and names both ways out.
       With the remote, or with `merge.policy: merge`, it is accepted as before.
 - [ ] `nw doctor` reports `project.<Name>.remote` as `fail` for such a project, `ok` when the
       configured remote exists, and emits no such check for a `merge`-policy project.
 - [ ] `nw spec export` refuses a freshly scaffolded outbound spec, and one with a template prompt
-      left in any of the four sections, writing nothing; `--force` exports it with a warning; a
-      finished `draft` spec exports.
+      left in any section except `Clock Log` and `Definition of done`, Design included, writing
+      nothing; `--force` exports it with a warning; a finished `draft` spec exports, and so does a
+      finished spec that keeps the `Clock Log` and `Definition of done` prompts.
 - [ ] `nw spec lint` reports `unfinished` as a warning for a `draft` spec and as an error for an
       `accepted` one, unless `placeholder` already reports that line.
 - [ ] After an edit of the outbox spec, `nw spec export` overwrites nw's unedited copy without
@@ -178,13 +187,15 @@ has one) says that `nw doctor` warns, and `tests/test_get_started_guide_e2e.py` 
 
 - **Automated tests** (all existing modules, which keep their tier markers):
   - `tests/test_spec_review_store.py`: missing `claude` (a `HOME` and `PATH` without it, or a
-    runner returning that result), another failure, a timeout.
+    runner returning that result), another failure, a timeout whose stdout is a cut event stream,
+    a failure that wrote only to stderr.
   - `tests/test_queue_add_links.py`: the remote refusal for spec and idea, dry run and `--yes`;
     accepted with a remote and with the `merge` policy.
   - `tests/test_doctor.py`: `project.<Name>.remote`; prices `warn` and `fail` (update
     `test_exit_codes_warn_only_then_missing_price`).
-  - `tests/test_export.py`: unfinished refusal, `--force`, finished draft; re-export over an
-    unedited copy, an edited body, an edited status, a copy with no hash.
+  - `tests/test_export.py`: unfinished refusal (a leftover Design prompt included), `--force`,
+    finished draft, export with only the `Clock Log` and `Definition of done` prompts left;
+    re-export over an unedited copy, an edited body, an edited status, a copy with no hash.
   - `tests/test_export_schemes.py`: re-export of an owned file and a spliced block, unedited and
     edited.
   - `tests/test_outbox_lint.py`: the `unfinished` severities.
