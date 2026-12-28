@@ -2,9 +2,10 @@
 id: SPEC-0806
 title: Dependency cache for Python virtual environments
 short_title: "Dependency cache for Python venvs"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1952
 parent: SPEC-0552
 kind: feature
