@@ -2,7 +2,7 @@
 id: SPEC-0856
 title: "Automatic repair of a failing main is set per project"
 short_title: "Main repair is set per project"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -183,31 +183,31 @@ unchanged.
 
 ## Acceptance criteria
 
-- [ ] With no `agentic.red_main.projects` entry, a red run opens an episode and holds non-fix merges,
+- [x] With no `agentic.red_main.projects` entry, a red run opens an episode and holds non-fix merges,
       and no fix campaign, revert campaign or culprit search starts, for sentinel and cadence reds.
-- [ ] With `repair: true` for one project, that project gets fix campaigns and another red project
+- [x] With `repair: true` for one project, that project gets fix campaigns and another red project
       gets none.
-- [ ] Undo runs only with `repair: true` and `revert: true` for the project, and never with a global
+- [x] Undo runs only with `repair: true` and `revert: true` for the project, and never with a global
       `revert: false`.
-- [ ] A value of the wrong type turns nothing on.
-- [ ] With repair off, at most one escalation is open per episode, and a new one follows only a
+- [x] A value of the wrong type turns nothing on.
+- [x] With repair off, at most one escalation is open per episode, and a new one follows only a
       failed one-time repair or a change of the setting. It says repair is off and nobody is working
       on it, does not say fixing is exhausted, offers the one-time repair, and is human-only, so it
       is never auto-applied.
-- [ ] With repair off, a merged fix that awaits its run files no escalation, however old the episode
+- [x] With repair off, a merged fix that awaits its run files no escalation, however old the episode
       is; a later red run of it files the failure escalation. A handed-off pull request fix
       escalates after `escalate_after_s`, saying the pull request awaits a merge and not that nobody
       is working on it.
-- [ ] `resume-fix --yes` with repair off opens exactly one fix campaign; if it fails, no second one
+- [x] `resume-fix --yes` with repair off opens exactly one fix campaign; if it fails, no second one
       opens and a new escalation says so. No undo follows.
-- [ ] Turning repair on or off during an open episode withdraws the escalation filed under the other
+- [x] Turning repair on or off during an open episode withdraws the escalation filed under the other
       setting, one filed before this change included. No escalation with a recommendation stays open
       for a project with repair off, and with repair on the normal flow starts.
-- [ ] With repair off and nothing working on it, the merge hold reason, the dashboard's main status
+- [x] With repair off and nothing working on it, the merge hold reason, the dashboard's main status
       and its Main panel say `nobody is working on it`; with a fix in flight they do not.
-- [ ] On a 390 px wide dashboard the added text causes no sideways scrolling.
-- [ ] `agentic.red_main.enabled: false` behaves as before.
-- [ ] The documentation states the default and how to turn repair on, and the shipped conductor
+- [x] On a 390 px wide dashboard the added text causes no sideways scrolling.
+- [x] `agentic.red_main.enabled: false` behaves as before.
+- [x] The documentation states the default and how to turn repair on, and the shipped conductor
       instructions say not to repair a project with repair off.
 
 ## Test plan
@@ -241,6 +241,50 @@ unchanged.
 - **Manual verification:** none before merge.
 - **Regression guard:** the project's gates pass.
 
+### Test record (2026-12-28)
+
+- AC1: `tests/test_red_main_repair_setting.py::test_without_an_entry_a_red_holds_merges_and_starts_nothing`
+- AC2: `tests/test_red_main_repair_setting.py::test_only_the_project_with_repair_on_gets_fix_campaigns`
+- AC3: `tests/test_red_main_repair_setting.py::test_undo_needs_repair_revert_and_no_global_veto`, `tests/test_red_main_repair_setting.py::test_repair_for`
+- AC4: `tests/test_red_main_repair_setting.py::test_repair_for`
+- AC5: `tests/test_red_main_repair_setting.py::test_the_repair_off_escalation_is_human_only_and_filed_once`,
+  `tests/test_red_main_repair_setting.py::test_an_unconfirmed_red_escalates_late_with_the_repair_off_text`
+- AC6: `tests/test_red_main_repair_setting.py::test_a_fix_that_can_still_fail_files_nothing_however_old`,
+  `tests/test_red_main_repair_setting.py::test_a_merged_one_time_fix_files_nothing_until_its_run_is_red`,
+  `tests/test_red_main_repair_setting.py::test_a_handed_off_fix_escalates_late_saying_the_pull_request_awaits_a_merge`
+- AC7: `tests/test_red_main_repair_setting.py::test_one_time_repair_opens_one_campaign_and_reports_its_failure`
+- AC8: `tests/test_red_main_repair_setting.py::test_turning_repair_off_and_on_replaces_the_escalation`,
+  `tests/test_red_main_repair_setting.py::test_turning_repair_off_withdraws_while_a_fix_is_in_flight`
+- AC9: `tests/test_red_main_repair_setting.py::test_nobody_is_working_on_it_until_something_is`, `tests/test_red_main_repair_setting.py::test_a_fix_in_flight_is_somebody`,
+  `tests/test_dashboard_layout.py::test_a_red_main_nobody_works_on_says_so_and_fits`,
+  `tests/test_dashboard_home_data.py::test_red_entries_carry_recheck`
+- AC10: `tests/test_dashboard_layout.py::test_a_red_main_nobody_works_on_says_so_and_fits` (390 px)
+- AC11: `tests/test_red_main_repair_setting.py::test_red_main_off_behaves_as_before`
+- AC12: `tests/test_skills.py::test_operator_docs_state_the_repair_default_and_switch_spec_0856`,
+  `tests/test_skills.py::test_conduct_skill_says_not_to_repair_with_repair_off_spec_0856`,
+  `tests/test_order_late.py::test_red_base_actions_name_the_repair_off_rule_spec_0856`
+
+Ran and passed: the new file; `test_redmain`, `test_redmain_e2e`, `test_agentic_cadence_run`,
+`test_agentic_reexec`, `test_campaign_limit_integration`, `test_daily_main_check`,
+`test_order_actions`, `test_order_provenance`, `test_order_late`, `test_thrash_brakes`,
+`test_skills`, `test_dashboard_home_data`; `test_dashboard_layout.py` on a worker
+(GATEJOB-5421); `tools/test_tiers.py --check`; `tools/spec_lint.py`. The affected tests were left
+to gating.
+
+### As shipped
+
+Built to Design, with these additions:
+
+- With repair on, a tick also drops a one-time request that no campaign has used, so turning repair
+  off again cannot open a repair nobody has just asked for.
+- If withdrawing an escalation fails to write, it stays on the episode and the next tick retries.
+- A handed-off pull request fix counts as awaiting a merge: its project is not shown as
+  `nobody is working on it`.
+- While an unconfirmed red waits for its run, the hold reason ends
+  `re-runs at the tip; nobody is working on it`.
+- The conductor's `repeat_test` row also excludes a red main with repair off.
+- `nw queue sentinel status` prints `repair` and `revert` with no episode too.
+
 ## Rollout / migration
 
 No data moves. A `red.json` without the new fields reads as unset. From the merge on, no project is
@@ -257,11 +301,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

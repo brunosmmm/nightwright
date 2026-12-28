@@ -203,7 +203,8 @@ def _episode_fields(cfg, project, red: dict, pcfg) -> dict:
                      and RA.scheduled_reds(red, pcfg)[0] is not None)
     return {"since": red.get("opened_at"), "fix_campaign": fixes[-1] if fixes else None,
             "recheck": RM.recheck(red), "escalation": red.get("escalation"), "held": held,
-            "untouched_may_merge": untouched}
+            "untouched_may_merge": untouched,
+            "nobody": RM.nobody_working(cfg, project, red)}     # SPEC-0856
 
 
 def _state(cfg, project, watch: set) -> dict:
@@ -258,7 +259,7 @@ def _state(cfg, project, watch: set) -> dict:
             red_at.append(last.get("at"))
         if red_at:
             return row("failing", since=_oldest(red_at), fix_campaign=None, recheck=None,
-                       escalation=None, held=False, untouched_may_merge=False)
+                       escalation=None, held=False, untouched_may_merge=False, nobody=False)
     if not_set_up:
         return row("not_set_up", reason=not_set_up)
 
@@ -348,7 +349,7 @@ def _rank(row: dict):
 def statuses(cfg) -> list[dict]:
     """One row `{project, state, checked_at, reason}` per registered project and per project with
     an open red episode, worst first. A `failing` row also has `since`, `fix_campaign`,
-    `recheck`, `escalation`, `held` and `untouched_may_merge`."""
+    `recheck`, `escalation`, `held`, `untouched_may_merge` and `nobody`."""
     names = list(registered_projects(cfg))
     names += _open_episodes(cfg, names)
     watch: set = set()

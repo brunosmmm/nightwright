@@ -3290,16 +3290,20 @@ def attach(queue_group):
             _dump_json(out)
             return
         ep = out["episode"]
+        setting = (f"  repair: {'on' if out['repair'] else 'off'}  "
+                   f"revert: {'on' if out['revert'] else 'off'}")
         if not ep:
             console.print(f"{project}: no red episode"
                           + (f" (sentinel due: {out['due_reason']})" if out["due_reason"] else ""),
                           highlight=False)
+            console.print(setting, highlight=False)
             return
         re = out["recheck"]                                        # SPEC-0686
         word = "[green]closed[/]" if not ep["open"] \
             else "[yellow]FIX MERGED, RE-CHECKING[/]" if re else "[red]OPEN[/]"
         console.print(f"{project}: red episode {ep['episode']} {word}"
                       f"  age {out.get('age_s')} s  runs {ep.get('runs')}", highlight=False)
+        console.print(setting, highlight=False)
         if re:
             what = "sentinel" if re["job"] == RM.SENTINEL else f"cadence job {re['job']}"
             when = f"started {re['started_at']}" if re["started_at"] else "not started yet"
@@ -3320,16 +3324,25 @@ def attach(queue_group):
     @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
     @click.pass_obj
     def queue_sentinel_resume_fix(cfg, project, by, do_write):
-        """Allow one more fix-forward attempt in the open red episode (escalation choice 1)."""
+        """Escalation choice 1 on the open red episode. With the project's automatic repair off,
+        ask for one repair attempt; with it on, allow one more fix-forward attempt."""
         from . import redmain as RM
         _sentinel_project(cfg, project)
         if not RM.is_red(cfg, project):
             raise click.ClickException(f"{project} has no open red episode")
+        repair = RM.repair_for(cfg, project)[0]
         if not do_write:
-            console.print(f"would allow one more fix-forward attempt for {project} "
-                          "(dry-run; --yes to apply)", highlight=False)
+            what = ("allow one more fix-forward attempt" if repair
+                    else "ask for one repair attempt (automatic repair is off)")
+            console.print(f"would {what} for {project} (dry-run; --yes to apply)",
+                          highlight=False, soft_wrap=True)
             return
         rec = RM.resume_fix(cfg, project, by=by)
+        if not repair:
+            console.print(f"[green]✓[/] {project}: episode {rec['episode']}, one repair attempt "
+                          "asked for (automatic repair is off); the next tick opens it",
+                          highlight=False, soft_wrap=True)
+            return
         console.print(f"[green]✓[/] {project}: episode {rec['episode']}, failed fix-forwards now "
                       f"{RM.failed_fixforwards(rec)}; the next tick opens another attempt",
                       highlight=False)

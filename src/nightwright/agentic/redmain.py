@@ -12,6 +12,10 @@ from a scheduled job no gate runs and the branch does not touch its area. A gree
 episode, withdraws its escalation and the legacy "Sentinel red on <project>" records, and the
 tick abandons the fix campaigns it made moot.
 
+Fix and revert campaigns open only for a project whose `agentic.red_main.projects` entry turns
+`repair` (and `revert`) on (SPEC-0856, `repair_for`). Without it the episode is recorded, the
+merges are held and the one escalation says that nobody is working on it.
+
 Every read-modify-write of `red.json` holds `red.json.lock` (`events._locked`); the file is
 written atomically. `agentic.red_main.enabled: false` turns all of it off: the sentinel escalates
 per red sha as before SPEC-0420, nothing is held and no fix campaign opens."""
@@ -44,7 +48,8 @@ MOOT_STATES = ("QUEUED", "WAITING", "OPENING", "IMPLEMENTING", "GATING", "TRIAGI
 DEFAULTS = {"enabled": True, "fixforward_attempts": 2, "revert": True, "hold_merges": True,
             "allow_untouched": True,            # SPEC-0770
             "escalate_after_s": 14400, "brief_log_lines": 120,
-            "probe_cmd": "uv run pytest -q -p no:cacheprovider", "probe_timeout_s": 900}
+            "probe_cmd": "uv run pytest -q -p no:cacheprovider", "probe_timeout_s": 900,
+            "projects": {}}                     # SPEC-0856: {name: {repair, revert}}
 LEGACY_PREFIX = "Sentinel red on "
 
 
@@ -69,7 +74,21 @@ def settings(cfg) -> dict:
             out[key] = float(v)
     if isinstance(raw.get("probe_cmd"), str) and raw["probe_cmd"].strip():
         out["probe_cmd"] = raw["probe_cmd"].strip()
+    projects = raw.get("projects")
+    out["projects"] = {
+        name: {k: entry.get(k) is True for k in ("repair", "revert")}
+        for name, entry in (projects.items() if isinstance(projects, dict) else ())
+        if isinstance(entry, dict)}
     return out
+
+
+def repair_for(cfg, project) -> tuple[bool, bool]:
+    """SPEC-0856: `(repair, undo)` for the registered project name, both off unless its entry
+    turns them on; a global `revert: false` vetoes every undo (pure)."""
+    sett = settings(cfg)
+    entry = sett["projects"].get(project) or {}
+    repair = entry.get("repair", False)
+    return repair, repair and entry.get("revert", False) and sett["revert"]
 
 
 def enabled(cfg) -> bool:
@@ -94,7 +113,8 @@ def _blank() -> dict:
     return {"schema": SCHEMA, "episode": 0, "open": False, "opened_at": None, "closed_at": None,
             "first_red_sha": None, "last_red_sha": None, "last_green_sha": None, "failing": [],
             "fingerprint": None, "runs": 0, "merges": [], "culprit": None, "localize": None,
-            "fixes": [], "resume_credit": 0, "escalation": None, "logs": [], "history": []}
+            "fixes": [], "resume_credit": 0, "repair_once": False, "escalation": None,
+            "escalation_repair_off": False, "logs": [], "history": []}
 
 
 def _load(cfg, project) -> dict | None:
@@ -269,6 +289,19 @@ def legacy_escalations(cfg, project) -> list[dict]:
         return []
     return [r for r in recs if not r.get("campaign")
             and str(r.get("question") or "").startswith(f"{LEGACY_PREFIX}{project} ")]
+
+
+def _withdraw_open(cfg, esc_id, reason) -> bool:
+    """True once `esc_id` is not open any more (withdrawn now, answered or unknown); False when
+    the write failed, so the caller tries again."""
+    from . import escalations as ESC
+    try:
+        ESC.withdraw(cfg, esc_id, reason, "queue")
+    except ValueError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 def _withdraw(cfg, esc_id, reason) -> bool:
@@ -648,7 +681,7 @@ def holding(cfg, project, state: dict, red: dict | None = None,
 
 def hold_info(cfg, project, red: dict | None = None) -> dict | None:
     """What holds the merges of `project` (SPEC-0708), None without an open episode: `{episode,
-    label, since, checking, test, more, fix, fix_merged}`. `checking`: seen at an older commit, a
+    label, since, checking, test, more, fix, fix_merged, nobody}`. `nobody`: `nobody_working`. `checking`: seen at an older commit, a
     run at the tip has to confirm it. `test` is the first failing id of the last red
     run and `more` the count of the others; `fix` is the fix awaited (a live one before a merged
     one that awaits its re-check), None when there is none."""
@@ -657,9 +690,10 @@ def hold_info(cfg, project, red: dict | None = None) -> dict | None:
         return None
     failing = red.get("failing_last") or red.get("failing") or []
     try:
-        live = fix_in_flight(red, store.list_campaigns(cfg, project=project), project)
+        active = store.list_campaigns(cfg, project=project)
+        live = fix_in_flight(red, active, project)
     except (KeyError, TypeError, ValueError, OSError):      # a cfg with no data dir
-        live = None
+        active, live = (), None
     merged = _merged_fixes(red)
     fix = live or (merged[-1].get("campaign") if merged else None)
     if fix:
@@ -670,7 +704,23 @@ def hold_info(cfg, project, red: dict | None = None) -> dict | None:
     return {"episode": red.get("episode"), "label": source_label(source_of(red)),
             "since": red.get("opened_at"), "test": failing[0] if failing else None,
             "checking": bool(red.get("awaiting_refresh")),
-            "more": max(0, len(failing) - 1), "fix": fix, "fix_merged": bool(merged) and not live}
+            "more": max(0, len(failing) - 1), "fix": fix, "fix_merged": bool(merged) and not live,
+            "nobody": nobody_working(cfg, project, red, active)}
+
+
+def nobody_working(cfg, project, red: dict | None = None, active=None) -> bool:
+    """SPEC-0856: the episode is open, repair is off and nothing is on it: no one-time repair
+    asked for, no fix in flight (`fix_in_flight`, a `--fixes-red` merge included) and no merged
+    fix (a handed-off pull request one included) awaiting its check."""
+    if not enabled(cfg) or repair_for(cfg, project)[0]:
+        return False
+    red = red if red is not None else read(cfg, project)
+    if not red or not red.get("open") or red.get("repair_once") \
+            or any(f.get("outcome") == "merged" for f in red.get("fixes") or []):
+        return False
+    if active is None:
+        active = store.list_campaigns(cfg, project=project)
+    return fix_in_flight(red, active, project) is None
 
 
 def hold_cause(info: dict) -> str:
@@ -681,9 +731,10 @@ def hold_cause(info: dict) -> str:
     elif info.get("fix"):
         fix = f"awaiting fix {info['fix']}"
     elif info.get("checking"):
-        fix = f"seen before the base moved, {info['label']} re-runs at the tip before a fix opens"
+        fix = (f"seen before the base moved, {info['label']} re-runs at the tip"
+               + ("; nobody is working on it" if info.get("nobody") else " before a fix opens"))
     else:
-        fix = "no fix in flight"
+        fix = "nobody is working on it" if info.get("nobody") else "no fix in flight"
     return f"main is failing {info.get('test') or '(no test id recorded)'}{more}; {fix}"
 
 
@@ -777,15 +828,33 @@ def fix_in_flight(rec: dict, active, project) -> str | None:
 def _pending(rec: dict, active, project) -> str | None:
     """A fix that is neither live nor finished: merged and awaiting the sentinel, or parked by
     the queue with an automatic resume."""
-    ep = rec.get("episode")
     for fx in rec.get("fixes") or []:
         if fx.get("outcome") == "merged":
             return fx.get("campaign")
+    return _parked_fix(rec, active, project)
+
+
+def _parked_fix(rec: dict, active, project) -> str | None:
+    ep = rec.get("episode")
     for st in active or ():
         if st.get("project") == project and st.get("kind") in RED_KINDS \
                 and st.get("red_episode") == ep and _parked_auto(st):
             return st["id"]
     return None
+
+
+def _handed_off(rec: dict) -> bool:
+    """A fix is a pull request that awaits a merge (no `merged_sha`: no run can mark it failed)."""
+    return any(f.get("outcome") == "merged" and not f.get("merged_sha")
+               for f in rec.get("fixes") or [])
+
+
+def _usage_holds(cfg) -> bool:
+    from . import persona_gate as PG
+    try:                                            # a cfg with no data dir has no pause file
+        return PG.usage_until(cfg) is not None
+    except (KeyError, TypeError, OSError):
+        return False
 
 
 def step(cfg, project, *, now=None, active=(), red=None, project_cfg=None) -> tuple[str, str]:
@@ -798,9 +867,15 @@ def step(cfg, project, *, now=None, active=(), red=None, project_cfg=None) -> tu
     live = fix_in_flight(rec, active, project)
     if live:
         return "none", f"fix in flight: {live}"
+    repair, undo = repair_for(cfg, project)
     escalated = bool(rec.get("escalation"))
     age = _now(now) - (_ts(rec.get("opened_at")) or _now(now))
     pending = _pending(rec, active, project)
+    if pending and not repair:          # SPEC-0856: a fix that can still fail files nothing yet
+        waiting = next((f.get("campaign") for f in _merged_fixes(rec)), None) \
+            or _parked_fix(rec, active, project)
+        if waiting:
+            return "none", f"{waiting} awaits the next {source_label(source_of(rec))} run"
     if pending:
         if not escalated and age > sett["escalate_after_s"]:
             return "escalate", (f"red for {int(age)} s with no fix in flight ({pending} "
@@ -810,13 +885,14 @@ def step(cfg, project, *, now=None, active=(), red=None, project_cfg=None) -> tu
         if not escalated and age > sett["escalate_after_s"]:
             return "escalate", f"red for {int(age)} s and no run at the tip has confirmed it"
         return "none", f"awaiting a refreshing {source_label(source_of(rec))} run"
-    from . import persona_gate as PG
-    try:                                            # a cfg with no data dir has no pause file
-        usage_holds = PG.usage_until(cfg) is not None
-    except (KeyError, TypeError, OSError):
-        usage_holds = False
-    if usage_holds:                                 # SPEC-0468: don't burn a fix on a quota wall
+    if not repair and not rec.get("repair_once"):   # SPEC-0856: report only
+        if escalated:
+            return "none", f"escalated ({rec['escalation']}); waiting for the answer"
+        return "escalate", "automatic repair is off"
+    if _usage_holds(cfg):                           # SPEC-0468: don't burn a fix on a quota wall
         return "none", "usage exhausted; fix-forward waits"
+    if not repair:
+        return "open_fixforward", "one-time repair"
     failed = failed_fixforwards(rec)
     if failed < sett["fixforward_attempts"]:
         return "open_fixforward", f"attempt {failed + 1} of {sett['fixforward_attempts']}"
@@ -828,7 +904,7 @@ def step(cfg, project, *, now=None, active=(), red=None, project_cfg=None) -> tu
     policy = ((project_cfg or {}).get("merge") or {}).get("policy") or "merge"
     reverts = [f for f in rec.get("fixes") or [] if f.get("kind") == "revert"]
     loc = rec.get("localize") or {}
-    if sett["revert"] and policy == "merge" and not reverts:
+    if undo and policy == "merge" and not reverts:
         if rec.get("culprit"):
             return "open_revert", f"revert {rec['culprit'].get('campaign')}"
         if not loc.get("done"):
@@ -837,7 +913,7 @@ def step(cfg, project, *, now=None, active=(), red=None, project_cfg=None) -> tu
         return "none", f"escalated ({rec['escalation']}); waiting for the answer"
     if reverts:
         why = f"the revert {reverts[-1].get('campaign')} {reverts[-1].get('outcome')}"
-    elif sett["revert"] and policy == "merge":
+    elif undo and policy == "merge":
         why = f"no culprit merge localized ({loc.get('why') or '?'})"
     else:
         why = "fix-forward exhausted; revert is off for this project"
@@ -945,8 +1021,12 @@ def _open(cfg, project, kind, *, now=None, extra=None) -> dict:
         st = _new_state(cfg, project, kind, rec, now=now)
         st.update(extra(rec, st) if extra else {})
         store.create_campaign(cfg, st, by="queue")
-        rec.setdefault("fixes", []).append({"campaign": st["id"], "kind": kind,
-                                            "opened_at": _iso(now), "outcome": None})
+        entry = {"campaign": st["id"], "kind": kind, "opened_at": _iso(now), "outcome": None}
+        if kind == "fixforward" and rec.get("repair_once"):     # SPEC-0856
+            rec["repair_once"] = False
+            if not repair_for(cfg, project)[0]:
+                entry["once"] = True
+        rec.setdefault("fixes", []).append(entry)
         _hist(rec, f"opened {kind} {st['id']}", now)
         _save(cfg, project, rec)
     _event(cfg, "red_main_fix_opened", project, {"campaign": st["id"], "kind": kind,
@@ -1164,41 +1244,92 @@ def set_localized(cfg, project, result: dict, *, now=None) -> dict | None:
         return rec
 
 
-def set_escalation(cfg, project, esc_id, *, now=None) -> None:
+def set_escalation(cfg, project, esc_id, *, repair_off=False, now=None) -> None:
     with locked(cfg, project):
         rec = {**_blank(), **(_load(cfg, project) or {})}
         rec["escalation"] = esc_id
+        rec["escalation_repair_off"] = bool(repair_off)
         _hist(rec, f"escalated {esc_id}", now)
         _save(cfg, project, rec)
 
 
+def sync_escalation(cfg, project, *, now=None) -> dict | None:
+    """SPEC-0856: an escalation filed under the other `repair` setting does not stay: withdraw it
+    if it is still open and clear it, so `step` can file the right one. With repair on, a one-time
+    request not used yet is dropped. Returns the episode state."""
+    repair = repair_for(cfg, project)[0]
+    rec = read(cfg, project)
+    if not rec or not rec.get("open"):
+        return rec
+    esc = rec.get("escalation")
+    stale = bool(esc) and bool(rec.get("escalation_repair_off")) == repair
+    if stale and not _withdraw_open(
+            cfg, esc, f"automatic repair of {project} is {'on' if repair else 'off'}"):
+        return rec
+    if not stale and not (repair and rec.get("repair_once")):
+        return rec
+    with locked(cfg, project):
+        rec = {**_blank(), **(_load(cfg, project) or {})}
+        if stale and rec.get("escalation") == esc:
+            rec.update(escalation=None, escalation_repair_off=False)
+            _hist(rec, f"{esc} dropped: repair is {'on' if repair else 'off'}", now)
+        if repair:
+            rec["repair_once"] = False
+        _save(cfg, project, rec)
+    return rec
+
+
 def escalation_plan(cfg, project, rec: dict, why: str) -> dict:
     """`escalations.plan_escalate` for the episode: kind `red_main`, topic `recovery` when
-    supported (SPEC-0425), recommendation 1."""
+    supported (SPEC-0425), recommendation 1. With repair off (SPEC-0856) the text says so and
+    `why` is not used; the topic is `scope` with no recommendation, so only the human answers."""
     import inspect
     from . import escalations as ESC
+    repair = repair_for(cfg, project)[0]
     c = rec.get("culprit") or {}
     merges = rec.get("merges") or []
-    target = c.get("campaign") or (merges[-1]["campaign"] if merges else "the newest suspect")
-    question = (f"Red base on {project} (episode {rec.get('episode')}, since "
-                f"{rec.get('opened_at')}): {why}. Non-fix merges are held until it is green.")
+
     def ref(cid, **kw):
         return WN.campaign_ref(cfg, cid, project=project, **kw) if cid else cid
 
-    facts = [f"failing: {', '.join((rec.get('failing') or [])[:20]) or '?'}",
-             f"culprit: {ref(c.get('campaign'), spec_id=c.get('spec_id')) or 'not localized'}"]
-    facts += [f"fix {ref(f.get('campaign'))} ({f.get('kind')}): {f.get('outcome') or 'open'}"
-              + (f" - {f['why']}" if f.get("why") else "") for f in rec.get("fixes") or []]
+    head = (f"Red base on {project} (episode {rec.get('episode')}, since "
+            f"{rec.get('opened_at')}): ")
+    held = "Non-fix merges are held until it is green."
+    failing = f"failing: {', '.join((rec.get('failing') or [])[:20]) or '?'}"
+    fixes = [f"fix {ref(f.get('campaign'))} ({f.get('kind')}): {f.get('outcome') or 'open'}"
+             + (f" - {f['why']}" if f.get("why") else "") for f in rec.get("fixes") or []]
+    resume = f"nw queue sentinel resume-fix --project {project} --yes"
+    accept = f"accept red for now: nw queue sentinel clear --project {project}"
+    if repair:
+        target = c.get("campaign") or (merges[-1]["campaign"] if merges else "the newest suspect")
+        question = f"{head}{why}. {held}"
+        facts = [failing,
+                 f"culprit: {ref(c.get('campaign'), spec_id=c.get('spec_id')) or 'not localized'}",
+                 *fixes]
+        options = (f"open another fix-forward attempt (resume the episode: {resume})",
+                   f"revert {target} by hand-resolved revert", accept)
+        topic, recommend = "recovery", 1
+    else:
+        handed = _handed_off(rec)
+        once = next((f for f in reversed(rec.get("fixes") or [])
+                     if f.get("once") and f.get("outcome") == "failed"), None)
+        question = (head + "automatic repair is off for this project"
+                    + (", and the fix's pull request awaits a merge." if handed
+                       else ", so nobody is working on it.")
+                    + (f" The one-time repair {ref(once['campaign'])} failed." if once else "")
+                    + f" {held}")
+        facts = [failing, *fixes, "setting that turns repair on: "
+                 f"agentic.red_main.projects.{project}.repair"]
+        suspect = ref(merges[-1]["campaign"]) if merges else "none recorded"
+        options = (*(() if handed else (f"repair it once: {resume}",)),
+                   "I will fix or revert it by hand (nw queue merge <name> --fixes-red); newest "
+                   f"suspect merge: {suspect}", accept)
+        topic, recommend = "scope", None
     kw = {}
     if "topic" in inspect.signature(ESC.plan_escalate).parameters:
-        kw["topic"] = "recovery"
-    plan = ESC.plan_escalate(
-        cfg, None, question=question, facts=facts, recommend=1, frm="conductor",
-        kind="red_main",
-        options=("open another fix-forward attempt (resume the episode: nw queue sentinel "
-                 f"resume-fix --project {project} --yes)",
-                 f"revert {target} by hand-resolved revert",
-                 f"accept red for now: nw queue sentinel clear --project {project}"), **kw)
+        kw["topic"] = topic
+    plan = ESC.plan_escalate(cfg, None, question=question, facts=facts, recommend=recommend,
+                             frm="conductor", kind="red_main", options=options, **kw)
     plan["project"] = project
     return plan
 
@@ -1210,21 +1341,32 @@ def escalate(cfg, project, why, *, now=None) -> dict | None:
     if not rec or not rec.get("open") or rec.get("escalation"):
         return None
     out = ESC.apply_escalate(cfg, escalation_plan(cfg, project, rec, why))
-    set_escalation(cfg, project, out["id"], now=now)
+    set_escalation(cfg, project, out["id"], repair_off=not repair_for(cfg, project)[0], now=now)
     return out
 
 
 def resume_fix(cfg, project, *, by="conductor", now=None) -> dict:
-    """Escalation choice 1: one more fix-forward attempt (the failed count drops by one)."""
+    """Escalation choice 1. With repair on, one more fix-forward attempt (the failed count drops
+    by one). With repair off (SPEC-0856), one repair: sets `repair_once`, and withdraws and
+    clears the escalation so that a failed attempt is reported again."""
+    repair = repair_for(cfg, project)[0]
+    esc = None
     with locked(cfg, project):
         rec = _load(cfg, project)
         if rec is None or not rec.get("open"):
             raise ValueError(f"{project} has no open red episode")
         rec = {**_blank(), **rec}
-        rec["resume_credit"] = int(rec.get("resume_credit") or 0) + 1
-        _hist(rec, "resume-fix: one more fix-forward attempt", now, by=by)
+        if repair:
+            rec["resume_credit"] = int(rec.get("resume_credit") or 0) + 1
+            _hist(rec, "resume-fix: one more fix-forward attempt", now, by=by)
+        else:
+            esc = rec.get("escalation")
+            rec.update(repair_once=True, escalation=None, escalation_repair_off=False)
+            _hist(rec, "resume-fix: one repair, automatic repair is off", now, by=by)
         _save(cfg, project, rec)
-        return rec
+    if esc:
+        _withdraw(cfg, esc, f"one-time repair of {project} requested by {by}")
+    return rec
 
 
 def clear(cfg, project, *, by="human", now=None) -> dict | None:
@@ -1273,7 +1415,9 @@ def mark_moot(cfg, project, cid, *, now=None) -> None:
 def status(cfg, project, *, now=None) -> dict:
     """`nw queue sentinel status` (`nw.queue.red.v1`)."""
     rec = read(cfg, project)
+    repair, undo = repair_for(cfg, project)
     out = {"schema": STATUS_SCHEMA, "project": project, "enabled": enabled(cfg),
+           "repair": repair, "revert": undo,
            "due_reason": due_reason(cfg, project), "episode": rec, "recheck": recheck(rec)}
     if rec:
         start = _ts(rec.get("opened_at"))

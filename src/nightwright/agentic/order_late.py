@@ -31,6 +31,10 @@ _MILESTONES = ("transition", "run.start", "run.end", "gate")
 _QUIET_UNCONFIRMED = ("not_queued", "unfiled_remainder")
 NOT_SERVED_ACTION = ("check `nw dashboard status`, restart the server, ask the human if that fails "
                      "or the checkout is not on the commit")
+# SPEC-0856: the rule for a red main whose project has not turned automatic repair on
+REPAIR_OFF = ("With the project's repair off (`nw queue sentinel status`), neither fix its red "
+              "main nor run `resume-fix` unless the human answered so: record it as waiting for "
+              "the human, without `--queue-owns`")
 # SPEC-0760: what to do about each reason; `skills/nw-conduct/SKILL.md` has the same rows
 ACTIONS = {
     "waiting_human": "make sure the human has been asked, else file an escalation; never answer "
@@ -39,10 +43,11 @@ ACTIONS = {
                          "--docs-only`, then queue the idea",
     "not_queued": "`nw queue add` it with the waits it needs; if it cannot be queued, escalate",
     "red_main": "a fix in flight and progressing: `--queue-owns`; a stuck red-base fix: a "
-                "sub-agent fixes the test and `nw queue merge <branch> --fixes-red`",
+                "sub-agent fixes the test and `nw queue merge <branch> --fixes-red`. "
+                + REPAIR_OFF,
     "not_served": NOT_SERVED_ACTION,
     "merge_held": "check which close is ahead; `--queue-owns` if it will finish, else a sub-agent "
-                  "unblocks that campaign",
+                  "unblocks that campaign. " + REPAIR_OFF,
     "repeat_test": "a sub-agent fixes the failing test on a branch and `nw queue merge`s it "
                    "(`--fixes-red` while main is red)",
     "runner_restart": "draining: `--queue-owns`; stopped or a second event: see to the runner",

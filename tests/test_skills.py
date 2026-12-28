@@ -791,6 +791,38 @@ def test_conduct_skill_has_red_main_rows_and_fixes_red_rule_spec_0420():
     assert "merge <branch> fixes-red" in steward
 
 
+def test_conduct_skill_says_not_to_repair_with_repair_off_spec_0856():
+    conduct = (REPO_SKILLS_DIR / "nw-conduct" / "SKILL.md").read_text(encoding="utf-8")
+    lines = conduct.splitlines()
+
+    def row(name):
+        (found,) = [r for r in lines if r.startswith(f"| `{name}` |")
+                    and (name != "red_main" or "SPEC-0420" in r)]
+        return found
+    main = row("red_main")
+    assert "`agentic.red_main.projects.<P>.repair`" in main and "**Repair off**" in main
+    assert "neither fix its red main through a sub-agent nor run `resume-fix`" in main
+    assert "never apply a timed-out recommendation" in row("escalation.red_main")
+    late = [r for r in lines if r.startswith(("| `red_main` |", "| `merge_held` |",
+                                              "| `repeat_test` |")) and "SPEC-0420" not in r]
+    assert sum("repair off" in r for r in late) == len(late) == 3
+    flat = " ".join(conduct.split())
+    rule = flat.split("**Repair off (SPEC-0856).**", 1)[1]
+    for text in ("never fix its red main through a sub-agent and never run `resume-fix` unless "
+                 "the human answered so", "without `--queue-owns`",
+                 "`--fixes-red` request is unchanged"):
+        assert text in rule, text
+
+
+def test_operator_docs_state_the_repair_default_and_switch_spec_0856():
+    text = (REPO_SKILLS_DIR.parent / "docs" / "product" / "loop" / "operate-reference.md") \
+        .read_text(encoding="utf-8")
+    section = " ".join(text.split("## When the base turns red", 1)[1].split("\n## ", 1)[0].split())
+    for rule in ("**automatic repair is off** for every project", "projects:",
+                 "{repair: true, revert: true}", "**one** repair attempt"):
+        assert rule in section, rule
+
+
 def test_conduct_skill_advisory_waiver_rows_spec_0540():
     conduct = (REPO_SKILLS_DIR / "nw-conduct" / "SKILL.md").read_text(encoding="utf-8")
     loop = _conduct_row("parked` `loop_exhausted")

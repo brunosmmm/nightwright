@@ -400,6 +400,15 @@ def test_open_queued_building_parked_do_not_report_red_main(env):
     assert "red_main" not in env.reasons(20)
 
 
+@pytest.mark.parametrize("reason", ["red_main", "merge_held"])
+def test_red_base_actions_name_the_repair_off_rule_spec_0856(reason):
+    action = OL.ACTIONS[reason]
+    assert OL.REPAIR_OFF in action
+    for rule in ("repair off", "neither fix its red main nor run `resume-fix`",
+                 "unless the human answered so", "without `--queue-owns`"):
+        assert rule in action, rule
+
+
 def test_not_served_carries_the_action(env, monkeypatch):
     monkeypatch.setattr(O, "_served", lambda *a, **k: False)
     env.spec("SPEC-0001", "done")

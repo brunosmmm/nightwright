@@ -58,7 +58,8 @@ def test_usage_pause_holds_the_gate_and_blocks_fixforward(tmp_path, monkeypatch)
     assert PG.held_by(cfg, {"id": "c1"}, now=1_100.0, holds=gate.holds) == "usage_pause"
 
     monkeypatch.setattr(PG, "usage_until", lambda cfg, now=None: 5.0)
-    action, why = RM.step({"agentic": {}}, "Meta-Tools",
+    on = {"projects": {"Meta-Tools": {"repair": True}}}          # SPEC-0856
+    action, why = RM.step({"agentic": {"red_main": on}}, "Meta-Tools",
                           red={"open": True, "episode": 4, "fixes": []})
     assert action == "none" and "usage" in why
 

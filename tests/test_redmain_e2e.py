@@ -73,7 +73,8 @@ def _repo(tmp_path):
 def _cfg(tmp_path, repo, entries, **red):
     cfg = make_cfg(tmp_path, repo, script(tmp_path, entries))
     cfg["agentic"]["escalations"] = {"notify": "none"}
-    cfg["agentic"]["red_main"] = {
+    cfg["agentic"]["red_main"] = {      # SPEC-0856: these runs are about the automatic repair
+        "projects": {PROJ: {"repair": True, "revert": True}},
         "probe_cmd": f"{sys.executable} -m pytest -q -p no:cacheprovider", **red}
     return cfg
 

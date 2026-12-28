@@ -304,7 +304,8 @@ def _main_red(cfg) -> dict:
         out.append({"project": p.parent.name, "opened_at": rec.get("opened_at"),
                     "fix_campaign": fixes[-1] if fixes else None,
                     "failing": list(rec.get("failing") or []),
-                    "recheck": RM.recheck(rec)})            # SPEC-0686
+                    "recheck": RM.recheck(rec),             # SPEC-0686
+                    "nobody": RM.nobody_working(cfg, p.parent.name, rec)})     # SPEC-0856
     return {"red": out, "projects": MS.statuses(cfg)}
 
 

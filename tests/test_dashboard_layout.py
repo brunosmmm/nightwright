@@ -324,6 +324,53 @@ def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, w
             assert got["cards"] == n and not got["small"], what
 
 
+NOBODY_MEASURE = """
+setTimeout(function () {
+  var strip = document.getElementById("h-strip"), fact = strip.querySelector('[data-pv="main:"]');
+  var said = fact.textContent, r = fact.getBoundingClientRect(), s = strip.getBoundingClientRect();
+  var inside = r.right <= s.right + 1 && r.left >= s.left - 1 && fact.scrollWidth <= fact.clientWidth + 1;
+  fact.click();
+  var d = document.documentElement, pv = document.getElementById("h-pv"), box = pv.getBoundingClientRect();
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ strip: said, inside: inside, panel: pv.textContent,
+    wide: d.scrollWidth - window.innerWidth, over: pv.scrollWidth - pv.clientWidth,
+    right: box.right - window.innerWidth });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+@pytest.mark.parametrize("width,height", [(390, 844), (1280, 800)])
+def test_a_red_main_nobody_works_on_says_so_and_fits(header_snapshot, tmp_path, width, height):
+    """SPEC-0856: on the project's entry in the strip and its Main panel row; with a fix, not."""
+    at = header_snapshot["generated_at"]
+    red = {"state": "failing", "since": at, "opened_at": at, "checked_at": at, "reason": None,
+           "held": True, "untouched_may_merge": False, "recheck": None, "escalation": "ESC-1",
+           "fix_campaign": None, "nobody": True}
+    off = {**red, "project": "P"}
+    fixed = {**red, "project": "Q", "fix_campaign": "FIX-Q-1", "escalation": None, "nobody": False}
+    # the strip names the first failing project, so only its `nobody` shows there
+    for name, reds, strip, panel in (("off", [off], True, True), ("named", [off, fixed], True, True),
+                                     ("other", [fixed, off], False, True),
+                                     ("fixed", [fixed], False, False)):
+        snap = crowded(header_snapshot, 4, 2, 5)
+        snap["main"] = {"red": reds, "projects": reds}
+        (tmp_path / "home.html").write_text(page(snap, NOBODY_MEASURE), encoding="utf-8")
+        frame = tmp_path / f"{name}.html"
+        frame.write_text(
+            '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+            'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+            'p.textContent = e.data; });</script>'
+            f'<iframe src="home.html" style="border:0;width:{width}px;height:{height}px"></iframe></body>',
+            encoding="utf-8")
+        got = measure(frame, max(width, 800))
+        assert ("nobody is working on it" in got["strip"]) is strip, got
+        assert ("Nobody is working on it" in got["panel"]) is panel, got
+        assert "no fix yet" not in got["panel"], got
+        assert got["inside"] and got["wide"] <= 0 and got["over"] <= 0 and got["right"] <= 1, got
+
+
 SHEET_MEASURE = """
 setTimeout(function () {
   document.querySelector(".need-bar button").click();

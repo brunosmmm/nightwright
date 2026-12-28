@@ -266,6 +266,7 @@ def test_an_open_episode_is_failing_with_its_fields(cfg, tmp_path):
     assert row["state"] == "failing" and row["since"] == RM.read(cfg, PROJECT)["opened_at"]
     assert (row["held"], row["untouched_may_merge"], row["escalation"], row["recheck"],
             row["fix_campaign"]) == (True, True, "ESC-7", None, None)
+    assert row["nobody"] is True                            # SPEC-0856: repair is off
 
 
 def test_a_failing_row_names_the_fix_that_has_no_outcome(cfg, tmp_path):

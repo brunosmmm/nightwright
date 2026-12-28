@@ -81,6 +81,7 @@ def test_red_episodes_open_and_closed(cfg):
     assert red[0]["opened_at"] and red[0]["failing"] == ["tests/test_x.py::t"]
     _red(cfg, "Meta-Tools", fixes=[{"campaign": "FIX-1", "outcome": "failed"}])
     assert SN.build(cfg, now=NOW)["main"]["red"][0]["fix_campaign"] is None
+    assert SN.build(cfg, now=NOW)["main"]["red"][0]["nobody"] is True    # SPEC-0856: repair off
 
 
 def test_red_entries_carry_recheck(cfg):
@@ -90,6 +91,7 @@ def test_red_entries_carry_recheck(cfg):
                                     "merged_sha": "a" * 40}])
     assert SN.build(cfg, now=NOW)["main"]["red"][0]["recheck"] == {
         "job": "sentinel", "sha": None, "started_at": None}
+    assert SN.build(cfg, now=NOW)["main"]["red"][0]["nobody"] is False   # SPEC-0856
 
 
 def test_rev_ignores_the_heartbeat_and_not_the_lease_being_held(cfg, monkeypatch):

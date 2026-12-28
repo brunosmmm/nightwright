@@ -25,11 +25,13 @@ pytestmark = pytest.mark.fast
 
 PROJECT = "demo"
 NOW = dt.datetime(2026, 11, 4, 12, 0, tzinfo=dt.timezone.utc).timestamp()
+# SPEC-0856: these tests are about the automatic repair, so the project has it on
+REPAIR_ON = {"projects": {PROJECT: {"repair": True, "revert": True}}}
 
 
 @pytest.fixture
 def w(world):
-    world["cfg"]["agentic"] = {"escalations": {"notify": "none"}}
+    world["cfg"]["agentic"] = {"escalations": {"notify": "none"}, "red_main": dict(REPAIR_ON)}
     return world
 
 
@@ -134,12 +136,12 @@ def _rec(**kw):
 
 
 def _cfg(**rm):
-    return {"agentic": {"red_main": rm}}
+    return {"agentic": {"red_main": {**REPAIR_ON, **rm}}}
 
 
 def test_step_branches():
     step = lambda rec, active=(), cfg=None, pcfg=None, now=NOW + 60: RM.step(  # noqa: E731
-        cfg or {}, PROJECT, now=now, active=active, red=rec, project_cfg=pcfg)
+        cfg or _cfg(), PROJECT, now=now, active=active, red=rec, project_cfg=pcfg)
     assert step({**_rec(), "open": False})[0] == "none"
     assert step(_rec()) == ("open_fixforward", "attempt 1 of 2")
     live = [{"id": "FIX-1", "project": PROJECT, "kind": "fixforward", "red_episode": 3,
@@ -630,19 +632,19 @@ def test_holding_brief_and_step_name_the_cadence_source(w):
     assert "full test suite" in RM.brief(cfg, legacy, project=PROJECT)
     two = _rec(source="cadence:tui", fixes=[{"campaign": f"F{i}", "kind": "fixforward",
                                              "outcome": "failed"} for i in (1, 2)])
-    action, why = RM.step({}, PROJECT, now=NOW + 60, red=two)
+    action, why = RM.step(_cfg(), PROJECT, now=NOW + 60, red=two)
     assert action == "escalate" and "no revert for a cadence red" in why
-    assert RM.step({}, PROJECT, now=NOW + 60, red={**two, "escalation": "ESC-1"})[0] == "none"
+    assert RM.step(_cfg(), PROJECT, now=NOW + 60, red={**two, "escalation": "ESC-1"})[0] == "none"
     culprit = {"campaign": "C-B", "target_sha": "a", "merged_sha": "b"}
     assert RM.step(_cfg(revert=True), PROJECT, now=NOW + 60,
                    red={**two, "culprit": culprit})[0] == "escalate", "never open_revert"
     live = [{"id": "FIX-1", "project": PROJECT, "kind": "fixforward", "red_episode": 3,
              "state": "IMPLEMENTING"}]
     one = _rec(source="cadence:tui")
-    assert RM.step({}, PROJECT, now=NOW + 60, red=one, active=live)[0] == "none"
-    assert RM.step({}, PROJECT, now=NOW + 60, red=one) == ("open_fixforward", "attempt 1 of 2")
+    assert RM.step(_cfg(), PROJECT, now=NOW + 60, red=one, active=live)[0] == "none"
+    assert RM.step(_cfg(), PROJECT, now=NOW + 60, red=one) == ("open_fixforward", "attempt 1 of 2")
     # a legacy episode (no source) still localizes
-    assert RM.step({}, PROJECT, now=NOW + 60, red=_rec(fixes=two["fixes"]))[0] == "localize"
+    assert RM.step(_cfg(), PROJECT, now=NOW + 60, red=_rec(fixes=two["fixes"]))[0] == "localize"
 
 
 # ---- SPEC-0633: red-waited runs, and the follow-up after a fix -----------------------------

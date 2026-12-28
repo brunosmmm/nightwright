@@ -870,7 +870,7 @@ function createHome(h) {
     var named = open.length ? open : failing;
     var more = named.length > 1 ? ", +" + (named.length - 1) + " more" : "";
     if (open.length) return fact("bad", text([el("b", "", "\u25a0 main failing: " + open[0].project),
-      aged("", ageOf(open[0].since), ", "), more]));
+      aged("", ageOf(open[0].since), ", "), open[0].nobody ? ", nobody is working on it" : "", more]));
     if (failing.length) return fact("warn", text(el("b", "", "main re-checking: " + failing[0].project + more)));
     if (!rows.length) return fact("", text("main: no projects"));
     var passing = rows.filter(function (r) { return r.state === "passing"; }).length;
@@ -891,7 +891,9 @@ function createHome(h) {
         [el("b", "", fix.say), fix.backs ? el("span", "rp", "\u21a9 " + fix.backs) : null]));
     }
     if (r.fix_campaign) return el("b", "", r.fix_campaign);
-    return el("div", "", r.escalation ? "waiting for your answer: " + r.escalation : "no fix yet");
+    var asked = r.escalation ? "waiting for your answer: " + r.escalation : "";
+    if (r.nobody) return el("div", "", "Nobody is working on it" + (asked ? "; " + asked : ""));   // SPEC-0856
+    return el("div", "", asked || "no fix yet");
   }
   function heldText(r) {
     if (!r.held) return r.project + "'s merges are not held.";

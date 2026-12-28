@@ -150,16 +150,33 @@ line) if not.
 ## When the base turns red
 
 The full-suite sentinel runs the project's close gates on the base branch. When it is red the
-queue owns the **red episode**: it opens a priority-1 `fixforward` campaign briefed
-with the failing tests and the merges since the last green, holds every other close of the
-project in CLOSING, reverts the culprit merge after two failed fixes, and asks you at most once.
-A green run of the episode's source (the sentinel, or the cadence job that opened it) closes the
+queue records the **red episode**, holds every other close of the project in CLOSING and reports
+it to you. A green run of the episode's source (the sentinel, or the cadence job that opened it) closes the
 episode and releases the held merges; `nw queue sentinel run --project P` runs that source by hand.
 
+By default the queue changes nothing to repair it: **automatic repair is off** for every project.
+It asks you once, saying that nobody is working on it, and the hold reason and the dashboard say the
+same. You can turn it on per project in `config.yaml` (the key is the registered project name):
+
+```yaml
+agentic:
+  red_main:
+    projects:
+      Meta-Tools: {repair: true, revert: true}
+```
+
+- `repair: true` lets the queue open a priority-1 `fixforward` campaign briefed with the failing
+  tests and the merges since the last green.
+- `revert: true` also lets it revert the culprit merge after the fix attempts fail. It does nothing
+  without `repair`, and a global `agentic.red_main.revert: false` still forbids every revert.
+- With repair off, `resume-fix --yes` asks for **one** repair attempt. If that fails, the queue
+  asks again; it never reverts. Turning repair on or off during an open episode replaces the
+  question filed under the other setting.
+
 ```bash
-nw queue sentinel status --project P            # the episode: failing tests, merges, fixes
+nw queue sentinel status --project P            # the episode: failing tests, merges, fixes, repair
 nw queue merge my-fix --fixes-red --yes         # land a hand-made fix (full suite, not held)
-nw queue sentinel resume-fix --project P --yes  # one more automatic fix-forward attempt
+nw queue sentinel resume-fix --project P --yes  # repair off: one attempt; on: one more attempt
 nw queue sentinel clear --project P             # accept red for now: closes the episode
 ```
 

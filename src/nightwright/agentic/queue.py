@@ -8670,6 +8670,7 @@ def _red_main_step(ctx: _Ctx, pool: StepPool, report: TickReport, *, own: bool) 
                     _red_abandon(cfg, cid, "red_main.fix_failed",
                                  f"red-base fix failed (episode {red['episode']}); the episode "
                                  "goes on without it")
+            red = RM.sync_escalation(cfg, project) or red       # SPEC-0856
             active = store.list_campaigns(cfg, project=project)
             for st in active:
                 if st.get("kind") in RM.RED_KINDS and st.get("state") == "QUEUED" \

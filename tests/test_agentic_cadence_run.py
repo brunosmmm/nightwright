@@ -46,7 +46,8 @@ def _job(name, **kw):
 def cw(world, monkeypatch):
     """`world` whose project has two cadence jobs; red_main on, notifications off."""
     cfg = world["cfg"]
-    cfg["agentic"] = {"escalations": {"notify": "none"}}
+    cfg["agentic"] = {"escalations": {"notify": "none"},        # SPEC-0856: repair is on
+                      "red_main": {"projects": {PROJECT: {"repair": True, "revert": True}}}}
     pcfg = P.load_project_config(world["root"] / ".nw" / "project.yaml")
     pcfg["_root"] = str(world["root"])
     pcfg["cadence"] = [_job("tui", every_n_merges=10, every_hours=24),
