@@ -229,7 +229,7 @@ None.
 
 ## Post-merge checks
 
-- AC9 — pending — IDEA-1711-20261226-8dc3 — read the duration of the first `integration` sentinel job on main that includes this change.
+- AC9 — failed 2026-12-28 — IDEA-1711-20261226-8dc3 — read the duration of the first `integration` sentinel job on main that includes this change. — evidence: I read the queue event stream, `/home/bruno/.local/share/nightwright/agentic/events.jsonl`. SPEC-0703 merged as 73ec793b at 2026-12-26T17:48:44-05:00. I took the `cadence` events for job `integration` after that, and used `git merge-base --is-ancestor` to find the first run whose sha includes 73ec793b. - 17:59:36, sha 663d8c83: not a descendant of 73ec793b. It was committed at 17:39, before the merge, so it doesn't count. It took 859 s. - **18:33:17, sha fe7718c1: includes 73ec793b. This is the first `integration` run that includes the change. It took `duration_s` 613 and `ok` was false, with test_agentic_queue failures.** - Later runs that include the change: - 18:44:40, sha 24f01fd1: 667 s, `ok` false. - 18:47:44, sha 5f529dfc, forced: 180 s, `ok` true. - 2026-12-26 19:30: 371 s. - 2026-12-26 19:38: 192 s. - 2026-12-26 23:31: 463 s. - 2026-12-27 00:58: 140 s. - 2026-12-27 01:03: 157 s. - Even the fastest green run (140 s) is above 120 s. The event stream doesn't say how many CPUs eac
 
 ## Definition of done
 
