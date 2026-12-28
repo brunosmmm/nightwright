@@ -297,7 +297,10 @@ def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, w
             forecasted(snap)
         if trouble:                                             # a dead runner and a red main
             snap["health"]["runner"] = {"lease": {"held": False}, "last_heartbeat_at": None}
-            snap["main"] = {"red": [{"project": "P", "opened_at": snap["generated_at"]}]}
+            snap["main"] = {"red": [{"project": "P", "opened_at": snap["generated_at"]}],
+                            "projects": [{"project": "P", "state": "failing", "checked_at": None,
+                                          "reason": None, "since": snap["generated_at"],
+                                          "held": True}]}
         doc = page(snap, HOME_MEASURE)
         (tmp_path / "home.html").write_text(doc, encoding="utf-8")
         frame = tmp_path / f"frame{n}.html"
@@ -352,6 +355,57 @@ def test_a_phone_preview_is_a_bottom_sheet_with_44_px_targets(header_snapshot, t
     assert got["left"] == 0 and got["width"] == 390 and abs(got["below"]) <= 1, got
     assert got["veil"] != "none" and len(got["sizes"]) >= 3, got
     assert all(w >= 43.5 and h >= 43.5 for _, w, h in got["sizes"]), got
+
+
+MAIN_MEASURE = """
+setTimeout(function () {
+  var fact = document.querySelector("#h-strip button.mfact");
+  fact.click();
+  var pv = document.getElementById("h-pv"), root = document.documentElement;
+  var inside = function (n) {
+    var r = n.getBoundingClientRect();
+    return r.left >= -0.5 && r.right <= root.clientWidth + 0.5 && n.scrollWidth <= n.clientWidth + 1;
+  };
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ view: root.clientWidth, scroll: root.scrollWidth,
+    fact: fact.textContent, factInside: inside(fact), pvInside: inside(pv),
+    rows: Array.from(pv.querySelectorAll(".mrow"), inside) });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+LONG_NAME = "a-project-with-a-name-of-40-characters-x"
+
+
+@pytest.mark.parametrize("first", ["failing", "not_checked"])
+def test_the_main_fact_and_rows_do_not_scroll_sideways_on_a_phone(header_snapshot, tmp_path, first):
+    """SPEC-0846 AC9."""
+    assert len(LONG_NAME) == 40
+    snap = crowded(header_snapshot, 1, 0, 1)
+    at = snap["generated_at"]
+    row = {"checked_at": at, "reason": None}
+    failing = {**row, "project": LONG_NAME, "state": "failing", "since": at, "held": True,
+               "untouched_may_merge": True, "escalation": "ESC-12"}
+    others = [{**row, "project": f"project-{n}", "state": s} for n, s in enumerate(
+        ("never", "not_set_up", "checking", "passing"))]
+    stale = {**row, "project": LONG_NAME if first != "failing" else "second", "state": "not_checked",
+             "reason": "not every test has run on main's newest commit"}
+    projects = [failing if first == "failing" else {**row, "project": "one", "state": "passing"},
+                stale, *others]
+    snap["main"] = {"red": [], "projects": projects}
+    (tmp_path / "home.html").write_text(page(snap, MAIN_MEASURE), encoding="utf-8")
+    frame = tmp_path / "main.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        '<iframe src="home.html" style="border:0;width:390px;height:844px"></iframe></body>',
+        encoding="utf-8")
+    got = measure(frame, 800)
+    assert got["view"] <= 390 and got["scroll"] <= got["view"], got
+    assert (LONG_NAME in got["fact"]) == (first == "failing"), got
+    assert got["factInside"] and got["pvInside"], got
+    assert len(got["rows"]) == 6 and all(got["rows"]), got
 
 
 @pytest.fixture(scope="module")

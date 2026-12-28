@@ -852,10 +852,70 @@ function createHome(h) {
       aged("", since(k.started_at, view.genMs), what + ", started ", " ago", spelled) :
       el("b", "", what + ", not started yet");
   }
-  function redSince() {
-    var ages = view.trouble.red.map(function (r) { return since(r.opened_at, view.genMs); })
-      .filter(function (a) { return a !== null; });
-    return ages.length ? Math.max.apply(null, ages) : null;
+  /* ---- SPEC-0846: main, per project ---- */
+
+  function mainRows() {
+    var m = view.snap.main;
+    return m && !isErr(m) ? list(m.projects) : [];
+  }
+  function ageOf(ts) { return since(ts, view.genMs); }
+  /* the strip's `main:` fact: the worst state by name; a tick only when every project passes */
+  function mainFact() {
+    function fact(cls, kids) { return trig("fact mfact" + (cls ? " " + cls : ""), "main:", kids); }
+    function text(kids) { return el("span", "mtext", kids); }
+    if (isErr(view.snap.main)) return fact("", text("main unavailable"));
+    var rows = mainRows();
+    var failing = rows.filter(function (r) { return r.state === "failing"; });
+    var open = failing.filter(function (r) { return !r.recheck; });
+    var named = open.length ? open : failing;
+    var more = named.length > 1 ? ", +" + (named.length - 1) + " more" : "";
+    if (open.length) return fact("bad", text([el("b", "", "\u25a0 main failing: " + open[0].project),
+      aged("", ageOf(open[0].since), ", "), more]));
+    if (failing.length) return fact("warn", text(el("b", "", "main re-checking: " + failing[0].project + more)));
+    if (!rows.length) return fact("", text("main: no projects"));
+    var passing = rows.filter(function (r) { return r.state === "passing"; }).length;
+    if (passing === rows.length) {
+      return fact("", [el("span", "gd", "\u2713"), text(" main: " + passing + " passing")]);
+    }
+    return fact("", text("main: " + passing + " passing, " + (rows.length - passing) + " not checked"));
+  }
+  /* what is being done about a failing main: the first that applies */
+  function fixLine(r) {
+    if (r.recheck) return recheckLine(r);
+    var fix = view.cards.filter(function (c) { return c.campaign === r.fix_campaign; })[0];
+    if (fix) {
+      return el("div", "r hd", [steps(fix)].concat(fix.identity ? who(fix.identity, fix.id, undefined, true) : [],
+        [el("b", "", fix.say), fix.backs ? el("span", "rp", "\u21a9 " + fix.backs) : null]));
+    }
+    if (r.fix_campaign) return el("b", "", r.fix_campaign);
+    return el("div", "", r.escalation ? "waiting for your answer: " + r.escalation : "no fix yet");
+  }
+  function heldText(r) {
+    if (!r.held) return r.project + "'s merges are not held.";
+    return "Only " + r.project + "'s merges are held. Fixes for this failure and docs-only merges still go through." +
+      (r.untouched_may_merge ? " So does a change that does not touch the failing scheduled check's area." : "");
+  }
+  function mainRow(r) {
+    var words, detail = [];
+    function line(text) { return el("div", "mu", text); }
+    if (r.state === "passing") {
+      words = el("span", "gd", "passing");
+      if (r.checked_at) detail = [aged("mu", ageOf(r.checked_at), "checked ", " ago")];
+    } else if (r.state === "failing") {
+      words = el("span", "bd", "failing");
+      detail = [aged("mu", ageOf(r.since), "since "), fixLine(r), el("div", "", heldText(r))];
+    } else if (r.state === "not_checked") {
+      words = r.checked_at ? aged("", ageOf(r.checked_at), "not checked since ", " ago") : el("span", "", "not checked");
+      if (r.reason) detail = [line(r.reason)];
+    } else if (r.state === "not_set_up") {
+      var bare = r.reason === "no tests";
+      words = el("span", "", bare ? "not set up (no tests)" : "not set up");
+      if (!bare && r.reason) detail = [line(r.reason)];
+    } else {
+      words = el("span", "", r.state === "never" ? "never checked" : "checking now");
+      if (r.reason) detail = [line(r.reason)];
+    }
+    return el("div", "mrow", [el("div", "mname", [view.snap.project_slots ? tag(r.project) : el("b", "", r.project), " ", words])].concat(detail));
   }
 
   /* ---- SPEC-0799: the queue order suggestions ---- */
@@ -1242,25 +1302,13 @@ function createHome(h) {
         return [el("span", "mu", r[0]), el("span"), typeof r[1] === "string" ? el("b", "", r[1]) : r[1]];
       })), foot()];
     },
+    /* SPEC-0846: one row per project, in the order of the snapshot (worst first) */
     main: function () {
-      var red = view.trouble.red, oldest = redSince();
       if (isErr(view.snap.main)) return [h3("Main: unavailable"), foot()];
-      if (!red.length) return [h3("Main is green"), el("div", "mu", "Nothing holds the merges."), foot()];
-      var waits = view.trouble.rechecking;
-      var out = [waits ? h3("Fix merged, re-checking") :
-                 add(h3(null, "bd"), aged("", oldest, "Main has been red for ", "", spelled)),
-                 el("div", "", "Nothing merges until " + (waits ? "the re-check passes" : "it is green") +
-                    ". Items keep building, testing and reviewing.")];
-      var link = null;
-      red.forEach(function (r) {
-        var fix = view.cards.filter(function (c) { return c.campaign === r.fix_campaign; })[0];
-        out.push(view.snap.project_slots ? el("h4", "", ["The fix, ", tag(r.project)]) : h4("The fix, " + r.project), fix ?
-                 el("div", "r hd", [steps(fix)].concat(fix.identity ? who(fix.identity, fix.id, undefined, true) : [],
-                    [el("b", "", fix.say), fix.backs ? el("span", "rp", "\u21a9 " + fix.backs) : null])) :
-                 r.recheck ? recheckLine(r) : el("b", "", r.fix_campaign || "Not running yet"));
-        if (r.fix_campaign && !link) link = campaignLink(r.fix_campaign, "Open the failing check");
-      });
-      return out.concat(foot(link));
+      var rows = mainRows();
+      var fixing = rows.filter(function (r) { return r.state === "failing" && r.fix_campaign; })[0];
+      return [h3("Main")].concat(rows.length ? rows.map(mainRow) : el("div", "mu", "No projects are registered."),
+        foot(fixing ? campaignLink(fixing.fix_campaign, "Open the failing check") : null));
     },
     reviews: function () {
       return [h3("Spec reviews")].concat(reviewRows().map(function (r) {
@@ -1374,10 +1422,7 @@ function createHome(h) {
   function strip() {
     var t = view.trouble, snap = view.snap, facts = [el("h1", "", [view.running + " ", el("span", "", view.rest.trim())])];
     function fact(key, bad, kids) { facts.push(trig("fact" + (bad ? " " + bad : ""), key, kids)); }
-    if (isErr(snap.main)) fact("main:", "", "main unavailable");
-    else if (t.rechecking) fact("main:", "warn", el("b", "", "main: fix merged, re-checking"));
-    else if (t.red.length) fact("main:", "bad", [el("b", "", "\u25a0 main red"), aged("", redSince())]);
-    else fact("main:", "", [el("span", "gd", "\u2713"), " main green"]);
+    facts.push(mainFact());
     if (isErr((snap.health || {}).runner)) fact("runner:", "", "runner unavailable");
     else if (t.dead) fact("runner:", "bad", el("b", "", "\u25a0 runner stopped"));
     else fact("runner:", "", [el("span", "gd", "\u2713"), " runner"]);

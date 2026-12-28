@@ -2,7 +2,7 @@
 id: SPEC-0846
 title: "Main status names each project and never shows an unchecked project as passing"
 short_title: "Main status per project"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -190,27 +190,27 @@ sideways.
 
 ## Acceptance criteria
 
-- [ ] AC1: A project whose base tip has no passing check on record is never `passing`, including a
+- [x] AC1: A project whose base tip has no passing check on record is never `passing`, including a
       project never checked, one without close gates, one whose main moved after a green check and
       one whose records cannot be read.
-- [ ] AC2: A project is `passing` when the sentinel's green, the merge record, or cadence jobs that
+- [x] AC2: A project is `passing` when the sentinel's green, the merge record, or cadence jobs that
       together cover every close-tier gate are all at the base tip.
-- [ ] AC3: An open red episode, or an uncleared red verdict at the tip, gives `failing` with its
+- [x] AC3: An open red episode, or an uncleared red verdict at the tip, gives `failing` with its
       `since`.
-- [ ] AC4: A merge whose close-tier gates all ran and passed on the merged commit writes the merge
+- [x] AC4: A merge whose close-tier gates all ran and passed on the merged commit writes the merge
       record; a merge with a reused, skipped, missing or failed gate does not.
-- [ ] AC5: `checking` shows while a sentinel or cadence run holds the lock or has a standalone
+- [x] AC5: `checking` shows while a sentinel or cadence run holds the lock or has a standalone
       remote job, not after it ends, and reading the state takes no lock.
-- [ ] AC6: The strip shows the text of the table above for each condition, and a tick only when
+- [x] AC6: The strip shows the text of the table above for each condition, and a tick only when
       there is at least one project and all are `passing`.
-- [ ] AC7: The popover has one row per registered project, worst first, with the words and details
+- [x] AC7: The popover has one row per registered project, worst first, with the words and details
       above; only `passing` rows are green.
-- [ ] AC8: A failing row says that only that project's merges are held and names the exceptions,
+- [x] AC8: A failing row says that only that project's merges are held and names the exceptions,
       adds the SPEC-0770 sentence only with `untouched_may_merge`, and says "not held" when
       `held` is false.
-- [ ] AC9: At 390 px wide the strip and the popover, with several projects and a long name, have no
+- [x] AC9: At 390 px wide the strip and the popover, with several projects and a long name, have no
       horizontal overflow.
-- [ ] AC10: `nw queue main-status --json` returns the same rows as `snap.main.projects`.
+- [x] AC10: `nw queue main-status --json` returns the same rows as `snap.main.projects`.
 
 ## Test plan
 
@@ -235,6 +235,73 @@ sideways.
   `python3 tools/test_tiers.py --check` exits 0, `python3 tools/spec_lint.py` exits 0 and the
   project's gates pass.
 
+### Test record (2026-12-28)
+
+- `uv run pytest -q tests/test_main_state.py tests/test_dashboard_home_data.py
+  tests/test_agentic_sentinel.py tests/test_dashboard_page_logic.py`: 193 passed.
+- `nw gate test` on a worker, `tests/test_dashboard_layout.py -k "main_fact or home_fits or
+  phone_preview"`: passed (GATEJOB-5374); `-k main_fact` again with a check that both cases ran and
+  were not skipped: 2 passed (GATEJOB-5375).
+- `python3 tools/test_tiers.py --check` exit 0; `python3 tools/spec_lint.py` exit 0.
+- The affected tests and the other suites were left to gating.
+- AC1: `tests/test_main_state.py::test_main_moved_after_a_green_check`,
+  `::test_never_checked_and_an_attempt_that_did_not_finish`,
+  `::test_not_set_up_reasons_and_never_passing_on_a_green_record`,
+  `::test_a_broken_record_is_not_passing_and_does_not_hide_another_proof`,
+  `::test_a_record_of_the_wrong_shape_is_not_checked`,
+  `::test_a_git_error_is_not_checked_for_that_project_only`
+- AC2: `::test_each_of_the_three_ways_to_pass_at_the_tip`,
+  `::test_cadence_jobs_partly_at_the_tip_are_not_passing`,
+  `::test_a_close_gate_without_a_cadence_job_is_not_covered`,
+  `::test_a_close_gate_in_another_folder_is_not_covered`
+- AC3: `::test_an_open_episode_is_failing_with_its_fields`,
+  `::test_an_uncleared_red_verdict_at_the_tip_is_failing`
+- AC4: `::test_a_complete_close_run_on_the_merged_commit_writes_the_record`,
+  `::test_an_incomplete_run_leaves_the_record_as_it_is`,
+  `::test_a_close_writes_the_record_of_the_merged_commit`,
+  `::test_a_record_that_cannot_be_written_is_a_minor_finding_not_a_park`
+- AC5: `::test_checking_while_the_lock_is_held_and_not_after`,
+  `::test_reading_without_records_writes_nothing`,
+  `::test_a_stale_or_unusable_lock_file_is_not_a_run`, `::test_a_standalone_remote_job_is_a_run`
+- AC6: `tests/js/page_logic.test.js` "SPEC-0846 the main fact: each row of the table…"
+- AC7: same file, "SPEC-0846 the Main popover: a row per project in order…" and "…with no
+  project, and with the section in error"; `tests/test_main_state.py::test_the_order`
+- AC8: same file, "SPEC-0846 a failing row says which merges are held";
+  `tests/test_main_state.py::test_held_and_untouched_follow_the_settings`,
+  `::test_fixed_since_and_a_pull_request_policy_hold_nothing`
+- AC9: `tests/test_dashboard_layout.py::test_the_main_fact_and_rows_do_not_scroll_sideways_on_a_phone`
+- AC10: `tests/test_main_state.py::test_main_status_prints_the_rows`,
+  `tests/test_dashboard_home_data.py::test_main_has_the_red_episodes_and_every_projects_state_and_keeps_its_rev`
+- Manual, `uv run nw queue main-status` in the worktree:
+
+  ```
+  RatosBar           never checked
+  boardwright        never checked
+  comfort-assistant  never checked
+  jerome             never checked
+  pwrctl             not set up     no .nw/project.yaml
+  Meta-Tools         checking now   last check 2m ago
+  ```
+
+  "checking now" is the rollout case in As shipped: the running queue's old code left its process
+  id in the lock file. No run held the lock.
+
+### As shipped
+
+- A fourth `not_checked` reason, `not every test has run on main's newest commit`: some scheduled
+  job is green at the tip but the close gates are not all covered. `main has changed` would be
+  false there.
+- `main_state` reads the base tip from git's ref files and asks git only when they cannot answer,
+  so a dashboard build still starts no subprocess (SPEC-0661).
+- `main_state.signature` is part of the dashboard watermark: the records and the ref and config
+  files last read. Without it a commit made outside the queue would leave a green mark up.
+- Ages use the page's existing form (`2h`, `42m`).
+- `+N more` counts the other failing projects without a re-check, or the other re-checking ones
+  when every failing project is re-checking.
+- Rollout: a lock file written before this change keeps the last holder's pid. If that process is
+  still alive (the queue runner), the project reads `checking now` until its next run releases the
+  lock and empties the file. It never reads as passing for this reason.
+
 ## Rollout / migration
 
 No migration. `main_check.json` appears with the first qualifying merge after the change; until
@@ -247,11 +314,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

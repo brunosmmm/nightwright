@@ -6,6 +6,7 @@ uses:
   Queue: reads
   Post-merge checks: reads state
   Ideas and specs: reads
+  Merging: reads main status
 owns:
   - src/nightwright/agentic/dashboard/**
   - src/nightwright/agentic/roadmap_map.py

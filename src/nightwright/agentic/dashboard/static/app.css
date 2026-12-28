@@ -1087,6 +1087,13 @@ body.home .fact b.counts { min-width: 0; white-space: normal; text-align: left; 
 body.home:not(.phone) .fact b.counts { max-width: 19rem; font-size: 0.85em; line-height: 1.2; }
 body.home.phone button.fact:has(b.counts) { min-height: 44px; flex: 1 1 100%; }
 body.home.phone button.fact.warn { background: var(--c-wait); }
+/* SPEC-0846: the main fact and the project rows wrap, long names break */
+body.home button.fact.mfact { height: auto; min-height: 28px; min-width: 0; flex-shrink: 1; }
+body.home .mfact .mtext { min-width: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+body.home.phone button.fact.mfact { min-height: 44px; flex: 1 1 100%; }
+body.home #h-pv .mrow { min-width: 0; overflow-wrap: anywhere; }
+body.home #h-pv .mrow .pj { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+body.home #h-pv .mrow + .mrow { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
 body.home.phone button { min-height: 44px; min-width: 44px; }
 body.home.phone a, body.home.phone select { min-height: 44px; min-width: 44px; }
 body.home #topbar a { font-weight: 400; }

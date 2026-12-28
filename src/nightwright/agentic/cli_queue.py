@@ -3131,6 +3131,30 @@ def attach(queue_group):
                       f"{res['streams']} replay logs, {res['logs']} sentinel logs, "
                       f"{res['gate_jobs']} gate jobs" + (f" ({res['error']})" if res.get("error") else ""))
 
+    @queue_group.command("main-status")
+    @click.option("--json", "as_json", is_flag=True, help="emit the rows as JSON")
+    @click.pass_obj
+    def queue_main_status(cfg, as_json):
+        """What was checked on each project's main, worst first (SPEC-0846)."""
+        from . import sentinel as SN
+        from . import main_state as MS
+        rows = MS.statuses(cfg)
+        if as_json:
+            _dump_json(rows)
+            return
+        wide = max((len(r["project"]) for r in rows), default=0)
+        for r in rows:
+            at = SN._ts(r.get("since") if r["state"] == "failing" else r["checked_at"])
+            age = _ago(max(0, time.time() - at)) if at else None
+            if r["state"] == "failing":
+                detail = f"since {age}" if age else ""
+            else:
+                seen = age and ("checked " if r["state"] == "passing" else "last check ") \
+                    + f"{age} ago"
+                detail = ", ".join(x for x in (r["reason"], seen) if x)
+            console.print(f"{r['project']:<{wide}}  {MS.WORDS[r['state']]:<13}  {detail}".rstrip(),
+                          highlight=False, markup=False, soft_wrap=True)
+
     @queue_group.group("sentinel")
     def queue_sentinel():
         """Full-suite sentinel on a project's base after close-tier reuses (SPEC-0359)."""

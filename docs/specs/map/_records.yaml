@@ -53,5 +53,5 @@ links:
 rows:
   - [Idea, Spec, Queue item, Work suggestion]
   - [Question, Agent run, Step, Test result]
-  - [~, ~, Event]
+  - [Main check, ~, Event]
   - [Skill load note, Phone subscription, Phone channel]

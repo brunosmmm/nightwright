@@ -1,5 +1,5 @@
 name: Merging
-does: "Test once more, then merge"
+does: "Test once more, merge, and tell whether each main passes"
 uses:
   Your repositories: merges to main
   Tests: tests again
@@ -9,3 +9,4 @@ owns:
   - src/nightwright/agentic/main_dirty.py
   - src/nightwright/agentic/redmain.py
   - src/nightwright/agentic/red_area.py
+  - src/nightwright/agentic/main_state.py

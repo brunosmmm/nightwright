@@ -9,6 +9,7 @@ from fixtures.dashboard_data import _campaign, _iso, _ledger, make_cfg
 from nightwright import org as ORG
 from nightwright.agentic import events as E
 from nightwright.agentic import lease as L
+from nightwright.agentic import main_state as MS
 from nightwright.agentic import queue as Q
 from nightwright.agentic import redmain as RM
 from nightwright.agentic import spec_review as SR
@@ -55,7 +56,7 @@ def _red(cfg, project, *, open_=True, fixes=()):
 def test_new_keys_and_types_on_an_empty_data_dir(cfg):
     doc = SN.build(cfg, now=NOW)
     assert {"gate_slots", "spec_reviews", "main"} <= set(SN.TOP_KEYS) and set(doc) == set(SN.TOP_KEYS)
-    assert doc["spec_reviews"] == [] and doc["main"] == {"red": []}
+    assert doc["spec_reviews"] == [] and doc["main"] == {"red": [], "projects": MS.statuses(cfg)}
     assert doc["gate_slots"] is None or set(doc["gate_slots"]) == {"total", "held", "waiting"}
     assert doc["backlog"]["rows"] == [] and doc["delivered"] == []
     assert doc["health"]["runner"]["last_heartbeat_at"] is None          # no lease file
@@ -137,6 +138,17 @@ def test_a_running_spec_review_has_no_duration_and_moves_the_watermark(cfg):
     assert SN.watermark(cfg) != before
 
 
+def test_main_has_the_red_episodes_and_every_projects_state_and_keeps_its_rev(cfg):
+    """SPEC-0846: `snap.main.projects` is `main_state.statuses`, and no age is in it."""
+    _red(cfg, "Meta-Tools")
+    doc = SN.build(cfg, now=NOW)
+    assert [r["project"] for r in doc["main"]["red"]] == ["Meta-Tools"]
+    assert doc["main"]["projects"] == MS.statuses(cfg)
+    assert doc["main"]["projects"][0]["state"] == "failing"
+    later = SN.build(cfg, now=NOW + dt.timedelta(hours=5))
+    assert later["main"] == doc["main"] and later["rev"] == doc["rev"]
+
+
 @pytest.mark.parametrize("queued", [1, 15])
 def test_one_org_load_and_no_subprocess(cfg, monkeypatch, queued):
     for n in range(queued):
@@ -151,7 +163,7 @@ def test_one_org_load_and_no_subprocess(cfg, monkeypatch, queued):
     SN._main_red(cfg)
     doc = SN.build(cfg, now=NOW)
     monkeypatch.setattr(subprocess, "Popen", real)
-    assert len(calls) == 1 and doc["main"] == {"red": []}
+    assert len(calls) == 1 and doc["main"] == {"red": [], "projects": MS.statuses(cfg)}
 
 
 def _counted(calls, fn):

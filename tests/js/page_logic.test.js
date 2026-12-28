@@ -4080,6 +4080,10 @@ const item = (campaign, over = {}) => ({ campaign, spec_id: `S-${campaign}`, lab
 const hsnap = (over = {}) => snap({ active: [], waiting: [], conductor_handling: [], delivered: [], main: { red: [] },
   slots: { busy: 0, total: 4 }, gate_pools: null, gate_slots: { total: 2, held: ["a"], waiting: [] }, spec_reviews: [],
   backlog: { count: 0, rows: [] }, totals: { spend_today_usd: 1 }, ...over });
+/* SPEC-0846: a `snap.main.projects` row */
+const prow = (project, state, over = {}) => ({ project, state, checked_at: null, reason: null, ...over });
+const failRow = (project, ageS, over = {}) => prow(project, "failing", { since: at(ageS), fix_campaign: null,
+  recheck: null, escalation: null, held: true, untouched_may_merge: false, ...over });
 const card = (over, kind = "active", ctx = {}) => HOME.cardModel(item("C", over), kind, { genMs: GEN, ...ctx });
 
 test("home gridLayout and dockLayout: everything fits at every size of AC1", () => {
@@ -4239,9 +4243,9 @@ test("home clock: ages and the run gauge move with no new snapshot; an estimated
 test("home trouble on the page: dead runner, red main, dead steward, no conductor, and no style or innerHTML", async () => {
   const h = hsnap().health;
   const t = await homePage(hsnap({ active: [item("A")], health: { ...h, runner: { lease: { held: false }, last_heartbeat_at: at(840) }, conductor: { pid: null, cursor_age_s: null }, stewards: [{ address: "steward:s", pid: null }] },
-    main: { red: [{ project: "P", opened_at: at(2520), fix_campaign: null, failing: [] }] }, spec_reviews: [{ spec_id: "SPEC-5", status: "running", started_at: at(60) }] }));
+    main: { red: [{ project: "P", opened_at: at(2520), fix_campaign: null, failing: [] }], projects: [failRow("P", 2520)] }, spec_reviews: [{ spec_id: "SPEC-5", status: "running", started_at: at(60) }] }));
   const page = t.text("h-strip") + t.text("h-alarm") + t.text("h-body");
-  for (const words of ["\u25a0 main red42m", "\u25a0 runner stopped", "! steward down", "spec reviews 1", "The runner stopped 14m ago", "1 running item is frozen", "Frozen while building"]) {
+  for (const words of ["\u25a0 main failing: P, 42m", "\u25a0 runner stopped", "! steward down", "spec reviews 1", "The runner stopped 14m ago", "1 running item is frozen", "Frozen while building"]) {
     assert.ok(page.includes(words), words + " in " + page);
   }
   assert.ok(!page.includes("conductor down"));
@@ -4321,10 +4325,11 @@ test("home strip and dock: heading, facts, checks per machine, rows and more lin
   const body = hsnap({ active: [item("A")], waiting: [item("W", { state: "WAITING" })], slots: { busy: 1, total: 4 },
     backlog: { rows: Array.from({ length: 90 }, (_, i) => qrow(i + 1)) },
     delivered: Array.from({ length: 30 }, (_, i) => drow(i + 1)),  // more than fit
-    totals: { spend_today_usd: 12.5, finished_by_state: { MERGED: 29, HANDED_OFF: 1 } } });
+    totals: { spend_today_usd: 12.5, finished_by_state: { MERGED: 29, HANDED_OFF: 1 } },
+    main: { red: [], projects: [prow("P", "passing", { checked_at: at(60) })] } });
   const t = await homePage(body);
   const strip = t.text("h-strip");
-  for (const words of ["1 running", "1 waiting", "90 queued", "30 delivered today", "main green", "runner",
+  for (const words of ["1 running", "1 waiting", "90 queued", "30 delivered today", "\u2713 main: 1 passing", "runner",
     "slots  1/4", "checks: laptop 1/2", "today $12.50"]) assert.ok(strip.includes(words), words + " in " + strip);
   assert.ok(!strip.includes("server"), "no worker, no server figure");
   const dock = t.text("h-body");
@@ -4354,29 +4359,106 @@ test("SPEC-0686 fix merged, re-checking: strip, headline and Main panel", async 
   assert.deepEqual([model([red(waiting), red(null, "Z")]).dot, model([red(waiting), red(null, "Z")]).msg], ["r", "main red"]);
   assert.equal(model([red(null)]).msg, "main red");
   const page = async (rows) => {
-    const t = await homePage(hsnap({ main: { red: rows } }));
+    const t = await homePage(hsnap({ main: { red: [], projects: rows } }));
     t.trigger("main:", "h-strip").click();
-    return { strip: t.text("h-strip"), panel: t.text("h-pv") };
+    return { strip: t.text("h-strip"), panel: t.text("h-pv"), fact: t.trigger("main:", "h-strip") };
   };
-  const all = await page([red(waiting), red(idle, "Z")]);
-  assert.ok(all.strip.includes("main: fix merged, re-checking"), all.strip);
-  assert.ok(!all.strip.includes("main red"), all.strip);
-  for (const words of ["Fix merged, re-checking", "Nothing merges until the re-check passes", "cadence job integration, started 5 minutes ago",
-    "sentinel, not started yet"]) assert.ok(all.panel.includes(words), words + " in " + all.panel);
-  assert.ok(!all.panel.includes("Main has been red") && !all.panel.includes("Not running yet"), all.panel);
-  const mixed = await page([red(waiting), red(null, "Z")]);
-  assert.ok(mixed.strip.includes("main red") && !mixed.strip.includes("re-checking"), mixed.strip);
-  for (const words of ["Main has been red for", "cadence job integration, started 5 minutes ago", "Not running yet"]) {
+  const row = (recheck, project = "P") => failRow(project, 2520, { recheck });
+  const all = await page([row(waiting), row(idle, "Z")]);
+  assert.ok(all.strip.includes("main re-checking: P, +1 more"), all.strip);
+  assert.ok(!all.strip.includes("main failing"), all.strip);
+  assert.ok(all.fact.classList.contains("warn") && !all.fact.classList.contains("bad"));
+  for (const words of ["cadence job integration, started 5 minutes ago", "sentinel, not started yet"]) {
+    assert.ok(all.panel.includes(words), words + " in " + all.panel);
+  }
+  assert.ok(!all.panel.includes("no fix yet"), all.panel);
+  const mixed = await page([row(null, "Z"), row(waiting)]);
+  assert.ok(mixed.strip.includes("\u25a0 main failing: Z, 42m") && !mixed.strip.includes("re-checking"), mixed.strip);
+  assert.ok(!mixed.strip.includes("more"), "a re-checking project is not counted in +N");
+  for (const words of ["cadence job integration, started 5 minutes ago", "no fix yet"]) {
     assert.ok(mixed.panel.includes(words), words + " in " + mixed.panel);
   }
-  const plain = await page([red(null)]);
-  assert.ok(plain.strip.includes("main red") && !plain.panel.includes("re-check"), plain.panel);
+});
+
+test("SPEC-0846 the main fact: each row of the table, and a tick only when every project passes", async () => {
+  const fact = async (main) => {
+    const t = await homePage(hsnap({ main }));
+    const b = t.trigger("main:", "h-strip");
+    return [b.textContent, ["bad", "warn"].filter((c) => b.classList.contains(c)).join()];
+  };
+  const of = (...projects) => fact({ red: [], projects });
+  const pass = prow("A", "passing", { checked_at: at(60) });
+  assert.deepEqual(await fact({ error: "ValueError: x" }), ["main unavailable", ""]);
+  assert.deepEqual(await of(failRow("Old", 7200), failRow("New", 60), pass), ["\u25a0 main failing: Old, 2h, +1 more", "bad"]);
+  assert.deepEqual(await of(failRow("Old", 7200, { recheck: { job: "sentinel" } }), failRow("New", 60)),
+    ["\u25a0 main failing: New, 1m", "bad"]);
+  assert.deepEqual(await of(failRow("R", 60, { recheck: { job: "sentinel" } }), pass), ["main re-checking: R", "warn"]);
+  assert.deepEqual(await of(), ["main: no projects", ""]);
+  assert.deepEqual(await of(pass, prow("B", "passing")), ["\u2713 main: 2 passing", ""]);
+  for (const state of ["not_checked", "never", "not_set_up", "checking"]) {
+    assert.deepEqual(await of(prow("B", state), pass), ["main: 1 passing, 1 not checked", ""], state);
+  }
+  assert.deepEqual(await of(prow("B", "never"), prow("C", "checking")), ["main: 0 passing, 2 not checked", ""]);
+});
+
+test("SPEC-0846 the Main popover: a row per project in order, words, details and green marks", async () => {
+  const fix = item("F", { kind: "fixforward", progress: prog() });
+  const rows = [failRow("Fixing", 7200, { fix_campaign: "F" }), failRow("Asking", 3600, { escalation: "ESC-4" }),
+    failRow("Queued", 60, { fix_campaign: "G" }),
+    prow("Moved", "not_checked", { checked_at: at(10800), reason: "main has changed" }),
+    prow("Broken", "not_checked", { reason: "could not be read" }),
+    prow("Fresh", "never"), prow("Cut", "never", { reason: "the last check did not finish" }),
+    prow("Bare", "not_set_up", { reason: "no tests" }), prow("Lost", "not_set_up", { reason: "no repository" }),
+    prow("Busy", "checking"), prow("Good", "passing", { checked_at: at(7200) })];
+  const t = await homePage(hsnap({ active: [fix], main: { red: [], projects: rows } }));
+  t.trigger("main:", "h-strip").click();
+  const drawn = t.find("h-pv", (e) => e.classList.contains("mrow"));
+  const want = [["Fixing failing", "since 2h"], ["Asking failing", "since 1h", "waiting for your answer: ESC-4"],
+    ["Queued failing", "since 1m", "G"], ["Moved not checked since 3h ago", "main has changed"],
+    ["Broken not checked", "could not be read"], ["Fresh never checked"],
+    ["Cut never checked", "the last check did not finish"], ["Bare not set up (no tests)"],
+    ["Lost not set up", "no repository"], ["Busy checking now"], ["Good passing", "checked 2h ago"]];
+  assert.equal(drawn.length, rows.length);
+  want.forEach((words, i) => {
+    for (const word of words) assert.ok(drawn[i].textContent.includes(word), word + " in " + drawn[i].textContent);
+  });
+  assert.ok(t.text("h-pv").startsWith("Main"), t.text("h-pv"));
+  assert.ok(!drawn[0].textContent.includes("no fix yet") && drawn[0].textContent.includes("F"), drawn[0].textContent);
+  assert.ok(!drawn[7].textContent.includes("no repository") && !drawn[7].textContent.endsWith("no tests"));
+  const green = drawn.map((r) => r.children[0].children.some((c) => c.classList && c.classList.contains("gd")));
+  assert.deepEqual(green, rows.map((r) => r.state === "passing"));
+});
+
+test("SPEC-0846 the Main popover with no project, and with the section in error", async () => {
+  const panel = async (main) => {
+    const t = await homePage(hsnap({ main }));
+    t.trigger("main:", "h-strip").click();
+    return t.text("h-pv");
+  };
+  assert.ok((await panel({ red: [], projects: [] })).includes("No projects are registered."));
+  assert.ok((await panel({ error: "ValueError: x" })).includes("Main: unavailable"));
+});
+
+test("SPEC-0846 a failing row says which merges are held", async () => {
+  const only = "Only P's merges are held. Fixes for this failure and docs-only merges still go through.";
+  const also = "So does a change that does not touch the failing scheduled check's area.";
+  const panel = async (over) => {
+    const t = await homePage(hsnap({ main: { red: [], projects: [failRow("P", 60, over)] } }));
+    t.trigger("main:", "h-strip").click();
+    return t.text("h-pv");
+  };
+  const held = await panel({});
+  assert.ok(held.includes(only) && !held.includes(also) && !held.includes("not held"), held);
+  const untouched = await panel({ untouched_may_merge: true });
+  assert.ok(untouched.includes(only + " " + also), untouched);
+  const free = await panel({ held: false, untouched_may_merge: false });
+  assert.ok(free.includes("P's merges are not held.") && !free.includes("Only P") && !free.includes(also), free);
 });
 
 test("home previews: slots, today, main, queue rows, delivered, park and needs list", async () => {
   const fix = item("F", { kind: "fixforward", progress: prog() });
   const t = await homePage(hsnap({ active: [item("A", { spec_id: "SPEC-1" }), fix], slots: { busy: 2, total: 4 },
-    main: { red: [{ project: "P", opened_at: at(2520), fix_campaign: "F" }, { project: "Z", opened_at: at(60), fix_campaign: null }] },
+    main: { red: [], projects: [failRow("P", 2520, { fix_campaign: "F" }), failRow("Z", 60)] },
     backlog: { rows: [qrow(1, { blocked_by: ["SPEC-1"], ready: false }), qrow(2, { blocked_by: ["SPEC-91"], ready: false }), qrow(3)] },
     delivered: [drow(1), drow(2, { state: "ABANDONED", flow: { loops: 0 } })],
     inbox: { escalations: ["a", "b"].map(E1), parks: [{ campaign: "PK", spec_id: "SPEC-7", spec_title: "Parked one",
@@ -4388,8 +4470,8 @@ test("home previews: slots, today, main, queue rows, delivered, park and needs l
   };
   see("slots:", "h-strip", "2 of 4 campaign slots busy", "SPEC-1Building", "Flow across campaigns");
   see("cost:", "h-strip", "$9.00 today", "$3.00", "$1.00");
-  see("main:", "h-strip", "Main has been red for 42 minutes", "Nothing merges until it is green", "The fix, P", "The fix, Z",
-    "Not running yet", "Open the failing check");
+  see("main:", "h-strip", "Main", "P failing", "since 42m", "Z failing", "Only Z's merges are held",
+    "no fix yet", "Open the failing check");
   see("q:Q1", "h-body", "Waits for", "Title A", "Place in the queue", "1 of 3", "queued 2m", "Open on the roadmap");
   see("q:Q2", "h-body", "Number 1 in the queue");
   see("q:Q3", "h-body", "A slot is free. It starts on the next pass.");
@@ -4493,14 +4575,14 @@ test("home: a failed section says unavailable in its place", async () => {
 test("home clock: text ages advance under an open preview, which is not rebuilt", async () => {
   const h = hsnap().health;
   const t = await homePage(hsnap({ active: [item("A")], health: { ...h, runner: { lease: { held: false }, last_heartbeat_at: at(50) } },
-    main: { red: [{ project: "P", opened_at: at(50) }] }, spec_reviews: [{ spec_id: "SPEC-5", status: "running", started_at: at(50) }],
+    main: { red: [], projects: [failRow("P", 50)] }, spec_reviews: [{ spec_id: "SPEC-5", status: "running", started_at: at(50) }],
     backlog: { rows: [qrow(1, { age_s: 50 })] }, delivered: [drow(1, { finished_age_s: 50 })] }));
   t.trigger("reviews:", "h-strip").click();
   const [pv, drawn] = [t.doc.getElementById("h-pv"), t.doc.getElementById("h-pv").replaced];
   await t.clock.advance(12000, settle);
   assert.ok(pv.textContent.includes("SPEC-5running1m"), pv.textContent);
   assert.equal(pv.replaced, drawn);
-  assert.ok(t.text("h-strip").includes("main red1m") && t.text("h-alarm").includes("stopped 1m ago"), t.text("h-strip"));
+  assert.ok(t.text("h-strip").includes("main failing: P, 1m") && t.text("h-alarm").includes("stopped 1m ago"), t.text("h-strip"));
   assert.ok(t.text("h-body").includes("1m in this state") || t.text("h-body").includes("2m"), t.text("h-body"));
   for (const key of ["q:Q1", "done:D1"]) {
     t.trigger(key).click();
@@ -5066,7 +5148,8 @@ function surfaces() {
     backlog: { count: 1, rows: [{ campaign: "Q", position: 1, project: "Meta-Tools", ...wait }] },
     delivered: [item("D", { state: "MERGED", finished_age_s: 100, cost_usd: 2, identity: SURF(16) })],
     spec_reviews: [{ spec_id: "SPEC-17", status: "failed", identity: SURF(17) }],
-    main: { red: [{ project: "boardwright", fix_campaign: "A", opened_at: at(60), failing: [] }] },
+    main: { red: [{ project: "boardwright", fix_campaign: "A", opened_at: at(60), failing: [] }],
+            projects: [failRow("boardwright", 60, { fix_campaign: "A" })] },
     gate_pools: { local: { slots: 2, held: 1 }, workers: [], gate_jobs: [{ job: "j1", project: "comfort-assistant", branch: "b", where: "local" }] },
     totals: { spend_today_usd: 3 } });
 }

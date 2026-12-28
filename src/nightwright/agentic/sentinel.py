@@ -602,7 +602,8 @@ def run_id(project, job=None) -> str:
 @contextmanager
 def run_lock(cfg, project, adopting=None):
     """The per-project run lock (non-blocking flock on `<agentic>/sentinel/<project>.lock`,
-    the holder's pid written into it). Raises Busy when another run holds it, and (SPEC-0655)
+    the holder's pid written into it and emptied before the release, so `main_state.checking`
+    can read it without locking). Raises Busy when another run holds it, and (SPEC-0655)
     while the project has a `standalone` job record other than `adopting`'s: that job is
     still a run of the project."""
     path = _side(cfg, project, ".lock")
@@ -626,7 +627,10 @@ def run_lock(cfg, project, adopting=None):
             os.write(fd, f"{os.getpid()}\n".encode())
             yield
         finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            try:
+                os.ftruncate(fd, 0)                     # SPEC-0846
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)
 

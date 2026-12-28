@@ -134,12 +134,13 @@ def watermark(cfg) -> tuple:
     lease file and the campaign records. A ledger append moves it before any follower syncs
     `events.jsonl`. It also covers what `health` and `gate_pools` show (As shipped): the
     follower cursors, the gate-slot files, the mailbox inboxes, the herdr watch state and the
-    liveness of every process those name. A live runner's heartbeat moves the lease mtime, so
+    liveness of every process those name, and (SPEC-0846) what `main` reads of each project. A live runner's heartbeat moves the lease mtime, so
     the cache then rebuilds once per `refresh_s`; `rev` ignores the runner's clock stamps
     (`LEASE_CLOCK_KEYS`), so it stays stable when nothing else changed."""
     from .. import forecast_log as FLOG
     from .. import herdr_autowatch as AW
     from .. import mailbox as M
+    from .. import main_state as MS
     from .. import order_hand as OH
     from .. import ordering_store as OS
     from .. import redmain as RM
@@ -153,7 +154,7 @@ def watermark(cfg) -> tuple:
             tuple((p.parent.name, _stat(p)) for p in
                   sorted((store.agentic_dir(cfg) / "projects").glob(f"*/{RM.FILE}"))),
             _stat(SR.journal_path(cfg)), _stat(FLOG.latest_path(cfg)),
-            _stat(OS.record_path(cfg)), _stat(OH.moves_path(cfg)))
+            _stat(OS.record_path(cfg)), _stat(OH.moves_path(cfg)), MS.signature(cfg))
 
 
 # ---- rev ---------------------------------------------------------------------------------
@@ -290,7 +291,9 @@ def _stewards(rows) -> list[dict]:
 
 
 def _main_red(cfg) -> dict:
-    """SPEC-0661: the open red-main episodes, one per project."""
+    """SPEC-0661: the open red-main episodes, one per project; SPEC-0846: `projects`, the state
+    of every project's main."""
+    from .. import main_state as MS
     from .. import redmain as RM
     out = []
     for p in sorted((store.agentic_dir(cfg) / "projects").glob(f"*/{RM.FILE}")):
@@ -302,7 +305,7 @@ def _main_red(cfg) -> dict:
                     "fix_campaign": fixes[-1] if fixes else None,
                     "failing": list(rec.get("failing") or []),
                     "recheck": RM.recheck(rec)})            # SPEC-0686
-    return {"red": out}
+    return {"red": out, "projects": MS.statuses(cfg)}
 
 
 def _spec_reviews(dp) -> list[dict]:

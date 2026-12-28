@@ -87,6 +87,23 @@ def verdict_for(cfg, state: dict, project_cfg: dict | None, red: dict, *, comput
     return decide(cfg, state, project_cfg, red, root=root).to_dict()
 
 
+def scheduled_reds(red: dict, project_cfg: dict) -> tuple[dict | None, str]:
+    """Rule 1, asked before any branch is looked at (SPEC-0846: `main_state` asks it too):
+    (`{source: cadence job}`, "") when every open red is from a scheduled job no gate runs, else
+    (None, why)."""
+    if "deferred_reds" not in red:
+        return None, "the episode predates the record of every red source"
+    cadence = {j["name"]: j for j in project_cfg.get("cadence") or []}
+    gated = {str(g.get("cmd") or "").strip() for g in project_cfg.get("gates") or []}
+    eligible = {}
+    for source in open_sources(red):
+        job = cadence.get(RM.cadence_job(source))
+        if job is None or str(job.get("cmd") or "").strip() in gated:
+            return None, f"the red of {source} is not from a scheduled job that no gate runs"
+        eligible[source] = job
+    return eligible, ""
+
+
 def decide(cfg, state: dict, project_cfg: dict, red: dict, *, root) -> Verdict:
     """The verdict for the branch of `state` in the open episode `red`. Never raises."""
     key = {"episode": None, "causes": None, "head": None}
@@ -105,17 +122,10 @@ def decide(cfg, state: dict, project_cfg: dict, red: dict, *, root) -> Verdict:
             return hold("the worktree is not at the branch tip")
         key["head"] = head
 
-        if "deferred_reds" not in red:
-            return hold("the episode predates the record of every red source")
+        eligible, why = scheduled_reds(red, project_cfg)                        # rule 1
+        if eligible is None:
+            return hold(why)
         sources = open_sources(red)
-        cadence = {j["name"]: j for j in project_cfg.get("cadence") or []}
-        gated = {str(g.get("cmd") or "").strip() for g in project_cfg.get("gates") or []}
-        eligible = {}
-        for source in sources:                                                  # rule 1
-            job = cadence.get(RM.cadence_job(source))
-            if job is None or str(job.get("cmd") or "").strip() in gated:
-                return hold(f"the red of {source} is not from a scheduled job that no gate runs")
-            eligible[source] = job
         jobs = tuple(j["name"] for j in eligible.values())
 
         from .close import _close_cfg
