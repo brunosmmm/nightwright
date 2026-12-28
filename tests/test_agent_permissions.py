@@ -344,6 +344,27 @@ def test_cursor_hooks_created_once(tmp_path):
     assert AP.cursor_hooks_missing(tmp_path) == 0
 
 
+def test_a_linked_cursor_file_stays_a_link(tmp_path):
+    target = tmp_path / "dotfiles" / "hooks.json"
+    target.parent.mkdir()
+    target.write_text('{"version": 1, "hooks": {}}')
+    folder = tmp_path / "cursor"
+    folder.mkdir()
+    (folder / "hooks.json").symlink_to(target)
+    assert AP.cursor_sync(folder) is True
+    assert (folder / "hooks.json").is_symlink()
+    assert _read(target)["hooks"]["beforeReadFile"] == [CURSOR_ENTRY]
+
+
+def test_skill_note_executable_resolves_on_the_given_path(tmp_path):
+    exe = tmp_path / "bin" / "nw-skill-note"
+    exe.parent.mkdir()
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    assert AP.skill_note_executable({"PATH": str(exe.parent)}) == str(exe)
+    assert AP.skill_note_executable({"PATH": str(tmp_path)}) is None
+
+
 def test_cursor_hooks_keep_other_entries(tmp_path):
     p = tmp_path / "hooks.json"
     start, mine = [{"command": "bash x.sh"}], {"command": "guard"}

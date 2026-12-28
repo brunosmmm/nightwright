@@ -238,6 +238,11 @@ After the second gate run: `tests/test_rename_nightwright.py`, which now expects
 `tests/test_skills.py`, `tests/test_skill_note.py`, `tests/test_doctor.py`, `tests/test_nw_checkout.py`,
 `tests/test_no_settings_writes.py` and `tests/test_conductor_git_guard.py`.
 
+After the review: `tests/test_skill_note.py`, `tests/test_agent_permissions.py`,
+`tests/test_skills.py`, `tests/test_no_settings_writes.py`, `tests/test_rich_output_guard.py` and
+`tests/test_rename_nightwright.py` passed. The tests of the background commands and of the `nw`
+child processes fail with the muting and the new skipped forms taken out.
+
 Also run by hand, with a temporary home and data dir: the installed `nw-skill-note` and `nw` (the
 line once, stdout unchanged), and the Pi extension loaded by Node against a stub `pi` object, with
 and without `nw-skill-note` on the `PATH`. No real agent was driven; that is the post-merge checks.
@@ -245,7 +250,10 @@ and without `nw-skill-note` on the `PATH`. No real agent was driven; that is the
 - AC1: `tests/test_skill_note.py::test_each_payload_writes_a_record`,
   `::test_payloads_that_write_nothing`
 - AC2: `tests/test_skill_note.py::test_next_command_names_the_changed_skill_once`,
-  `::test_two_changed_skills_share_one_line`
+  `::test_two_changed_skills_share_one_line`,
+  `::test_nw_children_of_a_command_neither_print_nor_consume`,
+  `::test_the_forms_the_session_reads_still_tell`,
+  `::test_muting_is_only_for_the_session_that_was_muted`
 - AC3: `tests/test_skill_note.py::test_no_line_when_unchanged_removed_reverted_or_another_session`,
   `::test_loading_again_records_the_new_text`
 - AC4: `tests/test_skill_note.py::test_link_and_copy_installs`
@@ -264,6 +272,19 @@ and without `nw-skill-note` on the `PATH`. No real agent was driven; that is the
 
 ### As shipped (2026-12-28)
 
+- More than the three commands of Design 3 print and mark nothing: `queue run` without `--detach`
+  (the runner, also after it restarts itself), `queue runner-job`, `herdr watch`, `gate _exec` and
+  `campaign tail --follow-campaign` (a viewer pane). `queue run --detach` itself still tells.
+- Every `nw` process an `nw` command starts is muted for that command's session, through the
+  environment variable `NW_SKILL_NOTICE_MUTED`. This covers the follower's `mailbox list` preflight
+  and the runner's `mailbox wake`, whose stderr the session never reads. An agent started under
+  such a process has its own session id and is told as usual.
+- A skill found by the path that was read is noted only when its folder name is one a typed name
+  could have, because the name goes into the notice.
+- A `hooks.json` that is a link stays a link. `nw skills install` warns when `nw-skill-note` is not
+  on the `PATH`.
+- A session started inside another agent's session inherits its variable. Where that one comes
+  first in the order, the inner session is not told and can use up the outer session's notice.
 - Reading and writing a record holds a lock on the records folder, so two skills loaded at once are
   both noted.
 - For Cursor, input whose event cannot be read is answered with both `permission: allow` and

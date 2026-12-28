@@ -19,6 +19,7 @@ from pathlib import Path
 from . import paths
 
 SESSION_VARS = ("PI_SESSION_ID", "CURSOR_CONVERSATION_ID", "CLAUDE_CODE_SESSION_ID")
+MUTE_VAR = "NW_SKILL_NOTICE_MUTED"          # the session an outer `nw` process speaks for
 KEEP_S = 30 * 24 * 3600                     # a record untouched this long is removed
 
 _SAFE = re.compile(r"[A-Za-z0-9._-]+")      # a session id or a skill name
@@ -86,7 +87,9 @@ def _by_path(agent: str, read, cwds: list):
         with contextlib.suppress(OSError):
             for folder in sorted(root.iterdir()):
                 path = folder / "SKILL.md"
-                if path.is_file() and os.path.realpath(path) == target:
+                # the folder name goes into the notice: the same names as `_by_name` takes
+                if (_SAFE.fullmatch(folder.name) and path.is_file()
+                        and os.path.realpath(path) == target):
                     matches.append((folder.name, str(path)))
     exact = [m for m in matches if m[1] == os.path.normpath(read)]
     return (exact or matches or [None])[0]
@@ -192,13 +195,34 @@ def note(agent: str, payload: dict) -> None:
         _prune(folder)
 
 
+def _session(env) -> str:
+    return next((env[k] for k in SESSION_VARS if env.get(k)), "")
+
+
+@contextlib.contextmanager
+def muted():
+    """The `nw` processes started inside say nothing and mark nothing for this session: their
+    stderr goes to a pipe, a log or nowhere. A session with another id is not affected."""
+    session, before = _session(os.environ), os.environ.get(MUTE_VAR)
+    if session:
+        os.environ[MUTE_VAR] = session
+    try:
+        yield
+    finally:
+        if session:
+            if before is None:
+                os.environ.pop(MUTE_VAR, None)
+            else:
+                os.environ[MUTE_VAR] = before
+
+
 def changed(env=None) -> None:
     """Print one line on stderr naming the skills whose file changed since this session loaded
     them, and remember the new text. Any error means no line."""
     try:
         env = os.environ if env is None else env
-        session = next((env[k] for k in SESSION_VARS if env.get(k)), "")
-        if not _SAFE.fullmatch(session):
+        session = _session(env)
+        if not _SAFE.fullmatch(session) or env.get(MUTE_VAR) == session:
             return
         record = records_dir() / f"{session}.json"
         if not record.is_file():

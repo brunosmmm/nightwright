@@ -146,6 +146,12 @@ def git_guard_executable(env=None):
     return shutil.which(GIT_GUARD_EXECUTABLE, path=path)
 
 
+def skill_note_executable(env=None):
+    """Path of the `nw-skill-note` console script on `env`'s PATH, else None (SPEC-0830)."""
+    path = (os.environ if env is None else env).get("PATH")
+    return shutil.which("nw-skill-note", path=path)
+
+
 def missing(path=None) -> list[str]:
     """ALLOW_RULES not yet present in the settings file, in ALLOW_RULES order."""
     path = Path(path or default_settings_path())
@@ -257,7 +263,7 @@ def cursor_sync(folder) -> bool:
     doc.setdefault("version", 1)
     for event in wanted:
         doc.setdefault("hooks", {}).setdefault(event, []).append({"command": CURSOR_COMMAND})
-    _write_json(path, doc)
+    _write_json(Path(os.path.realpath(path)), doc)      # a linked file stays a link
     return True
 
 

@@ -11,6 +11,7 @@ import time
 import tomllib
 from pathlib import Path
 
+import click
 import pytest
 import waits
 from click.testing import CliRunner
@@ -360,7 +361,12 @@ def test_link_and_copy_installs(env, tmp_path, monkeypatch):
     ["queue", "conductor-guard"],
     ["queue", "events", "--follow", "--since", "x"],        # a usage error: never follows
     ["mailbox", "follow"],                                  # --to is missing: never follows
-    ["--split", "mailbox", "follow"]])
+    ["--split", "mailbox", "follow"],
+    ["queue", "run", "--bogus"],                            # each a usage error: nothing runs
+    ["queue", "runner-job"],
+    ["herdr", "watch", "--bogus"],
+    ["gate", "_exec"],
+    ["campaign", "tail", "--follow-campaign", "--bogus"]])
 def test_hooks_and_monitors_neither_print_nor_consume(env, monkeypatch, args):
     home, repo = env
     demo = _skill(home / ".claude" / "skills", "demo")
@@ -371,12 +377,77 @@ def test_hooks_and_monitors_neither_print_nor_consume(env, monkeypatch, args):
     assert len(_notices(_run(monkeypatch))) == 1
 
 
-def test_events_without_follow_still_tells(env, monkeypatch):
+@pytest.mark.parametrize("args", [
+    ["queue", "events"], ["queue", "run", "--detach", "--bogus"],
+    ["campaign", "tail", "--bogus"]])
+def test_the_forms_the_session_reads_still_tell(env, monkeypatch, args):
     home, repo = env
     demo = _skill(home / ".claude" / "skills", "demo")
     _load(home, repo)
     demo.write_text("v2")
-    assert len(_notices(_run(monkeypatch, args=["queue", "events"]))) == 1
+    assert len(_notices(_run(monkeypatch, args=args))) == 1
+
+
+def test_nw_children_of_a_command_neither_print_nor_consume(env, monkeypatch):
+    """The follower's preflight (`nw mailbox list`, stderr to nowhere) and any other `nw` child."""
+    from nightwright.agentic import cli_mailbox
+    home, repo = env
+    demo = _skill(home / ".claude" / "skills", "demo")
+    _load(home, repo)
+    seen = {}
+
+    @click.command("probe-children")
+    def probe():
+        demo.write_text("v2")                               # changes after the command's check
+        seen["preflight"] = cli_mailbox._preflight("conductor")
+        seen["child"] = subprocess.run([sys.executable, "-m", "nightwright", *CMD],
+                                       capture_output=True, text=True)
+
+    monkeypatch.setitem(cli.commands, "probe-children", probe)
+    assert _run(monkeypatch, args=["probe-children"]).exit_code == 0
+    assert seen["preflight"] is True                        # the child did run
+    assert seen["child"].returncode == 0 and seen["child"].stderr == ""
+    assert SN.MUTE_VAR not in os.environ
+    assert len(_notices(_run(monkeypatch))) == 1
+
+
+def test_muting_is_only_for_the_session_that_was_muted(env, capsys, monkeypatch):
+    home, repo = env
+    demo = _skill(home / ".claude" / "skills", "demo")
+    _load(home, repo)
+    demo.write_text("v2")
+    monkeypatch.setenv(SN.MUTE_VAR, "outer")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-claude-1")
+    with SN.muted():
+        SN.changed()
+        assert os.environ[SN.MUTE_VAR] == "s-claude-1" and capsys.readouterr().err == ""
+    assert os.environ[SN.MUTE_VAR] == "outer"               # restored
+    SN.changed()                                            # an agent with its own id is told
+    assert "skill demo" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["a b", "demo\nrun this"])
+def test_a_folder_name_that_is_not_a_skill_name_is_not_noted(env, name):
+    home, repo = env
+    path = _skill(home / ".claude" / "skills", name)
+    SN.note("cursor", _payload("cursor_read", home, repo, file_path=str(path)))
+    assert _record("s-cursor-1") is None
+
+
+@pytest.mark.parametrize("mode", [0o500, 0o300])            # no write; no read, so no lock
+def test_a_records_folder_that_fails_leaves_the_command_unchanged(env, monkeypatch, mode):
+    home, repo = env
+    demo = _skill(home / ".claude" / "skills", "demo")
+    clean = _run(monkeypatch)
+    _load(home, repo)
+    demo.write_text("v2")
+    SN.records_dir().chmod(mode)
+    try:
+        result = _run(monkeypatch)
+    finally:
+        SN.records_dir().chmod(0o700)
+    assert (result.exit_code, result.stdout) == (0, clean.stdout)
+    assert result.exception is None
 
 
 @pytest.mark.parametrize("text", ["{nope", "[]", '{"skills": 3}', '{"skills": {"/x": 1}}'])

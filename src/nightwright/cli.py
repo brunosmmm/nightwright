@@ -122,7 +122,8 @@ class NwRootGroup(click.Group):
         if not _stderr_unread(_argv_after_root_options(ctx.meta.get("nw.argv", []))):
             skill_note.changed()
         try:
-            return super().invoke(ctx)
+            with skill_note.muted():        # the `nw` processes this one starts
+                return super().invoke(ctx)
         except (click.exceptions.Exit, click.ClickException):
             raise           # `--help` exits this way: do not load org_write to compare it
         except OW.PersonaOrgWriteRefused as e:
@@ -140,9 +141,13 @@ def _argv_after_root_options(argv: list[str]) -> list[str]:
 
 
 def _stderr_unread(args: list[str]) -> bool:
-    """True for a hook or a monitor: the session does not read its stderr (SPEC-0830)."""
-    return (args[:2] in (["queue", "conductor-guard"], ["mailbox", "follow"])
-            or (args[:2] == ["queue", "events"] and "--follow" in args))
+    """True for a hook, a monitor or a background process: the session does not read its stderr
+    (SPEC-0830). `queue run --detach` itself is read; the runner it starts has no `--detach`."""
+    return (args[:2] in (["queue", "conductor-guard"], ["mailbox", "follow"],
+                         ["queue", "runner-job"], ["herdr", "watch"], ["gate", "_exec"])
+            or (args[:2] == ["queue", "events"] and "--follow" in args)
+            or (args[:2] == ["queue", "run"] and "--detach" not in args)
+            or (args[:2] == ["campaign", "tail"] and "--follow-campaign" in args))
 
 
 def _is_worker_config_set_argv() -> bool:
@@ -3112,7 +3117,8 @@ def skills_install_cmd(link, dest, force, permissions, settings_path, cursor_dir
         console.print(f"[green]✓[/] {name}  [dim]removed (pre-rename wt skill)[/]")
     if not permissions:
         return
-    if settings_path or not dest:
+    hooked = bool(settings_path or not dest)
+    if hooked:
         from . import agent_permissions as AP
         target = settings_path or AP.default_settings_path()
         try:
@@ -3154,6 +3160,12 @@ def skills_install_cmd(link, dest, force, permissions, settings_path, cursor_dir
             raise click.ClickException(str(e))
         state = f"added to {folder}" if wrote else f"up-to-date in {folder}"
         console.print(f"[green]✓[/] {label}  [dim]{state}[/]")
+        hooked = True
+    if hooked:
+        from . import agent_permissions as AP
+        if not AP.skill_note_executable():     # the hooks end in `|| true`: it would be silent
+            console.print("[yellow]![/] nw-skill-note is not on PATH, so no skill load will be "
+                          "noted; put it where nw is")
 
 
 def _agent_folders(dest, settings_path, cursor_dir, pi_dir) -> list:

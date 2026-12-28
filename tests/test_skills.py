@@ -328,6 +328,32 @@ def test_given_agent_folders_with_dest(agent_home, tmp_path):
     assert "hooks  present" in listed and "allow rules" not in listed
 
 
+@pytest.mark.parametrize("found", [None, "/bin/nw-skill-note"])
+def test_install_warns_when_the_hook_script_is_not_on_path(tmp_path, monkeypatch, found):
+    from nightwright import agent_permissions as AP
+    monkeypatch.setattr(AP, "skill_note_executable", lambda env=None: found)
+    dest = ["--dest", str(tmp_path / "d")]
+    for flags in (["--settings", str(tmp_path / "s.json")], ["--pi-dir", str(tmp_path / "p")]):
+        r = _skills("install", *dest, *flags)
+        assert r.exit_code == 0, r.output
+        assert ("nw-skill-note is not on PATH" in r.output) == (found is None), r.output
+    r = _skills("install", *dest)                           # no hooks installed: nothing to warn
+    assert r.exit_code == 0 and "nw-skill-note" not in r.output, r.output
+
+
+def test_an_os_error_while_writing_hooks_is_a_clean_error(tmp_path):
+    cursor, pi = tmp_path / "c", tmp_path / "p"
+    (cursor / "hooks.json").mkdir(parents=True)             # a folder where the file goes
+    pi.mkdir()
+    (pi / "extensions").write_text("a file where the folder goes")
+    dest = ["--dest", str(tmp_path / "d")]
+    for action, flag, folder in (("install", "--cursor-dir", cursor),
+                                 ("list", "--cursor-dir", cursor), ("install", "--pi-dir", pi)):
+        r = _skills(action, *dest, flag, str(folder))
+        assert r.exit_code == 1 and isinstance(r.exception, SystemExit), r.output
+        assert "Error:" in r.output, r.output
+
+
 def test_install_refuses_bad_cursor_and_foreign_pi_files(tmp_path):
     cursor, pi = tmp_path / "c", tmp_path / "p"
     cursor.mkdir()
