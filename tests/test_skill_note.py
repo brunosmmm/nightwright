@@ -37,6 +37,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("NW_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CLAUDE_PID", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_PLUGIN_DIRS", raising=False)
     for var in SN.SESSION_VARS:
         monkeypatch.delenv(var, raising=False)
     return home, repo
@@ -1269,3 +1271,394 @@ def test_the_other_agents_ignore_the_skills_key(env, agent, fixture, over):
     over = {k: str(path) if v == "{path}" else v for k, v in over.items()}
     SN.note(agent, _payload(fixture, home, repo, skills={"pdf-tools": str(path)}, **over))
     assert not SN.records_dir().exists() or not list(SN.records_dir().iterdir())
+
+
+# --- plugins Claude Code does not list as installed (SPEC-0843) ------------------------------
+
+@pytest.fixture
+def claude(monkeypatch):
+    """Starts a stand-in for the `claude` process and puts its id in CLAUDE_PID."""
+    started = []
+
+    def start(*args, cwd):
+        code = "import sys; print(flush=True); sys.stdin.read()"
+        child = subprocess.Popen([sys.executable, "-c", code, *map(str, args)], cwd=cwd,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        started.append(child)
+        assert child.stdout.readline() == b"\n"              # it runs, its command line is set
+        monkeypatch.setenv("CLAUDE_PID", str(child.pid))
+        return child
+
+    yield start
+    for child in started:
+        child.communicate()
+
+
+def _unlisted(folder, name=None, skills=("demo",), text="v1", at=None, manifest=True):
+    """A plugin folder that nothing lists; returns the file of its skill `demo`."""
+    for skill in skills:
+        _skill(folder / "skills", skill, text)
+    if manifest:
+        path = _write_json(folder / ".claude-plugin" / "plugin.json",
+                           {"name": name} if name else {})
+        if at:
+            os.utime(path, (at, at))
+    return folder / "skills" / "demo" / "SKILL.md"
+
+
+def _bucket(home, bucket="acct", at=1000, folder=".claude"):
+    root = home / folder / "plugins" / "synced" / bucket
+    marker = _write_json(root / ".last-complete-round", {})
+    os.utime(marker, (at, at))
+    return root
+
+
+def _entry(path, name="kit:demo", text="v1"):
+    return {str(path): {"name": name, "sha256": _sha(text)}}
+
+
+def _synced_entry(path, text="v1"):
+    return {str(path): {"name": "kit:demo", "sha256": _sha(text),
+                        "plugin": {"source": "synced", "id": "kit", "project": ""}}}
+
+
+def _nothing():
+    return not SN.records_dir().exists() or not list(SN.records_dir().iterdir())
+
+
+@pytest.mark.parametrize("fixture,over", [
+    ("claude_skill", {"tool_input": {"skill": "kit:demo"}}),
+    ("claude_prompt", {"prompt": "/kit:demo go"})])
+@pytest.mark.parametrize("form", ["two arguments", "one argument"])
+@pytest.mark.parametrize("relative", [False, True])
+def test_a_plugin_dir_skill_load_is_recorded(env, tmp_path, claude, fixture, over, form, relative):
+    home, repo = env
+    started_in = tmp_path / "started"
+    path = _unlisted(started_in / "kit")
+    value = "kit" if relative else str(started_in / "kit")
+    args = ["--plugin-dir", value] if form == "two arguments" else [f"--plugin-dir={value}"]
+    claude("--model", "x", *args, cwd=started_in)
+    SN.note("claude", _payload(fixture, home, repo, **over))    # the payload's cwd is elsewhere
+    assert _record("s-claude-1") == _entry(path)
+
+
+def test_each_child_of_a_folder_of_plugins_is_one(env, tmp_path, claude):
+    home, repo = env
+    many = tmp_path / "many"
+    one = _unlisted(many / "one")
+    two = _unlisted(many / "dir-two", name="two")
+    _unlisted(many / "bare", manifest=False)                    # a child needs a manifest
+    claude("--plugin-dir", many, cwd=repo)
+    for name in ("one:demo", "two:demo", "bare:demo"):
+        _load(home, repo, name)
+    assert _record("s-claude-1") == {**_entry(one, "one:demo"), **_entry(two, "two:demo")}
+
+
+@pytest.mark.parametrize("manifest", [None, "{nope", "[]", '{"name": 3}', '{"name": "a b"}'])
+def test_a_plugin_without_a_usable_manifest_is_named_by_its_folder(
+        env, tmp_path, claude, monkeypatch, capsys, manifest):
+    home, repo = env
+    path = _unlisted(tmp_path / "kit", manifest=False)
+    if manifest:
+        _write_json(tmp_path / "kit" / ".claude-plugin" / "plugin.json", manifest)
+    claude("--plugin-dir", tmp_path / "kit", cwd=repo)
+    payload = _payload("claude_skill", home, repo, tool_input={"skill": "kit:demo"})
+    assert _main(monkeypatch, capsys, ["claude"], json.dumps(payload)) == ""
+    assert _record("s-claude-1") == _entry(path)
+
+
+def test_the_manifest_name_wins_over_the_folder_name(env, tmp_path, claude):
+    home, repo = env
+    path = _unlisted(tmp_path / "some-folder", name="kit")
+    claude("--plugin-dir", tmp_path / "some-folder", cwd=repo)
+    _load(home, repo, "some-folder:demo")
+    assert _record("s-claude-1") is None
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _entry(path)
+
+
+def test_the_plugin_dirs_variable(env, tmp_path, monkeypatch):
+    """No CLAUDE_PID: a relative entry counts from the payload's folder."""
+    home, repo = env
+    path = _unlisted(repo / "rel" / "kit")
+    other = _unlisted(tmp_path / "two")
+    monkeypatch.setenv("CLAUDE_CODE_PLUGIN_DIRS",
+                       os.pathsep.join(["", "rel/kit", str(tmp_path / "two"), ""]))
+    _load(home, repo, "kit:demo")
+    _load(home, repo, "two:demo")
+    assert _record("s-claude-1") == {**_entry(path), **_entry(other, "two:demo")}
+
+
+def test_a_relative_entry_counts_from_the_process_folder_first(env, tmp_path, claude,
+                                                              monkeypatch):
+    home, repo = env
+    _unlisted(repo / "kit")
+    path = _unlisted(tmp_path / "started" / "kit")
+    claude(cwd=tmp_path / "started")
+    monkeypatch.setenv("CLAUDE_CODE_PLUGIN_DIRS", "kit")
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _entry(path)
+
+
+def test_a_relative_entry_without_any_folder_to_count_from_is_skipped(env, monkeypatch):
+    home, repo = env
+    _unlisted(repo / "kit")
+    monkeypatch.chdir(repo)                                     # the hook's own folder
+    monkeypatch.setenv("CLAUDE_CODE_PLUGIN_DIRS", "kit")
+    SN.note("claude", _payload("claude_skill", home, repo, cwd=None,
+                               tool_input={"skill": "kit:demo"}))
+    assert _nothing()
+
+
+@pytest.mark.parametrize("args", [["--plugin-dir="], ["--plugin-dir"], ["--plugin-dir", ""]])
+def test_an_empty_plugin_dir_names_no_folder(env, claude, args):
+    home, repo = env
+    _unlisted(repo / "kit", name="kit")
+    claude(*args, cwd=repo / "kit")
+    _load(home, repo, "kit:demo")
+    assert _nothing()
+
+
+def test_the_command_line_comes_before_the_variable(env, tmp_path, claude, monkeypatch):
+    home, repo = env
+    path = _unlisted(tmp_path / "a" / "kit")
+    _unlisted(tmp_path / "b" / "kit")
+    claude("--plugin-dir", tmp_path / "a" / "kit", cwd=repo)
+    monkeypatch.setenv("CLAUDE_CODE_PLUGIN_DIRS", str(tmp_path / "b" / "kit"))
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _entry(path)
+
+
+def test_the_process_is_not_read_for_a_skill_without_a_plugin(env, monkeypatch):
+    home, repo = env
+    _skill(home / ".claude" / "skills", "demo")
+    monkeypatch.setattr(SN, "_inline_folders", lambda cwds: pytest.fail("looked"))
+    _load(home, repo)
+    assert _record("s-claude-1") is not None
+
+
+@pytest.mark.parametrize("has_skill", [True, False])
+def test_an_inline_plugin_replaces_the_installed_one(env, tmp_path, claude, has_skill):
+    home, repo = env
+    _plugin(home)
+    path = _unlisted(tmp_path / "kit", skills=("demo",) if has_skill else ("else",))
+    claude("--plugin-dir", tmp_path / "kit", cwd=repo)
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == (_entry(path) if has_skill else None)
+
+
+def test_a_disabled_inline_plugin_does_not_hide_the_installed_one(env, tmp_path, claude):
+    home, repo = env
+    installed = _plugin(home) / "skills" / "demo" / "SKILL.md"
+    _unlisted(tmp_path / "kit")
+    claude("--plugin-dir", tmp_path / "kit", cwd=repo)
+    _write_json(home / ".claude" / "settings.json", {"enabledPlugins": {"kit@inline": False}})
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _claude_entry(installed)
+
+
+@pytest.mark.parametrize("where", ["user", "project", "claude folder elsewhere"])
+def test_a_skills_folder_plugin_is_noted(env, tmp_path, monkeypatch, where):
+    home, repo = env
+    skills = {"user": home / ".claude", "project": repo / ".claude",
+              "claude folder elsewhere": tmp_path / "cc"}[where] / "skills"
+    if where == "claude folder elsewhere":
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    path = _unlisted(skills / "kit")
+    cwd = repo / "sub"
+    cwd.mkdir()
+    _load(home, cwd, "kit:demo")
+    assert _record("s-claude-1") == _entry(path)
+
+
+def test_the_order_of_installed_skills_folder_and_synced_plugins(env):
+    home, repo = env
+    synced = _unlisted(_bucket(home) / "kit")
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _synced_entry(synced)
+    project = _unlisted(repo / ".claude" / "skills" / "kit")
+    _forget()
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _entry(project)
+    user = _unlisted(home / ".claude" / "skills" / "kit")
+    _forget()
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _entry(user)
+    installed = _plugin(home) / "skills" / "demo" / "SKILL.md"
+    _forget()
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _claude_entry(installed)
+
+
+def test_a_folder_without_a_manifest_is_no_skills_folder_plugin(env):
+    home, repo = env
+    _unlisted(home / ".claude" / "skills" / "kit", manifest=False)
+    _load(home, repo, "kit:demo")
+    assert _nothing()
+
+
+@pytest.mark.parametrize("folders", [("kit",), ("org", "kit"), ("org", "team", "kit")])
+def test_a_synced_plugin_is_noted_up_to_three_levels_down(env, folders):
+    home, repo = env
+    path = _unlisted(_bucket(home).joinpath(*folders))
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _synced_entry(path)
+
+
+@pytest.mark.parametrize("why", [
+    "four levels down", "an older bucket", "no complete bucket", "a hidden folder",
+    "a folder link", "below another plugin", "no manifest", "no synced folder"])
+def test_synced_plugins_that_are_not_looked_in(env, tmp_path, why):
+    home, repo = env
+    if why == "four levels down":
+        _unlisted(_bucket(home) / "a" / "b" / "c" / "kit")
+    elif why == "an older bucket":
+        _unlisted(_bucket(home, "old", at=1000) / "kit")
+        _bucket(home, "new", at=2000)
+    elif why == "no complete bucket":
+        _unlisted(home / ".claude" / "plugins" / "synced" / "acct" / "kit")
+    elif why == "a hidden folder":
+        _unlisted(_bucket(home) / ".tmp" / "kit")
+    elif why == "a folder link":
+        _unlisted(tmp_path / "elsewhere" / "kit")
+        (_bucket(home) / "link").symlink_to(tmp_path / "elsewhere")
+    elif why == "below another plugin":
+        outer = _bucket(home) / "outer"
+        _unlisted(outer, skills=())
+        _unlisted(outer / "kit")
+    elif why == "no manifest":
+        _unlisted(_bucket(home) / "kit", manifest=False)
+    _load(home, repo, "kit:demo")
+    assert _nothing()
+
+
+def test_the_newest_synced_plugin_that_has_the_skill_is_used(env):
+    home, repo = env
+    bucket = _bucket(home)
+    _unlisted(bucket / "a" / "kit", at=1000)
+    path = _unlisted(bucket / "b" / "kit", at=2000)
+    _unlisted(bucket / "c" / "kit", at=1500)
+    _unlisted(bucket / "d" / "kit", at=3000, skills=("else",))
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _synced_entry(path)
+
+
+@pytest.mark.parametrize("kind", ["inline", "skills-dir", "synced"])
+@pytest.mark.parametrize("value", [False, True])
+def test_a_disabled_unlisted_plugin_is_skipped(env, tmp_path, claude, kind, value):
+    home, repo = env
+    if kind == "inline":
+        _unlisted(tmp_path / "kit")
+        claude("--plugin-dir", tmp_path / "kit", cwd=repo)
+    elif kind == "skills-dir":
+        _unlisted(home / ".claude" / "skills" / "kit")
+    else:
+        _unlisted(_bucket(home) / "kit")
+    _write_json(repo / ".claude" / "settings.local.json",
+                {"enabledPlugins": {f"kit@{kind}": value}})
+    _load(home, repo, "kit:demo")
+    assert (_record("s-claude-1") is not None) is value
+
+
+@pytest.mark.parametrize("kind", ["inline", "skills-dir", "synced"])
+def test_a_changed_unlisted_skill_is_announced_once(env, tmp_path, claude, monkeypatch, kind):
+    home, repo = env
+    if kind == "inline":
+        path = _unlisted(tmp_path / "kit")
+        claude("--plugin-dir", tmp_path / "kit", cwd=repo)
+    elif kind == "skills-dir":
+        path = _unlisted(home / ".claude" / "skills" / "kit")
+    else:
+        path = _unlisted(_bucket(home) / "kit")
+    _load(home, repo, "kit:demo")
+    assert not _notices(_run(monkeypatch))
+    path.write_text("v2")
+    assert _run(monkeypatch).stderr == (f"nw: the skill kit:demo changed since this session "
+                                        f"loaded it; read {path} again\n")
+    assert _run(monkeypatch).stderr == ""
+
+
+def test_a_new_synced_version_in_another_folder_is_announced(env, monkeypatch):
+    home, repo = env
+    bucket = _bucket(home)
+    old = _unlisted(bucket / "v1" / "kit", at=1000)
+    _load(home, repo, "kit:demo")
+    new = _unlisted(bucket / "v2" / "kit", at=2000, text="v2")
+    assert old.read_text() == "v1"
+    assert _run(monkeypatch).stderr == (f"nw: the skill kit:demo changed since this session "
+                                        f"loaded it; read {new} again\n")
+    assert _run(monkeypatch).stderr == ""
+    assert _record("s-claude-1") == _synced_entry(new, text="v2")
+
+
+def test_loading_a_synced_skill_again_leaves_one_entry(env):
+    home, repo = env
+    bucket = _bucket(home)
+    _unlisted(bucket / "v1" / "kit", at=1000)
+    _load(home, repo, "kit:demo")
+    new = _unlisted(bucket / "v2" / "kit", at=2000, text="v2")
+    _load(home, repo, "kit:demo")
+    assert _record("s-claude-1") == _synced_entry(new, text="v2")
+
+
+@pytest.mark.parametrize("why", [
+    "no CLAUDE_PID", "not a number", "ended process", "zip file", "missing folder", "sub-agent"])
+def test_unlisted_plugins_that_cannot_be_found_write_nothing(env, tmp_path, claude, monkeypatch,
+                                                             capsys, why):
+    home, repo = env
+    _unlisted(tmp_path / "kit")
+    (tmp_path / "kit.zip").write_bytes(b"PK")
+    target = {"zip file": tmp_path / "kit.zip",
+              "missing folder": tmp_path / "gone"}.get(why, tmp_path / "kit")
+    child = claude("--plugin-dir", target, cwd=repo)
+    if why == "no CLAUDE_PID":
+        monkeypatch.delenv("CLAUDE_PID")
+    elif why == "not a number":                     # as a path it would still reach the process
+        monkeypatch.setenv("CLAUDE_PID", f"{child.pid}/../{child.pid}")
+    elif why == "ended process":
+        child.communicate()
+    over = {"agent_id": "sub-1"} if why == "sub-agent" else {}
+    payload = _payload("claude_skill", home, repo, tool_input={"skill": "kit:demo"}, **over)
+    assert _main(monkeypatch, capsys, ["claude"], json.dumps(payload)) == ""
+    assert _nothing()
+
+
+@pytest.mark.parametrize("agent,fixture,over,answer", [
+    ("cursor", "cursor_prompt", {"prompt": "/kit:demo", "attachments": []}, {"continue": True}),
+    ("pi", "pi_input", {"prompt": "/skill:kit:demo"}, None)])
+def test_cursor_and_pi_do_not_look_in_unlisted_plugins(env, tmp_path, claude, monkeypatch,
+                                                       capsys, agent, fixture, over, answer):
+    home, repo = env
+    _unlisted(tmp_path / "kit")
+    claude("--plugin-dir", tmp_path / "kit", cwd=repo)
+    monkeypatch.setenv("CLAUDE_CODE_PLUGIN_DIRS", str(tmp_path / "kit"))
+    _unlisted(home / ".claude" / "skills" / "kit")
+    _unlisted(_bucket(home) / "kit")
+    out = _main(monkeypatch, capsys, [agent], json.dumps(_payload(fixture, home, repo, **over)))
+    assert (json.loads(out) if out else None) == answer
+    assert _nothing()
+
+
+def test_every_plugin_dir_argument_counts(env, tmp_path, claude):
+    home, repo = env
+    one = _unlisted(tmp_path / "one")
+    two = _unlisted(tmp_path / "two")
+    claude("--plugin-dir", tmp_path / "one", f"--plugin-dir={tmp_path / 'two'}", cwd=repo)
+    _load(home, repo, "one:demo")
+    _load(home, repo, "two:demo")
+    assert _record("s-claude-1") == {**_entry(one, "one:demo"), **_entry(two, "two:demo")}
+
+
+@pytest.mark.parametrize("gone", ["plugin", "skill"])
+def test_no_line_for_a_removed_synced_plugin_or_skill(env, monkeypatch, gone):
+    home, repo = env
+    bucket = _bucket(home)
+    path = _unlisted(bucket / "kit")
+    _load(home, repo, "kit:demo")
+    if gone == "plugin":
+        (bucket / "kit" / ".claude-plugin" / "plugin.json").unlink()
+    else:
+        (bucket / "kit" / "skills").rename(bucket / "kit" / "off")
+    result = _run(monkeypatch)
+    assert result.exit_code == 0 and result.stderr == ""
+    assert _record("s-claude-1") == _synced_entry(path)     # the entry stays

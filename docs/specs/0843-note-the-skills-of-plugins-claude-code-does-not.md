@@ -2,7 +2,7 @@
 id: SPEC-0843
 title: "Note the skills of plugins Claude Code does not list as installed"
 short_title: "Note skills of unlisted plugins"
-status: accepted
+status: in-progress
 owner: user
 kind: feature
 created: 2026-12-28
@@ -142,29 +142,29 @@ tested only against built folders.
 
 ## Acceptance criteria
 
-- [ ] A Claude Code `Skill` payload and a typed `/plugin:skill` prompt write a record for a skill of
+- [x] A Claude Code `Skill` payload and a typed `/plugin:skill` prompt write a record for a skill of
       a plugin named by `--plugin-dir <path>` or `--plugin-dir=<path>` on the `CLAUDE_PID` process,
       with a relative path, a folder of plugins, a plugin without a manifest and a
       `CLAUDE_CODE_PLUGIN_DIRS` entry each covered. The entry has no `plugin` key. A plugin whose
       `plugin.json` is broken is named by its folder, its `skills/` are still noted, and the hook
       exits 0.
-- [ ] An inline plugin wins over an installed plugin of the same name, also when the inline one
+- [x] An inline plugin wins over an installed plugin of the same name, also when the inline one
       lacks the skill (nothing is written then).
-- [ ] A skill of a plugin folder under the Claude folder's `skills/` or a project's
+- [x] A skill of a plugin folder under the Claude folder's `skills/` or a project's
       `.claude/skills/` is noted.
-- [ ] A skill of a plugin in the newest complete synced bucket is noted with `source` `synced`, at
+- [x] A skill of a plugin in the newest complete synced bucket is noted with `source` `synced`, at
       one, two and three folder levels below the bucket.
-- [ ] A plugin set to `false` in `enabledPlugins` under its `@inline`, `@skills-dir` or `@synced`
+- [x] A plugin set to `false` in `enabledPlugins` under its `@inline`, `@skills-dir` or `@synced`
       key is skipped.
-- [ ] After the text of a noted inline, skills-folder or synced skill changes, the next `nw` command
+- [x] After the text of a noted inline, skills-folder or synced skill changes, the next `nw` command
       prints exactly one line on stderr naming `plugin:skill` and the file, and the command after it
       prints nothing. This holds too when the synced plugin's new version is in another folder, and
       the line then names the new path.
-- [ ] A missing or non-numeric `CLAUDE_PID`, a process that has ended, a `--plugin-dir` that names a
+- [x] A missing or non-numeric `CLAUDE_PID`, a process that has ended, a `--plugin-dir` that names a
       zip file or a missing folder, a sub-agent payload and a `cursor` or
       `pi` payload that only an unlisted plugin could answer write nothing, and the hook exits 0
       with its usual output.
-- [ ] The earlier cases of `tests/test_skill_note.py` pass unchanged, and the hook still imports no
+- [x] The earlier cases of `tests/test_skill_note.py` pass unchanged, and the hook still imports no
       `click`, `yaml`, `rich` or config.
 - [ ] (post-merge) A real Claude Code session is told about skills of unlisted plugins. Check: (no
       person needed) run `claude -p --plugin-dir <scratch plugin with one skill>` once asking the
@@ -189,6 +189,41 @@ tested only against built folders.
 - **Manual verification:** none before merge; the post-merge criterion covers `--plugin-dir` and
   skills-folder plugins in the real program; synced plugins are covered by the tests only.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q tests/test_skill_note.py tests/test_no_settings_writes.py`: all passed.
+`python3 tools/test_tiers.py --check`: exit 0. `spec_lint`: exit 0. The affected tests were left to
+gating. No manual verification before merge; the post-merge check is pending.
+
+All tests are in `tests/test_skill_note.py`:
+
+- AC1: `test_a_plugin_dir_skill_load_is_recorded`, `test_each_child_of_a_folder_of_plugins_is_one`,
+  `test_a_plugin_without_a_usable_manifest_is_named_by_its_folder`, `test_the_plugin_dirs_variable`,
+  `test_every_plugin_dir_argument_counts`
+- AC2: `test_an_inline_plugin_replaces_the_installed_one`
+- AC3: `test_a_skills_folder_plugin_is_noted`
+- AC4: `test_a_synced_plugin_is_noted_up_to_three_levels_down`,
+  `test_synced_plugins_that_are_not_looked_in`,
+  `test_the_newest_synced_plugin_that_has_the_skill_is_used`
+- AC5: `test_a_disabled_unlisted_plugin_is_skipped`,
+  `test_a_disabled_inline_plugin_does_not_hide_the_installed_one`
+- AC6: `test_a_changed_unlisted_skill_is_announced_once`,
+  `test_a_new_synced_version_in_another_folder_is_announced`
+- AC7: `test_unlisted_plugins_that_cannot_be_found_write_nothing`,
+  `test_cursor_and_pi_do_not_look_in_unlisted_plugins`
+- AC8: the earlier tests of the file, unchanged but for two variables the `env` fixture now clears,
+  and `test_the_script_runs_without_click_yaml_rich_or_the_config`.
+
+### As shipped
+
+Built as designed. Points the Design left open:
+
+- An inline plugin that is skipped because of `enabledPlugins` does not count for rule 1: the
+  installed, skills-folder and synced plugins of that name are then looked in.
+- An empty `--plugin-dir` value or variable part names no folder. A relative one is skipped when
+  there is neither a process folder nor a payload `cwd` to count from.
+- The rules about hidden folders and folder links apply to the folders below the synced bucket.
+
 ## Rollout / migration
 
 None needed beyond the merge: the installed hooks call the new code, and records written before
@@ -201,10 +236,10 @@ stay valid. A skill loaded before the merge was not noted and is not announced.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

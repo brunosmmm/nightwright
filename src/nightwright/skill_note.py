@@ -9,7 +9,10 @@ SPEC-0839: a `plugin:skill` of an agent plugin is looked up where that plugin is
 load and again at the check, because an update puts the new text in another folder.
 
 SPEC-0841: the Pi extension also sends the skills Pi says it loaded (name and file), which is how
-a skill of a Pi package is found."""
+a skill of a Pi package is found.
+
+SPEC-0843: a Claude Code session also has plugins that are not listed as installed: those it was
+started with, those under `.claude/skills/` and those synced from claude.ai."""
 from __future__ import annotations
 
 import contextlib
@@ -214,6 +217,102 @@ def _in_claude(plugin: str, skill: str, cwds: list):
     return None
 
 
+# --- plugins Claude Code does not list as installed (SPEC-0843) -------------------------------
+
+def _manifest(folder: Path) -> Path:
+    return folder / ".claude-plugin" / "plugin.json"
+
+
+def _plugin_name(folder: Path) -> str:
+    name = _json(_manifest(folder)).get("name")
+    return name if _safe(name) else folder.name
+
+
+def _inline_folders(cwds: list) -> list[Path]:
+    """The plugin folders the session was started with: the `--plugin-dir` arguments of the
+    `claude` process, then `CLAUDE_CODE_PLUGIN_DIRS`."""
+    named, base = [], cwds[0] if cwds else None
+    pid = os.environ.get("CLAUDE_PID") or ""
+    if re.fullmatch("[0-9]+", pid):
+        with contextlib.suppress(OSError):
+            base = os.readlink(f"/proc/{pid}/cwd")
+        with contextlib.suppress(OSError):
+            args = os.fsdecode(Path(f"/proc/{pid}/cmdline").read_bytes()).split("\0")
+            for arg, after in zip(args, [*args[1:], ""]):
+                if arg == "--plugin-dir":
+                    named.append(after)
+                elif arg.startswith("--plugin-dir="):
+                    named.append(arg.partition("=")[2])
+    named += (os.environ.get("CLAUDE_CODE_PLUGIN_DIRS") or "").split(os.pathsep)
+    folders = []
+    for value in named:
+        if not value or not (base or os.path.isabs(value)):
+            continue
+        folder = Path(os.path.normpath(os.path.join(base or "", value)))
+        if os.path.isfile(_manifest(folder)) or os.path.isdir(folder / "skills"):
+            folders.append(folder)
+        else:                               # a folder of plugins
+            folders += [p for p in _folders(folder) if os.path.isfile(_manifest(p))]
+    return folders
+
+
+def _skills_dir_folders(cwds: list) -> list[Path]:
+    """The plugin folders among the user's and then the project's Claude Code skills."""
+    roots = [_claude_dir() / "skills", *_roots("claude", cwds)[1:]]
+    return [p for root in roots for p in _folders(root) if os.path.isfile(_manifest(p))]
+
+
+def _in_folders(plugin: str, skill: str, folders: list):
+    """(name, path, None) of the first of the plugin folders that has `skill`, or None."""
+    for folder in folders:
+        if path := _skills(str(folder), (".claude-plugin",)).get(skill):
+            return f"{plugin}:{skill}", path, None
+    return None
+
+
+def _synced_plugin_skill(plugin: str, skill: str):
+    """The file of `skill` in the synced plugin `plugin`, or None. The bucket is the newest
+    complete one; its plugins are found by their manifest, up to three levels down."""
+    bucket = _newest(_folders(_claude_dir() / "plugins" / "synced"), ".last-complete-round")
+    level, found = [bucket] if bucket else [], []
+    for _ in range(3):
+        below = []
+        for folder in (p for parent in level for p in _folders(parent)):
+            if folder.name.startswith(".") or folder.is_symlink():
+                continue
+            if not os.path.isfile(_manifest(folder)):
+                below.append(folder)
+            elif (_plugin_name(folder) == plugin
+                    and (path := _skills(str(folder), (".claude-plugin",)).get(skill))):
+                with contextlib.suppress(OSError):
+                    found.append((_manifest(folder).stat().st_mtime, path))
+        level = below
+    return max(found)[1] if found else None
+
+
+def _in_session(plugin: str, skill: str, cwds: list):
+    """(name, path, plugin) of `plugin:skill` among all the plugins of a Claude Code session.
+    Inline plugins of that name replace the others, also when they lack the skill."""
+    enabled = _enabled(cwds)
+
+    def on(kind: str) -> bool:
+        return enabled.get(f"{plugin}@{kind}") is not False
+
+    if on("inline"):
+        inline = [f for f in _inline_folders(cwds) if _plugin_name(f) == plugin]
+        if inline:
+            return _in_folders(plugin, skill, inline)
+    if found := _in_claude(plugin, skill, cwds):
+        return found
+    if on("skills-dir"):
+        folders = [f for f in _skills_dir_folders(cwds) if _plugin_name(f) == plugin]
+        if found := _in_folders(plugin, skill, folders):
+            return found
+    if on("synced") and (path := _synced_plugin_skill(plugin, skill)):
+        return _plugin_skill(plugin, skill, path, "synced", plugin)
+    return None
+
+
 def _cursor_skills(market: str, plugin: str) -> dict:
     """The skills of the newest complete revision of a Cursor plugin."""
     revision = _newest(_folders(_cursor_cache() / market / plugin), ".cache-complete")
@@ -281,6 +380,8 @@ def _current(entry: dict):
         elif plugin["source"] == "cursor":
             market, _, name = plugin["id"].partition("/")
             return _cursor_skills(market, name).get(skill)
+        elif plugin["source"] == "synced":
+            return _synced_plugin_skill(plugin["id"], skill)
     return None
 
 
@@ -301,7 +402,9 @@ def _by_name(agent: str, name, cwds: list):
     plugin, skill = parts
     if plugin == _SYNCED and (path := _synced(skill)):
         return name, path, None
-    if agent != "claude" and (matches := _in_cursor(skill, plugin)):
+    if agent == "claude":
+        return _in_session(plugin, skill, cwds)
+    if matches := _in_cursor(skill, plugin):
         return matches[0]
     return _in_claude(plugin, skill, cwds)
 
