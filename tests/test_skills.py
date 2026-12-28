@@ -270,8 +270,9 @@ def test_default_install_and_list_cover_cursor_and_pi(agent_home):
     (agent_home / ".cursor").mkdir()
     (agent_home / ".pi" / "agent").mkdir(parents=True)
     before = _skills("list")
-    # 4 for Claude Code (conftest's settings file already has the git guard), 2 Cursor, 1 Pi
-    assert "hooks  7 missing (run nw skills install)" in before.output, before.output
+    # 4 for Claude Code (conftest's settings file already has the git guard), 2 Cursor, 1 Pi,
+    # and the SPEC-0838 question check: 1 Cursor, 1 Pi
+    assert "hooks  9 missing (run nw skills install)" in before.output, before.output
     r = _skills("install")
     assert r.exit_code == 0, r.output
     for line in ("skill-note hooks  added", "Cursor skill-note hooks  added",

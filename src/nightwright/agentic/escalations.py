@@ -394,8 +394,16 @@ def _match(cfg, plan: dict) -> dict | None:
     return None
 
 
+# the chat sessions a command runs in: Claude Code, Cursor, Pi (SPEC-0828, SPEC-0838)
+_SESSION_VARS = ("CLAUDE_CODE_SESSION_ID", "CURSOR_CONVERSATION_ID", "PI_SESSION_ID")
+
+
+def _chat_sessions() -> list[str]:
+    return list(dict.fromkeys(v for k in _SESSION_VARS if (v := os.environ.get(k))))
+
+
 def _join(cfg, esc_id, frm) -> dict:
-    """Add `frm` to the askers of an open record, and the Claude session to its `sessions`
+    """Add `frm` to the askers of an open record, and the chat session to its `sessions`
     (SPEC-0828) (the escalations lock is held)."""
     rec = read(cfg, esc_id)
     if rec.get("status") != "open":
@@ -403,9 +411,9 @@ def _join(cfg, esc_id, frm) -> dict:
     changed = frm not in askers(rec)
     if changed:
         rec["askers"] = [*askers(rec), frm]
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    if sid and sid not in (rec.get("sessions") or []):
-        rec["sessions"] = [*(rec.get("sessions") or []), sid]
+    new = [s for s in _chat_sessions() if s not in (rec.get("sessions") or [])]
+    if new:
+        rec["sessions"] = [*(rec.get("sessions") or []), *new]
         changed = True
     if changed:
         _write(cfg, rec)
@@ -632,8 +640,8 @@ def apply_escalate(cfg, plan: dict) -> dict:
               "facts": plan["facts"], "park": plan["park"], "kind": plan.get("kind"),
               "topic": plan.get("topic"), "idea_id": plan.get("idea_id"),
               "askers": [plan["by"]]}
-    if os.environ.get("CLAUDE_CODE_SESSION_ID"):    # SPEC-0828: which chat filed it
-        fields["sessions"] = [os.environ["CLAUDE_CODE_SESSION_ID"]]
+    if sessions := _chat_sessions():                # SPEC-0828: which chat filed it
+        fields["sessions"] = sessions
     for key in ("campaigns", "cause_key", "steward", "asked_at", "questions", "parks", "intro",
                 "asked", "after_seq",                               # SPEC-0718, SPEC-0769
                 "followed", "answers", "answers_more"):             # SPEC-0786

@@ -36,7 +36,8 @@ def _git(*args):
 def env(tmp_path, monkeypatch):
     """A registered project `Demo` (a git repo) with its own config and data dirs."""
     for key in ("NW_PERSONA", "NW_PERSONA_RUN", "NW_CAMPAIGN", "NW_RUN_ID", "NW_MAILBOX_ADDR",
-                "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDECODE"):
+                "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDECODE",
+                "CURSOR_CONVERSATION_ID", "PI_SESSION_ID"):
         monkeypatch.delenv(key, raising=False)
     for key, name in (("NW_DATA_DIR", "data"), ("NW_CONFIG_DIR", "config"),
                       ("NW_CACHE_DIR", "cache")):

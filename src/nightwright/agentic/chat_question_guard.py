@@ -1,6 +1,9 @@
 """`nw-question-guard` (SPEC-0828): a `Stop` hook that blocks the end of a chat turn once when
 the last message asks the human for a decision no open escalation record covers.
 
+`--client cursor` (SPEC-0838) reads Cursor's `stop` payload instead and answers with a follow-up
+message. Pi's extension (`chat_question_pi.js`) calls this with a payload in Claude Code's shape.
+
 A light script on purpose, like `git_guard`: it runs at the end of every turn of every session,
 so up to the project lookup it imports only the standard library and its equally light neighbors,
 which need no more than `nightwright.paths` (never click, yaml, rich or the config). It fails open: it always exits
@@ -50,7 +53,8 @@ def _transcript_text(path) -> str:
             rec = json.loads(raw)
         except ValueError:
             continue
-        if not isinstance(rec, dict) or rec.get("type") != "assistant" or rec.get("isSidechain"):
+        if (not isinstance(rec, dict) or rec.get("type", rec.get("role")) != "assistant"
+                or rec.get("isSidechain")):       # Cursor's lines carry `role`, not `type`
             continue
         content = (rec.get("message") or {}).get("content")
         if isinstance(content, list):
@@ -115,13 +119,42 @@ def _reason(shown: list, addr: str) -> str:
 - When the human answers in chat, close it: `nw escalations answer <id> --text "…" --human-said "<the human's words>" --yes`. For a record without a campaign, after you have acted on the answer, record it: `nw escalations applied <id> --by {frm} --result "…" --yes`."""
 
 
-def check(text: str, env) -> str | None:
-    """The block reason for the `Stop` payload `text`, or None."""
-    payload = json.loads(text)
-    if (not isinstance(payload, dict) or payload.get("hook_event_name") != "Stop"
-            or payload.get("stop_hook_active") or payload.get("agent_id") is not None):
+def _claude_stop(payload: dict):
+    """`(session, message, cwds)` of a payload in Claude Code's shape, else None."""
+    if (payload.get("hook_event_name") != "Stop" or "cursor_version" in payload   # Cursor loading
+            or payload.get("stop_hook_active")                                     # our hook
+            or payload.get("agent_id") is not None):
         return None
-    session = payload.get("session_id")
+
+    def message():
+        text = payload.get("last_assistant_message")
+        return text if isinstance(text, str) else _transcript_text(payload["transcript_path"])
+
+    return payload.get("session_id"), message, [payload.get("cwd")]
+
+
+def _cursor_stop(payload: dict):
+    """The same for Cursor's `stop` payload (SPEC-0838): a completed turn that no hook's
+    follow-up started."""
+    if (payload.get("hook_event_name") != "stop" or payload.get("status") != "completed"
+            or payload.get("loop_count") != 0):
+        return None
+    path, roots = payload.get("transcript_path"), payload.get("workspace_roots")
+    if not isinstance(path, str) or not path or not isinstance(roots, list):
+        return None
+    return payload.get("conversation_id"), lambda: _transcript_text(path), roots
+
+
+def check(text: str, env, client=None) -> str | None:
+    """The block reason for the `Stop` payload `text`, or None. `client` is `cursor` for
+    Cursor's `stop` payload."""
+    payload = json.loads(text)
+    if not isinstance(payload, dict):
+        return None
+    read = (_cursor_stop if client == "cursor" else _claude_stop)(payload)
+    if not read:
+        return None
+    session, message, cwds = read
     if not isinstance(session, str) or not _SESSION.fullmatch(session):
         return None
     if _agent_run(env):
@@ -129,13 +162,10 @@ def check(text: str, env) -> str | None:
     addr = (env.get("NW_MAILBOX_ADDR") or "").strip()
     if addr == "conductor" or _is_conductor(session):
         return None
-    message = payload.get("last_assistant_message")
-    if not isinstance(message, str):
-        message = _transcript_text(payload["transcript_path"])
-    requests = CQ.find_requests(message)
+    requests = CQ.find_requests(message())
     if not requests:
         return None
-    found = _project(payload.get("cwd"))
+    found = next((f for f in map(_project, cwds) if f), None)
     if not found:
         return None
     cfg, project = found
@@ -157,15 +187,19 @@ def check(text: str, env) -> str | None:
     return _reason([new[h] for h in shown], addr or f"steward:{project}")
 
 
-def main() -> None:
+def main(argv=None) -> None:
+    argv = sys.argv[1:] if argv is None else argv
+    client = "cursor" if argv[:2] == ["--client", "cursor"] else None
     previous = None
     try:
         previous = signal.signal(signal.SIGALRM, _expire)
         signal.setitimer(signal.ITIMER_REAL, TIMER_S)
-        reason = check(sys.stdin.read(), os.environ)
+        reason = check(sys.stdin.read(), os.environ, client)
         signal.setitimer(signal.ITIMER_REAL, 0)
         if reason:
-            sys.stdout.write(json.dumps({"decision": "block", "reason": reason}) + "\n")
+            out = ({"followup_message": reason} if client == "cursor"
+                   else {"decision": "block", "reason": reason})
+            sys.stdout.write(json.dumps(out) + "\n")
     except BaseException:           # fail open: never hold a session
         return
     finally:

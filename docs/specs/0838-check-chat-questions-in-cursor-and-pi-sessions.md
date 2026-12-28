@@ -2,7 +2,7 @@
 id: SPEC-0838
 title: "Check chat questions in Cursor and Pi sessions"
 short_title: "Check Cursor and Pi chat questions"
-status: accepted
+status: in-progress
 owner: user
 kind: feature
 created: 2026-12-28
@@ -168,25 +168,25 @@ added and no `does` changes.
 
 ## Acceptance criteria
 
-- [ ] With `--client cursor`, a completed `stop` payload whose transcript ends with the recorded
+- [x] With `--client cursor`, a completed `stop` payload whose transcript ends with the recorded
       clear question, in a registered project, prints `followup_message` holding the quoted question
       and the filing command with `steward:<P>`.
-- [ ] With `--client cursor`, nothing is printed for a status other than `completed`, for
+- [x] With `--client cursor`, nothing is printed for a status other than `completed`, for
       `loop_count` above 0, without `transcript_path`, for workspace roots outside every registered
       project, for an agent-run marker, for a sentence already flagged in this session and for a
       question that an open record covers.
-- [ ] Without `--client`, a payload with `cursor_version` prints nothing, and the Claude Code
+- [x] Without `--client`, a payload with `cursor_version` prints nothing, and the Claude Code
       behavior is unchanged.
-- [ ] A record filed or joined with `CURSOR_CONVERSATION_ID` or `PI_SESSION_ID` set holds that id in
+- [x] A record filed or joined with `CURSOR_CONVERSATION_ID` or `PI_SESSION_ID` set holds that id in
       `sessions`. In such a session the printed close command followed by the printed `applied`
       command closes the record.
-- [ ] The Pi extension continues the run once with the guard's reason on `decision: block`. It does
+- [x] The Pi extension continues the run once with the guard's reason on `decision: block`. It does
       nothing outside `tui` mode, without assistant text, or when the command is missing, fails or
       times out, and it sends `stop_hook_active` true on the run it asked for.
-- [ ] `nw skills install` adds the Cursor entry once, keeping other entries, and writes the Pi
+- [x] `nw skills install` adds the Cursor entry once, keeping other entries, and writes the Pi
       extension; an absent client gets nothing; `nw skills list` reports each missing before and
       present after.
-- [ ] An install given `--no-permissions`, or given `--dest` or `--settings` without the new
+- [x] An install given `--no-permissions`, or given `--dest` or `--settings` without the new
       options, writes no Cursor or Pi file, and a `hooks.json` that does not parse is left byte for
       byte.
 - [ ] (post-merge) In a real interactive `cursor-agent` chat in a registered project, a turn that
@@ -215,6 +215,60 @@ added and no `does` changes.
 - **Regression guard:** the tests named above and the project's gates pass.
 - **Manual verification:** none before merge; the two post-merge criteria cover the real clients.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q -n 4` on `tests/test_chat_question_clients.py`, `tests/test_chat_question.py`,
+`tests/test_agent_permissions.py`, `tests/test_skills.py`, `tests/test_no_settings_writes.py`,
+`tests/test_system_map.py` and `tests/test_rich_output_guard.py`: 510 passed, none skipped (`node`
+present). `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0. The
+affected tests were left to gating.
+
+Tests per criterion, all in `tests/test_chat_question_clients.py` unless named:
+
+- AC1: `::test_a_completed_cursor_turn_with_a_question_is_followed_up`,
+  `::test_the_first_workspace_root_of_a_registered_project_counts`
+- AC2: `::test_a_cursor_payload_that_is_not_a_finished_chat_turn_is_silent`,
+  `::test_a_cursor_payload_without_a_transcript_path_is_silent`,
+  `::test_workspace_roots_outside_every_registered_project_are_silent`,
+  `::test_cursor_agent_runs_and_the_conductor_address_are_silent`,
+  `::test_a_cursor_conversation_registered_as_the_conductor_is_silent`,
+  `::test_a_cursor_sentence_is_flagged_once_per_session`,
+  `::test_a_question_an_open_record_covers_is_silent_in_cursor`
+- AC3: `::test_a_claude_hook_that_cursor_loads_says_nothing`, `tests/test_chat_question.py`
+- AC4: `::test_a_filed_and_a_joined_record_hold_the_session`,
+  `::test_every_set_session_variable_is_kept_once`,
+  `::test_the_printed_close_and_applied_commands_close_the_record`
+- AC5: `::test_pi_continues_once_with_the_guards_reason`,
+  `::test_pi_outside_the_terminal_asks_nothing`, `::test_pi_without_assistant_text_asks_nothing`,
+  `::test_pi_does_nothing_for_a_missing_failing_or_unreadable_command`,
+  `::test_pi_gives_a_slow_command_up`, `::test_pi_does_nothing_when_reading_the_session_fails`
+- AC6: `::test_install_sets_up_both_clients_and_list_reports_them`,
+  `::test_an_absent_client_gets_nothing`, `::test_an_absent_hooks_file_is_created_with_a_version`,
+  `::test_a_differing_pi_extension_counts_as_missing_and_is_replaced`,
+  `::test_each_option_writes_its_target_when_the_client_is_absent`,
+  `::test_install_warns_when_the_command_is_not_on_the_path`
+- AC7: `::test_no_permissions_writes_no_cursor_or_pi_file`,
+  `::test_an_install_elsewhere_leaves_the_real_clients_alone`,
+  `::test_an_option_touches_only_its_own_client_in_an_install_elsewhere`,
+  `::test_a_bad_hooks_file_is_reported_and_left_byte_for_byte`
+
+Also run by hand: the real `pi` 1.5.0 terminal app, with temporary home, agent, config and data
+directories and a local stand-in model. It loaded the installed extension, continued once with the
+guard's reason, and stopped although the question was repeated (two model requests). This is not
+the post-merge check, which uses a real chat.
+
+### As shipped (2026-12-28)
+
+Built to the Design. Details it did not fix:
+
+- A Cursor or Pi file that cannot be written is reported after the other client is set up, and
+  `install` then exits non-zero. An empty `hooks.json` counts as one that does not parse.
+- `list` takes `--cursor-hooks` and `--pi-extensions`, and counts a Pi extension whose content
+  differs as missing. With `--dest` and one of them it prints only the `hooks` line for those.
+- A further limit: an answer a Cursor or Pi chat records after the human replies is stored as given
+  by the human, not as relayed by an agent session, because attribution for these clients is
+  unchanged.
+
 ## Rollout / migration
 
 After merge, run `nw skills install` once, with `nw-question-guard` on the `PATH` that Cursor and Pi
@@ -227,10 +281,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

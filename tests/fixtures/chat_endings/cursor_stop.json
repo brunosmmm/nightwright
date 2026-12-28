@@ -1,0 +1,11 @@
+{
+  "conversation_id": "7a2e0c41-0838-4f19-8b7d-3c5e9a1d2f60",
+  "generation_id": "0f9b6c1a-0838-4c2e-9a44-1d7e5b3c8a92",
+  "model": "default",
+  "hook_event_name": "stop",
+  "cursor_version": "2026.11.22-abcdef0",
+  "workspace_roots": ["/replaced/by/the/test"],
+  "status": "completed",
+  "loop_count": 0,
+  "transcript_path": "/replaced/by/the/test"
+}
