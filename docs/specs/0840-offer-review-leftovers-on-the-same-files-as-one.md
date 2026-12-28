@@ -2,9 +2,10 @@
 id: SPEC-0840
 title: "Offer review leftovers on the same files as one clean-up"
 short_title: "Clean up review leftovers together"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2049
 parent: SPEC-0651
 kind: feature
