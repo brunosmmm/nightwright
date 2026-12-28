@@ -210,9 +210,12 @@ next hints and the dashboard tallies count same-repo children only.
 
 ### Test record (2026-12-27)
 
-`uv run pytest -q tests/test_spec_children.py tests/test_spec_lint_epic_children.py`: 51 passed.
-`tests/test_specs.py`, `tests/test_spec_lint_duplicates.py`, `tests/test_spec_link_keys.py`,
-`tests/test_spec_remainders.py` and `tests/test_postmerge_checks.py`: 358 passed.
+`uv run pytest -q` over `tests/test_spec_children.py`, `tests/test_spec_lint_epic_children.py`,
+`tests/test_specs.py`, `tests/test_specs_dir.py`, `tests/test_nw_checkout.py`,
+`tests/test_reconcile.py` and `tests/test_spec_link_keys.py`: 357 passed. After the first build,
+`tests/test_spec_lint_duplicates.py`, `tests/test_spec_remainders.py` and
+`tests/test_postmerge_checks.py` passed too. `tools/spec_lint.py`'s lookup, run with the system
+`python3`, read the registered repos of this machine.
 `python3 tools/test_tiers.py --check`, `python3 tools/spec_lint.py` and `python3 tools/system_map.py`
 exit 0. The affected tests were left to gating.
 
@@ -224,6 +227,8 @@ exit 0. The affected tests were left to gating.
 - AC2: `C::test_linked_worktrees_stand_for_the_main_working_tree`,
   `C::test_project_of_a_worktree_with_no_configured_specs_dir`
 - AC3: `L::test_closing_change_fails_on_other_repo_children`,
+  `L::test_the_linter_checks_other_repos_without_orgparse`,
+  `C::test_other_repos_are_read_without_orgparse`,
   `L::test_closing_change_fails_when_every_child_of_every_repo_is_rejected`
 - AC4: `L::test_without_a_closing_change_other_repos_only_warn`,
   `L::test_done_epic_losing_its_only_delivered_other_repo_child_warns`
@@ -240,10 +245,9 @@ exit 0. The affected tests were left to gating.
 
 Built to the Design.
 
-- The gate runs `python3 tools/spec_lint.py`. An interpreter without `orgparse` (the system
-  `python3` of the machine this was built on) cannot import `spec_write._repo_specs`, so there the
-  linter reads no other repo: a closing change prints the warning with that reason, and
-  `--write-ledger` keeps the committed other-repo lines and adds none. `uv run python` reads them.
+- The gate runs `python3 tools/spec_lint.py`, and that `python3` may have no `orgparse`.
+  `nightwright.specs`, where the reader gets the internal spec directory, therefore imports without
+  it, so the gate reads the other repos too. Only the org file operations need `orgparse`.
 - A directory that two registered names share is read under one of them, `Meta-Tools` first, and
   `project_of` names that one.
 - A project whose configured repo does not exist on this machine is listed in `unreadable`, as

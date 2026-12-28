@@ -206,6 +206,29 @@ def test_closing_change_fails_on_other_repo_children(world, capsys, new_epic):
     assert warnings == []
 
 
+def test_the_linter_checks_other_repos_without_orgparse(world):
+    """As the spec-lint gate runs it: a bare `python3` has no `orgparse`."""
+    _unfinished(world)
+    world.close()
+    code = ("import importlib.util, json, pathlib, sys\n"
+            "sys.modules['orgparse'] = None\n"
+            "s = importlib.util.spec_from_file_location('spec_lint', sys.argv[1])\n"
+            "mod = importlib.util.module_from_spec(s)\n"
+            "s.loader.exec_module(mod)\n"
+            "mod.SPECS, mod.LEDGER = map(pathlib.Path, sys.argv[2:])\n"
+            "specs = mod.load_specs()\n"
+            "mod.write_ledger(specs)\n"
+            "print(json.dumps(mod.validate(specs, *mod.merge_base())))\n")
+    world.ledger_path.write_text(f"{world.mod.BEGIN}\n{world.mod.END}\n")    # no committed line
+
+    run = subprocess.run([sys.executable, "-c", code, str(LINT), str(world.specs),
+                          str(world.ledger_path)], capture_output=True, text=True)
+
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout.splitlines()[-1]) == [OPEN_KID, OPEN_REMAINDER]
+    assert len(world.far_lines()) == 1
+
+
 def test_closing_change_fails_when_every_child_of_every_repo_is_rejected(world, capsys):
     world.child(2, "rejected")
     world.far(2, "rejected")

@@ -33,8 +33,15 @@ from .spec_links import NONE, is_none, link_value, raw_value
 from .spec_links import bullet_items as _bullet_items, parse_breakdown_existing
 from .spec_links import merge_wrapped_lines as _merge_wrapped_lines
 from .render import warn
-from . import org_write as W
-from .org_write import resolve_selector
+try:
+    from . import org_write as W
+    from .org_write import resolve_selector
+except ModuleNotFoundError as e:
+    # SPEC-0813: `tools/spec_lint.py` runs on a bare `python3` without `orgparse` and needs only
+    # `_specs_dir` from here. Nothing that touches an org file works without it.
+    if e.name != "orgparse":
+        raise
+    W = resolve_selector = None
 from .specmeta import list_specs, read_spec, sections, spec_by_number, split_frontmatter
 
 _HEADLINE_RE = re.compile(r"^(\*+)\s")

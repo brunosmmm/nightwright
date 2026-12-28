@@ -1,4 +1,5 @@
 """An epic's children in other projects' repos (SPEC-0813): the reader."""
+import json
 import os
 import shutil
 import subprocess
@@ -130,6 +131,36 @@ def test_a_missing_dependency_is_raised(store, monkeypatch):
         SC.project_of(store.cfg, store.specs)
     with pytest.raises(ImportError):
         SC.OtherRepos.load(store.cfg, "Meta-Tools")
+
+
+def _python(code, *args):
+    """Run `code` in a fresh interpreter over this checkout's `src/`."""
+    env = {**os.environ, "PYTHONPATH": str(SRC)}
+    return subprocess.run([sys.executable, "-c", code, *args], env=env, capture_output=True,
+                          text=True)
+
+
+def test_other_repos_are_read_without_orgparse(store):
+    """The gates run a bare `python3`, which has no `orgparse`."""
+    _board(store, "SPEC-0002", parent=EPIC)
+    code = ("import json, sys\n"
+            "sys.modules['orgparse'] = None\n"
+            "from nightwright import spec_children as SC\n"
+            "cfg = json.loads(sys.argv[1])\n"
+            "print(SC.project_of(cfg, cfg['specs_dir']))\n"
+            "repos = SC.OtherRepos.load(cfg, 'Meta-Tools')\n"
+            "print([(p, s) for p, s, _ in repos.children('SPEC-0001')], sorted(repos.unreadable))\n")
+
+    run = _python(code, json.dumps(store.cfg))
+
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.splitlines() == ["Meta-Tools", "[('boardwright', 'SPEC-0002')] []"]
+
+
+def test_specs_hides_no_other_missing_module():
+    run = _python("import sys\nsys.modules['nightwright.org'] = None\nimport nightwright.specs\n")
+    assert run.returncode != 0
+    assert "ModuleNotFoundError" in run.stderr and "nightwright.org" in run.stderr
 
 
 def _git(root, *args):
