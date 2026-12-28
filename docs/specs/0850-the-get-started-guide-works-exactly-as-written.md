@@ -2,9 +2,10 @@
 id: SPEC-0850
 title: The Get started guide works exactly as written
 short_title: "Get started works as written"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2067
 parent: SPEC-0844
 kind: feature
