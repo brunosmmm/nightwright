@@ -294,6 +294,13 @@ sideways.
   "checking now" is the rollout case in As shipped: the running queue's old code left its process
   id in the lock file. No run held the lock.
 
+- After the integration gate failed on an extra first build: `uv run pytest -q
+  tests/test_dashboard_stream.py tests/test_main_state.py tests/test_dashboard_snapshot.py
+  tests/test_dashboard_home_data.py`: 147 passed. The watermark's first call is covered by
+  `tests/test_main_state.py::test_the_watermark_before_the_first_read_is_the_one_after_it`,
+  `::test_a_failing_first_read_is_not_retried_by_the_watermark` and
+  `::test_the_watermark_of_a_missing_data_dir_reads_no_project`.
+
 ### As shipped
 
 - A fourth `not_checked` reason, `not every test has run on main's newest commit`: some scheduled
@@ -302,7 +309,9 @@ sideways.
 - `main_state` reads the base tip from git's ref files and asks git only when they cannot answer,
   so a dashboard build still starts no subprocess (SPEC-0661).
 - `main_state.signature` is part of the dashboard watermark: the records and the ref and config
-  files last read. Without it a commit made outside the queue would leave a green mark up.
+  files last read. Without it a commit made outside the queue would leave a green mark up. Its
+  first call reads the states once, because the dashboard takes the watermark before its first
+  build and would otherwise build twice.
 - Ages use the page's existing form (`2h`, `42m`).
 - `+N more` counts the other failing projects without a re-check, or the other re-checking ones
   when every failing project is re-checking.

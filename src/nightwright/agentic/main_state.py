@@ -115,6 +115,12 @@ def signature(cfg) -> tuple:
     """A cheap change signal for what `statuses` reads: the records, and the ref and config
     files of its last call. A commit made outside the queue moves it."""
     base = store.agentic_dir(cfg)
+    if str(base) not in _WATCHED and Path(cfg["data_dir"]).is_dir():
+        # the dashboard takes the watermark before its first build: list the same files both times
+        try:
+            statuses(cfg)
+        except Exception:               # noqa: BLE001 - the build reports it; do not retry here
+            _WATCHED.setdefault(str(base), set())
     files = [p for pattern in (f"projects/*/{SN.MAIN_CHECK_FILE}", f"projects/*/{SN.STATE_FILE}",
                                "cadence/*.json", "sentinel/*.lock", "sentinel/*.last.json")
              for p in base.glob(pattern)]

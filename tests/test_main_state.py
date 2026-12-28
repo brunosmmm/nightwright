@@ -371,6 +371,31 @@ def test_the_dashboard_watermark_moves_with_main_and_the_records(cfg, tmp_path):
         assert seen[-1] != seen[-2]
 
 
+def test_the_watermark_before_the_first_read_is_the_one_after_it(cfg, tmp_path):
+    root, _ = _repo(cfg, tmp_path)
+    before = MS.signature(cfg)
+    MS.statuses(cfg)
+    assert MS.signature(cfg) == before
+    _commit(root, "new.txt", "x", "outside the queue")
+    assert MS.signature(cfg) != before
+
+
+def test_a_failing_first_read_is_not_retried_by_the_watermark(cfg, monkeypatch):
+    calls = []
+
+    def boom(_cfg):
+        calls.append(1)
+        raise ValueError("org file")
+    monkeypatch.setattr(MS, "statuses", boom)
+    assert MS.signature(cfg) == MS.signature(cfg) == ()
+    assert len(calls) == 1
+
+
+def test_the_watermark_of_a_missing_data_dir_reads_no_project(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr(MS, "statuses", lambda _cfg: pytest.fail("read"))
+    assert MS.signature({**cfg, "data_dir": str(tmp_path / "nothing")}) == ()
+
+
 # ---- checking now (AC5) --------------------------------------------------------------------
 
 def _files(cfg):
