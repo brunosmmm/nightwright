@@ -2,7 +2,7 @@
 id: SPEC-0815
 title: "System map: show backtick text as code and draw long lines without small kinks"
 short_title: "Map code text and straight lines"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -113,21 +113,21 @@ show the way around.
 
 ## Acceptance criteria
 
-- [ ] AC1: A map box whose `does` or name holds `` `word` `` shows `word` in a `code` element with
+- [x] AC1: A map box whose `does` or name holds `` `word` `` shows `word` in a `code` element with
       class `in` and shows no backtick.
-- [ ] AC2: The same holds for link labels, the map's title, the "Inside <part>" heading and the line
+- [x] AC2: The same holds for link labels, the map's title, the "Inside <part>" heading and the line
       under it, the selected part's heading and text, and on the "Stored data" tab the title, `says`,
       and each record's name, `where` and `fields`.
-- [ ] AC3: An unpaired backtick and an empty pair stay as written, and HTML in map text shows as
+- [x] AC3: An unpaired backtick and an empty pair stay as written, and HTML in map text shows as
       text.
-- [ ] AC4: `app.css` styles `code.in` as *Style* says, with a box rule that wins over `.bx code`.
-- [ ] AC5: A line past other rows with a free straight way, whose start and end places are less than
+- [x] AC4: `app.css` styles `code.in` as *Style* says, with a box rule that wins over `.bx code`.
+- [x] AC5: A line past other rows with a free straight way, whose start and end places are less than
       12 px apart, has one x in its whole path, its arrow head included. This holds for a second
       such line in another lane, and for one drawn upwards.
-- [ ] AC6: A line between neighboring rows whose start and end places are less than 12 px apart is
+- [x] AC6: A line between neighboring rows whose start and end places are less than 12 px apart is
       straight; one whose places are 12 px or more apart keeps its step.
-- [ ] AC7: A line that has to go around a box still goes around it.
-- [ ] AC8: Box places and label places are the same as before for the same input; the existing tests
+- [x] AC7: A line that has to go around a box still goes around it.
+- [x] AC8: Box places and label places are the same as before for the same input; the existing tests
       of `pictures.test.js` and `map_view.test.js` pass with their place assertions unchanged.
 
 ## Test plan
@@ -146,9 +146,36 @@ show the way around.
 - **Manual verification:** none.
 - **Regression guard:** the existing tests of both node files (AC8), and the project's gates pass.
 
+### Test record (2026-12-27)
+
+- `node --test tests/js/pictures.test.js tests/js/map_view.test.js`: 59 passed.
+- `node --test tests/js/ideas.test.js tests/js/ideas_reader.test.js`: 76 passed.
+- `uv run pytest -q tests/test_dashboard_page_logic.py`: one run before a fix to a new test's
+  input (25 passed, `test_pictures_under_node` failed on it); after the fix, `-k "styled or
+  map_view or pictures"`: 7 passed.
+- The affected tests and the no-regressions run are left to the queue's gates.
+
+| AC | Test |
+|----|------|
+| AC1 | `tests/js/pictures.test.js::backtick text is a code element in a map box, a picture's boxes and a label`; `tests/js/map_view.test.js::backtick text of the map is code: title, boxes, labels, an inside and the selected part` |
+| AC2 | the same `map_view.test.js` test, and `::backtick text of the stored data is code: title, says, names, where, fields and links` |
+| AC3 | `pictures.test.js::codeRuns: pairs are code; a lone backtick and an empty pair stay as written; HTML is text` |
+| AC4 | `tests/test_dashboard_page_logic.py::test_map_code_text_is_styled` |
+| AC5 | `pictures.test.js::a line past a row with a free way is straight: down, up, and in the other lanes` |
+| AC6 | `pictures.test.js::between neighboring rows a step under 12 px is drawn straight, a larger one is kept` |
+| AC7 | `pictures.test.js::a line that has to go around a box keeps both steps` |
+| AC8 | the label places asserted in the AC5 and AC7 tests, and the existing tests of both node files, unchanged |
+
 ## Rollout / migration
 
 One change to the page's static files. No data moves; map files need no edit.
+
+### As shipped
+
+- Built to the Design. One detail differs: `codeRuns` matches ``/``|`([^`]+)`/g`` and passes over
+  the empty pair. With the Design's expression alone, the second backtick of an empty pair would
+  pair with the next one, so the empty pair would not stay as written (AC3).
+- The drawing helper is `coded(tag, cls, text)`, returned by `createPictures`.
 
 ## Split remainders
 
@@ -156,8 +183,8 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).

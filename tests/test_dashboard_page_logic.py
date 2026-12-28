@@ -328,3 +328,15 @@ def test_map_view_under_node():
 def test_a_parked_cards_current_step_dot_is_amber():
     """SPEC-0816: the running card's dot is `--c-ok`; the parked one takes `--c-wait`."""
     assert declared("body.home .it.parked .steps u.c") == {"border-color": "var(--c-wait)"}
+
+
+def test_map_code_text_is_styled():
+    """SPEC-0815 AC4: backtick text looks like the reader's code, and in a box its rule wins over
+    the one for the file name."""
+    code = declared("#ideas code.in")
+    assert code == {"font-family": "ui-monospace, monospace", "font-size": ".88em", "background": "var(--bg)",
+                    "border-radius": "4px", "padding": ".08em .3em", "color": "inherit"}
+    boxed = declared("#ideas .bx code.in")      # one class more than `#ideas .bx code`, so it wins
+    assert declared("#ideas .bx code")["color"] == "var(--muted)"
+    assert (boxed["font-size"], boxed["background"], boxed["color"]) == (".88em", "var(--card)", "inherit")
+    assert declared("#ideas .bx.ent ul code.in") == {"background": "var(--bg)"}

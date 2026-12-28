@@ -537,3 +537,50 @@ test("record text holding HTML shows as characters", async () => {
   assert.deepEqual(said(p), [HTML]);
   assert.equal(p.tags("img").length, 0);
 });
+
+/* ---- SPEC-0815: text in backticks is code ---- */
+
+const codes = (p, under) => p.tags("code", under).filter((c) => c.classList.contains("in")).map((c) => c.textContent);
+const shownAs = (p, under) => [under.textContent, codes(p, under)];
+
+test("backtick text of the map is code: title, boxes, labels, an inside and the selected part", async () => {
+  const name = "`nw` part";
+  const map = mapDoc({ title: "The `nw` parts", entries: [
+    entry(name, { does: "The `boardwright` command", uses: { Store: "runs `go`" } }),
+    entry("Runner", { in: name, does: "`<img src=x>`" }),
+    entry("Store", { kind: "store" })] });
+  const p = page({ map });
+  await p.go("#/ideas/map/Meta-Tools");
+  assert.deepEqual(shownAs(p, p.tags("h1", p.view())[0]), ["The nw parts", ["nw"]]);
+  assert.deepEqual(codes(p, p.box("nw part")), ["nw", "boardwright"]);
+  assert.deepEqual(shownAs(p, p.by("lb")[0]), ["runs go", ["go"]]);
+  assert.ok(!p.view().textContent.includes("`"));
+  p.box("nw part").click();
+  await p.settle();
+  assert.equal(p.env.location.hash, M.href("Meta-Tools", name));          /* the name as written */
+  assert.deepEqual(p.selected(), ["nw part"]);
+  assert.deepEqual(shownAs(p, p.tags("h2", p.part())[0]), ["nw part", ["nw"]]);
+  assert.deepEqual(shownAs(p, p.tags("p", p.part())[0]), ["The boardwright command", ["boardwright"]]);
+  p.button("Open this part").click();
+  await p.settle();
+  assert.deepEqual(shownAs(p, p.tags("h1", p.view())[0]), ["Inside nw part", ["nw"]]);
+  assert.deepEqual(shownAs(p, p.tags("p", p.view())[0]), ["The boardwright command", ["boardwright"]]);
+  assert.deepEqual(codes(p, p.box("Runner")), ["<img src=x>"]);
+  assert.equal(p.tags("img").length, 0);
+  assert.ok(!p.view().textContent.includes("`"));
+});
+
+test("backtick text of the stored data is code: title, says, names, where, fields and links", async () => {
+  const data = { title: "What `nw` keeps", says: "Files in `docs`.", rows: [],
+    records: [{ name: "`Idea`", where: "`ideas.org`", fields: ["its `title`"] },
+              { name: "Spec", where: "none", fields: [] }],
+    links: [["`Idea`", "Spec", "`becomes`"]] };
+  const p = page({ map: stored({ data }) });
+  await p.go(RECORDS);
+  const view = p.one("mapv");
+  assert.deepEqual(shownAs(p, p.tags("h1", view)[0]), ["What nw keeps", ["nw"]]);
+  assert.deepEqual(shownAs(p, p.tags("p", view)[0]), ["Files in docs.", ["docs"]]);
+  assert.deepEqual(codes(p, p.by("bx")[0]), ["Idea", "ideas.org", "title"]);
+  assert.deepEqual(shownAs(p, p.by("lb")[0]), ["becomes", ["becomes"]]);
+  assert.ok(!view.textContent.includes("`"));
+});

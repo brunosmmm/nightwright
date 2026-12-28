@@ -1606,6 +1606,11 @@ body.ideas #legend { display: none; }
 #ideas .bx.mk-removed b { text-decoration: line-through; }
 #ideas .bx em { display: inline-block; white-space: nowrap; font-style: normal; font-size: .74rem; font-weight: 600; line-height: 1.2rem; padding: 0 .45rem; border-radius: 3px; background: var(--c-time-3); color: var(--fg); }
 #ideas .bx.mk-new em { background: var(--fg); color: var(--card); }
+/* SPEC-0815: text in backticks looks as it does in the reader's prose; on a box it takes the card's
+   color to show, and the page's again inside a record's field list */
+#ideas code.in { font-family: ui-monospace, monospace; font-size: .88em; background: var(--bg); border-radius: 4px; padding: .08em .3em; color: inherit; }
+#ideas .bx code.in { font-size: .88em; background: var(--card); color: inherit; }
+#ideas .bx.ent ul code.in { background: var(--bg); }
 #ideas .ord { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); font-size: .88rem; max-width: 44rem; overflow-wrap: anywhere; }
 #ideas .ord b { justify-self: center; padding: .4rem .9rem; border: 1.5px solid var(--grey); border-radius: 8px; background: var(--bg); font-weight: 600; min-width: 0; max-width: 100%; }
 #ideas .ord s { justify-self: center; width: 0; border-left: 1.5px solid var(--grey); }

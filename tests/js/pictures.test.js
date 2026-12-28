@@ -353,3 +353,111 @@ test("SPEC-0808: the records of a project: a `where` of none is not drawn, empty
   assert.deepEqual(spots(undefined), placed);
   assert.deepEqual(spots([["", "", "C"], ["B"]]), [["A", "1 / span 2", "3"], ["B", "1 / span 2", "2"], ["C", "5 / span 2", "1"]]);
 });
+
+/* SPEC-0815: backtick text as code, and no sideways step under 12 px */
+const run = (text, code = false) => ({ code, text });
+const codes = (under) => texts(under.find((e) => e.tag === "code" && e.classList.contains("in")));
+
+test("codeRuns: pairs are code; a lone backtick and an empty pair stay as written; HTML is text", () => {
+  assert.deepEqual(P.codeRuns("The `boardwright` command"), [run("The "), run("boardwright", true), run(" command")]);
+  assert.deepEqual(P.codeRuns("`a``b`"), [run("a", true), run("b", true)]);
+  assert.deepEqual(P.codeRuns("one ` alone"), [run("one ` alone")]);
+  assert.deepEqual(P.codeRuns("`x` and ` y"), [run("x", true), run(" and ` y")]);
+  assert.deepEqual(P.codeRuns("``"), [run("``")]);
+  assert.deepEqual(P.codeRuns("an `` empty pair and `word`"), [run("an `` empty pair and "), run("word", true)]);
+  assert.deepEqual(P.codeRuns("`<img>` <b>"), [run("<img>", true), run(" <b>")]);
+  assert.deepEqual(P.codeRuns(""), []);
+});
+
+test("backtick text is a code element in a map box, a picture's boxes and a label", () => {
+  const d = doc();
+  const made = P.createPictures(d).map(
+    [{ name: "`nm` line", does: "The `cmd` command, `` and `", kind: "part", file: "a.py" },
+     { name: "B", does: "`<img src=x>`", kind: "part" }],
+    [["`nm` line", "B", "runs `go`"]], () => {}, () => {});
+  made.wire();
+  const boxes = made.node.find(has("bx")), label = made.node.find(has("lb"))[0];
+  assert.equal(boxes[0].textContent, "nm lineThe cmd command, `` and `a.py");
+  assert.deepEqual(codes(boxes[0]), ["nm", "cmd"]);
+  assert.deepEqual(texts(boxes[0].find((e) => e.tag === "code" && !e.classList.contains("in"))), ["a.py"]);
+  assert.deepEqual([boxes[1].textContent, codes(boxes[1])], ["B<img src=x>", ["<img src=x>"]]);
+  assert.deepEqual([label.textContent, codes(label)], ["runs go", ["go"]]);
+  assert.equal(d.created.filter(tag("img")).length, 0);
+
+  const kept = drawn({ type: "stored data", title: "t", records: [
+    { name: "`Run`", where: "in `runs/`", fields: ["its `id`", "`state`"], mark: "new" }, { name: "B" }] });
+  assert.equal(kept.boxes[0].textContent, "Run Newin runs/its idstate");
+  assert.deepEqual(codes(kept.boxes[0]), ["Run", "runs/", "id", "state"]);
+
+  const designed = drawn(change({ parts: [{ name: "`A`", mark: "new", says: "runs `x`" }, { name: "B" }],
+                                  links: [["`A`", "B"]] }));
+  assert.deepEqual(codes(designed.boxes[0]), ["A", "x"]);
+});
+
+/* each box 100 by 40 where `at` says, by name; `rows` decides which links pass a row */
+function shaped(rows, at, uses) {
+  const d = doc(), plain = d.layout;
+  d.layout = (e) => {
+    if (!e.classList.contains("bx")) return plain(e);
+    const [left, top] = at[e.textContent];
+    return { left, top, width: 100, height: 40, right: left + 100, bottom: top + 40 };
+  };
+  const items = Object.keys(at).map((name) => ({ name, kind: "part" }));
+  const made = P.createPictures(d).map(items, uses, () => {}, () => {}, undefined, rows);
+  made.wire();
+  return { lines: made.node.find((e) => e.tag === "path" && /^w\b/.test(e.attrs.class)).map((p) => p.attrs.d),
+           tips: made.node.find((e) => e.tag === "path" && /^tp\b/.test(e.attrs.class)).map((p) => p.attrs.d),
+           labels: made.node.find(has("lb")) };
+}
+
+/* the sideways places of a path: where it starts and every place it steps to */
+const xs = (d) => [...d.matchAll(/[MH]([\d.]+)/g)].map((m) => Number(m[1]));
+
+test("a line past a row with a free way is straight: down, up, and in the other lanes", () => {
+  const rows = [["A", "", "B", "", "E"], ["", "M"], ["C", "", "D", "", "F"]];
+  const items = ["A", "B", "E", "M", "C", "D", "F"].map((name) => ({ name, kind: "part" }));
+  const made = P.createPictures(doc()).map(items, [["A", "C", "ab"], ["D", "B", "up"], ["E", "F", "ef"]],
+                                           () => {}, () => {}, undefined, rows);
+  made.wire();
+  const paths = (cls) => made.node.find((e) => e.tag === "path" && e.attrs.class === cls).map((p) => p.attrs.d);
+  assert.deepEqual(paths("w"), ["M148 40V49H148V180H148V195", "M552.5 45V58H552.5V171H552.5V200",
+                                "M957 40V67H957V162H957V195"]);
+  assert.deepEqual(paths("tp"), ["M148 200l-4 -7h8z", "M552.5 40l-4 7h8z", "M957 200l-4 -7h8z"]);
+  /* the label stands at the free place, as before */
+  assert.deepEqual(made.node.find(has("lb")).map((l) => [l.textContent, l.style.left]),
+                   [["ab", "148px"], ["up", "552.5px"], ["ef", "957px"]]);
+});
+
+const PAST = [["A"], ["M"], ["C"]];
+/* A starts its line at x 100; C ends it at `end`; M covers `m` to `m + 100` in the row between */
+const past = (end, m) => shaped(PAST, { A: [20, 0], M: [m, 100], C: [end - 82, 200] }, [["A", "C", "past"]]);
+
+test("a line that has to go around a box keeps both steps", () => {
+  const got = past(102, 20);
+  assert.deepEqual(got.lines, ["M100 40V49H128V180H102V195"]);
+  assert.deepEqual(got.tips, ["M102 200l-4 -7h8z"]);
+  assert.equal(got.labels[0].style.left, "128px");
+});
+
+test("past a row only the end within 12 px of the free place moves onto it", () => {
+  assert.deepEqual(past(136, 40).lines, ["M100 40V49H148V180H136V195"]);       /* 12 px: kept */
+  assert.deepEqual(past(137, 40).lines, ["M100 40V49H148V180H148V195"]);       /* 11 px: moved */
+  assert.deepEqual(past(137, 40).tips, ["M148 200l-4 -7h8z"]);
+  const up = (a) => shaped(PAST, { A: [a, 0], M: [40, 100], C: [18, 200] }, [["C", "A", "up"]]);
+  assert.deepEqual(up(56).lines, ["M136 45V49H148V180H100V200"]);              /* the start, 12 px: kept */
+  assert.deepEqual(up(57).lines, ["M148 45V49H148V180H100V200"]);              /* 11 px: moved */
+  assert.deepEqual(up(57).tips, ["M148 40l-4 7h8z"]);                          /* and its head with it */
+});
+
+test("past a row, ends under 12 px apart both take a free place under 12 px from their middle", () => {
+  assert.deepEqual(past(110, 8).lines, ["M116 40V49H116V180H116V195"]);        /* middle 105, 11 away */
+  assert.deepEqual(past(108, 8).lines, ["M100 40V49H116V180H116V195"]);        /* middle 104, 12 away */
+});
+
+test("between neighboring rows a step under 12 px is drawn straight, a larger one is kept", () => {
+  const next = (x) => xs(shaped([["A"], ["C"]], { A: [20, 0], C: [x, 100] }, [["A", "C", "ab"]]).lines[0]);
+  assert.deepEqual(next(31), [81, 81]);
+  assert.deepEqual(next(9), [59, 59]);
+  assert.deepEqual(next(32), [70, 82]);
+  assert.deepEqual(next(8), [70, 58]);
+});

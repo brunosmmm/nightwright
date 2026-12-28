@@ -3,6 +3,7 @@
    the mockup in docs/design/spec-pictures. The top holds the rules, pure: the addresses, what an
    address shows and what a view draws. createMapView asks for the document and draws it; the boxes
    and arrows are pictures.js. Map text is only ever written as text nodes.
+   SPEC-0815: text in backticks is a code span, by `coded` of pictures.js.
    SPEC-0808: the second tab, "Stored data", at its own address: a part may have any name. */
 
 (function () {
@@ -165,8 +166,8 @@
     }
 
     function selectedPart(entry, d, m, keeper) {
-      var w = work(entry, m), box = add(el("section", "pw"), el("h2", "", entry.name));
-      if (entry.does !== "none") add(box, el("p", "", entry.does));
+      var w = work(entry, m), box = add(el("section", "pw"), pictures.coded("h2", "", entry.name));
+      if (entry.does !== "none") add(box, pictures.coded("p", "", entry.does));
       if (within(d, entry.name).length)
         add(box, button("plain", "Open this part", "open", href(cur.project, entry.name, true), keeper));
       add(box, el("h3", "", "In progress"),
@@ -197,7 +198,7 @@
 
     /* the title, and the two tabs when the project lists what it stores */
     function header(title, data, stored, keeper) {
-      var head = add(el("div", "mt"), el("h1", "", title));
+      var head = add(el("div", "mt"), pictures.coded("h1", "", title));
       if (data) add(head, add(el("div", "tabs"), tab("Parts", "parts", !stored, href(cur.project), keeper),
                               tab("Stored data", "records", stored, recordsHref(cur.project), keeper)));
       return head;
@@ -216,7 +217,7 @@
         return box;
       }
       add(box, header(data.title, data, true, keeper));
-      if (data.says !== "none") add(box, el("p", "muted", data.says));
+      if (data.says !== "none") add(box, pictures.coded("p", "muted", data.says));
       if (cur.error) add(box, el("p", "problem", cur.error));
       add(box, problems(d.problems));
       made = pictures.records(data.records, data.links || [], data.rows || []);
@@ -242,7 +243,7 @@
       add(box, head);
       if (!whole) {
         add(head, button("more", "Whole system", "whole", href(cur.project), keeper));
-        if (part.does !== "none") add(box, el("p", "muted", part.does));
+        if (part.does !== "none") add(box, pictures.coded("p", "muted", part.does));
       }
       if (cur.error) add(box, el("p", "problem", cur.error));
       add(box, problems(d.problems));

@@ -2,15 +2,31 @@
 /* SPEC-0796: the pictures of a spec or idea (its `nw-picture` block, SPEC-0787), to the mockup in
    docs/design/spec-pictures. The top holds the rules, pure: the stamp of a stage and where the
    boxes go. createPictures draws: boxes are HTML on a grid, so text wraps and can be selected, and
-   the arrows are drawn over it after measuring. Author text becomes text nodes only. */
+   the arrows are drawn over it after measuring. Author text becomes text nodes only.
+   SPEC-0815: in a box and on an arrow, text in backticks is a code span. */
 
 (function () {
   var NSV = "http://www.w3.org/2000/svg", WIDE = 4;
+  var STEP = 12;                                  /* SPEC-0815: the smallest sideways step drawn, px */
   var TYPES = { "design change": "Change to the design", "stored data": "Data model", "order of events": "Order of events" };
   var STAMPS = { sketch: "Sketch, before the spec", planned: "As planned", built: "As built" };
   var MARKS = { new: "New", changed: "Changed", removed: "Removed" };
 
   function stamp(stage) { return STAMPS[stage]; }
+
+  /* SPEC-0815: [{code, text}] of a text: what stands in a pair of backticks is code. An empty pair is
+     matched first, so it stays as written and takes no partner from the next pair */
+  function codeRuns(text) {
+    var s = String(text), pair = /``|`([^`]+)`/g, out = [], from = 0, m;
+    while ((m = pair.exec(s))) {
+      if (!m[1]) continue;
+      if (m.index > from) out.push({ code: false, text: s.slice(from, m.index) });
+      out.push({ code: true, text: m[1] });
+      from = pair.lastIndex;
+    }
+    if (from < s.length) out.push({ code: false, text: s.slice(from) });
+    return out;
+  }
 
   /* ---- where the boxes go: docs/design/spec-pictures/layout.py ---- */
 
@@ -138,6 +154,12 @@
       for (var i = 1; i < arguments.length; i++) if (arguments[i]) host.appendChild(arguments[i]);
       return host;
     }
+    /* SPEC-0815: an element holding `text`, its backtick pairs as code; text nodes only */
+    function coded(tag, cls, text) {
+      var e = el(tag, cls);
+      codeRuns(text).forEach(function (r) { add(e, r.code ? el("code", "in", r.text) : doc.createTextNode(r.text)); });
+      return e;
+    }
     function cell(e, column, row) {
       e.style.gridColumn = String(column);
       e.style.gridRow = String(row);
@@ -147,16 +169,16 @@
     function box(item, data, marked, at) {
       var mark = item.mark, plain = marked && !mark;
       var e = el("div", "bx" + (mark ? " mk mk-" + mark : "") + (plain ? " dim" : "") + (data ? " ent" : ""));
-      var name = add(el("b"), doc.createTextNode(item.name));
+      var name = coded("b", "", item.name);
       if (mark) add(name, doc.createTextNode(" "), el("em", "", MARKS[mark]));
       add(e, name);
       if (data) {
-        if (item.where) add(e, el("i", "", item.where));
+        if (item.where) add(e, coded("i", "", item.where));
         if (item.fields && item.fields.length)
-          add(e, add.apply(null, [el("ul")].concat(item.fields.map(function (f) { return el("li", "", f); }))));
+          add(e, add.apply(null, [el("ul")].concat(item.fields.map(function (f) { return coded("li", "", f); }))));
       } else if (!plain) {
         var file = String(item.file || "").replace(/\/+$/, "").split("/").pop();
-        if (item.says) add(e, el("span", "", item.says));
+        if (item.says) add(e, coded("span", "", item.says));
         if (file) add(e, el("code", "", file));
       }
       return cell(e, at[0] + " / span 2", at[1]);
@@ -176,9 +198,9 @@
       var on = item.kind !== "outside" && !item.pale;
       var e = el(on ? "button" : "div", "bx" + (item.kind === "store" ? " store" : "") +
                  (item.kind === "outside" ? " out" : "") + (item.pale ? " dim" : ""));
-      add(e, el("b", "", item.name));
+      add(e, coded("b", "", item.name));
       if (!item.pale) {
-        if (item.does) add(e, el("span", "", item.does));
+        if (item.does) add(e, coded("span", "", item.does));
         if (item.file) add(e, el("code", "", item.file));
         if (item.count) add(e, el("u", "", item.count + " in progress"));
       }
@@ -275,7 +297,7 @@
       /* reach: the line's run above and below y; under: the label may hang under its line */
       function label(text, x, y, way, hot, reach, under) {
         if (!text) return;
-        var e = el("span", "lb " + way + (hot || !marked ? "" : " dimw"), text);
+        var e = coded("span", "lb " + way + (hot || !marked ? "" : " dimw"), text);
         e.style.left = x + "px";
         e.style.top = y + "px";
         add(g, e);
@@ -300,9 +322,16 @@
         for (var c = 4; c < R.width - 4; c += 4) if (free(c, y1, y2)) xs.push(c);
         xs.push(R.width + 10);
         var x = xs.sort(function (p, q) { return Math.abs(p - want) - Math.abs(q - want); })[0] + off / 2;
-        put("M" + x1 + " " + (P.y + P.h + (up ? 5 : 0)) + "V" + y1 + "H" + x + "V" + y2 + "H" + x2 + "V" + (Q.y - (up ? 0 : 5)), hot);
-        if (up) tip(x1, P.y + P.h, 0, -1, hot);
-        else tip(x2, Q.y, 0, 1, hot);
+        /* SPEC-0815: the ends move onto the free place rather than step aside by less than STEP */
+        var from = x1, to = x2;
+        if (Math.abs(x1 - x2) < STEP && Math.abs(x - want) < STEP) from = to = x;
+        else {
+          if (Math.abs(x1 - x) < STEP) from = x;
+          if (Math.abs(x2 - x) < STEP) to = x;
+        }
+        put("M" + from + " " + (P.y + P.h + (up ? 5 : 0)) + "V" + y1 + "H" + x + "V" + y2 + "H" + to + "V" + (Q.y - (up ? 0 : 5)), hot);
+        if (up) tip(from, P.y + P.h, 0, -1, hot);
+        else tip(to, Q.y, 0, 1, hot);
         label(text, x, (y1 + y2) / 2, "vt far", hot, Math.abs(y2 - y1) / 2);
       }
       var down = links.filter(function (l) { return B.get(l[1]).r > B.get(l[0]).r; });
@@ -324,7 +353,7 @@
         var src = Array.from(new Set(down.filter(function (o) { return B.get(o[0]).r === A.r && B.get(o[1]).r === A.r + 1; })
           .map(function (o) { return o[0]; }))).sort(function (p, q) { return B.get(p).x - B.get(q).x; });
         var top = rowBot(A.r), bot = rowTop(C.r), lane = top + (bot - top) * 0.32 * (src.indexOf(a) + 1) / src.length;
-        var x1 = Math.abs(A.x + A.w / 2 - x2) < 3 ? x2 : A.x + A.w / 2;
+        var x1 = Math.abs(A.x + A.w / 2 - x2) < STEP ? x2 : A.x + A.w / 2;
         put("M" + x1 + " " + (A.y + A.h) + "V" + lane + "H" + x2 + "V" + (C.y - 5), hot);
         tip(x2, C.y, 0, 1, hot);
         label(text, x2, bot - 8, "vt", hot);
@@ -423,10 +452,10 @@
       return { node: out, wire: wire };
     }
 
-    return { section: section, drawing: drawing, map: map, records: records };
+    return { section: section, drawing: drawing, map: map, records: records, coded: coded };
   }
 
-  var api = { createPictures: createPictures, layout: layout, placeRows: placeRows, stamp: stamp };
+  var api = { createPictures: createPictures, codeRuns: codeRuns, layout: layout, placeRows: placeRows, stamp: stamp };
   if (typeof window !== "undefined") window.nwPictures = api;
   else module.exports = api;
 })();
