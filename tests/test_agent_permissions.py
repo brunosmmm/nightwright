@@ -16,6 +16,11 @@ def _read(p):
     return json.loads(p.read_text())
 
 
+SKILL, PROMPT = (entry for _event, entry in AP.SKILL_NOTE_ENTRIES)
+NOTHING = {"added": [], "removed": [], "hook": False, "git_guard_hook": False,
+           "question_guard_hook": False, "skill_note_hook": False}
+
+
 def test_rules_cover_the_conductor_command_groups_and_addressed_forms():
     for group in ("queue", "mailbox", "campaign", "escalations", "idea", "spec"):
         assert f"Bash(nw {group} *)" in AP.ALLOW_RULES
@@ -29,8 +34,9 @@ def test_install_creates_a_missing_file(tmp_path):
     added = AP.install(p)
     assert added == list(AP.ALLOW_RULES)
     assert _read(p) == {"permissions": {"allow": list(AP.ALLOW_RULES)},
-                        "hooks": {"PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY],
-                                  "Stop": [AP.QUESTION_GUARD_ENTRY]}}
+                        "hooks": {"PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY, SKILL],
+                                  "Stop": [AP.QUESTION_GUARD_ENTRY],
+                                  "UserPromptSubmit": [PROMPT]}}
 
 
 def test_install_merges_and_keeps_everything_else(tmp_path):
@@ -43,7 +49,9 @@ def test_install_merges_and_keeps_everything_else(tmp_path):
     doc = _read(p)
     assert added == list(AP.ALLOW_RULES[1:])
     assert doc["model"] == "opus" and doc["hooks"] == {
-        "Stop": [AP.QUESTION_GUARD_ENTRY], "PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY]}
+        "Stop": [AP.QUESTION_GUARD_ENTRY],
+        "PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY, SKILL],
+        "UserPromptSubmit": [PROMPT]}
     assert doc["permissions"]["deny"] == ["Read(.env)"]
     assert doc["permissions"]["allow"][:2] == ["Bash(ls)", AP.ALLOW_RULES[0]]
     assert doc["permissions"]["allow"].count(AP.ALLOW_RULES[0]) == 1
@@ -114,12 +122,11 @@ def test_hook_installed_once_and_unrelated_hooks_kept(tmp_path):
     assert AP.hook_missing(p)
     assert AP.sync(p)["hook"] is True
     doc = _read(p)
-    assert doc["hooks"]["PreToolUse"] == [other, AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY]
+    assert doc["hooks"]["PreToolUse"] == [other, AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY, SKILL]
     assert doc["hooks"]["Stop"] == [{"hooks": []}, AP.QUESTION_GUARD_ENTRY]
     before = p.read_text()
     res = AP.sync(p)
-    assert res == {"added": [], "removed": [], "hook": False, "git_guard_hook": False,
-                   "question_guard_hook": False}
+    assert res == NOTHING
     assert p.read_text() == before and not AP.hook_missing(p)
     assert _read(p)["hooks"]["PreToolUse"].count(AP.HOOK_ENTRY) == 1
 
@@ -128,8 +135,9 @@ def test_null_hooks_value_is_treated_as_empty(tmp_path):
     p = tmp_path / "settings.json"
     p.write_text(json.dumps({"hooks": None}))
     assert AP.sync(p)["hook"] is True
-    assert _read(p)["hooks"] == {"PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY],
-                                 "Stop": [AP.QUESTION_GUARD_ENTRY]}
+    assert _read(p)["hooks"] == {"PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY, SKILL],
+                                 "Stop": [AP.QUESTION_GUARD_ENTRY],
+                                 "UserPromptSubmit": [PROMPT]}
 
 
 def test_hook_added_when_rules_already_present(tmp_path):
@@ -147,7 +155,7 @@ def test_install_command_reports_hook_and_is_idempotent(tmp_path):
     assert r.exit_code == 0 and "conductor-guard hook" in r.output, r.output
     r = CliRunner().invoke(cli, args)
     assert r.exit_code == 0 and "up-to-date" in r.output
-    assert _read(p)["hooks"]["PreToolUse"] == [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY]
+    assert _read(p)["hooks"]["PreToolUse"] == [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY, SKILL]
 
 
 def test_malformed_hooks_value_is_an_error_not_a_rewrite(tmp_path):
@@ -180,14 +188,13 @@ def test_git_guard_entry_added_once_beside_the_other_hooks(tmp_path):
     assert AP.git_guard_hook_missing(p) and not AP.hook_missing(p)
     res = AP.sync(p)
     assert res["git_guard_hook"] is True and res["hook"] is False
-    assert set(res) == {"added", "removed", "hook", "git_guard_hook", "question_guard_hook"}
+    assert set(res) == set(NOTHING)
     doc = _read(p)
     assert doc["model"] == "opus"
-    assert doc["hooks"]["PreToolUse"] == [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY]
+    assert doc["hooks"]["PreToolUse"] == [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY, SKILL]
     before = p.read_text()
     res = AP.sync(p)
-    assert res == {"added": [], "removed": [], "hook": False, "git_guard_hook": False,
-                   "question_guard_hook": False}
+    assert res == NOTHING
     assert p.read_text() == before and not AP.git_guard_hook_missing(p)
 
 
@@ -199,11 +206,12 @@ def test_skills_install_reports_the_git_guard_hook(tmp_path):
 
 
 @pytest.mark.parametrize("hooks,stop,line", [
-    ([], [], "hooks  3 missing (run nw skills install)"),
-    ([AP.HOOK_ENTRY], [AP.QUESTION_GUARD_ENTRY], "hooks  1 missing (run nw skills install)"),
-    ([AP.GIT_GUARD_ENTRY], [AP.QUESTION_GUARD_ENTRY], "hooks  1 missing (run nw skills install)"),
-    ([AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY], [], "hooks  1 missing (run nw skills install)"),
-    ([AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY], [AP.QUESTION_GUARD_ENTRY], "hooks  present")])
+    ([], [], "hooks  5 missing (run nw skills install)"),
+    ([AP.HOOK_ENTRY], [AP.QUESTION_GUARD_ENTRY], "hooks  3 missing (run nw skills install)"),
+    ([AP.GIT_GUARD_ENTRY], [AP.QUESTION_GUARD_ENTRY], "hooks  3 missing (run nw skills install)"),
+    ([AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY], [], "hooks  3 missing (run nw skills install)"),
+    ([AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY], [AP.QUESTION_GUARD_ENTRY],
+     "hooks  2 missing (run nw skills install)")])
 def test_skills_list_reports_the_hooks_line(tmp_path, hooks, stop, line):
     p = tmp_path / "settings.json"
     p.write_text(json.dumps({"hooks": {"PreToolUse": hooks, "Stop": stop}}))
@@ -244,10 +252,10 @@ def test_the_stop_entry_is_added_once_and_existing_entries_are_kept(tmp_path):
 def test_only_the_stop_hook_missing_is_still_installed(tmp_path):
     p = tmp_path / "settings.json"
     p.write_text(json.dumps({"permissions": {"allow": list(AP.ALLOW_RULES)},
-                             "hooks": {"PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY]}}))
+                             "hooks": {"PreToolUse": [AP.HOOK_ENTRY, AP.GIT_GUARD_ENTRY, SKILL],
+                                       "UserPromptSubmit": [PROMPT]}}))
     res = AP.sync(p)
-    assert res == {"added": [], "removed": [], "hook": False, "git_guard_hook": False,
-                   "question_guard_hook": True}
+    assert res == {**NOTHING, "question_guard_hook": True}
     assert _read(p)["hooks"]["Stop"] == [AP.QUESTION_GUARD_ENTRY]
 
 
@@ -284,3 +292,107 @@ def test_question_guard_executable_resolves_on_the_given_path(tmp_path, monkeypa
     exe.chmod(0o755)
     assert AP.question_guard_executable({"PATH": str(exe.parent)}) == str(exe)
     assert AP.question_guard_executable({"PATH": str(tmp_path)}) is None
+
+
+# SPEC-0830: the skill-note entries for Claude Code and Cursor, and the Pi extension
+def test_skill_note_entries_for_claude():
+    command = [{"type": "command", "command": "nw-skill-note claude || true"}]
+    assert AP.SKILL_NOTE_ENTRIES == (("PreToolUse", {"matcher": "Skill", "hooks": command}),
+                                     ("UserPromptSubmit", {"hooks": command}))
+
+
+def test_skill_note_entries_added_once_and_prompt_hooks_kept(tmp_path):
+    p = tmp_path / "settings.json"
+    other = {"hooks": [{"type": "command", "command": "echo hi"}]}
+    p.write_text(json.dumps({"hooks": {"UserPromptSubmit": [other]}}))
+    assert AP.skill_note_hooks_missing(p) == 2
+    assert AP.sync(p)["skill_note_hook"] is True
+    assert _read(p)["hooks"]["UserPromptSubmit"] == [other, PROMPT]
+    before = p.read_bytes()
+    assert AP.sync(p) == NOTHING and p.read_bytes() == before
+    assert AP.skill_note_hooks_missing(p) == 0
+
+
+def test_one_present_skill_note_entry_adds_only_the_other(tmp_path):
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"hooks": {"UserPromptSubmit": [PROMPT]}}))
+    assert AP.skill_note_hooks_missing(p) == 1
+    AP.sync(p)
+    assert _read(p)["hooks"]["UserPromptSubmit"] == [PROMPT]
+    assert _read(p)["hooks"]["PreToolUse"].count(SKILL) == 1
+
+
+def test_non_list_prompt_hooks_are_an_error_not_a_rewrite(tmp_path):
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"hooks": {"UserPromptSubmit": "x"}}))
+    with pytest.raises(ValueError, match="UserPromptSubmit"):
+        AP.sync(p)
+    assert _read(p) == {"hooks": {"UserPromptSubmit": "x"}}
+
+
+CURSOR_ENTRY = {"command": "nw-skill-note cursor || true"}
+
+
+def test_cursor_hooks_created_once(tmp_path):
+    assert AP.cursor_hooks_missing(tmp_path) == 2
+    assert AP.cursor_sync(tmp_path) is True
+    p = tmp_path / "hooks.json"
+    assert _read(p) == {"version": 1, "hooks": {"beforeReadFile": [CURSOR_ENTRY],
+                                                "beforeSubmitPrompt": [CURSOR_ENTRY]}}
+    before = p.read_bytes()
+    assert AP.cursor_sync(tmp_path) is False and p.read_bytes() == before
+    assert AP.cursor_hooks_missing(tmp_path) == 0
+
+
+def test_cursor_hooks_keep_other_entries(tmp_path):
+    p = tmp_path / "hooks.json"
+    start, mine = [{"command": "bash x.sh"}], {"command": "guard"}
+    p.write_text(json.dumps({"version": 1, "hooks": {"sessionStart": start,
+                                                     "beforeReadFile": [mine]}}))
+    AP.cursor_sync(tmp_path)
+    assert _read(p)["hooks"] == {"sessionStart": start, "beforeReadFile": [mine, CURSOR_ENTRY],
+                                 "beforeSubmitPrompt": [CURSOR_ENTRY]}
+
+
+@pytest.mark.parametrize("text", [
+    "{not json", "[]", '{"version": 2}', '{"hooks": []}', '{"hooks": null}',
+    '{"hooks": {"beforeReadFile": {}}}', '{"hooks": {"beforeSubmitPrompt": "x"}}'])
+def test_malformed_cursor_file_is_refused_not_rewritten(tmp_path, text):
+    p = tmp_path / "hooks.json"
+    p.write_text(text)
+    with pytest.raises(ValueError):
+        AP.cursor_sync(tmp_path)
+    with pytest.raises(ValueError):
+        AP.cursor_hooks_missing(tmp_path)
+    assert p.read_text() == text
+
+
+def test_pi_extension_written_once(tmp_path):
+    assert AP.pi_extension_missing(tmp_path) == 1
+    assert AP.pi_sync(tmp_path) is True
+    p = tmp_path / "extensions" / "nw-skill-note.ts"
+    text = p.read_text()
+    assert text.startswith(AP.PI_MARKER)
+    assert 'spawn("nw-skill-note", ["pi"]' in text
+    assert 'pi.on("tool_call"' in text and 'pi.on("input"' in text
+    assert AP.pi_sync(tmp_path) is False and AP.pi_extension_missing(tmp_path) == 0
+
+
+def test_outdated_pi_extension_is_missing_and_replaced(tmp_path):
+    AP.pi_sync(tmp_path)
+    p = tmp_path / "extensions" / "nw-skill-note.ts"
+    current = p.read_text()
+    p.write_text(AP.PI_MARKER + " old\n")
+    assert AP.pi_extension_missing(tmp_path) == 1
+    assert AP.pi_sync(tmp_path) is True and p.read_text() == current
+
+
+def test_foreign_pi_extension_is_refused_unless_forced(tmp_path):
+    p = tmp_path / "extensions" / "nw-skill-note.ts"
+    p.parent.mkdir()
+    p.write_text("// mine\n")
+    with pytest.raises(ValueError, match="--force"):
+        AP.pi_sync(tmp_path)
+    assert p.read_text() == "// mine\n"
+    assert AP.pi_sync(tmp_path, force=True) is True
+    assert p.read_text().startswith(AP.PI_MARKER)

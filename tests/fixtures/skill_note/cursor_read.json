@@ -1,0 +1,9 @@
+{
+  "conversation_id": "s-cursor-1",
+  "generation_id": "g-1",
+  "workspace_roots": ["{cwd}"],
+  "hook_event_name": "beforeReadFile",
+  "file_path": "{home}/.claude/skills/demo/SKILL.md",
+  "content": "---\nname: demo\n---\n",
+  "attachments": []
+}

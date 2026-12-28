@@ -57,6 +57,18 @@ QUESTION_GUARD_COMMAND = f"{QUESTION_GUARD_EXECUTABLE} || true"
 QUESTION_GUARD_ENTRY = {"hooks": [{"type": "command", "command": QUESTION_GUARD_COMMAND}]}
 
 
+# SPEC-0830: note which skill text a session loaded (`nightwright.skill_note`)
+SKILL_NOTE_COMMAND = "nw-skill-note claude || true"
+SKILL_NOTE_ENTRIES = (                      # (event, entry)
+    ("PreToolUse", {"matcher": "Skill",
+                    "hooks": [{"type": "command", "command": SKILL_NOTE_COMMAND}]}),
+    ("UserPromptSubmit", {"hooks": [{"type": "command", "command": SKILL_NOTE_COMMAND}]}),
+)
+CURSOR_COMMAND = "nw-skill-note cursor || true"
+CURSOR_EVENTS = ("beforeReadFile", "beforeSubmitPrompt")
+PI_MARKER = "// nightwright-managed: nw-skill-note"
+
+
 def default_settings_path() -> Path:
     return Path.home() / ".claude" / "settings.json"
 
@@ -77,7 +89,7 @@ def _load(path: Path) -> dict:
         raise ValueError(f"{path}: permissions.allow must be a list")
     hooks = doc.get("hooks")
     hooks = {} if hooks is None else hooks      # `"hooks": null` is treated as {}
-    for event in (HOOK_EVENT, STOP_EVENT):
+    for event in (HOOK_EVENT, STOP_EVENT, "UserPromptSubmit"):
         if not isinstance(hooks, dict) or not isinstance(hooks.get(event, []), list):
             raise ValueError(f"{path}: hooks.{event} must be a list")
     return doc
@@ -115,6 +127,17 @@ def question_guard_executable(env=None):
     return shutil.which(QUESTION_GUARD_EXECUTABLE, path=path)
 
 
+def _skill_note_wanted(doc) -> list:
+    """The SKILL_NOTE_ENTRIES not yet in the settings document."""
+    return [(event, entry) for event, entry in SKILL_NOTE_ENTRIES
+            if not _has_hook(doc, SKILL_NOTE_COMMAND, event)]
+
+
+def skill_note_hooks_missing(path=None) -> int:
+    """How many of the SPEC-0830 entries are not yet in the settings file."""
+    return len(_skill_note_wanted(_load(Path(path or default_settings_path()))))
+
+
 def git_guard_executable(env=None):
     """Path of the `nw-conductor-git-guard` console script on `env`'s PATH (default: the
     process's), else None. The settings command ends in `|| true`, so a script that is not on
@@ -147,8 +170,8 @@ def sync(path=None) -> dict:
     (SPEC-0330), and add the conductor-guard PreToolUse hook (SPEC-0382) and the question-guard
     Stop hook (SPEC-0828) unless present; returns
     {"added": [...], "removed": [...], "hook": bool (added now), "git_guard_hook": bool (the
-    SPEC-0550 Bash git-guard entry, added now), "question_guard_hook": bool}. When there is
-    nothing to do the
+    SPEC-0550 Bash git-guard entry, added now), "question_guard_hook": bool, "skill_note_hook":
+    bool (a SPEC-0830 entry added now)}. When there is nothing to do the
     file is left untouched. Other keys and entries are kept as they are; the write is atomic."""
     path = Path(path or default_settings_path())
     doc = _load(path)
@@ -159,19 +182,28 @@ def sync(path=None) -> dict:
     hook = not _has_hook(doc)
     git_guard = not _has_hook(doc, GIT_GUARD_COMMAND)
     question = not _has_hook(doc, QUESTION_GUARD_COMMAND, STOP_EVENT)
-    if not added and not removed and not hook and not git_guard and not question:
+    skill_note = _skill_note_wanted(doc)
+    if not (added or removed or hook or git_guard or question or skill_note):
         return {"added": [], "removed": [], "hook": False, "git_guard_hook": False,
-                "question_guard_hook": False}
+                "question_guard_hook": False, "skill_note_hook": False}
     if added or removed:
         perms = doc.setdefault("permissions", {})
         perms["allow"] = [r for r in current if r not in legacy] + added
-    for wanted, event, entry in ((hook, HOOK_EVENT, HOOK_ENTRY),
-                                 (git_guard, HOOK_EVENT, GIT_GUARD_ENTRY),
-                                 (question, STOP_EVENT, QUESTION_GUARD_ENTRY)):
-        if wanted:
-            if doc.get("hooks") is None:
-                doc["hooks"] = {}
-            doc["hooks"].setdefault(event, []).append(json.loads(json.dumps(entry)))
+    entries = [(event, entry) for wanted, event, entry
+               in ((hook, HOOK_EVENT, HOOK_ENTRY),
+                   (git_guard, HOOK_EVENT, GIT_GUARD_ENTRY),
+                   (question, STOP_EVENT, QUESTION_GUARD_ENTRY)) if wanted]
+    for event, entry in entries + skill_note:
+        if doc.get("hooks") is None:
+            doc["hooks"] = {}
+        doc["hooks"].setdefault(event, []).append(json.loads(json.dumps(entry)))
+    _write_json(path, doc)
+    return {"added": added, "removed": removed, "hook": hook, "git_guard_hook": git_guard,
+            "question_guard_hook": question, "skill_note_hook": bool(skill_note)}
+
+
+def _write_json(path: Path, doc: dict) -> None:
+    """Atomic write that keeps the file's mode."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".settings.", suffix=".json")
     try:
@@ -184,5 +216,70 @@ def sync(path=None) -> dict:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
-    return {"added": added, "removed": removed, "hook": hook, "git_guard_hook": git_guard,
-            "question_guard_hook": question}
+
+
+# --- Cursor and Pi (SPEC-0830) --------------------------------------------------------------
+
+def _load_cursor(path: Path) -> dict:
+    """Cursor's hooks.json, {} when absent. ValueError (never a rewrite) on any other shape."""
+    if not path.exists():
+        return {}
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8") or "{}")
+    except ValueError as e:
+        raise ValueError(f"{path}: not valid JSON ({e}); fix it before installing hooks")
+    if not isinstance(doc, dict) or doc.get("version", 1) != 1:
+        raise ValueError(f"{path}: expected a JSON object with version 1")
+    hooks = doc.get("hooks", {})
+    if not isinstance(hooks, dict) or any(not isinstance(hooks.get(e, []), list)
+                                          for e in CURSOR_EVENTS):
+        raise ValueError(f"{path}: hooks.<event> must be a list")
+    return doc
+
+
+def _cursor_wanted(doc: dict) -> list[str]:
+    return [event for event in CURSOR_EVENTS
+            if not any(isinstance(h, dict) and h.get("command") == CURSOR_COMMAND
+                       for h in doc.get("hooks", {}).get(event, []))]
+
+
+def cursor_hooks_missing(folder) -> int:
+    return len(_cursor_wanted(_load_cursor(Path(folder) / "hooks.json")))
+
+
+def cursor_sync(folder) -> bool:
+    """Merge the two entries into `<folder>/hooks.json`, keeping every other; True when written."""
+    path = Path(folder) / "hooks.json"
+    doc = _load_cursor(path)
+    wanted = _cursor_wanted(doc)
+    if not wanted:
+        return False
+    doc.setdefault("version", 1)
+    for event in wanted:
+        doc.setdefault("hooks", {}).setdefault(event, []).append({"command": CURSOR_COMMAND})
+    _write_json(path, doc)
+    return True
+
+
+def _pi_extension(folder) -> tuple[Path, str]:
+    source = Path(__file__).with_name("skill_note_pi.ts").read_text(encoding="utf-8")
+    return Path(folder) / "extensions" / "nw-skill-note.ts", source
+
+
+def pi_extension_missing(folder) -> int:
+    """1 when the extension is absent or not the packaged text, else 0."""
+    path, source = _pi_extension(folder)
+    return int(not path.is_file() or path.read_bytes() != source.encode())
+
+
+def pi_sync(folder, force=False) -> bool:
+    """Write the packaged extension; True when written. A file without our marker is somebody
+    else's: ValueError unless `force`."""
+    if not pi_extension_missing(folder):
+        return False
+    path, source = _pi_extension(folder)
+    if path.exists() and not force and not path.read_bytes().startswith(PI_MARKER.encode()):
+        raise ValueError(f"{path} exists and is not nightwright's (pass --force to overwrite)")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    return True

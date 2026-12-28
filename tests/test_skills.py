@@ -239,11 +239,114 @@ def test_cli_skills_list_counts_the_stop_hook_until_installed(tmp_path):     # S
     dest, settings = str(tmp_path / "dest"), str(tmp_path / "settings.json")
     listing = ["skills", "list", "--dest", dest, "--settings", settings]
     r = CliRunner().invoke(cli, listing)
-    assert "hooks  3 missing (run nw skills install)" in r.output.splitlines(), r.output
+    assert "hooks  5 missing (run nw skills install)" in r.output.splitlines(), r.output
     r = CliRunner().invoke(cli, ["skills", "install", "--dest", dest, "--settings", settings])
     assert r.exit_code == 0 and "question-guard hook" in r.output, r.output
     r = CliRunner().invoke(cli, listing)
     assert "hooks  present" in r.output.splitlines(), r.output
+
+
+# SPEC-0830: `nw skills install/list` for the Cursor hooks and the Pi extension
+@pytest.fixture
+def agent_home(tmp_path, monkeypatch):
+    """A temporary HOME, so the default folders are safe to use."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
+    return home
+
+
+def _skills(*args):
+    return CliRunner().invoke(cli, ["skills", *args], env={"COLUMNS": "400"})
+
+
+def _written(folder):
+    return sorted(p.name for p in folder.rglob("*") if p.name in ("hooks.json",
+                                                                 "nw-skill-note.ts"))
+
+
+def test_default_install_and_list_cover_cursor_and_pi(agent_home):
+    (agent_home / ".cursor").mkdir()
+    (agent_home / ".pi" / "agent").mkdir(parents=True)
+    before = _skills("list")
+    # 4 for Claude Code (conftest's settings file already has the git guard), 2 Cursor, 1 Pi
+    assert "hooks  7 missing (run nw skills install)" in before.output, before.output
+    r = _skills("install")
+    assert r.exit_code == 0, r.output
+    for line in ("skill-note hooks  added", "Cursor skill-note hooks  added",
+                 "Pi skill-note extension  added"):
+        assert line in r.output, r.output
+    assert _written(agent_home) == ["hooks.json", "nw-skill-note.ts"]
+    assert "hooks  present" in _skills("list").output
+    again = _skills("install")
+    assert again.exit_code == 0 and "added" not in again.output, again.output
+
+
+def test_absent_agent_folders_are_skipped_and_reported(agent_home):
+    r = _skills("install")
+    assert r.exit_code == 0, r.output
+    assert "Cursor not found" in r.output and "Pi not found" in r.output
+    assert not (agent_home / ".cursor").exists() and not (agent_home / ".pi").exists()
+    listed = _skills("list").output
+    assert "hooks  present" in listed
+    assert "Cursor  not found" in listed and "Pi  not found" in listed
+
+
+@pytest.mark.parametrize("flags", [["--dest"], ["--settings"], ["--no-permissions"],
+                                   ["--dest", "--settings"]])
+def test_nothing_for_cursor_or_pi_with_dest_settings_or_no_permissions(agent_home, tmp_path,
+                                                                       flags):
+    (agent_home / ".cursor").mkdir()
+    (agent_home / ".pi" / "agent").mkdir(parents=True)
+    args = []
+    for flag in flags:
+        args += [flag] + ([str(tmp_path / flag.strip("-"))] if flag != "--no-permissions" else [])
+    r = _skills("install", *args)
+    assert r.exit_code == 0, r.output
+    assert _written(agent_home) == []
+    assert "Cursor" not in r.output and "Pi skill" not in r.output
+
+
+def test_no_permissions_beats_given_agent_folders(tmp_path):
+    r = _skills("install", "--dest", str(tmp_path / "d"), "--no-permissions",
+                "--cursor-dir", str(tmp_path / "c"), "--pi-dir", str(tmp_path / "p"))
+    assert r.exit_code == 0, r.output
+    assert not (tmp_path / "c").exists() and not (tmp_path / "p").exists()
+
+
+def test_given_agent_folders_with_dest(agent_home, tmp_path):
+    args = ["--dest", str(tmp_path / "d"), "--cursor-dir", str(tmp_path / "c"),
+            "--pi-dir", str(tmp_path / "p")]
+    assert "hooks  3 missing" in _skills("list", *args).output
+    r = _skills("install", *args)
+    assert r.exit_code == 0, r.output
+    assert (tmp_path / "c" / "hooks.json").is_file()
+    assert (tmp_path / "p" / "extensions" / "nw-skill-note.ts").is_file()
+    assert not (agent_home / ".claude").exists()
+    listed = _skills("list", *args).output
+    assert "hooks  present" in listed and "allow rules" not in listed
+
+
+def test_install_refuses_bad_cursor_and_foreign_pi_files(tmp_path):
+    cursor, pi = tmp_path / "c", tmp_path / "p"
+    cursor.mkdir()
+    (cursor / "hooks.json").write_text("{nope")
+    dest = ["--dest", str(tmp_path / "d")]
+    r = _skills("install", *dest, "--cursor-dir", str(cursor))
+    assert r.exit_code != 0 and "not valid JSON" in r.output, r.output
+    assert (cursor / "hooks.json").read_text() == "{nope"
+    r = _skills("list", *dest, "--cursor-dir", str(cursor))
+    assert r.exit_code != 0 and "not valid JSON" in r.output, r.output
+
+    foreign = pi / "extensions" / "nw-skill-note.ts"
+    foreign.parent.mkdir(parents=True)
+    foreign.write_text("// mine")
+    r = _skills("install", *dest, "--pi-dir", str(pi))
+    assert r.exit_code != 0 and "not nightwright's" in r.output, r.output
+    assert foreign.read_text() == "// mine"
+    r = _skills("install", *dest, "--pi-dir", str(pi), "--force")
+    assert r.exit_code == 0 and foreign.read_text() != "// mine", r.output
 
 
 def test_skills_never_claim_docs_outbox_path():

@@ -25,6 +25,9 @@ records:
   - name: Event
     where: one stream for all items
     fields: [what a person or agent should notice]
+  - name: Skill load note
+    where: one file per session
+    fields: [skill, "its text, as a fingerprint"]
 links:
   - [Idea, Spec, becomes]
   - [Spec, Queue item, is built by]
@@ -37,3 +40,4 @@ rows:
   - [Idea, Spec, Queue item]
   - [Question, Agent run, Step, Test result]
   - [~, ~, Event]
+  - [Skill load note]

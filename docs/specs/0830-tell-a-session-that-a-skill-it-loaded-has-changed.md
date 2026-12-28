@@ -2,7 +2,7 @@
 id: SPEC-0830
 title: "Tell a session that a skill it loaded has changed"
 short_title: "Announce changed skills to sessions"
-status: accepted
+status: in-progress
 owner: user
 kind: feature
 created: 2026-12-28
@@ -175,28 +175,28 @@ hooks exist.
 
 ## Acceptance criteria
 
-- [ ] For each row of the table in Design 1, the recorded payload writes a record with the skill's
+- [x] For each row of the table in Design 1, the recorded payload writes a record with the skill's
       path, name and fingerprint; an unknown name, a read of a file that is not a skill file, a
       Claude Code sub-agent payload and an unsafe session id write nothing.
-- [ ] After the file of a noted skill changes, the next `nw` command of that session prints exactly
+- [x] After the file of a noted skill changes, the next `nw` command of that session prints exactly
       one line on stderr naming the skill and its path, its stdout is unchanged, and the command
       after it prints nothing. Two changed skills are named in that one line.
-- [ ] No line for an unchanged or removed file, for a text changed and changed back, for another
+- [x] No line for an unchanged or removed file, for a text changed and changed back, for another
       session, or without any of the three session variables. Loading the skill again records the
       new text.
-- [ ] A link install is announced when the repository file changes, and a `--copy` install when it
+- [x] A link install is announced when the repository file changes, and a `--copy` install when it
       is installed again with a changed file.
-- [ ] `queue conductor-guard`, `queue events --follow` and `mailbox follow` print no line and leave
+- [x] `queue conductor-guard`, `queue events --follow` and `mailbox follow` print no line and leave
       the change to be announced by the next command.
-- [ ] `nw-skill-note` exits 0 on unreadable input and an unwritable store, prints nothing for
+- [x] `nw-skill-note` exits 0 on unreadable input and an unwritable store, prints nothing for
       Claude Code and Pi, prints the allowing answer for Cursor, and does not import `click`,
       `yaml`, `rich` or the config. An unreadable record leaves an `nw` command's result unchanged.
-- [ ] Records untouched for 30 days are removed when a record is written.
-- [ ] `nw skills install` adds the two Claude Code entries, the two Cursor entries and the Pi
+- [x] Records untouched for 30 days are removed when a record is written.
+- [x] `nw skills install` adds the two Claude Code entries, the two Cursor entries and the Pi
       extension once, keeps existing entries, refuses a malformed Cursor file and a foreign
       extension file, and skips an absent agent folder. `nw skills list` reports them missing before
       and present after.
-- [ ] With `--dest` or `--settings` and no `--cursor-dir` / `--pi-dir`, and with `--no-permissions`,
+- [x] With `--dest` or `--settings` and no `--cursor-dir` / `--pi-dir`, and with `--no-permissions`,
       nothing is written for Cursor or Pi.
 - [ ] (post-merge) A real Claude Code session is told. Check: after `nw skills install`, in a scratch
       repository with a skill under `.claude/skills/`, load it once through the model and once by
@@ -223,6 +223,49 @@ hooks exist.
 - **Regression guard:** the existing tests in the named modules pass; the project's gates pass.
 - **Manual verification:** none before merge; the post-merge criteria cover the real agents.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q -n 4 tests/test_skill_note.py tests/test_agent_permissions.py tests/test_skills.py
+tests/test_no_settings_writes.py` passed. `python3 tools/test_tiers.py --check`,
+`python3 tools/system_map.py` and `python3 tools/spec_lint.py` exit 0. The affected tests and the
+suites are left to the queue's gates.
+
+Also run by hand, with a temporary home and data dir: the installed `nw-skill-note` and `nw` (the
+line once, stdout unchanged), and the Pi extension loaded by Node against a stub `pi` object, with
+and without `nw-skill-note` on the `PATH`. No real agent was driven; that is the post-merge checks.
+
+- AC1: `tests/test_skill_note.py::test_each_payload_writes_a_record`,
+  `::test_payloads_that_write_nothing`
+- AC2: `tests/test_skill_note.py::test_next_command_names_the_changed_skill_once`,
+  `::test_two_changed_skills_share_one_line`
+- AC3: `tests/test_skill_note.py::test_no_line_when_unchanged_removed_reverted_or_another_session`,
+  `::test_loading_again_records_the_new_text`
+- AC4: `tests/test_skill_note.py::test_link_and_copy_installs`
+- AC5: `tests/test_skill_note.py::test_hooks_and_monitors_neither_print_nor_consume`
+- AC6: `tests/test_skill_note.py::test_unreadable_input`,
+  `::test_output_with_a_writable_and_an_unwritable_store`,
+  `::test_the_script_runs_without_click_yaml_rich_or_the_config`,
+  `::test_an_unreadable_record_leaves_the_command_unchanged`
+- AC7: `tests/test_skill_note.py::test_old_records_are_removed_when_one_is_written`
+- AC8: `tests/test_skills.py::test_default_install_and_list_cover_cursor_and_pi`,
+  `::test_absent_agent_folders_are_skipped_and_reported`,
+  `::test_install_refuses_bad_cursor_and_foreign_pi_files`, and the SPEC-0830 tests in
+  `tests/test_agent_permissions.py`
+- AC9: `tests/test_skills.py::test_nothing_for_cursor_or_pi_with_dest_settings_or_no_permissions`,
+  `::test_no_permissions_beats_given_agent_folders`
+
+### As shipped (2026-12-28)
+
+- Reading and writing a record holds a lock on the records folder, so two skills loaded at once are
+  both noted.
+- For Cursor, input whose event cannot be read is answered with both `permission: allow` and
+  `continue: true`.
+- `nw skills list` counts the Claude Code, Cursor and Pi entries in its one `hooks` line and names
+  an agent that was not found on its own line.
+- `--force` also applies to the Pi extension file.
+- `tests/conftest.py` now clears `CURSOR_CONVERSATION_ID` and `PI_SESSION_ID` too, so a test run
+  inside such a session reads no real record.
+
 ## Rollout / migration
 
 After merge, run `nw skills install` once, with `nw-skill-note` on the `PATH` each agent uses for
@@ -235,10 +278,10 @@ hooks. Sessions started afterwards are noted. No data moves.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

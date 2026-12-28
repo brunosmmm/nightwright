@@ -86,6 +86,7 @@ from . import __version__
 from .agentic import cli_constants as K
 from . import completion as C
 from . import paths
+from . import skill_note
 from .config import DEFAULT_CONFIG, load_config
 from .console import console
 from .dates import parse_date, week_days
@@ -110,9 +111,16 @@ from . import sheet_sync as SHS
 
 
 class NwRootGroup(click.Group):
-    """Root group: a campaign-agent org-write refusal is a clean CLI error (SPEC-0272)."""
+    """Root group: a campaign-agent org-write refusal is a clean CLI error (SPEC-0272), and a
+    session is told that a skill it loaded has changed (SPEC-0830)."""
+
+    def parse_args(self, ctx, args):
+        ctx.meta["nw.argv"] = list(args)
+        return super().parse_args(ctx, args)
 
     def invoke(self, ctx):
+        if not _stderr_unread(_argv_after_root_options(ctx.meta.get("nw.argv", []))):
+            skill_note.changed()
         try:
             return super().invoke(ctx)
         except (click.exceptions.Exit, click.ClickException):
@@ -129,6 +137,12 @@ def _argv_after_root_options(argv: list[str]) -> list[str]:
             continue
         break
     return argv[i:]
+
+
+def _stderr_unread(args: list[str]) -> bool:
+    """True for a hook or a monitor: the session does not read its stderr (SPEC-0830)."""
+    return (args[:2] in (["queue", "conductor-guard"], ["mailbox", "follow"])
+            or (args[:2] == ["queue", "events"] and "--follow" in args))
 
 
 def _is_worker_config_set_argv() -> bool:
@@ -3056,16 +3070,26 @@ def _skills_source():
               help="symlink into the repo (default) or make a portable copy")
 @click.option("--dest", type=click.Path(file_okay=False),
               help="install destination (default: ~/.claude/skills)")
-@click.option("--force", is_flag=True, help="overwrite a non-nightwright directory of the same name")
+@click.option("--force", is_flag=True,
+              help="overwrite a non-nightwright directory (or Pi extension) of the same name")
 @click.option("--permissions/--no-permissions", default=True,
-              help="also merge nightwright's agent allow rules into the Claude Code settings (SPEC-0320)")
+              help="also merge nightwright's agent allow rules into the Claude Code settings "
+                   "(SPEC-0320) and install the agents' hooks")
 @click.option("--settings", "settings_path", type=click.Path(dir_okay=False),
               help="Claude Code settings file for the allow rules (default: "
                    "~/.claude/settings.json; with --dest, rules are written only when given)")
-def skills_install_cmd(link, dest, force, permissions, settings_path):
+@click.option("--cursor-dir", type=click.Path(file_okay=False),
+              help="Cursor folder for its hooks (default: ~/.cursor; with --dest or --settings, "
+                   "written only when given)")
+@click.option("--pi-dir", type=click.Path(file_okay=False),
+              help="Pi agent folder for the extension (default: $PI_CODING_AGENT_DIR or "
+                   "~/.pi/agent; with --dest or --settings, written only when given)")
+def skills_install_cmd(link, dest, force, permissions, settings_path, cursor_dir, pi_dir):
     """Install every skills/<name>/SKILL.md into --dest, and merge the allow rules the conductor
     and stewards need for their own `nw` commands into the Claude Code user settings (SPEC-0320).
     Idempotent; refuses to clobber a directory it doesn't already manage unless --force.
+    Also installs the hooks (Claude Code, Cursor) and the extension (Pi) that let a session be
+    told a skill it loaded has changed (SPEC-0830).
 
     \b
     nw skills install                 symlink all skills into ~/.claude/skills + allow rules
@@ -3086,7 +3110,9 @@ def skills_install_cmd(link, dest, force, permissions, settings_path):
         console.print(f"[green]✓[/] {name}  [dim]{action}[/]")
     for name in SK.remove_legacy(dest=dest, source=source):     # SPEC-0330: stale wt-* skills
         console.print(f"[green]✓[/] {name}  [dim]removed (pre-rename wt skill)[/]")
-    if permissions and (settings_path or not dest):
+    if not permissions:
+        return
+    if settings_path or not dest:
         from . import agent_permissions as AP
         target = settings_path or AP.default_settings_path()
         try:
@@ -3108,12 +3134,40 @@ def skills_install_cmd(link, dest, force, permissions, settings_path):
             console.print(f"[green]✓[/] conductor-git-guard hook  [dim]added to {target}[/]")
         if res["question_guard_hook"]:
             console.print(f"[green]✓[/] question-guard hook  [dim]added to {target}[/]")
-        if (not res["added"] and not res["removed"] and not res["hook"]
-                and not res["git_guard_hook"] and not res["question_guard_hook"]):
+        if res["skill_note_hook"]:
+            console.print(f"[green]✓[/] skill-note hooks  [dim]added to {target}[/]")
+        if not any(res.values()):
             console.print(f"[green]✓[/] allow rules and hook  [dim]up-to-date in {target}[/]")
         if AP.question_guard_executable() is None:      # SPEC-0828: `|| true` hides it
             console.print(f"[yellow]![/] {AP.QUESTION_GUARD_EXECUTABLE} is not on PATH; its "
                           f"hook will not run")
+    for agent, folder, found in _agent_folders(dest, settings_path, cursor_dir, pi_dir):
+        from . import agent_permissions as AP
+        label = "Cursor skill-note hooks" if agent == "Cursor" else "Pi skill-note extension"
+        if not found:
+            console.print(f"[yellow]-[/] {label}  [dim]{agent} not found (no {folder})[/]")
+            continue
+        try:
+            wrote = (AP.cursor_sync(folder) if agent == "Cursor"
+                     else AP.pi_sync(folder, force=force))
+        except (ValueError, OSError) as e:
+            raise click.ClickException(str(e))
+        state = f"added to {folder}" if wrote else f"up-to-date in {folder}"
+        console.print(f"[green]✓[/] {label}  [dim]{state}[/]")
+
+
+def _agent_folders(dest, settings_path, cursor_dir, pi_dir) -> list:
+    """[(agent, folder, found)] of the Cursor and Pi folders to act on (SPEC-0830). A given folder
+    counts as found; the defaults apply only without --dest and --settings."""
+    from pathlib import Path
+    out = []
+    for agent, given, default in (("Cursor", cursor_dir, Path.home() / ".cursor"),
+                                  ("Pi", pi_dir, skill_note.pi_agent_dir())):
+        if given:
+            out.append((agent, Path(given), True))
+        elif not dest and not settings_path:
+            out.append((agent, default, default.is_dir()))
+    return out
 
 
 @skills_group.command("list")
@@ -3122,28 +3176,43 @@ def skills_install_cmd(link, dest, force, permissions, settings_path):
 @click.option("--settings", "settings_path", type=click.Path(dir_okay=False),
               help="Claude Code settings file to check for the allow rules "
                    "(default: ~/.claude/settings.json)")
-def skills_list_cmd(dest, settings_path):
+@click.option("--cursor-dir", type=click.Path(file_okay=False),
+              help="Cursor folder to check for its hooks (default: ~/.cursor)")
+@click.option("--pi-dir", type=click.Path(file_okay=False),
+              help="Pi agent folder to check for the extension")
+def skills_list_cmd(dest, settings_path, cursor_dir, pi_dir):
     """Show repo skills and whether/how each is installed at --dest, and whether the agent
-    allow rules (SPEC-0320) are present."""
+    allow rules (SPEC-0320) and hooks are present."""
     for entry in SK.status(dest=dest, source=_skills_source()):
         console.print(f"[white]{entry['name']}[/]  [dim]{entry['state']}[/]")
-    if dest and not settings_path:
+    claude = bool(settings_path or not dest)
+    agents = _agent_folders(dest, settings_path, cursor_dir, pi_dir)
+    if not claude and not agents:
         return
     from . import agent_permissions as AP
+    hooks_gap = 0
     try:
-        gap = AP.missing(settings_path or AP.default_settings_path())
-    except ValueError as e:
-        raise click.ClickException(str(e))
-    state = "present" if not gap else f"{len(gap)} missing (run nw skills install)"
-    console.print(f"[white]allow rules[/]  [dim]{state}[/]")
-    target = settings_path or AP.default_settings_path()
-    try:        # SPEC-0550, SPEC-0828: conductor-guard, conductor-git-guard, question-guard
-        hooks_gap = (int(AP.hook_missing(target)) + int(AP.git_guard_hook_missing(target))
-                     + int(AP.question_guard_hook_missing(target)))
-    except ValueError as e:
+        if claude:
+            target = settings_path or AP.default_settings_path()
+            gap = AP.missing(target)
+            state = "present" if not gap else f"{len(gap)} missing (run nw skills install)"
+            console.print(f"[white]allow rules[/]  [dim]{state}[/]")
+            # SPEC-0550: conductor-guard and conductor-git-guard; SPEC-0828: question-guard;
+            # SPEC-0830: skill-note
+            hooks_gap = (int(AP.hook_missing(target)) + int(AP.git_guard_hook_missing(target))
+                         + int(AP.question_guard_hook_missing(target))
+                         + AP.skill_note_hooks_missing(target))
+        for agent, folder, found in agents:
+            if found:
+                hooks_gap += (AP.cursor_hooks_missing(folder) if agent == "Cursor"
+                              else AP.pi_extension_missing(folder))
+    except (ValueError, OSError) as e:
         raise click.ClickException(str(e))
     state = "present" if not hooks_gap else f"{hooks_gap} missing (run nw skills install)"
     console.print(f"[white]hooks[/]  [dim]{state}[/]")
+    for agent, folder, found in agents:
+        if not found:
+            console.print(f"[white]{agent}[/]  [dim]not found (no {folder})[/]")
 
 
 @cli.command("migrate-from-wt")

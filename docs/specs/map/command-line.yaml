@@ -12,6 +12,7 @@ owns:
   - src/nightwright/render.py
   - src/nightwright/doctor.py
   - src/nightwright/skills.py
+  - src/nightwright/skill_note*
   - src/nightwright/tui/**
   - src/nightwright/agentic/cli*.py
   - src/nightwright/agentic/listview.py

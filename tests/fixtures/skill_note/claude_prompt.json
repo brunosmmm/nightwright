@@ -1,0 +1,8 @@
+{
+  "session_id": "s-claude-1",
+  "transcript_path": "{home}/.claude/projects/p/s-claude-1.jsonl",
+  "cwd": "{cwd}",
+  "permission_mode": "default",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "/demo do the thing"
+}

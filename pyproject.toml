@@ -38,6 +38,7 @@ otel = ["opentelemetry-sdk>=1.27", "opentelemetry-exporter-otlp-proto-http>=1.27
 nw = "nightwright.cli:cli"
 nw-conductor-git-guard = "nightwright.agentic.git_guard:main"
 nw-question-guard = "nightwright.agentic.chat_question_guard:main"
+nw-skill-note = "nightwright.skill_note:main"
 
 [dependency-groups]
 dev = [

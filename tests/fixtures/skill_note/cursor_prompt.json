@@ -1,0 +1,8 @@
+{
+  "conversation_id": "s-cursor-1",
+  "generation_id": "g-1",
+  "workspace_roots": ["{cwd}"],
+  "hook_event_name": "beforeSubmitPrompt",
+  "prompt": "/demo do the thing",
+  "attachments": [{"type": "file", "file_path": "{cwd}/.cursor/skills/attached/SKILL.md"}]
+}
