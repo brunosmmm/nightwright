@@ -2,7 +2,7 @@
 id: SPEC-0822
 title: "Picture rules: arrows through the part that does the work, and exact words for conditions"
 short_title: "Picture rules: arrows and words"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-27
@@ -153,6 +153,10 @@ after that are the repeated test.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC8 — pending — IDEA-2003-20261227-115c — a separate agent that did not write or review them checks every fact and the need for each picture against its spec and code, applying both new checks; record the counts of specs and of right, misleading and wrong facts with `nw spec postmerge SPEC-0822 AC8 --passed|--failed --evidence "…"`.
 
 ## Definition of done
 
