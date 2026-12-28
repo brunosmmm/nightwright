@@ -416,6 +416,9 @@ def test_close_gate_note_names_the_campaign(store):
 def test_red_base_escalation_facts(store):
     rec = {"episode": 1, "failing": ["t::a"], "culprit": {"campaign": BOTH},
            "fixes": [{"campaign": IDEA_ONLY, "kind": "fix", "outcome": "parked"}]}
+    # SPEC-0856: the culprit is a fact of the repair-on escalation only
+    store.cfg.setdefault("agentic", {}).setdefault("red_main", {}).setdefault(
+        "projects", {})["Meta-Tools"] = {"repair": True}
     facts = RM.escalation_plan(store.cfg, "Meta-Tools", rec, "why")["facts"]
     assert f"culprit: {BOTH} ({BOTH_NAME})" in facts
     assert f"fix {IDEA_ONLY} ({IDEA_NAME}) (fix): parked" in facts

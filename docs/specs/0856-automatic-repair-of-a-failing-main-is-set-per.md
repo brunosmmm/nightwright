@@ -271,6 +271,12 @@ Ran and passed: the new file; `test_redmain`, `test_redmain_e2e`, `test_agentic_
 (GATEJOB-5421); `tools/test_tiers.py --check`; `tools/spec_lint.py`. The affected tests were left
 to gating.
 
+After the first gate: `tests/test_work_names_messages.py::test_red_base_escalation_facts` expects
+the repair-on facts, so it now turns repair on; its assertions are unchanged. The gate had stopped at
+that failure, so these then ran without `-x` and passed on a worker: every test file that mentions
+red-main handling, with `test_agentic_dogfood_config` and `test_agentic_project` (GATEJOB-5424),
+and the dashboard, docs, queue CLI and conductor files near the change (GATEJOB-5430).
+
 ### As shipped
 
 Built to Design, with these additions:
