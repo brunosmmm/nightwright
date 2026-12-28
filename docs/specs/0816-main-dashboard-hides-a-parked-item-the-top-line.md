@@ -2,9 +2,10 @@
 id: SPEC-0816
 title: "Main dashboard shows a parked item: top line, card, order and fold"
 short_title: "Parked items show on the main page"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1984
 parent: none
 kind: feature
