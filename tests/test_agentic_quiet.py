@@ -13,6 +13,7 @@ from nightwright.agentic import codewatch as CW
 from nightwright.agentic import events as E
 from nightwright.agentic import queue
 from nightwright.agentic import quiet as QT
+from nightwright.agentic import redmain as RM
 from nightwright.agentic import store
 from nightwright.cli import cli
 
@@ -411,6 +412,100 @@ def test_silent_not_held_for_waiter_without_train_entry(tmp_path):
     ev = _ev("campaign_silent", campaign="w", state="CLOSING", silent_s=1000)
     assert QT.classify(cfg, ev, _ctx(cfg, lease, closing_waiters={})) == "wake"
     assert QT.classify(cfg, ev, _ctx(cfg, lease, closing_waiters={"x": "h"})) == "wake"
+
+
+def _red_world(tmp_path):
+    """SPEC-0832: a held head `h`, a waiter `w` behind it, and an open red episode."""
+    cfg = _cfg(tmp_path)
+    for cid, closing in (("h", {"held_for": {"episode": 1}}), ("w", {"queued_behind": "h"}),
+                         ("plain", {})):
+        store.create_campaign(cfg, {"id": cid, "spec_id": "SPEC-0001", "project": "p",
+                                    "state": "CLOSING", "closing": closing})
+
+    def episode(open_):
+        path = RM.path(cfg, "p")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"episode": 1, "open": open_}))
+
+    episode(True)
+    return cfg, episode
+
+
+IDLE = {"held": True, "in_flight": []}
+
+
+def test_silent_held_for_a_red_held_head_and_the_waiter_behind_it(tmp_path):
+    cfg, episode = _red_world(tmp_path)
+    for type_ in ("campaign_silent", "state_stuck"):
+        def verdict(cid, lease=IDLE):
+            ev = _ev(type_, campaign=cid, state="CLOSING", silent_s=1000, stuck_s=1000)
+            return QT.classify(cfg, ev, _ctx(cfg, lease))
+
+        episode(True)
+        assert verdict("h") == verdict("w") == "hold"
+        assert verdict("plain") == "wake"                       # never held
+        assert verdict("h", {"held": False}) == verdict("w", {"held": False}) == "wake"
+        episode(False)
+        assert verdict("h") == verdict("w") == "wake"
+
+    episode(True)
+    st = store.read_state(cfg, "h")
+    store.write_state(cfg, "h", {**st, "state": "GATING"})
+    ev = _ev("state_stuck", campaign="h", state="GATING", stuck_s=1000)
+    assert QT.classify(cfg, ev, _ctx(cfg, IDLE)) == "wake"      # only a CLOSING one
+
+
+@pytest.mark.parametrize("type_", ["campaign_silent", "state_stuck"])
+@pytest.mark.parametrize("cid", ["h", "w"])
+def test_red_held_watch_counts_its_bound_from_the_end_of_the_hold(tmp_path, type_, cid):
+    cfg, episode = _red_world(tmp_path)
+    start = dt.datetime.now().astimezone()
+    ev = {**_ev(type_, campaign=cid, state="CLOSING", silent_s=10 ** 6, stuck_s=10 ** 6),
+          "ts": start.isoformat()}
+    digest = QT.Digest.load(cfg, "conductor")
+    digest.track_watch(cfg, ev)
+    digest.save()
+    bound = digest.watches[0]["bound_s"]
+    flying = {"held": True, "in_flight": ["h", "w"]}
+
+    def poll(after, lease):
+        ctx = _ctx(cfg, lease, now=start + dt.timedelta(seconds=after))     # reloads the file
+        woken = ctx.digest.watch_wakes(ctx)
+        return [e["campaign"] for e in woken], len(QT.Digest.load(cfg, "conductor").watches)
+
+    assert poll(1, IDLE) == ([], 1)                     # older than its bound, still held
+    assert poll(2, flying) == ([], 1)                   # in flight, still held
+    assert poll(3, {"held": False}) == ([], 1)
+    episode(False)
+    assert poll(10, IDLE) == ([], 1)                    # the first poll after the hold
+    assert poll(11, IDLE) == ([], 1)                    # the close has not started yet
+    assert poll(9 + bound, flying) == ([], 1)           # within the bound since that poll
+    assert poll(11 + bound, flying) == ([cid], 0)
+
+
+def test_red_held_watch_is_dropped_when_the_close_is_over_or_the_runner_gone(tmp_path):
+    cfg, episode = _red_world(tmp_path)
+    ev = _ev("campaign_silent", campaign="h", state="CLOSING", silent_s=10 ** 6)
+
+    def poll(lease):
+        ctx = _ctx(cfg, lease)
+        assert ctx.digest.watch_wakes(ctx) == []
+        return len(QT.Digest.load(cfg, "conductor").watches)
+
+    for merged in (True, False):
+        episode(True)
+        store.write_state(cfg, "h", {**store.read_state(cfg, "h"), "state": "CLOSING"})
+        digest = QT.Digest.load(cfg, "conductor")
+        digest.track_watch(cfg, ev)
+        digest.save()
+        assert poll(IDLE) == 1
+        episode(False)
+        assert poll(IDLE) == 1
+        if merged:
+            store.write_state(cfg, "h", {**store.read_state(cfg, "h"), "state": "MERGED"})
+            assert poll(IDLE) == 0
+        else:
+            assert poll({"held": False}) == 0
 
 
 def test_closing_waiters_built_from_store(tmp_path):

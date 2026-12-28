@@ -2,7 +2,7 @@
 id: SPEC-0832
 title: A close held by a red episode waits for the episode to change instead of restarting every 2 to 3 seconds
 short_title: "Held closes wait for a change"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -146,26 +146,26 @@ The events themselves, and the stuck list of the conductor ping, are not changed
 
 ## Acceptance criteria
 
-- [ ] With an open episode and a held campaign at the head of its train, any number of further
+- [x] With an open episode and a held campaign at the head of its train, any number of further
       ticks with nothing changed starts no close step for it: `_do_prepare_close` is not called,
       no tick step with reason `close_held` is reported, and its `state.json` and ledger gain
       nothing from the skipped ticks.
-- [ ] The held campaign stays `CLOSING` with `close_attempts` 0, has exactly one `close_held` event
+- [x] The held campaign stays `CLOSING` with `close_attempts` 0, has exactly one `close_held` event
       for the episode, and its recorded wait stays `merge_held` / `red_base`.
-- [ ] A change of the episode's failing tests, and a new commit on the campaign's branch, each
+- [x] A change of the episode's failing tests, and a new commit on the campaign's branch, each
       start the close exactly once more; if it is held again it waits again.
-- [ ] When the episode ends, the held campaign's close starts on the next tick and the campaign
+- [x] When the episode ends, the held campaign's close starts on the next tick and the campaign
       merges.
-- [ ] A base that turns red during the re-gate holds without an attempt, runs the close step one
+- [x] A base that turns red during the re-gate holds without an attempt, runs the close step one
       more time on a later tick, then waits.
-- [ ] While a head is held and skipped, a campaign behind it in the same repository records
+- [x] While a head is held and skipped, a campaign behind it in the same repository records
       `closing.queued_behind` and does not start its close, and a `--fixes-red` merge of that
       repository closes.
-- [ ] With the runner lease held, an open episode and a held head that is not in `in_flight`, its
+- [x] With the runner lease held, an open episode and a held head that is not in `in_flight`, its
       `campaign_silent` and `state_stuck` events are classified `hold`, and their kept watches do
       not wake, at the end of the episode included. After the episode ends, or with no runner,
       new events of this kind are classified as before.
-- [ ] `hold_key` returns a key with a None field, and does not raise, when the campaign's branch or
+- [x] `hold_key` returns a key with a None field, and does not raise, when the campaign's branch or
       worktree cannot be read.
 
 ## Test plan
@@ -195,6 +195,35 @@ The events themselves, and the stuck list of the conductor ping, are not changed
   `tests/test_redmain_area.py`, `tests/test_agentic_close_train.py` and
   `tests/test_agentic_quiet.py` pass; the project's gates pass.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q tests/test_redmain_e2e.py tests/test_redmain_area.py tests/test_agentic_quiet.py
+tests/test_agentic_close_train.py -n 4`: 224 passed. `python3 tools/test_tiers.py --check`,
+`python3 tools/spec_lint.py` and `python3 tools/system_map.py` exit 0. The affected tests and the
+other suites were left to gating.
+
+- AC1: `tests/test_redmain_e2e.py::test_a_held_close_runs_again_only_when_its_answer_can_change`
+- AC2: the same test
+- AC3: the same test (failing tests, a commit, a change made while the worker decides, and a
+  campaign held before this shipped)
+- AC4: the same test
+- AC5: `tests/test_redmain_e2e.py::test_a_base_that_turns_red_during_the_re_gate_holds_without_an_attempt`
+- AC6: `tests/test_redmain_e2e.py::test_a_skipped_held_head_keeps_its_train_and_lets_a_red_fix_close`
+- AC7: `tests/test_agentic_quiet.py::test_silent_held_for_a_red_held_head_and_the_waiter_behind_it`,
+  `::test_red_held_watch_counts_its_bound_from_the_end_of_the_hold`,
+  `::test_red_held_watch_is_dropped_when_the_close_is_over_or_the_runner_gone`
+- AC8: `tests/test_redmain_area.py::test_the_hold_key_follows_what_a_held_answer_rests_on`;
+  the skip rule: `::test_a_close_is_skipped_only_while_held_for_the_recorded_key`
+
+### As shipped
+
+As designed, with one addition in `Digest.watch_wakes`. The first poll after a hold may come
+before the runner has started the close. So a watch that was red-held is not dropped for being out
+of flight: it is kept while the runner lease is held and the campaign is `CLOSING`, and still wakes
+only for a campaign that is in flight past the bound.
+
+The conductor skill and `docs/product/loop/closing-and-queue.md` now name the new case.
+
 ## Rollout / migration
 
 No flag and no data migration. `closing.held_for` is a new optional key; an old runner ignores it.
@@ -205,11 +234,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

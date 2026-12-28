@@ -303,6 +303,66 @@ def test_an_episode_without_the_record_of_deferred_reds_holds(w):
     assert "predates" in w.decide().why
 
 
+def test_the_hold_key_follows_what_a_held_answer_rests_on(w, tmp_path):
+    """SPEC-0832."""
+    def key():
+        return CL.hold_key(w.cfg, w.state, PCFG)
+
+    assert key() is None, "no open episode"
+    w.change()
+    w.red()
+    first = key()
+    assert first == {"episode": 1, "causes": RA.causes(RM.read(w.cfg, PROJECT)),
+                     "tip": git.rev_parse(w.root, "nw/x"), "worktree": git.rev_parse(w.wt),
+                     "area": True}
+    assert key() == json.loads(json.dumps(first)), "unchanged, also once stored"
+    w.change("src/b.py")
+    assert key()["tip"] != first["tip"] and key()["worktree"] != first["worktree"]
+    second = key()
+    _git(w.wt, "checkout", "-q", "--detach", "HEAD~1")
+    assert key() == {**second, "worktree": first["worktree"]}
+    _git(w.wt, "checkout", "-q", "nw/x")
+    w.cfg["agentic"]["red_main"] = {"allow_untouched": False}
+    assert key() == {**second, "area": False}
+    del w.cfg["agentic"]["red_main"]
+
+    repo = dict(w.state["repo"])
+    for broken in ({"branch": "gone"}, {"branch": None}):
+        w.state["repo"] = {**repo, **broken}
+        assert key() == {**second, "tip": None}, broken
+    for broken in ({"worktree": str(tmp_path / "gone")}, {"worktree": None}):
+        w.state["repo"] = {**repo, **broken}
+        assert key() == {**second, "worktree": None}, broken
+    del w.state["repo"]
+    assert key() == {**second, "tip": None, "worktree": None}
+
+    RM.path(w.cfg, PROJECT).write_text("{")
+    assert key() is None, "an unreadable record"
+    w.red()
+    RM.on_green(w.cfg, PROJECT, git.rev_parse(w.root), source="cadence:remote")
+    assert key() is None, "the episode ended"
+
+
+def test_a_close_is_skipped_only_while_held_for_the_recorded_key(w, monkeypatch):
+    """SPEC-0832."""
+    def skipped():
+        return Q._still_held(w.cfg, w.state, PCFG)
+
+    w.change()
+    w.red()
+    assert not skipped(), "no key recorded"
+    w.state["closing"]["held_for"] = CL.hold_key(w.cfg, w.state, PCFG)
+    assert skipped() and not w.calls(), "the selector does not run"
+    w.state["fixes_red"] = True
+    assert not skipped(), "no longer held"
+    del w.state["fixes_red"]
+    monkeypatch.setattr(CL, "hold_key", lambda *a: None)
+    assert not skipped()
+    for closing in ({}, {"held_for": None}):
+        w.state["closing"] = closing
+        assert w.hold() and not skipped(), "an absent key equals no None key"
+
+
 def test_close_train_puts_a_held_head_last(w):
     w.change()
     w.red()

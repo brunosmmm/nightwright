@@ -489,6 +489,29 @@ def close_hold(cfg, state: dict, project_cfg: dict | None, *, compute: bool = Fa
         return f"{held}. The area could not be decided: {e!r}"
 
 
+def hold_key(cfg, state: dict, project_cfg: dict | None) -> dict | None:
+    """SPEC-0832: what a `close_hold` answer is based on; None without a readable open episode.
+    While it is unchanged, so is a held answer. A field that cannot be read is None; never
+    raises."""
+    from . import red_area as RA
+    from . import redmain as RM
+
+    def read(fn):
+        try:
+            return fn()
+        except Exception:
+            return None
+
+    red = read(lambda: RM.read(cfg, state["project"]))
+    if not red or not red.get("open"):
+        return None
+    return {"episode": red.get("episode"),
+            "causes": read(lambda: RA.causes(red)),
+            "tip": read(lambda: git.rev_parse(state["repo"]["root"], state["repo"]["branch"])),
+            "worktree": read(lambda: git.rev_parse(Path(state["repo"]["worktree"]))),
+            "area": read(lambda: RM.settings(cfg)["allow_untouched"])}
+
+
 _TEST_FILE_RE = re.compile(r"(^|/)(tests?/.*\.py|test_[^/]*\.py|[^/]*_test\.py|conftest\.py)$")
 _TEST_DEF_RE = re.compile(r"^\s*(async\s+)?def\s+test_\w*\s*\(")
 _WEAKEN_RE = re.compile(r"pytest\.mark\.(skip|skipif|xfail)\b|importorskip\(|pytest\.skip\(|"

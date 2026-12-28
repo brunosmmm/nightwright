@@ -124,6 +124,11 @@ The quiet conductor stream also holds `campaign_silent` / `state_stuck` for a
 campaign waiting for or holding a gate slot, or whose gate is deferred behind a drain or another
 gate, until the hold, drain or deferral passes its bound.
 
+While a project's base is red, a held close runs once. The queue starts it again only when the
+hold no longer applies, or when the episode, its failing tests, the branch, the worktree or
+`allow_untouched` changed (SPEC-0832). The quiet stream holds `campaign_silent` / `state_stuck`
+for such a campaign, and for those waiting behind it, while the runner is up.
+
 **Remote workers.** A second machine can run gates and persona jobs. Gate
 dispatch, persona dispatch, drain, bootstrap, and self-update are implemented. The coordinator still owns the queue, ledger,
 rebase, and merge. A campaign gate falls back locally when its worker transport fails. A

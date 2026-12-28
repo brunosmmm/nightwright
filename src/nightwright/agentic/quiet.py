@@ -16,6 +16,7 @@ from . import events as E
 from . import gate_slots
 from . import lease as L
 from . import queue
+from . import redmain as RM
 from . import store
 
 log = logging.getLogger(__name__)
@@ -196,6 +197,7 @@ class Ctx:
         self._closing_waiters = closing_waiters
         self._states = states
         self._rows = None
+        self._red_held = None
         self.digest = digest if digest is not None else Digest.load(cfg, reader)
 
     @property
@@ -240,6 +242,17 @@ class Ctx:
         return self._closing_waiters
 
     @property
+    def red_held(self) -> set:
+        """SPEC-0832: the CLOSING campaigns whose close was held, while their project's red
+        episode is open. The queue does not restart such a close, so it is in no `in_flight`."""
+        if self._red_held is None:
+            self._red_held = {
+                r["id"] for r in self.rows
+                if r.get("state") == "CLOSING" and (r.get("closing") or {}).get("held_for")
+                and RM.is_red(self.cfg, r.get("project"))}
+        return self._red_held
+
+    @property
     def states(self) -> dict:
         """Campaign id -> `{state, gate_exclusive, updated_at, created_at}` (SPEC-0398);
         `gate_exclusive` is whether the SPEC-0311 exclusive re-gate marker is set."""
@@ -276,12 +289,18 @@ def _drain_hold(cfg, data) -> bool:
 def _silent_hold(ev, ctx) -> bool:
     """A gate or close process for the campaign is alive in the runner, or it waits in the
     close train behind a head for which that holds (SPEC-0314), or it waits for / holds a gate
-    slot, or its gate is deferred behind a drain or another gate (SPEC-0398)."""
+    slot, or its gate is deferred behind a drain or another gate (SPEC-0398), or its close, or
+    that of its train head, is held by an open red episode (SPEC-0832)."""
     lease, cid = ctx.lease, ev.get("campaign")
     if not lease.get("held") or not cid:
         return False
     return (_alive(lease, cid, ctx) or _alive(lease, ctx.closing_waiters.get(cid), ctx)
-            or _gate_active(cid, ctx) or _gate_deferred(cid, lease, ctx))
+            or _gate_active(cid, ctx) or _gate_deferred(cid, lease, ctx) or _red_held(cid, ctx))
+
+
+def _red_held(cid, ctx) -> bool:
+    """SPEC-0832: `cid`, or the close-train head it waits behind, is red-held."""
+    return cid in ctx.red_held or ctx.closing_waiters.get(cid) in ctx.red_held
 
 
 def _gate_active(cid, ctx) -> bool:
@@ -605,22 +624,35 @@ class Digest:
         """Held silent/stuck events whose campaign stayed in flight past the bound: returned
         (clock field refreshed) and dropped, as are watches whose campaign left flight. A
         watch kept only because the campaign waits behind a live close-train head is kept
-        without waking. Reads the lease only when a watch exists."""
+        without waking, as is a red-held one (SPEC-0832), whose bound then counts `since` the
+        first poll after the hold. Reads the lease only when a watch exists."""
         if not self.watches:
             return []
         woken, keep = [], []
         for w in self.watches:
             ev = w["event"]
-            if not _silent_hold(ev, ctx):
+            cid = ev.get("campaign")
+            if _red_held(cid, ctx):
+                keep.append(w if w.get("red_held") else {**w, "red_held": True})
+                continue
+            if w.get("red_held"):       # the hold just ended: the close may not have started yet
+                w = {k: v for k, v in w.items() if k != "red_held"}
+                keep.append({**w, "since": ctx.now.isoformat()})
+                continue
+            since = w.get("since")
+            if not _silent_hold(ev, ctx) and not (      # after a hold: until the close is over
+                    since and ctx.lease.get("held")
+                    and (ctx.states.get(cid) or {}).get("state") == "CLOSING"):
                 continue
             field = _CLOCK_FIELD[ev.get("type")]
             data = ev.get("data") or {}
             age = _watch_age(ev, ctx.now)
-            if age > w["bound_s"] and _alive(ctx.lease, ev.get("campaign"), ctx):
+            waited = (E._age_s(since, ctx.now) or 0) if since else age
+            if waited > w["bound_s"] and _alive(ctx.lease, cid, ctx):
                 woken.append({**ev, "data": {**data, field: round(age)}})
             else:
                 keep.append(w)
-        if woken or len(keep) != len(self.watches):
+        if woken or keep != self.watches:
             self.watches = keep
             self.save()
         return woken

@@ -350,6 +350,9 @@ def test_a_base_that_turns_red_during_the_re_gate_holds_without_an_attempt(tmp_p
     monkeypatch.setattr(Q, "_sentinel_step", lambda *a: None)
     _branch(tmp_path, repo, "feat/x", {"feature.txt": "x\n"})
     cid, tip = _merge(cfg, "feat/x"), _git(repo, "rev-parse", "HEAD")
+    st = _state(cfg, cid)                       # SPEC-0832: the key of an earlier held answer
+    S.write_state(cfg, cid, {**st, "closing": {**(st.get("closing") or {}),
+                                               "held_for": {"episode": 0}}})
     real, finished = Q.CL.finish_close, []
 
     def red_first(*a, **kw):
@@ -358,14 +361,137 @@ def test_a_base_that_turns_red_during_the_re_gate_holds_without_an_attempt(tmp_p
         finished.append(real(*a, **kw))
         return finished[-1]
     monkeypatch.setattr(Q.CL, "finish_close", red_first)
+    closes = _count_closes(monkeypatch)
     _tick_until(cfg, lambda: bool(finished))
+    # SPEC-0832: the finish phase decided no area for the episode, so no key: one more run
+    assert "held_for" not in _state(cfg, cid)["closing"] and len(closes) == 1
     Q.tick(cfg)
+    assert len(closes) == 2 and _state(cfg, cid)["closing"]["held_for"]["episode"] == 1
+    for _ in range(3):
+        Q.tick(cfg)
+    assert len(closes) == 2
     st = _state(cfg, cid)
     assert finished[0].held and len(finished) == 1 and st["state"] == "CLOSING"
     assert st["counters"]["close_attempts"] == 0 and st["closing"]["attempts"] == 0
     assert len(_types(cfg, cid, "close_held")) == 1 and not (repo / "feature.txt").exists()
     RM.on_green(cfg, PROJ, tip)
     _tick_until(cfg, lambda: _state(cfg, cid)["state"] == "MERGED")
+
+
+def _count_closes(monkeypatch) -> list:
+    """The campaign and state of every `_do_prepare_close` call."""
+    calls, real = [], Q._do_prepare_close
+
+    def counted(ctx, state):
+        calls.append((state["id"], "held_for" in (state.get("closing") or {})))
+        return real(ctx, state)
+    monkeypatch.setattr(Q, "_do_prepare_close", counted)
+    return calls
+
+
+def _ticks(cfg, n=4) -> list:
+    return [row for _ in range(n) for row in Q.tick(cfg).steps]
+
+
+def test_a_held_close_runs_again_only_when_its_answer_can_change(tmp_path, monkeypatch):
+    """SPEC-0832."""
+    repo = _repo(tmp_path)
+    cfg = _cfg(tmp_path, repo, [], fixforward_attempts=0, revert=False)
+    monkeypatch.setattr(Q, "_sentinel_step", lambda *a: None)
+    closes = _count_closes(monkeypatch)
+    _branch(tmp_path, repo, "feat/x", {"feature.txt": "x\n"})
+    tip = _git(repo, "rev-parse", "HEAD")
+
+    def red(test):
+        RM.on_red(cfg, PROJ, tip, [f"tests/test_t.py::{test}"], root=str(repo))
+
+    red("test_a")
+    cid = _merge(cfg, "feat/x")
+    _tick_until(cfg, lambda: bool(closes))
+    path = S.campaign_dir(cfg, cid) / "state.json"
+    state, ledger = path.read_text(), S.read_ledger(cfg, cid)
+    rows = _ticks(cfg, 6)
+    assert len(closes) == 1 and not [r for r in rows if r.get("reason") == "close_held"]
+    assert path.read_text() == state and S.read_ledger(cfg, cid) == ledger
+    st = _state(cfg, cid)
+    assert st["state"] == "CLOSING" and st["counters"]["close_attempts"] == 0
+    wait = S.read_ledger(cfg, cid, types=["wait"])[-1]
+    assert (wait["cause"], wait["detail"]) == ("merge_held", "red_base")
+
+    def one_more_close():
+        before = len(closes)
+        _ticks(cfg)
+        assert len(closes) == before + 1 and _state(cfg, cid)["state"] == "CLOSING"
+
+    # other failing tests; more of them appear while the worker decides, so it runs once more
+    real_hold, late = Q.CL.close_hold, ["test_c"]
+
+    def red_while_deciding(*a, **kw):
+        got = real_hold(*a, **kw)
+        if kw.get("compute") and late:
+            red(late.pop())
+        return got
+    monkeypatch.setattr(Q.CL, "close_hold", red_while_deciding)
+    red("test_b")
+    before = len(closes)
+    _ticks(cfg)
+    assert len(closes) == before + 2 and not late
+    wt = _state(cfg, cid)["repo"]["worktree"]               # a new commit on the branch
+    _write(wt, "more.txt", "y\n")
+    _git(wt, "add", "-A")
+    _git(wt, "commit", "-q", "-m", "more")
+    one_more_close()
+    st = _state(cfg, cid)                                   # held before this shipped
+    del st["closing"]["held_for"]
+    S.write_state(cfg, cid, st)
+    one_more_close()
+    assert len(_types(cfg, cid, "close_held")) == 1
+
+    real, finished = Q.CL.finish_close, []
+
+    def base_moves_once(*a, **kw):
+        finished.append(1)
+        return Q.CL.CloseOutcome("CLOSING", retry=True) if len(finished) == 1 else real(*a, **kw)
+    monkeypatch.setattr(Q.CL, "finish_close", base_moves_once)
+    RM.on_green(cfg, PROJ, tip)
+    before = len(closes)
+    Q.tick(cfg)                                             # the next tick after the episode
+    assert _state(cfg, cid)["state"] == "MERGED" and (repo / "feature.txt").exists()
+    # the close that the moved base redoes no longer carries the key of the held answer
+    assert [held for _, held in closes[before:]] == [True, False]
+
+
+def test_a_skipped_held_head_keeps_its_train_and_lets_a_red_fix_close(tmp_path, monkeypatch):
+    """SPEC-0832."""
+    repo = _repo(tmp_path)
+    cfg = _cfg(tmp_path, repo, [], fixforward_attempts=0, revert=False)
+    monkeypatch.setattr(Q, "_sentinel_step", lambda *a: None)
+    closes = _count_closes(monkeypatch)
+    tip = _commit_main(repo, "mod.py", BAD, "break main")
+    _branch(tmp_path, repo, "feat/a", {"a.txt": "a\n"})
+    _branch(tmp_path, repo, "feat/b", {"b.txt": "b\n"})
+    _branch(tmp_path, repo, "fix/red", {"mod.py": GOOD})
+    RM.on_red(cfg, PROJ, tip, ["tests/test_t.py::test_a"], root=str(repo))
+    held = [_merge(cfg, "feat/a"), _merge(cfg, "feat/b")]
+    _tick_until(cfg, lambda: all(_state(cfg, c)["state"] == "CLOSING" for c in held)
+                and bool(closes))
+    _ticks(cfg)                             # the head is whichever sorts first of the two
+    (head,) = [c for c in held if "queued_behind" not in _state(cfg, c)["closing"]]
+    (behind,) = [c for c in held if c != head]
+    assert _state(cfg, behind)["closing"]["queued_behind"] == head
+    seen = len(closes)
+    _ticks(cfg)
+    assert len(closes) == seen, "neither the skipped head nor the campaign behind it"
+
+    st = _state(cfg, head)                                  # a former waiter, now the head
+    st["closing"]["queued_behind"] = "gone"
+    S.write_state(cfg, head, st)
+    Q.tick(cfg)
+    assert "queued_behind" not in _state(cfg, head)["closing"] and len(closes) == seen
+
+    fix = _merge(cfg, "fix/red", fixes_red=True)
+    _tick_until(cfg, lambda: _state(cfg, fix)["state"] == "MERGED")
+    assert fix in [c for c, _ in closes]
 
 
 def test_a_scheduled_only_red_lets_an_untouched_item_merge(tmp_path, monkeypatch):

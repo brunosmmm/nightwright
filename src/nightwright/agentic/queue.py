@@ -2684,6 +2684,7 @@ class StepResult:
     revert_conflict: str | None = None               # SPEC-0420: a revert open that conflicted
     resumed_to: str | None = None                    # SPEC-0463: adopt into an existing worktree
     conflict: object = None                          # SPEC-0775: an `update` step's `_Conflict`
+    held_for: dict | None = None                     # SPEC-0832: a held close's `CL.hold_key`
 
 
 _PROGRESS_MIN_INTERVAL_S = 1.0      # SPEC-0313: at most one `progress_at` lease write per second
@@ -4884,11 +4885,14 @@ def _do_prepare_close(ctx: _Ctx, state: dict) -> StepResult:
     """The close's worktree phase (SPEC-0220): worker-safe, no main-checkout writes."""
     res = StepResult(state["id"], Step("close"), "CLOSING")
     verdicts: list = []                                             # SPEC-0770
+    # SPEC-0832: read first, so a change made while the worker decides differs and runs again
+    held_for = CL.hold_key(ctx.cfg, state, ctx.project(state))
     held = CL.close_hold(ctx.cfg, state, ctx.project(state), compute=True,
                          seen=verdicts)                             # SPEC-0420: red base
     if held:
         res.prepared = CL.PreparedClose(outcome=CL.CloseOutcome("CLOSING", held=held),
                                         red_area=verdicts[-1] if verdicts else None)
+        res.held_for = held_for
         return res
     # SPEC-0207: file the follow-up ideas first; the filer never raises, and its events and
     # summary reach `_apply` whether or not the close then succeeds.
@@ -5434,12 +5438,14 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             # must not send the campaign to TRIAGING; the next run redoes the close
             row["to"], row["reason"] = "CLOSING", "interrupted"
             return row
+        if "held_for" in (state.get("closing") or {}):     # SPEC-0832: only a held answer keeps it
+            state["closing"] = {k: v for k, v in state["closing"].items() if k != "held_for"}
         if res.prepared is not None and res.prepared.red_area is not None:      # SPEC-0770
             state["closing"] = {**(state.get("closing") or {}), "red_area": res.prepared.red_area}
         held = res.prepared.outcome.held if res.prepared is not None \
             and res.prepared.outcome is not None else None
         if held and not res.error:                       # SPEC-0420: no attempt, no park
-            return _apply_close_held(cfg, state, held, events, finish)
+            return _apply_close_held(cfg, state, held, events, finish, res.held_for)
         yielded = res.prepared.outcome.yielded if res.prepared is not None \
             and res.prepared.outcome is not None else None
         if yielded and not res.error:                    # SPEC-0667: no attempt, no park
@@ -8439,15 +8445,19 @@ def _record_waits(cfg, pool: StepPool, report: TickReport, found: dict) -> None:
         journal(cfg, "wait_record_failed", error=f"{type(e).__name__}: {e}")
 
 
-def _apply_close_held(cfg, state: dict, held: str, events: list, finish) -> dict:
+def _apply_close_held(cfg, state: dict, held: str, events: list, finish,
+                      held_for: dict | None = None) -> dict:
     """A close the red base holds: the campaign stays CLOSING, no attempt is counted, nothing
-    parks; one `close_held` ledger event per campaign per episode."""
+    parks; one `close_held` ledger event per campaign per episode. `held_for` (SPEC-0832) is
+    what the answer was based on: the tick does not restart the close while it is unchanged."""
     red = RM.read(cfg, state.get("project")) or {}
     episode = red.get("episode")
     closing = dict(state.get("closing") or {})
     if closing.get("held_episode") != episode:
         closing["held_episode"] = episode
         events.append(("close_held", {"episode": episode, "reason": held}))
+    if held_for is not None:
+        closing["held_for"] = held_for
     state["closing"] = closing
     row = finish("CLOSING", "close_held")
     if row.get("to") == "CLOSING":
@@ -8677,6 +8687,14 @@ def _area_held(cfg, states) -> set:
         except Exception:       # an unreadable verdict keeps its place
             pass
     return out
+
+
+def _still_held(cfg, st: dict, pcfg: dict) -> bool:
+    """SPEC-0832: a close run now would be held for what it was last held for. Cheap enough for
+    the main thread: without `compute` the area selector never runs."""
+    key = (st.get("closing") or {}).get("held_for")
+    return key is not None and bool(CL.close_hold(cfg, st, pcfg)) \
+        and key == CL.hold_key(cfg, st, pcfg)
 
 
 def _fixes_red_base(state: dict) -> bool:
@@ -9188,6 +9206,9 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
                             "red_base" if CL.close_hold(cfg, st, pcfg) else "close_train")
                 continue
             _train_head(cfg, st)
+            if _still_held(cfg, st, pcfg):             # SPEC-0832: nothing to decide yet
+                _match_wait(found, st, "merge_held", "red_base")
+                continue
             if ctx.stop.is_set():
                 continue
             if own:
