@@ -2,9 +2,10 @@
 id: SPEC-0807
 title: A child idea in another project than its epic gets a spec
 short_title: "Epic in another repo"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1955
 parent: none
 kind: feature
