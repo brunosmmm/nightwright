@@ -6710,3 +6710,22 @@ test("SPEC-0802 the release of a drag, also after Escape, is no click", async ()
     assert.ok(!swallowed(t), "only the click that the release makes");
   }
 });
+
+test("lanes: a child of an epic in another project is matched by the parent's project", () => {
+  const epic = { id: "SPEC-0785", project: "Meta-Tools" };
+  const child = { project: "boardwright", parent: { id: "SPEC-0785", project: "Meta-Tools" } };
+  const local = { project: "boardwright", parent: { id: "SPEC-0785" } };
+  assert.deepEqual(LANES.openChildren([child, local], epic), [child]);
+
+  const row = (project, id, kind, parent) => ({
+    key: project + "/" + id, id, project, kind, parent, spec_status: "accepted", title: id,
+    short_title: id, state: null, started: false, section: "specs_ready", needs: [],
+    also_needs: [], cycle: [], children: [], frees: 0, frees_ids: [], waiters: [] });
+  const m = LANES.model({ sections: [{ key: "specs_ready", rows: [
+    { ...row("Meta-Tools", "SPEC-0785", "epic", null), progress: [],
+      parts: { finished: 0, rejected: 0, total: 1, open_scope: 0, closable: false } },
+    row("boardwright", "SPEC-0002", "feature", child.parent),
+    row("boardwright", "SPEC-0003", "feature", local.parent)] }] }, null);
+  assert.equal(m.blocks.get("boardwright/SPEC-0002").own, "Meta-Tools/SPEC-0785");
+  assert.equal(m.blocks.get("boardwright/SPEC-0003").own, null);
+});

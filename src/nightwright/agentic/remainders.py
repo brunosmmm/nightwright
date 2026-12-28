@@ -267,7 +267,8 @@ def _file_one(cfg, state: dict, front: dict, part: dict, after: str) -> str:
     summary = f"{part['scope']}\n\nSplit from {sid}{campaign}."
     epic = None
     if part["project"] == _project(state):
-        epic = sid if front.get("kind") == "epic" else link_value(front, "parent")
+        epic = sid if front.get("kind") == "epic" else FU.bare_epic(     # SPEC-0807
+            cfg, link_value(front, "parent"), part["project"])
     with OW.org_write_lock(cfg):
         markers = _markers(state, front, title_key)
         tasks = _fresh_ideas(cfg)

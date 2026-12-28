@@ -873,3 +873,25 @@ def test_the_one_row_reader_needs_a_specs_directory(cfg, monkeypatch):
     monkeypatch.setattr("nightwright.specs._specs_dir", none)
     with pytest.raises(ValueError, match="internal specs directory"):
         RV.add_row(cfg, S(1))
+
+
+def test_a_parent_in_another_project_has_its_project_and_title(cfg, tmp_path):
+    """SPEC-0807: a listed spec under another project's epic, and another project's campaign
+    under an epic here."""
+    other = tmp_path / "other"
+    (other / "docs" / "specs").mkdir(parents=True)
+    cfg["outbox_targets"] = {"other": {"repo_path": str(other)}}
+    theirs = {**cfg, "specs_dir": str(other / "docs" / "specs")}
+    spec(theirs, 7, kind="epic")
+    spec(theirs, 8, parent=f"Meta-Tools/{S(1)}")
+    spec(cfg, 1, kind="epic")
+    spec(cfg, 3, parent=f"other/{S(7)}")
+    spec(cfg, 4, parent=f"other/{S(900)}")
+    camp(cfg, "c", "PARKED", spec_id=S(8), project="other",
+         repo={"root": str(other), "base": "main", "branch": "nw/c"},
+         spec={"rel_path": "docs/specs/0008-s8.md"})
+    got = {r["id"]: r["parent"] for r in flat(RV.build(cfg))}
+    assert got[S(3)] == {"id": S(7), "title": "Spec 7", "project": "other"}
+    assert got[S(4)] == {"id": S(900), "title": None, "project": "other"}
+    assert [p for k, p in got.items() if k not in (S(1), S(3), S(4))] == [
+        {"id": S(1), "title": "Spec 1", "project": "Meta-Tools"}]

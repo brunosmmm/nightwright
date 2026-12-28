@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import posixpath
 import re
 from pathlib import Path
 
 from .. import pictures
-from ..spec_links import KEYS, NONE, is_none, link_value, raw_value
+from ..spec_links import KEYS, NONE, is_none, link_value, raw_value, split_ref
 from ..specmeta import first_placeholder, parse_remainders, sections, split_frontmatter
 from . import gitops as git
 
@@ -192,6 +193,12 @@ def _must_depend(entries) -> list:
     return out
 
 
+def _parent_of(spec_write, idea) -> str:
+    """SPEC-0807: the `parent` value of the idea's epic: the one recorded for the run
+    (`<Project>/<id>` for another repo), else the idea's `:EPIC:`."""
+    return raw_value(spec_write, "parent") or raw_value(idea, "epic")
+
+
 def _front_matter_problems(fm, spec_id, idea, must_depend_on=(), spec_write=None) -> list:
     out = []
     if fm.get("id") != spec_id:
@@ -219,7 +226,7 @@ def _front_matter_problems(fm, spec_id, idea, must_depend_on=(), spec_write=None
         out.append(f"front matter: owner must be user, got {fm.get('owner')!r}")
     if fm.get("kind", "feature") != "feature":
         out.append(f"front matter: kind must be absent or feature, got {fm.get('kind')!r}")
-    epic = ((idea or {}).get("epic") or "").strip()
+    epic = _parent_of(spec_write, idea)
     if epic and _link_text(fm, "parent") != epic:
         out.append(f"front matter: parent must be {epic} (the idea's :EPIC:), "
                    f"got {fm.get('parent')!r}")
@@ -235,14 +242,15 @@ def _front_matter_problems(fm, spec_id, idea, must_depend_on=(), spec_write=None
     return out
 
 
-def _amend_links(fm_before, idea) -> dict:
+def _amend_links(fm_before, idea, parent=None) -> dict:
     """SPEC-0707: `{key: value}` of the link lines an amend may add to a spec that lacks them; a
     key with no value here may not be added."""
     idea = idea or {}
     if idea.get("unknown"):             # which idea is unsettled: neither an id nor `none`
         return {}
     local = None if idea.get("request_only") else idea.get("id")
-    out = {"source_idea": local or NONE, "parent": (idea.get("epic") or "").strip() or NONE}
+    out = {"source_idea": local or NONE,
+           "parent": (parent or idea.get("epic") or "").strip() or NONE}
     if not local and raw_value(fm_before, "source_request"):
         out.pop("source_idea")
     return {k: v for k, v in out.items() if not raw_value(fm_before, k)}
@@ -254,11 +262,11 @@ def _amend_idea(spec_write, idea):
     return (spec_write or {}).get("link_idea", idea)
 
 
-def _amend_problems(fm_before, fm, idea=None) -> list:
+def _amend_problems(fm_before, fm, idea=None, parent=None) -> list:
     """SPEC-0279: an amend leaves every front-matter key as it was, except `updated`, and may add
     an absent link key with its expected value (SPEC-0707)."""
     before, after = _normalize(fm_before or {}), _normalize(fm)
-    may_add = _amend_links(before, idea)
+    may_add = _amend_links(before, idea, parent)
     out = []
     for k in sorted(set(before) | set(after) - {"updated"}):
         if k == "updated":
@@ -417,7 +425,8 @@ def _content_problems(worktree, text, spec_id, idea, spec_write=None) -> list:
         return ["front matter: missing (a spec starts with a --- block)"]
     if (spec_write or {}).get("mode") == "amend":
         out = _schema_problems(worktree, fm) + _amend_problems(
-            spec_write.get("fm_before"), fm, _amend_idea(spec_write, idea))
+            spec_write.get("fm_before"), fm, _amend_idea(spec_write, idea),
+            raw_value(spec_write, "parent"))
     elif (spec_write or {}).get("mode") == "split":
         out = _schema_problems(worktree, fm) + _split_problems(
             fm, spec_write["expected_fm"], spec_write, worktree)
@@ -570,28 +579,139 @@ def commit_staged(worktree, paths, message) -> str | None:
 
 # ---- prompt pieces -------------------------------------------------------------------------
 
-def epic_context(worktree, epic) -> str:
-    """The parent epic's text and its existing children's titles, from the worktree's
-    `docs/specs/`. ValueError when no spec with that id and `kind: epic` exists."""
-    epic_text, children = None, []
-    for f in sorted((Path(worktree) / "docs" / "specs").glob("[0-9]*.md")):
+def _repo_specs(cfg, project) -> tuple:
+    """`(directory, readable)` of a project's specs; `(None, True)` for one without a repo."""
+    from ..rules import INTERNAL_PROJECT, resolve_research_context
+    from ..spec_scope import SPEC_DIR_REL
+    from ..specs import _specs_dir
+    try:
+        if project == INTERNAL_PROJECT:
+            directory = Path(_specs_dir(cfg))
+        else:
+            ctx = resolve_research_context(cfg, project)
+            if not ctx.get("root"):
+                return None, True
+            directory = Path(ctx["root"]) / (ctx.get("spec_dir") or SPEC_DIR_REL)
+            if not Path(ctx["root"]).is_dir():
+                return directory, False
+        if directory.exists():
+            os.listdir(directory)
+    except (OSError, ValueError, KeyError):
+        return "unknown directory", False
+    return directory, True
+
+
+def _looked_in(cfg, index, project, here, sid, broken) -> list:
+    """SPEC-0807: `<project> (<directory>)` for every repo a missing epic was looked for in."""
+    from ..rules import INTERNAL_PROJECT
+    number = sid.rpartition("-")[2]
+    out = []
+    for name in dict.fromkeys((project, INTERNAL_PROJECT, *index.registered)):
+        if name == project:
+            directory, readable = here, not broken
+        else:
+            directory, readable = _repo_specs(cfg, name)
+            readable = readable and not any(
+                s.startswith(f"project {name}:")
+                or (Path(s).parent == Path(str(directory)) and Path(s).name.startswith(number))
+                for s in index.unreadable_sources)
+        if directory is not None:
+            out.append(f"{name} ({directory}){'' if readable else ' unreadable'}")
+    if "project registry" in index.unreadable_sources:
+        out.append("(the project registry is unreadable)")
+    return out
+
+
+def find_epic(cfg, worktree, project, epic, task=None) -> tuple:
+    """SPEC-0807: what the `:EPIC:` of an idea of `project` means: `(parent value, epic file)`,
+    the value `<Project>/<id>` when the epic is in another repo. `project`'s specs are read from
+    the worktree, the others' from their checkouts; `task` is the idea, for the Breakdown lines
+    that name it. ValueError when there is no epic, or two, to use."""
+    from .. import identity as ID
+    index = ID.Index(cfg, breakdowns=False)
+    here = Path(worktree) / "docs" / "specs"
+    sid = ID._canon(epic)
+    main = {k: index.specs.pop(k) for k in list(index.specs)
+            if k[0] == project and k[1].startswith("SPEC-")}
+    broken = False
+    for f in sorted(here.glob("[0-9]*.md")):
         try:
-            text = f.read_text(encoding="utf-8")
-            fm, _ = split_frontmatter(text)
-        except Exception:
+            fm, body = split_frontmatter(f.read_text(encoding="utf-8"))
+        except Exception:       # noqa: BLE001 - reported below when it may be the epic
+            broken = broken or f.name.startswith(sid.rpartition("-")[2])
             continue
-        if not isinstance(fm, dict):
-            continue
-        if fm.get("id") == epic and fm.get("kind") == "epic":
-            epic_text = (fm.get("title"), text)
-        elif link_value(fm, "parent") == epic:
-            children.append(f"- {fm.get('id')}: {fm.get('title')}")
+        if isinstance(fm, dict) and fm.get("id"):
+            key = project, str(fm["id"])
+            index.specs[key] = ID._Spec(*key, fm, body, f)
+    listing = ID._listing_epics(index, task) if task is not None else []
+    found = ID.resolve_epic(index, sid, project, listing)
+    if len(found) > 1:
+        names = " and ".join(f"{p}/{sid} ({index.specs[p, sid].path})" for p in found)
+        raise ValueError(f":EPIC: {sid} is ambiguous: the Breakdowns of {names} both name the "
+                         "idea; remove the line from one")
+    old = main.get((project, sid))
+    if (not any(e.id == sid for e in listing) and not index._is_epic((project, sid))
+            and old is not None and old.fm.get("kind") == "epic" and not old.branch_only):
+        raise ValueError(f":EPIC: {sid} is in {project}'s main checkout ({old.path}) but not in "
+                         "the campaign's worktree: update the branch, then resume")
+    if not found:
+        other = "".join(f"; {p}'s {s} is not kind: epic" for p, s in index.specs
+                        if s == sid and not index._is_epic((p, s)))
+        looked = ", ".join(_looked_in(cfg, index, project, here, sid, broken))
+        raise ValueError(f":EPIC: {sid} not found in {looked}{other}")
+    owner = found[0]
+    value = sid if owner == project else f"{owner}/{sid}"
+    return value, index.specs[owner, sid].path
+
+
+def check_parent_schema(worktree, value) -> None:
+    """SPEC-0807: ValueError when the repo's schema cannot hold the qualified `parent` `value`."""
+    if not split_ref(value)[0]:
+        return
+    try:
+        rule = _read_schema(worktree)["properties"][KEYS[1]]        # the `parent` rule
+        ok = value in rule.get("enum", [value]) and re.search(rule.get("pattern", ""), value)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, re.error):
+        return
+    if not ok:
+        schema = Path(worktree) / "docs" / "specs" / "spec.schema.json"
+        raise ValueError(f"`parent: {value}` is rejected by {schema}: widen its `parent` "
+                         "pattern, then resume")
+
+
+def epic_context(worktree, epic, path=None) -> str:
+    """The parent epic's text and its existing children's titles. `epic` is the `parent` value;
+    a qualified one (SPEC-0807) names another repo, where `path` is the epic's file. ValueError
+    when no spec with that id and `kind: epic` exists."""
+    project, sid = split_ref(epic)
+    here = Path(worktree) / "docs" / "specs"
+    home = Path(path).parent if project else here
+    epic_text, children = None, {}
+    repos = [(home, sid)] + ([(here, epic)] if project else [])
+    for directory, parent in repos:
+        files = set(directory.glob("[0-9]*.md"))
+        if project and directory == home:
+            files.add(Path(path))
+        for f in sorted(files):
+            try:
+                text = f.read_text(encoding="utf-8")
+                fm, _ = split_frontmatter(text)
+            except Exception:
+                continue
+            if not isinstance(fm, dict):
+                continue
+            if directory == home and fm.get("id") == sid and fm.get("kind") == "epic":
+                epic_text = (fm.get("title"), text)
+            elif link_value(fm, "parent") == parent:
+                children[f] = f"- {fm.get('id')}: {fm.get('title')}"
     if epic_text is None:
-        raise ValueError(f":EPIC: {epic} is not an epic spec")
+        raise ValueError(f":EPIC: {epic} not found in {home}")
+    where = (f" That epic is in the project {project}, another repository; keep the project in "
+             "the value." if project else "")
     return (f"## Parent epic {epic}: {epic_text[0]}\n\n"
             f"This idea is a child of the epic {epic}: the spec's front matter must carry "
-            f"`parent: {epic}`.\n\nSpecs already under this epic:\n"
-            + ("\n".join(children) if children else "(none yet)")
+            f"`parent: {epic}`.{where}\n\nSpecs already under this epic:\n"
+            + ("\n".join(children.values()) if children else "(none yet)")
             + f"\n\nThe epic's text:\n\n{epic_text[1]}")
 
 
@@ -610,7 +730,7 @@ def _link_rules(spec_write, links) -> list:
 
 def write_rules(mode, spec_write, idea, brief) -> str:
     path = spec_write["path"]
-    epic = ((idea or {}).get("epic") or "").strip()
+    epic = _parent_of(spec_write, idea)
     if mode == "write":
         request_only = bool((idea or {}).get("request_only"))
         fm = [f"`id: {spec_id_of(spec_write['number'])}`", "`status: proposed`",
@@ -674,8 +794,9 @@ def write_rules(mode, spec_write, idea, brief) -> str:
                 f"{', '.join(REQUIRED_HEADINGS)} (and Definition of done). {carry} "
                 f"{_REMAINDERS_RULE}")
     if mode == "amend":
-        add = _link_rules(spec_write, _amend_links(spec_write.get("fm_before"),
-                                                   _amend_idea(spec_write, idea)))
+        add = _link_rules(spec_write, _amend_links(
+            spec_write.get("fm_before"), _amend_idea(spec_write, idea),
+            raw_value(spec_write, "parent")))
         allowed = (f" You may add the absent {' and '.join(add)} (and nothing else besides "
                    "`updated`)." if add else "")
         return (f"Amend mode: edit only `{path}`; leave every existing front-matter key and value "

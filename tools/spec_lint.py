@@ -558,12 +558,15 @@ def validate(specs, base=None, why=None):
         refs = list(fm.get("supersedes", []) or []) + list(fm.get("depends_on", []) or [])
         if fm.get("superseded_by"):
             refs.append(fm["superseded_by"])
-        if link_value(fm, "parent"):
-            refs.append(link_value(fm, "parent"))
+        parent = link_value(fm, "parent")
+        if parent and "/" in parent:    # SPEC-0807: another repo's epic; the schema checks the form
+            parent = None
+        if parent:
+            refs.append(parent)
         for r in refs:  # 6
             if r not in ids:
                 err(s, f"references unknown spec {r}")
-        parent = link_value(fm, "parent")  # 7
+        # 7
         if parent and parent in by_id and by_id[parent]["kind"] != "epic":
             err(s, f"parent {parent} is not kind 'epic'")
         if s["kind"] == "epic" and s["status"] == "done":  # 8

@@ -3633,7 +3633,13 @@ def _prepare_spec_write(ctx: _Ctx, state: dict) -> dict:
     worktree = Path((state.get("repo") or {}).get("worktree") or ".")
     idea = state.get("idea") or {}
     epic = (idea.get("epic") or "").strip() or None
-    epic_text = SW.epic_context(worktree, epic) if epic else None
+    parent, epic_text = None, None
+    if epic:                                                # SPEC-0807: maybe in another repo
+        parent, epic_file = SW.find_epic(ctx.cfg, worktree,
+                                         state.get("project") or INTERNAL_PROJECT, epic,
+                                         _idea_task(ctx.cfg, _idea_id_of(state)))
+        SW.check_parent_schema(worktree, parent)
+        epic_text = SW.epic_context(worktree, parent, epic_file)
     spec = state.get("spec") or {}
     counters = _counters(state)
     branch = (state.get("repo") or {}).get("branch")
@@ -3692,8 +3698,16 @@ def _prepare_spec_write(ctx: _Ctx, state: dict) -> dict:
             sw["must_depend_on"] = _must_depend_on(ctx.cfg, state)
         if mode == "split":
             sw.update(split_sw)
+        sw.update(parent=parent)                                # SPEC-0807
         if mode == "amend":                                     # SPEC-0707
-            sw["link_idea"] = _amend_link_idea(ctx.cfg, state, worktree)
+            link = sw["link_idea"] = _amend_link_idea(ctx.cfg, state, worktree)
+            added = None
+            if link.get("epic") and not raw_value(sw["fm_before"], "parent"):
+                added, _file = SW.find_epic(
+                    ctx.cfg, worktree, state.get("project") or INTERNAL_PROJECT, link["epic"],
+                    _idea_task(ctx.cfg, link["id"]))
+                SW.check_parent_schema(worktree, added)
+            sw.update(parent=added)
     except GitError as e:
         raise ValueError(e.tail or str(e)) from e
     prior = state.get("spec_write") or {}
@@ -3788,7 +3802,7 @@ def _amend_link_idea(cfg, state: dict, worktree: Path) -> dict:
     if task is None:
         return {}
     return {"id": (task.properties.get("ID") or task.id or "").strip(),
-            "epic": link_value(task.properties, "EPIC") or ""}
+            "epic": _idea_record_epic(cfg, task, state.get("project") or INTERNAL_PROJECT) or ""}
 
 
 def _prepare_split_part(ctx: _Ctx, state: dict, worktree: Path) -> tuple:
@@ -12563,11 +12577,13 @@ def check_idea_links(index, task, *, set_epic, project, outbound=False,
 
 def _idea_record_epic(cfg, task, project, links_index=None) -> str | None:
     """The `epic` of a campaign's idea record, which becomes the spec's `parent`: the idea's
-    `:EPIC:`, or without one the epic whose Breakdown names it (SPEC-0730)."""
+    `:EPIC:`, or without one the epic whose Breakdown names it (SPEC-0730), also one of another
+    project than `project` (SPEC-0807; the writer resolves where it is)."""
     from .. import identity as ID
     if raw_value(task.properties, "EPIC"):
         return link_value(task.properties, "EPIC")
-    return ID.breakdown_epic((links_index or ID.LinksIndex(cfg)).get(), task, project)
+    listing = ID._listing_epics((links_index or ID.LinksIndex(cfg)).get(), task)
+    return listing[0].id if len(listing) == 1 and not listing[0].outbox else None
 
 
 def refuse_set_epic_on_spec(spec_id, set_epic) -> None:

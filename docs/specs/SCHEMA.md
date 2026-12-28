@@ -17,7 +17,7 @@ by a **Markdown body** with a conventional set of sections.
 | `updated` | – | date | Last substantive edit. |
 | `milestone` | – | string | Grouping/phase label the ledger sorts by (e.g. `M1: packaging`). |
 | `kind` | – | enum | `feature` (default if absent), `epic`, `policy`, or `spike`. Drives kind-specific lint rules. |
-| `parent` | – | `SPEC-NNNN` \| `none` | The epic this spec is a child of (see below). `none` records that it has no epic (SPEC-0677). Required on every spec except `kind: epic`, at every status: an absent or empty key is a lint error (SPEC-0707). |
+| `parent` | – | `SPEC-NNNN` \| `<Project>/<id>` \| `none` | The epic this spec is a child of (see below). A bare id is an epic of the same repo; `<Project>/<id>` (`Meta-Tools/SPEC-0785`) is an epic in that project's repo ([SPEC-0807](./0807-a-child-idea-in-another-project-than-its-epic.md)). `none` records that it has no epic (SPEC-0677). Required on every spec except `kind: epic`, at every status: an absent or empty key is a lint error (SPEC-0707). |
 | `tags` | – | string[] | Free-form (e.g. `ingest`, `reporting`, `infra`). |
 | `depends_on` | – | `SPEC-NNNN[]` | Must land first. |
 | `supersedes` | – | `SPEC-NNNN[]` | Decisions this replaces. |
@@ -286,6 +286,12 @@ A large feature is modeled as an **epic** plus **child** specs:
   is the **single source of truth** for hierarchy — the tree is derived from it, never a
   hand-maintained `children` list.
 - Ids stay flat and sequential (no `SPEC-0003.1`, no per-epic subdirectories).
+- **Epic in another project** ([SPEC-0807](./0807-a-child-idea-in-another-project-than-its-epic.md)):
+  the child's `parent` is `<Project>/<id>`. The idea's `:EPIC:` stays a bare id; it means the epic
+  of that id whose Breakdown names the idea, else the idea's own project's, else `Meta-Tools`'s.
+  The queue's spec writer finds it and writes the value. A linter sees one checkout, so it checks
+  only the form, and never counts such a child under a local epic of the same number. The done rule,
+  the ledger rollup and the epic tallies count same-repo children only.
 - **Recorded at creation** ([SPEC-0726](./0726-adding-a-campaign-whose-spec-has-no-idea-or-epic.md),
   [SPEC-0730](./0730-links-set-at-creation-and-enforced.md)): `nw queue add`,
   `nw spec new --from-idea` and `nw spec reserve --from-idea` refuse an item created on or after

@@ -395,11 +395,13 @@ class Plan:
     def _parent_ref(self, spec, raw):
         tasks = self.spec_ideas[spec.key]
         home = self._home(tasks[0]) if spec.outbox and tasks else spec.project
-        ref = self.index._epic_ref(raw, home, "parent", idea_rule=spec.outbox)
+        listing = self.index._breakdowns_of(tasks[0]) if spec.outbox and tasks else ()
+        ref = self.index._epic_ref(raw, home, "parent", idea_rule=spec.outbox, listing=listing)
         return ref["project"], ref["value"]
 
     def _idea_ref(self, task, raw):
-        ref = self.index._epic_ref(raw, self._home(task), ":EPIC:", idea_rule=True)
+        ref = self.index._epic_ref(raw, self._home(task), ":EPIC:", idea_rule=True,
+                                   listing=self.index._breakdowns_of(task))
         return ref["project"], ref["value"]
 
     def _rejected_names_epic(self, key) -> bool:

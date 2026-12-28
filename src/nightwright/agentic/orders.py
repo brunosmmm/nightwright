@@ -18,7 +18,7 @@ import yaml
 
 from .. import specs as SP
 from ..rules import INTERNAL_PROJECT, registered_projects
-from ..spec_links import link_value
+from ..spec_links import link_value, split_ref
 from .. import specmeta as SM
 from ..specmeta import open_remainders, parse_remainders, sections, split_frontmatter
 from . import events as E
@@ -137,7 +137,9 @@ class _World:
                 if idea := link_value(fm, "source_idea"):
                     self.by_idea.setdefault(Q._canon_id(idea), []).append((project, sid))
                 if parent := link_value(fm, "parent"):
-                    self.children.setdefault((project, Q._canon_id(parent)), []).append(sid)
+                    named, epic_id = split_ref(parent)     # SPEC-0807: maybe another repo's
+                    self.children.setdefault((named or project, Q._canon_id(epic_id)),
+                                             []).append((project, sid))
         self.campaigns = sorted(store.list_campaigns(cfg, include_terminal=True), key=_age_key)
         self.by_spec, self.by_idea_camp, self.by_origin, self.by_node = {}, {}, {}, {}
         for st in self.campaigns:
@@ -560,7 +562,7 @@ def _expand(world: _World, members: list, lines: dict | None = None) \
                         section = parse_remainders(found.get(owner, ({}, ""))[1] or "")[0]
                         add_unfiled(project, owner, got[0]["title"], got[0], section)
             if epic:
-                todo += [_spec_node(project, c) for c in world.children.get((project, sid), [])]
+                todo += [_spec_node(*c) for c in world.children.get((project, sid), [])]
                 items = list(_breakdown(body))
                 plain = [{"kind": "unfiled", "ref": None, "title": item, "scope": item}
                          for what, _, item in items if what == "unfiled"]

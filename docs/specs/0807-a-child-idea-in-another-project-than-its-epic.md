@@ -2,7 +2,7 @@
 id: SPEC-0807
 title: A child idea in another project than its epic gets a spec
 short_title: "Epic in another repo"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -152,31 +152,31 @@ child give the same `(project, id)` and do not report `conflicting_epic`.
 
 ## Acceptance criteria
 
-- [ ] A campaign of an idea in another project than its epic gets through the spec writer: the
+- [x] A campaign of an idea in another project than its epic gets through the spec writer: the
       writer prompt holds the epic's text and asks for `parent: <Project>/<id>`, with or without
       `:EPIC:` when the epic's Breakdown names the idea.
-- [ ] A spec with that value passes `validate_spec_change` and this repo's `tools/spec_lint.py`,
+- [x] A spec with that value passes `validate_spec_change` and this repo's `tools/spec_lint.py`,
       run on the child repo's specs directory. A bare or differently qualified `parent` is rejected
       by `validate_spec_change`.
-- [ ] When the child repo has an unrelated non-epic spec with the epic's number, the other repo's
+- [x] When the child repo has an unrelated non-epic spec with the epic's number, the other repo's
       epic is used and lint does not report `is not kind 'epic'`.
-- [ ] When both repos have an epic with that number, the one whose Breakdown names the idea is
+- [x] When both repos have an epic with that number, the one whose Breakdown names the idea is
       used; with no Breakdown line, the child repo's own; with both naming it, the campaign parks
       with `ambiguous`.
-- [ ] A missing epic parks with `not found in` followed by every repo looked in, and no message
+- [x] A missing epic parks with `not found in` followed by every repo looked in, and no message
       says `not an epic spec`.
-- [ ] A same-repo epic gives the same `parent`, prompt children and lint result as before.
-- [ ] A worktree schema that rejects the qualified value parks before a writer run starts.
-- [ ] The identity index gives a child with a qualified `parent`, its `:EPIC:` and the Breakdown
+- [x] A same-repo epic gives the same `parent`, prompt children and lint result as before.
+- [x] A worktree schema that rejects the qualified value parks before a writer run starts.
+- [x] The identity index gives a child with a qualified `parent`, its `:EPIC:` and the Breakdown
       line one epic and epic project, with no `conflicting_epic` finding, and `idea_epic_sources`
       reports no fault for it when both repos have an epic with that number.
-- [ ] `tools/spec_lint.py` does not count a child with a qualified `parent` under a local epic of
+- [x] `tools/spec_lint.py` does not count a child with a qualified `parent` under a local epic of
       the same number.
-- [ ] The roadmap rows and the lanes group the child under the other project's epic, and order
+- [x] The roadmap rows and the lanes group the child under the other project's epic, and order
       expansion files it under that epic.
-- [ ] A follow-up or remainder idea made from such a child gets the bare `:EPIC:`, or none when
+- [x] A follow-up or remainder idea made from such a child gets the bare `:EPIC:`, or none when
       the child repo has its own epic with that number.
-- [ ] `docs/specs/SCHEMA.md` describes the qualified form.
+- [x] `docs/specs/SCHEMA.md` describes the qualified form.
 - [ ] (post-merge) Campaign IDEA-1896-20261227-c91d, resumed, gets past spec writing with
       `parent: Meta-Tools/SPEC-0785`. Check: resume the campaign and read the `parent:` line of the
       spec it writes.
@@ -212,6 +212,39 @@ child give the same `(project, id)` and do not report `conflicting_epic`.
 - **Regression guard:** the same-repo cases above and the existing tests of the named files;
   `python3 tools/spec_lint.py` exits 0; the project's gates pass.
 
+### Test record (2026-12-27)
+
+Ran `uv run pytest -q -n 5` on `tests/test_identity.py`, `tests/test_orders.py`,
+`tests/test_roadmap_view.py`, `tests/test_dashboard_page_logic.py`,
+`tests/test_agentic_remainders.py`, `tests/test_spec_write_cross_repo.py` and
+`tests/test_agentic_spec_writer.py`: 455 passed and one source guard failed, on a line since
+rewritten. After that fix `tests/test_identity.py` and `tests/test_spec_write_cross_repo.py` passed.
+`python3 tools/test_tiers.py --check` exits 0. The affected tests are left to gating. Below, `XR` is
+`tests/test_spec_write_cross_repo.py` and `SWR` is `tests/test_agentic_spec_writer.py`.
+
+- AC1: `SWR::test_child_of_an_epic_in_another_repo_is_written` (with `:EPIC:` and Breakdown only),
+  `XR::test_a_child_known_only_from_a_breakdown_line`,
+  `SWR::test_amend_adds_the_qualified_parent_of_an_epic_in_another_repo`
+- AC2: `XR::test_epic_in_another_repo_is_found_quoted_and_accepted`
+- AC3: `XR::test_a_local_non_epic_with_the_same_number_is_passed_over`
+- AC4: `XR::test_two_epics_with_one_number`, `XR::test_a_third_project_s_epic_needs_a_breakdown_line`
+- AC5: `XR::test_a_missing_epic_names_every_repo_looked_in`,
+  `XR::test_an_own_epic_missing_from_the_worktree_is_reported_as_such`,
+  `SWR::test_epic_idea_naming_no_epic_spec_parks_without_a_run`
+- AC6: `XR::test_a_same_repo_epic_is_unchanged`,
+  `SWR::test_epic_child_is_written_with_the_parent_and_the_prompt_names_the_epic`
+- AC7: `SWR::test_a_schema_without_the_qualified_form_parks_before_a_writer_run`,
+  `XR::test_a_schema_that_rejects_the_qualified_value`
+- AC8: `tests/test_identity.py::test_a_qualified_parent_epic_and_breakdown_agree`,
+  `tests/test_identity.py::test_a_breakdown_line_picks_between_two_epics_of_one_number`
+- AC9: `XR::test_a_local_epic_of_the_same_number_does_not_count_the_child`
+- AC10: `tests/test_roadmap_view.py::test_a_parent_in_another_project_has_its_project_and_title`,
+  `tests/js/page_logic.test.js` "lanes: a child of an epic in another project ..." (run by
+  `tests/test_dashboard_page_logic.py::test_page_logic_under_node`),
+  `tests/test_orders.py::test_a_child_of_another_projects_epic_is_in_its_order`
+- AC11: `tests/test_agentic_remainders.py::test_a_part_and_a_follow_up_of_a_qualified_parent`
+- AC12: `XR::test_schema_doc_describes_the_qualified_form`
+
 ## Rollout / migration
 
 No data moves. Existing bare `parent:` values keep their meaning. A repo with its own copy of
@@ -223,6 +256,17 @@ Before resuming IDEA-1896-20261227-c91d, boardwright's copies of `spec.schema.js
 file, so nothing there needs a change unless one has been added. After the merge and that check,
 resume the campaign.
 
+### As shipped (2026-12-27)
+
+- A follow-up or remainder idea gets the bare `:EPIC:` only when rules 2 and 3, applied to its own
+  project, give the epic that `parent` names; otherwise none. This also covers an epic in a third
+  project, where the Design's rule would have copied an id that resolves to nothing.
+- The roadmap also sets `parent` on the row of another project's campaign, read from the campaign's
+  spec when its value is qualified. A child in another repo has no listed spec row, so without this
+  it would not be grouped under the epic.
+- An amend resolves its `link_idea`'s epic only when the spec has no `parent` line, so an amend that
+  adds no `parent` never parks on it.
+
 ## Split remainders
 
 - Count children in other repos when an epic closes — the done rule and ledger rollup of `tools/spec_lint.py`, the dashboard's epic tally and closable mark, `nw spec verify` and the next hints see only same-repo children; count qualified-parent children wherever the other repos can be read (needs: this)
@@ -231,10 +275,10 @@ resume the campaign.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

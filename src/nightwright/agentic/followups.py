@@ -20,10 +20,11 @@ from pathlib import Path
 import orgparse
 from orgparse.node import OrgEnv
 
-from ..spec_links import NONE, link_value
+from ..spec_links import NONE, link_value, split_ref
 from .. import explore as EX
 from .. import org as ORG
 from .. import org_write as OW
+from ..rules import INTERNAL_PROJECT
 from ..specmeta import split_frontmatter
 from . import store
 from .profiles import SEVERITIES, followup_cap, followup_params
@@ -180,6 +181,17 @@ def parent_epic(state: dict) -> str | None:
     except (OSError, ValueError):
         return None
     return link_value(fm, "parent")
+
+
+def bare_epic(cfg, parent, project) -> str | None:
+    """SPEC-0807: the `:EPIC:` an idea of `project` copies from a spec's `parent`. A qualified
+    value gives its bare id only when the id means that epic there, else no epic."""
+    named, epic_id = split_ref(parent)
+    if not named:
+        return parent
+    from .. import identity as ID
+    found = ID.resolve_epic(ID.Index(cfg, breakdowns=False), epic_id, project or INTERNAL_PROJECT)
+    return epic_id if found == [named] else None
 
 
 def group_title(token: str, spec_id, n: int) -> str:
@@ -385,7 +397,8 @@ def _file(cfg, state, profile, events, summary, pending, items=None) -> None:
             if group is None:
                 _, headline, group = OW.add_idea(
                     cfg, group_title(cid, spec_id, 0), project=state.get("project"),
-                    epic=parent_epic(state) or NONE, kind="improvement")
+                    epic=bare_epic(cfg, parent_epic(state), state.get("project")) or NONE,
+                    kind="improvement")
                 summary["idea_id"] = group
                 if f"{GROUP_MARKER}{cid}" not in (headline or ""):
                     events.append(_note(f"follow-up group {group}: headline lost its "

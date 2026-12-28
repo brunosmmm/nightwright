@@ -24,7 +24,7 @@ from . import fileindex
 from . import org as ORG
 from .org_write import PERSONA_ENV, _normalize_selector, parse_after_refs
 from .rules import INTERNAL_PROJECT, registered_projects, resolve_research_context
-from .spec_links import NONE, is_none, link_value, raw_value
+from .spec_links import NONE, is_none, link_value, raw_value, split_ref
 from .spec_links import breakdown_ideas, id_key
 from .spec_scope import SPEC_DIR_REL, campaign_spec_path, idea_project
 from .specmeta import read_spec, sections
@@ -506,13 +506,19 @@ class Index:
 
     # ---- epic -------------------------------------------------------------------------------
 
-    def _epic_ref(self, raw, project, source, *, idea_rule):
+    def _epic_ref(self, raw, project, source, *, idea_rule, listing=()):
+        """`listing` (SPEC-0807): the epics whose Breakdown names the idea, for `idea_rule`."""
         if str(raw).strip().lower() == NONE:
             return {"value": NONE, "project": NONE, "source": source}
-        sid = _canon(raw)
+        named, sid = split_ref(raw)
+        if named:                                   # SPEC-0807: as written, no fallback
+            return {"value": sid, "project": named, "source": source}
+        sid = _canon(sid)
         if sid.startswith("SPEC-"):
-            if idea_rule and not self._is_epic((project, sid)):
-                project = INTERNAL_PROJECT
+            if idea_rule:
+                found = resolve_epic(self, sid, project, listing)
+                # two that name the idea: their Breakdown sources report the conflict
+                project = found[0] if found else INTERNAL_PROJECT
         else:
             owners = self.by_sid.get(sid) or []
             project = project if project in owners else owners[0] if owners else UNKNOWN
@@ -520,15 +526,17 @@ class Index:
 
     def _epic_sources(self, spec, task):
         out = []
+        listing = self._breakdowns_of(task) if task is not None else []
         if spec is not None and raw_value(spec.fm, "parent"):
             home = idea_project(task) if spec.outbox and task is not None else spec.project
             out.append(self._epic_ref(raw_value(spec.fm, "parent"), home, "parent",
-                                      idea_rule=spec.outbox))
+                                      idea_rule=spec.outbox, listing=listing))
         if task is not None:
             out += [{"value": e.id, "project": e.project, "source": f"breakdown {e.id}"}
-                    for e in self._breakdowns_of(task)]
+                    for e in listing]
             if epic := raw_value(task.properties, "EPIC"):
-                out.append(self._epic_ref(epic, idea_project(task), ":EPIC:", idea_rule=True))
+                out.append(self._epic_ref(epic, idea_project(task), ":EPIC:", idea_rule=True,
+                                          listing=listing))
         return out
 
     def _epic(self, sources, *, is_epic_spec=False) -> dict:
@@ -1326,6 +1334,16 @@ class LinksIndex:
         return self._index
 
 
+def resolve_epic(index, sid, project, listing=()) -> list:
+    """SPEC-0807: the projects whose epic a bare `:EPIC:` `sid` means, for an idea of `project`:
+    the epics of that id in `listing` (those whose Breakdown names the idea; several is
+    ambiguous), else `project`'s own, else the internal project's, else none."""
+    named = list(dict.fromkeys(e.project for e in listing if e.id == sid))
+    if named:
+        return named
+    return next(([p] for p in (project, INTERNAL_PROJECT) if index._is_epic((p, sid))), [])
+
+
 def _listing_epics(index, task) -> list:
     """The epic specs whose Breakdown names the idea `task` (a heading read outside `index`)."""
     carriers = index.ideas.get(_canon(task.id)) or []
@@ -1336,10 +1354,11 @@ def _listing_epics(index, task) -> list:
 
 def idea_epic_sources(index, task, epic) -> list:
     """The epic sources of an idea whose `:EPIC:` is, or is about to be, `epic` ("" for none)."""
-    out = [{"value": e.id, "project": e.project, "source": f"breakdown {e.id}"}
-           for e in _listing_epics(index, task)]
+    listing = _listing_epics(index, task)
+    out = [{"value": e.id, "project": e.project, "source": f"breakdown {e.id}"} for e in listing]
     if epic:
-        out.append(index._epic_ref(epic, idea_project(task), ":EPIC:", idea_rule=True))
+        out.append(index._epic_ref(epic, idea_project(task), ":EPIC:", idea_rule=True,
+                                   listing=listing))
     return out
 
 

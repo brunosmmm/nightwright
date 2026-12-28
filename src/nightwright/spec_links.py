@@ -29,6 +29,18 @@ def is_none(mapping, key) -> bool:
     return raw_value(mapping, key).lower() == NONE
 
 
+# SPEC-0807: `<Project>/<id>`, a `parent` in another project's repo. `spec.schema.json` holds the
+# same form.
+_QUALIFIED_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Z][A-Z0-9]*-[0-9]{4})")
+
+
+def split_ref(value) -> tuple:
+    """`(project, id)` of a qualified value, else `(None, value)`."""
+    text = str(value or "").strip()
+    m = _QUALIFIED_RE.fullmatch(text)
+    return (m.group(1), m.group(2)) if m else (None, text)
+
+
 def link_value(mapping, key) -> str | None:
     """The stripped value of a link field, or None when it is absent or `none`."""
     value = raw_value(mapping, key)

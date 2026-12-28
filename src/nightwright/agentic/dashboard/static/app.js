@@ -2437,7 +2437,8 @@ function createApp(env) {
       var also = r.also_needs.filter(function (x) { return r.needs.indexOf(x) < 0; });
       if (also.length) lines.push(["", "Also needs " + list(also)]);
     }
-    if (r && r.parent) lines.push(["", "Part of: " + r.parent.id + (r.parent.title ? " " + r.parent.title : "")]);
+    if (r && r.parent) lines.push(["", "Part of: " + (r.parent.project ? r.parent.project + "/" : "") + r.parent.id
+                                  + (r.parent.title ? " " + r.parent.title : "")]);
     else if (!r && b && b.own && b.own !== b.key) {
       var up = m.epics.get(b.own);
       lines.push(["", "Part of: " + up.id + " " + up.short_title]);

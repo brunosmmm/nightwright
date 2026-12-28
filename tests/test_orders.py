@@ -774,3 +774,14 @@ def test_a_tick_refreshes_once(env, monkeypatch):
     assert len(seen) == 1 and O.load(cfg)["evaluated_at"]       # judged, which refreshes
     O.tick(cfg)
     assert len(seen) == 2                                       # not due: refreshed only
+
+
+def test_a_child_of_another_projects_epic_is_in_its_order(env, tmp_path):
+    cfg, repo, (a, b, _, _) = env
+    other = tmp_path / "other"
+    cfg["outbox_targets"] = {"other": {"repo_path": str(other)}}
+    _write(other, ".nw/project.yaml", (repo / ".nw/project.yaml").read_text())
+    spec(other, "SPEC-0100", kind="epic", source_idea=b)
+    spec(repo, "SPEC-0101", parent="other/SPEC-0100", source_idea=a)
+    got = orders(cfg)["SPEC-0100"]
+    assert got["project"] == "other" and "spec:Meta-Tools:SPEC-0101" in got["nodes"]

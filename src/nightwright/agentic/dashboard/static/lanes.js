@@ -311,7 +311,7 @@
     return { key: key, project: r.project, id: r.id, kind: r.spec_status ? "spec" : "campaign",
              idea_id: "not recorded", spec_id: r.spec_status ? r.id : "not recorded",
              title: r.title || r.id, short_title: r.short_title || r.id,
-             epic: r.parent ? r.project + "/" + r.parent.id : "none", state: r.state || "none",
+             epic: r.parent ? (r.parent.project || r.project) + "/" + r.parent.id : "none", state: r.state || "none",
              started: r.started, section: r.section, row: r, needs: [], remote_waits: [], other_waits: [] };
   }
 
@@ -486,7 +486,7 @@
   }
 
   function openChildren(epicRows, r) {
-    return epicRows.filter(function (c) { return c.parent && c.project === r.project && c.parent.id === r.id; });
+    return epicRows.filter(function (c) { return c.parent && (c.parent.project || c.project) === r.project && c.parent.id === r.id; });
   }
 
   /* `project` is a name, or null for all; an unknown name shows all */

@@ -912,7 +912,7 @@ def test_epic_idea_naming_no_epic_spec_parks_without_a_run(tmp_path, monkeypatch
     Q.tick(cfg)
     park = parked(cfg, cid)
     assert park["reason"] == "spec_write_failed" and park["resume_to"] == "SPEC_WRITING"
-    assert ":EPIC: SPEC-0777 is not an epic spec" in park["detail"]
+    assert ":EPIC: SPEC-0777 not found in Meta-Tools (" in park["detail"]
     st = S.read_state(cfg, cid)
     assert st["counters"]["runs"] == 0 and not (S.runs_dir(cfg, cid) / "001-spec_writer").exists()
     assert SN.list_reservations(cfg, specs_dir=wtree(cfg, cid) / "docs/specs") == []
@@ -2624,3 +2624,73 @@ def test_the_writer_validation_reports_a_broken_picture_block(monkeypatch, tmp_p
     assert check("part: Queue\npicture: none") == []
     (problem,) = check("part: Queue\npicture: some")
     assert problem.startswith("nw-picture block at line ") and "can only be `none`" in problem
+
+
+# ---- SPEC-0807: an epic in another project's repo -------------------------------------------------
+
+def _child_of_internal_epic(tmp_path, monkeypatch, *, epic="SPEC-0100", schema=None):
+    """A campaign of project `boardwright`, opened into SPEC_WRITING, whose epic is internal;
+    without `epic` only the epic's Breakdown names the idea."""
+    repo = make_project(tmp_path)
+    if schema:
+        _write(repo, "docs/specs/spec.schema.json", schema)
+        _git(repo, "commit", "-qam", "an older schema")
+    internal = tmp_path / "internal"
+    path = "docs/specs/0100-the-epic.md"
+    _write(internal, path, _spec_md(100, None, title="The big epic", status="accepted",
+                                    kind="epic"))
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []),
+                   outbox={"boardwright": {"repo_path": str(repo)}})
+    cfg["specs_dir"], cfg["nw_checkout"] = str(internal / "docs/specs"), str(internal)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    iid = capture(cfg, epic=epic, project="boardwright")
+    _write(internal, path, _spec_md(
+        100, None, title="The big epic", status="accepted", kind="epic",
+        extra_body=f"## Breakdown / sub-specs\n\n- [ ] existing {iid}: the child"))
+    cid = add_idea_campaign(cfg, monkeypatch, iid)
+    Q.tick(cfg)
+    assert S.read_state(cfg, cid)["state"] == "SPEC_WRITING"
+    return cfg, iid, cid
+
+
+@pytest.mark.parametrize("epic", ["SPEC-0100", None], ids=["epic-property", "breakdown-only"])
+def test_child_of_an_epic_in_another_repo_is_written(tmp_path, monkeypatch, epic):
+    cfg, iid, cid = _child_of_internal_epic(tmp_path, monkeypatch, epic=epic)
+    script(tmp_path, [spec_written(2, iid, epic="Meta-Tools/SPEC-0100")])
+    Q.tick(cfg)
+    in_review(cfg, cid)
+    p = prompt(cfg, cid)
+    assert "The big epic" in p and "`parent: Meta-Tools/SPEC-0100`" in p
+    text = (wtree(cfg, cid) / "docs/specs/0002-add-a-thing.md").read_text()
+    assert "parent: Meta-Tools/SPEC-0100" in text
+    assert S.read_state(cfg, cid)["spec_write"]["parent"] == "Meta-Tools/SPEC-0100"
+
+
+def test_a_schema_without_the_qualified_form_parks_before_a_writer_run(tmp_path, monkeypatch):
+    schema = (ROOT / "docs/specs/spec.schema.json").read_text().replace(
+        "|[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Z][A-Z0-9]*-[0-9]{4}", "")
+    cfg, _iid, cid = _child_of_internal_epic(tmp_path, monkeypatch, schema=schema)
+    Q.tick(cfg)
+    park = parked(cfg, cid)
+    assert park["reason"] == "spec_write_failed"
+    assert "Meta-Tools/SPEC-0100" in park["detail"] and "spec.schema.json" in park["detail"]
+    assert S.read_state(cfg, cid)["counters"]["runs"] == 0
+
+
+def test_amend_adds_the_qualified_parent_of_an_epic_in_another_repo(tmp_path, monkeypatch):
+    def ideas(cfg):
+        other = tmp_path / "other"
+        cfg["outbox_targets"]["other"] = {"repo_path": str(other)}
+        iid = _spec_idea(cfg, epic="SPEC-0200")
+        _write(other, "docs/specs/0200-e.md", _spec_md(
+            200, None, status="accepted", kind="epic",
+            extra_body=f"## Breakdown / sub-specs\n\n- [ ] existing {iid}: the child"))
+        return iid
+
+    cfg, cid, iid = _amend_spec_campaign(tmp_path, monkeypatch, ideas)
+    script(tmp_path, [_lacking(source_idea=iid, parent="other/SPEC-0200")])
+    Q.tick(cfg)
+    Q.tick(cfg)
+    assert "`parent: other/SPEC-0200`" in prompt(cfg, cid, 1)
+    assert "parent: other/SPEC-0200\n" in (wtree(cfg, cid) / AMEND_PATH).read_text()
+    assert S.read_state(cfg, cid)["state"] != "PARKED"

@@ -18,14 +18,15 @@ from .. import org as ORG
 from .. import specs as SP
 from ..identity import idea_heads
 from ..rules import INTERNAL_PROJECT
-from ..spec_links import link_value
-from ..spec_scope import is_internal_idea
+from ..spec_links import link_value, split_ref
+from ..spec_scope import campaign_spec_path, is_internal_idea
 from ..specmeta import DECIDED_CHILD, epic_tally, open_remainders, sections, split_frontmatter
 from . import followups as FU
 from . import forecast as FC
 from . import forecast_log as FLOG
 from . import mailbox as MB
 from . import queue as Q
+from . import spec_write as SW
 from . import store
 
 log = logging.getLogger(__name__)
@@ -49,7 +50,7 @@ _FENCE_RE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 _BOX_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+\[([ xX~-])\]")    # `~` / `-`: partly done
 _BLOCK_RE = re.compile(r"^---\n(.*?)\n---\n", re.S)
 _ID = r"[A-Z]+-\d+"
-_LINK = rf"{_ID}|none"                                        # SPEC-0677
+_LINK = rf"(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)?{_ID}|none"        # SPEC-0677, SPEC-0807
 _PLAIN_FIELDS = {key: re.compile(rf"[ \t]+({value})[ \t]*") for key, value in
                  (("id", _ID), ("status", r"[a-z-]+"), ("parent", _LINK), ("source_idea", _LINK),
                   ("superseded_by", _ID),
@@ -425,24 +426,50 @@ def _keys(rows: dict, live: dict, spec_keys: set) -> None:
             rows[group[0]]["key"] = f"{project}/{sid}"
 
 
-def _parents(specs_dir, specs: dict, rows: dict, spec_keys: set) -> None:
-    """`parent`: the epic each listed spec names. A finished epic was read without its title
-    (`_closed_fields`), so that one file is read in full."""
+def _epic_title(cfg, specs_dir, specs: dict, project: str, epic_id: str) -> str | None:
+    """The title of the epic `epic_id` of `project`; None when it cannot be read. A finished
+    epic of this repo was read without its title (`_closed_fields`), so that file is read in full."""
+    local = project == INTERNAL_PROJECT
+    fm = specs.get(epic_id, ({},))[0] if local else {}
+    if "title" not in fm and (epic_id in specs or not local):
+        try:
+            directory = specs_dir if local else SW._repo_specs(cfg, project)[0]
+            fm = Q._read_frontmatter_text(Q._find_dep_spec(Path(directory), epic_id)) or {}
+        except (OSError, ValueError, TypeError, SystemExit, yaml.YAMLError, RecursionError,
+                MemoryError):
+            fm = {}
+    return str(fm["title"]) if fm.get("title") else None
+
+
+def _parents(specs_dir, specs: dict, rows: dict, spec_keys: set, cfg=None,
+             live: dict | None = None) -> None:
+    """`parent`: the epic each listed spec names, and the epic in another repo that the spec of a
+    campaign without a listed one names (SPEC-0807). `project` is set for another repo only."""
     titles: dict = {}
+
+    def put(key, project, epic_id):
+        here = rows[key]["project"]
+        if (project, epic_id) not in titles:
+            titles[project, epic_id] = _epic_title(cfg, specs_dir, specs, project, epic_id)
+        other = {"project": project} if project != here else {}
+        rows[key].update(parent={"id": epic_id, "title": titles[project, epic_id], **other})
+
     for sid in spec_keys:
-        parent = link_value(specs[sid][0], "parent") or ""
-        if not parent:
+        parent = link_value(specs[sid][0], "parent")
+        if parent:
+            named, epic_id = split_ref(parent)
+            put(sid, named or INTERNAL_PROJECT, epic_id)
+    for key, st in (live or {}).items():
+        if key in spec_keys:
             continue
-        if parent not in titles:
-            fm = specs.get(parent, ({},))[0]
-            if parent in specs and "title" not in fm:
-                try:
-                    fm = Q._read_frontmatter_text(Q._find_dep_spec(specs_dir, parent)) or {}
-                except (OSError, ValueError, SystemExit, yaml.YAMLError, RecursionError,
-                        MemoryError):
-                    fm = {}
-            titles[parent] = str(fm["title"]) if fm.get("title") else None
-        rows[sid]["parent"] = {"id": parent, "title": titles[parent]}
+        try:
+            fm = Q._read_frontmatter_text(campaign_spec_path(cfg, st)) or {}
+        except (OSError, ValueError, KeyError, TypeError, SystemExit, yaml.YAMLError,
+                RecursionError, MemoryError):
+            continue
+        named, epic_id = split_ref(link_value(fm, "parent"))
+        if named and named != rows[key]["project"]:
+            put(key, named, epic_id)
 
 
 def _unbuilt_ideas(cfg, epic_id: str, body: str, specs: dict) -> list[str]:
@@ -612,7 +639,7 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
     cycle_of = {k: set(c) for c in Q._cycles(sorted(rows), deps_of) for k in c}
     _frees(rows, deps_of, spec_keys)
     _keys(rows, live, spec_keys)
-    _parents(specs_dir, specs, rows, spec_keys)
+    _parents(specs_dir, specs, rows, spec_keys, cfg, live)
 
     def order(key):
         return -rows[key]["frees"], rows[key]["id"], key

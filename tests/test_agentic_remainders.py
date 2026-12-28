@@ -722,3 +722,39 @@ def test_after_follows_the_merged_needs_unless_a_person_changed_it(world, hand_e
     assert w.ideas()["Part"].properties["AFTER"] == want
     assert _after(w.parts()["Part"]) == (["IDEA-001", "IDEA-003"] if hand_edited
                                          else ["IDEA-001"])
+
+
+# ---- SPEC-0807: the `:EPIC:` copied from a qualified `parent` -------------------------------------
+
+@pytest.mark.parametrize("child_epic,owner,want", [
+    (False, "Meta-Tools", "SPEC-0785"),     # the bare id means the same epic in the child's repo
+    (True, "Meta-Tools", "none"),           # the child's repo has its own epic with that number
+    (False, "third", "none"),               # a third project's epic: a bare id cannot reach it
+])
+def test_a_part_and_a_follow_up_of_a_qualified_parent(tmp_path, child_epic, owner, want):
+    from identity_fixtures import Store
+    from nightwright.agentic import followups as FU
+    ORG.invalidate_tasks_cache()
+    s = Store(tmp_path)
+    s.cfg["org_todo_keywords"] = ["TODO", "IDEA", "|", "DONE"]
+    board = s.board / "docs" / "specs"
+    s.cfg["outbox_targets"]["third"] = {"repo_path": str(tmp_path / "third")}
+    s.epic("SPEC-0785", where=None if owner == "Meta-Tools" else
+           tmp_path / "third" / "docs" / "specs")
+    if child_epic:
+        s.epic("SPEC-0785", where=board)
+    s.spec("SPEC-0002", where=board, parent=f"{owner}/SPEC-0785")
+    state = {"id": "c", "project": "boardwright", "spec_id": "SPEC-0002",
+             "repo": {"root": str(s.board)}, "spec": {"rel_path": "docs/specs/0002-s.md"}}
+
+    def epic_of(iid):
+        ORG.invalidate_tasks_cache()
+        return Q._idea_task(s.cfg, iid).properties.get("EPIC") or "none"
+
+    part = {"key": "the rest", "title": "The rest", "scope": "more", "project": "boardwright"}
+    iid = RM._file_one(s.cfg, state, {"parent": f"{owner}/SPEC-0785"}, part, "")
+    assert epic_of(iid) == want
+    _events, summary = FU.file_out_of_scope(s.cfg, state, {}, [
+        {"severity": "major", "title": "A later thing", "origin": "later", "key": "k1",
+         "detail": "d", "reviewer": "r", "file": "f"}])
+    assert epic_of(summary["idea_id"]) == want, (_events, summary)

@@ -2,12 +2,14 @@
 import importlib.util
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
 
 from identity_fixtures import Store
 from nightwright import identity as ID
+from nightwright import links_repair as LR
 from nightwright import org as ORG
 from nightwright import org_write as OW
 from nightwright import specmeta
@@ -525,3 +527,33 @@ def test_link_fields_are_read_through_spec_links():
             if pattern.search(line) and not any(s in line for s in allowed.get(rel, ())):
                 bad.append(f"{rel}:{number}: {line.strip()}")
     assert not bad, bad
+
+
+# ---- SPEC-0807: an epic in another project's repo -------------------------------------------------
+
+@pytest.mark.parametrize("local", [False, True], ids=["no-local-spec", "local-non-epic"])
+def test_a_qualified_parent_epic_and_breakdown_agree(store, local):
+    board = store.board / "docs" / "specs"
+    store.epic("SPEC-0785", "existing IDEA-001")
+    if local:
+        store.spec("SPEC-0785", where=board)
+    store.idea("IDEA-001", project="boardwright", epic="SPEC-0785")
+    store.spec("SPEC-0002", where=board, source_idea="IDEA-001", parent="Meta-Tools/SPEC-0785")
+    idx = index(store)
+    record = idx.of_spec("boardwright", "SPEC-0002")
+    assert (record["epic_project"], record["epic"]) == ("Meta-Tools", "SPEC-0785")
+    assert not [f for f in idx.check()["findings"] if f["code"] == "conflicting_epic"]
+
+
+def test_a_breakdown_line_picks_between_two_epics_of_one_number(store):
+    store.epic("SPEC-0785", "existing IDEA-001")
+    store.epic("SPEC-0785", where=store.board / "docs" / "specs")
+    store.idea("IDEA-001", project="boardwright", epic="SPEC-0785")
+    idx = index(store)
+    task = idx.ideas["IDEA-001"][0]
+    sources = ID.idea_epic_sources(idx, task, "SPEC-0785")          # the queue's link check
+    assert ID.epic_fault(idx, sources) == ""
+    assert {s["project"] for s in sources} == {"Meta-Tools"}
+    assert idx.of_idea("IDEA-001")[0]["epic_project"] == "Meta-Tools"
+    repair = SimpleNamespace(index=idx, _home=lambda t: "boardwright")
+    assert LR.Plan._idea_ref(repair, task, "SPEC-0785") == ("Meta-Tools", "SPEC-0785")
