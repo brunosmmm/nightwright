@@ -8,9 +8,11 @@ import click
 import pytest
 from click.testing import CliRunner
 
+from nightwright import explore as EXPL
 from nightwright import org as ORG
 from nightwright import org_write as OW
 from nightwright.agentic import queue as Q
+from nightwright.agentic import store
 from nightwright.cli import cli
 from nightwright.specs import seed_ideas_from_epic  # noqa: F401  (documents the other writer)
 
@@ -218,3 +220,67 @@ def test_stored_junk_value_is_cleared(env):
     OW.set_property(cfg, OW.resolve_selector(cfg, a), "AFTER", "TBD")
     assert run(a, "--set", "").exit_code == 0
     assert ":AFTER:" not in body(cfg)
+
+
+# ---- the idea of a passed post-merge check (SPEC-0810) ------------------------------------------
+
+def check_idea(cfg, passed=True, marker="[postmerge C1 AC2]"):
+    """A check idea and the MERGED campaign `C1` whose record names it."""
+    iid = OW.add_idea(cfg, f"Run post-merge check AC2 of SPEC-0001 {marker}")[2]
+    record = {"key": "AC2", "idea_id": iid}
+    if passed:
+        record["passed"] = {"date": "2026-12-27", "ref": "main"}
+    campaign(cfg, "C1", state="MERGED", deferrals=[record])
+    return iid
+
+
+def campaign(cfg, cid, **fields):
+    store.campaign_dir(cfg, cid).mkdir(parents=True, exist_ok=True)
+    store.write_state(cfg, cid, {"id": cid, **fields})
+
+
+def met(cfg, iid, **kw):
+    ORG.invalidate_tasks_cache()
+    return Q.after_met(cfg, {"id": "W"}, iid, **kw)
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_wait_on_a_passed_check_idea_is_met(env, live):
+    cfg = env[0]
+    iid = check_idea(cfg)
+    if live:
+        campaign(cfg, "C2", kind="idea", state="IMPLEMENTING", idea={"id": iid})
+    assert met(cfg, iid) == (True, "")
+    assert met(cfg, {"ref": iid.lower(), "kind": "idea"}) == (True, "")
+    with Q.read_once(reuse_parsed=True):
+        assert Q.after_whys(cfg, {"id": "W"}, iid) == []
+
+
+@pytest.mark.parametrize("gone", ["archived", "unknown to the caller"])
+def test_wait_on_a_passed_check_idea_holds_once_it_is_gone(env, gone):
+    cfg = env[0]
+    iid = check_idea(cfg)
+    if gone == "archived":
+        EXPL.close_idea(cfg, iid, "drop", reason="passed")
+        assert iid not in body(cfg)
+        assert met(cfg, iid) == (True, "")
+    else:
+        assert met(cfg, iid, idea_task=lambda *_: None) == (True, "")
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_wait_without_a_passed_record_is_unchanged(env, live):
+    cfg = env[0]
+    iid = check_idea(cfg, passed=False)
+    if live:
+        campaign(cfg, "C2", kind="idea", state="IMPLEMENTING", idea={"id": iid})
+    ok, why = met(cfg, iid)
+    assert not ok and why.startswith(f"waiting on {iid} (after: ")
+
+
+@pytest.mark.parametrize("marker", ["", "[postmerge C9 AC2]", "[postmerge C1 AC3]"])
+def test_wait_ignores_a_passed_record_of_a_reused_id(env, marker):
+    cfg = env[0]
+    iid = check_idea(cfg, marker=marker)
+    ok, why = met(cfg, iid)
+    assert not ok and why == f"waiting on {iid} (after: no campaign queued for {iid})"

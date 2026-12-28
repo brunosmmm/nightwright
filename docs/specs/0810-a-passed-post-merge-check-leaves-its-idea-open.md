@@ -2,7 +2,7 @@
 id: SPEC-0810
 title: A passed post-merge check closes its idea and releases what waits for it
 short_title: "Passed check closes its idea"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-27
@@ -111,23 +111,23 @@ Ids can be reused: if the idea is found and its heading does not contain
 
 ## Acceptance criteria
 
-- [ ] With a `passed` line for a record's key and campaign committed on the base branch, one tick
+- [x] With a `passed` line for a record's key and campaign committed on the base branch, one tick
       closes the check idea as `RESEARCHED`; `:CLOSE_REASON:` and the Log name the spec file, the
       criterion, the date and the ref.
-- [ ] An item whose `after` names that idea is no longer blocked, in the same tick.
-- [ ] A `pending` or `failed` line leaves the idea open and the item blocked. A `failed` line
+- [x] An item whose `after` names that idea is no longer blocked, in the same tick.
+- [x] A `pending` or `failed` line leaves the idea open and the item blocked. A `failed` line
       later replaced by `passed` on the base branch closes it.
-- [ ] A passed line that is only in the working tree, only on another branch, or names another
+- [x] A passed line that is only in the working tree, only on another branch, or names another
       campaign changes nothing.
-- [ ] A passed line that is only on `origin/<base>` counts.
-- [ ] The wait stays met after the closed idea is archived, and for a check idea that has a live
+- [x] A passed line that is only on `origin/<base>` counts.
+- [x] The wait stays met after the closed idea is archived, and for a check idea that has a live
       campaign; that idea is closed only after the campaign is terminal.
-- [ ] An idea whose id matches a passed record but whose heading lacks the record's marker is
+- [x] An idea whose id matches a passed record but whose heading lacks the record's marker is
       not closed or rewritten, and its waits are judged by the ordinary rules.
-- [ ] A check idea already closed by hand is not rewritten, and its wait is released.
-- [ ] A failing close yields one `major` `bookkeeping` finding, does not stop the tick or other
+- [x] A check idea already closed by hand is not rewritten, and its wait is released.
+- [x] A failing close yields one `major` `bookkeeping` finding, does not stop the tick or other
       campaigns, and succeeds on a later tick with the reason written.
-- [ ] A merged campaign whose result was recorded before this shipped is handled by the first
+- [x] A merged campaign whose result was recorded before this shipped is handled by the first
       tick.
 
 ## Test plan
@@ -147,11 +147,46 @@ Ids can be reused: if the idea is found and its heading does not contain
 - **Regression guard:** the existing tests in the two files still pass, and the project's gates
   pass.
 
+### Test record (2026-12-27)
+
+`uv run pytest tests/test_postmerge_checks.py tests/test_idea_after.py tests/test_test_waits.py`:
+134 passed. `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` pass. The
+affected tests and the other tiers were left to gating.
+
+`PMC` is `tests/test_postmerge_checks.py`, `IA` is `tests/test_idea_after.py`.
+
+- AC1: `PMC::test_a_passed_line_on_base_closes_the_check_idea_once`
+- AC2: `PMC::test_the_tick_releases_a_waiting_item_when_the_result_is_there`
+- AC3: `PMC::test_an_unpassed_line_leaves_the_idea_open_until_passed`
+- AC4: `PMC::test_a_passed_line_elsewhere_changes_nothing`
+- AC5: `PMC::test_a_passed_line_only_on_origin_counts`
+- AC6: `PMC::test_a_live_campaign_delays_the_close_but_not_the_wait`,
+  `IA::test_wait_on_a_passed_check_idea_holds_once_it_is_gone`
+- AC7: `PMC::test_a_reused_id_without_the_marker_is_not_written`,
+  `IA::test_wait_ignores_a_passed_record_of_a_reused_id`
+- AC8: `PMC::test_an_idea_closed_by_hand_is_not_rewritten`
+- AC9: `PMC::test_a_failed_close_is_reported_once_and_retried`,
+  `PMC::test_one_campaigns_failure_does_not_stop_the_other_checks`,
+  `PMC::test_the_tick_journals_a_settle_failure_and_goes_on`
+- AC10: `PMC::test_the_tick_releases_a_waiting_item_when_the_result_is_there`
+  (`before the first tick`)
+
 ## Rollout / migration
 
 No migration. Records without the new keys are read as unsettled, so earlier passed results (for
 example the one behind IDEA-1941) are picked up by the first tick after the runner restarts on the
 new code.
+
+### As shipped (2026-12-27)
+
+- A retry after a failed close rewrites a closed idea only when it is `RESEARCHED` and its
+  `:CLOSE_REASON:` is absent or equals the check's reason (what a failed attempt leaves). Any other
+  closed idea, such as one closed by hand between the two attempts, is left as it is.
+- The note event says what happened: closed, left as it was, or not closed because no idea with
+  the id carries the marker.
+- An id that several ideas carry, with the marker on one of them, is a failed close (`close_error`
+  and one finding), since `close_idea` cannot name the entry.
+- The wait rule builds its list of passed records from all campaigns, once per `read_once` view.
 
 ## Split remainders
 
@@ -159,11 +194,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

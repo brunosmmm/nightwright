@@ -1950,9 +1950,41 @@ def _in_project(cfg, state: dict, project, owner: dict | None = None) -> dict:
         return state
 
 
+def _passed_checks(cfg) -> dict[str, list[str]]:
+    """SPEC-0810: canonical idea id -> the title markers of the passed post-merge records that
+    name it, built once inside `read_once`."""
+    memo = getattr(_READ_ONCE, "memo", None)
+    if memo is not None and "passed checks" in memo:
+        return memo["passed checks"]
+    out: dict = {}
+    for st in _campaigns(cfg):
+        for r in st.get("deferrals") or []:
+            if r.get("passed") and r.get("idea_id"):
+                out.setdefault(_canon_id(r["idea_id"]), []).append(
+                    f"[postmerge {st['id']} {r['key']}]")
+    if memo is not None:
+        memo["passed checks"] = out
+    return out
+
+
 def _idea_itself_met(cfg, state: dict, rid, *, idea_task=None) -> tuple[bool, str, dict, str | None]:
     """`(met, why, at, spec id)` for the idea's own campaign and spec, without the parts split off
-    it. The spec, when there is one, is resolved from the campaign-like state `at`."""
+    it. The spec, when there is one, is resolved from the campaign-like state `at`. SPEC-0810: the
+    idea of a passed post-merge check is met whatever its campaign and spec say."""
+    got = _idea_work_met(cfg, state, rid, idea_task=idea_task)
+    if got[0]:
+        return got
+    markers = _passed_checks(cfg).get(_canon_id(rid))
+    if markers:
+        task = (idea_task or _idea_task)(cfg, rid)
+        # an archived or removed idea stays met; one that reuses the id lacks the marker
+        if task is None or any(m in (task.heading or "") for m in markers):
+            return True, "", state, None
+    return got
+
+
+def _idea_work_met(cfg, state: dict, rid, *, idea_task=None) -> tuple[bool, str, dict, str | None]:
+    """`_idea_itself_met` by the idea's campaign and spec alone."""
     # A live or merged campaign answers the wait by itself. Reading the idea file
     # here reparsed the whole corpus once per queued item on every watch refresh
     # (SPEC-0454). The file is only needed when no campaign can answer.
@@ -8814,6 +8846,11 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         elif st["state"] == "QUEUED":
             queued.append(st)
 
+    try:                                 # SPEC-0810: before any wait is judged
+        for cid, error in AD.settle_postmerge(cfg):
+            journal(cfg, "postmerge_settle_failed", campaign=cid, error=error)
+    except Exception as e:           # never let the repair step cost the tick
+        journal(cfg, "postmerge_settle_failed", error=str(e))
     resolve_dependency_conflicts(cfg, queued)
     ready = {}
     with read_once():                       # SPEC-0656: one org load, not one per queued idea

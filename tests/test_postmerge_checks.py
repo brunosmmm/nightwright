@@ -6,14 +6,18 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import waits
 import yaml
 from click.testing import CliRunner
 
+from nightwright import explore as EXPL
 from nightwright import org as ORG
+from nightwright import org_write as OW
 from nightwright import postmerge as PM
 from nightwright import verify as V
 from nightwright.agentic import auto_decisions as AD
@@ -736,3 +740,388 @@ def test_queue_closes_with_a_pending_check_after_a_live_enable(tmp_path, monkeyp
     r = subprocess.run([sys.executable, "tools/spec_lint.py"], cwd=repo, capture_output=True,
                        text=True)
     assert r.returncode == 0, r.stderr
+
+
+# ---- passed results close the check idea (SPEC-0810) --------------------------------------------
+
+def _check_world(env, tmp_path):
+    """A MERGED campaign whose AC2 check idea is filed; the archive is part of the org corpus."""
+    env(True)
+    conf = tmp_path / "config" / "config.yaml"
+    conf.write_text(yaml.safe_dump({**yaml.safe_load(conf.read_text()),
+                                    "org_files": [str(tmp_path)]}))
+    cfg = load_config()
+    _merged_without_idea(cfg, tmp_path)
+    assert AD.settle_followups(cfg) == []
+    return cfg, tmp_path / "root", _record(cfg)["idea_id"]
+
+
+def _record(cfg, cid=CID):
+    return store.read_state(cfg, cid)["deferrals"][0]
+
+
+def _result(state="passed", campaign=CID):
+    dated = state != "pending"
+    return PM.rewrite_section(SPEC, set(), [PM.render_line(
+        "AC2", campaign, "watch the next cadence job", state=state,
+        date="2026-12-27" if dated else None, evidence="run 12")])
+
+
+def _idea(cfg, idea_id):
+    ORG.invalidate_tasks_cache()
+    [task] = [t for t in ORG.load_tasks(cfg) if t.id == idea_id]
+    return task
+
+
+def _corpus(tmp_path):
+    return {p.name: p.read_text() for p in sorted(tmp_path.glob("*.org"))}
+
+
+def _log(tmp_path):
+    """How often the reason stands outside the `:CLOSE_REASON:` property: its Log lines."""
+    lines = "".join(_corpus(tmp_path).values()).splitlines()
+    return sum(_reason() in line and ":CLOSE_REASON:" not in line for line in lines)
+
+
+def _reason(ref="main"):
+    return (f"post-merge check AC2 of SPEC-0001 passed 2026-12-27: {REL}, "
+            f'section "Post-merge checks", on {ref}')
+
+
+def _events(cfg, kind, cid=CID):
+    return store.read_ledger(cfg, cid, types=[kind])
+
+
+def _check_notes(cfg):
+    return [e["text"] for e in _events(cfg, "note") if e["text"].startswith("post-merge check")]
+
+
+def _waits(cfg, idea_id):
+    return Q.after_met(cfg, {"id": "W", "project": "demo"}, idea_id)[0]
+
+
+def _assert_closed(cfg, idea_id, ref="main"):
+    idea = _idea(cfg, idea_id)
+    assert idea.state == "RESEARCHED" and idea.properties["CLOSE_REASON"] == _reason(ref)
+    record = _record(cfg)
+    assert record["closed"] is True and record["passed"] == {"date": "2026-12-27", "ref": ref}
+    assert "close_error" not in record
+
+
+def test_a_passed_line_on_base_closes_the_check_idea_once(env, tmp_path):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    _commit(root, REL, _result())                    # before the first pass (first tick's case)
+    assert not _waits(cfg, idea_id)
+    assert AD.settle_postmerge(cfg) == []
+    _assert_closed(cfg, idea_id)
+    assert _log(tmp_path) == 1
+    [note] = _check_notes(cfg)
+    assert idea_id in note and _waits(cfg, idea_id)
+    before = (_corpus(tmp_path), store.read_state(cfg, CID), len(_events(cfg, "note")))
+    assert AD.settle_postmerge(cfg) == []
+    assert (_corpus(tmp_path), store.read_state(cfg, CID), len(_events(cfg, "note"))) == before
+
+
+@pytest.mark.parametrize("state", ["pending", "failed"])
+def test_an_unpassed_line_leaves_the_idea_open_until_passed(env, tmp_path, state):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    _commit(root, REL, _result(state))
+    before = _corpus(tmp_path)
+    assert AD.settle_postmerge(cfg) == []
+    assert _corpus(tmp_path) == before and "passed" not in _record(cfg)
+    assert not _waits(cfg, idea_id)
+    _commit(root, REL, _result())
+    assert AD.settle_postmerge(cfg) == []
+    _assert_closed(cfg, idea_id)
+    assert _waits(cfg, idea_id)
+
+
+def _uncommitted(root):
+    (root / REL).parent.mkdir(parents=True, exist_ok=True)
+    (root / REL).write_text(_result())
+
+
+def _other_branch(root):
+    _git(root, "checkout", "-q", "-b", "side")
+    _commit(root, REL, _result())
+    _git(root, "checkout", "-q", "main")
+
+
+def _other_campaign(root):
+    _commit(root, REL, _result(campaign="SPEC-0001-20261226-zzzz"))
+
+
+@pytest.mark.parametrize("place", [_uncommitted, _other_branch, _other_campaign])
+def test_a_passed_line_elsewhere_changes_nothing(env, tmp_path, place):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    place(root)
+    before = (_corpus(tmp_path), store.read_state(cfg, CID))
+    assert AD.settle_postmerge(cfg) == []
+    assert (_corpus(tmp_path), store.read_state(cfg, CID)) == before
+    assert not _waits(cfg, idea_id)
+
+
+def test_a_passed_line_only_on_origin_counts(env, tmp_path):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    _other_branch(root)
+    _git(root, "update-ref", "refs/remotes/origin/main", "side")
+    assert AD.settle_postmerge(cfg) == []
+    _assert_closed(cfg, idea_id, "origin/main")
+    assert _waits(cfg, idea_id)
+
+
+def test_a_git_error_leaves_the_record_for_the_next_tick(env, tmp_path, monkeypatch):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    _commit(root, REL, _result())
+    real = G.git
+
+    def timeout(repo, *args, **kw):
+        if args[0] == "show":
+            raise G.GitError(["git", "show"], 124, "timed out")
+        return real(repo, *args, **kw)
+
+    monkeypatch.setattr(G, "git", timeout)
+    assert AD.settle_postmerge(cfg) == []
+    assert "passed" not in _record(cfg) and _events(cfg, "finding") == []
+    monkeypatch.setattr(G, "git", real)
+    AD.settle_postmerge(cfg)
+    _assert_closed(cfg, idea_id)
+
+
+@pytest.mark.parametrize("patch", [
+    {"repo": {"base": "gone"}},                         # no such ref
+    {"repo": {"base": None}},
+    {"spec": {"rel_path": "docs/specs/0009-gone.md"}},  # no such file on base
+    {"spec": {}},
+    {"deferrals": {"idea_id": None}},                   # no check idea filed yet
+])
+def test_a_record_that_cannot_be_read_is_left_as_it_is(env, tmp_path, patch):
+    cfg, root, _idea_id = _check_world(env, tmp_path)
+    _commit(root, REL, _result())
+    st = store.read_state(cfg, CID)
+    for key, value in patch.items():
+        if key == "deferrals":
+            st[key] = [{**st[key][0], **value}]
+        else:
+            st[key] = {**st[key], **value} if value else value
+    store.write_state(cfg, CID, st)
+    before = (_corpus(tmp_path), store.read_state(cfg, CID))
+    assert AD.settle_postmerge(cfg) == []
+    assert (_corpus(tmp_path), store.read_state(cfg, CID)) == before
+
+
+def test_a_duplicated_id_is_a_failed_close(env, tmp_path):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    (tmp_path / "twin.org").write_text(
+        "#+TODO: IDEA INCUBATE | DROPPED RESEARCHED\n\n* IDEA another entry\n"
+        f":PROPERTIES:\n:ID:       {idea_id}\n:END:\n")
+    _commit(root, REL, _result())
+    before = _corpus(tmp_path)
+    assert AD.settle_postmerge(cfg) == []
+    assert _corpus(tmp_path) == before and not _record(cfg).get("closed")
+    assert "ambiguous" in _record(cfg)["close_error"]
+    assert [f["severity"] for f in _events(cfg, "finding")] == ["major"]
+
+
+def test_the_marker_is_checked_and_the_idea_closed_under_one_org_lock(env, tmp_path,
+                                                                     monkeypatch):
+    cfg, root, _idea_id = _check_world(env, tmp_path)
+    _commit(root, REL, _result())
+    real, free = OW.resolve_selector, []
+
+    def resolve(*args):
+        def probe():
+            free.append(OW._ORG_THREAD_LOCK.acquire(blocking=False))
+            if free[-1]:
+                OW._ORG_THREAD_LOCK.release()
+
+        other = threading.Thread(target=probe)
+        other.start()
+        waits.join(other)
+        return real(*args)
+
+    monkeypatch.setattr(OW, "resolve_selector", resolve)
+    AD.settle_postmerge(cfg)
+    assert free and not any(free) and _record(cfg)["closed"]
+
+
+def _live_campaign(cfg, idea_id, state):
+    other = "IDEA-check-20261227-live"
+    store.campaign_dir(cfg, other).mkdir(parents=True, exist_ok=True)
+    store.write_state(cfg, other, {"id": other, "kind": "idea", "project": "demo",
+                                   "state": state, "idea": {"id": idea_id}})
+
+
+@pytest.mark.parametrize("live", ["IMPLEMENTING", "PARKED"])
+def test_a_live_campaign_delays_the_close_but_not_the_wait(env, tmp_path, live):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    _live_campaign(cfg, idea_id, live)
+    _commit(root, REL, _result())
+    before = _corpus(tmp_path)
+    assert AD.settle_postmerge(cfg) == []
+    assert _corpus(tmp_path) == before and not _record(cfg).get("closed")
+    assert _record(cfg)["passed"]["ref"] == "main" and _waits(cfg, idea_id)
+    _commit(root, REL, SPEC)            # the stored mark is enough: git is not read again
+    _live_campaign(cfg, idea_id, "ABANDONED")
+    assert AD.settle_postmerge(cfg) == []
+    _assert_closed(cfg, idea_id)
+    assert _waits(cfg, idea_id)
+
+
+def test_a_reused_id_without_the_marker_is_not_written(env, tmp_path):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    ideas = tmp_path / "ideas.org"
+    ideas.write_text(ideas.read_text().replace(f"[postmerge {CID} AC2]", "something else"))
+    _commit(root, REL, _result())
+    before = _corpus(tmp_path)
+    assert AD.settle_postmerge(cfg) == []
+    assert _corpus(tmp_path) == before and _record(cfg)["closed"] is True
+    assert not _waits(cfg, idea_id)
+    assert "not closed" in _check_notes(cfg)[0]
+
+
+def test_a_removed_check_idea_is_settled_without_a_write(env, tmp_path):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    ideas = tmp_path / "ideas.org"
+    ideas.write_text("#+TODO: IDEA INCUBATE | RESEARCHED DROPPED\n")
+    _commit(root, REL, _result())
+    before = _corpus(tmp_path)
+    assert AD.settle_postmerge(cfg) == []
+    assert _corpus(tmp_path) == before and _record(cfg)["closed"] is True
+    assert _events(cfg, "finding") == [] and _waits(cfg, idea_id)
+
+
+@pytest.mark.parametrize("outcome", ["drop", "researched"])
+def test_an_idea_closed_by_hand_is_not_rewritten(env, tmp_path, outcome):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    EXPL.close_idea(cfg, idea_id, outcome, reason="my own reason")
+    _commit(root, REL, _result())
+    before = _corpus(tmp_path)
+    assert AD.settle_postmerge(cfg) == []
+    assert _corpus(tmp_path) == before and _record(cfg)["closed"] is True
+    assert _waits(cfg, idea_id)
+
+
+def _failing_write(monkeypatch, name="append_log", only=None):
+    """`close_idea` fails after the state change: the idea is left closed without its Log line
+    (`append_log`), or without `:CLOSE_REASON:` too (`set_property`)."""
+    real = getattr(EXPL, name)
+
+    def boom(cfg, target, *args, **kw):
+        if only in (None, target):
+            raise OSError("disk full")
+        return real(cfg, target, *args, **kw)
+
+    monkeypatch.setattr(EXPL, name, boom)
+    return lambda: monkeypatch.setattr(EXPL, name, real)
+
+
+@pytest.mark.parametrize("fails", ["append_log", "set_property"])
+def test_a_failed_close_is_reported_once_and_retried(env, tmp_path, monkeypatch, fails):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    _commit(root, REL, _result())
+    heal = _failing_write(monkeypatch, fails)
+    AD.settle_postmerge(cfg)
+    AD.settle_postmerge(cfg)
+    [finding] = _events(cfg, "finding")
+    assert (finding["severity"], finding["gate"]) == ("major", "bookkeeping")
+    assert _record(cfg)["close_error"] == "disk full" and not _record(cfg).get("closed")
+    assert _idea(cfg, idea_id).state == "RESEARCHED" and _waits(cfg, idea_id)
+    assert _log(tmp_path) == 0
+    heal()
+    assert AD.settle_postmerge(cfg) == []
+    _assert_closed(cfg, idea_id)
+    assert _log(tmp_path) == 1
+
+
+@pytest.mark.parametrize("outcome", ["drop", "researched"])
+def test_a_retry_keeps_a_close_made_by_hand_in_between(env, tmp_path, monkeypatch, outcome):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    _commit(root, REL, _result())
+
+    def boom(*a, **kw):
+        raise OSError("disk full")
+
+    real = EXPL.close_idea
+    monkeypatch.setattr(EXPL, "close_idea", boom)
+    AD.settle_postmerge(cfg)
+    assert _idea(cfg, idea_id).state == "INCUBATE"
+    real(cfg, idea_id, outcome, reason="my own reason")
+    monkeypatch.setattr(EXPL, "close_idea", real)
+    before = _corpus(tmp_path)
+    assert AD.settle_postmerge(cfg) == []
+    assert _corpus(tmp_path) == before and _record(cfg)["closed"] is True
+
+
+def _second_check(cfg, root, tmp_path):
+    """Another MERGED campaign of the same spec with its own check idea and passed line."""
+    other = "SPEC-0001-20261226-zzzz"
+    st = store.read_state(cfg, CID)
+    store.campaign_dir(cfg, other).mkdir(parents=True)
+    store.write_state(cfg, other, {**st, "id": other,
+                                   "deferrals": [{**st["deferrals"][0], "idea_id": None}]})
+    assert AD.settle_followups(cfg) == []
+    lines = [PM.render_line("AC2", c, "watch", state="passed", date="2026-12-27",
+                            evidence="run 12") for c in (CID, other)]
+    _commit(root, REL, PM.rewrite_section(SPEC, set(), lines))
+    return other
+
+
+@pytest.mark.parametrize("failing", ["close", "read"])
+def test_one_campaigns_failure_does_not_stop_the_other_checks(env, tmp_path, monkeypatch,
+                                                              failing):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    other = _second_check(cfg, root, tmp_path)
+    other_idea = _record(cfg, other)["idea_id"]
+    if failing == "close":
+        _failing_write(monkeypatch, only=other_idea)
+    else:
+        real = AD._find_passed
+
+        def find(state, records, cache):
+            if state["id"] == other:
+                raise KeyError("broken record")
+            return real(state, records, cache)
+
+        monkeypatch.setattr(AD, "_find_passed", find)
+    errors = AD.settle_postmerge(cfg)
+    assert [c for c, _e in errors] == ([] if failing == "close" else [other])
+    _assert_closed(cfg, idea_id)
+    assert not _record(cfg, other).get("closed")
+
+
+@pytest.mark.parametrize("recorded", ["between ticks", "before the first tick"])
+def test_the_tick_releases_a_waiting_item_when_the_result_is_there(env, tmp_path, recorded):
+    cfg, root, idea_id = _check_world(env, tmp_path)
+    waiter = "MERGE-20261227-wait"
+    store.campaign_dir(cfg, waiter).mkdir(parents=True)
+    store.write_state(cfg, waiter, {
+        "id": waiter, "kind": "merge", "project": "demo", "state": "QUEUED",
+        "repo": {"root": str(root), "base": "main", "branch": "nw/c1"},
+        "after": [{"ref": idea_id, "kind": "idea"}]})
+    if recorded == "between ticks":
+        Q.tick(cfg, admit=False)
+        assert store.read_state(cfg, waiter)["backlog"]["ready"] is False
+    _commit(root, REL, _result())
+    Q.tick(cfg, admit=False)
+    backlog = store.read_state(cfg, waiter)["backlog"]
+    assert backlog["ready"] is True and backlog["blocked_by"] == []
+    _assert_closed(cfg, idea_id)
+
+
+@pytest.mark.parametrize("raised", [True, False])
+def test_the_tick_journals_a_settle_failure_and_goes_on(env, tmp_path, monkeypatch, raised):
+    cfg, _root, _idea_id = _check_world(env, tmp_path)
+
+    def settle(_cfg):
+        if raised:
+            raise RuntimeError("boom")
+        return [(CID, "boom")]
+
+    seen = []
+    monkeypatch.setattr(AD, "settle_postmerge", settle)
+    monkeypatch.setattr(Q, "resolve_dependency_conflicts", lambda *a: seen.append(True))
+    monkeypatch.setattr(Q, "journal", lambda _c, kind, **f: seen.append((kind, f)))
+    Q.tick(cfg, admit=False)
+    [(_kind, fields)] = [s for s in seen if s is not True and s[0] == "postmerge_settle_failed"]
+    assert "boom" in fields["error"] and True in seen

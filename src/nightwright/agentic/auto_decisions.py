@@ -439,6 +439,123 @@ def settle_followups(cfg) -> list[tuple[str, str]]:
     return errors
 
 
+# ---- passed results (SPEC-0810) ---------------------------------------------------------------
+
+def _unsettled(record: dict) -> bool:
+    return bool(record.get("idea_id")) and not record.get("closed")
+
+
+def _find_passed(state: dict, records: list, cache: dict) -> bool:
+    """Put `passed: {date, ref}` on each unsettled record whose `passed` line is committed on the
+    base branch, local or `origin`'s; True when one was added. The checkout's file is not read and
+    nothing is fetched. `cache` holds one read per repository, ref and path for the pass."""
+    repo = state.get("repo") or {}
+    root, base = repo.get("root"), repo.get("base")
+    rel = (state.get("spec") or {}).get("rel_path")
+    if not (root and base and rel):
+        return False
+    found = False
+    for ref, name in ((f"refs/heads/{base}", base),
+                      (f"refs/remotes/origin/{base}", f"origin/{base}")):
+        waiting = {r["key"]: r for r in records if _unsettled(r) and not r.get("passed")}
+        if not waiting:
+            break
+        key = (root, ref, rel)
+        if key not in cache:
+            try:
+                got = git.git(root, "show", f"{ref}:{rel}", check=False)
+                cache[key] = got.stdout if got.returncode == 0 else ""
+            except (git.GitError, OSError, ValueError):
+                cache[key] = ""                     # the next tick reads again
+        for e in PM.entries(cache[key]):
+            if e["state"] == "passed" and e["campaign"] == state["id"] and e["key"] in waiting:
+                waiting[e["key"]]["passed"] = {"date": e["date"], "ref": name}
+                found = True
+    return found
+
+
+def _close_check_idea(cfg, state: dict, record: dict) -> str | None:
+    """Close the check idea of a passed record. None while the idea's own campaign is live (a
+    later tick closes it), else what was done. Only an idea whose heading carries the record's
+    marker is written: ids can be reused."""
+    from .. import explore as EXPL
+    from .. import org as ORG
+    from .. import org_write as OW
+
+    idea_id, passed = record["idea_id"], record["passed"]
+    marker = f"[postmerge {state['id']} {record['key']}]"
+    spec_id = state.get("spec_id") or (state.get("spec") or {}).get("id")
+    reason = " ".join(
+        f"post-merge check {record['key']} of {spec_id} passed {passed['date']}: "
+        f"{state['spec']['rel_path']}, section \"{PM.HEADING}\", on {passed['ref']}".split())
+    other = f"{idea_id} not closed: no idea with this id carries {marker}"
+    with OW.org_write_lock(cfg):                    # the entry checked is the entry written
+        ORG.invalidate_tasks_cache()
+        try:
+            task = OW.resolve_selector(cfg, idea_id)        # the entry `close_idea` would write
+        except ValueError:
+            if any(t.id == idea_id for t in ORG.load_tasks(cfg)):
+                raise                                       # a duplicated id: a failed close
+            return other                                    # no such idea
+        if task.id != idea_id or marker not in (task.heading or ""):
+            return other
+        if store.list_campaigns(cfg, idea_id=idea_id):
+            return None
+        is_open = task.is_idea and task.state in EXPL._idea_vocabulary(cfg)[0]
+        # what a failed attempt leaves; any other closed idea was closed by someone else
+        half = bool(record.get("close_error")) and task.state == "RESEARCHED" \
+            and (task.properties.get("CLOSE_REASON") or "") in ("", reason)
+        if not (is_open or half):
+            return f"{idea_id} left as it is ({task.state})"
+        EXPL.close_idea(cfg, idea_id, "researched", reason=reason)
+    return f"{idea_id} closed as RESEARCHED"
+
+
+def settle_postmerge(cfg) -> list[tuple[str, str]]:
+    """The tick's reading of results (SPEC-0810): mark the records of MERGED campaigns whose check
+    passed on the base branch, then close their ideas. The mark is saved first: the wait rule
+    reads it. One campaign's error never stops the others; returns `(campaign, error)` pairs."""
+    errors: list = []
+    cache: dict = {}
+    for st in store.list_campaigns(cfg, include_terminal=True, state="MERGED"):
+        if not any(map(_unsettled, st.get("deferrals") or [])):
+            continue
+        cid = st["id"]
+        try:
+            with store.item_lock(cfg, cid):
+                st = store.read_state(cfg, cid)
+                records = st.get("deferrals") or []
+                if _find_passed(st, records, cache):
+                    _save(cfg, st, records)
+                events: list = []
+                for r in records:
+                    if not (_unsettled(r) and r.get("passed")):
+                        continue
+                    try:
+                        done = _close_check_idea(cfg, st, r)
+                    except Exception as e:      # noqa: BLE001 — retried by the next tick
+                        detail = str(e) or type(e).__name__
+                        if not r.get("close_error"):
+                            events.append(("finding", {
+                                "persona": "close", "severity": "major", "gate": "bookkeeping",
+                                "title": f"post-merge check idea {r['idea_id']} not closed",
+                                "detail": detail, "files": []}))
+                        r["close_error"] = detail
+                        continue
+                    if done:
+                        r["closed"] = True
+                        r.pop("close_error", None)
+                        events.append(("note", {
+                            "text": f"post-merge check {r['key']} passed: {done}"}))
+                if events:
+                    _save(cfg, st, records)
+                for etype, payload in events:
+                    store.append_event(cfg, cid, etype, payload)
+        except Exception as e:                  # noqa: BLE001 — the others are still read
+            errors.append((cid, f"{type(e).__name__}: {e}"))
+    return errors
+
+
 def show_lines(cfg, state: dict) -> list[str]:
     """What `nw campaign show` prints: the setting, config problems and each record."""
     settings, problems = effective(cfg, state.get("project"))
