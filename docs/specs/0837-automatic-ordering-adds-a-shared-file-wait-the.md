@@ -2,9 +2,10 @@
 id: SPEC-0837
 title: "A wait added by automatic ordering is not reported as unneeded, and a removed one is not re-added without a new shared file"
 short_title: "No add and remove loop for waits"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2031
 parent: SPEC-0651
 kind: feature
