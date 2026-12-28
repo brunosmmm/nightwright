@@ -19,7 +19,8 @@ tags: [specs, agents, prompts]
 conformance reviewer write, check and correct pictures, but only in a project whose system map says `pictures: true`
 (`system_map.pictures_on`, `src/nightwright/system_map.py`). It kept this off by default so that the test of how often a
 picture needs correction could be repeated first. That test is its post-merge criterion AC8 (at least 8 of the first 10 specs
-with pictures need no correction after review), which is `pending` when this spec is written.
+with pictures need no correction after review), which is `pending` when this spec is written. The human has decided that
+this spec is built without waiting for it.
 
 A project that keeps a map has to know about the extra key to get pictures.
 
@@ -33,7 +34,7 @@ picture: none
 **Goals**
 - A project with a system map gets the picture notes without setting anything.
 - `pictures: false` turns them off.
-- The default changes only after the repeated test is recorded as passed.
+- The default changes now, without waiting for the repeated test (IDEA-1912).
 
 **Non-goals**
 - Running or recording SPEC-0791's post-merge check (IDEA-1912).
@@ -47,17 +48,11 @@ picture: none
 Pictures are on for every project with a system map unless its `_map.yaml` says `pictures: false`. This replaces one part of
 SPEC-0791's decision, "off by default". The rest of SPEC-0791 stands, so this spec does not supersede it and does not edit it.
 
-This is built only when SPEC-0791's AC8 is recorded as `passed`. While it is `pending` or `failed`, nothing changes.
+This is built now. It does not wait for SPEC-0791's AC8 (the repeated picture test, IDEA-1912): the human decided that this
+change must not be held back by a follow-up idea. The test still runs on its own; if it later records `failed`, a new spec
+turns the default back off.
 
 ## Design
-
-### Before building
-
-The implementer first reads the `AC8` line under `## Post-merge checks` in
-`docs/specs/0791-pictures-in-specs-step-4-agents-write-check-and.md`, in its worktree. The line must read
-`- AC8 — passed <date> — …`. If it reads `pending` or `failed`, or is missing, the implementer changes no file and reports
-`blocked`, quoting the line. `depends_on` does not cover this: SPEC-0791 is `done` while the check is still pending. The
-implementer does not record the result itself.
 
 ### The default
 
@@ -94,7 +89,6 @@ nightwright's own `_map.yaml` keeps its `pictures: true` line. No part is added 
 
 ## Acceptance criteria
 
-- [ ] The `AC8` line under `## Post-merge checks` in SPEC-0791 reads `passed` in the tree this change is built on.
 - [ ] `pictures_on` is true for a map whose `_map.yaml` has no `pictures` key or has `true`. It is false for no map, `false`,
       a non-boolean value, an empty value and a `_map.yaml` that is unreadable or not YAML.
 - [ ] A missing key is no map format problem; a non-boolean or empty value still is one.
@@ -117,15 +111,14 @@ nightwright's own `_map.yaml` keeps its `pictures: true` line. No part is added 
     give none; `picture_rules.md` states the limits.
   - `tests/test_skills.py`: `test_explore_skill_describes_the_sketch_and_its_example_is_valid` checks the new condition.
   - `python3 tools/test_tiers.py --check` exits 0.
-- **Manual verification:** `grep -n "AC8 — passed" docs/specs/0791-pictures-in-specs-step-4-agents-write-check-and.md` finds
-  the line under `## Post-merge checks` before any file is changed.
+- **Manual verification:** none beyond the automated tests.
 - **Regression guard:** `tests/test_agentic_personas.py`, `tests/test_agentic_spec_review.py`,
   `tests/test_agentic_spec_writer.py` and `tests/test_pictures.py` pass, and the project's gates pass.
 
 ## Rollout / migration
 
-No data moves. Build this after SPEC-0791's AC8 is recorded as passed (IDEA-1912 runs that check). A campaign started earlier
-stops as `blocked` and can be resumed once the line reads `passed`.
+No data moves. This is built without waiting for SPEC-0791's AC8 (IDEA-1912); an earlier `blocked` stop on that line no
+longer applies.
 
 After merge, every project with a map and no `pictures` key gets the notes on its next run. A project that does not want them
 adds `pictures: false`. An older `nw` keeps the old default.
