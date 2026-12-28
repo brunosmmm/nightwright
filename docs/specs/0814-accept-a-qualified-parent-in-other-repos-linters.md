@@ -2,9 +2,10 @@
 id: SPEC-0814
 title: No other project has a spec linter to widen for a qualified parent
 short_title: "Qualified parent in other repos"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1971
 parent: none
 kind: feature
