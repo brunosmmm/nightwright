@@ -52,7 +52,8 @@ skill is global; it is the outbound close-the-loop playbook. This skill stays th
 - **Clock every session** (SPEC-0060/0062): a `CLOCK-IN` with no matching `CLOCK-OUT` left at
   the end of a session is a bug in your own bookkeeping — always close it before stopping.
 - **Never** `nw spec generate` on outbound ids; never invent org tasks / a nightwright ledger here.
-  Do not use `nw spec verify` on outbound ids — `/nw-verify` Procedure B is file-based.
+  `nw spec verify <OUTBOUND-ID>` checks the mechanical part only; `/nw-verify` Procedure B
+  adds the judgment.
 - **Outcome bar (SPEC-0048):** keep at least one outcome-shaped AC (“I can …”) or `outcome:`
   on the portable file when you edit it.
 - **Never** silently diverge from Design — edit the portable spec (or record the deviation

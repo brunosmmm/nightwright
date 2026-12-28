@@ -38,7 +38,8 @@ nw queue conductor-launch [--runner cursor] / steward-launch PROJECT
 nw queue backend --host|--all cursor --yes   in-flight switch (next spawn; no SIGTERM)
 implement            you or the agent
 /nw-verify           Cursor: post-hoc DoD audit (global) — internal: `nw spec verify`;
-                     outbound portable: audit the file in the target repo
+                     outbound portable: audit the file in the target repo (`nw spec verify`
+                     also accepts outbound ids)
 /nw-rework           redesign (supersede) or extend incomplete epic
 /nw-export           only if outbound → another repo
 ```
@@ -241,7 +242,7 @@ nw skills list
 | `nw-rework` | Linked spec wrong → supersede; incomplete epic → scaffold children |
 | `nw-export` | Outbound spec → target repo |
 | `nw-implement-spec` | In the **target** repo: implement an exported portable spec (AC + Test plan + `status`) |
-| `nw-verify` | Post-hoc Definition-of-Done audit (internal `nw spec verify`, or an outbound portable in place) |
+| `nw-verify` | Post-hoc Definition-of-Done audit (internal `nw spec verify`, or an outbound portable in place; `nw spec verify` also accepts outbound ids) |
 | `nw-conduct` | Become the conductor: watch the queue's event stream and resolve parks and failures |
 | `nw-steward` | Become a project's steward: answer the conductor's questions over the mailbox |
 | `nw-sheet-sync` | Sync ideas against a project's external triage sheet |

@@ -2,7 +2,7 @@
 id: SPEC-0850
 title: The Get started guide works exactly as written
 short_title: "Get started works as written"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -170,29 +170,29 @@ that change code), and points to the guide.
 
 ## Acceptance criteria
 
-- [ ] In an isolated home, the guide's commands and file contents, used in order, succeed
+- [x] In an isolated home, the guide's commands and file contents, used in order, succeed
       (`nw doctor` may report findings) up to and including `nw queue add ACME-0001` (a dry run) and
       `nw queue add ACME-0001 --yes`, and after the guide's commit and push, `origin/main` holds
       `.nw/project.yaml` with the guide's gate and the exported spec.
-- [ ] A new idea of an outside project with no epic is promoted by `nw spec new --from-idea` and
+- [x] A new idea of an outside project with no epic is promoted by `nw spec new --from-idea` and
       `nw spec reserve --specs-dir DIR --from-idea`, and queued by `nw queue add`, with no epic
       refusal or warning.
       The spec has `parent: none` and the idea gets no `:EPIC:`.
-- [ ] The same idea in nightwright's own project is still refused, as is an outside idea with an
+- [x] The same idea in nightwright's own project is still refused, as is an outside idea with an
       unknown or conflicting epic, and `nw spec reserve --from-idea` without `--specs-dir` for an
       outside idea with no epic.
-- [ ] `nw links check` reports no `missing_epic` for an outside project, and still reports it for
+- [x] `nw links check` reports no `missing_epic` for an outside project, and still reports it for
       nightwright's own.
-- [ ] A spec scaffolded from either template has no `# milestone: "M?` line, and the guide's
+- [x] A spec scaffolded from either template has no `# milestone: "M?` line, and the guide's
       finished spec passes `nw spec lint` with status `accepted`.
-- [ ] `nw spec verify ACME-0001` audits the copy in the project's repo, or the outbox copy when
+- [x] `nw spec verify ACME-0001` audits the copy in the project's repo, or the outbox copy when
       there is none, and `--strict` exits 1 when a mechanical check fails.
-- [ ] The guide and the README both show `nw dashboard install` and `nw serve --dashboard`, state
+- [x] The guide and the README both show `nw dashboard install` and `nw serve --dashboard`, state
       that the agents that change code run with `bypassPermissions` by default and how to change it,
       and describe the conductor as optional with `agentic.conductor.prices` needed to launch it.
-- [ ] The guide says that `nw doctor` reports `agentic.prices` until prices are set, and that this
+- [x] The guide says that `nw doctor` reports `agentic.prices` until prices are set, and that this
       matters only for launching the conductor or a steward.
-- [ ] The test fails when the guide gains a command that is neither run nor listed, or the README's
+- [x] The test fails when the guide gains a command that is neither run nor listed, or the README's
       install section gains an `nw` command that the guide and the list lack.
 
 ## Test plan
@@ -215,10 +215,51 @@ that change code), and points to the guide.
 - **Regression guard:** the named test files and the project's gates pass, and
   `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q tests/test_get_started_guide_e2e.py tests/test_queue_add_links.py
+tests/test_links_check.py tests/test_verify.py tests/test_docs_readme_front_door.py` passed, as did
+the product docs tests (`test_docs_product_reference`, `_guides`, `_ia`, `test_docs_two_pillars`).
+`python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests
+were left to gating.
+
+- AC1: `tests/test_get_started_guide_e2e.py::test_the_guide_works_as_written`
+- AC2: `tests/test_queue_add_links.py::test_an_outside_idea_needs_no_epic`
+- AC3: `tests/test_queue_add_links.py::test_an_own_idea_without_an_epic_is_still_refused`,
+  `::test_a_new_idea_without_an_epic_is_refused_and_unchanged`,
+  `::test_an_outside_idea_with_a_bad_epic_is_still_refused`,
+  `::test_a_reserve_without_a_specs_dir_is_nightwrights_own`
+- AC4: `tests/test_links_check.py::test_missing_epic_by_project`
+- AC5: `tests/test_get_started_guide_e2e.py::test_the_guide_works_as_written`
+- AC6: `tests/test_verify.py::test_verify_outbound_audits_the_copy_in_the_repo`,
+  `::test_verify_outbound_falls_back_to_the_outbox_copy`, `::test_cli_verify_outbound_strict`,
+  `::test_verify_unknown_outbound_id_is_named`
+- AC7: `tests/test_get_started_guide_e2e.py::test_both_pages_state_permissions_dashboard_and_conductor`
+- AC8: `tests/test_get_started_guide_e2e.py::test_the_guide_explains_the_doctor_prices_finding`
+- AC9: `tests/test_get_started_guide_e2e.py::test_a_command_neither_run_nor_listed_is_reported`,
+  `::test_the_readme_install_section_follows_the_guide`
+
 ## Rollout / migration
 
 One change, no data migration. Specs already scaffolded keep their milestone comment; deleting that
 line clears the lint error.
+
+### As shipped
+
+- The guide test sets `NW_AGENTIC_RUNNER=fake` as well: `NW_AGENTIC_FAKE_SCRIPT` alone does not
+  select the fake runner. Besides the list of commands that cannot run, it keeps the list of the
+  commands it runs, so that a new command is in neither and fails.
+- The guide's criterion starts with "I can", so that `nw spec lint` and `nw spec export` do not warn
+  about a missing outcome. `nw spec lint` still warns that there is no `## Design` section.
+- The guide adds `mkdir -p ~/.config/nightwright ~/org`, and commits the config together with the
+  spec at the end of step 3.
+- To stay within SPEC-0147's 120 lines, the README's install section is compact and some README
+  paragraphs are rewrapped. The lines `nw snapshot` (the retention note still names it), `nw
+  profiles list` and the quick tour's `nw queue conductor-launch` are gone, as are `uv run nw
+  --help` and the notes on `nw_checkout`, the default `org_ideas_file` and Cursor's price table.
+- `tests/test_links_check.py::test_project_named_only_by_an_idea` relied on `missing_epic` for an
+  outside project. Its idea now names an unknown epic, which is still a finding.
+- `test_verify_outbound_refused` is replaced, as the Test plan says.
 
 ## Split remainders
 
@@ -226,11 +267,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

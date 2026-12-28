@@ -1,10 +1,9 @@
 # nightwright
 
-**nightwright** (CLI `nw`) runs a spec-first, agentic development pipeline. Ideas become
-governing specs. Accepted specs are written, implemented, gated, reviewed and merged by
-headless Claude or Cursor personas on a deterministic queue, and a human is pulled in only when
-the queue parks something. The same CLI also does **passive time tracking**. This repo is
-built with nightwright itself: read [`AGENTS.md`](AGENTS.md) before changing anything.
+**nightwright** (CLI `nw`) runs a spec-first, agentic development pipeline. Ideas become governing specs. Accepted
+specs are written, implemented, gated, reviewed and merged by headless Claude or Cursor personas on a deterministic
+queue, and a human is pulled in only when the queue parks something. The same CLI also does **passive time
+tracking**. This repo is built with nightwright itself: read [`AGENTS.md`](AGENTS.md) before changing anything.
 
 ## How work flows
 
@@ -34,36 +33,42 @@ nw idea   nw spec new    nw queue add → one campaign per spec or idea
    (`balanced`, `frugal`, `thorough`) ship as package YAML; `<config_dir>/profiles/` and
    `<repo>/.nw/profiles/` layer over them. The spec reviewer rates size (`xs`..`xl`) and tone
    (`cost-effective`, `high-end`, `critical`), and a size x tone matrix picks the profile.
-6. **Coordination.** A **conductor** session watches the queue's event stream and resolves
-   parks, failures and merges from a decision table. A **steward** per project answers its
-   questions. They talk over a file **mailbox** (`<data_dir>/agentic/mailbox/`); decisions
-   that need a human become **escalations**.
+6. **Coordination.** A **conductor** session watches the queue's event stream and resolves parks, failures and merges
+   from a decision table. A **steward** per project answers its questions. They talk over a file **mailbox**
+   (`<data_dir>/agentic/mailbox/`); decisions that need a human become **escalations**.
 
-**Remote workers** ship gate dispatch, persona dispatch, and `nw gate` for a campaign-less run.
-`nw worker` is the job runner and `nw workers` is the registry. Still open is federation: a project host
-running its own queue. A declarative pipeline definition is planned.
+**Remote workers** ship gate dispatch, persona dispatch, and `nw gate` for a campaign-less run. `nw worker` is the
+job runner and `nw workers` is the registry. Still open is federation: a project host running its own queue. A
+declarative pipeline definition is planned.
 
 ## Install and start working
 
-Needs git, [uv](https://docs.astral.sh/uv/) and the `claude` CLI. Optional: `cursor-agent`
-(`cursor-agent login`) for the Cursor backend. `gh` if a project merges by PR.
+Needs git, [uv](https://docs.astral.sh/uv/) and the `claude` CLI; `gh` if a project merges by PR; `cursor-agent`
+(`cursor-agent login`) only for the Cursor backend. [Get started](docs/product/guides/get-started.md) has every step.
 
+The agents that change your code (such as the implementer) run with `permission_mode: bypassPermissions` by
+default, so they can run any command as your user without asking. `agents.permission_mode` in `.nw/project.yaml`
+accepts `dontAsk` or `acceptEdits` for them instead. Reviewers are read-only and do not use this setting.
 ```bash
 git clone https://github.com/brunosmmm/nightwright.git && cd nightwright   # or git@github.com:brunosmmm/nightwright.git
-uv sync && uv run nw --help           # lists idea / spec / queue / report …
-uv tool install --editable .          # `nw` on PATH (`uv tool update-shell` if it is not)
-nw skills install && nw completion install --shell fish   # skills -> ~/.claude/skills; shell: fish/bash/zsh
-nw projects add Acme --repo ~/src/acme --yes && nw projects init Acme --yes
-nw doctor --fix-hints                 # read-only install check; prints the fix for each finding
-nw queue conductor-launch             # then `nw queue steward-launch Acme` in a second terminal
+uv sync && uv tool install --editable .   # `nw` on PATH (else `uv tool update-shell`); `git pull` updates it
+nw doctor --fix-hints                     # read-only install check; prints the fix for each finding
+mkdir -p ~/.config/nightwright ~/org      # then create ~/.config/nightwright/config.yaml:
 ```
-
-Before launching, create `~/.config/nightwright/config.yaml` with at least `timezone:` and
-`agentic.conductor.prices` (Claude prefixes, e.g. `claude-: {input: 3, output: 15}`; Cursor
-launches skip the USD table). Ideas go to `org_ideas_file` (default `~/work/org/ai/ideas.org`).
-Data lives in `~/.local/share/nightwright/`; `NW_CONFIG_DIR` / `NW_DATA_DIR` override both.
-Install **editable** so `git pull` updates skills and specs (else set `nw_checkout:`). Coming
-from `wt`? Run `nw migrate-from-wt` once. Next: [Get started](docs/product/guides/get-started.md).
+```yaml
+org_files: [~/org]
+org_ideas_file: ~/org/ideas.org
+timezone: Europe/Lisbon
+```
+```bash
+nw projects add Acme --repo ~/src/acme --yes && nw projects init Acme --yes   # then set your tests in .nw/project.yaml
+nw dashboard install                      # http://127.0.0.1:8791 (systemd); or run in a terminal:
+nw serve --dashboard
+nw skills install && nw completion install --shell fish   # skills -> ~/.claude/skills; fish/bash/zsh
+nw queue conductor-launch                 # optional; then `nw queue steward-launch Acme` in a second terminal
+```
+The conductor and steward are optional; launching either needs `agentic.conductor.prices` (e.g.
+`claude-: {input: 3, output: 15}`). Data: `~/.local/share/nightwright/` (`NW_DATA_DIR`, `NW_CONFIG_DIR`). From `wt`: `nw migrate-from-wt`.
 
 ## Quick tour
 
@@ -78,20 +83,17 @@ nw queue watch                          # live dashboard (`list`, `backlog`, `ga
 nw campaign show CAMPAIGN               # state + recent ledger events
 nw queue resume CAMPAIGN                # continue a parked campaign
 nw queue merge my-branch --yes          # rebase + re-gate + ff-merge a local branch
-nw profiles list                        # then `show NAME` or `check`
-nw queue conductor-launch               # /nw-conduct (`--runner cursor` opt-in); `steward-launch PROJECT`
 nw escalations list                     # `answer ID` wakes the conductor; also `nw mailbox`
 nw tui                                  # ideas desk; --tab queue|events|mailbox, --campaign ID
 ```
 
 ## Agent skills
 
-`nw skills install` links the playbooks in [`skills/`](skills/) into Claude Code / Cursor.
-`/nw-orient` is the bootstrap; load it first. `/nw-conduct` and `/nw-steward` turn a session
-into the conductor or a project steward. `/nw-capture`, `/nw-seed` and `/nw-related` record
-ideas; `/nw-explore` enriches one; `/nw-new-work` and `/nw-rework` make or supersede a spec;
-`/nw-verify` audits a claimed-done spec. `/nw-generate`, `/nw-export`, `/nw-implement-spec`
-and `/nw-sheet-sync` cover org tasks, outbound specs for other repos and external backlogs.
+`nw skills install` links the playbooks in [`skills/`](skills/) into Claude Code / Cursor. `/nw-orient` is the
+bootstrap; load it first. `/nw-conduct` and `/nw-steward` turn a session into the conductor or a project steward.
+`/nw-capture`, `/nw-seed` and `/nw-related` record ideas; `/nw-explore` enriches one; `/nw-new-work` and
+`/nw-rework` make or supersede a spec; `/nw-verify` audits a claimed-done spec. `/nw-generate`, `/nw-export`,
+`/nw-implement-spec` and `/nw-sheet-sync` cover org tasks, outbound specs for other repos and external backlogs.
 
 ## Passive time tracking
 
@@ -101,7 +103,6 @@ Hours per topic come from Claude Code / Cursor transcripts and Outlook meetings,
 nw                          # today + this-week dashboard
 nw report --week
 nw topics --unmapped        # topics that still need a mapping
-nw snapshot                 # archive past days to history.jsonl
 ```
 
 > **Retention:** Claude Code deletes old transcripts. Run `nw snapshot` regularly (and prefer
@@ -109,10 +110,9 @@ nw snapshot                 # archive past days to history.jsonl
 
 ## Docs and contributing
 
-- Product site (MkDocs Material) in [`docs/product/`](docs/product/): `scripts/docs-serve.sh`
-  or `uv run mkdocs serve`. Start at [Get started](docs/product/guides/get-started.md), then
-  [the loop](docs/product/loop/index.md), [agentic reference](docs/product/capabilities/agentic.md)
-  and [commands](docs/product/reference/index.md).
+- Product site (MkDocs Material) in [`docs/product/`](docs/product/): `scripts/docs-serve.sh` or `uv run mkdocs
+  serve`. Start at [Get started](docs/product/guides/get-started.md), then [the loop](docs/product/loop/index.md),
+  [agentic reference](docs/product/capabilities/agentic.md) and [commands](docs/product/reference/index.md).
 - Cheatsheet [`docs/WORKFLOW.md`](docs/WORKFLOW.md); spec governance [`docs/README.md`](docs/README.md),
   [`docs/specs/SCHEMA.md`](docs/specs/SCHEMA.md), [`docs/LEDGER.md`](docs/LEDGER.md).
 - Spec-first contract and Definition of Done: [`AGENTS.md`](AGENTS.md); docs notes in

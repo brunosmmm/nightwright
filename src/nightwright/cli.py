@@ -2718,13 +2718,14 @@ def spec_reviews_cmd(cfg, verdict, as_json):
               help="audit this copy of the spec, e.g. one in a worktree (SPEC-0637)")
 @click.pass_obj
 def spec_verify_cmd(cfg, spec_id, as_json, strict, file_):
-    """Post-hoc Definition-of-Done audit for an internal SPEC-NNNN (SPEC-0117).
+    """Post-hoc Definition-of-Done audit of a spec (SPEC-0117).
 
     Mechanical checks only (AC boxes, Test plan present, epic children/Breakdown). Does not
-    mutate status. The global /nw-verify skill uses this for internal specs; outbound
-    portables are audited by that skill's Procedure B (no CLI). Outbound ids refused here.
+    mutate status. An outbound PROJ-NNNN is audited on the copy in the project's repo, or on the
+    outbox copy when there is none (SPEC-0850); the judgment items stay with the /nw-verify skill.
 
     \b
+    nw spec verify ACME-0001
     nw spec verify SPEC-0117
     nw spec verify SPEC-0117 --json
     nw spec verify SPEC-0117 --strict

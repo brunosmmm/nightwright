@@ -121,10 +121,55 @@ def test_verify_epic_children_with_rejected(cfg_specs, epic_status, children, wa
     assert message in check.values()
 
 
-def test_verify_outbound_refused(cfg_specs):
+def _outbound(cfg, tmp_path, *, repo_ac="[ ]", outbox_ac="[x]"):
+    """An outbox `ACME-0001` and its copy in the project's repo, told apart by the criterion."""
+    repo_copy = tmp_path / "acme" / "docs" / "specs" / "ACME-0001-t.md"
+    outbox = Path(cfg["data_dir"]) / "outbox" / "acme" / "ACME-0001-t.md"
+    for path, box in ((repo_copy, repo_ac), (outbox, outbox_ac)):
+        path.parent.mkdir(parents=True)
+        path.write_text("---\nid: ACME-0001\nstatus: done\n"
+                        f"target_spec_path: {repo_copy}\n---\n\n"
+                        f"## Acceptance criteria\n- {box} a\n## Test plan\nt\n")
+    return repo_copy, outbox
+
+
+def test_verify_outbound_audits_the_copy_in_the_repo(cfg_specs, tmp_path):
     cfg, _ = cfg_specs
-    with pytest.raises(ValueError, match="outbound|/nw-verify"):
+    repo_copy, _outbox = _outbound(cfg, tmp_path)
+    report = verify_spec(cfg, "ACME-0001")
+    assert report["schema"] == "nw.spec.verify.v1" and report["id"] == "ACME-0001"
+    assert report["path"] == str(repo_copy) and report["ok"] is False
+
+
+@pytest.mark.parametrize("gone", ["file", "line"])
+def test_verify_outbound_falls_back_to_the_outbox_copy(cfg_specs, tmp_path, gone):
+    cfg, _ = cfg_specs
+    repo_copy, outbox = _outbound(cfg, tmp_path)
+    if gone == "file":
+        repo_copy.unlink()
+    else:                                                       # never exported
+        outbox.write_text(outbox.read_text().replace(f"target_spec_path: {repo_copy}\n", ""))
+    report = verify_spec(cfg, "ACME-0001")
+    assert report["path"] == str(outbox) and report["ok"] is True
+
+
+def test_verify_unknown_outbound_id_is_named(cfg_specs, monkeypatch):
+    cfg, _ = cfg_specs
+    with pytest.raises(ValueError, match="EXAMPLE-0001"):
         verify_spec(cfg, "EXAMPLE-0001")
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    r = CliRunner().invoke(cli, ["spec", "verify", "EXAMPLE-0001"])
+    assert r.exit_code == 1 and "EXAMPLE-0001" in r.output, r.output
+
+
+@pytest.mark.parametrize("repo_ac, code", [("[ ]", 1), ("[x]", 0)])
+def test_cli_verify_outbound_strict(cfg_specs, monkeypatch, tmp_path, repo_ac, code):
+    cfg, _ = cfg_specs
+    _outbound(cfg, tmp_path, repo_ac=repo_ac)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    assert CliRunner().invoke(cli, ["spec", "verify", "ACME-0001"]).exit_code == 0
+    r = CliRunner().invoke(cli, ["spec", "verify", "ACME-0001", "--strict"])
+    assert r.exit_code == code, r.output
 
 
 def test_cli_verify_json_and_strict(cfg_specs, monkeypatch):

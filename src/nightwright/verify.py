@@ -1,4 +1,4 @@
-"""Post-hoc Definition-of-Done verification for internal specs (SPEC-0117).
+"""Post-hoc Definition-of-Done verification of specs (SPEC-0117; outbound ids SPEC-0850).
 
 Mechanical checks only — never mutates status or checkboxes. Agents still attest judgment
 items (AC actually true, tests executed, body matches shipped) via the `nw-verify` skill.
@@ -15,7 +15,7 @@ from . import spec_children
 from .spec_links import link_value
 from .specmeta import (DECIDED_CHILD, epic_tally, open_remainders, read_spec_map, sections,
                        split_frontmatter)
-from .specs import _find_spec, _is_outbound_spec_id, _specs_dir
+from .specs import _find_spec, _is_outbound_spec_id, _specs_dir, resolve_spec_path
 
 _CHECKED = re.compile(r"^- \[[xX]\]", re.M)
 _UNCHECKED = re.compile(r"^- \[[ ]\]", re.M)
@@ -51,18 +51,20 @@ def _check(name: str, status: str, detail: str) -> dict:
 
 
 def verify_spec(cfg, spec_id: str) -> dict:
-    """Return nw.spec.verify.v1 audit for an internal SPEC-NNNN.
+    """Return the nw.spec.verify.v1 audit of `spec_id`.
 
-    Raises ValueError for outbound ids or missing files. Resolves the path, then delegates to
-    `verify_spec_file` (SPEC-0175 factoring) so the same checks run on a spec inside a
-    campaign worktree.
+    An outbound id (SPEC-0850) audits the copy at the outbox spec's `target_spec_path`, the one
+    campaigns update, or the outbox copy when that file does not exist. Raises ValueError for a
+    missing spec. Resolves the path, then delegates to `verify_spec_file` (SPEC-0175 factoring)
+    so the same checks run on a spec inside a campaign worktree.
     """
     if _is_outbound_spec_id(spec_id):
-        raise ValueError(
-            f"{spec_id} is outbound — `nw spec verify` is internal SPEC-NNNN only. "
-            f"In the target repo, run /nw-verify (portable / Procedure B) on the "
-            f"exported markdown; optional later: nw spec pull-status from nightwright (SPEC-0117)"
-        )
+        path = resolve_spec_path(cfg, spec_id)
+        fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+        target = (fm or {}).get("target_spec_path")
+        if target and Path(target).is_file():
+            path = Path(target)
+        return verify_spec_file(path, specs_dir=path.parent, spec_id=spec_id, cfg=cfg)
 
     from .spec_scope import foreign_scope_path   # SPEC-0327: ids are per project
     hit = foreign_scope_path(cfg, spec_id)

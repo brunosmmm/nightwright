@@ -23,8 +23,9 @@ first; come back here for the post-hoc audit (or run Verify as the last step of 
 | **Internal** | Id is `SPEC-NNNN`; you are in the **nightwright** repo (or a checkout with `docs/specs/SPEC-*` + `AGENTS.md` ledger) | **A — Internal** |
 | **Outbound portable** | Id is `EXAMPLE-NNNN` / `PFW-…` / other `PROJ-NNNN`; portable markdown under `docs/specs/` (often + `.contract.md` / `source_outbound_id`) in a **target** repo | **B — Portable** |
 
-Do **not** treat “skill is global” as “always run `nw spec verify`.” That CLI is
-**internal-only**. Outbound verification is file-based in the target repo (no nightwright ledger).
+Do **not** treat “skill is global” as “`nw spec verify` is enough.” It runs the mechanical
+checks only, for internal and outbound ids. Outbound judgment happens on the file in the target
+repo (no nightwright ledger).
 
 ## Procedure A — Internal (`SPEC-NNNN`)
 
@@ -39,11 +40,12 @@ Do **not** treat “skill is global” as “always run `nw spec verify`.” Tha
 
 ## Procedure B — Outbound portable (`EXAMPLE-0024`, …)
 
-Run **in the target repo** that holds the portable file. Do **not** call `nw spec verify`
-(it refuses outbound ids by design).
+Run **in the target repo** that holds the portable file.
 
 1. Resolve `docs/specs/<OUTBOUND-ID>-*.md` (+ `.contract.md` if present).
-2. Mechanical read of the portable:
+2. Mechanical audit: on the host that holds nightwright's outbox, `nw spec verify <OUTBOUND-ID>`
+   (the copy in the project's repo, else the outbox copy; `--file` for another copy). Without it,
+   read the portable:
    - `status` is `done` (or explain why not).
    - Every Acceptance criteria bullet is `- [x]` (list stragglers).
    - Test plan non-empty / not a template placeholder.

@@ -1,6 +1,8 @@
 """SPEC-0726: `nw queue add` of an item without its idea or epic link is refused or recorded.
 Temporary repo, idea store and data dir; dates are set on both sides of the rule's day."""
 import json
+import shutil
+from pathlib import Path
 
 import pytest
 import test_agentic_remainders as REM
@@ -20,6 +22,7 @@ pytestmark = pytest.mark.fast
 CUTOVER = spec_links.LINKS_REQUIRED_FROM     # read before the conftest fixture moves it
 NEW, OLD = "2026-12-28", "2026-12-27"
 EPIC, PLAIN = "SPEC-0900", "SPEC-0901"
+TEMPLATE = Path(__file__).resolve().parent.parent / "docs" / "specs" / "TEMPLATE.md"
 LINKS = "source_idea: none\nparent: none\n"
 
 
@@ -302,3 +305,81 @@ def test_the_remainder_filer_records_that_a_part_has_no_epic(tmp_path, monkeypat
     w.start()
     assert w.ideas()[LANES].properties["EPIC"] == "none"
     assert w.parts()[LANES]["idea"]["epic"] is None
+
+
+# ---- outside projects (SPEC-0850) ----------------------------------------------------------------
+
+@pytest.fixture
+def acme(ctx, tmp_path):
+    """A second project, `acme`, with its own repository."""
+    home = tmp_path / "acme-home"
+    home.mkdir()
+    repo = make_repo(home, review=False)
+    ctx.cfg["outbox_targets"] = {"acme": {"repo_path": str(repo)}}
+    shutil.copy(TEMPLATE, ctx.repo / "docs" / "specs")       # what an outbound spec starts from
+    return repo
+
+
+def acme_idea(ctx, created=NEW, epic=None):
+    iid = ctx.idea(created=created, epic=epic)
+    OW.set_property(ctx.cfg, ctx.task(iid), "PROJECT", "acme")
+    return iid
+
+
+def promote(ctx, verb, iid, specs_dir):
+    args = {"queue": ["queue", "add", iid, "--yes"],
+            "new": ["spec", "new", "--from-idea", iid],
+            "reserve": ["spec", "reserve", "--specs-dir", str(specs_dir), "--from-idea", iid]}[verb]
+    return run_cli(ctx.cfg, ctx.monkeypatch, args)
+
+
+VERBS = ["queue", "new", "reserve"]
+
+
+@pytest.mark.parametrize("created", [NEW, OLD])
+@pytest.mark.parametrize("verb", VERBS)
+def test_an_outside_idea_needs_no_epic(ctx, acme, verb, created):
+    iid = acme_idea(ctx, created)
+    r = promote(ctx, verb, iid, acme / "docs" / "specs")
+    assert r.exit_code == 0, r.output
+    assert "epic link" not in flat(r)
+    assert ctx.epic_of(iid) is None
+    if verb == "queue":
+        [campaign] = ctx.campaigns()
+        assert campaign["project"] == "acme" and campaign["idea"]["epic"] is None
+    elif verb == "new":
+        [spec] = (Path(ctx.cfg["outbox_dir"]) / "acme").glob("ACME-0001-*.md")
+        assert "\nparent: none\n" in spec.read_text()
+    else:
+        assert "parent: none" in r.stderr
+
+
+@pytest.mark.parametrize("fault,words", [("unknown", "an unknown epic"),
+                                         ("conflict", "conflicting epics")])
+@pytest.mark.parametrize("verb", VERBS)
+def test_an_outside_idea_with_a_bad_epic_is_still_refused(ctx, acme, verb, fault, words):
+    iid = acme_idea(ctx, epic="SPEC-9999" if fault == "unknown" else EPIC)
+    if fault == "conflict":
+        ctx.spec(902, "kind: epic\nsource_idea: none\n")
+        path = ctx.repo / "docs" / "specs" / "0902-x.md"
+        path.write_text(path.read_text() + f"\n## Breakdown / sub-specs\n\n- [ ] existing {iid}\n")
+    before = ctx.ideas_text()
+    r = promote(ctx, verb, iid, acme / "docs" / "specs")
+    assert r.exit_code != 0 and words in flat(r), r.output
+    assert ctx.campaigns() == [] and ctx.ideas_text() == before
+
+
+@pytest.mark.parametrize("verb", ["new", "reserve"])
+def test_an_own_idea_without_an_epic_is_still_refused(ctx, acme, verb):
+    iid = ctx.idea()
+    before = ctx.ideas_text()
+    r = promote(ctx, verb, iid, ctx.repo / "docs" / "specs")
+    assert r.exit_code != 0 and f"{iid} has no epic link" in flat(r), r.output
+    assert ctx.ideas_text() == before
+
+
+def test_a_reserve_without_a_specs_dir_is_nightwrights_own(ctx, acme):
+    iid = acme_idea(ctx)
+    r = run_cli(ctx.cfg, ctx.monkeypatch, ["spec", "reserve", "--from-idea", iid])
+    assert r.exit_code != 0 and f"{iid} has no epic link" in flat(r), r.output
+    assert ctx.epic_of(iid) is None

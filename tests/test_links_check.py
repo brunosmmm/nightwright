@@ -74,6 +74,22 @@ def test_project_strict_and_text(store):
     assert run("--project", "nope").exit_code == 1
 
 
+def test_missing_epic_by_project(store):
+    """SPEC-0850: a missing epic is a finding only for nightwright's own or an unknown project."""
+    store.spec("SPEC-0001", source_idea="none")
+    store.spec("BOARDWRIGHT-0001", where=store.outbox / "boardwright", source_idea="none")
+    store.idea("IDEA-001", project="Meta-Tools")
+    store.idea("IDEA-002", project="boardwright")
+    store.idea("IDEA-003")                                              # no :PROJECT:
+    store.idea("IDEA-004", project="boardwright", epic="SPEC-0404")
+    store.epic("SPEC-0002", "existing IDEA-005", parent="none", source_idea="none")
+    store.idea("IDEA-005", project="boardwright", epic="none")
+    found = {(f["code"], f["id"]) for f in json.loads(run("--json").output)["findings"]}
+    assert {i for code, i in found if code == "missing_epic"} == {"SPEC-0001", "IDEA-001",
+                                                                  "IDEA-003"}
+    assert {("unresolved_epic", "IDEA-004"), ("conflicting_epic", "IDEA-005")} <= found
+
+
 def test_idea_claim_that_fails_the_date_rule(store):
     store.spec("SPEC-0001", source_idea="none", parent="none", created="2026-01-01")
     store.idea("IDEA-001", state="SPECCED", spec="SPEC-0001", project="Meta-Tools", epic="none")
@@ -91,7 +107,7 @@ def test_closed_idea_listed_by_two_breakdowns(store):
 
 
 def test_project_named_only_by_an_idea(store):
-    store.idea("IDEA-001", project="elsewhere")
+    store.idea("IDEA-001", project="elsewhere", epic="SPEC-0404")
     result = run("--project", "elsewhere", "--json")
     assert result.exit_code == 0, result.output
     assert [f["id"] for f in json.loads(result.output)["findings"]] == ["IDEA-001"]

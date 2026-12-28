@@ -12720,7 +12720,8 @@ def _epic_link(index, idea_id, task, set_epic, *, project, outbound=False,
     (canonical, or None when not given); ValueError on a refusal. `plan_add_idea` runs it, and
     `apply_add_idea` again on the live task. SPEC-0730: an epic's Breakdown line naming the idea
     counts as its link too, so the two must agree. SPEC-0738: `project` and `outbound` say which
-    spec is about to be made."""
+    spec is about to be made. SPEC-0850: outside nightwright's own project, no epic source at all
+    means no epic: nothing is refused, warned or written."""
     from .. import identity as ID
     have = raw_value(task.properties, "EPIC")
     if have and set_epic is not None and _canon_epic(have) != set_epic:
@@ -12730,6 +12731,8 @@ def _epic_link(index, idea_id, task, set_epic, *, project, outbound=False,
     _refuse_lint_conflict(index, idea_id, task, have or write, project, outbound)
     sources = ID.idea_epic_sources(index, task, have or write)
     created = SP._idea_created(task)
+    if not sources and project != INTERNAL_PROJECT:
+        return None, []
     if not sources:
         return None, _refuse_or_warn(
             f"{idea_id} has no epic link",

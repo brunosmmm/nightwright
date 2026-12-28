@@ -8,7 +8,7 @@ created: YYYY-MM-DD
 source_idea: none
 parent: none
 # updated: YYYY-MM-DD
-# milestone: "M?: <phase>"
+# milestone: "M1: first release"
 # tags: []
 # depends_on: []
 # supersedes: []

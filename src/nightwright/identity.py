@@ -868,7 +868,8 @@ class Index:
                 if sources:
                     add("unresolved_epic", rec["project"], ident, sources[0]["source"],
                         f"{sources[0]['value']} names no known epic")
-                else:
+                elif rec["project"] in (INTERNAL_PROJECT, UNKNOWN):
+                    # SPEC-0850: only nightwright's own work needs an epic
                     add("missing_epic", rec["project"], ident, source)
             for wait in rec["waits"] if isinstance(rec["waits"], list) else []:
                 if wait["met"] is None:

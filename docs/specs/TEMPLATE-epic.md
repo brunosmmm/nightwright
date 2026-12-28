@@ -7,7 +7,7 @@ created: YYYY-MM-DD
 source_idea: none
 parent: none
 kind: epic
-# milestone: "M?: <phase>"
+# milestone: "M1: first release"
 # tags: []
 # depends_on: []
 ---
