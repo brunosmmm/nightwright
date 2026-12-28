@@ -359,7 +359,7 @@ reinstall). Phone push stays off until the settings and steps in `docs/WORKFLOW.
 
 ## Split remainders
 
-- Notify on mail addressed to the human — IDEA-059 also lists mail sent to `human`, which this spec does not notify; send the same desktop and phone notice for unread human mail (project: Meta-Tools) (needs: this)
+- IDEA-2054 — Notify on mail addressed to the human — IDEA-059 also lists mail sent to `human`, which this spec does not notify; send the same desktop and phone notice for unread human mail (project: Meta-Tools) (needs: this)
 
 ## Definition of done
 
