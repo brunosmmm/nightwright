@@ -41,15 +41,24 @@ def record_path(cfg, project) -> Path:
     return SN.main_check_path(cfg, project)
 
 
-def record_merge(cfg, project, project_cfg, merged, gate_run) -> None:
-    """Note that `merged`, now the base, passed its checks: only when every close-tier gate ran
-    and passed on exactly that commit in `gate_run` (a reused or skipped gate has no result).
-    Otherwise the record is left as it is."""
+def _close_gates(project_cfg) -> set:
+    return {(g["name"], g["cmd"], g.get("cwd", ".")) for g in P.gates_for(project_cfg, "close")}
+
+
+def record_merge(cfg, project, project_cfg, root, merged, gate_run) -> None:
+    """Note that `merged`, now the base at `root`, passed its checks: only when every close-tier
+    gate ran and passed on exactly that commit in `gate_run` (a reused or skipped gate has no
+    result) and at least one of them is required (SPEC-0847). `project_cfg` is what the run used;
+    a close gate that `merged` itself adds or changes in the config has not run. Otherwise the
+    record is left as it is. Raises OSError or ValueError."""
     if not project or gate_run is None or gate_run.interrupted or gate_run.head != merged \
-            or gate_run.reused or not SN.set_up(project_cfg):    # SPEC-0847: a required gate
+            or gate_run.reused or not SN.set_up(project_cfg):
         return
-    names = {g["name"] for g in P.gates_for(project_cfg, "close")}
-    if not names <= {r.name for r in gate_run.results if r.ok and not r.interrupted}:
+    ran = _close_gates(project_cfg)
+    if not {name for name, _, _ in ran} <= {r.name for r in gate_run.results
+                                             if r.ok and not r.interrupted}:
+        return
+    if not _close_gates(P.load_project_config(P.config_path(root))) <= ran:
         return
     SN.write_main_check(cfg, project, merged)
 

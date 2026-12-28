@@ -266,7 +266,11 @@ sideways.
 - AC4: `::test_a_complete_close_run_on_the_merged_commit_writes_the_record`,
   `::test_an_incomplete_run_leaves_the_record_as_it_is`,
   `::test_a_close_writes_the_record_of_the_merged_commit`,
-  `::test_a_record_that_cannot_be_written_is_a_minor_finding_not_a_park`
+  `::test_a_record_that_cannot_be_written_is_a_minor_finding_not_a_park`,
+  `::test_a_close_that_adds_a_close_gate_writes_no_record`,
+  `::test_a_close_gate_that_the_merge_adds_or_changes_writes_no_record`,
+  `::test_a_close_gate_that_the_merge_removes_still_writes_the_record`,
+  `::test_a_merged_config_that_cannot_be_read_writes_no_record`
 - AC5: `::test_checking_while_the_lock_is_held_and_not_after`,
   `::test_reading_without_records_writes_nothing`,
   `::test_a_stale_or_unusable_lock_file_is_not_a_run`, `::test_a_standalone_remote_job_is_a_run`
@@ -301,11 +305,21 @@ sideways.
   `::test_a_failing_first_read_is_not_retried_by_the_watermark` and
   `::test_the_watermark_of_a_missing_data_dir_reads_no_project`.
 
+- After the review finding on merged config changes: `uv run pytest -q tests/test_main_state.py`:
+  65 passed.
+
 ### As shipped
 
+- The merge record also needs the merged checkout's close gates (name, command, folder) to be
+  among those the close ran with: a gate the merged branch adds or changes has not run, so no
+  record is written.
 - The dashboard now stores a color slot for the internal project even when nothing else names it
   (SPEC-0681), since `snap.main.projects` always lists it; `tests/test_dashboard_push_e2e.py`
   leaves exactly the two color files out of its no-write comparison.
+- Shared with SPEC-0847, which landed first: the merge record is written by
+  `sentinel.write_main_check`, only when the close reused no gate result and at least one close
+  gate is required; the commit `main_state` reads is `sentinel.check_ref`, so the remote base for
+  a pull-request project.
 - A fourth `not_checked` reason, `not every test has run on main's newest commit`: some scheduled
   job is green at the tip but the close gates are not all covered. `main has changed` would be
   false there.

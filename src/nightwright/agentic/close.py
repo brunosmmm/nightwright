@@ -1286,12 +1286,13 @@ def _record_cadence_merge(cfg, state, project_cfg, root, target_sha, merged, eve
                                    "files": []}))
 
 
-def _record_main_check(cfg, state, project_cfg, merged, gate_run, events) -> None:
-    """SPEC-0846 / SPEC-0847: keep the commit that became the base and passed every close gate,
-    as a check of main (`main_state.record_merge` says when). Never a park: main has already
-    fast-forwarded."""
+def _record_main_check(cfg, state, project_cfg, merged, gate_run, events, *, root=None) -> None:
+    """SPEC-0846 / SPEC-0847: keep the commit that became the base (at `root`) and passed every
+    close gate, as a check of main (`main_state.record_merge` says when). Never a park: main has
+    already fast-forwarded."""
     try:
-        MS.record_merge(cfg, state.get("project"), project_cfg, merged, gate_run)
+        MS.record_merge(cfg, state.get("project"), project_cfg, root or project_cfg["_root"],
+                        merged, gate_run)
     except (OSError, ValueError) as e:
         events.append(("finding", {"persona": "close", "severity": "minor", "gate": "main-check",
                                    "title": "merge not recorded as a check of main",
@@ -1359,7 +1360,7 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
                          "CLOSING", events, no_auto=True, **extra)
         _record_cadence_merge(cfg, state, project_cfg, root, target_sha, merged, events,
                               gate_run)
-        _record_main_check(cfg, state, project_cfg, merged, gate_run, events)
+        _record_main_check(cfg, state, project_cfg, merged, gate_run, events, root=root)
         _run_post_cmds(mcfg.get("post_cmds"), root, events)
         if mcfg.get("push_after_merge"):
             try:

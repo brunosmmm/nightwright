@@ -7,12 +7,14 @@ import subprocess
 import pytest
 from click.testing import CliRunner
 
-from test_agentic_close import _commit, _git, _git_env, _pcfg, world  # noqa: F401
+from test_agentic_close import (_commit, _git, _git_env, _pcfg, _project_yaml,  # noqa: F401
+                                world)
 from nightwright.agentic import cadence as CAD
 from nightwright.agentic import close as CL
 from nightwright.agentic import gates as G
 from nightwright.agentic import gitops as git
 from nightwright.agentic import main_state as MS
+from nightwright.agentic import project as P
 from nightwright.agentic import redmain as RM
 from nightwright.agentic import remote_jobs as RJ
 from nightwright.agentic import sentinel as SN
@@ -446,8 +448,7 @@ def test_a_standalone_remote_job_is_a_run(cfg):
 
 # ---- the merge record (AC4) ----------------------------------------------------------------
 
-PCFG = {"gates": [{"name": "loop", "when": "loop"}, {"name": "lint", "when": "close"},
-                  {"name": "test", "when": "always"}]}
+GATES = (("loop", "true loop", "when: loop"), ("lint", LINT, "when: close"), ("test", TEST))
 SHA = "a" * 40
 
 
@@ -457,8 +458,19 @@ def _run(results=(("lint", True), ("test", True)), head=SHA, **kw):
         for n, ok in results), **kw)
 
 
-def test_a_complete_close_run_on_the_merged_commit_writes_the_record(cfg):
-    MS.record_merge(cfg, PROJECT, PCFG, SHA, _run())
+def _record(cfg, tmp_path, run, project=PROJECT, ran=GATES, merged=None):
+    """`record_merge` of a run of `ran`'s gates, when the merged root's config has `merged`'s."""
+    roots = {}
+    for name, gates in (("before", ran), ("after", ran if merged is None else merged)):
+        roots[name] = tmp_path / name
+        (roots[name] / ".nw").mkdir(parents=True, exist_ok=True)
+        (roots[name] / ".nw" / "project.yaml").write_text(_yaml(gates, ()))
+    pcfg = P.load_project_config(P.config_path(roots["before"]))
+    MS.record_merge(cfg, project, pcfg, roots["after"], SHA, run)
+
+
+def test_a_complete_close_run_on_the_merged_commit_writes_the_record(cfg, tmp_path):
+    _record(cfg, tmp_path, _run())
     doc = json.loads(MS.record_path(cfg, PROJECT).read_text())
     assert doc["sha"] == SHA and doc["at"]
 
@@ -471,19 +483,42 @@ def test_a_complete_close_run_on_the_merged_commit_writes_the_record(cfg):
     _run(interrupted=True),
     _run(head="b" * 40),
 ], ids=["none", "missing", "reused", "failed", "interrupted", "another-commit"])
-def test_an_incomplete_run_leaves_the_record_as_it_is(cfg, run):
-    MS.record_merge(cfg, PROJECT, PCFG, SHA, run)
+def test_an_incomplete_run_leaves_the_record_as_it_is(cfg, tmp_path, run):
+    _record(cfg, tmp_path, run)
     assert not MS.record_path(cfg, PROJECT).exists()
     _merge(cfg, "old")
-    MS.record_merge(cfg, PROJECT, PCFG, SHA, run)
+    _record(cfg, tmp_path, run)
     assert json.loads(MS.record_path(cfg, PROJECT).read_text())["sha"] == "old"
 
 
-def test_no_close_gates_or_no_project_writes_no_record(cfg):
-    MS.record_merge(cfg, PROJECT, {"gates": []}, SHA, _run())
-    MS.record_merge(cfg, None, PCFG, SHA, _run())
+@pytest.mark.parametrize("merged", [
+    (*GATES, ("new", "true new")),
+    (GATES[1], ("test", "true other")),
+    (GATES[1], ("test", TEST, "cwd: sub")),
+    (("loop", "true loop", "when: close"), *GATES[1:]),
+], ids=["added", "another-command", "another-folder", "moved-to-close"])
+def test_a_close_gate_that_the_merge_adds_or_changes_writes_no_record(cfg, tmp_path, merged):
+    _merge(cfg, "old")
+    _record(cfg, tmp_path, _run(), merged=merged)
+    assert json.loads(MS.record_path(cfg, PROJECT).read_text())["sha"] == "old"
+
+
+def test_a_close_gate_that_the_merge_removes_still_writes_the_record(cfg, tmp_path):
+    _record(cfg, tmp_path, _run(), merged=GATES[:2])
+    assert json.loads(MS.record_path(cfg, PROJECT).read_text())["sha"] == SHA
+
+
+def test_a_merged_config_that_cannot_be_read_writes_no_record(cfg, tmp_path):
+    pcfg = {"gates": [{"name": "lint", "cmd": LINT}]}
+    with pytest.raises((OSError, ValueError)):
+        MS.record_merge(cfg, PROJECT, pcfg, tmp_path / "nowhere", SHA, _run())
     assert _files(cfg) == {}
-    assert not MS.record_path(cfg, PROJECT).exists()
+
+
+def test_no_close_gates_or_no_project_writes_no_record(cfg, tmp_path):
+    _record(cfg, tmp_path, _run(), ran=GATES[:1])
+    _record(cfg, tmp_path, _run(), project=None)
+    assert _files(cfg) == {}
 
 
 def test_a_close_writes_the_record_of_the_merged_commit(world):
@@ -491,6 +526,16 @@ def test_a_close_writes_the_record_of_the_merged_commit(world):
     assert out.next_state == "MERGED", out
     doc = json.loads(MS.record_path(world["cfg"], PROJECT).read_text())
     assert doc["sha"] == out.close["merged_sha"] == git.rev_parse(world["root"], "main")
+
+
+def test_a_close_that_adds_a_close_gate_writes_no_record(world):
+    pcfg = _pcfg(world)
+    _commit(world["state"]["repo"]["worktree"], ".nw/project.yaml",
+            _project_yaml(gates=("true", "test -f feature.txt")), "add a gate")
+    out = CL.close_campaign(world["cfg"], world["state"], pcfg)
+    assert out.next_state == "MERGED", out
+    assert len(P.gates_for(P.load_project_config(P.config_path(world["root"])), "close")) == 2
+    assert not MS.record_path(world["cfg"], PROJECT).exists()
 
 
 def test_a_record_that_cannot_be_written_is_a_minor_finding_not_a_park(world, monkeypatch):
