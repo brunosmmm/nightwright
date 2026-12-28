@@ -2,9 +2,10 @@
 id: SPEC-0827
 title: "The queue runs the post-merge checks an agent can do"
 short_title: "Queue runs post-merge checks"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2017
 parent: SPEC-0552
 kind: feature
