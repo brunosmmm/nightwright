@@ -2,7 +2,7 @@
 id: SPEC-0841
 title: "Tell a Pi session that a skill from a Pi package it loaded has changed"
 short_title: "Announce changed Pi package skills"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-28
@@ -189,6 +189,10 @@ written before stay valid. A package skill loaded before is not noted and is not
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC8 — pending — IDEA-2056-20261228-dcff — run `nw skills install`, `pi install` a scratch local package with one skill, start Pi, have the model read the skill and in a second session type `/skill:<name>`; each time change the skill's text, run `nw next` in the session and see the line.
 
 ## Definition of done
 
