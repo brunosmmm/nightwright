@@ -2,9 +2,10 @@
 id: SPEC-0858
 title: Post-merge checks that a command can decide run without an agent
 short_title: "Command post-merge checks"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2025
 parent: SPEC-0651
 kind: feature
