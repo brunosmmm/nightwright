@@ -42,7 +42,8 @@ consistency, and the table still fails on any item without the object.
 ## Decision
 
 The queue table treats the `backlog` object of a queued item as optional. An item without it is
-listed in the Backlog table after all items that have a position, with `-` as its position.
+listed in the Backlog table with `-` as its position, after the items of its project group that
+have a position.
 
 The "one read" half of the fix is already in the code (SPEC-0697). This spec keeps it and adds a
 regression test for it.
@@ -53,7 +54,9 @@ All code changes are in `src/nightwright/agentic/cli_queue.py`.
 
 - **Sort (`_queue_table`).** Queued items sort by a key that puts items with a
   `backlog.position` first, in position order, and items without one last. Items without a
-  position keep the order they have in the payload.
+  position keep the order they have in the payload. The sort is applied before `WN.grouped` puts
+  the rows under one heading per project, so the order holds within a project group; the grouping
+  is unchanged.
 - **Row (`_backlog_table`).** `b = it.get("backlog") or {}`.
   - `#`: `b["position"]`, or `-` when there is none.
   - `waiting on`: from `b["blocked_by"]`, or nothing when there is none. The cell must not show
@@ -85,7 +88,8 @@ picture: none
       `backlog` key, at a wide (200) and a narrow (80) width.
 - [ ] That item has a row in the Backlog table with `-` as its position, its campaign id and its
       priority, without `✓ ready`, and the heading counts it.
-- [ ] Items with a position are listed in position order, and items without one come after them.
+- [ ] Within each project group of the Backlog table, items with a position are listed in
+      position order, and items without one come after them.
 - [ ] `nw queue status` and `nw queue list` exit 0 when the payload holds such an item.
 - [ ] Every `QUEUED` item of `queue_payload` has a `backlog` object even when a campaign's state
       changes on disk right after the campaigns are listed.
@@ -95,7 +99,7 @@ picture: none
 - **Automated tests**, added to `tests/test_agentic_queue_cli.py` (already marked `fast`):
   - A payload with two queued items that have a position and one with no `backlog` key: render
     `_queue_table` at widths 200 and 80; assert the row order, the `-` position, the priority,
-    no `✓ ready` on that row and `Backlog (3)`.
+    no `✓ ready` on that row and `Backlog (3)`. All three items belong to the same project.
   - Run `nw queue status` and `nw queue list` through the CLI with `queue_payload` wrapped to
     remove `backlog` from one queued item; assert exit code 0 and that the campaign id is in the
     output.
