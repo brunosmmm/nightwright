@@ -5,6 +5,9 @@ and then `save`. An entry is `<NW_DEP_CACHE_DIR>/<key>/` with `manifest.json` (i
 last use) and `files/`, a copy of the installed directories. `evict` (part of `nw worker gc`)
 bounds what a worker keeps.
 
+A virtual environment names the checkout it was installed in (SPEC-0806): `save` records which of
+its files do, and `restore` rewrites them in the job's copy to that job's checkout.
+
 `restore` and `save` hold a shared flock on the repository's cache directory and never remove or
 rename a file of a finished entry; only `evict` does, under the exclusive lock. The cache may only
 save time: whatever goes wrong here, the install runs."""
@@ -18,6 +21,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shlex
 import shutil
 import stat
@@ -26,17 +30,21 @@ import sys
 import tempfile
 import time
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote, unquote_to_bytes, urlsplit
 
 MARK = "nw-dep-cache: "                 # the step log's status line
 DIR_ENV, PY_ENV = "NW_DEP_CACHE_DIR", "NW_DEP_CACHE_PY"
 MODULE = "nightwright.agentic.dep_cache"
-FORMAT = 1
+FORMAT = 2
 MISS = 10                               # `restore`'s exit code: run the install
 STATE = ".nw-dep-cache.json"            # in the job's TMPDIR, from `restore` to `save`
 BAD = "bad"
 TMP = "tmp-"
 DEFAULT_KEEP_DAYS = 14.0
 DEFAULT_MAX_GB = 20.0
+URL_SAFE = {"-url": "/", "-uv-url": "/!$&'()*+,;=:@[]^|"}    # pip's and uv's percent-encoding
+LONGER = rb"(?![A-Za-z0-9_.\-\x80-\xff])"   # after a root: else it is a longer path
+SHEBANG_MAX = 255                                  # what the kernel reads of a `#!` line
 
 
 class Skip(Exception):
@@ -137,27 +145,109 @@ def _say(text: str) -> None:
     print(text, flush=True)
 
 
+# ---- virtual environments --------------------------------------------------------------------
+
+def _spellings() -> dict:
+    """The checkout path as a file may hold it, by name: absolute and resolved, and each as the
+    path of a `file:` URL."""
+    out = {}
+    for name, path in (("abs", os.path.abspath(".")), ("real", os.path.realpath("."))):
+        out[name] = path
+        for suffix, safe in URL_SAFE.items():
+            out[name + suffix] = quote(os.fsencode(path), safe=safe)
+    return out
+
+
+def _occurrences(roots: dict) -> re.Pattern:
+    alts = sorted({os.fsencode(r) for r in roots.values()}, key=len, reverse=True)
+    return re.compile(b"(?:" + b"|".join(map(re.escape, alts)) + b")" + LONGER)
+
+
+def _venv_file(name: str, path: str, pattern: re.Pattern, inside) -> bool:
+    """Whether a virtual environment's file has to be rewritten after a restore; `Skip` when the
+    environment cannot be moved."""
+    data = Path(path).read_bytes()
+    if os.path.basename(path) == "direct_url.json":
+        try:
+            doc = json.loads(data)
+            url = urlsplit(doc["url"])
+            editable = (doc.get("dir_info") or {}).get("editable") is True
+            to = os.fsdecode(unquote_to_bytes(url.path))
+            copied = url.scheme == "file" and not editable and (
+                inside(os.path.normpath(to)) or inside(os.path.realpath(to)))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Skip(f"{name} holds a direct_url.json that cannot be read: {path}")
+        if copied:                  # a later job would test this job's code
+            raise Skip(f"{name} holds a non-editable install of the checkout's code: {path}")
+    if not pattern.search(data):
+        return False
+    if b"\0" in data:
+        raise Skip(f"{name} holds a non-text file with the checkout path: {path}")
+    return True
+
+
+def _rewrite(path: str, pattern: re.Pattern, old: dict, new: dict) -> None:
+    """Replace the saved checkout's path with this one in the copied file at `path`. The result
+    is a new file with a new mtime, so nothing compiled from the old text counts as current."""
+    names = {}
+    for name, root in old.items():
+        names.setdefault(os.fsencode(root), name)       # equal spellings: the plain one
+
+    def swap(m):
+        name = names[m[0]]
+        if m.string.endswith(b"file://", 0, m.start()) and not name.endswith("url"):
+            name += "-url"
+        return os.fsencode(new[name])
+
+    before = Path(path).read_bytes()
+    data = pattern.sub(swap, before)
+    line = data.split(b"\n", 1)[0]
+    if line.startswith(b"#!") and line != before.split(b"\n", 1)[0] and (
+            len(line) > SHEBANG_MAX or set(" \t") & set(new["abs"] + new["real"])):
+        raise OSError(f"{path}: its #! line cannot name this checkout")
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def _relocate(manifest: dict) -> None:
+    """Make the copied virtual environments work in this checkout; `OSError` when one does not."""
+    if manifest["moved"]:
+        old, new = manifest["roots"], _spellings()
+        pattern = _occurrences(old)
+        for path in manifest["moved"]:
+            _rewrite(path, pattern, old, new)
+    for venv in manifest["venvs"]:
+        p = subprocess.run([os.path.join(venv, "bin", "python"), "-c", ""],
+                           stdin=subprocess.DEVNULL, capture_output=True)
+        if p.returncode != 0:
+            raise OSError(f"the interpreter of {venv} does not run")
+
+
 # ---- restore ---------------------------------------------------------------------------------
 
 def _copy_out(entry: Path, paths: list) -> bool:
-    """Copy `entry`'s directories into the checkout; False on a miss. A failed copy leaves
+    """Copy `entry`'s directories into the checkout; False on a miss. A failed restore leaves
     nothing of itself in the checkout and marks the entry bad, its files left in place (other
     jobs may be copying it under the same shared lock)."""
     if not entry.is_dir() or (entry / BAD).exists():
         return False
     wrote = []                          # the paths and the parents made for them
     try:
-        if not (entry / "manifest.json").is_file():
-            raise OSError("no manifest")
+        manifest = json.loads((entry / "manifest.json").read_text(encoding="utf-8"))
         for name in paths:
             dest = _rel(name)
             wrote += [p for p in reversed(dest.parents) if not os.path.lexists(p)]
             dest.parent.mkdir(parents=True, exist_ok=True)
             wrote.append(dest)
             _copy(entry / "files" / dest, dest)
+        _relocate(manifest)
         if (entry / BAD).exists():      # another job's copy of it failed meanwhile
             raise OSError("marked bad during the copy")
-    except OSError as e:
+    except (OSError, ValueError, KeyError, TypeError) as e:
         for p in reversed(wrote):
             if p.name and os.path.lexists(p):
                 _remove(p)
@@ -199,14 +289,16 @@ def restore(spec: dict) -> int:
 
 # ---- save ------------------------------------------------------------------------------------
 
-def _inspect(paths: list) -> int:
-    """The disk size of the directories to save; `Skip` when they cannot be saved."""
+def _inspect(paths: list, roots: dict) -> tuple:
+    """`(disk size, virtual environments, their files to rewrite)` of the directories to save;
+    `Skip` when they cannot be saved."""
+    pattern = _occurrences(roots)
     here = {os.path.abspath("."), os.path.realpath(".")}
 
     def inside(target: str) -> bool:
         return any(target == h or target.startswith(h + os.sep) for h in here)
 
-    total, seen = 0, set()
+    total, seen, venvs, moved = 0, set(), [], []
 
     def fail(error):
         raise error
@@ -215,21 +307,25 @@ def _inspect(paths: list) -> int:
         top = _rel(name)
         if top.is_symlink() or not top.is_dir():
             raise Skip(f"{name} is missing after the install, or is not a directory")
-        for root, dirs, files in os.walk(top, onerror=fail):
+        for root, dirs, files in os.walk(top, onerror=fail):     # top down: a venv comes first
+            if "pyvenv.cfg" in dirs or "pyvenv.cfg" in files:
+                venvs.append(root)
+            in_venv = any(root == v or root.startswith(v + os.sep) for v in venvs)
             for n in [".", *dirs, *files]:
                 p = os.path.join(root, n)
                 st = os.lstat(p)
-                if n == "pyvenv.cfg":
-                    raise Skip(f"{name} holds a virtual environment (pyvenv.cfg)")
                 if stat.S_ISLNK(st.st_mode):
                     to = os.readlink(p)
                     if os.path.isabs(to) and (inside(os.path.normpath(to))
                                               or inside(os.path.realpath(to))):
                         raise Skip(f"{name} holds an absolute symlink into the checkout")
+                elif in_venv and stat.S_ISREG(st.st_mode) and not n.endswith(".pyc"):
+                    if _venv_file(name, p, pattern, inside):
+                        moved.append(p)
                 if (st.st_dev, st.st_ino) not in seen:
                     seen.add((st.st_dev, st.st_ino))
                     total += st.st_blocks * 512
-    return total
+    return total, venvs, moved
 
 
 def _free(path) -> int:
@@ -259,7 +355,8 @@ def _save(spec: dict) -> str:
             raise Skip("the saved entry is marked bad")
         if entry.exists():
             raise Skip("already in the cache")
-        size = _inspect(spec["paths"])
+        roots = _spellings()
+        size, venvs, moved = _inspect(spec["paths"], roots)
         if _free(cache) - size < _floor_bytes():
             raise Skip("not enough free disk on the worker")
         tmp = Path(tempfile.mkdtemp(prefix=TMP, dir=cache))
@@ -269,7 +366,8 @@ def _save(spec: dict) -> str:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 _copy(_rel(name), dest)
             (tmp / "manifest.json").write_text(json.dumps(
-                {"paths": spec["paths"], "size": size, "created": time.time()}), encoding="utf-8")
+                {"paths": spec["paths"], "size": size, "created": time.time(), "venvs": venvs,
+                 "roots": roots, "moved": moved}), encoding="utf-8")
             try:
                 os.rename(tmp, entry)       # a finished entry is never empty: this cannot
             except OSError:                 # replace one another job saved first

@@ -1,6 +1,7 @@
-"""SPEC-0804: the dependency cache of agent test jobs. The built step command is run as a worker
+"""SPEC-0804 and SPEC-0806: the dependency cache of agent test jobs. The built step command is run as a worker
 runs it (`/bin/sh -c` in a fresh checkout) with a fake install that counts its calls."""
 import base64
+import contextlib
 import fcntl
 import json
 import os
@@ -45,9 +46,9 @@ class Box:
         (self.cfg_dir / "config.yaml").write_text(
             json.dumps({"agentic": {"workers": {"min_free_gb": gb}}}))
 
-    def checkout(self) -> Path:
+    def checkout(self, name="tree") -> Path:
         self.jobs += 1
-        tree = self.tmp / f"job{self.jobs}" / "tree"
+        tree = self.tmp / f"job{self.jobs}" / name
         tree.mkdir(parents=True)
         (tree.parent / "tmp").mkdir()
         if self.lock is not None:
@@ -164,7 +165,6 @@ def test_a_failed_install_fails_the_step_and_saves_nothing(box):
     ("toolchain", "toolchain command failed: cat"),
     ("missing directory", "deps is missing after the install"),
     ("a file", "deps is missing after the install, or is not a directory"),
-    ("pyvenv", "pyvenv.cfg"),
     ("absolute symlink", "absolute symlink into the checkout"),
     ("low disk", "not enough free disk"),
     ("rewritten key file", "changed during the install"),
@@ -179,8 +179,6 @@ def test_an_unsaveable_job_installs_normally_and_stores_nothing(box, case, reaso
         box.spec["install"] = ["true"]
     elif case == "a file":
         box.spec["install"] = ["touch deps"]
-    elif case == "pyvenv":
-        box.spec["install"] = ["mkdir -p deps/venv && touch deps/venv/pyvenv.cfg"]
     elif case == "absolute symlink":
         box.spec["install"] = ['mkdir deps && ln -s "$PWD/lock" deps/link']
     elif case == "low disk":
@@ -371,6 +369,266 @@ def test_the_checkout_cannot_shadow_the_helper(box):
     (tree / "nightwright").mkdir()
     (tree / "nightwright" / "__init__.py").write_text("raise SystemExit(9)\n")
     assert box.run(tree).status.startswith("installed and saved")
+
+
+# ---- virtual environments (SPEC-0806) -------------------------------------------------------
+
+# What a project's install leaves in `.venv`: the interpreter link and activate scripts of a real
+# `venv`, an entry-point script (the trampoline pip and uv write when the path holds a space), an
+# editable install's `.pth` and `direct_url.json`, and paths that only start like the checkout's.
+MAKE_VENV = '''
+import json, os, pathlib, subprocess, sys
+from urllib.parse import quote
+subprocess.run([sys.executable, "-m", "venv", "--without-pip", ".venv"], check=True)
+tree = pathlib.Path.cwd()
+venv = tree / ".venv"
+site = next((venv / "lib").glob("python*")) / "site-packages"
+(site / "demo.pth").write_text(f"{tree}/src\\n")
+info = site / "demo-1.dist-info"
+info.mkdir()
+(info / "direct_url.json").write_text(json.dumps(
+    {"url": tree.as_uri(), "dir_info": {"editable": True}}))
+(venv / "uv-url").write_text("file://" + quote(str(tree), safe="/()"))
+(venv / "near").write_text(f"{tree}2 {tree}-x {tree}.bak {tree}_y {tree}é {tree}/z {tree}")
+py = f"{venv}/bin/python"
+head = f"#!/bin/sh\\n''\'exec\' \\"{py}\\" \\"$0\\" \\"$@\\"\\n\' \''\'" if " " in py else f"#!{py}"
+(venv / "bin" / "hello").write_text(head + "\\nimport demo\\nprint(demo.__file__)\\n")
+(venv / "bin" / "hello").chmod(0o750)
+'''
+
+
+def _venv_box(box) -> Box:
+    make = box.tmp / "make_venv.py"
+    make.write_text(MAKE_VENV)
+    box.spec.update(install=[f'echo x >> "$CALLS"; "{sys.executable}" "{make}"'], paths=[".venv"])
+    return box
+
+
+def _project(box, name="tree") -> Path:
+    tree = box.checkout(name)
+    (tree / "src").mkdir()
+    (tree / "src" / "demo.py").write_text("")
+    return tree
+
+
+def _out(*cmd, cwd) -> str:
+    return subprocess.run([str(c) for c in cmd], cwd=cwd, capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def _restore(box, tree) -> subprocess.CompletedProcess:
+    spec = base64.b64encode(json.dumps(box.spec).encode()).decode()
+    return subprocess.run([sys.executable, "-P", "-m", DC.MODULE, "restore", spec], cwd=tree,
+                          env=box.env(tree), capture_output=True, text=True)
+
+
+def test_a_venv_runs_from_a_checkout_at_another_path(box):
+    _venv_box(box)
+    first = box.run(_project(box, "first (tree)"))
+    assert first.status.startswith("installed and saved"), first.out
+    key, = box.entries()
+    saved = box.cache / key / "files" / ".venv"
+    manifest = json.loads((box.cache / key / "manifest.json").read_text())
+    assert manifest["venvs"] == [".venv"] and ".venv/bin/hello" in manifest["moved"]
+    before = _tree_of(saved)
+    pth = next(saved.rglob("demo.pth"))
+    os.utime(pth, (1000, 1000))
+
+    for name in ("tree", "third tree"):
+        r = box.run(_project(box, name))
+        assert r.status.startswith("reused") and box.installs() == 1, r.out
+        venv = r.tree / ".venv"
+        module = str(r.tree / "src" / "demo.py")
+        assert _out(venv / "bin" / "hello", cwd=box.tmp) == module
+        assert _out(venv / "bin" / "python", "-c", "import demo; print(demo.__file__)",
+                    cwd=box.tmp) == module
+        assert _out("/bin/sh", "-c", f'. "{venv}/bin/activate"; echo "$VIRTUAL_ENV"',
+                    cwd=box.tmp) == str(venv)
+        old = (str(first.tree), first.tree.as_uri()[len("file://"):], "first%20(tree)")
+        left = [str(p) for p in venv.rglob("*")
+                if p.is_file() and not p.is_symlink() and p.suffix != ".pyc"
+                and p.name != "near" and any(o.encode() in p.read_bytes() for o in old)]
+        assert left == []
+        url = json.loads(next(venv.rglob("direct_url.json")).read_text())["url"]
+        assert url == r.tree.as_uri()
+        assert (venv / "uv-url").read_text() == r.tree.as_uri()
+        t, f = str(r.tree), str(first.tree)
+        assert (venv / "near").read_text() == f"{f}2 {f}-x {f}.bak {f}_y {f}é {t}/z {t}"
+        assert (venv / "bin" / "hello").stat().st_mode & 0o777 == 0o750
+        assert next(venv.rglob("demo.pth")).stat().st_mtime > 1000
+        assert sorted(p.name for p in venv.rglob("*") if p.suffix != ".pyc"
+                      and p.name != "__pycache__") == sorted(
+            p.name for p in saved.rglob("*") if p.suffix != ".pyc" and p.name != "__pycache__")
+        assert _tree_of(saved) == before                    # the entry is never rewritten
+    assert pth.stat().st_mtime == 1000
+
+
+def test_only_files_inside_a_nested_venv_are_rewritten(box):
+    box.spec["install"] = [
+        "mkdir -p deps/venv/bin && touch deps/venv/pyvenv.cfg && ln -s /bin/true "
+        'deps/venv/bin/python && echo "$PWD/a" > deps/venv/in && echo "$PWD/a" > deps/out && '
+        'printf \'{"url": "file://%s", "dir_info": {"editable": true}}\' "$PWD" '
+        "> deps/venv/direct_url.json"]
+    first = box.run()
+    second = box.run(box.checkout("a b"))
+    assert second.status.startswith("reused"), second.out
+    assert (second.tree / "deps" / "venv" / "in").read_text() == f"{second.tree}/a\n"
+    assert (second.tree / "deps" / "out").read_text() == f"{first.tree}/a\n"
+    url = json.loads((second.tree / "deps" / "venv" / "direct_url.json").read_text())["url"]
+    assert url == second.tree.as_uri()                      # encoded though the saved one was not
+
+
+def test_a_directory_without_a_venv_is_restored_unchanged(box):
+    box.spec["install"] = ['mkdir deps && echo "$PWD" > deps/where && '
+                           'printf \'{"url": "file://%s"}\' "$PWD" > deps/direct_url.json && '
+                           'printf \'a\\0%s\' "$PWD" > deps/blob']
+    first = box.run()
+    second = box.run()
+    assert second.status.startswith("reused"), second.out
+    assert _tree_of(second.tree / "deps") == _tree_of(first.tree / "deps")
+    assert str(first.tree).encode() in (second.tree / "deps" / "where").read_bytes()
+
+
+@pytest.fixture
+def job(box, monkeypatch, capsys):
+    """One job's restore, install and save in this process (an interpreter start per case would
+    take the module out of the fast tier): `(status, checkout)`."""
+    def run(name="tree"):
+        tree = box.checkout(name)
+        env = box.env(tree)
+        monkeypatch.chdir(tree)
+        for var in (DC.DIR_ENV, "NW_CONFIG_DIR", "NW_DATA_DIR", "TOOL"):
+            monkeypatch.setenv(var, env[var])
+        monkeypatch.setattr(DC.tempfile, "tempdir", env["TMPDIR"])
+        assert DC.restore(box.spec) == DC.MISS
+        subprocess.run(["/bin/sh", "-c", box.spec["install"][0]], env=env, check=True)
+        assert DC.save(box.spec) == 0
+        return capsys.readouterr().out.rstrip().partition(DC.MARK)[2], tree
+    return run
+
+
+def _venv_holding(what: str) -> list:
+    return [f"mkdir -p deps/d && touch deps/pyvenv.cfg && {what}"]
+
+
+def _direct_url(doc: str) -> str:
+    return f'printf \'{doc}\' "$PWD" > deps/d/direct_url.json'
+
+
+@pytest.mark.parametrize("what, reason", [
+    (_direct_url('{"url": "file://%s/pkg", "dir_info": {}}'), "non-editable install"),
+    (_direct_url('{"url": "file://%s", "dir_info": {"editable": false}}'), "non-editable install"),
+    (_direct_url('{"url": "file://%s/dist/x.whl", "archive_info": {}}'), "non-editable install"),
+    (_direct_url('not json %s'), "direct_url.json that cannot be read"),
+    (_direct_url('{"dir": "%s"}'), "direct_url.json that cannot be read"),
+    (_direct_url('["%s"]'), "direct_url.json that cannot be read"),
+    ('printf \'a\\0%s/x\' "$PWD" > deps/d/blob', "non-text file with the checkout path"),
+    ('ln -s "$PWD" "$TMPDIR/alias" && printf \'{"url": "file://%s/pkg"}\' "$TMPDIR/alias" '
+     '> deps/d/direct_url.json', "non-editable install"),
+], ids=["no editable", "editable false", "archive", "not json", "no url", "not an object", "nul",
+        "through a symlink"])
+def test_a_venv_that_cannot_move_is_not_saved(box, job, what, reason):
+    box.spec["install"] = _venv_holding(what)
+    status, tree = job()
+    assert box.entries() == []
+    assert status.startswith("installed, not saved: deps holds a ") and reason in status, status
+    assert (tree / "deps" / "pyvenv.cfg").is_file()         # the install's result stands
+
+
+def test_an_encoded_url_into_the_checkout_is_recognised(box, job):
+    box.spec["install"] = _venv_holding(
+        'printf \'{"url": "file://%s/pkg"}\' "$(echo "$PWD" | sed \'s/ /%20/g\')" '
+        "> deps/d/direct_url.json")
+    status, _ = job("a b")
+    assert "non-editable install" in status and box.entries() == [], status
+
+
+@pytest.mark.parametrize("what", [
+    _direct_url('{"url": "file://%s", "dir_info": {"editable": true}}'),
+    _direct_url('{"url": "file://%s2/pkg", "dir_info": {}}'),
+    _direct_url('{"url": "https://example.org/x.whl", "from": "%s"}'),
+    'printf \'a\\0b\' > deps/d/blob && printf \'a\\0%s\' "$PWD" > deps/d/mod.pyc',
+    'printf \'a\\0%s2\' "$PWD" > deps/d/blob',
+], ids=["editable", "outside the checkout", "not a file url", "nul without the path and pyc",
+        "nul with a longer path"])
+def test_a_venv_that_can_move_is_saved(box, job, what):
+    box.spec["install"] = _venv_holding(what)
+    status, _ = job()
+    assert status.startswith("installed and saved"), status
+
+
+@pytest.mark.parametrize("broken, name", [
+    ("rewrite", "tree"), ("interpreter missing", "tree"), ("interpreter fails", "tree"),
+    ("manifest", "tree"), ("manifest not json", "tree"), ("space in the #! line", "a tree"),
+    ("long #! line", "t" * 240),
+])
+def test_a_venv_that_fails_to_move_is_marked_bad_and_installs(box, job, broken, name):
+    _venv_box(box)
+    assert job()[0].startswith("installed and saved")
+    key, = box.entries()
+    python = box.cache / key / "files" / ".venv" / "bin" / "python"
+    if broken == "rewrite":                                 # a file to rewrite is gone
+        box.fake_cp('"$REAL" "$@" && rm "$5/near"')
+    elif broken.startswith("interpreter"):
+        python.unlink()
+        python.symlink_to("/nonexistent" if broken.endswith("missing") else shutil.which("false"))
+    elif broken.startswith("manifest"):
+        (box.cache / key / "manifest.json").write_text("{" if "json" in broken else '{"size": 1}')
+    tree = _project(box, name)
+    p = _restore(box, tree)
+    assert p.returncode == DC.MISS and "restore failed" in p.stdout, p.stdout + p.stderr
+    assert not os.path.lexists(tree / ".venv") and (box.cache / key / "bad").exists()
+    r = box.run(_project(box, name))
+    assert r.rc == 0 and box.installs() == 2, r.out
+    assert r.status == "installed, not saved: the saved entry is marked bad", r.out
+
+
+def test_a_moved_shebang_line_may_be_as_long_as_the_kernel_reads(tmp_path):
+    script = tmp_path / "script"
+    old = {"abs": "/old", "real": "/old"}
+    for length, fails in ((DC.SHEBANG_MAX, False), (DC.SHEBANG_MAX + 1, True)):
+        root = "/" + "n" * (length - len("#!//py"))
+        new = {"abs": root, "real": root}
+        script.write_text("#!/old/py\nbody /old\n")
+        with pytest.raises(OSError, match="#! line") if fails else contextlib.nullcontext():
+            DC._rewrite(str(script), DC._occurrences(old), old, new)
+            assert script.read_text() == f"#!{root}/py\nbody {root}\n"
+
+
+def test_the_key_differs_from_format_1(box, monkeypatch):
+    monkeypatch.chdir(box.checkout())
+    monkeypatch.setenv("TOOL", str(box.tool))
+    now = DC.compute_key(box.spec)
+    monkeypatch.setattr(DC, "FORMAT", 1)
+    assert DC.compute_key(box.spec) != now
+
+
+@pytest.mark.skipif(not shutil.which("uv"), reason="uv is not installed")
+def test_a_real_uv_environment_works_at_another_path(box):
+    over = {"VIRTUAL_ENV": None, "UV_PROJECT_ENVIRONMENT": None,
+            "UV_PYTHON": os.path.realpath(sys.executable)}
+    model = box.tmp / "model" / "demo"
+    subprocess.run(["uv", "init", "--package", "--vcs", "none", "--offline", str(model)],
+                   env=box.env(box.checkout(), **over), check=True, capture_output=True)
+    (model / "src" / "demo" / "__init__.py").write_text("def main():\n    print(__file__)\n")
+    box.spec.update(install=['echo x >> "$CALLS"; uv sync --offline'], key=["pyproject.toml"],
+                    toolchain=["uv --version"], paths=[".venv"])
+
+    def project(name):
+        tree = box.checkout(name)
+        shutil.copytree(model, tree, dirs_exist_ok=True)
+        return tree
+
+    first = box.run(project("first"), **over)
+    assert first.status.startswith("installed and saved"), first.out
+    shutil.rmtree(first.tree)
+    second = box.run(project("second"), **over)
+    assert second.status.startswith("reused") and box.installs() == 1, second.out
+    module = str(second.tree / "src" / "demo" / "__init__.py")
+    assert _out(second.tree / ".venv" / "bin" / "demo", cwd=box.tmp) == module
+    subprocess.run(["uv", "sync", "--offline"], cwd=second.tree, check=True, capture_output=True,
+                   env=box.env(second.tree, **over))
+    assert _out(second.tree / ".venv" / "bin" / "demo", cwd=box.tmp) == module
 
 
 # ---- eviction -------------------------------------------------------------------------------

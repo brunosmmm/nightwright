@@ -97,6 +97,24 @@ def test_the_second_job_reuses_the_first_jobs_install(world):
     assert calls.read_text() == "x\n"
 
 
+def test_the_second_job_reuses_the_first_jobs_venv(world):
+    """SPEC-0806: the script names the first job's checkout until the restore rewrites it."""
+    calls = world.tmp / "installs"
+    install = (f"echo x >> {calls}; python3 -m venv --without-pip .venv && "
+               "printf '#!%s/.venv/bin/python\\nprint(\"from-venv\")\\n' \"$PWD\" "
+               "> .venv/bin/hello && chmod +x .venv/bin/hello")
+    _configure(world, [], cache={"install": [install], "key": ["lock"], "toolchain": ["uname -s"],
+                                 "paths": [".venv"]})
+    (world.wt / "lock").write_text("locked-1\n")
+    r = _test(world, "--cmd", ".venv/bin/hello")
+    assert r.exit_code == 0, r.output
+    assert "dependencies: installed and saved (" in r.output
+    r = _test(world, "--cmd", ".venv/bin/hello && echo ran-$((1+1))")
+    assert r.exit_code == 0, r.output
+    assert "dependencies: reused (" in r.output
+    assert calls.read_text() == "x\n"
+
+
 @pytest.mark.skipif(not shutil.which("bwrap"), reason="bwrap is not installed")
 def test_the_job_outlives_the_runs_private_folder(world):
     """Started inside the private /tmp wrapper with a short block; the run's folder is then

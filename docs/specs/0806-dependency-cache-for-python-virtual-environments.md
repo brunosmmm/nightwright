@@ -2,7 +2,7 @@
 id: SPEC-0806
 title: Dependency cache for Python virtual environments
 short_title: "Dependency cache for Python venvs"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -132,6 +132,18 @@ agent_tests:
 - A project whose install puts its own code into the environment as a copy (`pip install .`) is
   never saved; an editable install is.
 
+### As shipped
+
+As designed, with these details:
+
+- A restore also fails when a rewritten `#!` line could not be run: the new checkout path holds a
+  space or a tab, or the line is longer than 255 bytes. This happens only for an environment saved
+  from a checkout where the plain `#!` form worked; the entry is marked bad and the install runs.
+- The percent-encoded spellings are two, pip's and uv's (uv leaves characters such as `(` as they
+  are). A path written after `file://` gets the encoded spelling of the new checkout even when the
+  saved one needed no encoding.
+- A non-ASCII byte after the checkout path counts as a letter, so it is a longer path.
+
 ## Alternatives considered
 
 - **`uv venv --relocatable`** — covers the scripts but not an editable install's paths, works for
@@ -143,24 +155,24 @@ agent_tests:
 
 ## Acceptance criteria
 
-- [ ] A virtual environment saved from one checkout is restored into a checkout at another path
+- [x] A virtual environment saved from one checkout is restored into a checkout at another path
       without running the install: its `bin/` scripts run, and its editable install imports the
       module from the new checkout.
-- [ ] No file of the restored environment except `*.pyc` holds the first checkout's path, also for a
+- [x] No file of the restored environment except `*.pyc` holds the first checkout's path, also for a
       path whose `file:` URL spelling differs; a longer path that only starts with it is left as it
       is.
-- [ ] A restore leaves the saved entry's files unchanged, and a later restore into a third checkout
+- [x] A restore leaves the saved entry's files unchanged, and a later restore into a third checkout
       works.
-- [ ] An environment made by real `uv sync` with an editable root project works after a restore at
+- [x] An environment made by real `uv sync` with an editable root project works after a restore at
       another path.
-- [ ] An environment holding a non-editable or unreadable `direct_url.json` install from the
+- [x] An environment holding a non-editable or unreadable `direct_url.json` install from the
       checkout, or a non-text file (other than `*.pyc`) with the checkout path, is not saved; the job
       reports why and its install result stands.
-- [ ] A restore whose rewrite fails, or whose interpreter does not run, leaves nothing in the
+- [x] A restore whose rewrite fails, or whose interpreter does not run, leaves nothing in the
       checkout, marks the entry bad and runs the install.
-- [ ] A cached directory without a `pyvenv.cfg` is restored unchanged, the checkout path in its
+- [x] A cached directory without a `pyvenv.cfg` is restored unchanged, the checkout path in its
       files included, and an absolute symlink into the checkout is still refused.
-- [ ] The key of unchanged inputs differs from the one format 1 gave.
+- [x] The key of unchanged inputs differs from the one format 1 gave.
 - [ ] (post-merge) On a real worker running the new code, a second job of a uv project reuses the
       first job's `.venv` and its tests run. Check: in a scratch uv project with `pytest` and a
       `cache` block for `.venv`, run `nw gate test --cmd 'uv run pytest'` until two runs report the
@@ -184,6 +196,29 @@ agent_tests:
 - **Manual verification:** none before merge; the post-merge criterion covers a real worker.
 - **Regression guard:** the other cases of the two modules still pass, and the project's gates pass.
 
+### Test record (2026-12-27)
+
+Run: `uv run pytest -q tests/test_agentic_dep_cache.py tests/test_remote_agent_tests.py` (passed,
+the real-`uv` test included; the cache module again after the last tests were added) and
+`python3 tools/test_tiers.py --check` (exit 0). The cache module's durations were also measured on
+a worker box, to keep it under the fast tier's 20 s. The affected tests and the full suites were
+left to gating. `T` is `tests/test_agentic_dep_cache.py`.
+
+- AC1: `T::test_a_venv_runs_from_a_checkout_at_another_path`,
+  `tests/test_remote_agent_tests.py::test_the_second_job_reuses_the_first_jobs_venv`
+- AC2: `T::test_a_venv_runs_from_a_checkout_at_another_path`,
+  `T::test_only_files_inside_a_nested_venv_are_rewritten`
+- AC3: `T::test_a_venv_runs_from_a_checkout_at_another_path`
+- AC4: `T::test_a_real_uv_environment_works_at_another_path`
+- AC5: `T::test_a_venv_that_cannot_move_is_not_saved`,
+  `T::test_an_encoded_url_into_the_checkout_is_recognised`,
+  `T::test_a_venv_that_can_move_is_saved`
+- AC6: `T::test_a_venv_that_fails_to_move_is_marked_bad_and_installs`,
+  `T::test_a_moved_shebang_line_may_be_as_long_as_the_kernel_reads`
+- AC7: `T::test_a_directory_without_a_venv_is_restored_unchanged`,
+  `T::test_an_unsaveable_job_installs_normally_and_stores_nothing[absolute symlink-...]`
+- AC8: `T::test_the_key_differs_from_format_1`
+
 ## Rollout / migration
 
 No project setting changes. Workers get the behavior with `nw workers update`; until then a job
@@ -197,10 +232,10 @@ each worker install once more for entries it already holds.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
