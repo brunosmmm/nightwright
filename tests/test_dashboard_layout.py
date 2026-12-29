@@ -566,7 +566,7 @@ def header(snapshot, tmp_path, width, stored=None, long_reason=False, drill=None
     runner = {"lease": {"held": True, "stale": long_reason}, "draining": long_reason,
               "runner_code": {"stale": long_reason}}
     doc = {**snapshot, "inbox": {}, "health": {"runner": runner, "conductor": {"pid": 1},
-                                              "develops_nw": True}}    # SPEC-0861: "stale code"
+                                              "develops_nw": True}}    # SPEC-0971: "update pending"
     if long_reason:
         doc["inbox"] = {"escalations": {"error": "unreadable"}, "parks": [{}, {}, {}]}
         doc["health"]["stewards"] = {"error": "unreadable"}
@@ -668,7 +668,7 @@ def test_the_wide_header_is_one_row_of_44_px(header_snapshot, tmp_path, width, l
         assert not got["cut"]
     if long_reason:
         assert got["reason"].startswith(
-            "runner not responding, 3 need you, runner stopping, no new work, stale code, "), got["reason"]
+            "runner not responding, 3 need you, runner stopping, no new work, update pending, "), got["reason"]
         assert "in error" in got["reason"]
     else:
         assert got["reason"] == "all good"

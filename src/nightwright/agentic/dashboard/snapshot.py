@@ -12,6 +12,7 @@ import json
 import threading
 import time
 
+from ... import worknames
 from ...render import warn
 from ...rules import develops_nw, project_shown
 from ...workflow import first_step
@@ -366,6 +367,47 @@ def _runner_command(lease) -> str:
     return "nw queue restart --yes"
 
 
+UPDATE_ROWS_NAMED = 2               # SPEC-0971: then "and N more"
+
+
+def _update_row(cfg, row) -> str:
+    """SPEC-0971: `the <kind words> of <item>` for one row the restart waits for. A sentinel or
+    cadence row has no campaign: it is named by the `campaign` value it carries."""
+    from .. import queue as Q
+    kind, name = row.get("kind"), row.get("campaign")
+    if kind not in ("sentinel", "cadence"):
+        names = worknames.message_names(cfg, campaign=name)
+        name = worknames.work_name(
+            names, fallback=str(names.get("label") or names.get("kind") or name))
+    return f"the {Q.RESTART_KIND_WORDS.get(kind, kind)} of {name}"
+
+
+def _update(cfg, draining, runner_code, now) -> dict | None:
+    """SPEC-0971: the pending restart onto new code, `{late, line}`, else None."""
+    drain = draining if draining and draining.get("reason") == "code_changed" else None
+    if drain is None:
+        if not (runner_code or {}).get("stale"):
+            return None
+        return {"late": False,
+                "line": "Update pending: the restart has not begun; time unknown."}
+    until = drain.get("until")
+    end = dt.datetime.fromisoformat(until).astimezone() if until else None
+    late = end is not None and end <= now
+    rows = drain.get("blockers") or drain.get("waiting_on") or []
+    if not rows:
+        return {"late": late, "line": "Update pending: waits for nothing in flight; time unknown."}
+    named = ", ".join(_update_row(cfg, r) for r in rows[:UPDATE_ROWS_NAMED])
+    if len(rows) > UPDATE_ROWS_NAMED:
+        named += f" and {len(rows) - UPDATE_ROWS_NAMED} more"
+    if late:
+        when = f"late, was expected {end:%H:%M}"
+    elif end is not None and all(r.get("until") for r in rows):
+        when = f"expected {end:%H:%M}"
+    else:
+        when = "time unknown"
+    return {"late": late, "line": f"Update pending: waits for {named}; {when}."}
+
+
 def _spec_reviews(dp) -> list[dict]:
     """A running row carries no duration, so `rev` does not move with the clock."""
     return [{**r, "duration_s": None} if r.get("status") == "running" else r
@@ -476,6 +518,7 @@ def _build(cfg, now) -> dict:
         lease = dp.get("lease")
         return {"lease": lease, "runner_code": dp.get("runner_code"),
                 "draining": (lease or {}).get("draining"),
+                "update": _update(cfg, (lease or {}).get("draining"), dp.get("runner_code"), now),
                 "ran": _runner_ran(cfg), "command": _runner_command(lease),      # SPEC-0869
                 "last_heartbeat_at": (L.read_lease(cfg) or {}).get("heartbeat_at")}
 

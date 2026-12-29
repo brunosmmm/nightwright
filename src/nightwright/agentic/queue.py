@@ -8098,12 +8098,16 @@ class _DrainSlots:
         return True
 
 
+# what the restart waits for, by blocker kind; a kind not listed is its own word
+RESTART_KIND_WORDS = {"resolve": "conflict resolve", "write_spec": "spec writer",
+                      "spec_review": "spec review", "finalize_split": "split finalize",
+                      "sentinel": "sentinel run", "cadence": "cadence run"}
+
+
 def restart_wait_text(blockers: list, now=None) -> str:
     """SPEC-0678: why a campaign deferred by the drain waits, from `{campaign, kind}` rows.
     SPEC-0873: a close row with an `until` key also says when that close is expected to end."""
-    words = {"resolve": "conflict resolve", "write_spec": "spec writer",
-             "spec_review": "spec review", "finalize_split": "split finalize",
-             "sentinel": "sentinel run", "cadence": "cadence run"}
+    words = RESTART_KIND_WORDS
     text = "waiting for the runner restart"
     if not blockers:
         return text

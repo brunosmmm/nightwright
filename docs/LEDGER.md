@@ -552,7 +552,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0971](./specs/0971-top-line-says-only-update-pending-instead-of.md) | Top line says only 'update pending' instead of 'stale code' | feature | accepted | — | 2026-12-29 |
 
 ## Done
 
@@ -1392,6 +1391,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0968](./specs/0968-a-failed-merge-notice-starts-with-the-failed-tests.md) | A failed merge's notice starts with the tests that failed | feature | done | — | 2026-12-29 |
 | [SPEC-0969](./specs/0969-restart-sampling-on-a-worker-box-without-cron.md) | Restart sampling on a worker box without cron | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0970](./specs/0970-show-what-happened-while-you-were-away-the-main.md) | Tell from nw's records what went wrong while you were away | feature | done | — | 2026-12-29 |
+| [SPEC-0971](./specs/0971-top-line-says-only-update-pending-instead-of.md) | Top line says only 'update pending' instead of 'stale code' | feature | done | — | 2026-12-29 |
 
 ## Superseded / rejected
 

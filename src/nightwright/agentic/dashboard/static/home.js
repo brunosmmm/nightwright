@@ -74,6 +74,13 @@ function nwUpdating(snap) {
   var r = snap && snap.health && snap.health.runner;
   return !develops(snap) && !!r && !isErr(r) && !!r.draining && r.draining.reason === "code_changed";
 }
+/* SPEC-0971: a developer's pending restart onto new code, else null; `late` is the server's */
+function pendingUpdate(snap) {
+  var r = snap && snap.health && snap.health.runner;
+  if (!develops(snap) || !r || isErr(r)) return null;
+  var pending = (!!r.draining && r.draining.reason === "code_changed") || !!(r.runner_code && r.runner_code.stale);
+  return pending ? { late: !!(r.update && r.update.late) } : null;
+}
 
 /* SPEC-0871: a `config.yaml` that does not load, and the settings that need a restart */
 function configOf(snap) {
@@ -95,10 +102,11 @@ function configWords(snap) {
 
 /* SPEC-0875: what stopped, in plain words, for the headers, the strip and the runner card */
 var WORDS = { conductor: "parked items not handled", steward: "project helper stopped",
-  stale: "runner not responding", restarting: "runner restarting, no new work yet",
+  stale: "runner not responding",
   stopping: "runner stopping, no new work",
   temp: "not starting new work: temporary space is low" };
-function drainWords(draining) { return draining.reason === "code_changed" ? WORDS.restarting : WORDS.stopping; }
+/* SPEC-0971: not one of `WORDS`, so the header does not wrap for it */
+var UPDATE_PENDING = "update pending";
 /* the runner card's fixed last words; `auth.py` is what makes them true */
 var PHONE = "Phone access needs Tailscale. The dashboard has no password: away from where it runs, it " +
   "answers only devices on your Tailscale network, and Tailscale says who each one is. Install " +
@@ -228,14 +236,16 @@ function troubleModel(snap, conn, needs) {
   /* SPEC-0816: parks as the shared header counts them (SPEC-0618) */
   var parks = list(snap.conductor_handling).length;
   if (parks) warn.push(parks + " parked");
-  var updating = nwUpdating(snap);
-  if (runner && runner.draining && !updating) warn.push(drainWords(runner.draining));
+  var updating = nwUpdating(snap), pending = pendingUpdate(snap);
+  /* a drain onto new code is said by `UPDATING` or `UPDATE_PENDING` */
+  if (runner && runner.draining && runner.draining.reason !== "code_changed") warn.push(WORDS.stopping);
   warn = warn.concat(tempWords(snap));                                     /* SPEC-0887 */
-  if (develops(snap) && runner && runner.runner_code && runner.runner_code.stale) warn.push("stale code");
+  if (pending) warn.push(UPDATE_PENDING);
+  var quiet = pending && !pending.late ? 1 : 0;       /* SPEC-0971: said, but not a warning */
   if (errors) warn.push(counted(errors, "section") + " in error");
   warn = warn.concat(configWords(snap));
   var lost = conn === "stale" ? "stale" : conn === "error" ? "offline" : conn === "denied" ? "denied" : null;
-  return { dot: lost ? "g" : bad.length ? "r" : warn.length ? "w" : notStarted ? "g" : "ok",
+  return { dot: lost ? "g" : bad.length ? "r" : warn.length > quiet ? "w" : notStarted || quiet ? "g" : "ok",
            msg: lost ? (lost === "denied" ? "no access" : lost)
              : (notStarted ? ["runner not started yet"] : []).concat(bad, warn, updating ? UPDATING : [])
                .join(", ") || "all good",
@@ -1643,6 +1653,7 @@ function createHome(h) {
       function say(text) { return el("div", "note", text); }
       var cond = i.health.conductor, sts = i.health.stewards, draining = i.runner.draining;
       var dev = develops(view.snap), updating = nwUpdating(view.snap);
+      var update = dev && i.runner.update;                /* SPEC-0971: the server's sentence */
       /* SPEC-0874: one that a usage limit covers is not told to start: it waits for TIME */
       function outOfUsage(who, until) {
         var gen = Date.parse(view.snap.generated_at) || Date.now();
@@ -1658,7 +1669,9 @@ function createHome(h) {
           var helper = "The helper for " + project + " (its steward)";
           return s.until ? outOfUsage(helper, s.until) :
             say(helper + " stopped. Start it: nw queue steward-launch " + project);
-        }), draining && !updating && say(draining.reason === "code_changed" ?
+        }), update && say(update.line),
+          draining && !updating && !(update && draining.reason === "code_changed") &&
+          say(draining.reason === "code_changed" ?
           "The runner is restarting on new nw code and takes no new work until then. Nothing to do." :
           "It finishes the running work and stops. Start it again after that."))
         .concat(tempLines(view.snap).map(say));
@@ -2291,7 +2304,7 @@ var api = { homeView: homeView, gridLayout: gridLayout, dockLayout: dockLayout, 
   queueWaits: queueWaits, foldCalm: foldCalm, troubleModel: troubleModel, configWords: configWords, tempWords: tempWords, previewModel: previewModel,
   createHome: createHome, dur: dur, rowsBelow: rowsBelow, shortId: shortId,
   idleWords: idleWords, UPDATING: UPDATING, develops: develops, nwUpdating: nwUpdating, absenceWords: absenceWords,
-  WORDS: WORDS, drainWords: drainWords };
+  WORDS: WORDS, pendingUpdate: pendingUpdate, UPDATE_PENDING: UPDATE_PENDING };
 if (typeof window !== "undefined") window.nwHome = api;
 else module.exports = api;
 })();

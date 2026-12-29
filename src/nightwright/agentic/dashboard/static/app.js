@@ -240,11 +240,13 @@ function assess(snap, conn) {
   }
   var settings = lib.configWords(snap);                        /* SPEC-0871 */
   var temp = lib.tempWords(snap);                              /* SPEC-0887 */
-  if (red.length) return said("red", red.concat(temp, settings));
+  var pending = lib.pendingUpdate(snap);                       /* SPEC-0971 */
+  var update = pending ? [lib.UPDATE_PENDING] : [];
+  if (red.length) return said("red", red.concat(temp, update, settings));
   var amber = temp.slice();
   if (runner.lease && runner.lease.stale) amber.push(lib.WORDS.stale);
-  if (runner.draining && !updating) amber.push(lib.drainWords(runner.draining));
-  if (lib.develops(snap) && runner.runner_code && runner.runner_code.stale) amber.push("stale code");
+  if (runner.draining && runner.draining.reason !== "code_changed") amber.push(lib.WORDS.stopping);
+  amber = amber.concat(update);
   /* SPEC-0618: a park shows whoever owns it; needs_you only when the inbox counts nothing */
   var need = needCount(snap) || (Array.isArray(snap.needs_you) ? snap.needs_you.length : 0);
   if (need) amber.push(need + " need you");
@@ -253,8 +255,9 @@ function assess(snap, conn) {
   var errs = errorSections(snap);
   if (errs.length) amber.push(errs.length + " section" + (errs.length === 1 ? "" : "s") + " in error");
   amber = amber.concat(settings);
-  if (amber.length) return said("amber", amber);
-  if (notStarted) return said("grey", []);
+  var quiet = pending && !pending.late ? 1 : 0;       /* SPEC-0971: said, but not a warning */
+  if (amber.length > quiet) return said("amber", amber);
+  if (notStarted || quiet) return said("grey", amber);
   return { level: "green", reason: updating ? lib.UPDATING : "all good" };
 }
 

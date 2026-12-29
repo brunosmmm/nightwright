@@ -353,7 +353,8 @@ test("healthLevel across the four levels", () => {
   // amber
   assert.equal(H(withRunner({ lease: { held: true, pid: 1, stale: true } }), "ok"), "amber");
   assert.equal(H(withRunner({ draining: true }), "ok"), "amber");
-  assert.equal(H(withRunner({ runner_code: { stale: true } }), "ok"), "amber");
+  assert.equal(H(withRunner({ runner_code: { stale: true } }), "ok"), "grey");      /* SPEC-0971 */
+  assert.equal(H(withRunner({ runner_code: { stale: true }, update: { late: true, line: "x" } }), "ok"), "amber");
   assert.equal(H(snap({ inbox: { escalations: [{ id: "ESC-1" }], parks: [] } }), "ok"), "amber");
   assert.equal(H(snap({ inbox: { escalations: [], parks: [{ label: "x" }] } }), "ok"), "amber");
   assert.equal(H(snap({ totals: err }), "ok"), "amber");
@@ -7166,7 +7167,8 @@ test("SPEC-0861: stale code, Code and herdr watch show to nw's developers only",
     assert.ok(!/Code|stale|up to date|herdr watch/.test(n.details), n.details);
   }
   const n = await notices(true, stale);
-  assert.deepEqual([n.headline, n.header, n.level], ["stale code", "stale code", "amber"]);
+  assert.deepEqual([n.headline, n.header, n.level, n.homeColor, n.headerColor],
+                   ["update pending", "update pending", "grey", "grey", "grey"]);      /* SPEC-0971 */
   assert.ok(n.details.includes("Codestale") && n.details.includes("herdr watch"), n.details);
 });
 
@@ -7199,7 +7201,7 @@ test("SPEC-0861: a drain onto new nw code reads as an update and is not amber", 
 
   const dev = await notices(true, draining);
   assert.deepEqual([dev.headline, dev.header, dev.level, dev.wraps, dev.two],
-                   ["runner restarting, no new work yet", "runner restarting, no new work yet", "amber", false, true]);
+                   ["update pending", "update pending", "grey", false, false]);        /* SPEC-0971 */
   assert.ok(dev.details.includes("Takes new workno") && !dev.details.includes(UPDATE), dev.details);
 });
 
@@ -7621,7 +7623,7 @@ test("SPEC-0875 strip and headers: each stopped or slowing part in plain words",
       "runner not responding", "runner not responding", "red"],
     [{ lease: { held: false } }, {}, ["\u25a0 runner stopped"], "runner down", "runner down", "red"],
     [{ draining: { reason: "code_changed" } }, {}, [],
-      "runner restarting, no new work yet", "runner restarting, no new work yet", "amber"],
+      "update pending", "update pending", "grey"],
     [{ draining: { reason: "stop" } }, {}, [], "runner stopping, no new work", "runner stopping, no new work", "amber"],
   ];
   for (const [runner, more, strip, headline, header, homeColor] of cases) {
@@ -7648,8 +7650,13 @@ test("SPEC-0875 runner card: what stopped and what to do, per part", async () =>
   }
   assert.ok(!all.details.includes("steward-launch Live") && !all.details.includes("helper for human"), all.details);
   assert.ok(!all.details.includes(PW_RESTARTING), all.details);
-  const restart = await notices(true, { draining: { reason: "code_changed" } });
-  assert.ok(restart.details.includes(PW_RESTARTING) && !restart.details.includes(PW_STOPPING), restart.details);
+  /* SPEC-0971: the server's line stands for the sentence; a server without it keeps the sentence */
+  const line = "Update pending: waits for the close of IDEA-12 / SPEC-34; expected 14:05.";
+  const restart = await notices(true, { draining: { reason: "code_changed" }, update: { late: false, line } });
+  assert.ok(restart.details.includes(line), restart.details);
+  assert.ok(!restart.details.includes(PW_RESTARTING) && !restart.details.includes(PW_STOPPING), restart.details);
+  const older = await notices(true, { draining: { reason: "code_changed" } });
+  assert.ok(older.details.includes(PW_RESTARTING), older.details);
   const update = await notices(false, { draining: { reason: "code_changed" } });
   assert.ok(update.details.includes(UPDATE) && !update.details.includes(PW_RESTARTING), update.details);
   const calm = await notices(true, undefined, { stewards: [{ address: "steward:Live", pid: 7 }] });

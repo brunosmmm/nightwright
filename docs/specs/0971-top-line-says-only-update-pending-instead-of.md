@@ -2,7 +2,7 @@
 id: SPEC-0971
 title: Top line says only 'update pending' instead of 'stale code'
 short_title: "Top line says 'update pending'"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-29
@@ -99,22 +99,22 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] With `develops_nw` and only a code-change drain or stale code, not late, both `troubleModel`
+- [x] With `develops_nw` and only a code-change drain or stale code, not late, both `troubleModel`
       and `assess` give exactly `update pending` with a grey dot.
-- [ ] With `develops_nw`, neither top line ever contains `stale code` or
+- [x] With `develops_nw`, neither top line ever contains `stale code` or
       `runner restarting, no new work yet`.
-- [ ] With `runner.update.late` true both give an amber dot (red if a red cause exists) and the
+- [x] With `runner.update.late` true both give an amber dot (red if a red cause exists) and the
       words `update pending`, with no time or item name.
-- [ ] With another amber or red cause present, the line keeps that cause's color and words and
+- [x] With another amber or red cause present, the line keeps that cause's color and words and
       also says `update pending` once.
-- [ ] Without `develops_nw`, the top lines and the runner card are as before; a stop drain still
+- [x] Without `develops_nw`, the top lines and the runner card are as before; a stop drain still
       reads `runner stopping, no new work`.
-- [ ] The snapshot's `runner.update` is `null` with no code-change drain and no stale code, and
+- [x] The snapshot's `runner.update` is `null` with no code-change drain and no stale code, and
       otherwise has `late` and `line` as in the Design, naming items as `IDEA-n / SPEC-n`.
-- [ ] `late` is true only for a drain whose `until` is not after the build time.
-- [ ] With `develops_nw` the runner card shows `runner.update.line` as one note and no longer shows
+- [x] `late` is true only for a drain whose `until` is not after the build time.
+- [x] With `develops_nw` the runner card shows `runner.update.line` as one note and no longer shows
       the "restarting on new nw code" sentence.
-- [ ] `app.css` is unchanged and the header layout tests pass.
+- [x] `app.css` is unchanged and the header layout tests pass.
 
 ## Test plan
 
@@ -143,6 +143,46 @@ picture: none
   tests/test_dashboard_snapshot.py` passes, and `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_update_pending_top_line.py tests/test_dashboard_page_logic.py
+  tests/test_temp_space_notice.py tests/test_dashboard_home_data.py
+  tests/test_dashboard_snapshot.py`: 126 passed; after one more server case, the new file again:
+  19 passed.
+- `nw gate test --cmd 'uv run pytest -q tests/test_dashboard_layout.py'`: GATEJOB-5707 passed.
+- `python3 tools/test_tiers.py --check`: exit 0. The affected tests were left to gating.
+
+Tests per criterion (`new` is `tests/test_update_pending_top_line.py`):
+
+- AC1: `new::test_a_pending_update_alone_is_grey_and_amber_only_when_late`
+- AC2: `new::test_another_cause_keeps_its_color_and_words_and_the_update_is_said_once`;
+  `tests/js/page_logic.test.js::SPEC-0875 strip and headers`
+- AC3: `new::test_a_pending_update_alone_is_grey_and_amber_only_when_late` (amber), the late drain
+  with the runner down in `new::test_another_cause_keeps_…` (red)
+- AC4: `new::test_another_cause_keeps_its_color_and_words_and_the_update_is_said_once`
+- AC5: `new::test_without_develops_nw_and_for_a_stop_drain_the_lines_are_as_before`;
+  `new::test_the_runner_card_shows_the_servers_line_in_place_of_the_restart_sentence`
+- AC6: `new::test_no_update_without_a_code_change_drain_or_stale_code`,
+  `new::test_stale_code_with_no_drain_for_new_code_has_not_begun_and_is_not_late`,
+  `new::test_a_close_is_expected_late_or_unknown`,
+  `new::test_a_row_without_an_end_makes_the_time_unknown_unless_late`,
+  `new::test_at_most_two_rows_are_named_and_kinds_use_the_restart_words`,
+  `new::test_a_sentinel_or_cadence_row_is_named_by_what_it_carries`,
+  `new::test_the_rows_are_the_blockers_else_what_the_drain_waits_on`
+- AC7: `new::test_a_close_is_expected_late_or_unknown`
+- AC8: `new::test_the_runner_card_shows_the_servers_line_in_place_of_the_restart_sentence`
+- AC9: `tests/test_dashboard_layout.py::test_the_wide_header_is_one_row_of_44_px`; `app.css` is not
+  in the diff
+
+### As shipped
+
+- `WORDS.restarting` and `drainWords` are removed from `home.js`: nothing says those words now.
+- The kind words are `queue.RESTART_KIND_WORDS`, shared with `restart_wait_text`.
+- Item numbers are written as `work_name` gives them, so an idea reads `IDEA-012`.
+- `update pending` stands where `stale code` stood, and `assess` also says it in its red line.
+- A row reads `the <kind words> of <item>`, and two named rows are joined by `, `.
+- Without `runner.update` (an older server) the runner card is as before.
+
 ## Clock Log
 
 ## Rollout / migration
@@ -157,11 +197,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
