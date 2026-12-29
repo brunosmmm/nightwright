@@ -133,7 +133,78 @@ def _records(index, iid) -> list:
         return []
 
 
-def _row(board, item, records, facts) -> dict:
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
+
+
+def _care_lists(cfg) -> dict | None:
+    """SPEC-0894: what `nw idea care` lists as closed and asked, by idea id; None when it cannot
+    be read. Reads afresh, so it is called before the board is loaded."""
+    from .. import idea_care as IC
+    try:
+        found = IC.view(cfg)
+        return {key: {e["idea"]: e for e in found[key]} for key in ("closed", "asks")}
+    except (Exception, SystemExit) as e:        # noqa: BLE001 - the page still serves
+        log.warning("dashboard idea care unavailable: %s: %s", type(e).__name__, e)
+        return None
+
+
+def _care(cfg, task, lists) -> dict | str:
+    """SPEC-0894 §1: what nw closed, asks and last checked on one idea, else `"none"`."""
+    from .. import idea_care as IC
+    if lists is None:
+        return NONE
+    props = task.properties
+    iid = (props.get("ID") or "").strip()
+    closed = ask = checked = None
+    seen = (props.get("NW_CHECKED") or "").split()          # date, class in words, commit
+    if len(seen) >= 3 and _DAY.match(seen[0]):
+        checked = {"date": seen[0], "class": " ".join(seen[1:-1])}
+    entry = lists["closed"].get(iid)
+    if entry and IC.closes(cfg, task.state) and _DAY.match(entry["date"]):
+        reason = (props.get("CLOSE_REASON") or "").strip()
+        closed = {"date": entry["date"], "text": reason if reason.startswith("Closed by nw on ")
+                  else f"Closed by nw on {entry['date']} ({entry['by']}): {entry['evidence']}"}
+    entry = lists["asks"].get(iid)
+    if entry and not IC.closes(cfg, task.state):
+        marked = (props.get("NW_CARE") or "").split(" | ")
+        date = checked["date"] if checked else marked[2] if len(marked) > 2 else ""
+        ask = {"date": date if _DAY.match(date) else NONE,
+               "class": IC.ask_class(entry["class"]), "evidence": entry["evidence"] or NONE}
+    if closed is ask is checked is None:
+        return NONE
+    return {"closed": closed, "ask": ask, "checked": checked}
+
+
+def _care_activity(activity, rows, built) -> list:
+    """SPEC-0894 §2: the feed with nw's closes, questions and checks, newest first and cut to the
+    board's limit. `built` is `{idea id: day of its `built` entry}`. A day's closes and questions
+    lead it and its counted checks end it."""
+    added, replaced, checked = [], set(), {}
+    for row in rows:
+        care = row["care"] if isinstance(row["care"], dict) else {}
+        closed, ask, seen = care.get("closed"), care.get("ask"), care.get("checked")
+        if closed and built.get(row["id"]) != closed["date"]:
+            replaced.add((row["id"], closed["date"]))
+            added.append((2, {"when": closed["date"], "kind": "nw-closed", "id": row["id"],
+                              "text": "closed by nw"}))
+        if ask and ask["date"] != NONE:
+            added.append((2, {"when": ask["date"], "kind": "nw-asks", "id": row["id"],
+                              "text": "nw asks"}))
+        if seen and not closed and not ask:
+            key = (seen["date"], row["project"])
+            checked[key] = checked.get(key, 0) + 1
+    for (day, project), count in sorted(checked.items()):
+        added.append((0, {"when": day, "kind": "nw-checked", "id": NONE, "project": project,
+                          "count": count, "text": f"nw checked {count} "
+                          f"{'idea' if count == 1 else 'ideas'}; nothing closed or asked"}))
+    ranked = [(1, a) for a in activity
+              if not (a["kind"] == "updated" and (a["id"], a["when"][:10]) in replaced)]
+    # stable: the entries of one day and rank keep their order
+    ranked = sorted([*ranked, *added], key=lambda r: (r[1]["when"][:10], r[0]), reverse=True)
+    return [a for _rank, a in ranked[:B.ACTIVITY_LIMIT]]
+
+
+def _row(board, item, records, facts, care=NONE) -> dict:
     row, prerequisites, epic = item.row, _prerequisites(records), _epic(records)
     return {
         "id": item.id,
@@ -160,6 +231,7 @@ def _row(board, item, records, facts) -> dict:
                  for r in board.campaigns_for(item.id)],
         "explored": facts.get("explored") or 0,
         "waiting_on": _waiting_on(prerequisites),
+        "care": care,
     }
 
 
@@ -362,6 +434,7 @@ def build(cfg) -> dict:
     """The `nw.dashboard.ideas.build.v1` document: the list, the details and search texts by id."""
     if cfg.get("cache_dir"):
         fileindex.use(cfg["cache_dir"])         # SPEC-0700; `cache_dir` also serves SPEC-0652
+    care = _care_lists(cfg)
     board = B.load_board(cfg)
     index = Index(cfg)
     items = [i for i in board.items if (i.task.properties or {}).get("ID")]
@@ -374,7 +447,7 @@ def build(cfg) -> dict:
                if (i.task.properties or {}).get("ID")]
     for item in ordered:
         facts = _facts(cfg, item.task)
-        row = _row(board, item, records[item.id], facts)
+        row = _row(board, item, records[item.id], facts, _care(cfg, item.task, care))
         ideas.append(row)
         details[item.id] = _detail(row, item, facts, records[item.id], waited.get(item.id, []),
                                    cfg)
@@ -392,11 +465,14 @@ def build(cfg) -> dict:
     search = {iid: s for iid, s in search.items() if iid in listed}
     maps = _maps(cfg, ideas, details)
     built_at = dt.datetime.now().astimezone(cfg.get("_tz")).isoformat(timespec="seconds")
+    built = {i.id: i.built_at.date().isoformat() for i in shown.items
+             if i.bucket == B.BUILT and i.built_at is not None}
+    activity = [{"when": a.when.isoformat(), "kind": a.kind,
+                 "id": a.item.id if (a.item.task.properties or {}).get("ID") else NONE,
+                 "text": a.text} for a in shown.activity]
     listing = {
         "schema": LIST_SCHEMA, "built_at": built_at, "ideas": ideas, "projects": _projects(shown),
-        "activity": [{"when": a.when.isoformat(), "kind": a.kind,
-                      "id": a.item.id if (a.item.task.properties or {}).get("ID") else NONE,
-                      "text": a.text} for a in shown.activity],
+        "activity": _care_activity(activity, ideas, built),
         "unaddressable": sum(not (i.task.properties or {}).get("ID") for i in shown.items),
         "specs": {sid: {"title": info.title or UNKNOWN, "status": info.status or UNKNOWN,
                         "kind": info.kind or UNKNOWN} for sid, info in board.specs.items()},

@@ -579,6 +579,7 @@ def test_own_map_loads_and_holds_the_named_parts():
     assert by_name["Remote git"]["in"] == "Merging"
     assert by_name["Work suggestions"]["in"] == "Queue"
     assert by_name["Idea care"]["in"] == "Queue"
+    assert by_name["Dashboard"]["uses"]["Idea care"] == "reads, undoes, keeps"  # SPEC-0894
     assert by_name["Post-merge checks"]["in"] == "Queue"
     assert by_name["Dependency cache"]["in"] == "Tests"
     assert by_name["System timeline"]["in"] == "History"

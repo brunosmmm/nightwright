@@ -33,7 +33,7 @@ SUMMARY = ('<script>alert("x")</script> <b>bold</b> [[https://example.org/][a li
            "needle & more")
 ROW_KEYS = {"id", "title", "project", "epic", "state", "kind", "tags", "priority", "bucket",
             "spec", "rollup", "open_questions", "clock_open", "created", "updated", "after",
-            "runs", "explored", "waiting_on", "epic_project", "origin"}
+            "runs", "explored", "waiting_on", "epic_project", "origin", "care"}
 
 
 def _idea(state, iid, title, *, project="Meta-Tools", props="", body="", day=1):

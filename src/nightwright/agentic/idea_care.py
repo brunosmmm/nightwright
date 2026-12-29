@@ -900,12 +900,19 @@ def who(cfg, decided_by: str | None, env=None) -> tuple[str | None, str]:
     return agent, f"Decided by: {decided}\nCarried out by: {agent or 'a person'}"
 
 
-def undo(cfg, iid: str, *, decided_by: str | None = None) -> str:
+def ask_class(verdict: str) -> str:
+    """The class of an offer in words; a rule close's offer is `settled` (SPEC-0894)."""
+    if verdict in ("already_built", "partly_built", "outdated", "unclear"):
+        return verdict.replace("_", " ")
+    return "settled"
+
+
+def undo(cfg, iid: str, *, decided_by: str | None = None, env=None) -> str:
     """Reopen an idea of the closed list to its previous state; returns that state."""
     iid = iid.strip().upper()
     if all(row["idea"] != iid for row in view(cfg)["closed"]):
         raise ValueError(f"{iid} is not on the list of ideas nw closed; see `nw idea care`")
-    _agent, lines = who(cfg, decided_by)
+    _agent, lines = who(cfg, decided_by, env)
     with OW.org_write_lock(cfg):
         task = _find(cfg, iid)
         if task is None:
@@ -922,10 +929,10 @@ def undo(cfg, iid: str, *, decided_by: str | None = None) -> str:
     return previous
 
 
-def keep(cfg, iid: str, *, decided_by: str | None = None) -> None:
+def keep(cfg, iid: str, *, decided_by: str | None = None, env=None) -> None:
     """Mark an idea as one nw never closes, and drop its offer."""
     iid = iid.strip().upper()
-    _agent, lines = who(cfg, decided_by)
+    _agent, lines = who(cfg, decided_by, env)
     with OW.org_write_lock(cfg):
         task = _find(cfg, iid)
         if task is None:

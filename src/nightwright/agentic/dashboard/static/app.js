@@ -307,6 +307,7 @@ function createApp(env) {
   var ideas = ideasLib.createIdeas({
     doc: doc, env: env,
     queueControl: function (id, onApplied) { return ideaQueueControl(id, onApplied); },
+    careControl: function (id, onApplied) { return ideaCareControl(id, onApplied); },   /* SPEC-0894 */
     firstStep: function () { return st.snap && st.snap.first_step; },           /* SPEC-0869 */
     request: function (path, headers) {
       return bounded(path, { cache: "no-store", credentials: "same-origin", headers: headers }, READ_MS, readJson);
@@ -2772,6 +2773,86 @@ function createApp(env) {
     c.applied = onApplied;
     return c;
   }
+  /* ---- SPEC-0894: Undo, Close and Keep open of one idea ---- */
+  var CARE_ACTS = { undo: "Undo", close: "Close", keep: "Keep open" };
+  var careControls = new Map();
+  function ideaCareControl(ideaId, onApplied) {
+    var c = careControls.get(ideaId);
+    if (!c) careControls.set(ideaId, c = careControl("/api/care/" + encodeURIComponent(ideaId)));
+    c.applied = onApplied;
+    return c;
+  }
+  function careControl(path) {
+    var forms = [], done = null, busy = false, preview = null, msg = null, sig = null;
+    var c = { node: el("div", "road-act"), applied: null };
+    /* what was applied is not offered again while the list still says what it said then */
+    function open() { return forms.join() === done ? [] : forms; }
+    function paint(to) {
+      var active = doc.activeElement, held = active && c.node.contains(active) ? active.nwKey : null;
+      var next = JSON.stringify([preview ? preview.n : open(), busy, msg]);
+      if (next !== sig) {
+        sig = next;
+        var kit = actKit(busy, msg);
+        if (preview) kit.preview(preview.res, apply, cancel);
+        else open().forEach(function (form) {
+          kit.add(kit.act(CARE_ACTS[form], "care-go", "care-" + form, function () { plan(form); }), "care-" + form);
+        });
+        c.node.replaceChildren.apply(c.node, kit.nodes);
+      }
+      var key = to || held, hit = key && c.node.isConnected && findKey(c.node, key);
+      if (hit && doc.activeElement !== hit) hit.focus({ preventScroll: true });
+    }
+    async function plan(form) {
+      if (busy || open().indexOf(form) < 0) return;
+      busy = true;
+      msg = null;
+      paint();
+      var r = await post(path + "/plan", { form: form }, ROAD_READ_MS);
+      if (badCsrf(r) && await refreshCsrf()) r = await post(path + "/plan", { form: form }, ROAD_READ_MS);
+      busy = false;
+      var to = null;
+      if (forms.indexOf(form) >= 0) {             /* else the answer is discarded */
+        if (r.status === 200 && r.body.plan_token) {
+          preview = { res: r.body, n: ++planSeq, form: form };
+          to = "preview";
+        } else {
+          msg = { cls: "err", text: refusalText(r) };
+          to = "msg";
+        }
+      }
+      paint(to);
+    }
+    function cancel() {
+      if (busy) return;
+      var form = preview.form;
+      preview = null;
+      paint("care-" + form);
+    }
+    async function apply() {
+      var pre = preview;
+      if (busy || !pre) return;
+      busy = true;
+      msg = null;
+      paint();
+      var r = await post(path + "/apply", { form: pre.form, plan_token: pre.res.plan_token }, ROAD_READ_MS);
+      if (badCsrf(r)) await refreshCsrf();
+      busy = false;
+      preview = null;
+      if (r.status === 200) done = forms.join();
+      msg = applyMsg(r, r.body && r.body.summary);
+      paint("msg");
+      if (c.applied) c.applied();
+    }
+    c.offer = function (list) {
+      forms = list;
+      if (forms.join() !== done) done = null;
+      if (preview && !busy && forms.indexOf(preview.form) < 0) preview = null;
+      paint();
+    };
+    c.shows = function () { return !!preview || busy || !!msg; };
+    return c;
+  }
+
   /* `fields`: what a plan posts, and an apply beside its token (SPEC-0870) */
   function ideaControl(path, fields) {
     var offered = false, added = false, busy = false, preview = null, msg = null, sig = null;

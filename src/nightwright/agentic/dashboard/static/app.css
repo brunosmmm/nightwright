@@ -1495,7 +1495,7 @@ body.ideas #legend { display: none; }
 #ideas .over h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
 #ideas .cols { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: 1.75rem 2.5rem; align-items: start; }
 #ideas .act { min-width: 0; }
-#ideas .act a { display: grid; grid-template-columns: 4.6rem 5.4rem minmax(0, 1fr) auto; gap: .6rem; border-top: 1px solid var(--line); padding: .45rem 0; align-items: baseline; }
+#ideas .act a, #ideas .act .checked { display: grid; grid-template-columns: 4.6rem 5.4rem minmax(0, 1fr) auto; gap: .6rem; border-top: 1px solid var(--line); padding: .45rem 0; align-items: baseline; }
 #ideas .act a:hover .n { text-decoration: underline; }
 #ideas .act .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #ideas .act .st, #ideas .act time { color: var(--muted); font-size: .88rem; }
@@ -1537,8 +1537,9 @@ body.ideas #legend { display: none; }
   #ideas .gs .pill { min-height: 44px; padding: 0 .9rem; }
   #ideas .projects button, #ideas .tabs button, #ideas .find, #ideas .sub label, #ideas .more { min-height: 44px; }
   #ideas .sysmaps, #ideas .sysmaps > * { min-height: 44px; }
-  #ideas .act a { grid-template-columns: 3rem minmax(0, 1fr); }
+  #ideas .act a, #ideas .act .checked { grid-template-columns: 3rem minmax(0, 1fr); }
   #ideas .act a .st:last-child { grid-column: 2; }
+  #ideas .act .checked .pj { grid-column: 2; justify-self: start; }
 }
 
 /* SPEC-0789: the idea view's links and actions */
@@ -1559,6 +1560,7 @@ body.ideas #legend { display: none; }
 #ideas .path li:not(.done):not(.now) b { color: var(--muted); font-weight: 400; }
 #ideas .acts { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-bottom: 1.25rem; }
 #ideas .plain { min-height: 40px; padding: 0 1rem; border-radius: 6px; border: 1.5px solid var(--grey); background: none; }
+#ideas .care { margin: -.25rem 0 1rem; max-width: 72ch; overflow-wrap: anywhere; }
 #ideas .why { color: var(--muted); font-size: .9rem; }
 #ideas .address { flex: 1; min-width: 12rem; min-height: 40px; font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--grey); border-radius: 6px; padding: 0 .7rem; }
 #ideas .problem { font-weight: 600; overflow-wrap: anywhere; }

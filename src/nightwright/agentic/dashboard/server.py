@@ -17,6 +17,7 @@
 - SPEC-0712: `POST /api/ideas/<IDEA-n>/plan|apply` (`idea_actions`), audited.
 - SPEC-0799: `POST /api/order/<result id>/plan|apply` (`suggestion_actions`), audited.
 - SPEC-0802: `POST /api/queue-order/plan|apply` (`queue_order_actions`), audited.
+- SPEC-0894: `POST /api/care/<IDEA-n>/plan|apply` (`care_actions`), audited.
 - SPEC-0614: `GET /api/flow/aggregate`, the flow across campaigns (`aggregate.py`, lazy).
 - SPEC-0430: `GET /api/campaigns/<cid>` and the live run tail `GET /api/campaigns/<cid>/tail`.
 - SPEC-0432: the default bind `auto[:PORT]`, one process with a loopback listener (mode `local`)
@@ -74,6 +75,7 @@ _ORDER_ROUTE = re.compile(r"^/api/order/([0-9a-f]{12})/(plan|apply)$")    # SPEC
 _QUEUE_ORDER_ROUTE = re.compile(r"^/api/queue-order/(plan|apply)$")    # SPEC-0802
 _SUGGEST_ROUTE = re.compile(r"^/api/suggest/([A-Za-z0-9._-]{1,80})/(plan|apply)$")  # SPEC-0870
 _IDEA_ROUTE = re.compile(r"^/api/ideas/(IDEA-\d+)/(plan|apply)$")     # SPEC-0712
+_CARE_ROUTE = re.compile(r"^/api/care/(IDEA-\d+)/(plan|apply)$")     # SPEC-0894
 _CAMPAIGN_ROUTE = re.compile(r"^/api/campaigns/([^/]+)(/tail)?$")
 
 
@@ -363,6 +365,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._refuse(405, "method_not_allowed", "method not allowed",
                                     headers=[("Allow", "POST")])
             return self._post_answer(m.group(1), m.group(2), n, body, idea=True)
+        m = _CARE_ROUTE.match(path)
+        if m:
+            if method != "POST":
+                return self._refuse(405, "method_not_allowed", "method not allowed",
+                                    headers=[("Allow", "POST")])
+            return self._post_answer(m.group(1), m.group(2), n, body, care=True)
         m = _SUGGEST_ROUTE.match(path)
         if m:
             if method != "POST":
@@ -591,15 +599,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._send(200, {"ok": True}, headers=nostore)
 
     def _post_answer(self, target, action, n, raw, *, campaign=False, roadmap=False,
-                     idea=False, order=False, queue_order=False, work=False):
+                     idea=False, order=False, queue_order=False, work=False, care=False):
         """One checked write: an escalation's plan / answer, (`campaign`, SPEC-0629) a parked
         campaign's plan / apply, (`roadmap`, SPEC-0637) a roadmap row's, (`idea`,
         SPEC-0712) an idea's, (`order`, SPEC-0799) an order suggestion's, or (`queue_order`,
-        SPEC-0802) a move or undo in the queue, or (`work`, SPEC-0870) a suggested work row's."""
+        SPEC-0802) a move or undo in the queue, (`work`, SPEC-0870) a suggested work row's, or
+        (`care`, SPEC-0894) an Undo, Close or Keep open of what nw did to an idea."""
         srv = self.server
         tag = ({"campaign": target[:100]} if campaign else
                {"spec_id": target[:40]} if roadmap else
-               {"idea_id": target[:40]} if idea else
+               {"idea_id": target[:40]} if idea or care else
                {"suggestion_id": target} if order else
                {} if queue_order else
                {"suggestion_id": target[:40]} if work else {"esc_id": target[:40]})
@@ -625,6 +634,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         elif queue_order:
             from . import queue_order_actions as QA
             fn = QA.plan if action == "plan" else QA.apply
+        elif care:
+            from . import care_actions as CA
+            fn = CA.plan if action == "plan" else CA.apply
         elif work:
             from . import work_suggestion_actions as WA
             fn = WA.plan if action == "plan" else WA.apply

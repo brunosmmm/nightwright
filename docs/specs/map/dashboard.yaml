@@ -6,6 +6,7 @@ uses:
   Queue: reads
   Post-merge checks: reads state
   Ideas and specs: reads and closes
+  Idea care: reads, undoes, keeps
   Work suggestions: reads and hides
   Merging: reads main status
   Private /tmp: reads the pause note

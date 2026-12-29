@@ -8,8 +8,9 @@
    model(doc): the ideas in the terminal's order, each with its pill, the tab it is listed under
    (`place`: an open idea with a live run is in flight), its title and its generated class (`cls`,
    from `origin`; null for an idea a person filed).
-   listing(model, view): the tab counts and rows for {p, b, q, inc, g, ids}; `inc` holds the
-   generated classes whose box is ticked, `ids` are what the server's search found for `q`. */
+   listing(model, view): the tab counts and rows for {p, b, q, inc, g, ids, care}; `inc` holds the
+   generated classes whose box is ticked, `ids` are what the server's search found for `q`, `care`
+   is the pressed filter of SPEC-0894 ("closed", "ask" or null). */
 
 (function () {
   var N = typeof module !== "undefined" && module.exports ? require("./worknames.js") : window.nwNames;
@@ -26,6 +27,8 @@
                  ["review-leftover", "review follow-ups"]];
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var NO_PROJECT = "(no project)";
+  /* SPEC-0894: the two list filters, over what nw closed and what it asks about */
+  var CARE = [["closed", "Closed by nw"], ["ask", "nw asks"]];
   var PAGE = 80, QUERY_MAX = 200, REFRESH_MS = 15000, SEARCH_MS = 200;
 
   /* a key an older saved build does not have reads as "none" */
@@ -100,6 +103,13 @@
     return CLASSES.some(function (c) { return c[0] === word; }) ? word : null;
   }
 
+  /* SPEC-0894: what nw did to the row's idea; {} for "none" and for a saved build without it */
+  function careOf(row) { return row.care && typeof row.care === "object" ? row.care : {}; }
+  function careForms(row) {
+    var care = careOf(row);
+    return care.closed ? ["undo"] : care.ask ? ["close", "keep"] : [];
+  }
+
   function included(i, view) { return !i.cls || !!own(view.inc, i.cls); }
 
   function item(row, specs) {
@@ -135,6 +145,14 @@
   }
 
   function listing(m, view) {
+    var cared = {};
+    CARE.forEach(function (c) {
+      cared[c[0]] = m.items.filter(function (i) {
+        return (view.p === null || i.project === view.p) && !!careOf(i.row)[c[0]] && matches(i, view);
+      });
+    });
+    /* the last idea leaving the list leaves the filter; not while a search is still out */
+    var care = view.care && (cared[view.care].length || (String(view.q || "").trim() && !view.ids)) ? view.care : null;
     var per = {};
     BUCKETS.forEach(function (b) { per[b[0]] = []; });
     m.items.forEach(function (i) {
@@ -158,7 +176,21 @@
       /* only the Open number follows the boxes */
       counts[b[0]] = per[b[0]].filter(function (i) { return b[0] !== "open" || included(i, view); }).length;
     });
-    return { counts: counts, boxes: boxes, groups: groups, group: g, shown: shown };
+    var filters = CARE.map(function (c) { return { key: c[0], name: c[1], count: cared[c[0]].length }; })
+      .filter(function (x) { return x.count; });
+    if (care) {                        /* whatever their tab, newest first; no box or pill applies */
+      var when = function (i) { return String(careOf(i.row)[care].date); };
+      shown = cared[care].slice().sort(function (a, b) {
+        var x = when(a), y = when(b);
+        x = /^\d/.test(x) ? x : "";
+        y = /^\d/.test(y) ? y : "";
+        return x < y ? 1 : x > y ? -1 : 0;
+      });
+      boxes = [];
+      groups = [];
+      g = null;
+    }
+    return { counts: counts, boxes: boxes, groups: groups, group: g, shown: shown, filters: filters, care: care };
   }
 
   function day(stamp, now) {
@@ -188,10 +220,11 @@
 
   /* opts: doc, env (location, now, setTimeout, clearTimeout, visibility; for the reader also
      innerWidth, innerHeight, copy), request(path, headers) -> Promise<{res, val}>,
-     queueControl(ideaId, onApplied) -> the page's `Add to queue` for an idea */
+     queueControl(ideaId, onApplied) -> the page's `Add to queue` for an idea,
+     careControl(ideaId, onApplied) -> its Undo, Close and Keep open (SPEC-0894) */
   function createIdeas(opts) {
     var doc = opts.doc, env = opts.env;
-    var view = { p: null, b: "open", q: "", inc: {}, g: null, n: PAGE, ids: null };
+    var view = { p: null, b: "open", q: "", inc: {}, g: null, n: PAGE, ids: null, care: null };
     var open = false, wanted = null, current = null, reveal = false;
     var m = null, etag = null, problem = "loading", retrying = "";
     var gen = 0, timer = null, searchTimer = null, busy = false;
@@ -318,12 +351,13 @@
 
     function paintList() {
       var list = listing(m, view);
-      view.g = list.group;
+      view.care = list.care;
+      if (!view.care) view.g = list.group;
       shown = list.shown;
       put(ui.tabs, BUCKETS.map(function (b) {
-        var t = button("", b[1] + " ", "tab:" + b[0], function () { view.b = b[0]; view.g = null; top(); paint(); });
+        var t = button("", b[1] + " ", "tab:" + b[0], function () { view.b = b[0]; view.g = null; view.care = null; top(); paint(); });
         add(t, el("b", "", list.counts[b[0]]));
-        t.setAttribute("aria-pressed", String(view.b === b[0]));
+        t.setAttribute("aria-pressed", String(!view.care && view.b === b[0]));
         return t;
       }));
       var sub = [];
@@ -349,6 +383,19 @@
         box.addEventListener("change", function () { view.inc[x.cls] = !!box.checked; paint(); });
         sub.push(add(el("label"), box, el("span", "", "Include " + x.count + " " + x.words)));
       });
+      if (list.filters.length) {
+        var care = el("div", "gs");
+        care.setAttribute("role", "group");
+        care.setAttribute("aria-label", "What nw did");
+        list.filters.forEach(function (x) {
+          var b = button("pill", x.name + " " + x.count, "care:" + x.key, function () {
+            view.care = view.care === x.key ? null : x.key; top(); paint();
+          });
+          b.setAttribute("aria-pressed", String(view.care === x.key));
+          add(care, b);
+        });
+        sub.push(care);
+      }
       put(ui.sub, sub);
       var rows = shown.slice(0, view.n).map(row);
       if (!rows.length) {
@@ -379,17 +426,19 @@
       return sheet;
     }
 
-    /* `host` holds `before`, `stay`, `after`; a `stay` already there is not taken out */
-    function around(host, stay, before, after) {
-      Array.prototype.slice.call(host.children).forEach(function (c) { if (c !== stay) host.removeChild(c); });
-      if (stay && stay.parentNode !== host) host.appendChild(stay);
-      before.forEach(function (n) { if (!n) return; if (stay) host.insertBefore(n, stay); else host.appendChild(n); });
+    /* `host` holds `before`, `stays`, `after`; a stay already there is not taken out */
+    function around(host, stays, before, after) {
+      stays = stays.filter(Boolean);
+      Array.prototype.slice.call(host.children).forEach(function (c) { if (stays.indexOf(c) < 0) host.removeChild(c); });
+      stays.forEach(function (s) { if (s.parentNode !== host) host.appendChild(s); });
+      var first = host.children[0];
+      before.forEach(function (n) { if (!n) return; if (first) host.insertBefore(n, first); else host.appendChild(n); });
       after.forEach(function (n) { if (n) host.appendChild(n); });
     }
 
     /* `i` is the list's row, or null when the list has none for the address */
     function ideaView(i) {
-      var parts = ideaSheet(i ? i.id : wanted);
+      var parts = ideaSheet(i ? i.id : wanted), acting = null;
       var names = i && add(el("div", "names"), tag(i.project), el("b", "", pair(i.row)), pillNode(i));
       var read = reader.nodes(i, m, names, keep), run = null, node = null;
       if (i && !read.gone) {
@@ -404,9 +453,14 @@
           control.offer(on);
           if (on || control.shows()) node = control.node;
         }
+        if (opts.careControl) {
+          var forms = careForms(i.row), mine = opts.careControl(i.id, added);
+          mine.offer(forms);
+          if (forms.length || mine.shows()) acting = mine.node;
+        }
       }
-      around(parts.acts, node, [read.why, run].concat(read.copy), []);
-      around(parts.box, parts.acts.children.length ? parts.acts : null, read.before, read.after);
+      around(parts.acts, [acting, node], [read.why, run].concat(read.copy), []);
+      around(parts.box, [parts.acts.children.length ? parts.acts : null], read.before, read.after);
       return parts.box;
     }
 
@@ -453,14 +507,18 @@
     function overview() {
       var now = env.now(), last = "";
       var feed = el("div", "act"), count = 0;
+      var SAID = { specced: "got a spec", "nw-closed": "closed by nw", "nw-asks": "nw asks" };
       (m.doc.activity || []).forEach(function (a) {
-        var i = m.byId.get(a.id);
-        if (!i || count >= 40 || (view.p !== null && i.project !== view.p)) return;
+        var counted = a.kind === "nw-checked";           /* SPEC-0894: of a project, not one idea */
+        var i = counted ? null : m.byId.get(a.id);
+        if ((!counted && !i) || count >= 40 || (view.p !== null && (counted ? a.project : i.project) !== view.p)) return;
         var d = day(a.when, now), at = String(a.when).slice(11, 16);
         if (d !== last) add(feed, el("h3", "", d));
         last = d;
-        add(feed, add(link("", "#/ideas/" + i.id, "act:" + count), el("time", "", at === "00:00" ? "" : at),
-          el("span", "st", a.kind === "specced" ? "got a spec" : a.kind), el("span", "n", i.title), el("span", "st", pair(i.row))));
+        add(feed, counted
+          ? add(el("div", "checked"), el("time", ""), el("span", "st"), el("span", "n", a.text), tag(a.project))
+          : add(link("", "#/ideas/" + i.id, "act:" + count), el("time", "", at === "00:00" ? "" : at),
+              el("span", "st", own(SAID, a.kind) || a.kind), el("span", "n", i.title), el("span", "st", pair(i.row))));
         count += 1;
       });
       if (!count) add(feed, el("p", "muted", "Nothing among the last 60 changes."));
@@ -526,6 +584,7 @@
       doc.title = current ? current.id + " \u00b7 nightwright" : "nightwright";
       if (!current) return;
       if (view.p !== null && current.project !== view.p) view.p = current.project;
+      if (view.care && listing(m, view).shown.indexOf(current) < 0) view.care = null;
       if (listing(m, view).shown.indexOf(current) < 0) {
         view.g = null;
         view.b = current.place;

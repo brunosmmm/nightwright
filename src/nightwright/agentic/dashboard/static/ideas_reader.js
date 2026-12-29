@@ -197,6 +197,21 @@
     return "It has a spec. Queue " + sid + " from the roadmap.";
   }
 
+  /* SPEC-0894: the line under the title, the first that applies; "" for none. `d.care` is absent
+     from a saved build. */
+  function careNote(d) {
+    var care = d.care && typeof d.care === "object" ? d.care : {};
+    if (care.closed) return care.closed.text;
+    if (care.ask) {
+      var a = care.ask;
+      return ["nw asks: close this idea?",
+              a["class"] !== "settled" && set(a.date) ? "Last check on " + a.date + ": " + a["class"] + "." : "",
+              set(a.evidence) ? a.evidence : ""].filter(Boolean).join(" ");
+    }
+    return care.checked && (d.bucket === "open" || d.bucket === "in-flight")
+      ? "Last check by nw on " + care.checked.date + ": " + care.checked["class"] + "." : "";
+  }
+
   /* [name, value]; `sections` says which of Epic, Parts and Waits for the side column has */
   function details(d, sections, now) {
     var s = linked(d), research = d.research, ext = d.extensions;
@@ -460,7 +475,8 @@
     }
 
     function actions(d) {
-      var why = sentence(d, model.doc.specs);
+      /* what nw closed is said under the title instead */
+      var why = d.care && d.care.closed ? "" : sentence(d, model.doc.specs);
       var out = { why: why ? line("span", why, "why") : null, copy: [] };
       var b = el("button", "plain", cur.copied === "done" ? "Copied" : "Copy link");
       b.setAttribute("type", "button");
@@ -734,7 +750,8 @@
                                      function (p) { return onMap(p, project, map); }) : null;
       var main = add(el("div", "text"), drawn && drawn.node, summary(d, followup));
       var talk = add(el("div", "talk"), questions(d), log(d));
-      var acts = actions(now);
+      var acts = actions(now), note = careNote(now);
+      if (note) out.before.splice(item ? 2 : 0, 0, line("p", note, "care"));
       if (pic) out.before.push(partLine(pic.part, project, map));
       out.before.push(path(now));
       out.why = acts.why;
@@ -754,7 +771,7 @@
   }
 
   var api = { createReader: createReader, blocks: blocks, inline: inline, findings: findings, entry: entry,
-              steps: steps, sentence: sentence, details: details, reference: reference, say: say };
+              steps: steps, sentence: sentence, careNote: careNote, details: details, reference: reference, say: say };
   if (typeof window !== "undefined") window.nwIdeaReader = api;
   else module.exports = api;
 })();

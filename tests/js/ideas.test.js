@@ -1048,3 +1048,206 @@ test("SPEC-0869: an empty list carries the first step, and today's text without 
   await full.go("#/ideas");
   assert.equal(full.one("first-step"), undefined, "only under the empty line");
 });
+
+// SPEC-0894: what nw did, on the page
+const closedCare = (date) => ({ closed: { date, text: "Closed by nw on " + date + ": already built by SPEC-0002" }, ask: null, checked: null });
+const askCare = (date, cls = "partly built") => ({ closed: null, ask: { date, class: cls, evidence: "Half of it is there" }, checked: null });
+const checkedCare = (date) => ({ closed: null, ask: null, checked: { date, class: "still wanted" } });
+
+function careRows() {
+  return [row(1, { bucket: "dropped", state: "DROPPED", care: closedCare("2026-12-20") }),
+          row(2, { care: askCare("2026-12-21") }),
+          row(3, { bucket: "built", care: closedCare("2026-12-26"), spec: linked("SPEC-0002", "done") }),
+          row(4, { project: "jerome", care: askCare("none", "settled") }),
+          row(5, { care: checkedCare("2026-12-25") }), row(6, { care: "none" }),
+          row(7, { care: askCare("2026-12-24"), origin: "review-leftover x" }), row(8, {})];
+}
+
+test("the two filters: counts, order, project, search and what does not apply to them", () => {
+  const m = IDEAS.model({ specs: SPECS, ideas: careRows() });
+  const list = (more) => IDEAS.listing(m, view(more));
+  const counts = (l) => l.filters.map((f) => f.name + " " + f.count);
+  assert.deepEqual(counts(list()), ["Closed by nw 2", "nw asks 3"]);
+  assert.equal(list().care, null);
+  for (const b of ["open", "built", "dropped"]) assert.deepEqual(counts(list({ b })), ["Closed by nw 2", "nw asks 3"]);
+  assert.deepEqual(ids(list({ care: "closed" })), ["IDEA-003", "IDEA-001"]);
+  /* newest first, no date last; the unticked box and a state pill do not apply */
+  const asks = list({ care: "ask", g: "wait", b: "built" });
+  assert.deepEqual(ids(asks), ["IDEA-007", "IDEA-002", "IDEA-004"]);
+  assert.deepEqual([asks.boxes, asks.groups, asks.group], [[], [], null]);
+  assert.deepEqual(counts(list({ p: "jerome" })), ["nw asks 1"]);           // zero is not shown
+  assert.deepEqual(counts(list({ q: "idea 3" })), ["Closed by nw 1"]);
+  /* the last idea leaving the list leaves the filter, but not while a search is still out */
+  assert.equal(list({ care: "closed", p: "jerome" }).care, null);
+  assert.equal(list({ care: "closed", q: "zzz", ids: new Set() }).care, null);
+  assert.equal(list({ care: "closed", q: "zzz" }).care, "closed");
+  assert.deepEqual(counts(IDEAS.listing(IDEAS.model({ ideas: [row(1, {})] }), view())), []);   // a saved build
+});
+
+test("pressing a filter, another one, a tab, and opening an idea outside it", async () => {
+  const p = page("#/ideas", (u) => u.startsWith("/api/ideas/") ? answer(404, {})
+    : answer(200, listDoc({ ideas: careRows() }), { ETag: '"a"' }));
+  await p.go("#/ideas");
+  const buttons = () => p.host.find((e) => e.tag === "button");
+  const button = (text) => buttons().find((b) => b.textContent.trim() === text);
+  const press = (text) => button(text).listeners.click.forEach((f) => f({}));
+  const pressed = () => buttons().filter((b) => b.attrs["aria-pressed"] === "true").map((b) => b.textContent.trim());
+  const open = p.rows();
+  assert.deepEqual(pressed(), ["Open 5"]);
+  press("Closed by nw 2");
+  assert.deepEqual(p.rows(), ["IDEA-003", "IDEA-001"]);
+  assert.deepEqual(pressed(), ["Closed by nw 2"]);
+  press("nw asks 3");                                   // the other replaces it
+  assert.deepEqual(pressed(), ["nw asks 3"]);
+  press("nw asks 3");                                   // again: back to the tab
+  assert.deepEqual([p.rows(), pressed()], [open, ["Open 5"]]);
+  press("nw asks 3");
+  press("Built 1");
+  assert.deepEqual([p.rows(), pressed()], [["IDEA-003"], ["Built 1"]]);
+  press("Closed by nw 2");
+  await p.go("#/ideas/IDEA-001");                       // in the filtered list: it stays
+  assert.deepEqual(pressed(), ["Closed by nw 2"]);
+  await p.go("#/ideas/IDEA-008");
+  assert.deepEqual(pressed(), ["Open 5"]);
+});
+
+test("the feed says what nw did, and follows the chosen project", async () => {
+  const act = (kind, id, more) => ({ when: "2026-12-27", kind, id, text: "x", ...more });
+  const activity = [act("nw-closed", "IDEA-001"), act("nw-asks", "IDEA-002"),
+    act("nw-checked", "none", { project: "Meta-Tools", count: 2, text: "nw checked 2 ideas; nothing closed or asked" }),
+    act("nw-checked", "none", { project: "jerome", count: 1, text: "nw checked 1 idea; nothing closed or asked" })];
+  const p = page("#/ideas", () => answer(200, listDoc({ ideas: careRows(), activity })));
+  await p.go("#/ideas");
+  const feed = () => p.one("act");
+  const lines = () => feed().find((e) => e.classList.contains("checked")).map((e) => e.textContent);
+  assert.match(feed().textContent, /Dec 27closed by nwidea 1IDEA-001.*nw asksidea 2IDEA-002/);
+  assert.equal(feed().find((e) => e.tag === "a").length, 2);                 // the counts are not links
+  assert.deepEqual(lines(), ["nw checked 2 ideas; nothing closed or askedMeta-Tools",
+                             "nw checked 1 idea; nothing closed or askedjerome"]);
+  p.press("]");                                          // jerome, the first project
+  assert.deepEqual(lines(), ["nw checked 1 idea; nothing closed or askedjerome"]);
+  assert.equal(feed().find((e) => e.tag === "a").length, 0);
+});
+
+/* the whole app, so the buttons are the real care control, over a faked fetch */
+function careApp(care, more) {
+  const { createApp } = require(path.join(STATIC, "app.js"));
+  const html = fs.readFileSync(path.join(STATIC, "index.html"), "utf8");
+  const doc = new Document([...html.matchAll(/ id="([\w-]+)"/g)].map((m) => m[1]));
+  const clock = new Clock(NOW), posted = [];
+  const t = { doc, clock, posted, care, planStatus: 200, applyStatus: 200, lists: 0, details: 0, rev: 1 };
+  const reply = (status, body) => ({ status, headers: { get: () => null }, json: async () => body });
+  const env = { document: doc, location: { hash: "#/ideas/IDEA-001" }, now: () => clock.now(),
+                visibility: () => "visible", csrf: () => "c1",
+                setTimeout: (f, ms) => clock.setTimeout(f, ms), clearTimeout: (id) => clock.clearTimeout(id),
+                fetch: async (u, o) => {
+                  if (/\/plan$/.test(u)) {
+                    posted.push([u, JSON.parse(o.body)]);
+                    if (t.planStatus !== 200) return reply(t.planStatus, { error: "it has a live campaign" });
+                    return reply(200, { summary: "Do it to the idea", effects: ["One effect."], plan_token: "7.tok" });
+                  }
+                  if (/\/apply$/.test(u)) {
+                    posted.push([u, JSON.parse(o.body)]);
+                    return reply(t.applyStatus, t.applyStatus === 200 ? { summary: "IDEA-001 is done" } : { error: "not today" });
+                  }
+                  const rows = [row(1, { care: t.care, ...more })];
+                  if (u === "/api/ideas") { t.lists += 1; return reply(200, listDoc({ ideas: rows, rev: t.rev })); }
+                  t.details += 1;
+                  return reply(200, detailFor(rows, u));
+                } };
+  const app = createApp(env);
+  t.host = () => doc.byId.ideas;
+  t.button = (text) => t.host().find((e) => e.tag === "button" && e.textContent === text)[0];
+  t.click = async (text) => { t.button(text).listeners.click.forEach((f) => f({})); await flush(); await flush(); };
+  t.go = async () => { app.route(); await flush(); await flush(); };
+  t.redraw = async () => { t.rev += 1; clock.advance(15000); await flush(); await flush(); };
+  t.note = () => t.host().find((e) => e.tag === "p" && e.classList.contains("care")).map((e) => e.textContent);
+  return t;
+}
+
+test("Close and Keep open are previewed, then confirmed, across a redraw", async () => {
+  const t = careApp(askCare("2026-12-21"));
+  await t.go();
+  assert.ok(t.button("Close") && t.button("Keep open") && !t.button("Undo"));
+  await t.click("Keep open");
+  assert.deepEqual(t.posted, [["/api/care/IDEA-001/plan", { form: "keep" }]]);
+  assert.match(t.host().textContent, /Do it to the ideaOne effect\./);
+  const confirm = t.button("Confirm");
+  confirm.focus();
+  const lists = t.lists;
+  await t.redraw();
+  assert.ok(t.lists > lists);
+  assert.equal(t.button("Confirm"), confirm);             // the same node, not rebuilt
+  assert.equal(t.doc.activeElement, confirm);
+  await t.click("Cancel");
+  assert.ok(!t.button("Confirm") && t.button("Keep open"));
+  assert.equal(t.posted.length, 1);
+  await t.click("Close");
+  const before = { lists: t.lists, details: t.details };
+  t.rev += 1;
+  await t.click("Confirm");
+  assert.deepEqual(t.posted.slice(1), [["/api/care/IDEA-001/plan", { form: "close" }],
+    ["/api/care/IDEA-001/apply", { form: "close", plan_token: "7.tok" }]]);
+  assert.ok(t.lists > before.lists && t.details > before.details);      // both loaded again
+  assert.match(t.host().textContent, /IDEA-001 is done/);
+  assert.ok(!t.button("Close") && !t.button("Keep open"));             // the old list still asks
+  await t.redraw();
+  assert.match(t.host().textContent, /IDEA-001 is done/);
+});
+
+test("Undo, a refused apply, and rows with nothing to do", async () => {
+  const t = careApp(closedCare("2026-12-26"), { bucket: "dropped", state: "DROPPED" });
+  await t.go();
+  assert.ok(t.button("Undo") && !t.button("Close"));
+  t.applyStatus = 409;
+  await t.click("Undo");
+  await t.click("Confirm");
+  assert.deepEqual(t.posted.map((p) => p[1].form), ["undo", "undo"]);
+  assert.match(t.host().textContent, /not today/);
+  assert.ok(t.button("Undo"));
+  t.care = "none";                                         // undone elsewhere
+  await t.redraw();
+  assert.ok(!t.button("Undo"));
+  for (const care of ["none", undefined, checkedCare("2026-12-25")]) {
+    const other = careApp(care);
+    await other.go();
+    assert.ok(!other.button("Undo") && !other.button("Close") && !other.button("Keep open"));
+  }
+});
+
+test("the note under the title: one line, the first that applies", async () => {
+  const note = async (care, more) => { const t = careApp(care, more); await t.go(); return [t.note(), t.host().textContent]; };
+  const built = { bucket: "built", spec: linked("SPEC-0002", "done") };
+  const [closed, text] = await note({ ...closedCare("2026-12-26"), ask: askCare("2026-12-21").ask }, built);
+  assert.deepEqual(closed, ["Closed by nw on 2026-12-26: already built by SPEC-0002"]);
+  assert.doesNotMatch(text, /Already built as/);
+  assert.match(text, /idea 1Closed by nw on/);              // right under the title
+  assert.match((await note("none", built))[1], /Already built as SPEC-0002\./);
+  assert.deepEqual((await note(askCare("2026-12-21")))[0],
+    ["nw asks: close this idea? Last check on 2026-12-21: partly built. Half of it is there"]);
+  for (const care of [askCare("2026-12-21", "settled"), askCare("none")])
+    assert.deepEqual((await note(care))[0], ["nw asks: close this idea? Half of it is there"]);
+  assert.deepEqual((await note(checkedCare("2026-12-25")))[0], ["Last check by nw on 2026-12-25: still wanted."]);
+  assert.deepEqual((await note(checkedCare("2026-12-25"), { bucket: "in-flight" }))[0],
+    ["Last check by nw on 2026-12-25: still wanted."]);
+  for (const bucket of ["built", "dropped"])
+    assert.deepEqual((await note(checkedCare("2026-12-25"), { bucket }))[0], []);
+  assert.deepEqual((await note(undefined))[0], []);       // a saved build
+});
+
+test("a refused preview says why, and a preview goes when the list stops asking", async () => {
+  const t = careApp(askCare("2026-12-21"));
+  await t.go();
+  t.planStatus = 409;
+  await t.click("Close");
+  assert.match(t.host().textContent, /it has a live campaign/);
+  assert.ok(!t.button("Confirm") && t.button("Close"));
+  t.planStatus = 200;
+  await t.click("Close");
+  assert.ok(t.button("Confirm"));
+  assert.doesNotMatch(t.host().textContent, /live campaign/);
+  t.care = "none";
+  await t.redraw();
+  assert.ok(!t.button("Confirm") && !t.button("Close") && !t.button("Keep open"));
+  assert.equal(t.posted.length, 2);                        // nothing was applied
+});

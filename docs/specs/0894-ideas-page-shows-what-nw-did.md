@@ -2,7 +2,7 @@
 id: SPEC-0894
 title: "Ideas page shows what nw did"
 short_title: "Ideas page shows what nw did"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -162,24 +162,24 @@ list the form needs, or whose bound facts changed, is refused with 409 and write
 
 ## Acceptance criteria
 
-- [ ] An idea `nw` closed shows its `Closed by nw on <date>: …` line under the title, in place of
+- [x] An idea `nw` closed shows its `Closed by nw on <date>: …` line under the title, in place of
       the spec sentence; one `nw` asks about shows the question with its class and evidence; an open
       idea that was only checked shows the date and class of the last check.
-- [ ] An idea that was undone, or closed by a person, shows no "Closed by nw" line and is in neither
+- [x] An idea that was undone, or closed by a person, shows no "Closed by nw" line and is in neither
       filter.
-- [ ] "What changed lately" holds one line per `nw` close (the `built` line where the idea has one
+- [x] "What changed lately" holds one line per `nw` close (the `built` line where the idea has one
       that day, else `closed by nw`), one per question with a date, and one counted line per project
       and day for the other checks; it follows the chosen project.
-- [ ] `Closed by nw N` and `nw asks N` list exactly the ideas of the closed and asks lists of
+- [x] `Closed by nw N` and `nw asks N` list exactly the ideas of the closed and asks lists of
       `nw idea care` that the page shows, across tabs, newest first, and can be left as §3 says.
-- [ ] Undo reopens the idea as `nw idea care undo` does, Keep open does what `nw idea care keep`
+- [x] Undo reopens the idea as `nw idea care undo` does, Keep open does what `nw idea care keep`
       does, and Close drops the idea with the reason of §5; each is previewed first, audited, and
       shows on the page after the apply.
-- [ ] A stale or unlisted request, a wrong CSRF or plan token and a close of an idea with a live
+- [x] A stale or unlisted request, a wrong CSRF or plan token and a close of an idea with a live
       campaign are refused and write nothing.
-- [ ] A changed care store rebuilds the ideas document, an unreadable one leaves the page working,
+- [x] A changed care store rebuilds the ideas document, an unreadable one leaves the page working,
       and a saved build without `care` draws as before.
-- [ ] The system map says that `Dashboard` uses `Idea care`.
+- [x] The system map says that `Dashboard` uses `Idea care`.
 
 ## Test plan
 
@@ -205,6 +205,43 @@ list the form needs, or whose bound facts changed, is refused with 409 and write
 - **Regression guard:** `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit
   0, and the project's gates pass.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q` on `test_dashboard_idea_care`, `test_dashboard_page_logic`, `test_system_map`,
+  `test_idea_care`, `test_dashboard_cache`, `test_dashboard_idea_actions`,
+  `test_dashboard_ideas_integration`, `test_dashboard_http_readonly`, `test_dashboard_assets`,
+  `test_dashboard_server_assets` and `test_dashboard_packaging`: pass. `test_dashboard_layout`
+  passed on a worker (GATEJOB-5547). `node --test tests/js/ideas.test.js`: 51 pass.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests
+  and the other suites are left to gating.
+- AC1: `tests/js/ideas.test.js` "the note under the title";
+  `test_dashboard_idea_care.py::test_rows_and_details_say_what_nw_did`, `::test_a_writers_close_and_a_lost_reason`.
+- AC2: `::test_undone_person_closed_and_unmarked_ideas`; `ideas.test.js` "the two filters".
+- AC3: `::test_the_feed_holds_closes_questions_and_a_count`, `::test_feed_rules_order_and_cap`,
+  `::test_a_writers_close_and_a_lost_reason`; `ideas.test.js` "the feed says what nw did".
+- AC4: `::test_rows_and_details_say_what_nw_did`; `ideas.test.js` "the two filters", "pressing a
+  filter".
+- AC5: `::test_undo`, `::test_undo_of_a_close_from_exported`, `::test_keep`, `::test_close`;
+  `ideas.test.js` "Close and Keep open are previewed", "Undo, a refused apply".
+- AC6: `::test_refusals_of_the_request`, `::test_a_changed_fact_refuses_the_apply`,
+  `::test_close_waits_for_a_live_campaign`, `::test_close_of_an_id_two_ideas_carry_is_refused`,
+  `::test_a_refusal_below_is_relayed`, `::test_an_expired_confirmation_is_refused`.
+- AC7: `::test_a_changed_store_rebuilds_the_document`,
+  `::test_an_unreadable_store_or_view_leaves_the_page_working`; `ideas.test.js` "the two filters",
+  "the note under the title".
+- AC8: `test_system_map.py::test_own_map_loads_and_holds_the_named_parts`.
+
+### As shipped
+
+Built to the Design, with these points it left open:
+
+- A close is refused with 409 when more than one idea carries the id, as Undo and Keep open are.
+- At most one filter is pressed: pressing the other one replaces it. A search still waiting for
+  the server's answer does not leave the filter.
+- After an apply the idea's buttons stay away until the list says something else about it, so an
+  older build of the document does not offer the same action again.
+- `test_dashboard_ideas_integration.py` lists `care` among the row keys.
+
 ## Rollout / migration
 
 No data moves. The next build of the ideas document adds `care`.
@@ -215,11 +252,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
