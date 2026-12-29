@@ -349,7 +349,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0806](./specs/0806-dependency-cache-for-python-virtual-environments.md) Dependency cache for Python virtual environments — done
   - [x] [SPEC-0811](./specs/0811-turn-on-the-dependency-cache-for-nightwright.md) Turn on the dependency cache for nightwright — done
   - [x] [SPEC-0826](./specs/0826-repeated-failure-filer-files-one-cause-as-several.md) The repeated-failure filer files one cause as one bug — done
-  - [x] [SPEC-0827](./specs/0827-the-queue-runs-post-merge-checks-an-agent-can-do.md) The queue runs the post-merge checks an agent can do — done (pending post-merge: AC12)
+  - [x] [SPEC-0827](./specs/0827-the-queue-runs-post-merge-checks-an-agent-can-do.md) The queue runs the post-merge checks an agent can do — done
   - [x] [SPEC-0832](./specs/0832-a-close-held-by-a-red-episode-waits-for-the.md) A close held by a red episode waits for the episode to change instead of restarting every 2 to 3 seconds — done
   - [x] [SPEC-0852](./specs/0852-post-merge-checks-for-projects-that-merge-by-pull.md) Post-merge checks for projects that merge by pull request — done
 - **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (7/7 done · 6 breakdown open)
@@ -1301,7 +1301,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0824](./specs/0824-test-fails-across-campaigns-tests-test-order.md) | Order scout tests: a scout thread left by another test no longer fails them | feature | done | — | 2026-12-28 |
 | [SPEC-0825](./specs/0825-test-fails-across-campaigns-tests-test-order.md) | Tests start no background order scout unless they are the order scout's own | feature | done | — | 2026-12-28 |
 | [SPEC-0826](./specs/0826-repeated-failure-filer-files-one-cause-as-several.md) | The repeated-failure filer files one cause as one bug | feature | done | — | 2026-12-28 |
-| [SPEC-0827](./specs/0827-the-queue-runs-post-merge-checks-an-agent-can-do.md) | The queue runs the post-merge checks an agent can do | feature | done (pending post-merge: AC12) | — | 2026-12-28 |
+| [SPEC-0827](./specs/0827-the-queue-runs-post-merge-checks-an-agent-can-do.md) | The queue runs the post-merge checks an agent can do | feature | done | — | 2026-12-28 |
 | [SPEC-0828](./specs/0828-a-question-asked-only-in-chat-is-not-on-the.md) | A question asked only in chat is caught when the turn ends | feature | done | — | 2026-12-28 |
 | [SPEC-0829](./specs/0829-suggest-what-to-queue-when-the-system-is-idle.md) | Suggest what to queue when the system is idle | feature | done | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0830](./specs/0830-tell-a-session-that-a-skill-it-loaded-has-changed.md) | Tell a session that a skill it loaded has changed | feature | done (pending post-merge: AC10, AC11, AC12) | — | 2026-12-28 |

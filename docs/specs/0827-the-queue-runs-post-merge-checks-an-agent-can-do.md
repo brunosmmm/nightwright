@@ -258,7 +258,7 @@ spending counter of the runner, not a kind of record.
       default is off and this repo's file turns it on.
 - [x] `nw campaign show`, the idea reader and the run page show each pending check's state and
       reason inside existing areas.
-- [ ] (post-merge) The live queue runs at least one real Meta-Tools pending check and records its
+- [x] (post-merge) The live queue runs at least one real Meta-Tools pending check and records its
       outcome. Check: `nw campaign show` of a merged campaign with a pending or recorded check
       lists a counted run with its outcome and cost, a `postmerge_check` line is in the
       runner journal, and the run's log under its `run_dir` shows at least one allowed Bash command
@@ -421,11 +421,11 @@ new code by its own re-exec. Pending checks are then taken one at a time, oldest
 
 ## Post-merge checks
 
-- AC12 — pending — IDEA-2017-20261228-86c3 — `nw campaign show` of a merged campaign with a pending or recorded check lists a counted run with its outcome and cost, a `postmerge_check` line is in the runner journal, and the run's log under its `run_dir` shows at least one allowed Bash command that ran.
+- AC12 — passed 2026-12-29 — IDEA-2017-20261228-86c3 — `nw campaign show` of a merged campaign with a pending or recorded check lists a counted run with its outcome and cost, a `postmerge_check` line is in the runner journal, and the run's log under its `run_dir` shows at least one allowed Bash command that ran. — evidence: I checked the three parts against a real check on a merged Meta-Tools campaign, IDEA-1711-20261226-8dc3. (1) `nw campaign show IDEA-1711-20261226-8dc3` prints "check AC9: recorded — failed: …; attempts 1, cost $0.36". It also prints the note "post-merge check AC9: failed — The first `integration` run on main that includes SPEC-0703 took 613 s…". That is a counted run with an outcome and a cost. (2) The runner journal, `~/.local/share/nightwright/agentic/runner.jsonl`, line 30688, is dated 2026-12-28T13:48:13-05:00. It has kind "postmerge_check", campaign IDEA-1711-20261226-8dc3, key AC9, outcome "failed", cost_usd 0.3646, attempts 1 and run_dir `/home/bruno/.local/share/nightwright/postcheck/runs/2026-12-28-4150735-2f6e88fe`. The file holds at least 10 `postmerge_check` lines (the search output was capped at 10), for example IDEA-1797 AC11 "passed" at cost 0.143. (3) The log `2026-12-28-4150735-2f6e88fe/stream.jsonl` has 8 Bash tool_use matches. Some were denied (`permission_denied` at
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
