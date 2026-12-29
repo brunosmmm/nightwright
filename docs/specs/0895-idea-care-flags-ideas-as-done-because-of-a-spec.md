@@ -60,7 +60,7 @@ date rule.
 One helper answers "was this spec written from this idea", using the SPEC-0267 date rule and the
 spec's project. Idea care's flags and checks, the suggestion spec index and the spec status sync use
 it. On its first pass per project the new code reads the idea Logs once and writes a correcting
-entry under each `spec-done` entry that the helper rejects.
+entry for each `spec-done` entry whose dates prove that the number was reused.
 
 ```nw-picture
 part: Queue
@@ -121,18 +121,25 @@ wrong when all of these hold:
 
 - no id is the idea's `:SPEC:`;
 - at least one of the specs on the base names the idea's number in `source_idea`;
-- `source_of` returns this heading for none of them.
+- the idea has a `:CREATED:` day, and it is later than the `created` day of every spec of the
+  `Evidence:` line that names the idea's number in `source_idea`.
 
-For a wrong entry with no later entry for the same date, call `record` (pinned to the file and
-heading) with the action `the flag of <date of the wrong entry> was wrong`, `by="rule flags"`, the
-spec ids as evidence and the reason `<spec> was written <date>, before this idea existed: the number
-belonged to another idea` (for a project mismatch: `<spec> belongs to <project>, not to this
-idea's project`). The entry reads
-`nw, not a person: the flag of 2026-12-29 was wrong.`. The old entry stays. The flag leaves the
+An idea or spec without a date is not corrected: nw cannot tell that the entry is wrong. The same
+holds where `source_of` returns nothing for another reason (several carriers with the same
+`:CREATED:`). Such a flag may still leave the store, because `_flag` does not raise it, but its Log
+gets no new entry.
+
+For a wrong entry that no later entry
+`nw, not a person: the flag of <date of the wrong entry> was wrong.` follows, call `record` (pinned
+to the file and heading) with the action `the flag of <date of the wrong entry> was wrong`,
+`by="rule flags"`, the spec ids as evidence and the reason `<spec> was written <date>, before this
+idea existed: the number belonged to another idea`. The entry reads
+`nw, not a person: the flag of 2026-12-29 was wrong.`. The old entry stays. Other later entries, of
+the same date too (a care check, for example), do not block the correction. The flag leaves the
 store because `_flag` no longer finds it. A failed write leaves the project unstamped, so the next
-pass tries again; the check for a later correcting entry keeps it to one per idea.
+pass tries again; the check for a later correcting entry keeps it to one per idea and flag date.
 
-No ids are hard-coded. IDEA-1502 is kept because `source_of` returns it.
+No ids are hard-coded. IDEA-1502 is kept because it was not created after its spec's day.
 
 ### `nw idea care` listing
 
@@ -161,7 +168,9 @@ No ids are hard-coded. IDEA-1502 is kept because `source_of` returns it.
 - [ ] An open idea whose `:SPEC:` names a done spec is still flagged.
 - [ ] With a standing wrong `spec-done` entry, one rule pass adds exactly one entry
       `nw, not a person: the flag of <date> was wrong.`, removes the flag and keeps the old entry,
-      for an open and for a closed idea; further passes add nothing.
+      for an open and for a closed idea, also when an unrelated nw entry of the same date follows the
+      flag; further passes add nothing.
+- [ ] A `spec-done` entry on an idea without `:CREATED:` gets no correction.
 - [ ] A `spec-done` entry whose spec passes the rule (the IDEA-1502 case) gets no correction and
       keeps its flag.
 - [ ] A correction whose write fails is tried again on the next pass.
@@ -181,7 +190,8 @@ No ids are hard-coded. IDEA-1502 is kept because `source_of` returns it.
 - **Automated tests**, added to existing modules (each keeps its one speed-tier marker):
   - `tests/test_idea_care.py`: flags with a later idea, an idea of the same day, another project,
     and the `:SPEC:` link; correction of an open and a closed idea, idempotence, a failed write then
-    a successful one, the kept IDEA-1502 case; titles (one with square brackets) and grouped
+    a successful one, the kept IDEA-1502 case; an idea without `:CREATED:` gets no correction; an
+    idea with another nw entry of the same date after the flag is still corrected; titles (one with square brackets) and grouped
     duplicates in `view()` and the command output.
   - `tests/test_queue_suggest.py`: `spec_index` and `_idea_index` with a reused number (two
     carriers, and one later carrier only).
