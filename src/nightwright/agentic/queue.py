@@ -25,6 +25,7 @@ import re
 import shutil
 import signal
 import stat
+import statistics
 import tempfile
 import subprocess
 import sys
@@ -7353,6 +7354,7 @@ class StepPool:
         self.sentinel_held = None                  # SPEC-0633: the future journaled `reexec_held`
         self.fetch = None                          # SPEC-0847: (project, future) of a git fetch
         self.restart_set: list = []                # SPEC-0678: (campaign id, future) pairs
+        self.close_durations: dict = {}            # SPEC-0873: project -> `close_duration_s`
         self.ordering_failed: str | None = None    # SPEC-0751: the change key that failed
         self.check: dict | None = None             # SPEC-0827: the post-merge check in flight
         self.check_problems: set = set()           # SPEC-0827: config problems already journaled
@@ -7900,9 +7902,9 @@ class _DrainSlots:
         self.ctx, self.pool = ctx, pool
         self.chosen: list = []                      # (campaign, side) picked earlier this tick
 
-    def take(self, st: dict, pcfg: dict) -> bool:
+    def take(self, st: dict, pcfg: dict, step_kind: str = "gate") -> bool:
         cfg = self.ctx.cfg
-        side = _side_of(self.ctx, self.pool, st, "gate", pcfg)
+        side = _side_of(self.ctx, self.pool, st, step_kind, pcfg)
         occ = gate_slots.occupancy(cfg)
         # SPEC-0812: a waiter held for a worker's update does not hold up a local-side step
         waiting = occ.get("waiting") or []
@@ -7928,24 +7930,159 @@ class _DrainSlots:
         return True
 
 
-def restart_wait_text(blockers: list) -> str:
-    """SPEC-0678: why a campaign deferred by the drain waits, from `{campaign, kind}` rows."""
+def restart_wait_text(blockers: list, now=None) -> str:
+    """SPEC-0678: why a campaign deferred by the drain waits, from `{campaign, kind}` rows.
+    SPEC-0873: a close row with an `until` key also says when that close is expected to end."""
     words = {"resolve": "conflict resolve", "write_spec": "spec writer",
              "spec_review": "spec review", "finalize_split": "split finalize",
              "sentinel": "sentinel run", "cadence": "cadence run"}
     text = "waiting for the runner restart"
     if not blockers:
         return text
-    parts = [f"the {words.get(b['kind'], b['kind'])} of {b['campaign']}" for b in blockers]
+    parts = []
+    for b in blockers:
+        part = f"the {words.get(b['kind'], b['kind'])} of {b['campaign']}"
+        if b["kind"] == "close" and "until" in b:
+            part += f" ({_expected_end(b['until'], now)})"
+        parts.append(part)
     return f"{text}, blocked by {', '.join(parts)}"
+
+
+def _expected_end(until: str | None, now=None) -> str:
+    """SPEC-0873: `until` in local time, overdue once it is not after `now`."""
+    import datetime as dt
+    if until is None:
+        return "end unknown"
+    end = dt.datetime.fromisoformat(until).astimezone()
+    late = "" if end > (now or dt.datetime.now().astimezone()) else "overdue, "
+    return f"{late}expected to end {end:%H:%M}"
+
+
+CLOSE_SAMPLE = 10              # SPEC-0873: the newest passing close runs the estimate reads
+CLOSE_SAMPLE_MIN = 3           # fewer than this: the duration is unknown
+CLOSE_SAMPLE_CAMPAIGNS = 200   # the most recently updated campaigns of the project read
+
+
+def close_duration_s(cfg, project: str | None, pcfg: dict) -> float | None:
+    """SPEC-0873: how long a close of `project` is expected to run its gates: the median
+    `duration_s` of its newest passing close gate runs, 0 with no close gates, None when too few
+    are recorded."""
+    import datetime as dt
+    if not P.gates_for(pcfg, "close"):
+        return 0
+    campaigns = store.list_campaigns(cfg, include_terminal=True,
+                                     project=project or INTERNAL_PROJECT)
+    campaigns.sort(key=lambda s: str(s.get("updated_at") or ""), reverse=True)
+    runs = []
+    for st in campaigns[:CLOSE_SAMPLE_CAMPAIGNS]:
+        for ev in store.read_ledger(cfg, st["id"], types=["gate"]):
+            if ev.get("tier") != "close" or not ev.get("ok"):
+                continue
+            try:
+                started = dt.datetime.fromisoformat(ev["started_at"]).astimezone()
+                runs.append((started, float(ev["duration_s"])))
+            except (KeyError, TypeError, ValueError):
+                continue
+    if len(runs) < CLOSE_SAMPLE_MIN:
+        return None
+    return statistics.median(d for _t, d in sorted(runs, reverse=True)[:CLOSE_SAMPLE])
+
+
+def _close_estimate(ctx: _Ctx, pool: StepPool, st: dict) -> float | None:
+    """SPEC-0873: `close_duration_s` of the campaign's project, kept on the pool until the exec.
+    None too when the project config or a ledger cannot be read (then not kept)."""
+    project = st.get("project")
+    if project not in pool.close_durations:
+        try:
+            pool.close_durations[project] = close_duration_s(ctx.cfg, project, ctx.project(st))
+        except (ValueError, OSError):
+            return None
+    return pool.close_durations[project]
+
+
+def _close_until(pool: StepPool, cid: str) -> str | None:
+    """SPEC-0873: when the close in flight for `cid` is expected to end: the time it was
+    submitted plus its project's estimate. None when unknown."""
+    import datetime as dt
+    fl = pool.flights.get(cid)
+    if fl is None:
+        return None
+    estimate = _close_estimate(fl.ctx, pool, fl.state)
+    if estimate is None:
+        return None
+    return store.now_iso(dt.datetime.fromisoformat(fl.started_at)
+                         + dt.timedelta(seconds=estimate))
+
+
+def _latest_until(rows: list) -> str | None:
+    """SPEC-0873: the latest non-null `until` of the rows, else None."""
+    import datetime as dt
+    return max((r["until"] for r in rows if r.get("until")),
+               key=dt.datetime.fromisoformat, default=None)
+
+
+def _live_close_roots(cfg) -> set:
+    """SPEC-0873: the repository roots of the campaigns, parked ones included, with a live close
+    job record."""
+    roots = set()
+    for cid in RJ.campaigns(cfg):
+        if RJ.live_close(cfg, cid) is None:
+            continue
+        try:
+            roots.add(_repo_root(store.read_state(cfg, cid)))
+        except (ValueError, OSError):
+            continue
+    return roots
+
+
+def _close_in_drain(ctx: _Ctx, pool: StepPool, st: dict, pcfg: dict, slots: _DrainSlots, *,
+                    train_pos: dict, exclusive_held: dict) -> bool:
+    """SPEC-0873: whether a draining tick starts this close (none of its repository is running):
+    one that should not make the restart later than the close that holds it. Journals a start."""
+    import datetime as dt
+    cfg = ctx.cfg
+    if not _runner_detachable(ctx):
+        return False
+    holding = [b for b in pool.restart_blockers() if b["kind"] == "close"]
+    if not holding:
+        return False
+    root = _repo_root(st)
+    if not root or root in _live_close_roots(cfg):
+        return False
+    if train_pos.get(st["id"], (None, 1))[1]:
+        return False
+    if any(exclusive_held.values()) and _close_regates(st, pcfg) \
+            and exclusive_held[_side_of(ctx, pool, st, "close", pcfg)]:
+        return False
+    if _still_held(cfg, st, pcfg) or ctx.stop.is_set():
+        return False
+    docs_only = bool(CL._is_merge_request(st) and (st.get("merge") or {}).get("docs_only"))
+    # closes started during this drain are not in the restart set, so they never move it
+    hold_until = _latest_until([{"until": _close_until(pool, b["campaign"])} for b in holding])
+    estimate = _close_estimate(ctx, pool, st)
+    if not docs_only:
+        if hold_until is None or estimate is None:
+            return False
+        end = dt.datetime.fromisoformat(hold_until)
+        if dt.datetime.now().astimezone() + dt.timedelta(seconds=estimate) >= end:
+            return False
+        if P.gates_for(pcfg, "close") and not slots.take(st, pcfg, "close"):   # reserves: last
+            return False
+    journal(cfg, "close_started_in_drain", campaign=st["id"], hold_until=hold_until,
+            close_duration_s=estimate, docs_only=docs_only)
+    return True
 
 
 def _restart_blockers(pool: StepPool) -> list:
     """SPEC-0678: what blocks the restart now, as `{campaign, kind}`: the restart set; else any
-    blocking task; else a sentinel or cadence run that is not attached to a remote job."""
+    blocking task; else a sentinel or cadence run that is not attached to a remote job.
+    SPEC-0873: a close row also has `until`, its expected end."""
     from . import remote_gates as RG
     rows = pool.restart_blockers() or [{"campaign": cid, "kind": step.kind}
                                        for cid, step, _f in pool.blocking_tasks()]
+    for row in rows:
+        if row["kind"] == "close":
+            row["until"] = _close_until(pool, row["campaign"])
     fl = pool.sentinel
     if rows or not _sentinel_busy(pool) or RG.attached(_sentinel_id(fl)):
         return rows
@@ -9375,6 +9512,12 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
                 and not (window and step.kind in _DRAIN_WINDOW_KINDS):
             # SPEC-0229 / SPEC-0678: no in-process work, except in the window. A resolver
             # (SPEC-0750) and a spec writer (SPEC-0771) start like any persona run
+            if step.kind == "close" and _close_in_drain(                # SPEC-0873
+                    ctx, pool, st, pcfg, drain_slots, train_pos=train_pos,
+                    exclusive_held=exclusive_held):
+                _train_head(cfg, st)
+                pending_agent.append((st, step, None, None, 0.0, None))
+                continue
             _defer_for_restart(report, found, holder_rows, st)
             continue
         if step.kind == "close" and st["id"] not in adopting \
@@ -11230,9 +11373,11 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
         drain_deferred: list = []                         # SPEC-0678: of the last draining tick
 
         def drain_info():
+            blockers = _restart_blockers(pool)
             lease.update_info(draining={"reason": "code_changed", "since": drain_since,
                                         "waiting_on": _waiting_on(cfg, pool),
-                                        "blockers": _restart_blockers(pool),
+                                        "blockers": blockers,
+                                        "until": _latest_until(blockers),        # SPEC-0873
                                         "deferred": drain_deferred})
 
         pool.runner_since = journal(cfg, "start", argv=list(argv or ["nw", "queue", "run"]),

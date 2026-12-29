@@ -2,7 +2,7 @@
 id: SPEC-0873
 title: "While a close holds a restart, shorter merges may go and the wait names its expected end"
 short_title: "Short merges go during a restart wait"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -130,6 +130,18 @@ then behaves like any close in flight: it blocks the exec until it is done, or i
 gates are attached to a remote job (SPEC-0866). If it takes longer than estimated, the restart waits
 for it.
 
+### As shipped (2026-12-28)
+
+- `close_duration_s` reads the gate events of all of the project's 200 most recently updated
+  campaigns, then takes the 10 newest by `started_at`. It does not stop at the first 10 events
+  found: a recently updated campaign can hold old runs.
+- A close run in which gates were skipped or reused counts as it is. The estimate can then be much
+  shorter than a full run; a close started on it holds the restart until it is done.
+- `events._drain_info` returns `until` when the lease `draining` info has the key. The drain of a
+  stop or an exit writes none.
+- The one assertion in `tests/test_agentic_reexec.py` that compared the lease's blocker rows
+  exactly now expects the close row's non-null `until` too.
+
 ## Alternatives considered
 
 - **Let every close of another repository start** - the restart could be pushed out again and again,
@@ -140,28 +152,28 @@ for it.
 
 ## Acceptance criteria
 
-- [ ] The `gate` event of a close run has `tier: close`.
-- [ ] `close_duration_s` is the median of the project's 10 newest passing close runs; loop runs,
+- [x] The `gate` event of a close run has `tier: close`.
+- [x] `close_duration_s` is the median of the project's 10 newest passing close runs; loop runs,
       failed runs and other projects do not count; it is unknown with fewer than 3 and `0` for a
       project with no close gates.
-- [ ] While a close blocks a restart, its blocker row has `until` (or `null`), the lease `draining`
+- [x] While a close blocks a restart, its blocker row has `until` (or `null`), the lease `draining`
       info has the latest of them as `until`, and `events._drain_info` returns it.
-- [ ] `restart_wait_text` shows the expected end, overdue, or end unknown for a close, and the text
+- [x] `restart_wait_text` shows the expected end, overdue, or end unknown for a close, and the text
       for other blockers is unchanged.
-- [ ] A draining tick starts a close of another repository that has no running or live close, finds a
+- [x] A draining tick starts a close of another repository that has no running or live close, finds a
       gate slot free and is expected to end before the holding close; it is journaled as
       `close_started_in_drain` and merges before the restart.
-- [ ] A close of another repository does not start when its repository has a live close record, no
+- [x] A close of another repository does not start when its repository has a live close record, no
       gate slot is free, it is not the head of its train, its duration is unknown, it would end at or
       after the hold end, or the hold end is unknown or overdue. It then shows `restart_wait`. A close
       behind a running close of its repository, the holding close's repository included, does not start
       either: it waits behind it in the close train, as today (SPEC-0750), and shows no
       `restart_wait`.
-- [ ] A `--docs-only` merge of another repository with no running or live close starts also when the
+- [x] A `--docs-only` merge of another repository with no running or live close starts also when the
       hold end is unknown or overdue, and with no free gate slot.
-- [ ] A close started during the drain does not move the hold end: once the holding close has ended,
+- [x] A close started during the drain does not move the hold end: once the holding close has ended,
       no further close starts, and the runner execs when the started one is done or detached.
-- [ ] With no close among the blockers of a restart, or with a runner that cannot detach runs, a
+- [x] With no close among the blockers of a restart, or with a runner that cannot detach runs, a
       draining tick defers close steps as before.
 
 ## Test plan
@@ -184,6 +196,37 @@ for it.
   `tests/test_remote_close_adopt.py`.
 - `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-28)
+
+`tests/test_drain_short_close.py` (38 passed). Kept-green files of the Test plan and
+`tests/test_agentic_watchdog_gaps.py`: 323 passed. `python3 tools/test_tiers.py --check` exits 0.
+`python3 tools/spec_lint.py` exits 0. The affected tests were left to gating.
+
+Tests below are in `tests/test_drain_short_close.py`.
+
+- AC1: `::test_a_started_close_merges_before_the_restart` (the loop's gate event has no `tier`).
+- AC2: `::test_close_duration_is_the_median_of_the_newest_passing_close_runs`,
+  `::test_close_duration_needs_three_runs_and_is_zero_with_no_close_gates`,
+  `::test_close_duration_reads_the_most_recently_updated_campaigns_only`.
+- AC3: `::test_a_close_row_has_the_time_it_was_submitted_plus_the_estimate`,
+  `::test_a_close_row_of_unknown_duration_or_unreadable_config_has_no_end`,
+  `::test_a_row_of_another_kind_has_no_until`, `::test_the_latest_until_is_by_time_and_skips_unknown_ends`,
+  `::test_drain_info_passes_until_on`, `::test_the_runner_names_the_end_and_execs_after_the_started_close`.
+- AC4: `::test_restart_wait_text_names_the_expected_end_of_a_close`.
+- AC5: `::test_a_shorter_close_of_another_repository_starts_and_is_journaled`,
+  `::test_a_started_close_merges_before_the_restart`, `::test_a_project_with_no_close_gates_needs_no_slot`,
+  `::test_one_free_slot_starts_one_close`.
+- AC6: `::test_a_close_that_may_make_the_restart_later_does_not_start` (one case per reason),
+  `::test_a_close_of_the_holders_repository_keeps_its_train_wait`,
+  `::test_a_live_record_of_an_unreadable_campaign_blocks_no_repository`.
+- AC7: `::test_a_docs_only_merge_needs_neither_an_end_nor_a_slot`,
+  `::test_a_docs_only_merge_waits_for_a_live_close_record_of_its_repository`,
+  `::test_a_docs_only_merge_behind_a_running_close_of_its_repository_waits`.
+- AC8: `::test_started_closes_do_not_move_the_hold_end_and_nothing_starts_after_the_holder`,
+  `::test_the_runner_names_the_end_and_execs_after_the_started_close`,
+  `::test_a_started_close_attached_to_a_remote_job_is_detached_for_the_exec`.
+- AC9: `::test_no_close_starts_without_a_holding_close_or_a_detachable_runner`.
+
 ## Rollout / migration
 
 No migration. Until a project has 3 passing close runs recorded with `tier: close`, its closes have an
@@ -196,11 +239,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

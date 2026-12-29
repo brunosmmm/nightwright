@@ -761,7 +761,8 @@ def test_drain_waits_for_window_steps_then_execs(drain, monkeypatch, tmp_path):
     monkeypatch.setattr(Q, "_EXEC", lambda *a: seen["execs"].append(set(drain.ended)))
     Q.run(drain.cfg, max_ticks=500, poll_interval_s=0, reexec=True, code_root=root)
     assert seen["execs"] == [{"C-close", *window}]
-    assert seen["during"]["blockers"] == [{"campaign": "C-close", "kind": "close"}]
+    row, = seen["during"]["blockers"]                       # SPEC-0873: with its expected end
+    assert row == {"campaign": "C-close", "kind": "close", "until": row["until"]} and row["until"]
     assert seen["sets"][0] == ["C-close"] and all(s == [] for s in seen["sets"][1:])
     assert any(d["deferred"] == ["C-late"] and d["blockers"] for d in seen["lease"])
     draining, = [r for r in Q.read_journal(drain.cfg) if r["kind"] == "draining"]

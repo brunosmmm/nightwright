@@ -1120,14 +1120,16 @@ def _agent_flights_of(lease) -> set:
 
 
 def _drain_info(lease, now=None) -> dict | None:
-    """`{reason, since, draining_s, waiting_on}` of the runner's drain, else None."""
+    """`{reason, since, draining_s, waiting_on}` of the runner's drain, else None. SPEC-0873:
+    with `until`, the latest expected end of a close that holds a restart, when the lease has it."""
     d = lease.get("draining") if lease.get("held") else None
     if not isinstance(d, dict) or not d.get("since"):
         return None
     now = now or dt.datetime.now().astimezone()
     return {"reason": d.get("reason"), "since": d["since"],
             "draining_s": round(_age_s(d["since"], now) or 0),
-            "waiting_on": list(d.get("waiting_on") or [])}
+            "waiting_on": list(d.get("waiting_on") or []),
+            **({"until": d["until"]} if "until" in d else {})}
 
 
 def _slot_free_age(lease, now) -> float | None:

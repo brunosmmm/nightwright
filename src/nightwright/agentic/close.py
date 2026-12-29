@@ -1363,7 +1363,7 @@ def _prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None, stop=N
     seq = gate_run.seq                          # run_all moves on when the seq's tmp dir is taken
     # SPEC-0341: the run is in hand, so its job record goes final here
     G.settle_job(cfg, state["id"], gate_run)
-    events.append(("gate", G.job_payload(gate_run)))
+    events.append(("gate", {**G.job_payload(gate_run), "tier": "close"}))   # SPEC-0873
     _record_flaky(cfg, state, gate_run, events)
     if not gate_run.ok:
         detail = ""
