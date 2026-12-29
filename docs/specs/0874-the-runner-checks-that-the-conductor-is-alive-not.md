@@ -95,8 +95,10 @@ pictures:
 An episode opens when either timer is older than `conductor_unacked_after_s`. It is stored in the
 projector state as `conductor_episode = {since, after}` (`since`: the older timer's start;
 `after`: the cursor then). It closes when the cursor moves past `after`, when the lock is held and
-no delivered wake is unacked, or when nothing is live by the third condition above. A newer ping
-or a lost and re-armed follower without an ack does not open a second one while it is open.
+no delivered wake is unacked, or when nothing is live by the third condition above. Closing on a
+cursor move restarts `conductor_unfollowed_since` at now, so a conductor that acks and arms no
+follower is raised again only after another `conductor_unacked_after_s`. A newer ping or a lost and
+re-armed follower without an ack does not open a second one while it is open.
 
 Opening it appends one `conductor_unresponsive` event and sends one mail to `human`. The event
 keeps its keys and adds `state`, `until` and `waiting`. The mail is sent with
@@ -189,7 +191,8 @@ follows:
   - New `tests/test_conductor_presence.py` (`pytestmark = pytest.mark.fast`): the runner loop with
     no follower (pings, timeouts, reminders, projection, no sweep, error journalled); no session;
     one unread ping; the unfollowed alarm with an injected clock; episode open, close and reopen;
-    the waiting lists; the usage cases (same backend, other backend, model limit, ended period);
+    acked with no follower: no second event at the next sync, and a new one only after another
+    `conductor_unacked_after_s`; the waiting lists; the usage cases (same backend, other backend, model limit, ended period);
     event line and mail text; no persona run started.
   - `tests/test_conductor_liveness.py`: the SPEC-0485 cases still hold.
   - `tests/test_dashboard_notify.py`: the item is sent once per channel across reminder times,
@@ -197,6 +200,10 @@ follows:
     `conductor` payload field.
   - `tests/test_dashboard_snapshot.py`: `health.conductor.absence` and the steward `until`.
   - `tests/test_steward_watch.py`: the question's wording and count, and no reminder.
+  - `tests/js/page_logic.test.js`: the top line shows the absence text and the waiting count instead
+    of "conductor down", also when a follower runs (`unresponsive`); with no absence it is as
+    before; it says "steward out of usage until TIME" when every down steward is covered and
+    "steward down" otherwise.
   - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none; the clock and the limit record are injected in the tests.
 - **Regression guard:** the test files above and the project's gates pass.
