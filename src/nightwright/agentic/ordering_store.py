@@ -8,6 +8,9 @@ and `undo` takes them back.
 SPEC-0837: `removed` holds, for each wait others removed, the files the two had in common then. The
 tick also runs the pass while a campaign holds a wait ordering wrote, to remove a lapsed one.
 
+SPEC-0886: `measure` holds what ordering waits cost. A refresh stores what accounting needs, and
+each tick adds the time since the last one from it.
+
 Every write is atomic and made while holding the exclusive `flock` on `<data_dir>/ordering.lock`,
 held from before the facts are read. That lock is taken before any item lock or the events lock,
 never inside them."""
@@ -17,7 +20,9 @@ import fcntl
 import hashlib
 import json
 import os
+import time
 from contextlib import contextmanager, nullcontext
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import decisions as D
@@ -26,11 +31,13 @@ from . import gitops as git
 from . import order_hand as OH
 from . import ordering as O
 from . import ordering_facts as F
+from . import ordering_history as H
 from . import ordering_scout as SC
 from . import provenance as PV
 from . import queue as Q
 from . import remainders as RM
 from . import store
+from . import waits as W
 from .ordering import AUTO_BY
 
 SCHEMA = "nw.queue.order_record.v1"
@@ -42,6 +49,8 @@ STATUSES = ("open", "applied", "dismissed", "expired")
 UNREADABLE = "order record unreadable"
 CHANGE_STATUSES = ("pending", "made", "undone", "dismissed", "replaced")
 MAX_CHANGES = 10                        # per automatic pass
+MAX_TICK_S = 300                        # SPEC-0886: the most one tick adds to the measured time
+MEASURED = ("waited_s", "empty_s", "empty_clock_s", "avoided", "unrated")
 UNDOABLE = ("QUEUED", "PARKED")         # whose changes are listed and can be undone
 #: how the automatic mode writes: nothing it writes is locked (`provenance.locked`)
 _AUTO = {"named": False, "by": AUTO_BY, "why": None, "for_human": False}
@@ -172,6 +181,7 @@ def change_key(cfg, watched=()) -> str:
     answers (SPEC-0757)."""
     agentic = (cfg or {}).get("agentic") or {}
     live = sorted(store.list_campaigns(cfg), key=lambda s: s["id"])
+    needs = [Q.needs_claude(st) for st in live]        # SPEC-0886: the stored slot counts
     rows, bases, merged_base = [], set(), {}
     for st in live:
         project = st.get("project") or Q.INTERNAL_PROJECT
@@ -191,6 +201,7 @@ def change_key(cfg, watched=()) -> str:
             continue
         parts.append([cid, hashlib.sha256(raw).hexdigest()])
     blob = json.dumps([agentic.get("ordering"), agentic.get("project_ordering"), rows, parts,
+                       Q.slots_for(cfg), needs,
                        [[root, base, _head(root, base)] for root, base in sorted(bases)],
                        SC.answers(cfg)],
                       sort_keys=True, default=str)
@@ -201,12 +212,14 @@ def _refresh_locked(cfg, progress=None) -> dict:
     """Compute, merge, append the events, then write the record (a crash between the last two
     repeats an event; none is lost). The caller holds the lock."""
     rec = load(cfg)
+    _guarded(cfg, _accrue, cfg, rec)               # SPEC-0886: from what was stored until now
     key = change_key(cfg, rec["watched"])          # before the facts: a later change shows
     recovered = _reconcile(cfg, rec)               # before computing: what it dismisses counts
     facts, found = compute(cfg, rec, progress=progress)
     rec["entries"], new = merge(rec["entries"], found, store.now_iso())
     rec["key"], rec["watched"] = key, sorted(facts["campaigns"])
     rec.setdefault("removed", {})
+    _guarded(cfg, _remeasure, cfg, rec, facts, found)
     for rid in new:
         result = rec["entries"][rid]["result"]
         target = facts["campaigns"].get(result["target"]) or {}
@@ -237,6 +250,7 @@ def on_tick(cfg, pool, progress=None) -> None:
     order scout call (SPEC-0757), outside the lock."""
     key = ""
     try:
+        _guarded(cfg, _measure_tick, cfg)           # SPEC-0886: also when nothing changed
         try:
             rec = load(cfg)
         except RecordError:
@@ -261,6 +275,188 @@ def on_tick(cfg, pool, progress=None) -> None:
 
 def _journal_failed(cfg, e: Exception) -> None:
     Q.journal(cfg, "ordering_failed", error=f"{type(e).__name__}: {e}")
+
+
+# ---- measuring (SPEC-0886) ----------------------------------------------------------------
+
+def _guarded(cfg, fn, *args) -> None:
+    """A measurement failure is journaled and costs the caller nothing."""
+    try:
+        fn(*args)
+    except Exception as e:                          # noqa: BLE001
+        _journal_failed(cfg, e)
+
+
+def _measure_tick(cfg) -> None:
+    with _locked(cfg, wait=False) as held:
+        if not held:
+            return
+        try:
+            rec = load(cfg)
+        except RecordError:
+            return                                  # the refresh reports it
+        if _accrue(cfg, rec):
+            _save(cfg, rec)
+
+
+def _day(measure: dict, project: str, at: float) -> dict:
+    day = date.fromtimestamp(at).isoformat()
+    return measure.setdefault("days", {}).setdefault(project, {}).setdefault(
+        day, dict.fromkeys(MEASURED, 0))
+
+
+def _accrue(cfg, rec: dict) -> bool:
+    """Add the time since the last tick to what the stored waits cost; whether `rec` changed.
+    Nothing is added under a usage limit, since the queue then admits nothing."""
+    measure = rec.get("measure")
+    if not measure or not measure.get("waits"):
+        return False
+    now = time.time()
+    seconds = max(0.0, min(now - (measure.get("last") or now), MAX_TICK_S))
+    measure["last"] = now
+    if W.holding_period(W.load_periods(cfg), datetime.fromtimestamp(now).astimezone()):
+        return True
+    empty = max(0, measure.get("free_slots", 0) - measure.get("slot_items", 0))
+    held = {w["campaign"]: w["project"] for w in measure["waits"] if w["only_own"]}
+    idle = set()
+    for i, cid in enumerate(sorted(held)):
+        row = _day(measure, held[cid], now)
+        row["waited_s"] += seconds
+        if i < empty:
+            row["empty_s"] += seconds
+            idle.add(held[cid])
+    for project in idle:
+        _day(measure, project, now)["empty_clock_s"] += seconds
+    if idle:
+        clock = measure.setdefault("clock", {})
+        day = date.fromtimestamp(now).isoformat()
+        clock[day] = clock.get(day, 0) + seconds
+    return True
+
+
+def _own_waits(facts: dict) -> list[dict]:
+    """The own waits in force on QUEUED campaigns, as `_accrue` and the avoided count need them."""
+    campaigns = facts["campaigns"]
+    if not campaigns:
+        return []
+    files = O._files(facts)
+    prints = {cid: O.footprint(campaigns[cid], parts) for cid, parts in files.items()}
+    out = []
+    for cid, entry in campaigns.items():
+        if entry.get("state") != "QUEUED":
+            continue
+        after = O._after_nodes(campaigns, entry)
+        own = {a["ref"] for a in entry.get("after") or [] if O.own_wait(a) and after.get(a["ref"])}
+        only = (not any(found for ref, found in after.items() if ref not in own)
+                and not O._dep_nodes(campaigns, entry))
+        for ref in sorted(own):
+            nodes = sorted(after[ref])
+            shared = set().union(*(prints[cid][0] & prints[n][0]
+                                   for n in nodes if n in prints and cid in prints))
+            known = (((facts.get("history") or {}).get(entry["project"]) or {}).get("files")
+                     or {})
+            rates = [known[p]["conflicts"] / known[p]["samples"] for p in shared
+                     if p in known and known[p]["samples"] >= O.CHEAP_SAMPLES]
+            out.append({"campaign": cid, "ref": ref, "project": entry["project"], "on": nodes,
+                        "files": sorted(shared), "rate": max(rates, default=None),
+                        "only_own": only,
+                        "shared_only": all(O._shared_only(facts, files, prints, cid, n)
+                                           for n in nodes)})
+    return out
+
+
+def _state_of(cfg, cid: str):
+    try:
+        return store.read_state(cfg, cid).get("state")
+    except (ValueError, OSError):
+        return None
+
+
+def _remeasure(cfg, rec: dict, facts: dict, found: dict) -> None:
+    """Store what accounting needs from fresh facts, count the waits that ended with a merge and
+    the cheap pairs that are in flight together."""
+    measure = rec.get("measure") or {}
+    now = time.time()
+    waits = _own_waits(facts)
+    current = {(w["campaign"], w["ref"]) for w in waits}
+    for w in measure.get("waits") or ():
+        if ((w["campaign"], w["ref"]) in current or not w["shared_only"]
+                or not all(_state_of(cfg, n) == "MERGED" for n in w["on"])):
+            continue
+        row = _day(measure, w["project"], now)
+        if w["rate"] is None:
+            row["unrated"] += 1
+        else:
+            row["avoided"] += w["rate"]
+    together = measure.get("together") or {}
+    for notice in found["notices"]:
+        if notice.get("cheap"):
+            together.setdefault(" ".join(sorted(notice["cheap"])),
+                                {"project": notice["project"], "pair": notice["cheap"],
+                                 "files": notice["files"], "at": None})
+    for row in together.values():
+        if row["at"] is None and all(
+                _state_of(cfg, c) not in (None, "QUEUED", "MERGED", "ABANDONED")
+                for c in row["pair"]):
+            row["at"] = now
+    if not (measure or waits or together):
+        return                                      # a record with nothing measured stays as is
+    measure.update({"last": now, "waits": waits, "together": together,
+                    "slot_items": sum(bool(e.get("slot_item"))
+                                      for e in facts["campaigns"].values()),
+                    "free_slots": facts.get("free_slots", 0)})
+    rec["measure"] = measure
+
+
+def lapsed_facts(cfg) -> tuple[list, dict]:
+    """`(released, lapsed)` of `ordering.compute`, from the changes that removed a held or cheap
+    wait and still stand."""
+    try:
+        changes = load(cfg).get("changes") or []
+    except RecordError:
+        return [], {}
+    released, lapsed = [], {}
+    for change in changes:
+        if change["status"] in ("undone", "dismissed") or not change.get("why"):
+            continue
+        released += change.get("cheap") or []
+        lapsed.update({f"{x} {y}": change["at"] for x, y in change.get("pairs") or ()})
+    return released, lapsed
+
+
+def _measured(cfg, rec: dict, project, days: int) -> dict:
+    measure = rec.get("measure") or {}
+    now = time.time()
+    first = (date.fromtimestamp(now) - timedelta(days=days - 1)).isoformat()
+    sums = dict.fromkeys(MEASURED, 0)
+    for name, by_day in (measure.get("days") or {}).items():
+        if project and name != project:
+            continue
+        for day, row in by_day.items():
+            if day >= first:
+                for key in MEASURED:
+                    sums[key] += row.get(key, 0)
+    if not project:                                 # two projects idle at once are one hour
+        sums["empty_clock_s"] = sum(s for day, s in (measure.get("clock") or {}).items()
+                                    if day >= first)
+    pairs = [p for p in (measure.get("together") or {}).values()
+             if p["at"] is not None and p["at"] >= now - days * 86400
+             and (not project or p["project"] == project)]
+    history, conflicted, repair = H.load(cfg), 0, 0.0
+    for pair in pairs:
+        rows = [history.get(c) for c in pair["pair"]]
+        if any(r is None or r["merged"] is None for r in rows):
+            continue
+        a, b = sorted(rows, key=lambda r: r["merged"])
+        if H.conflict_after(b, a["merged"], pair["files"]):
+            conflicted += 1
+            repair += H.repair_after(b, a["merged"])
+    return {"days": days, "waited_h": round(sums["waited_s"] / 3600, 2),
+            "empty_slot_h": round(sums["empty_s"] / 3600, 2),
+            "empty_clock_h": round(sums["empty_clock_s"] / 3600, 2),
+            "conflicts_avoided": round(sums["avoided"], 2), "unrated_waits": sums["unrated"],
+            "run_together": len(pairs), "together_conflicted": conflicted,
+            "repair_h": round(repair / 3600, 2)}
 
 
 # ---- the automatic mode (SPEC-0809) -------------------------------------------------------
@@ -368,7 +564,8 @@ def _reversed(changes: list, facts: dict, result: dict) -> list:
                 elif forms & theirs_own and own & theirs:          # the other way round
                     hits.append(was == op == "add")
             if hits:
-                if any(hits):
+                # SPEC-0886: a wait removed as held or cheap is no edit to hold back against
+                if any(hits) and not change.get("why"):
                     out.append(change)
                 break
     return out
@@ -445,6 +642,8 @@ def _apply_auto(cfg, rec: dict, facts: dict, result: dict) -> dict | None:
                   "project": result["project"], "edit": kind, "reason": result["reason"],
                   "at": store.now_iso(), "from": None, "to": None, "added": [],
                   "status": "pending", "by": None}
+        if result.get("why"):                                        # SPEC-0886
+            change.update({k: result[k] for k in ("why", "cheap", "pairs")})
         if kind == "prioritize":
             change.update({"from": plan["from"], "to": plan["to"]})
         else:
@@ -814,14 +1013,17 @@ def dismiss(cfg, ids, *, by="human") -> list[dict]:
     return items
 
 
-def stats(cfg, project=None) -> dict:
-    """The record's entries counted by rule and status, with totals."""
+def stats(cfg, project=None, days: int = 7) -> dict:
+    """The record's entries counted by rule and status, with totals, and under `measured` what
+    the waits of the last `days` cost and bought (SPEC-0886)."""
     rules: dict = {}
     totals = dict.fromkeys(STATUSES, 0)
-    for entry in load(cfg)["entries"].values():
+    rec = load(cfg)
+    for entry in rec["entries"].values():
         if project and entry["result"].get("project") != project:
             continue
         row = rules.setdefault(str(entry["result"].get("rule")), dict.fromkeys(STATUSES, 0))
         row[entry["status"]] += 1
         totals[entry["status"]] += 1
-    return {"rules": dict(sorted(rules.items())), "totals": totals}
+    return {"rules": dict(sorted(rules.items())), "totals": totals,
+            "measured": _measured(cfg, rec, project, days)}

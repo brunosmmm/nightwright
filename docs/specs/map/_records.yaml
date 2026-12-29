@@ -28,6 +28,9 @@ records:
   - name: Test result
     where: in the item's folder
     fields: [command, passed or failed]
+  - name: Past conflicts
+    where: data folder
+    fields: [files each merged item changed, conflicts and repair time]
   - name: Main check
     where: project folder
     fields: [commit that passed, when]

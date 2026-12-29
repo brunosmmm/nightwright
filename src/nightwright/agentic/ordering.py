@@ -18,7 +18,9 @@ For the footprints and `drop_wait` (SPEC-0759) a live entry also holds `resume_t
 For the priority rules a live entry also holds `duration` (seconds, None unknown), `slot_item`,
 `slot` (`queue.slot_key` without the priority), `priority_locked`, `place_locked` (moved in the
 queue by hand) and `for_human`, and the facts
-hold `free_slots`. `schedule(priorities, waits)` gives `{campaign: seconds until it ends}` with
+hold `free_slots`. For SPEC-0886 they hold `history` (`{project: ordering_history.summarize}`),
+`released` (the pairs ordering let go as cheap) and `lapsed` (`{"x y": time}` of the waits it
+removed as held or cheap). `schedule(priorities, waits)` gives `{campaign: seconds until it ends}` with
 those priorities and added waits (a third argument `{campaign: ids}` drops waits first),
 without the campaigns that never end; None when unknown."""
 from __future__ import annotations
@@ -40,6 +42,9 @@ HUB_OVER = 3                    # a hub file is in the diff, named or scout of m
 #: states after the build: the diff is the whole footprint (SPEC-0759)
 BUILT = ("GATING", "TRIAGING", "REVIEWING", "DIVERGENCE_TRIAGE", "CLOSING", "HANDED_OFF")
 FILES_SHOWN = 5
+#: SPEC-0886: what makes a shared file cheap; a cautious start, to be tuned from `order stats`
+CHEAP_SAMPLES = 10
+CHEAP_RATE = 0.2
 #: the modes that compute suggestions; `auto` also applies them (SPEC-0809)
 SUGGESTING = ("suggest", "auto")
 #: who the automatic mode writes as
@@ -345,6 +350,93 @@ def _removed(entry: dict, waited: dict) -> bool:
     return any(PV.edit_locked(a, b, "add_wait") for a in forms(entry) for b in forms(waited))
 
 
+# ---- held items and cheap files (SPEC-0886) -----------------------------------------------------
+
+def _reason(facts: dict, files: dict, x: str, y: str) -> bool:
+    """Whether some rule other than shared files makes `x` wait for `y`: `x` names a file `y`
+    adds, the order scout said `yes`, `y` is in `x`'s `depends_on`, or `x`'s text asks for it."""
+    campaigns = facts["campaigns"]
+    if x not in files or y not in files:
+        return False
+    return bool(files[x][2] & files[y][1]
+                or ((facts.get("needs") or {}).get(x) or {}).get(y) == "yes"
+                or y in _nodes(campaigns, campaigns[x], campaigns[x].get("depends_on") or ())
+                or _names_part(campaigns, campaigns[x], campaigns[y]))
+
+
+def _shared_only(facts: dict, files: dict, prints: dict, x: str, y: str) -> bool:
+    return (x in prints and y in prints and bool(prints[x][0] & prints[y][0])
+            and not _reason(facts, files, x, y))
+
+
+def _held(campaigns: dict, waits: dict, node: str) -> bool:
+    """Whether `node` cannot start now; `waits` is the graph of the waits in force and kept."""
+    entry = campaigns.get(node) or {}
+    state = entry.get("state")
+    if state == QUEUED:
+        return bool(waits.get(node))
+    if state == "WAITING":
+        return not entry.get("slot_item") and entry.get("resume_to") != "GATING"
+    return state == PARKED
+
+
+def _open_slot(facts: dict, cid: str) -> bool:
+    free = facts.get("free_slots")
+    if free is None:
+        return False
+    takers = {c for c, e in facts["campaigns"].items() if e.get("slot_item")}
+    return free >= len(takers | {cid})
+
+
+def file_rates(facts: dict, project, paths) -> list[tuple[str, dict]] | None:
+    """`[(path, history row)]` when every path has enough samples, else None."""
+    known = (((facts.get("history") or {}).get(project) or {}).get("files") or {})
+    rows = [(path, known.get(path)) for path in sorted(paths)]
+    if any(row is None or row["samples"] < CHEAP_SAMPLES for _path, row in rows):
+        return None
+    return rows
+
+
+def _cheap(facts: dict, prints: dict, x: str, y: str) -> list | None:
+    """The history rows of what `x` and `y` share when waiting costs more than repairing."""
+    if x not in prints or y not in prints:
+        return None
+    project = facts["campaigns"][x].get("project")
+    typical = ((facts.get("history") or {}).get(project) or {}).get("typical_s")
+    rows = file_rates(facts, project, prints[x][0] & prints[y][0])
+    if not rows or typical is None:
+        return None
+    cost = 0.0
+    for _path, row in rows:
+        rate = row["conflicts"] / row["samples"]
+        if rate > CHEAP_RATE:
+            return None
+        cost += rate * row["repair_s"]
+    return rows if cost < typical else None
+
+
+def _released(facts: dict, x: str, y: str) -> bool:
+    pairs = {tuple(p) for p in facts.get("released") or ()}
+    return (x, y) in pairs or (y, x) in pairs
+
+
+def _lets_run(facts: dict, prints: dict, x: str, y: str) -> bool:
+    """Whether the shared files of `x` and `y` are no reason for `x` to wait."""
+    return bool(_cheap(facts, prints, x, y)) and (_open_slot(facts, x) or _released(facts, x, y))
+
+
+def _cheap_notice(facts, prints, entry: dict, other: str, ref: str) -> dict:
+    rows = _cheap(facts, prints, entry["id"], other)
+    paths = [path for path, _row in rows]
+    result = _result(
+        "add_wait", entry, ref, ["cheap", paths],
+        f"{entry['id']} and {other} run together: "
+        + _listed(f"{path} conflicted {row['conflicts']} of {row['samples']} times"
+                  for path, row in rows))
+    result["cheap"], result["files"] = [entry["id"], other], paths
+    return result
+
+
 # ---- the rules --------------------------------------------------------------------------------
 # Each yields `(needed, result, waited)`: `waited` is what `edit_locked` and the cycle check read
 # for a suggestion, None for a notice.
@@ -533,6 +625,59 @@ def _lapsed(facts, entry, graph, files, prints, after, wait: dict):
     return result, nodes - others, []
 
 
+def _yielded(facts, entry, graph, files, prints, after, wait: dict):
+    """SPEC-0886: `(result, dropped nodes, added ids)` of removing ordering's own wait `wait`
+    on work it only shares files with, which is held, or cheap while a slot is open; or None."""
+    campaigns = facts["campaigns"]
+    cid, ref = entry["id"], wait["ref"]
+    nodes = after.get(ref) or set()
+    if not nodes or nodes & _nodes(campaigns, entry, entry.get("depends_on") or ()):
+        return None
+    cheap = []
+    for node in sorted(nodes):
+        if not _shared_only(facts, files, prints, cid, node):
+            return None
+        if _held(campaigns, graph, node):
+            continue
+        if not (_open_slot(facts, cid) and _cheap(facts, prints, cid, node)):
+            return None
+        cheap.append([cid, node])
+    deps = _dep_nodes(campaigns, entry)
+    others = deps.union(*(found for r, found in after.items() if r != ref))
+    released = _reach(graph, cid) - _reach({**graph, cid: others}, cid) - nodes - {cid}
+    adds: set = set()
+    for node in sorted(released & set(files)):
+        needed = _reason(facts, files, cid, node)
+        if not needed and (not prints[cid][0] & prints[node][0]
+                           or _held(campaigns, graph, node)
+                           or _lets_run(facts, prints, cid, node)):
+            continue
+        if (cid in _reach(graph, node)
+                or node in (campaigns[node].get("follow_ups") or ())
+                or _removed(entry, campaigns[node])
+                or _covered(facts, files, prints, entry, campaigns[node])[0]):
+            if needed:
+                return None
+            continue
+        adds.add(node)
+    cut = {**graph, cid: others | adds}
+    live = [c for c, e in campaigns.items() if e.get("state") not in GONE]
+    if any(x != cid and _reason(facts, files, x, y) for x, y in _lost(graph, cut, live)):
+        return None
+    kept = sorted(adds)
+    for y in list(kept):
+        if any(other != y and y in _reach(cut, other) for other in kept):
+            kept.remove(y)
+    why = "cheap" if cheap else "held"
+    result = _drop_result(
+        campaigns, entry, after, deps, ref, kept, [wait.get("at"), kept],
+        "they only share files, and "
+        + ("past conflicts there were rare and cheap" if cheap else "it cannot start yet"))
+    result.update(locked=False, own_lapsed=True, why=why, cheap=cheap,
+                  pairs=[[cid, node] for node in sorted(nodes)])
+    return result, nodes - others, kept
+
+
 def _drop_wait(facts, entry, graph, files, prints, after, wait: dict):
     """`(result, dropped nodes, added ids)` of removing the `after` entry `wait`, or None."""
     campaigns = facts["campaigns"]
@@ -550,7 +695,12 @@ def _drop_wait(facts, entry, graph, files, prints, after, wait: dict):
     adds: set = set()
     cut = {**graph, cid: others}
     while True:
-        needed = {y for x, y in lost if not _free(facts, prints, x, y)}
+        # SPEC-0886: no wait for shared files alone on held work, nor on a pair let go as cheap
+        needed = {y for x, y in lost if not _free(facts, prints, x, y)
+                  and not (x == cid and y not in nodes
+                           and _shared_only(facts, files, prints, cid, y)
+                           and (_held(campaigns, graph, y)
+                                or (_released(facts, cid, y) and _cheap(facts, prints, cid, y))))}
         if not needed:
             break
         if needed <= adds or any(
@@ -582,6 +732,8 @@ def _removals(facts, targets, files, prints) -> list:
         after = _after_nodes(campaigns, entry)
         for wait in entry.get("after") or []:
             got = own_wait(wait) and _lapsed(facts, entry, graph, files, prints, after, wait)
+            got = got or (own_wait(wait)
+                          and _yielded(facts, entry, graph, files, prints, after, wait))
             got = got or _drop_wait(facts, entry, graph, files, prints, after, wait)
             if got:
                 found.append(got)
@@ -797,7 +949,8 @@ def _priority_rules(facts, chains, entry, schedule, dismissed):
 
 
 def compute(facts: dict, schedule=None) -> dict:
-    """`{"suggestions": [...], "notices": [...]}`. Wait suggestions come first, needed waits
+    """`{"suggestions": [...], "notices": [...]}`. A wait for shared files only is not suggested
+    on held work, and is a notice where the pair is let run as cheap (SPEC-0886). Wait suggestions come first, needed waits
     before shared files, then in slot order of the target; one that would close a cycle with
     `after`, `depends_on` and those already kept is left out, and so is a wait a person removed,
     or one others removed while the two share no new file (SPEC-0837).
@@ -820,10 +973,12 @@ def compute(facts: dict, schedule=None) -> dict:
     found.sort(key=lambda row: (not row[0], tuple(campaigns[row[1]["target"]]["order"]),
                                 row[1]["other"]))
     kept = {cid: set(nodes) for cid, nodes in graph.items()}
+    holding = wait_graph(campaigns)
+    lapsed = facts.get("lapsed") or {}
     added: set = set()
     suggestions, notices = [], {}
     dismissed = set(facts.get("dismissed") or ())
-    for _needed, result, waited in found:
+    for needed, result, waited in found:
         if waited is not None:                                     # SPEC-0837
             covered, mark = _covered(facts, files, prints, campaigns[result["target"]], waited)
             if covered:
@@ -831,6 +986,11 @@ def compute(facts: dict, schedule=None) -> dict:
             if mark:                        # a new id: an earlier change added the same wait
                 result["id"] = result_id(result["rule"], result["project"], result["target"],
                                          result["other"], [result["id"], *mark])
+            # SPEC-0886: a new id once ordering removed this wait as held or cheap
+            at = lapsed.get(f"{result['target']} {waited.get('id')}")
+            if at:
+                result["id"] = result_id(result["rule"], result["project"], result["target"],
+                                         result["other"], [result["id"], at])
         if result["id"] in dismissed:       # before the cycle check: its edge holds nothing
             continue
         if waited is None:
@@ -842,8 +1002,17 @@ def compute(facts: dict, schedule=None) -> dict:
                 or entry["id"] in _reach(kept, node)
                 or _removed(entry, waited)):
             continue
+        if not needed and _shared_only(facts, files, prints, entry["id"], node):
+            if _held(campaigns, holding, node):
+                continue
+            if _lets_run(facts, prints, entry["id"], node):
+                note = _cheap_notice(facts, prints, entry, node, result["other"])
+                if note["id"] not in dismissed:
+                    notices.setdefault(note["id"], note)
+                continue
         added.add((entry["id"], node))
         kept[entry["id"]].add(node)
+        holding.setdefault(entry["id"], set()).add(node)
         # the wait on the campaign the ref means; none when that one is merged
         ref = result["edit"]["add_wait"]["ref"]
         other = resolve(campaigns, ref, entry.get("project"), entry["id"])

@@ -2,7 +2,7 @@
 id: SPEC-0886
 title: "Automatic ordering does not leave slots empty for shared files alone"
 short_title: "No empty slots for shared files"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -219,30 +219,30 @@ the history cache. `--json` puts them under `measured`. With no data they are 0.
 
 ## Acceptance criteria
 
-- [ ] Of two queued items sharing files where the earlier one in slot order has an unmet wait, the
+- [x] Of two queued items sharing files where the earlier one in slot order has an unmet wait, the
       later one gets no wait on it and can be admitted.
-- [ ] No shared-only wait is added on a held item (queued with a wait, parked, or waiting), also
+- [x] No shared-only wait is added on a held item (queued with a wait, parked, or waiting), also
       when it became held earlier in the same computation.
-- [ ] An own shared-only wait on a held item is removed by the tick in `suggest` and `auto` mode,
+- [x] An own shared-only wait on a held item is removed by the tick in `suggest` and `auto` mode,
       and the replayed case of four items behind a blocked one leaves a startable item with no wait.
-- [ ] After a held removal ordering adds the wait again once the node is no longer held, and after
+- [x] After a held removal ordering adds the wait again once the node is no longer held, and after
       a cheap removal only once the pair is no longer cheap.
-- [ ] Filling and freeing a slot twice gives one cheap removal and no re-add.
-- [ ] A removal adds a wait on every released node x needs for a reason other than shared files,
+- [x] Filling and freeing a slot twice gives one cheap removal and no re-add.
+- [x] A removal adds a wait on every released node x needs for a reason other than shared files,
       held or not, and leaves the old wait when that cannot be added.
-- [ ] A wait set by a person, steward, conductor or agent, and a wait with another reason, is
+- [x] A wait set by a person, steward, conductor or agent, and a wait with another reason, is
       unchanged by both rules.
-- [ ] A removal or addition that was undone or dismissed is not made again.
-- [ ] The history counts samples, conflicts and repair time as defined, from a temporary repo and
+- [x] A removal or addition that was undone or dismissed is not made again.
+- [x] The history counts samples, conflicts and repair time as defined, from a temporary repo and
       ledgers, including a conflict with no resolver run.
-- [ ] With an open slot a cheap pair gets a notice and no wait, and its own wait is removed; with
+- [x] With an open slot a cheap pair gets a notice and no wait, and its own wait is removed; with
       no open slot (for a pair never removed as cheap), too few samples, a rate above 0.2 or too costly
   repairs, the wait stands.
-- [ ] `nw queue order stats` prints the waited, empty-slot and empty-clock hours, the expected
+- [x] `nw queue order stats` prints the waited, empty-slot and empty-clock hours, the expected
       conflicts avoided and the run-together counts, per project and `--days`, also as JSON.
-- [ ] A tick with nothing changed adds measured time without calling `gather`, and adds none under
+- [x] A tick with nothing changed adds measured time without calling `gather`, and adds none under
       a usage limit.
-- [ ] A failure in history or measurement leaves ordering and the tick working.
+- [x] A failure in history or measurement leaves ordering and the tick working.
 
 ## Test plan
 
@@ -264,6 +264,82 @@ the history cache. `--json` puts them under `measured`. With no data they are 0.
   that expects a shared-file wait on a held item is updated to the new rule.
 - **Manual verification:** none; the tests drive the tick and the command.
 
+### Test record (2026-12-29)
+
+Run: the three new files, `tests/test_order_suggestions.py`, `tests/test_order_auto.py`,
+`tests/test_order_drop_wait.py`, `tests/test_order_drop_wait_integration.py`,
+`tests/test_order_wait_loop_integration.py`, `tests/test_order_priority.py` and
+`tests/test_agentic_resolver.py` (516 passed); `python3 tools/test_tiers.py --check` and
+`python3 tools/spec_lint.py` exit 0. No test in the regression guard needed an update. The
+affected tests were left to gating.
+
+- AC1: `tests/test_order_held.py::test_no_wait_on_a_queued_item_that_waits`
+- AC2: `tests/test_order_held.py::test_held_states`,
+  `::test_a_wait_added_in_this_computation_makes_its_holder_held`,
+  `::test_the_older_drop_rule_adds_no_shared_only_wait_on_held_work`
+- AC3: `tests/test_order_held.py::test_the_tick_removes_the_own_wait_on_held_work`,
+  `::test_four_items_behind_a_blocked_one_leave_one_startable`
+- AC4: `tests/test_order_held.py::test_the_tick_removes_the_own_wait_on_held_work`,
+  `::test_the_tick_removes_a_cheap_wait_once_and_adds_it_back_when_costly`
+- AC5: `tests/test_order_held.py::test_a_cheap_removal_is_not_undone_by_full_slots`
+- AC6: `tests/test_order_held.py::test_a_released_node_x_needs_gets_the_wait_held_or_not`,
+  `::test_the_old_wait_stays_when_the_needed_wait_cannot_be_added`
+- AC7: `tests/test_order_held.py::test_another_actors_wait_stays`,
+  `::test_a_wait_with_another_reason_stays`
+- AC8: `tests/test_order_held.py::test_an_undone_held_removal_is_not_made_again`,
+  `::test_a_dismissed_removal_or_notice_is_not_made_again`; an undone addition:
+  `tests/test_order_auto.py::test_a_removed_added_wait_is_not_added_again_also_with_changed_files`
+- AC9: `tests/test_order_history.py::test_conflicts_and_repairs_are_read_from_a_ledger`,
+  `::test_samples_conflicts_and_repair_time`,
+  `::test_the_history_reads_commits_once_and_rebuilds_a_damaged_cache`
+- AC10: `tests/test_order_history.py::test_the_cheap_rule_at_each_limit`,
+  `tests/test_order_held.py::test_an_own_wait_stays_with_full_slots_or_no_history`
+- AC11: `tests/test_order_measure.py::test_stats_per_project_and_days`
+- AC12: `tests/test_order_measure.py::test_an_unchanged_tick_measures_without_gathering`,
+  `::test_nothing_is_added_under_a_usage_limit`
+- AC13: `tests/test_order_history.py::test_a_failing_git_log_is_a_problem_and_ordering_still_computes`,
+  `tests/test_order_measure.py::test_a_failure_in_measurement_is_journaled_and_the_tick_still_refreshes`
+
+### As shipped (2026-12-29)
+
+- The held and cheap checks for a new wait are in `compute`'s loop, not in `_add_wait`: a wait
+  added earlier in the same computation is known only there.
+- The older removal rule (`_drop_wait`) also adds no shared-only wait on a held node, or on a pair
+  already let go as cheap; without this its added waits would break the second criterion.
+- A change record of a held or cheap removal has `why`, `cheap` (the pairs let go as cheap) and
+  `pairs` (every pair it removed).
+- A pair under `measure.together` has its project, files and the time both were first in flight;
+  a pair that never overlaps is not counted. `measure.clock` holds the empty-slot clock time over
+  all projects, so two idle projects are not counted twice.
+- Any computation may write the history cache, also `nw queue order list`, which writes nothing
+  else. A campaign merged less than a day ago whose commits are not on the base yet is read again.
+- The picture also has fact gathering reading the order record, for the pairs let go as cheap.
+
+```nw-picture
+part: Queue
+pictures:
+  - type: design change
+    title: With a slot empty, past conflicts decide if shared files wait
+    inside: Queue
+    parts:
+      - {name: Command line and terminal app, mark: changed, says: Prints what ordering waits cost, file: cli_ordering.py}
+      - {name: Order record, mark: changed, says: Measures waited and empty-slot time, file: ordering_store.py}
+      - {name: Fact gathering, mark: changed, says: Adds past conflicts to the facts, file: ordering_facts.py}
+      - {name: Order rules, mark: changed, says: Skips waits on held items and cheap shared files, file: ordering.py}
+      - {name: Past conflicts, mark: new, says: Counts how often a shared file conflicted, file: ordering_history.py}
+      - {name: History}
+      - {name: Your repositories}
+    links:
+      - [Command line and terminal app, Order record, asks for stats]
+      - [Order record, Fact gathering, gathers]
+      - [Order record, Order rules, computes]
+      - [Fact gathering, Past conflicts, reads]
+      - [Fact gathering, Order record, reads let-go pairs]
+      - [Order record, Past conflicts, reads for stats]
+      - [Past conflicts, History, reads]
+      - [Past conflicts, Your repositories, reads git log]
+```
+
 ## Rollout / migration
 
 Takes effect when the runner restarts on the new code. Existing own waits are judged on the first
@@ -276,11 +352,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -5176,7 +5176,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                 return row
             if park:
                 extra = {}
-                for k in ("escalated_from", "dod_tail"):
+                for k in ("escalated_from", "dod_tail", "conflicts"):
                     if park.get(k):
                         extra[k] = park[k]
                 _park(cfg, current, park["reason"], park["detail"], park["resume_to"],
@@ -6197,6 +6197,7 @@ def _apply_resolve(state: dict, counters: dict, res: StepResult, rr, row: dict, 
     paths = ", ".join(rs.get("conflicts") or [])
     return finish("PARKED", "rebase_conflict", park={
         "reason": "rebase_conflict", "resume_to": st,
+        "conflicts": list(rs.get("conflicts") or []),         # SPEC-0886: the history reads it
         "detail": f"rebase onto {rs.get('target')} ({str(rs.get('target_sha'))[:10]}) conflicts: "
                   f"{paths} (resolver: {used} attempts, last: {why})"})
 

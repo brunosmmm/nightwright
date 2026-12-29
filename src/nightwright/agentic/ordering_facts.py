@@ -15,6 +15,7 @@ from . import forecast as FC
 from . import gitops as git
 from . import order_hand as OH
 from . import ordering as O
+from . import ordering_history as H
 from . import ordering_scout as SC
 from . import project as P
 from . import provenance as PV
@@ -325,6 +326,24 @@ def _schedule(jobs: list, slots: int):
     return schedule
 
 
+# ---- past conflicts (SPEC-0886) ---------------------------------------------------------------
+
+def _add_history(cfg, facts: dict, states: dict, merge: dict, progress) -> None:
+    """`history`, `released` and `lapsed`. A history that cannot be read is left empty."""
+    from . import ordering_store as ST          # imports this module
+    facts["released"], facts["lapsed"] = ST.lapsed_facts(cfg)
+    facts["history"] = {}
+    bases = {p: merge[p][0] if p in merge else _merge_settings(cfg, p)[0]
+             for p, mode in facts["modes"].items() if O.suggesting(mode)}
+    try:
+        rows = H.update(cfg, {cid: {**s, "_project": _project_of(s)} for cid, s in states.items()},
+                        bases, progress=progress)
+        facts["history"] = {p: H.summarize(rows, p, facts["generated"].get(p) or ())
+                            for p in bases}
+    except Exception as e:                      # noqa: BLE001 — ordering works without it
+        facts["problems"].append(f"past conflicts unread: {type(e).__name__}: {e}")
+
+
 # ---- all of them ------------------------------------------------------------------------------
 
 def collect(cfg) -> dict:
@@ -363,7 +382,7 @@ def gather(cfg, *, progress=None) -> tuple:
         problems += [p for p in found if p not in problems]
     if not any(map(O.suggesting, modes.values())):
         return {"campaigns": {}, "modes": modes, "generated": {}, "repo_files": {},
-                "problems": problems}, None
+                "problems": problems, "history": {}}, None
 
     ids = ref_entries(cfg, states)
 
@@ -411,4 +430,5 @@ def gather(cfg, *, progress=None) -> tuple:
     facts = {"campaigns": entries, "modes": modes, "repo_files": repo_files, "needs": needs,
              "generated": {p: generated for p, (_base, generated) in merge.items()},
              "problems": problems, "free_slots": max(0, slots - busy)}
+    _add_history(cfg, facts, states, merge, progress)
     return facts, _schedule(jobs, slots)

@@ -157,7 +157,7 @@ def attach(queue_group):
         nw queue order apply [ID...] [--yes]            (SPEC-0751, as are the next two)
         nw queue order dismiss ID...
         nw queue order undo [ID...] [--all]             (SPEC-0809)
-        nw queue order stats [--project P] [--json]
+        nw queue order stats [--project P] [--days N] [--json]
         nw queue order scout [--project P] [--json]     (SPEC-0757: calls a model)"""
         if ctx.invoked_subcommand is None:
             _show(ctx.obj, project, as_json)
@@ -255,11 +255,14 @@ def attach(queue_group):
 
     @queue_order.command("stats")
     @_options
+    @click.option("--days", default=7, show_default=True, type=click.IntRange(min=1),
+                  help="how far back the measured numbers go")
     @click.pass_obj
-    def queue_order_stats(cfg, project, as_json):
-        """Count the recorded results by rule and status (SPEC-0751)."""
+    def queue_order_stats(cfg, project, as_json, days):
+        """Count the recorded results by rule and status (SPEC-0751), and what ordering waits
+        cost and bought (SPEC-0886)."""
         try:
-            out = ST.stats(cfg, project)
+            out = ST.stats(cfg, project, days)
         except ValueError as e:
             raise click.ClickException(str(e))
         if as_json:
@@ -267,6 +270,8 @@ def attach(queue_group):
             return
         for rule, counts in [*out["rules"].items(), ("total", out["totals"])]:
             _print(f"{rule}  " + "  ".join(f"{status} {n}" for status, n in counts.items()))
+        for name, value in out["measured"].items():
+            _print(f"{name}  {value}")
 
     @queue_order.command("scout")
     @click.option("--project", default=None, shell_complete=C.complete_project,

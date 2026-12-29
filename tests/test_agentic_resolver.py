@@ -318,6 +318,8 @@ def test_two_failures_park_rebase_conflict(tmp_path, monkeypatch):
     assert st["park"]["reason"] == "rebase_conflict" and st["park"]["resume_to"] == "CLOSING"
     assert "src/app.py" in st["park"]["detail"] and "cannot decide c" in st["park"]["detail"]
     assert "2 attempts" in st["park"]["detail"]
+    (ev,) = S.read_ledger(w.cfg, w.cid, types=["park"])     # SPEC-0886: its files
+    assert ev["conflicts"] == ["src/app.py"]
     wt = st["repo"]["worktree"]
     assert w.head() == pre and _git(wt, "symbolic-ref", "HEAD") == f"refs/heads/{st['repo']['branch']}"
     assert _git(wt, "status", "--porcelain") == ""
