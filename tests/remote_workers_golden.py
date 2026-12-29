@@ -104,8 +104,9 @@ def with_kept_fields(golden: dict) -> dict:
     `head` and `tree` on each `gate` (masked), the `review_outcome` before the review
     note, SPEC-0670's `gate_head` (masked) and `gate_worker` on the merge `close` event and
     `final.close`, SPEC-0685's `selection` on a loop gate and `dropped` in the final follow-ups,
-    SPEC-0873's `tier` on the close gate, and SPEC-0884's `project`, `backend` and `model` on
-    each `run.end`. `seq` is renumbered. Anything else that differs still fails the
+    SPEC-0873's `tier` on the close gate, SPEC-0884's `project`, `backend` and `model` on
+    each `run.end`, and SPEC-0900's `held` and `held_why` on the `step` of a reviewer's
+    `run.start`. `seq` is renumbered. Anything else that differs still fails the
     comparison."""
     merge_gate = {"gate_head": "<SHA>", "gate_worker": None}
     events = []
@@ -122,6 +123,8 @@ def with_kept_fields(golden: dict) -> dict:
                 e.update(_SELECTION)
             else:                                                    # then the close gate
                 e["tier"] = "close"
+        if e.get("type") == "run.start" and (e.get("step") or {}).get("kind") == "review":
+            e["step"] = {**e["step"], "held": [], "held_why": "persona_cap"}
         if e.get("type") == "run.end":
             e.update(project="Meta-Tools", backend="fake", model=_MODELS[e["persona"]])
         if e.get("type") == "note" and not any(x.get("type") == "review_outcome" for x in events):

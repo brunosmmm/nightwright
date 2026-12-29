@@ -265,6 +265,11 @@ A failure of the forecast is journalled and the step is not held by it.
   90 passed; the split modules `tests/test_usage_forecast.py` and `tests/test_usage_forecast_integration.py`:
   91 passed; `tests/test_dashboard_layout.py` and `tests/test_system_map.py` on a worker: 305 passed, none
   skipped.
+- The remote gate's pre-epic golden did not know `held` and `held_why` on a reviewer's `run.start`;
+  `tests/remote_workers_golden.py::with_kept_fields` adds them. `tests/test_remote_workers_integration.py`:
+  23 passed, the golden comparison among them;
+  `test_a_worker_gets_no_git_credentials_and_no_push_path` failed on this computer only, on an `INVOCATION_ID`
+  in the gate job's environment (it passed in the last gate on the worker).
 - `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py` pass.
 - The affected tests are left to gating.
 - Manual: the estimate over 4,868 `run.json` files of the last week gave 80th percentile costs of $1.52 for
