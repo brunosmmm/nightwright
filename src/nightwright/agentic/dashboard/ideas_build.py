@@ -345,6 +345,18 @@ def _facts(cfg, task) -> dict:
 
 
 @one_other_repos()                              # SPEC-0819: for every idea's next hint
+def _unlist(details: dict, listed: set) -> None:
+    """SPEC-0861: no idea's page holds back an unlisted idea; a wait for one is marked
+    `hidden`, so the reader links it instead of saying it was not found."""
+    hidden = {idea_key(iid) or iid for iid in details if iid not in listed}
+    for detail in details.values():
+        detail["waited_on_by"] = [w for w in detail["waited_on_by"] if w["id"] in listed]
+        waits = detail["prerequisites"]
+        for w in waits if isinstance(waits, list) else []:
+            if w["ref_kind"] == "idea" and (idea_key(w["ref"]) or w["ref"]) in hidden:
+                w["hidden"] = True
+
+
 def build(cfg) -> dict:
     """The `nw.dashboard.ideas.build.v1` document: the list, the details and search texts by id."""
     if cfg.get("cache_dir"):
@@ -374,6 +386,7 @@ def build(cfg) -> dict:
                            if project_shown(cfg, i.row.project)],
                           board.specs, now=dt.datetime.now(tz=cfg.get("_tz")))
     listed = {i.id for i in shown.items}
+    _unlist(details, listed)
     ideas = [r for r in ideas if r["id"] in listed]
     search = {iid: s for iid, s in search.items() if iid in listed}
     maps = _maps(cfg, ideas, details)

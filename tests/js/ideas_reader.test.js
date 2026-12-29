@@ -652,6 +652,14 @@ test("an answer that is no idea is a failure; an idea that goes away says not fo
   assert.equal(p.body().textContent, "IDEA-001 was not found");
 });
 
+test("SPEC-0861: a wait for an unlisted idea links to its page, not \"not found\"", async () => {
+  const p = await open({ rows: [row(1, {})], details: { "IDEA-001": detail(row(1, {}), { prerequisites: [
+    { ref: "IDEA-002", ref_kind: "idea", project: "Meta-Tools", hidden: true }] }) } });
+  const waits = p.tags("li", p.section("Waits for"));
+  assert.deepEqual(texts(waits), ["IDEA-002 idea, not listed"]);
+  assert.deepEqual(p.by("ref", waits[0]).map((a) => a.href), ["#/ideas/IDEA-002"]);
+});
+
 test("a wait is read by its kind and its project", async () => {
   const other = row(2, { title: "this repo's idea", spec: linked("SPEC-0002", "done") });
   const p = await open({ rows: [row(1, {}), other], details: { "IDEA-001": detail(row(1, {}), { prerequisites: [

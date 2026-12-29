@@ -596,7 +596,7 @@ def test_a_stored_theme_colours_the_page(header_snapshot, tmp_path, stored, back
 
 @pytest.mark.parametrize("amber", [False, True])
 def test_the_update_sentence_is_whole_on_a_phone(header_snapshot, tmp_path, amber):
-    """SPEC-0861: the home page's header, and its runner fact, at 390 px."""
+    """SPEC-0861: the home page's header at 390 px."""
     runner = {"lease": {"held": True, "stale": False}, "draining": {"reason": "code_changed"}}
     doc = {**header_snapshot, "inbox": {"parks": [{}]} if amber else {},
            "health": {"runner": runner, "conductor": {"pid": 1}}}

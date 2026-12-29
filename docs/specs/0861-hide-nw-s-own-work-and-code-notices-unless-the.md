@@ -186,10 +186,14 @@ fail without the wrap rule. The affected tests and the other tiers are left to t
 `test_dashboard_page_logic.py`), `L` is `tests/test_dashboard_layout.py`.
 
 - AC1: `I::test_the_roadmap_lists_nw_to_its_developers_only`.
-- AC2: `I::test_live_nw_work_is_never_hidden`, `I::test_a_live_idea_or_epic_campaign_stays_on_the_map`.
-- AC3: `I::test_the_ideas_document_leaves_nw_out_and_keeps_its_pages`.
-- AC4: `I::test_the_snapshot_main_leaves_nw_out`, `J::"SPEC-0861: a main list with no project renders"`; the exception:
-  `I::test_a_failing_nw_main_shows_while_it_has_live_work` and `..._an_open_escalation`.
+- AC2: `I::test_live_nw_work_is_never_hidden`, `I::test_a_live_idea_or_epic_campaign_stays_on_the_map`,
+  `I::test_a_waiting_nw_campaign_is_not_nested_under_a_hidden_spec`.
+- AC3: `I::test_the_ideas_document_leaves_nw_out_and_keeps_its_pages`,
+  `I::test_the_ideas_document_never_loses_track_of_an_unlisted_idea`, and in `tests/js/ideas_reader.test.js`
+  `"SPEC-0861: a wait for an unlisted idea links to its page ..."`.
+- AC4: `I::test_the_snapshot_main_leaves_nw_out`,
+  `I::test_a_failing_nw_main_stays_out_of_the_main_card_even_with_work_waiting`,
+  `J::"SPEC-0861: a main list with no project renders"`.
 - AC5: `I::test_nw_projects_lists_nw_to_its_developers_only`,
   `I::test_doctor_names_nw_and_its_stale_code_to_its_developers_only`,
   `I::test_doctor_keeps_the_dashboards_other_problems`, `I::test_doctors_missing_checkout_names_nw_to_its_developers_only`.
@@ -198,7 +202,8 @@ fail without the wrap rule. The affected tests and the other tiers are left to t
 - AC8: `J::"SPEC-0861: another drain, runner down and conductor down ..."`.
 - AC9: the `true` cases of the `I` tests above and of the `J` tests.
 - AC10: `I::test_the_totals_count_every_shown_project`, `I::test_a_project_with_unreadable_specs_adds_nothing`,
-  `tests/test_roadmap_view.py::test_summary`.
+  `tests/test_roadmap_view.py::test_summary`; without the spec index the count is unknown, not 0:
+  `I::test_the_roadmap_serves_without_its_spec_index`, `J::"roadmap: lanes, cards, counts ..."`.
 - AC11: `I::test_nw_projects_lists_nw_to_its_developers_only`.
 - AC12: `L::test_the_update_sentence_is_whole_on_a_phone`.
 - Setting and rebuild: `I::test_the_setting_is_only_the_yaml_boolean`, `I::test_a_build_made_with_the_other_value_is_rebuilt`.
@@ -214,10 +219,20 @@ or snapshot documents or a project listing were run by name: 445 passed, 3 skipp
 `test_dashboard_server.py::test_snapshot_serves_full_inbox`) are intermittent 304 answers that the code without this
 change also gives: in 20 runs each on this computer they failed 19 and 11 times there, 8 and 1 times here.
 
+After the review, `tests/test_develops_nw_integration.py`, `test_dashboard_page_logic.py`, `test_roadmap_view.py`,
+`test_dashboard_ideas_integration.py` and `test_dashboard_snapshot.py` were run again. All passed, except that some
+`test_an_app_js_edit_selects_the_node_driving_tests` cases hit their 60 s limit while the computer's load average was
+above 20; all of them and the node tests passed when run again at a lower load.
+
 ### As shipped
 
-- A failing `Meta-Tools` main shows in `main.red` and `main.projects` while the project has a live campaign or an open
-  escalation, so that what needs an answer stays in sight (a spec review finding).
+- A spec review suggested showing a failing `Meta-Tools` main while the project has a live campaign or an open
+  escalation. The accepted Decision, Design and criteria do not have that exception, so it is not built: the main card
+  leaves the project out whatever its state. Its live campaigns and escalations still show. The exception would need a
+  spec change.
+- If the spec index cannot be built, `summary.finished` is `null` and reads "unknown", as `summary.ideas` does.
+- On the pages of ideas, a wait for an unlisted idea carries `hidden: true` and reads "idea, not listed" with a link to
+  its page, and no page says that an unlisted idea is held back.
 - On the map, hidden pieces leave before waits are resolved: a wait on one is listed in `other_waits` as
   `not on the map`. A shown item may still name a hidden epic, which has no `map.epics` entry. A `Meta-Tools` idea with a
   live idea campaign stays.

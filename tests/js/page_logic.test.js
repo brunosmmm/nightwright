@@ -866,6 +866,9 @@ test("roadmap: lanes, cards, counts and the first and last lines", ROAD_SKIP, as
     "5 items have nothing in their way, 1 is waiting, 1 epic is ready to close");
   assert.match(one(roadList(t), "road-first").textContent, /free slots?\.$/);
   assert.match(byClass(roadList(t), "road-last")[0].textContent, /finished \u00b7 open ideas: /);
+  const uncounted = mkDoc(t, ["can_start", [epic("E1")]]);      /* SPEC-0861: no index, no 0 */
+  await redraw(t, { ...uncounted, summary: { ...uncounted.summary, finished: null } });
+  assert.match(byClass(roadList(t), "road-last")[0].textContent, /^unknown finished \u00b7 open ideas: /);
 
   await redraw(t, mkDoc(t, ["open_projects", [epic("E1"), mkRow(t, "A", { ...of("E1"), needs: ["Z"] })]]));
   assert.equal(lanesOf(t).length, 1);

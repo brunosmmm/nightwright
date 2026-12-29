@@ -149,7 +149,8 @@ def test_the_roadmap_serves_without_its_spec_index(tmp_path, monkeypatch):
     monkeypatch.setattr(ID, "Index", boom)
     for with_map in (True, False):
         doc = RV.build(cfg, with_map=with_map)
-        assert doc["summary"]["finished"] == 0 and "SPEC-0002" in rows(doc) and "map" not in doc
+        assert doc["summary"]["finished"] is None and "SPEC-0002" in rows(doc) and "map" not in doc
+        assert RV.text_lines(doc)[-1].startswith("unknown finished · open ideas: ")   # not a 0
 
 
 def test_live_nw_work_is_never_hidden(tmp_path):
@@ -166,6 +167,21 @@ def test_live_nw_work_is_never_hidden(tmp_path):
     drawn = [*snap["active"], *snap["needs_you"], *snap["conductor_handling"], *snap["waiting"],
              *snap["backlog"]["rows"]]
     assert {f"{sid}-run" for sid in LIVE} <= {r["campaign"] for r in drawn}
+
+
+@pytest.mark.parametrize("value", [UNSET, TRUE])
+def test_a_waiting_nw_campaign_is_not_nested_under_a_hidden_spec(tmp_path, value):
+    store = world(tmp_path, value)
+    live(store, "SPEC-0006")
+    store.spec("SPEC-0006", title="Live SPEC-0006", depends_on=["SPEC-0002"])
+    doc = RV.build(store.cfg)
+    top = {r["id"] for s in doc["sections"] for r in s["rows"]}
+    assert rows(doc)["SPEC-0006"]["state"] == "WAITING"
+    if value is TRUE:                                       # the control: it nests under a shown one
+        assert "SPEC-0006" in [c["id"] for c in rows(doc)["SPEC-0002"]["children"]]
+    else:
+        assert "SPEC-0006" in top and "SPEC-0002" not in rows(doc)
+        assert rows(doc)["SPEC-0006"]["also_needs"] == ["SPEC-0002"]
 
 
 def test_a_live_idea_or_epic_campaign_stays_on_the_map(tmp_path):
@@ -199,6 +215,20 @@ def test_the_ideas_document_leaves_nw_out_and_keeps_its_pages(tmp_path, value):
     assert json.loads(view.search_ids("gliders")[1])["ids"] == (["IDEA-2002"] if shown else [])
     # its own page still opens from a direct link
     assert json.loads(view.detail("IDEA-2002")[1])["title"] == "Nw thought about gliders"
+
+
+@pytest.mark.parametrize("value", [UNSET, TRUE])
+def test_the_ideas_document_never_loses_track_of_an_unlisted_idea(tmp_path, value):
+    store = world(tmp_path, value)
+    store.idea("IDEA-2004", project=MT, title="Nw waits on the board", after="IDEA-2001")
+    with open(store.org / "ideas.org", "a") as fh:
+        fh.write(f"* IDEA Nw note without an id\n:PROPERTIES:\n:PROJECT: {MT}\n:END:\n")
+    built = IB.build(store.cfg)
+    assert built["list"]["unaddressable"] == (1 if value is TRUE else 0)
+    board = built["details"]["IDEA-2001"]
+    assert [w["id"] for w in board["waited_on_by"]] == (["IDEA-2004"] if value is TRUE else [])
+    wait, = board["prerequisites"]
+    assert wait["ref"] == "IDEA-2002" and wait.get("hidden", False) is (value is UNSET)
 
 
 def test_a_build_made_with_the_other_value_is_rebuilt(tmp_path):
@@ -235,28 +265,16 @@ def test_the_snapshot_main_leaves_nw_out(tmp_path, value):
         assert mains(cfg) == ([], [], False)
 
 
-def test_a_failing_nw_main_shows_while_it_has_live_work(tmp_path):
+def test_a_failing_nw_main_stays_out_of_the_main_card_even_with_work_waiting(tmp_path):
     store = world(tmp_path, UNSET)
     live(store, "SPEC-0004")
-    assert mains(store.cfg)[1] == [BW]                  # live work, but main is not failing
-    red(store.cfg, MT)
-    assert mains(store.cfg)[:2] == ([MT], sorted([MT, BW]))
-
-
-def test_a_finished_nw_campaign_is_not_live_work(tmp_path):
-    store = world(tmp_path, UNSET)
-    _campaign(store.cfg, "SPEC-0001-run", "MERGED", NOW)
-    red(store.cfg, MT)
-    assert mains(store.cfg)[:2] == ([], [BW])
-
-
-def test_a_failing_nw_main_shows_while_it_has_an_open_escalation(tmp_path):
-    store = world(tmp_path, UNSET)
-    red(store.cfg, MT)
-    assert mains(store.cfg)[:2] == ([], [BW])
     ESC._create(store.cfg, {"campaign": None, "project": MT, "question": "Revert?",
                             "options": [], "recommend": None, "from": "conductor"})
-    assert mains(store.cfg)[:2] == ([MT], sorted([MT, BW]))
+    red(store.cfg, MT)
+    assert mains(store.cfg)[:2] == ([], [BW])
+    snap = SN.build(store.cfg)                              # the work itself is still in sight
+    assert "SPEC-0004-run" in {r["campaign"] for r in snap["active"]}
+    assert "Revert?" in json.dumps(snap["inbox"])
 
 
 def nw(cfg, monkeypatch, *args):

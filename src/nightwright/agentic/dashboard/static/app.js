@@ -2266,7 +2266,7 @@ function createApp(env) {
             m.waiting + (m.waiting === 1 ? " is" : " are") + " waiting, " +
             plural(m.closing, "epic is", "epics are") + " ready to close. " +
             own.running + " running, " + (own.queued ? own.queued + " queued" : "nothing queued") + ", " };
-    setLine(view.last, s.finished + " finished \u00b7 open ideas: " + (s.ideas === null ? "unknown" : s.ideas));
+    setLine(view.last, (s.finished === null ? "unknown" : s.finished) + " finished \u00b7 open ideas: " + (s.ideas === null ? "unknown" : s.ideas));
     /* a row the project filter hides keeps its entry: a request in flight, its preview, its result */
     var kept = new Map(plan.entries);
     view.rows.forEach(function (e, key) {

@@ -587,6 +587,11 @@
 
     /* a campaign id, or another project's bare SPEC-NNNN, names nothing in the list */
     function waitEntry(w) {
+      if (w.hidden) {                       /* SPEC-0861: an idea that is not listed still opens */
+        var page = el("a", "ref", w.ref);
+        page.href = "#/ideas/" + w.ref;
+        return add(el("li"), kept(page, "side:" + w.ref), text(" "), el("span", "st", "idea, not listed"));
+      }
       var run = w.ref_kind === "campaign";
       if (!run && !(w.ref_kind === "spec" && /^SPEC-/.test(w.ref) && w.project !== OWN_PROJECT)) {
         var ref = reference(model, w.ref), owner = ref ? null : ownerOf(model, w.ref);   /* a `via` */

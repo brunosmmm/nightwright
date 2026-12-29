@@ -735,7 +735,7 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
             "parked": states.count("PARKED"),
             "queued": states.count("QUEUED") + states.count("WAITING"),
             "slots": Q.slot_counts(cfg, campaigns),
-            "finished": _finished(cfg, idx) if idx else 0,
+            "finished": _finished(cfg, idx) if idx else None,
             "ideas": _open_ideas(cfg),
         },
         "sections": [{"key": k, "title": t, "rows": found[k]} for k, t in SECTIONS if k in found],
@@ -799,4 +799,5 @@ def text_lines(doc: dict, forecasts: dict | None = None, name=None) -> list[str]
             out.append("  " * depth + _text_row(row, depth > 1, forecasts or {}, name))
             stack += [(c, depth + 1) for c in reversed(row["children"])]
     ideas = "unknown" if s["ideas"] is None else s["ideas"]
-    return out + ["", f"{s['finished']} finished · open ideas: {ideas}"]
+    finished = "unknown" if s["finished"] is None else s["finished"]
+    return out + ["", f"{finished} finished · open ideas: {ideas}"]
