@@ -2,7 +2,7 @@
 id: SPEC-0910
 title: "System page: say how many items were held up, not hours added up over items"
 short_title: "Held-up items, not added-up hours"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -122,23 +122,23 @@ Bar widths, rows and colors stay. "Time so far" on a card is one item's time: it
 
 ## Acceptance criteria
 
-- [ ] With 101 hours of held-up time in 24 hours, split as 36 h for a free slot, 35 h 21 min for the
+- [x] With 101 hours of held-up time in 24 hours, split as 36 h for a free slot, 35 h 21 min for the
       Claude usage limit and 29 h 39 min for another merge, the headline reads "About 4 items were held
       up at any time in the last 24 hours. Main reason: no free slot (36%)".
-- [ ] Below an average of one (0.7 included) the headline starts "Less than one item was held up at any
+- [x] Below an average of one (0.7 included) the headline starts "Less than one item was held up at any
       time in"; from 1 up to below 1.5 it reads "About 1 item was held up"; the 6 hour and 2 day periods
       divide by their own length.
-- [ ] The reason list has no line "Time added up over all items", shows percents that add up to 100
+- [x] The reason list has no line "Time added up over all items", shows percents that add up to 100
       (three equal reasons read 34%, 33%, 33%), `under 1%` for a share below one and `none` for a reason
       with no time, and the headline's percent equals the list's.
-- [ ] The "Waiting for another item" row reads "about N items, planned order, not in the chart", follows
+- [x] The "Waiting for another item" row reads "about N items, planned order, not in the chart", follows
       the toggle with "in the chart", shows no duration and is not part of the shares.
-- [ ] The heading of an opened reason, bar or mark list counts items and shows no summed time; each row
+- [x] The heading of an opened reason, bar or mark list counts items and shows no summed time; each row
       keeps its item's time.
-- [ ] "Where the time went today" shows Working, Waiting and the turn line as average numbers of items
+- [x] "Where the time went today" shows Working, Waiting and the turn line as average numbers of items
       over the time since the start of the day (up to the server clock, also when the document's `until`
       is hours old), and the causes as percents adding up to 100, with no duration in the panel.
-- [ ] "held up N%", "Time so far", the chart and its tooltips and the lanes read as before.
+- [x] "held up N%", "Time so far", the chart and its tooltips and the lanes read as before.
 
 ## Test plan
 
@@ -156,17 +156,48 @@ Bar widths, rows and colors stay. "Time so far" on a card is one item's time: it
 - **Manual verification:** None.
 - **Regression guard:** the two files above; the project's gates pass.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_dashboard_system_page.py tests/test_dashboard_page_logic.py`: 32 passed.
+- `node --test tests/js/system_page.test.js` (26 passed) and `tests/js/page_logic.test.js` (176 passed,
+  173 skipped, none of the skipped ones about this spec).
+- The affected tests were left to gating.
+- AC1: `tests/js/system_page.test.js::SPEC-0910 the headline: 101 hours in 24 is about 4 items, with the
+  main reason's share`
+- AC2: `system_page.test.js::SPEC-0910 the headline: under one, about one, and each period divides by its
+  own length`
+- AC3: `system_page.test.js::SPEC-0910 the reason list: shares add up to 100 and the headline says the
+  list's`; `::the reasons: shares, other last, waiting for another item off until chosen` (`under 1%`,
+  `none`)
+- AC4: `system_page.test.js::SPEC-0910 waiting for another item: items on average, no duration, outside
+  the shares`
+- AC5: `system_page.test.js::SPEC-0910 opened lists: the heading counts items and shows no summed time`
+- AC6: `tests/js/page_logic.test.js::SPEC-0794 status hover: bars and causes per project, the turn line,
+  the parked note`; `` ::SPEC-0910 status hover: the day runs to the later of `until` and the server
+  clock, 60 s at least ``
+- AC7: `page_logic.test.js::SPEC-0794 status line: held up N% …` and the `Time so far` tests;
+  `system_page.test.js::the chart stacks by reason, and the five lanes total their time or their count`,
+  `::a bar lists what was held at that time, with this machine's line`
+
+### As shipped
+
+- `worknames.js` has a third helper, `shareText(value, percent)`, so that both pages write `under 1%`
+  the same way.
+- `under 1%` follows the Design: it is written for a reason with time whose whole percent is 0 after
+  largest remainder. A share below one that takes a spare point reads `1%`.
+- When two reasons have exactly the same time, the headline names the one the list shows first.
+
 ## Split remainders
 
 None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

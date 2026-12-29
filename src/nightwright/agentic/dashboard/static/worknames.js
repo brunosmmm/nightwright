@@ -162,9 +162,33 @@ function waitDur(s) {
   return m < 1 ? "under 1m" : m < 60 ? m + "m" : Math.floor(m / 60) + "h " + (m % 60) + "m";
 }
 
+/* SPEC-0910: time added up over items is said as the average number of items over `period`, and
+   a part of it as a share. `itemsWords` is only asked for `summed > 0`. */
+function itemsWords(summed, period) {
+  var avg = summed / period;
+  if (avg < 1) return "less than one item";
+  var n = Math.round(avg);
+  return "about " + n + (n === 1 ? " item" : " items");
+}
+/* whole percents by largest remainder, adding up to 100; a tie goes to the earlier value */
+function shares(values) {
+  var total = values.reduce(function (s, v) { return s + v; }, 0);
+  if (!(total > 0)) return values.map(function () { return 0; });
+  var rest = values.map(function (v) { return v * 100 % total; });
+  var out = values.map(function (v, i) { return Math.round((v * 100 - rest[i]) / total); });
+  var left = 100 - out.reduce(function (s, v) { return s + v; }, 0);
+  rest.map(function (r, i) { return i; })
+    .sort(function (a, b) { return rest[b] - rest[a] || a - b; })
+    .slice(0, left).forEach(function (i) { out[i] += 1; });
+  return out;
+}
+/* a share of a `value` above zero is never written as none of it */
+function shareText(value, percent) { return value > 0 && !percent ? "under 1%" : percent + "%"; }
+
 var api = { has: has, workName: workName, nameNode: nameNode, tagNode: tagNode,
             ideaLink: ideaLink, firstStep: firstStep,
             waitCauses: waitCauses, waitDur: waitDur,
+            itemsWords: itemsWords, shares: shares, shareText: shareText,
             landsText: landsText, noTimeText: noTimeText,
             changedText: changedText, pastText: pastText, hm: hm };
 if (typeof window !== "undefined") window.nwNames = api;

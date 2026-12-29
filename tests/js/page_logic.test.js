@@ -6446,18 +6446,55 @@ test("SPEC-0794 status line: held up N% before today's spend; unavailable; nothi
   assert.equal((await homePage(hsnap())).trigger("waits:", "h-strip"), undefined);
 });
 
+/* SPEC-0910: the day of these documents is 10 hours long, so 36000 s is one item at any time */
 test("SPEC-0794 status hover: bars and causes per project, the turn line, the parked note", async () => {
   const pv = await hover(hsnap({ waits_today: day([
-    dayRow("Alpha", 3600, 1500, 60, { campaign_slot: 300, gate_slot: 1200, merge_held: 10 }),
-    dayRow("Beta", 120, 0, 59)]) }), "waits:", "h-strip");
+    dayRow("Alpha", 108000, 54000, 90000, { campaign_slot: 10800, gate_slot: 43200, merge_held: 10 }),
+    dayRow("Beta", 36000, 0, 59),
+    dayRow("Gamma", 120, 10800, 60, { gate_slot: 3600, campaign_slot: 3600, merge_held: 3600 })]) }),
+    "waits:", "h-strip");
   assert.ok(pv.startsWith("Where the time went today"), pv);
-  assert.ok(pv.includes("AlphaWorking1h 0mWaiting25mfor a test slot20mfor a free slot5m" +
-    "1m waiting their turn behind other work, not countedBetaWorking2mWaitingunder 1m" +
+  assert.ok(pv.includes("Where the time went todayItems at any time today, on average" +
+    "AlphaWorkingabout 3 itemsWaitingabout 2 itemsfor a test slot80%for a free slot20%" +
+    "about 3 items waiting their turn behind other work, not counted" +
+    "BetaWorkingabout 1 itemWaitingnone" +
+    "GammaWorkingless than one itemWaitingless than one item" +
+    "for a test slot34%for a free slot33%for main to be green33%" +
+    "less than one item waiting their turn behind other work, not counted" +
     "Parked time is not counted either."), pv);
+  assert.ok(!/\d ?(h|m|min)\b/.test(pv), pv);
   const none = await hover(hsnap({ waits_today: day([]) }), "waits:", "h-strip");
   assert.ok(none.includes("Where the time went todayNothing yet today."), none);
   const bad = await hover(hsnap({ waits_today: { error: "E: x" } }), "waits:", "h-strip");
   assert.ok(bad.includes("Where the time went todayunavailable"), bad);
+});
+
+test("SPEC-0910 status hover: the day runs to the later of `until` and the server clock, 60 s at least", async () => {
+  const said = async (over, work_s) => {
+    const waits_today = Object.assign(day([dayRow("P", work_s, 0)]), over);
+    return hover(hsnap({ waits_today }), "waits:", "h-strip");
+  };
+  /* an unchanged document answers 304: `until` is 7 hours old, and 3 h of the day would say 7 items */
+  const old = await said({ until: at(7 * 3600) }, 72000);
+  assert.ok(old.includes("Workingabout 2 items"), old);
+  const ahead = await said({ until: at(-36000) }, 144000);
+  assert.ok(ahead.includes("Workingabout 2 items"), ahead);
+  const midnight = { day_start: at(0), until: at(0) };
+  const first = await said(midnight, 60);
+  assert.ok(first.includes("Workingabout 1 item"), first);
+  const half = await said(midnight, 30);
+  assert.ok(half.includes("Workingless than one item"), half);
+});
+
+test("SPEC-0910 words: items on average, and shares by largest remainder", () => {
+  assert.deepEqual([[1, 2], [999, 1000], [1, 1], [149, 100], [3, 2], [25, 10]].map((a) => NAMES.itemsWords(...a)),
+    ["less than one item", "less than one item", "about 1 item", "about 1 item", "about 2 items", "about 3 items"]);
+  assert.deepEqual(NAMES.shares([1, 1, 1]), [34, 33, 33]);
+  assert.deepEqual(NAMES.shares([1, 4, 1]), [17, 67, 16]);              // equal remainders: the earlier one
+  assert.deepEqual(NAMES.shares([993, 0, 7]), [99, 0, 1]);
+  assert.deepEqual(NAMES.shares([0, 0]), [0, 0]);
+  assert.deepEqual(NAMES.shares([]), []);
+  assert.deepEqual([[5, 0], [0, 0], [5, 36]].map((a) => NAMES.shareText(...a)), ["under 1%", "0%", "36%"]);
 });
 
 test("SPEC-0794 status hover: a document that lost the section says so no longer", () => {

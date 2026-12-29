@@ -76,11 +76,13 @@ async function page(answers, more) {
 test("the headline: what was held, the main reason, and when there is none to name", async () => {
   const p = await page(fixture());
   // waiting for another item is left out
-  assert.equal(p.text("sys-say"), "Held up 2 h 5 min in the last 24 hours. Main reason: Claude usage limit, 1 h");
+  assert.equal(p.text("sys-say"),
+    "Less than one item was held up at any time in the last 24 hours. Main reason: Claude usage limit (48%)");
   const slot = await page(fixture({ waits: [["c1", T - H, T, "gate_slot"]] }));
-  assert.equal(slot.text("sys-say"), "Held up 1 h in the last 24 hours. Main reason: no free slot, 1 h");
+  assert.equal(slot.text("sys-say"),
+    "Less than one item was held up at any time in the last 24 hours. Main reason: no free slot (100%)");
   const other = await page(fixture({ waits: [["c1", T - H, T, "not_recorded"]] }));
-  assert.equal(other.text("sys-say"), "Held up 1 h in the last 24 hours");
+  assert.equal(other.text("sys-say"), "Less than one item was held up at any time in the last 24 hours");
   for (const waits of [[], [["c1", T - H, T, "dependency"]]]) {
     const none = await page(fixture({ waits }));
     assert.equal(none.text("sys-say"), "Nothing was held up in the last 24 hours");
@@ -93,9 +95,92 @@ test("three periods, 24 hours by default", async () => {
   assert.deepEqual(pressed(), ["false", "true", "false"]);
   p.period("2 days").click();
   assert.deepEqual(pressed(), ["false", "false", "true"]);
-  assert.match(p.text("sys-say"), /3 h 5 min in the last 2 days/);
+  assert.match(p.text("sys-say"), /in the last 2 days\. Main reason: Claude usage limit \(32%\)$/);
   p.period("6 hours").click();
-  assert.match(p.text("sys-say"), /2 h 5 min in the last 6 hours/);
+  assert.match(p.text("sys-say"), /in the last 6 hours\. Main reason: Claude usage limit \(48%\)$/);
+});
+
+/* SPEC-0910: waits of `cause` adding up to `seconds`, one item each, all ending now */
+const spread = (cause, seconds, each = 6 * H) => {
+  const out = [];
+  for (let left = seconds; left > 0; left -= each) out.push([cause + out.length, T - Math.min(each, left), T, cause]);
+  return out;
+};
+const said = async (waits, period) => {
+  const p = await page(fixture({ waits, items: {} }));
+  if (period) p.period(period).click();
+  return p.text("sys-say");
+};
+
+test("SPEC-0910 the headline: 101 hours in 24 is about 4 items, with the main reason's share", async () => {
+  const waits = [...spread("gate_slot", 36 * H), ...spread("usage_limit", 35 * H + 21 * 60),
+                 ...spread("merge_held", 29 * H + 39 * 60)];
+  const p = await page(fixture({ waits, items: {} }));
+  assert.equal(p.text("sys-say"),
+    "About 4 items were held up at any time in the last 24 hours. Main reason: no free slot (36%)");
+  assert.equal(p.reason("slot").textContent, "No free slot36%");
+  assert.equal(p.reason("limit").textContent, "Claude usage limit35%");
+  assert.equal(p.reason("merge").textContent, "Another merge was going first29%");
+});
+
+test("SPEC-0910 the headline: under one, about one, and each period divides by its own length", async () => {
+  const day = (avg) => said(spread("gate_slot", Math.round(avg * 24 * H)));
+  for (const avg of [0.7, 0.999]) assert.match(await day(avg), /^Less than one item was held up at any time in /);
+  for (const avg of [1, 1.4]) assert.match(await day(avg), /^About 1 item was held up at any time in /);
+  assert.match(await day(1.5), /^About 2 items were held up /);
+  const two = [["a", T - 6 * H, T, "gate_slot"], ["b", T - 6 * H, T, "gate_slot"]];
+  assert.match(await said(two, "6 hours"), /^About 2 items were held up at any time in the last 6 hours\./);
+  assert.match(await said(two), /^Less than one item was held up at any time in the last 24 hours\./);
+  const four = ["a", "b", "c", "d"].map((c) => [c, T - 24 * H, T, "gate_slot"]);
+  assert.match(await said(four, "2 days"), /^About 2 items were held up at any time in the last 2 days\./);
+  assert.match(await said(four), /^About 4 items were held up at any time in the last 24 hours\./);
+});
+
+test("SPEC-0910 the reason list: shares add up to 100 and the headline says the list's", async () => {
+  const waits = ["merge_held", "gate_slot", "usage_limit"].map((c) => [c, T - H, T, c]);
+  const p = await page(fixture({ waits, items: {} }));
+  assert.deepEqual(p.all("sys-row").slice(0, 3).map((r) => r.textContent),
+    ["Claude usage limit34%", "No free slot33%", "Another merge was going first33%"]);
+  assert.match(p.text("sys-say"), /Main reason: Claude usage limit \(34%\)$/);
+  assert.ok(!p.panel().includes("Time added up over all items"));
+  const chart = p.one("sys-plot").find((e) => e.tag === "svg")[0];
+  assert.equal(chart.attrs["aria-label"],
+    "Items held up over time by reason; the list beside it has each reason's share");
+});
+
+test("SPEC-0910 waiting for another item: items on average, no duration, outside the shares", async () => {
+  const waits = [["c1", T - H, T, "gate_slot"]];
+  for (let i = 0; i < 8; i++) waits.push(["d" + i, T - 24 * H, T, "dependency"]);
+  const p = await page(fixture({ waits }));
+  const after = () => p.one("sys-after");
+  const value = () => after().find((e) => e.classList.contains("sys-time"))[0].textContent;
+  assert.equal(after().textContent, "Waiting for another itemabout 8 items, planned order, not in the chart");
+  assert.equal(value(), "");
+  assert.equal(p.reason("slot").textContent, "No free slot100%");
+  after().click();
+  assert.equal(after().textContent, "Waiting for another itemabout 8 items, planned order, in the chart");
+  assert.equal(p.reason("slot").textContent, "No free slot100%");
+  const none = await page(fixture({ waits: [["c1", T - H, T, "gate_slot"]] }));
+  assert.equal(none.one("sys-after").textContent, "Waiting for another itemplanned order, not in the chartnone");
+  none.one("sys-after").click();
+  assert.equal(none.one("sys-after").textContent, "Waiting for another itemplanned order, in the chartnone");
+});
+
+test("SPEC-0910 opened lists: the heading counts items and shows no summed time", async () => {
+  const p = await page(fixture({ waits: [["c1", T - H, T, "gate_slot"], ["c2", T - H, T, "gate_slot"]] }));
+  const heading = () => p.one("sys-panel").find((e) => e.tag === "h2")[0].textContent;
+  const times = () => p.all("sys-time").map((e) => e.textContent);
+  p.reason("slot").click();
+  assert.equal(heading(), "Held up 2 items");
+  assert.deepEqual(times(), ["1 h", "1 h"]);
+  p.escape();
+  p.all("bar").filter((b) => b.find((e) => e.classList.contains("s-slot")).length).pop().click();
+  assert.equal(heading(), "Held up 2 items");
+  assert.equal(times().length, 2);
+  p.escape();
+  p.per("lim").click();
+  assert.equal(heading(), "Held up 1 item");
+  assert.deepEqual(times(), ["1 h"]);
 });
 
 test("the chart stacks by reason, and the five lanes total their time or their count", async () => {
@@ -116,14 +201,14 @@ test("the chart stacks by reason, and the five lanes total their time or their c
   assert.deepEqual(empty.lanes().map((l) => l[1]), ["none", "none", "none", "none", "none"]);
 });
 
-test("the reasons: added-up time, other last, waiting for another item off until chosen", async () => {
+test("the reasons: shares, other last, waiting for another item off until chosen", async () => {
   const p = await page(fixture());
   const rows = () => p.all("sys-row").map((r) => r.textContent);
-  assert.deepEqual(rows(), ["Claude usage limit1 h", "No free slot40 min", "Stopped, needed a decisionunder 1 min",
-    "Another merge was going firstnone", "nw was restartingnone", "Between steps, or not recorded25 min",
-    "Waiting for another itemplanned order, not shown in the chart3 h"]);
+  assert.deepEqual(rows(), ["Claude usage limit48%", "No free slot32%", "Stopped, needed a decisionunder 1%",
+    "Another merge was going firstnone", "nw was restartingnone", "Between steps, or not recorded20%",
+    "Waiting for another itemless than one item, planned order, not in the chart"]);
   p.one("sys-after").click();
-  assert.match(rows()[6], /planned order, shown in the chart/);
+  assert.match(rows()[6], /planned order, in the chart/);
   assert.equal(p.one("sys-after").attrs["aria-pressed"], "true");
   assert.ok(p.one("sys-plot").find((e) => e.classList.contains("s-after")).length);
 });
@@ -132,8 +217,8 @@ test("temporary space has its own row only when the window has such time", async
   const p = await page(fixture());
   assert.equal(p.reason("temp"), undefined);
   const q = await page(fixture({ waits: [["c1", T - H, T, "temp_space"], ["c2", T - H, T, "brand_new"]] }));
-  assert.equal(q.reason("temp").textContent, "Low temporary space1 h");
-  assert.equal(q.reason("other").textContent, "Between steps, or not recorded1 h");
+  assert.equal(q.reason("temp").textContent, "Low temporary space50%");
+  assert.equal(q.reason("other").textContent, "Between steps, or not recorded50%");
   const old = await page(fixture({ waits: [["c1", T - 30 * H, T - 29 * H, "temp_space"]] }));
   assert.equal(old.reason("temp"), undefined);
 });
@@ -143,7 +228,8 @@ test("a reason lists its items; Back and Escape return", async () => {
   p.reason("slot").click();
   assert.deepEqual(p.names(), ["IDEA-1", "IDEA-2"]);
   assert.match(p.panel(), /No free slot/);
-  assert.match(p.panel(), /Held up 2 items for 40 min in all/);
+  assert.match(p.panel(), /Held up 2 items/);
+  assert.ok(!p.panel().includes("in all"));
   assert.ok(p.one("sys-panel").classList.contains("sel"));
   assert.ok(p.all("pj-s3").length, "the project tag");
   p.one("sys-back").click();
@@ -188,7 +274,8 @@ test("a mark lists what it held up, under its own heading", async () => {
   p.per("lim").click();
   assert.match(p.panel(), /lim title/);
   assert.match(p.panel(), /reset 3:00 pm/);
-  assert.match(p.panel(), /Held up 1 item for 1 h in all/);
+  assert.match(p.panel(), /Held up 1 item/);
+  assert.ok(!p.panel().includes("in all"));
   assert.deepEqual(p.names(), ["IDEA-1"]);
   assert.equal(p.text("sys-machine"),
     "This machine then: at least 2.0 GB of memory free, processor up to 90% busy, at most 5 agents and 1 test run");
@@ -258,9 +345,9 @@ test("another backend: the wording is Usage limit", async () => {
   const d = fixture();
   d.periods.push(mark("cur", "limit", { backend: "cursor" }));
   const p = await page(d);
-  assert.equal(p.reason("limit").textContent, "Usage limit1 h");
+  assert.equal(p.reason("limit").textContent, "Usage limit48%");
   assert.equal(p.lanes()[0][0], "Usage limits");
-  assert.match(p.text("sys-say"), /Main reason: usage limit, 1 h/);
+  assert.match(p.text("sys-say"), /Main reason: usage limit \(48%\)/);
 });
 
 test("it asks again each minute and keeps the period, the choice and the selection", async () => {

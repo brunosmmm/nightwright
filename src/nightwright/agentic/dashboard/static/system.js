@@ -5,6 +5,7 @@
    sets a style attribute: colors are classes, positions are SVG attributes. */
 
 (function () {
+  var N = typeof module !== "undefined" && module.exports ? require("./worknames.js") : window.nwNames;
   var REASONS = [["limit", "Claude usage limit", ["usage_limit"]],
                  ["slot", "No free slot", ["campaign_slot", "gate_slot"]],
                  ["merge", "Another merge was going first", ["merge_held"]],
@@ -130,22 +131,32 @@
       return (same ? "" : weekday(t) + " ") + clock(t);
     }
 
+    /* SPEC-0910: the window's time by reason, the held-up sum and each reason's written share of
+       it; waiting for another item is planned order, so it is in neither */
+    function heldUp() {
+      var t = totals(), keys = REASONS.map(function (r) { return r[0]; })
+        .filter(function (k) { return k !== "after"; });
+      var values = keys.map(function (k) { return t[k] || 0; }), pct = N.shares(values), share = {};
+      keys.forEach(function (k, i) { share[k] = N.shareText(values[i], pct[i]); });
+      return { t: t, keys: keys, share: share, total: values.reduce(function (s, v) { return s + v; }, 0) };
+    }
+
     /* ---- the head ---- */
 
     function headline() {
-      var t = totals(), total = 0, best = null;
+      var all = heldUp(), t = all.t, best = null;
       var span = hours === 48 ? "2 days" : hours + " hours";
-      Object.keys(t).forEach(function (k) {
-        if (k === "after") return;
-        total += t[k];
-        if (k !== "other" && (best === null || t[k] > t[best])) best = k;
+      all.keys.forEach(function (k) {       /* a tie goes to the list's first */
+        if (k !== "other" && t[k] > 0 && (best === null || t[k] > t[best])) best = k;
       });
-      if (!(total > 0)) return "Nothing was held up in the last " + span;
-      var out = "Held up " + dur(total) + " in the last " + span;
+      if (!(all.total > 0)) return "Nothing was held up in the last " + span;
+      var items = N.itemsWords(all.total, hours * 3600);
+      var out = items.charAt(0).toUpperCase() + items.slice(1) + (/items$/.test(items) ? " were" : " was") +
+        " held up at any time in the last " + span;
       if (best === null) return out;
       var name = reasonName(best);
       if (name.indexOf("Claude") !== 0) name = name.charAt(0).toLowerCase() + name.slice(1);
-      return out + ". Main reason: " + name + ", " + dur(t[best]);
+      return out + ". Main reason: " + name + " (" + all.share[best] + ")";
     }
 
     /* ---- tooltips ---- */
@@ -190,7 +201,7 @@
       var tick = top > 30 ? 10 : top > 12 ? 5 : top > 6 ? 3 : 2, max = Math.ceil(top / tick) * tick;
       var y = function (v) { return H - v / max * H; };
       var root = svg("svg", { height: H + 22, role: "img",
-        "aria-label": "Items held up over time by reason; the list beside it has the same numbers" });
+        "aria-label": "Items held up over time by reason; the list beside it has each reason's share" });
       for (var v = 0; v <= max; v += tick) {
         add(root, [svg("line", { x1: AXIS, x2: width, y1: y(v), y2: y(v) }, "grid"),
                    svg("text", { x: AXIS - 6, y: y(v) + 4, "text-anchor": "end" }, "", v)]);
@@ -327,7 +338,7 @@
     function summed(rows) {
       var total = rows.reduce(function (s, r) { return s + r.s; }, 0);
       if (!(total >= 60)) return [el("h2", "", "Held nothing up")];
-      return [el("h2", "", "Held up " + count(rows.length, "item", "items") + " for " + dur(total) + " in all")]
+      return [el("h2", "", "Held up " + count(rows.length, "item", "items"))]
         .concat(itemRows(rows));
     }
 
@@ -379,8 +390,8 @@
     }
 
     function reasons() {
-      var t = totals();
-      var out = [el("h2", "", "Why work was held up"), el("p", "sys-facts", "Time added up over all items")];
+      var all = heldUp(), t = all.t;
+      var out = [el("h2", "", "Why work was held up")];
       REASONS.filter(function (r) { return r[0] !== "after" && (r[0] !== "temp" || t.temp > 0); })
         .sort(function (x, y) {
           return (x[0] === "other") - (y[0] === "other") || (t[y[0]] || 0) - (t[x[0]] || 0);
@@ -388,13 +399,14 @@
         .forEach(function (r) {
           var b = button("sys-row", function () { choose({ kind: "reason", key: r[0] }); });
           b.setAttribute("data-reason", r[0]);
-          out.push(row(b, "s-" + r[0], reasonName(r[0]), null, t[r[0]] ? dur(t[r[0]]) : "none"));
+          out.push(row(b, "s-" + r[0], reasonName(r[0]), null, t[r[0]] ? all.share[r[0]] : "none"));
         });
       var after = button("sys-row sys-after", function () { dependencies = !dependencies; draw(); });
       after.setAttribute("aria-pressed", String(dependencies));
+      var planned = (t.after ? N.itemsWords(t.after, hours * 3600) + ", " : "") + "planned order, " +
+        (dependencies ? "in the chart" : "not in the chart");
       out.push(row(after, "s-after" + (dependencies ? "" : " off"), reasonName("after"),
-                   el("small", "", "planned order, " + (dependencies ? "shown" : "not shown") + " in the chart"),
-                   t.after ? dur(t.after) : "none"));
+                   el("small", "", planned), t.after ? "" : "none"));
       return out;
     }
 

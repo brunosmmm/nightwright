@@ -974,15 +974,24 @@ function createHome(h) {
     return [h4("Expected to land"), time ? el("div", "", el("b", "", time)) : el("div", "mu", "No time yet: " + why),
             changed ? el("div", "sm mu", changed) : null, past ? el("div", "sm mu", past) : null];
   }
-  /* SPEC-0794: the Working and Waiting bars, then one indented bar per cause */
-  function timeBars(work, wait, causes, limits, labels) {
-    var top = Math.max(work, wait, 1);
-    return kv([[el("span", "", "Working"), gauge(work / top * 100, "t wide"), el("b", "sm", N.waitDur(work))],
-               [el("span", "", "Waiting"), gauge(wait / top * 100, "wide held"), el("b", "sm", N.waitDur(wait))]]
-      .concat(N.waitCauses(causes, limits, labels).map(function (c) {
+  /* SPEC-0794: the Working and Waiting bars, then one indented bar per cause. SPEC-0910: with a
+     `period` the times are sums over items: items on average, and each cause its share */
+  function timeBars(work, wait, causes, limits, labels, period) {
+    var top = Math.max(work, wait, 1), rows = N.waitCauses(causes, limits, labels);
+    var pct = N.shares(rows.map(function (c) { return c[1]; }));
+    function said(s) { return !period ? N.waitDur(s) : s > 0 ? N.itemsWords(s, period) : "none"; }
+    return kv([[el("span", "", "Working"), gauge(work / top * 100, "t wide"), el("b", "sm", said(work))],
+               [el("span", "", "Waiting"), gauge(wait / top * 100, "wide held"), el("b", "sm", said(wait))]]
+      .concat(rows.map(function (c, i) {
         return [el("span", "sm mu cause", c[0]), gauge(c[1] / top * 100, "wide held"),
-                el("span", "sm mu", N.waitDur(c[1]))];
+                el("span", "sm mu", period ? N.shareText(c[1], pct[i]) : N.waitDur(c[1]))];
       })));
+  }
+  /* SPEC-0910: the seconds today's sums cover. An unchanged document answers 304, so `until` can
+     be hours old: the server clock counts when it is later */
+  function dayPeriod(w) {
+    var end = Math.max(Date.parse(w.until), h.serverNow());
+    return Math.max(60, (Math.floor(end / 60000) * 60000 - Date.parse(w.day_start)) / 1000);
   }
   function timeNodes(time) {
     if (!time) return [];
@@ -1567,11 +1576,14 @@ function createHome(h) {
     waits: function () {       /* SPEC-0794: today's time by project */
       var w = view.snap.waits_today, out = [h3("Where the time went today")];
       if (isErr(w)) return out.concat(el("div", "mu", "unavailable"), foot());
+      var period = dayPeriod(w);
+      if (list(w.projects).length) out.push(el("div", "sm mu", "Items at any time today, on average"));
       list(w.projects).forEach(function (p) {
         out.push(el("div", "r hd proj", tag(p.project)),
-                 timeBars(p.work_s, p.held_s, p.causes, p.limits, w.limit_labels));
+                 timeBars(p.work_s, p.held_s, p.causes, p.limits, w.limit_labels, period));
         if (p.turn_s >= 60) {
-          out.push(el("div", "sm mu", N.waitDur(p.turn_s) + " waiting their turn behind other work, not counted"));
+          out.push(el("div", "sm mu", N.itemsWords(p.turn_s, period) +
+                      " waiting their turn behind other work, not counted"));
         }
       });
       if (!list(w.projects).length) out.push(el("div", "mu", "Nothing yet today."));
