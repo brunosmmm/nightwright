@@ -2,9 +2,10 @@
 id: SPEC-0975
 title: Visits and the main-page line
 short_title: "Visits and the away line"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 source_idea: IDEA-2361
 parent: none
