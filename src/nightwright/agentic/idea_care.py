@@ -159,8 +159,18 @@ def _all_ideas(cfg) -> list:
 
 
 def _open_ideas(cfg) -> list:
+    """The open ideas, less those whose `:ID:` another open idea also carries: marks, flags,
+    offers and checks are kept by id, so such ideas are left alone."""
     active = _active(cfg)
-    return [t for t in _all_ideas(cfg) if t.state in active]
+    found = [t for t in _all_ideas(cfg) if t.state in active]
+    held = Counter(map(_iid, found))
+    return [t for t in found if held[_iid(t)] == 1]
+
+
+def _find_open(cfg, iid: str):
+    """The open idea `iid`, freshly read, also when a closed idea carries the same id."""
+    ORG.invalidate_tasks_cache()
+    return next((t for t in _open_ideas(cfg) if _iid(t) == iid), None)
 
 
 def _find(cfg, iid: str, pin=None):
@@ -317,6 +327,8 @@ def record_change(cfg, iid: str, before: dict, *, rule: str, reason: str, eviden
 def _blocked(cfg, iid: str, task) -> str | None:
     """§6.4: why the idea cannot be closed now, or None."""
     from . import escalations as ESC
+    if _find(cfg, iid) is None:                 # a close goes by id
+        return "another idea carries this id"
     spec = (task.properties.get("SPEC") or "").strip()
     if store.list_campaigns(cfg, idea_id=iid) or (
             spec and store.list_campaigns(cfg, spec_id=spec)):
@@ -423,11 +435,12 @@ def _mark_terms(cfg, base: C.Base, old: str, specs: dict) -> list:
     return [whole(t, re.IGNORECASE) for t in ids] + [whole(p) for p in paths]
 
 
-def _mark(cfg, iid: str, causes: list, sha: str) -> None:
+def _mark(cfg, iid: str, task, causes: list, sha: str) -> None:
     """One record when the mark is new; a later cause is kept in the store only."""
     standing = load(cfg)["marks"].get(iid)
     if standing is None:
         record(cfg, iid, "marked for a new check", by="rule mark", sha=sha, evidence=causes,
+               pin=(task.file, task.heading),
                reason=f"newly done work touches what this idea names: {', '.join(causes)}")
     with _edit(cfg) as doc:
         mark = doc["marks"].setdefault(
@@ -507,46 +520,69 @@ def _flags(ideas: dict, specs: dict) -> dict:
     return out
 
 
-def _flag(cfg, ideas: dict, specs: dict, sha: str, first: bool) -> None:
+def _attempt(cfg, step, *args) -> bool:
+    """One idea's part of a pass. A failure is journaled and costs no other idea."""
+    try:
+        step(*args)
+        return True
+    except Exception as e:                      # noqa: BLE001
+        _failed(cfg, e)
+        return False
+
+
+def _flag_one(cfg, iid: str, task, kinds: dict, known: dict, sha: str, first: bool) -> None:
+    for kind, ref in kinds.items():
+        if known.get(kind) == ref:
+            continue
+        reason = (f"same title as {ref}" if kind == "duplicate"
+                  else f"the spec work it asks for is done: {ref}")
+        record(cfg, iid, f"flagged {kind}", by="rule flags", sha=sha, evidence=[ref],
+               reason=reason, pin=(task.file, task.heading))
+        if kind == "spec-done" and not first:
+            _mark(cfg, iid, task, [ref], sha)
+
+
+def _flag(cfg, ideas: dict, specs: dict, sha: str, first: bool) -> bool:
     found = _flags(ideas, specs)
     known = load(cfg)["flags"]
-    for iid, kinds in found.items():
-        for kind, ref in kinds.items():
-            if (known.get(iid) or {}).get(kind) == ref:
-                continue
-            reason = (f"same title as {ref}" if kind == "duplicate"
-                      else f"the spec work it asks for is done: {ref}")
-            record(cfg, iid, f"flagged {kind}", by="rule flags", sha=sha, evidence=[ref],
-                   reason=reason)
-            if kind == "spec-done" and not first:
-                _mark(cfg, iid, [ref], sha)
+    failed = {iid for iid, kinds in found.items()
+              if not _attempt(cfg, _flag_one, cfg, iid, ideas[iid], kinds, known.get(iid) or {},
+                              sha, first)}
     with _edit(cfg) as doc:
         for iid in ideas:
             doc["flags"].pop(iid, None)
-        doc["flags"].update(found)
+        doc["flags"].update({i: kinds for i, kinds in found.items() if i not in failed})
+    return not failed
 
 
-def _project_pass(cfg, settings: dict, base: C.Base, old: str | None, ideas: dict) -> None:
+def _mark_named(cfg, iid: str, task, terms: list, sha: str) -> None:
+    if IO.class_of(task.properties.get(IO.PROPERTY)) in CHECK_CLASSES:
+        return
+    text = "\n".join((task.heading, EX.idea_summary_text(cfg, task),
+                      _people_log(EX.read_idea_enrichment(cfg, task)["log"])))
+    causes = sorted({token for pattern, token in terms if pattern.search(text)})
+    if causes:
+        _mark(cfg, iid, task, causes, sha)
+
+
+def _close_if_settled(cfg, settings: dict, base: C.Base, iid: str) -> None:
+    task = _find_open(cfg, iid)
+    if task is not None:
+        _close_generated(cfg, settings, base, iid, task)
+
+
+def _project_pass(cfg, settings: dict, base: C.Base, old: str | None, ideas: dict) -> bool:
+    """False when an idea's part failed: the base sha is then not stored."""
     specs = _base_specs(base)
     moved = old is not None and old != base.sha and git.git(
         base.root, "cat-file", "-e", f"{old}^{{commit}}", check=False).returncode == 0
     terms = _mark_terms(cfg, base, old, specs) if moved else []
-    if terms:
-        for iid, task in ideas.items():
-            if IO.class_of(task.properties.get(IO.PROPERTY)) in CHECK_CLASSES:
-                continue
-            text = "\n".join((task.heading, EX.idea_summary_text(cfg, task),
-                              _people_log(EX.read_idea_enrichment(cfg, task)["log"])))
-            causes = sorted({token for pattern, token in terms if pattern.search(text)})
-            if causes:
-                _mark(cfg, iid, causes, base.sha)
-    _flag(cfg, ideas, specs, base.sha, old is None)
-    for iid, stale in ideas.items():
-        if not stale.properties.get(IO.PROPERTY):
-            continue
-        task = _find(cfg, iid)
-        if task is not None:
-            _close_generated(cfg, settings, base, iid, task)
+    done = [_attempt(cfg, _mark_named, cfg, iid, task, terms, base.sha)
+            for iid, task in ideas.items() if terms]
+    done.append(_flag(cfg, ideas, specs, base.sha, old is None))
+    done += [_attempt(cfg, _close_if_settled, cfg, settings, base, iid)
+             for iid, task in ideas.items() if task.properties.get(IO.PROPERTY)]
+    return all(done)
 
 
 def _prune(cfg) -> None:
@@ -587,10 +623,12 @@ def run_rules(cfg) -> None:
             continue
         ran = True
         try:
-            _project_pass(cfg, settings, base, old, by_project.get(project) or {})
+            done = _project_pass(cfg, settings, base, old, by_project.get(project) or {})
         except Exception as e:                  # noqa: BLE001 — the sha stays: tried again
-            failed = True
+            done = False
             _failed(cfg, e)
+        if not done:
+            failed = True
             continue
         with _edit(cfg) as now:
             now["bases"][project] = base.sha
@@ -737,8 +775,8 @@ def note_check(cfg, cand: dict, stored: dict, base: C.Base, *, run: str, model: 
 def _apply(cfg, settings: dict, iid: str, row: dict, heading, summary: str, base: C.Base,
            by: str, closable: bool) -> None:
     with OW.org_write_lock(cfg):
-        task = _find(cfg, iid)
-        if task is None or task.state not in _active(cfg):
+        task = _find_open(cfg, iid)
+        if task is None:
             return
         if (heading is not None and task.heading != heading) \
                 or EX.idea_summary_text(cfg, task) != summary:
@@ -762,7 +800,8 @@ def _apply(cfg, settings: dict, iid: str, row: dict, heading, summary: str, base
             offer = None
         else:
             record(cfg, iid, f"checked on {_today()}, {label}; not changed", by=by, reason=reason,
-                   evidence=evidence, sha=base.sha, checked=label, care=False)
+                   evidence=evidence, sha=base.sha, checked=label, care=False,
+                   pin=(task.file, task.heading))
             offer = None if kept or verdict == "still_wanted" else {
                 "verdict": verdict, "evidence": reason, "text": _text_hash(task, summary)}
         with _edit(cfg) as doc:

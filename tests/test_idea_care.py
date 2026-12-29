@@ -28,6 +28,7 @@ from test_agentic_e2e import _git, _write
 pytestmark = pytest.mark.fast
 
 QUOTE = "def the_built_behavior():"
+OLD = "[2020-01-01 Wed 00:00]"
 
 
 @pytest.fixture(autouse=True)
@@ -71,6 +72,11 @@ def log(cfg, iid):
     return EX.read_idea_enrichment(cfg, task(cfg, iid))["log"]
 
 
+def age(cfg, iid, name="UPDATED", stamp=OLD):
+    """A stamp no write of today can repeat."""
+    OW.set_property(cfg, task(cfg, iid), name, stamp, touch=False)
+
+
 def is_open(cfg, iid):
     return task(cfg, iid).state in ("IDEA", "INCUBATE", "SPECCED")
 
@@ -111,6 +117,7 @@ def test_marks_from_a_newly_done_spec(tmp_path):
     EX.append_log(cfg, nw_wrote, "nw, not a person: flagged x.\nEvidence: SPEC-0003")
     IC.run_rules(cfg)
     assert IC.load(cfg)["marks"] == {}                              # first run
+    age(cfg, by_id)
     title, updated, state = (task(cfg, by_id).heading, prop(cfg, by_id, "UPDATED"),
                              task(cfg, by_id).state)
     spec(repo, "0003", status="done", extra=f"source_idea: {source}\n", commit=False)
@@ -128,6 +135,7 @@ def test_marks_from_a_newly_done_spec(tmp_path):
     assert prop(cfg, by_id, "NW_CARE").startswith("nw | marked for a new check | ")
     assert (task(cfg, by_id).heading, prop(cfg, by_id, "UPDATED"), task(cfg, by_id).state) \
         == (title, updated, state)
+    assert updated == OLD
     # a later cause while the mark stands goes to the store only
     spec(repo, "0004", commit=False)
     commit(repo, {})
@@ -213,7 +221,12 @@ def test_duplicate_and_spec_done_flags(tmp_path):
     spec(repo, "0004", status="done", extra=f"source_idea: {sourced}\n")
     spec(repo, "0005", status="done", extra=f"source_idea: {half}\n")
     spec(repo, "0006", extra=f"source_idea: {half}\n")
+    idea(cfg, "same title", project="Elsewhere")                    # another project's
+    age(cfg, one)
+    age(cfg, linked)
     IC.run_rules(cfg)
+    for iid in (one, linked):
+        assert (prop(cfg, iid, "UPDATED"), task(cfg, iid).state) == (OLD, "IDEA")
     flags = IC.load(cfg)["flags"]
     assert flags == {one: {"duplicate": two}, two: {"duplicate": one},
                      linked: {"spec-done": "SPEC-0003"}, sourced: {"spec-done": "SPEC-0004"}}
@@ -266,7 +279,12 @@ def test_clear_proof_closes(tmp_path):
     repo, cfg = env(tmp_path)
     spec(repo, "0003", status="done")
     iid = idea(cfg, "build it", summary="The thing.")
+    OW.set_idea_tags(cfg, iid, ["keepme"])
+    EX.append_log(cfg, iid, "an earlier note of a person", incubate=False)
+    tags, before = task(cfg, iid).tags, log(cfg, iid)
     checked(cfg, repo, iid)
+    assert "keepme" in tags and task(cfg, iid).tags == tags
+    assert log(cfg, iid).startswith(before.rstrip())
     assert task(cfg, iid).state == "DROPPED"
     assert prop(cfg, iid, "CLOSE_REASON").endswith("already built by SPEC-0003")
     entry = log(cfg, iid)
@@ -335,7 +353,8 @@ def test_unchanged_check_and_text_changed_during_a_check(tmp_path):
     stored = C.judge(answer()["verdict"], C.base_for(cfg, PROJECT), None)
     IC.note_check(cfg, cand, stored, C.base_for(cfg, PROJECT), run="r", model="m")
     assert iid in IC.load(cfg)["marks"] and "checked on" not in log(cfg, iid)
-    updated, state = prop(cfg, iid, "UPDATED"), task(cfg, iid).state
+    age(cfg, iid)
+    updated, state = OLD, task(cfg, iid).state
     checked(cfg, repo, iid, "still_wanted")
     assert iid not in IC.load(cfg)["marks"]
     assert "checked on " in log(cfg, iid) and ", still wanted; not changed" in log(cfg, iid)
@@ -383,7 +402,11 @@ def test_candidate_order_limit_and_freshness(tmp_path):
     marked_new = idea(cfg, "marked later")
     marked_old = idea(cfg, "marked first")
     unchecked = idea(cfg, "unchecked", state="SPECCED")
+    unchecked_older = idea(cfg, "unchecked, older", state="SPECCED")
+    age(cfg, unchecked, "CREATED", "[2021-01-01 Fri 00:00]")
+    age(cfg, unchecked_older, "CREATED", OLD)
     stale = idea(cfg, "stale")
+    stale_older = idea(cfg, "stale, checked longer ago")
     fresh = idea(cfg, "fresh")
     idea(cfg, "a check idea", origin=IO.postmerge_check("c1", "AC1"))
     live_campaign(cfg, idea(cfg, "live"))
@@ -394,7 +417,8 @@ def test_candidate_order_limit_and_freshness(tmp_path):
         return {"verdict": "still_wanted", "text": S.text_key(cand), "at": "2026-01-02",
                 "blobs": S.blobs_of(cand, base), **change}
 
-    checks = {stale: entry(stale, text="old"), fresh: entry(fresh),
+    checks = {stale: entry(stale, text="old", at="2026-01-05"), fresh: entry(fresh),
+              stale_older: entry(stale_older, text="old", at="2026-01-03"),
               marked_new: entry(marked_new), marked_old: entry(marked_old)}
     with IC._edit(cfg) as doc:
         doc["marks"] = {marked_new: {"at": "2"}, marked_old: {"at": "1"}}
@@ -403,7 +427,7 @@ def test_candidate_order_limit_and_freshness(tmp_path):
         iid = picked[0]["idea_id"]
         order.append(iid)
         checks[iid] = {"failed": now().date().isoformat()}          # not retried the same day
-    assert order == [marked_old, marked_new, unchecked, stale]
+    assert order == [marked_old, marked_new, unchecked_older, unchecked, stale_older, stale]
     cfg["agentic"]["idea_care"] = {"daily_checks": 1}
     assert IC.next_candidate(cfg, [], {}, now())
     IC.count_check(cfg, now().date().isoformat())
@@ -699,7 +723,7 @@ def test_one_of_two_ideas_with_the_same_id_is_recorded(tmp_path):
     one, two = idea(cfg, "first twin"), idea(cfg, "second twin")
     OW.set_property(cfg, task(cfg, two), "ID", one)
     ORG.invalidate_tasks_cache()
-    twins = {t.heading: t for t in IC._open_ideas(cfg) if IC._iid(t) == one}
+    twins = {t.heading: t for t in IC._all_ideas(cfg) if IC._iid(t) == one}
     second = twins["second twin"]
     before = IC.snapshot(second)
     OW.set_state(cfg, second, "INCUBATE", stamp_closed=False)
@@ -707,7 +731,7 @@ def test_one_of_two_ideas_with_the_same_id_is_recorded(tmp_path):
                      pin=(second.file, second.heading))
     ORG.invalidate_tasks_cache()
     logs = {t.heading: EX.read_idea_enrichment(cfg, t)["log"]
-            for t in IC._open_ideas(cfg) if IC._iid(t) == one}
+            for t in IC._all_ideas(cfg) if IC._iid(t) == one}
     assert "state set to INCUBATE." in logs["second twin"]
     assert "state set to" not in logs["first twin"]
 
@@ -820,3 +844,120 @@ def test_the_command_prints_brackets_and_long_lines_as_written(tmp_path):
     assert f"{iid} is kept" in run("keep", iid)
     IC.store_path(cfg).write_text("{nope")
     assert "Problem: idea care store unreadable" in run()
+
+
+def test_spec_sync_link_is_recorded(tmp_path):
+    repo, cfg = env(tmp_path)
+    iid = idea(cfg, "named by a spec")
+    _write(repo, "docs/specs/0003-s0003.md", "---\nid: SPEC-0003\ntitle: s\nstatus: draft\n"
+                                             f"created: 2099-01-01\nsource_idea: {iid}\n---\n")
+    SP.reconcile_ideas(cfg, apply=True, backlinks=False)
+    assert prop(cfg, iid, "SPEC") == "SPEC-0003"
+    entry = log(cfg, iid)
+    for text in ("linked to SPEC-0003.", "By: rule spec-status", "Evidence: SPEC-0003"):
+        assert text in entry
+    assert prop(cfg, iid, "NW_CARE").startswith("nw | linked to SPEC-0003 | ")
+
+
+def test_disabled_care_writes_nothing_from_a_check(tmp_path):
+    repo, cfg = env(tmp_path)
+    spec(repo, "0003", status="done")
+    iid = idea(cfg, "built")
+    before = (log(cfg, iid), dict(task(cfg, iid).properties), task(cfg, iid).state)
+    cfg["agentic"]["idea_care"] = {"enabled": False}
+    checked(cfg, repo, iid)
+    assert (log(cfg, iid), dict(task(cfg, iid).properties), task(cfg, iid).state) == before
+    assert IC.load(cfg)["offers"] == {}
+
+
+def test_offers_are_dropped(tmp_path):
+    repo, cfg = env(tmp_path)
+    ids = [idea(cfg, name) for name in ("closed later", "rewritten", "wanted again", "stays")]
+    closed, rewritten, wanted, stays = ids
+    for iid in ids:
+        checked(cfg, repo, iid, "partly_built")
+    assert view_ids(cfg, "asks") == ids
+    EX.close_idea(cfg, closed, "drop", reason="a person's")
+    EX.set_summary(cfg, rewritten, "something else now")
+    assert view_ids(cfg, "asks") == [wanted, stays]                 # before any pass
+    checked(cfg, repo, wanted, "still_wanted")
+    assert wanted not in IC.load(cfg)["offers"]
+    IC.run_rules(cfg)
+    assert list(IC.load(cfg)["offers"]) == [stays]
+
+
+def open_log(cfg, iid):
+    return EX.read_idea_enrichment(cfg, IC._find_open(cfg, iid))["log"]
+
+
+def test_two_open_ideas_with_one_id_do_not_stop_the_pass(tmp_path):
+    repo, cfg = env(tmp_path)
+    one, two = idea(cfg, "twin, waits for SPEC-0003"), idea(cfg, "other twin")
+    third = idea(cfg, "waits for SPEC-0003 too")
+    done = idea(cfg, "ticked", origin=IO.review_leftover("aaa"), summary="- [x] one")
+    OW.set_property(cfg, task(cfg, done), "NW_KEEP", "yes")         # not on the first run
+    spec(repo, "0003")
+    IC.run_rules(cfg)
+    OW.set_property(cfg, task(cfg, two), "ID", one)
+    OW.clear_property(cfg, task(cfg, done), "NW_KEEP")
+    spec(repo, "0003", status="done")
+    IC.run_rules(cfg)
+    assert list(IC.load(cfg)["marks"]) == [third]
+    assert not is_open(cfg, done)
+    assert IC.load(cfg)["bases"][PROJECT] == C.base_for(cfg, PROJECT).sha
+    assert IC.next_candidate(cfg, [], {}, now())[0]["idea_id"] == third
+    checks = {third: {"failed": now().date().isoformat()}}         # only the twins are left
+    assert IC.next_candidate(cfg, [], checks, now()) is None
+
+
+def test_an_id_a_closed_idea_carries_too_is_marked_and_offered_not_closed(tmp_path):
+    repo, cfg = env(tmp_path)
+    old = idea(cfg, "the old one")
+    EX.close_idea(cfg, old, "drop")
+    reused = idea(cfg, "waits for SPEC-0003", origin=IO.review_leftover("aaa"),
+                  summary="- [ ] one")
+    OW.set_property(cfg, task(cfg, reused), "ID", old)
+    spec(repo, "0003")
+    IC.run_rules(cfg)
+    spec(repo, "0003", status="done")
+    IC.run_rules(cfg)
+    assert old in IC.load(cfg)["marks"] and "marked for a new check." in open_log(cfg, old)
+    ORG.invalidate_tasks_cache()
+    cand = IC._candidate(cfg, old, IC._find_open(cfg, old), PROJECT, {})
+    base = C.base_for(cfg, PROJECT)
+    proof = {"verdict": "already_built", "built_by": ["SPEC-0003"], "all_parts": True,
+             "evidence": "seen", "code": [{"path": "src/pkg/thing.py", "line": 2,
+                                           "text": QUOTE}]}
+    IC.note_check(cfg, cand, proof, base, run="r", model="m")
+    doc = IC.load(cfg)
+    assert old not in doc["marks"] and doc["offers"][old]["verdict"] == "already_built"
+    assert IC._find_open(cfg, old) is not None
+    assert "already built; not changed." in open_log(cfg, old)
+    EX.set_summary(cfg, IC._find_open(cfg, old).heading, "- [x] one")
+    IC.run_rules(cfg)
+    assert IC._find_open(cfg, old) is not None                      # settled, but offered
+    assert IC.load(cfg)["offers"][old]["verdict"] == "leftovers-settled"
+
+
+def test_one_ideas_failure_costs_no_other_and_is_tried_again(tmp_path, monkeypatch):
+    repo, cfg = env(tmp_path)
+    bad, good = idea(cfg, "Same"), idea(cfg, "same")
+    spec(repo, "0003")
+    real, said = IC.record, []
+
+    def record(cfg_, iid, action, **kw):
+        if iid == bad:
+            raise OSError("no")
+        real(cfg_, iid, action, **kw)
+
+    monkeypatch.setattr(Q, "journal", lambda _cfg, kind, **kw: said.append(kind))
+    with monkeypatch.context() as m:
+        m.setattr(IC, "record", record)
+        IC.run_rules(cfg)
+    assert "flagged duplicate." in log(cfg, good) and said == ["idea_care_failed"]
+    assert list(IC.load(cfg)["flags"]) == [good]
+    assert IC.load(cfg)["bases"] == {}                              # not stored: tried again
+    IC.run_rules(cfg)
+    assert log(cfg, bad).count("flagged duplicate.") == 1
+    assert log(cfg, good).count("flagged duplicate.") == 1
+    assert IC.load(cfg)["bases"][PROJECT] == C.base_for(cfg, PROJECT).sha

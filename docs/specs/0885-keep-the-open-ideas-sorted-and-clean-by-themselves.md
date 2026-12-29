@@ -394,20 +394,23 @@ No shown text calls a machine by a device type or "local"
 and the other tiers were left to gating. `tests/test_completion.py` passes: the new command's
 parameters complete in the shell. All names below are in `tests/test_idea_care.py`.
 
-- AC1: `test_marks_from_a_newly_done_spec`
+- AC1: `test_marks_from_a_newly_done_spec`, `test_two_open_ideas_with_one_id_do_not_stop_the_pass`,
+  `test_an_id_a_closed_idea_carries_too_is_marked_and_offered_not_closed`,
+  `test_one_ideas_failure_costs_no_other_and_is_tried_again`
 - AC2: `test_generated_ideas_closed_by_rule`, `test_no_line_leaves_a_check_idea_and_the_tick_is_throttled`
 - AC3: `test_duplicate_and_spec_done_flags`
 - AC4: `test_candidate_order_limit_and_freshness`, `test_suggest_runs_care_when_it_has_nothing`,
   `test_suggest_goes_first_and_the_spend_limit_holds`, `test_proof_bounds_open_escalation_and_busy`
 - AC5: `test_group_entry_counts_for_its_members`,
   `test_accepted_spec_candidate_and_group_check_never_close`
-- AC6: `test_clear_proof_closes`, `test_each_condition_holds_the_close`,
+- AC6: `test_clear_proof_closes`, `test_each_condition_holds_the_close`, `test_offers_are_dropped`,
   `test_proof_bounds_open_escalation_and_busy`
 - AC7: `test_unchanged_check_and_text_changed_during_a_check`,
   `test_postmerge_close_records_and_leaves_kept`,
   `test_followup_grouping_records_at_a_persons_word`, `test_spec_sync_records_and_leaves_kept`,
   `test_queue_link_merge_reconcile_and_handoff_record`, `test_outbound_pull_records`,
-  `test_only_the_queues_own_abandon_records`, `test_one_of_two_ideas_with_the_same_id_is_recorded`
+  `test_only_the_queues_own_abandon_records`, `test_one_of_two_ideas_with_the_same_id_is_recorded`,
+  `test_spec_sync_link_is_recorded`
 - AC8: `test_marks_from_a_newly_done_spec`, `test_clear_proof_closes`, `test_list_undo_keep`,
   `test_unchanged_check_and_text_changed_during_a_check`
 - AC9: `test_list_undo_keep`, `test_the_command_is_registered`,
@@ -417,7 +420,7 @@ parameters complete in the shell. All names below are in `tests/test_idea_care.p
   `test_other_reopen_routes_keep_the_idea`
 - AC11: `test_close_records_who_decided`
 - AC12: `test_rule_close_held_back`, `test_each_condition_holds_the_close`,
-  `test_settings_store_and_tick`
+  `test_settings_store_and_tick`, `test_disabled_care_writes_nothing_from_a_check`
 
 ### As shipped (2026-12-29)
 
@@ -433,6 +436,11 @@ Built to Design, with these choices and differences:
 - `postmerge-settled` closes as `RESEARCHED` (like `postmerge-passed`), `leftovers-settled` as
   `DROPPED`.
 - A `deferred: IDEA-N` split remainder line names an idea too (§6.5).
+- Marks, flags, offers and checks are kept by id, so both passes leave alone two open ideas that
+  carry the same `:ID:`. An open idea whose `:ID:` a closed idea also carries is marked, flagged
+  and checked; a close goes by id, so it is offered instead.
+- A failure on one idea is journaled and the others still get their part of the pass. The base sha
+  is still not stored (§4), so the pass is tried again.
 - In the shell, `care undo` completes the ideas on nw's closed list and `care keep` the open
   ideas; `--decided-by` is free text.
 - `nw idea care` prints through Rich. `care_group` is on the raw-output list of
