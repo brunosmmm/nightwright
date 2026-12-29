@@ -155,7 +155,7 @@ For the 2026-11-10 wall this gives one `cursor:weekly` period from 2026-11-10 to
 ### Test record (2026-12-29)
 
 `uv run pytest -q tests/test_usage_limits.py tests/test_usage_limit_waits.py tests/test_thrash_brakes.py`:
-232 passed. `python3 tools/test_tiers.py --check`: exit 0. The affected tests were left to gating.
+234 passed. `python3 tools/test_tiers.py --check`: exit 0. The affected tests were left to gating.
 
 All tests named here are in `tests/test_usage_limits.py`.
 
@@ -166,7 +166,8 @@ All tests named here are in `tests/test_usage_limits.py`.
   `::test_a_reset_in_days_ends_the_backfilled_period_and_is_kept_live`
 - AC4: `::test_the_rebuild_corrects_the_backend_and_keeps_the_old_file`
 - AC5: `::test_the_rebuild_corrects_the_backend_and_keeps_the_old_file`,
-  `::test_a_resume_after_until_leaves_the_rebuilt_end_at_until`, `::test_a_live_period_wins_its_id_over_a_rebuilt_one`
+  `::test_a_resume_after_until_leaves_the_rebuilt_end_at_until`, `::test_a_live_period_wins_its_id_over_a_rebuilt_one`,
+  `::test_the_rebuild_leaves_out_the_runs_a_live_period_lists`
 - AC6: `::test_the_rebuild_runs_once`, `::test_a_failed_rebuild_leaves_the_file_and_is_tried_again`,
   `::test_a_cut_is_recorded_when_its_rebuild_fails_and_the_next_rebuild_keeps_it`,
   `::test_an_empty_old_file_gets_the_marker_and_a_kept_copy_is_not_overwritten`

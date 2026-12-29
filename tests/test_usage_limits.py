@@ -914,6 +914,23 @@ def test_a_resume_after_until_leaves_the_rebuilt_end_at_until(tmp_path):
     assert p["until"] == _iso(at + PG.USAGE_PAUSE_S)
 
 
+@pytest.mark.parametrize("kind,earlier", [("five_hour", 5), ("unknown", 0)])
+def test_the_rebuild_leaves_out_the_runs_a_live_period_lists(tmp_path, kind, earlier):
+    cfg = _cfg(tmp_path)
+    _campaign(cfg)
+    at = T0 - 86400
+    _failed_run(cfg, "001-implementer", FIVE, at, "sonnet")
+    _failed_run(cfg, "002-implementer", FIVE, at + 600, "sonnet")
+    live = _old("claude", kind, at - earlier, ["001-implementer"], source="live")
+    old = _old("claude", "five_hour", at, ["001-implementer"])   # only the live one lists it
+    UL.periods_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    UL.periods_path(cfg).write_text("".join(json.dumps(p) + "\n" for p in (old, live)))
+    UL.tick(cfg, now=T0)
+    first, rebuilt = UL.read_periods(cfg)
+    assert first == live and first["id"] != old["id"]
+    assert [r["run"] for r in rebuilt["cut_runs"]] == ["002-implementer"]
+
+
 def test_a_live_period_wins_its_id_over_a_rebuilt_one(tmp_path):
     cfg = _cfg(tmp_path)
     _campaign(cfg)
@@ -962,9 +979,14 @@ def test_a_failed_rebuild_leaves_the_file_and_is_tried_again(tmp_path, monkeypat
 
     def boom(*a, **kw):
         raise OSError("disk full")
+
+    def half_copy(src, dst, **kw):
+        Path(dst).write_bytes(Path(src).read_bytes()[:10])
+        boom()
     with monkeypatch.context() as m:
-        m.setattr(*{"copy": (UL.shutil, "copyfile"), "compute": (UL, "_old_waits"),
-                    "write": (export, "_atomic_write")}[broken], boom)
+        m.setattr(*{"copy": (UL.shutil, "copyfile", half_copy),
+                    "compute": (UL, "_old_waits", boom),
+                    "write": (export, "_atomic_write", boom)}[broken])
         UL.tick(cfg, now=T0)
     assert UL.periods_path(cfg).read_text() == text
     assert len(EV.read_since(cfg, 0)) == events
