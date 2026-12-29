@@ -62,7 +62,7 @@ def test_every_command_and_option_it_names_exists():
 
 @pytest.mark.parametrize("section", [
     "What you get and what it needs", "Step 1: the server", "Step 2: nw's computer",
-    "Step 3: the phone", "A second phone", "A lost or replaced phone",
+    "Step 3: the phone", "The story of your time away", "A second phone", "A lost or replaced phone",
     "Answering with a button", "A new key, or a new nw computer", "Updating ntfy", "Removing everything",
     "What is stored where, and who could read it", "When something is wrong"])
 def test_it_has_every_section(section):
@@ -74,6 +74,14 @@ def test_it_says_what_the_spec_asks_of_those_sections():
     for said in ("remove the lost device", "--new-phone-password", "12 hours",
                  "does not work on another computer", "With the key", "With the phone's password",
                  "Tailscale admin console", "```text", "priority 4", "priority 5"):
+        assert said in FLAT, said
+
+
+def test_it_says_when_the_away_story_comes_and_what_it_costs():
+    for said in ("8 hours", "three items", "while you were away", "once per time away",
+                 "`ntfy` channel", "the opening sentence", "`agentic.story.daily_usd`",
+                 "`agentic.story.phone_after_hours`; `0` turns",
+                 "answering a question from the phone: that counts as a visit"):
         assert said in FLAT, said
 
 

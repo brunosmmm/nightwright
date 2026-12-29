@@ -989,7 +989,8 @@ def test_the_repositorys_own_list_of_records():
                                              "quiet mark, by whom and why"]),
         "Story": ("data folder", ["project and period", "sentences and their items",
                                   "model and cost", "your last visit and time away",
-                                  "spend today"])}
+                                  "spend today",
+                                      "time away already sent to your phone"])}
     assert data["links"] == [
         ["Story", "Queue item", "tells about"],
         ["Idea care note", "Idea", "is about"],

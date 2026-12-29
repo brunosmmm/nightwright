@@ -103,6 +103,31 @@ HTTP 200
 The notification arrives within seconds. `nw dashboard status` shows the channel: the server,
 what the key is bound to, whether the server answers, and the last send.
 
+## The story of your time away
+
+When nobody has visited the dashboard for 8 hours and at least three items have finished since, nw
+has the story of that time written while you are still away. It then sends one notification titled
+`nightwright: while you were away` (priority 3, below a waiting question). It comes once per time
+away. It needs the `ntfy` channel set up below; browser and desktop notifications never carry it.
+
+It has one line per project, `<project>: <sentence>`: the opening sentence of that project's story.
+A project with one finished item, or whose story could not be written, shows what its latest item
+changed (or its title). When no project has a story, nothing is sent. With more than ten projects
+the rest are counted (`and 2 more`). A tap opens the project's story page when there is one line,
+else the dashboard's main page. It has no link when the dashboard does not listen on its tailnet
+address.
+
+A visit of your browser to the dashboard starts the wait again, and so does answering a question
+from the phone: that counts as a visit. When you come back, the dashboard shows the story that was
+already written.
+
+Writing the story calls a model and can cost up to the story's daily limit
+(`agentic.story.daily_usd`, 2 dollars by default).
+
+Change the wait with `agentic.story.phone_after_hours`; `0` turns
+this notification off. A wait shorter than `agentic.story.min_away_hours` (2) counts as that many
+hours, and the number of items is `agentic.story.min_items` (3).
+
 ## Answering with a button
 
 A question that is safe to answer from the phone comes as a notification of its own, with the

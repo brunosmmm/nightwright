@@ -4,7 +4,7 @@ from their summaries (`item_summaries`) only; code checks the answer and keeps i
 
 Under `<data_dir>/story/`: `<project>.<period>.json` is a kept story, `visit.json` the last visit of
 a person's browser and the absence, `spend.json` the spend per local day and when each story was
-last asked for. A story is written in a daemon thread of the dashboard process, one call at a time
+last asked for, `notice.json` the phone notice (SPEC-0977, `dashboard/story_notice.py`). A story is written in a daemon thread of the dashboard process, one call at a time
 (`call.lock`)."""
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ DIR = "story"
 VISIT, SPEND = "visit.json", "spend.json"
 VISIT_LOCK, SPEND_LOCK, CALL_LOCK = (f"{DIR}/{n}.lock" for n in ("visit", "spend", "call"))
 DEFAULTS = {"model": "sonnet", "daily_usd": 2.0, "call_usd": 0.50, "min_away_hours": 2,
-            "min_items": 3}
+            "min_items": 3, "phone_after_hours": 8}
 
 AWAY, WEEK = "away", "week"
 PERIODS = (AWAY, WEEK)
@@ -106,7 +106,8 @@ def settings_for(cfg) -> tuple[dict, list[str]]:
               "min_away_hours": ("a number of 0 or more", number(out["min_away_hours"])),
               "min_items": ("a whole number of 1 or more",
                             number(out["min_items"]) and isinstance(out["min_items"], int)
-                            and out["min_items"] >= 1)}
+                            and out["min_items"] >= 1),
+              "phone_after_hours": ("a number of 0 or more", number(out["phone_after_hours"]))}
     problems = [f"{name}.{key}: unknown key; no story is written"
                 for key in raw if key not in DEFAULTS]
     for key, (what, ok) in wanted.items():
@@ -184,11 +185,11 @@ def hide(cfg) -> None:
 
 # ---- periods and items ------------------------------------------------------------------------
 
-def starts(cfg, now: float) -> dict[str, tuple[str, float]]:
+def starts(cfg, now: float, away_from: str | None = None) -> dict[str, tuple[str, float]]:
     """`{period: (start as kept, start epoch)}` of each period there is; `away` only after an
-    absence."""
+    absence, or from `away_from` (SPEC-0977: the absence that is still running)."""
     out = {}
-    text = (visits(cfg).get("away") or {}).get("from")
+    text = away_from or (visits(cfg).get("away") or {}).get("from")
     if (start := PG._epoch(text)) is not None:
         out[AWAY] = (text, start)
     week = now - WEEK_DAYS * 86400
@@ -219,10 +220,11 @@ def _item(found: IS.Item) -> dict:
             "noticeable": rec.get("noticeable") if ok else None}
 
 
-def collect(cfg, now: float) -> dict[str, tuple[str, float, dict[str, list[dict]]]]:
+def collect(cfg, now: float, away_from: str | None = None) \
+        -> dict[str, tuple[str, float, dict[str, list[dict]]]]:
     """`{period: (start as kept, start epoch, {project: items, newest first})}`; a project with
     none is left out."""
-    begin = starts(cfg, now)
+    begin = starts(cfg, now, away_from)
     since = math.ceil((now - min(epoch for _text, epoch in begin.values())) / 86400) + 1
     found = [(PG._epoch(i.merged_at) or 0, i.project, _item(i))
              for i in IS.items(cfg, since=since, now=now)]
@@ -419,9 +421,10 @@ def _mark_asked(cfg, project: str, period: str, now: float) -> None:
         _save_spend(cfg, doc)
 
 
-def _write_story(cfg, settings: dict, project: str, period: str, now: float) -> None:
+def _write_story(cfg, settings: dict, project: str, period: str, now: float,
+                 away_from: str | None = None) -> None:
     """One asking, the call lock held: a call, asked once more when its answer is refused."""
-    collected = collect(cfg, now).get(period)
+    collected = collect(cfg, now, away_from).get(period)
     if collected is None or project not in collected[2]:
         return
     since, start, items = collected[0], collected[1], collected[2][project]
@@ -466,10 +469,11 @@ def _write_story(cfg, settings: dict, project: str, period: str, now: float) -> 
     _write_doc(story_path(cfg, project, period), doc)
 
 
-def _background(cfg, settings: dict, project: str, period: str, now) -> None:
+def _background(cfg, settings: dict, project: str, period: str, now,
+                away_from: str | None = None) -> None:
     try:
         with M.flock(cfg, CALL_LOCK):
-            _write_story(cfg, settings, project, period, PG._now_epoch(now))
+            _write_story(cfg, settings, project, period, PG._now_epoch(now), away_from)
     except Exception as e:                      # noqa: BLE001 — a thread has nobody to tell
         Q.journal(cfg, "story", project=project, period=period, items=0, cost_usd=None,
                   status="failed", error=f"{type(e).__name__}: {e}")
@@ -478,16 +482,16 @@ def _background(cfg, settings: dict, project: str, period: str, now) -> None:
             _running.pop((str(cfg["data_dir"]), project, period), None)
 
 
-def write(cfg, project: str, period: str, now=None) -> bool:
+def write(cfg, project: str, period: str, now=None, away_from: str | None = None) -> bool:
     """Start writing the story in a daemon thread when it is missing or stale and a call may
-    start; True when one is being written."""
+    start; True when one is being written. `away_from`: see `starts`."""
     settings, problems = settings_for(cfg)
     if running(cfg, project, period) is not None:
         return True
     if problems:
         return False
     at = PG._now_epoch(now)
-    collected = collect(cfg, at).get(period)
+    collected = collect(cfg, at, away_from).get(period)
     if collected is None or project not in collected[2]:
         return False
     since, _start, projects = collected
@@ -498,7 +502,7 @@ def write(cfg, project: str, period: str, now=None) -> bool:
     with _running_lock:
         if key not in _running:
             thread = threading.Thread(target=_background,
-                                      args=(cfg, settings, project, period, now),
+                                      args=(cfg, settings, project, period, now, away_from),
                                       daemon=True, name="nw-story")
             thread.start()                      # it cannot leave `_running` before it is in
             _running[key] = thread

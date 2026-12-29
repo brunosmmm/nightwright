@@ -429,6 +429,21 @@ def test_an_away_story_belongs_to_its_absence(env):
     assert env.write(period="away", now=time.time() + HOUR) is True and len(env.requests) == 2
 
 
+def test_away_from_starts_the_away_period_of_a_running_absence(env):
+    env.item(1, days=0.1)
+    env.item(2, days=0.1)
+    env.item(3, days=3)
+    since = ago(0.5)
+    assert "away" not in ST.collect(env.cfg, time.time())
+    text, start, projects = ST.collect(env.cfg, time.time(), away_from=since)["away"]
+    assert (text, start) == (since, PG._epoch(since)) and len(projects["P"]) == 2
+    env.reply(answer((1, 2)))
+    assert ST.write(env.cfg, "P", "away", away_from=since) is True
+    assert waits.until(lambda: ST.running(env.cfg, "P", "away") is None)
+    assert env.kept(period="away")["from"] == since and len(env.kept(period="away")["ids"]) == 2
+    assert ST.write(env.cfg, "P", "away") is False          # without it there is no away period
+
+
 # ---- limits -----------------------------------------------------------------------------------
 
 def pause(path, env):
@@ -561,14 +576,18 @@ def test_an_unreadable_spend_file_is_not_overwritten(env):
 
 def test_the_default_settings():
     assert ST.settings_for({}) == ({"model": "sonnet", "daily_usd": 2.0, "call_usd": 0.5,
-                                    "min_away_hours": 2, "min_items": 3}, [])
+                                    "min_away_hours": 2, "min_items": 3,
+                                    "phone_after_hours": 8}, [])
+    off = {"agentic": {"story": {"phone_after_hours": 0}}}      # turns the notice off
+    assert ST.settings_for(off)[1] == [] and ST.settings_for(off)[0]["phone_after_hours"] == 0
 
 
 @pytest.mark.parametrize("raw, key", [
     ("yes", "agentic.story"), ({"colour": 1}, "colour"), ({"model": " "}, "model"),
     ({"daily_usd": -1}, "daily_usd"), ({"call_usd": 0}, "call_usd"),
     ({"min_away_hours": "2"}, "min_away_hours"), ({"min_items": 0}, "min_items"),
-    ({"min_items": 2.5}, "min_items")])
+    ({"min_items": 2.5}, "min_items"), ({"phone_after_hours": -1}, "phone_after_hours"),
+    ({"phone_after_hours": "8"}, "phone_after_hours")])
 def test_bad_settings_are_a_problem_and_make_no_call(env, raw, key):
     env.item(1)
     env.item(2)

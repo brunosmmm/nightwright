@@ -10,7 +10,10 @@ SPEC-0855: on `ntfy`, a question that may have buttons (`ntfy_buttons.eligible`)
 its own, at most `MAX_PER_PASS` per pass; the grouped message holds the other items only.
 
 SPEC-0842: unread mail to `human` is a second notice of its own on the `phone` and `desktop`
-channels, sent once. Each of them keeps the highest inbox `seq` it has dealt with."""
+channels, sent once. Each of them keeps the highest inbox `seq` it has dealt with.
+
+SPEC-0977: on `ntfy`, one message per absence with the opening sentences of the away story
+(`story_notice.py`)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -29,6 +32,7 @@ from . import notify_settings, push_settings
 from . import ntfy as NF
 from . import ntfy_buttons as NB
 from . import push_store as PS
+from . import story_notice as SN
 
 RETRY_S = 60
 MAIL_LINES, MAIL_LINE_CHARS = 5, 120
@@ -179,6 +183,8 @@ class Watcher:
             except BlockingIOError:
                 return                                  # another dashboard is sending
             self._locked_pass(d / "watch.json", phone, desktop, ntfy)
+            if ntfy:
+                self._story_notice()
         finally:
             os.close(fd)
 
@@ -237,6 +243,13 @@ class Watcher:
             self._warn(f"cannot read mail: {type(e).__name__}: {e}")
         if new != state:
             PS.write_json(path, new)
+
+    def _story_notice(self):
+        """SPEC-0977: its failure leaves the other notices as they are."""
+        try:
+            SN.run(self.cfg, self.clock(), self._warn)
+        except Exception as e:                          # noqa: BLE001 - keep serving
+            self._warn(f"story notice failed: {type(e).__name__}: {e}")
 
     def _mail(self, new, stamp, channels):
         """SPEC-0842: one notice per channel for the unread mail it has not dealt with. Only

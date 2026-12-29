@@ -72,7 +72,7 @@ records:
     fields: [dry since and what was sent, "quiet mark, by whom and why"]
   - name: Story
     where: data folder
-    fields: [project and period, sentences and their items, model and cost, your last visit and time away, spend today]
+    fields: [project and period, sentences and their items, model and cost, your last visit and time away, spend today, time away already sent to your phone]
 links:
   - [Story, Queue item, tells about]
   - [Idea care note, Idea, is about]
