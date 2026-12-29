@@ -103,10 +103,16 @@ def stores(cfg):
     return ideas, path.read_bytes() if path.exists() else None, campaigns(cfg)
 
 
+def spec_files(repo):
+    return {p.name: (p.read_bytes(), p.stat().st_mtime_ns)
+            for p in (repo / "docs/specs").iterdir() if p.is_file()}
+
+
 def test_section_lists_fields_and_identity_and_writes_nothing(env):
+    before, specs = stores(env.cfg), spec_files(env.repo)       # before any computation
+    SN.build(env.cfg)                                           # starts the background one
+    assert WS.held(env.cfg).started is not None
     settle(env.cfg)
-    before = stores(env.cfg)
-    specs = (env.repo / "docs/specs").stat().st_mtime_ns
     doc = SN.build(env.cfg)
     assert "work" in SN.TOP_KEYS
     rows = {e["key"]: e for e in doc["work"]["suggestions"]}
@@ -117,8 +123,7 @@ def test_section_lists_fields_and_identity_and_writes_nothing(env):
     assert row["created"] and row["identity"]["idea_id"] == env.first
     assert rows["SPEC-0001"]["kind"] == "spec"
     assert rows["SPEC-0001"]["identity"]["spec_id"] == "SPEC-0001"
-    assert stores(env.cfg) == before
-    assert (env.repo / "docs/specs").stat().st_mtime_ns == specs
+    assert stores(env.cfg) == before and spec_files(env.repo) == specs
 
 
 def test_own_project_is_left_out_unless_developed(env):
@@ -315,6 +320,52 @@ def test_a_stale_check_refuses_close(env, srv):
     assert stores(env.cfg) == before
 
 
+def assert_changed(srv, env, key, form, token):
+    """The old token is refused because what it showed is not what would be applied."""
+    before = stores(env.cfg)
+    st, out = srv.post(f"/api/suggest/{key}/apply", {"form": form, "plan_token": token})
+    assert (st, out.get("status"), out.get("reason")) == (409, "changed", "bad_plan_token"), out
+    assert stores(env.cfg) == before
+
+
+def test_an_add_token_binds_the_spec_the_plan_showed(env, srv):
+    st, out = plan(srv, "SPEC-0001", "add")
+    assert st == 200, out
+    (path,) = (env.repo / "docs/specs").glob("0001-*.md")
+    path.write_text(path.read_text() + "\nOne more line.\n")
+    _git(env.repo, "commit", "-aqm", "edit the spec")
+    write_review(env.cfg, path, "SPEC-0001")
+    mark(env.cfg, "SPEC-0001")                                  # still suggested, checked afresh
+    assert plan(srv, "SPEC-0001", "add")[0] == 200
+    assert_changed(srv, env, "SPEC-0001", "add", out["plan_token"])
+
+
+def test_a_close_token_binds_the_reference_the_plan_showed(env, srv):
+    first = _git(env.repo, "rev-parse", "HEAD")
+    mark(env.cfg, env.first, "already_built", [first])
+    st, out = plan(srv, env.first, "close")
+    assert st == 200, out
+    mark(env.cfg, env.first, "already_built", ["SPEC-0001"])
+    assert plan(srv, env.first, "close")[0] == 200
+    assert_changed(srv, env, env.first, "close", out["plan_token"])
+
+
+def test_a_token_binds_the_caller(env):
+    from types import SimpleNamespace
+
+    from nightwright.agentic.dashboard import answers as ANS
+    from nightwright.agentic.dashboard import auth as A
+    from nightwright.agentic.dashboard import work_suggestion_actions as WA
+    mark(env.cfg, env.first, "already_built", [_git(env.repo, "rev-parse", "HEAD")])
+    csrf, one, other = A.Csrf(), SimpleNamespace(key="one"), SimpleNamespace(key="other")
+    out = WA.plan(env.cfg, env.first, {"form": "close"}, one, csrf)
+    before = stores(env.cfg)
+    with pytest.raises(ANS.Refusal) as refused:
+        WA.apply(env.cfg, env.first, {"form": "close", "plan_token": out["plan_token"]}, other, csrf)
+    assert (refused.value.status, refused.value.body["status"]) == (409, "changed")
+    assert stores(env.cfg) == before
+
+
 @pytest.fixture
 def group(env):
     """Three review follow-up ideas on one file, checked: two wanted, one built."""
@@ -347,6 +398,16 @@ def test_cleanup_files_on_confirm_and_queues_nothing(group, srv):
     assert out["idea_id"] and out["left"] == [] and len(out["closed"]) == 3
     assert states(group) == ["DROPPED"] * 3 and campaigns(group.cfg) == []
     assert group.key not in built(group.cfg)
+
+
+def test_a_cleanup_token_binds_the_members_the_plan_showed(group, srv):
+    st, out = plan(srv, group.key, "cleanup")
+    assert st == 200, out
+    members = S.load(group.cfg)["checks"][group.key]["members"]
+    members[1]["verdict"] = "partly_built"
+    mark(group.cfg, group.key, members=members)
+    assert plan(srv, group.key, "cleanup")[0] == 200
+    assert_changed(srv, group, group.key, "cleanup", out["plan_token"])
 
 
 def test_cleanup_that_leaves_a_member_open(group, srv, monkeypatch):

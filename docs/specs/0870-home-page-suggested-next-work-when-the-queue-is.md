@@ -271,7 +271,10 @@ writes, or read `app.css`.
   `::test_cleanup_files_on_confirm_and_queues_nothing`; `tests/js/page_logic.test.js` "…Undo restores…",
   "…Close idea writes only after Confirm".
 - AC11: `tests/test_dashboard_work_suggestions.py::test_refusals_write_nothing`, `::test_a_stale_check_refuses_close`,
-  `::test_hide_and_undo` (audit).
+  `::test_hide_and_undo` (audit), `::test_an_add_token_binds_the_spec_the_plan_showed`,
+  `::test_a_close_token_binds_the_reference_the_plan_showed`,
+  `::test_a_cleanup_token_binds_the_members_the_plan_showed`,
+  `::test_a_token_binds_the_caller`.
 - AC12: `tests/test_dashboard_layout.py::test_suggested_work_rows_fit`.
 - AC13: `tests/test_dashboard_work_suggestions.py::test_section_lists_fields_and_identity_and_writes_nothing`.
 
