@@ -56,13 +56,18 @@ pictures:
     inside: system
     parts:
       - {name: Tests, mark: changed, says: Its worker job samples the box and returns the rows, file: src/nightwright/agentic/}
+      - {name: Remote runs, mark: changed, says: "Asks for a measured run, returns and stores samples", file: remote_personas.py}
+      - {name: Launcher, mark: changed, says: Lets a worker job ask for a measured run, file: runner.py}
       - {name: Run wrapper, mark: changed, says: "Without Slurm, measures if the worker user lingers", file: runproc.py}
       - {name: Resource meter, says: Reads kernel counters, file: resource_meter.py}
       - {name: System timeline, mark: changed, says: Keeps a history for each worker box, file: machine_history.py}
     links:
+      - [Remote runs, Launcher, starts the run]
+      - [Launcher, Run wrapper, starts]
       - [Tests, Resource meter, measures with]
       - [Run wrapper, Resource meter, measures with]
       - [Tests, System timeline, records samples with]
+      - [Remote runs, System timeline, records samples with]
 ```
 
 ## Design
@@ -95,14 +100,19 @@ cleanup work as before. No scope, or a failed one, means the command starts plai
 
 ### Samples of the box
 
-Every job (`submit` and `gate-job`, gate and persona, either executor) runs a sampling thread that wakes
-every 5 seconds. It calls SPEC-0884's sampler with the worker's own files under its data directory:
+The process that runs a job's work runs a sampling thread that wakes every 5 seconds: `worker run-job` for a
+submitted job (gate or persona, either executor; under Slurm it runs on the compute node and samples that
+node), and `gate-job` for the local executor's synchronous gate job. `submit` itself samples nothing. The
+thread calls SPEC-0884's sampler with the worker's own files under its data directory:
 `machine-samples-<host>.jsonl` and `machine-state-<host>.json`, under a non-blocking `flock`. The state file
 says when the next sample is due, so several jobs on one box give one row per 30 seconds (120 under
 pressure), and a thread that finds the lock held or no sample due does nothing more. Rows have SPEC-0884's
 shape plus `host`. Thinning and the 5 MB cap apply.
 
-- `agents` and `tests` are the persona jobs live on that box and its held gate slots.
+- `agents` is the persona jobs, and `tests` the gate jobs, whose job process is running on this host. Under
+  the `local` executor `tests` is the held gate slots, counted over the job's slot limit (`payload.host_slots`,
+  else the host's `agentic.gates.slots`). Under the `slurm` executor, which takes no slot, it is the running
+  gate jobs whose recorded process is on this host; pending jobs and jobs on other nodes are not counted.
 - A previous reading older than 300 seconds is dropped: the first sample after an idle time has memory but no
   shares and `span_s` 0.
 - `cost_ms` counts the whole call that produced the row.
@@ -112,7 +122,9 @@ A coordinator that does not know the key ignores it, and a frame without it (old
 The coordinator appends the rows it does not yet hold, by `host` and `at`, to
 `<agentic>/machine-samples-<worker>.jsonl` under the timeline lock, with `worker` added. Rows of different
 hosts are never merged. A job that ends without a `done` frame delivers nothing; another job that overlapped
-it delivers the shared rows. Time with no job has no rows and reads as unknown, not idle.
+it delivers the shared rows. Time with no job has no rows and reads as unknown, not idle. Gate rows are stored
+by the coordinator side in `remote_gates`, persona rows by the one in `remote_personas`, which also adds them
+to a persona job's `done` frame.
 
 A sampling or storing error never fails a job, a gate or a run.
 
@@ -133,6 +145,7 @@ as on the runner's machine.
 - `_records.yaml`, `Machine sample`: where becomes "machine samples files, one per machine"; fields gain
   "which machine".
 - `tests.yaml`: `Tests` also uses `System timeline` (records samples with).
+- `remote-runs.yaml`: `Remote runs` also uses `System timeline` (records samples with).
 
 ## Alternatives considered
 
@@ -157,6 +170,8 @@ as on the runner's machine.
 - [ ] A job on a worker, under either executor, appends samples of its box at 30 seconds (120 under
   pressure), one row per interval however many jobs run, with memory, cpu, the three pressures, agents and
   tests.
+- [ ] A row's `agents` and `tests` count this host's running work: under `local` the held gate slots, under
+  `slurm` the running gate jobs on that host, never pending jobs or those of other nodes.
 - [ ] The first sample after more than 300 seconds without one has no shares and `span_s` 0.
 - [ ] The coordinator keeps the rows of a `done` frame in one file per worker, each row once, merged by age
   and under 5 MB; a frame without rows changes nothing.
@@ -180,8 +195,9 @@ as on the runner's machine.
     worker with a faked linger directory and runtime directory: the gate mark and recorded keys; `wait4`
     values unchanged; a persona result's `resources`; the scope's argv and the command's environment; cancel
     and timeout of a metered gate; no scope without lingering, without a runtime directory or in a Slurm job;
-    `metering` and the check warning; rows in the `done` frame of gate and persona jobs under both
-    executors; the coordinator's per-worker file, repeated rows and an old frame; a raising sampler. With a
+    `metering` and the check warning; rows in the `done` frame of submitted gate and persona jobs under both
+    executors and of a local `gate-job`; a Slurm gate job counts as one test in its host's row, and a pending
+    one or one on another host does not; the coordinator's per-worker file, repeated rows and an old frame; a raising sampler. With a
     real user manager and cgroup v2 (skipped elsewhere): one gate and one persona run read from their scopes
     on the loopback worker.
   - `tests/test_resource_meter.py`: two samplers sharing one state file give one row per interval; the
