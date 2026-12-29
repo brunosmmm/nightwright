@@ -257,6 +257,9 @@ A failure of the forecast is journalled and the step is not held by it.
   alone: 75 passed.
 - Final tree: `tests/test_usage_forecast.py`, `tests/test_remote_persona_limits.py` (changed),
   `tests/test_park_judge.py`, `tests/test_waits_tick_integration.py`, `tests/test_usage_levels.py`: 307 passed.
+- After the map label was shortened: `tests/test_dashboard_layout.py` and `tests/test_system_map.py` on a
+  worker (`nw gate test`): 305 passed, none skipped. With the error and boundary tests added,
+  `tests/test_usage_forecast.py` and `tests/test_system_map.py`: 254 passed.
 - `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py` pass.
 - The affected tests are left to gating.
 - Manual: the estimate over 4,868 `run.json` files of the last week gave 80th percentile costs of $1.52 for
@@ -297,6 +300,8 @@ Built to the Design, with these points:
   cap units and points back.
 - `tests/test_remote_persona_limits.py` asserted that an adopted fan-out holds nothing without a cap. The usage
   hold is on by default now, so it asserts the held member, and nothing with `agentic.usage_hold: false`.
+- The map's label for `Launcher` to `Usage levels` is `asks`, not `asks and records`: the longer one covered
+  `Remote runs`'s `hands reports` on the drawn map at 960 px (`tests/test_dashboard_layout.py`).
 
 ## Rollout / migration
 

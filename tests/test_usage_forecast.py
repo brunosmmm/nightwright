@@ -3,6 +3,7 @@ import base64
 import datetime as dt
 import gzip
 import json
+import threading
 import time
 import types
 
@@ -12,6 +13,7 @@ from fanout_support import (A, B, b_entry, drive, e2e, impl_done,  # noqa: F401
 from test_agentic_e2e import make_cfg, run_cli
 from test_park_judge import Runner, world  # noqa: F401
 from test_usage_levels import event, run_dir
+from waits import join
 
 from nightwright.agentic import persona_gate as PG
 from nightwright.agentic import queue as Q
@@ -201,7 +203,8 @@ def report(levels, percent, at, reset, closed):
         closed.append(("claude", FIVE, old))
 
 
-@pytest.mark.parametrize("last,cost,want", [(50.0, 20, [2.0]), (29.0, 20, []), (50.0, 9, [])])
+@pytest.mark.parametrize("last,cost,want", [(50.0, 20, [2.0]), (30.0, 10, [2.0]),
+                                            (29.0, 20, []), (50.0, 9, [])])
 def test_an_ended_window_leaves_an_observation(cfg, last, cost, want):
     levels, closed = {}, []
     report(levels, 20.0, 2000, 9000, closed)
@@ -606,3 +609,42 @@ def test_a_spec_review_that_will_not_run_gives_its_room_back(e2e, monkeypatch, s
     monkeypatch.setattr(Q, "_submit", lambda *a: None)
     Q.tick(cfg, pool=Q.StepPool(), runner=runner)
     assert asked == ["c-new"]
+
+
+def test_bad_and_cut_lines_are_skipped_and_the_next_line_starts_anew(cfg):
+    UF.runs_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    UF.runs_path(cfg).write_text('not json\n[1]\n{"backend": "claude"}\n{"cut', encoding="utf-8")
+    assert UF.read_runs(cfg) == []
+    R.collect(finished(cfg, "001-implementer"), cfg)
+    assert [r["run_id"] for r in UF.read_runs(cfg)] == ["001-implementer"]
+
+
+def test_concurrent_collects_of_one_run_add_one_line(cfg):
+    req = finished(cfg, "001-implementer")
+    result = R.collect(req)                                     # no cfg: nothing recorded
+    assert UF.read_runs(cfg) == []
+    threads = [threading.Thread(target=UF.note_run, args=(cfg, req, result)) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        join(t)
+    assert len(UF.read_runs(cfg)) == 1
+
+
+def test_a_window_from_before_first_percent_leaves_no_observation(cfg):
+    line(cfg, cost=40, backend="claude", at=1500)
+    old = {"percent": 90, "first_at": 1000, "reported_at": 2000}
+    doc = {"rates": {}}
+    UF.observe(cfg, doc, [("claude", FIVE, old)])
+    assert doc["rates"] == {} and "usage_levels_failed" not in journal_kinds(cfg)
+
+
+@pytest.mark.parametrize("call", ["observe", "note_holds"])
+def test_a_failing_observation_or_period_write_is_journalled(cfg, monkeypatch, call):
+    if call == "observe":
+        monkeypatch.setattr(UF, "read_runs", lambda cfg_: 1 / 0)
+        UF.observe(cfg, {"rates": {}}, [("claude", FIVE, {})])
+    else:
+        monkeypatch.setattr(UV, "_save", lambda *a: 1 / 0)
+        UF.note_holds(cfg, {("claude", FIVE): {"c1"}}, NOW)
+    assert "usage_levels_failed" in journal_kinds(cfg)
