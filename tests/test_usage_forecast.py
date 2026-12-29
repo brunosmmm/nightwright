@@ -350,6 +350,22 @@ def test_nothing_is_held_when_off(cfg, off):
     assert PG.Gate(cfg, []).usage_holds(campaign("c1")) is False
 
 
+def test_a_window_without_a_rate_or_a_number_is_left_out(cfg):
+    """SPEC-0899 also keeps windows such as Cursor's `rate_limit`: they hold nothing, and do
+    not stop the other windows from holding."""
+    level(cfg, 100, "rate_limit")
+    assert admit(cfg)[1] is not None
+    level(cfg, None, "primary")
+    level(cfg, 99)
+    gate, got = admit(cfg)
+    assert got is None and gate.holds["c1"]["window"] == FIVE
+    line(cfg, cost=40, backend="claude", at=1500)
+    old = {"first_percent": 0, "percent": 40, "first_at": 1000, "reported_at": 2000}
+    doc = {"rates": {}}
+    UF.observe(cfg, doc, [("claude", "rate_limit", old), ("claude", FIVE, old)])
+    assert doc["rates"] == {f"claude:{FIVE}": [1.0]}
+
+
 def test_the_config_key(cfg):
     assert UF.hold_on(cfg) and UF.hold_on({})
     for good in (True, False):

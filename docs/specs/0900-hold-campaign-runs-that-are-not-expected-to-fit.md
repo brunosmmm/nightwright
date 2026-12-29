@@ -317,6 +317,13 @@ Built to the Design, with these points:
   in the fast module they took it past the 20 s of the tier taxonomy.
 - The map's label for `Launcher` to `Usage levels` is `hands, asks`, not `asks and records`: the longer one
   covered `Remote runs`'s `hands reports` on the drawn map at 960 px (`tests/test_dashboard_layout.py`).
+- SPEC-0899 merged first and keeps Cursor and Pi levels too. The forecast reads only the 5-hour and weekly
+  windows that have a percent and a reset time, so Cursor's rate limit and Codex's other windows hold nothing
+  and teach no rate. A Pi step's backend is `pi` and its levels are `pi/claude` and `pi/chatgpt`, so Pi steps
+  are not held.
+- No record `Run cost` was added to the stored-data map: with SPEC-0901's `Dry project note` it would be the
+  25th, and SPEC-0808 allows 24. `Usage level` carries it instead (where: usage levels and runs files; one
+  more field, `cost and time of runs`), with the link `[Agent run, Usage level, adds cost to]`.
 
 ## Rollout / migration
 
