@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 import threading
 from pathlib import Path
 
 from ... import config
+from ...render import warn
 from .. import store
 from . import push_settings, settings
 
@@ -85,10 +85,10 @@ def _restart_values(cfg) -> dict:
             "code_check_s": LC.code_check_s(cfg), "bind": settings(cfg)["bind"]}
 
 
-def _stderr(line: str) -> None:
+def _say(line: str) -> None:
     try:
-        print(line, file=sys.stderr, flush=True)
-    except (OSError, ValueError):
+        warn(line)
+    except (Exception, SystemExit):     # noqa: BLE001 - Rich exits on a dead stderr
         pass
 
 
@@ -98,7 +98,7 @@ class LiveConfig:
 
     def __init__(self, cfg, loader=config.load_config, *, log=None):
         self.cfg, self.loader = cfg, loader
-        self.log = log or _stderr
+        self.log = log or _say
         self.cache = None                   # the shared snapshot cache, once `bind` ran
         self._reload_lock = threading.Lock()
         config_dir = cfg.get("config_dir")

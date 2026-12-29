@@ -1065,6 +1065,7 @@ body.home #h-pv .ago { min-width: 56px; }
 body.home #h-pv .foot { display: none; gap: 8px; margin-top: 12px; align-items: center; }
 body.home #h-pv .x { margin-left: auto; }
 body.home #h-pv.pin .foot { display: flex; }
+body.home #h-pv .cfgnote { overflow-wrap: anywhere; }   /* SPEC-0871 */
 body.home #h-pv .hint { font-size: 12px; color: var(--muted); margin-top: 10px; }
 body.home #h-pv.pin .hint { display: none; }
 body.home #h-pv .ls { display: grid; gap: 3px; max-height: 46vh; overflow: auto; }
@@ -1710,4 +1711,3 @@ body.ideas #legend { display: none; }
 @media (max-width: 47.5em) {         /* 760px */
   #ideas .mapv { padding: .75rem .9rem 3rem; }
 }
-.cfgnote { overflow-wrap: anywhere; }

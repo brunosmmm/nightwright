@@ -282,13 +282,13 @@ def test_the_ideas_build_file_is_restored_only_with_the_same_stamp(env, stamp, r
 def test_the_ideas_view_is_never_old(env):
     live = env.live()
     cache = IDEAS.IdeasCache(env.cfg, builder=fake_ideas, clock=lambda: 0.0)
-    waits.until(lambda: ideas_value(cache) is False)
+    assert waits.until(lambda: ideas_value(cache) is False)
     cache.builder = lambda cfg, path: (time.sleep(0.2), fake_ideas(cfg, path))
     env.write(develops_nw=True)
     live.check()
     cache.expire()
     seen = []
-    waits.until(lambda: seen.append(ideas_value(cache)) or seen[-1] is True)
+    assert waits.until(lambda: seen.append(ideas_value(cache)) or seen[-1] is True)
     assert False not in seen
 
 
@@ -325,7 +325,7 @@ def test_names_looked_up_under_other_settings_are_not_reused(env, monkeypatch):
     def look():
         identity = {}
         records.complete(env.cfg, [(identity, {"campaign": "c"})])
-        waits.until(lambda: not records._busy)
+        assert waits.until(lambda: not records._busy)
         return identity
 
     look()
@@ -349,6 +349,23 @@ def test_check_never_raises_and_does_nothing_without_a_config_dir(env):
     env.write(develops_nw=True)
     live.check()
     assert any("check failed: RuntimeError: boom" in line for line in env.lines)
+
+
+def test_the_default_log_is_one_stderr_line_and_a_dead_stderr_is_harmless(env, capsys,
+                                                                          monkeypatch):
+    live = livecfg.LiveConfig(env.cfg)
+    env.write(develops_nw=True)
+    live.check()
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "config.yaml applied: " in err and "develops_nw" in err
+
+    def dead(line):
+        raise SystemExit(1)
+
+    monkeypatch.setattr(livecfg, "warn", dead)
+    env.write(develops_nw=False)
+    live.check()
+    assert env.cfg["develops_nw"] is False
 
 
 # ---- the server ----------------------------------------------------------------------------
@@ -397,7 +414,7 @@ READS = {"/api/snapshot": lambda d: d["health"]["develops_nw"],
 def test_requests_show_a_change_and_never_the_old_settings(env, serve):
     srv = serve()
     for path, value in READS.items():
-        waits.until(lambda: get(srv, path)[0] == 200)
+        assert waits.until(lambda: get(srv, path)[0] == 200)
         assert value(get(srv, path)[1]) is False
     env.write(develops_nw=True)                 # within `refresh_s`; no tick, no `check()`
     for path, value in READS.items():
@@ -409,28 +426,29 @@ def test_requests_show_a_change_and_never_the_old_settings(env, serve):
                 seen.append(value(doc))
             return seen[-1:] == [True]
 
-        waits.until(new)
+        assert waits.until(new)
         assert False not in seen, path
 
 
 def test_a_load_error_reaches_the_snapshot_and_clears(env, serve):
     srv = serve()
-    waits.until(lambda: get(srv, "/api/snapshot")[0] == 200)
+    assert waits.until(lambda: get(srv, "/api/snapshot")[0] == 200)
 
     def config():
-        return get(srv, "/api/snapshot")[1]["health"]["config"]
+        status, doc = get(srv, "/api/snapshot")        # `Loading` right after a change
+        return doc["health"]["config"] if status == 200 else {"load_error": "loading"}
 
     assert config() == {"load_error": None, "restart_required": []}
     env.raw("")
-    waits.until(lambda: "is empty" in str(config()["load_error"]))
+    assert waits.until(lambda: "is empty" in str(config()["load_error"]))
     env.write(develops_nw=False)
-    waits.until(lambda: config()["load_error"] is None)
+    assert waits.until(lambda: config()["load_error"] is None)
 
 
 def test_an_open_stream_never_writes_an_old_document(env, serve):
     srv = serve()
     srv.heartbeat_s = 0.05
-    waits.until(lambda: get(srv, "/api/snapshot")[0] == 200)
+    assert waits.until(lambda: get(srv, "/api/snapshot")[0] == 200)
     conn = http.client.HTTPConnection(*srv.server_address[:2], timeout=waits.WAIT_S)
     conn.request("GET", "/api/stream")
     body = conn.getresponse()
@@ -446,7 +464,7 @@ def test_an_open_stream_never_writes_an_old_document(env, serve):
         assert event()["health"]["develops_nw"] is False
         sub = srv.hub._subs[0]
         sub.offer(livecfg.stamped({"rev": "old", "marker": "old"}, "another stamp"))
-        waits.until(lambda: sub.box is None and sub.rev is None)
+        assert waits.until(lambda: sub.box is None and sub.rev is None)
         sub.offer(livecfg.stamped({"rev": "new", "marker": "new"}, env.cfg[livecfg.STAMP]))
         assert event()["marker"] == "new"
     finally:
@@ -517,7 +535,7 @@ def test_a_removed_login_is_refused_at_its_next_request(env, serve, monkeypatch)
     env.cfg = load_config()
     srv = serve(mode="whois", peer=lambda address: PEER)
     https = HttpsSupervisor(env.cfg, 0, cache=srv.cache, hub=srv.hub, csrf=srv.csrf)._new_gate()
-    waits.until(lambda: get(srv, "/api/snapshot")[0] == 200)
+    assert waits.until(lambda: get(srv, "/api/snapshot")[0] == 200)
     assert https.check(PEER).allowed
     env.dash(allowed_logins=["other@x"])
     assert get(srv, "/api/snapshot")[0] == 403
@@ -627,9 +645,9 @@ def test_nw_serve_applies_edits_and_records_them(env):
         return (LC.read_server_record(env.cfg) or {}).get("config")
 
     try:
-        waits.until(lambda: config() == {"load_error": None, "restart_required": []})
+        assert waits.until(lambda: config() == {"load_error": None, "restart_required": []})
         env.raw("")                             # no request: the serve loop's tick finds it
-        waits.until(lambda: "is empty" in str(config()["load_error"]))
+        assert waits.until(lambda: "is empty" in str((config() or {}).get("load_error")))
     finally:
         proc.send_signal(signal.SIGTERM)
         proc.communicate(timeout=waits.WAIT_S)

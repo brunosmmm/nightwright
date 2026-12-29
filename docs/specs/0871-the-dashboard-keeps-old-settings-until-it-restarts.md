@@ -235,10 +235,12 @@ pictures:
 
 Run and passing:
 
-- `uv run pytest -q tests/test_dashboard_config_reload.py` (41).
+- `uv run pytest -q tests/test_dashboard_config_reload.py`, and again with
+  `tests/test_dashboard_assets.py` and `tests/test_dashboard_tokens.py` after the gate fix (130 in
+  all).
 - `uv run pytest -q` on that file with `tests/test_agentic_config_reload.py`,
   `tests/test_dashboard_lifecycle.py` and `tests/test_dashboard_snapshot.py`.
-- `tests/test_dashboard_layout.py` on a worker (`nw gate test`, GATEJOB-5463).
+- `tests/test_dashboard_layout.py` on a worker (`nw gate test`, GATEJOB-5467).
 - `python3 tools/test_tiers.py --check` exits 0.
 
 The affected tests and the regression guard are left to gating.
