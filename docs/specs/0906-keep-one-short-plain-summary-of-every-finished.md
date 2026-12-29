@@ -2,9 +2,10 @@
 id: SPEC-0906
 title: Write and read a short plain summary of merged items on request
 short_title: "Summaries of merged items, on request"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2268
 parent: none
 kind: feature

@@ -544,7 +544,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0906](./specs/0906-keep-one-short-plain-summary-of-every-finished.md) | Write and read a short plain summary of merged items on request | feature | proposed | — | 2026-12-29 |
+| [SPEC-0906](./specs/0906-keep-one-short-plain-summary-of-every-finished.md) | Write and read a short plain summary of merged items on request | feature | accepted | — | 2026-12-29 |
 
 ## Done
 
