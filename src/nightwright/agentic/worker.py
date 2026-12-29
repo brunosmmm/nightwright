@@ -1202,6 +1202,7 @@ def _run_gates(cfg, h: dict, job: Path, frames: _Frames, cancel: threading.Event
     slot limit is the coordinator's `payload.host_slots` (the worker's registry slots), else
     this host's own `agentic.gates.slots`; each job scans only its own limit's slots."""
     from . import executors as EX
+    from . import worker_samples as WS
     payload, base = h["payload"], h["base"]
     seq = payload["seq"]
 
@@ -1215,7 +1216,8 @@ def _run_gates(cfg, h: dict, job: Path, frames: _Frames, cancel: threading.Event
             frames.emit("done", ok=False, started_at=now_iso(), duration_s=0.0,
                         slot_wait_s=hold.waited_s, interrupted=True, changed=[])
             return
-        frames.emit("started", slot_wait_s=hold.waited_s)
+        # SPEC-0979: the node the gates run on, named as its sample rows name it
+        frames.emit("started", slot_wait_s=hold.waited_s, host=WS.host_name())
         started_at = now_iso()
         t0 = time.monotonic()
         budget = payload.get("gate_budget_s")

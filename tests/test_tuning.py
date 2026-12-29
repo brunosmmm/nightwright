@@ -381,3 +381,168 @@ def test_an_offered_record_older_than_90_days_is_kept():
     rec["created_at"] = (NOW - dt.timedelta(days=91)).isoformat()
     TS.reconcile(doc, [facts()], NOW)
     assert list(doc["records"]) == [rid] and doc["findings"][0]["id"] == rid
+
+
+# ---- SPEC-0979: a worker that runs its jobs under Slurm ----------------------------------------
+
+def node_run(n, host="n1", day=None, hour=10, wait=0, **kw):
+    """The one gate result of Slurm job `n`, which ran on `host` for an hour from `hour`."""
+    day = 1 + n % 6 if day is None else day
+    return run(n, day, hour, **{"id": f"c{n}:g1.0", "kind": "gate", "machine": "box",
+                                "job": f"c{n}:g1", "host": host, "queue_s": wait,
+                                "job_start": at(day, hour), "job_end": at(day, hour + 1), **kw})
+
+
+def node_rows(*hosts, **kw):
+    return [s for host in hosts for s in samples_with(host=host, **kw)]
+
+
+def slurm(jobs=10, waited=0, runs=(), **kw):
+    """Six full days on nodes n1 and n2; `jobs` jobs, the first `waited` 10 minutes in the queue."""
+    got = [node_run(n, wait=600 if n < waited else 0) for n in range(jobs)]
+    base = dict(setting="test_slots", machine="box", slurm=True, runs=got + list(runs),
+                samples=node_rows("n1", "n2"))
+    return facts(**{**base, **kw})
+
+
+def test_slurm_one_more_slot_and_its_evidence():
+    row = one(slurm(waited=0))
+    assert (row["kind"], row["from"], row["to"], row["quantity"]) == \
+        ("recommend", 2, 3, "waiting_hours")
+    assert (row["evidence"]["nodes"], row["evidence"]["jobs"], row["evidence"]["queued_jobs"]) \
+        == (2, 10, 0)
+    assert "2 nodes; Slurm kept 0 of 10 jobs waiting" in T.evidence_text(row)
+    single = one(slurm(samples=node_rows("n1")))
+    assert "; 1 node; " in T.evidence_text(single)
+
+
+def test_slurm_queue_blocks_one_more_slot_at_the_share():
+    assert one(slurm(jobs=20, waited=1))["kind"] == "recommend"             # 5 percent
+    row = one(slurm(jobs=20, waited=2))                                     # 10 percent
+    assert row["kind"] == "no_room" and "Slurm's queue (2 of 20 jobs waited)" in row["reason"]
+    assert "Slurm kept 2 of 20 jobs waiting" in T.evidence_text(row)
+    both = one(slurm(waited=1, samples=node_rows("n1", mem_available_mb=100)))
+    assert "free memory, Slurm's queue (1 of 10 jobs waited)" in both["reason"]
+
+
+@pytest.mark.parametrize("wait, kind", [(60, "recommend"), (61, "no_room")])
+def test_slurm_a_job_waited_only_over_a_minute(wait, kind):
+    got = slurm(runs=[node_run(20, wait=wait)], jobs=9)
+    assert one(got)["kind"] == kind
+
+
+def test_slurm_needs_ten_jobs_only_where_one_more_slot_is_judged():
+    row = one(slurm(jobs=9))
+    assert (row["kind"], row["reason"]) == \
+        ("not_enough_data", "9 of 10 jobs with a Slurm queue time")
+    assert one(slurm(jobs=0, runs=[node_run(0, wait=None)]))["reason"] \
+        == "0 of 10 jobs with a Slurm queue time"
+    assert one(slurm(jobs=4, waits=[]))["kind"] == "no_change"
+    days = one(slurm(samples=node_rows("n1")[:12]))
+    assert (days["kind"], days["reason"]) == ("not_enough_data", "2 of 5 days, 12 of 20 hours")
+
+
+@pytest.mark.parametrize("change", [
+    dict(wait=None), dict(host=None), dict(job_start=None), dict(job_end=None),
+    dict(day=8),                                        # outside the periods the pool was full
+    dict(job="c0:g1"),                                  # a second result of a counted job
+])
+def test_slurm_which_jobs_are_judged(change):
+    got = slurm(jobs=9, runs=[node_run(20, **{"day": 2, **change})])
+    assert one(got)["reason"] == "9 of 10 jobs with a Slurm queue time"
+
+
+def test_slurm_a_job_that_waited_while_the_pool_was_full_is_judged():
+    late = dict(day=2, hour=18)                       # ran after the pool's full period
+    assert one(slurm(jobs=9, runs=[node_run(20, wait=3 * 3600, **late)]))["evidence"]["jobs"] \
+        == 10
+    assert one(slurm(jobs=9, runs=[node_run(20, wait=3600, **late)]))["evidence"]["jobs"] == 9
+
+
+def test_slurm_a_long_queue_never_means_fewer_slots():
+    assert one(slurm(waited=10, waits=[]))["kind"] == "no_change"
+    assert one(slurm(waited=10))["kind"] == "no_room"
+
+
+def killed(n, **kw):
+    return node_run(n, day=2, oom_kills=1, **kw)
+
+
+def timed(n, **kw):
+    return node_run(n, day=2, **{"timed_out": True, **kw})
+
+
+@pytest.mark.parametrize("bad, pressure, kills, stalls", [
+    (killed, {}, 0, 0),                                             # a calm node
+    (killed, {"mem_stall": 0.11}, 3, 0),
+    (killed, {"mem_stall": 0.10}, 3, 0),                            # at the threshold
+    (killed, {"mem_stall": 0.09}, 0, 0),
+    (killed, {"cpu_stall": 0.9, "io_stall": 0.9}, 0, 0),            # not memory: no kill
+    (timed, {}, 0, 0),
+    (timed, {"cpu_stall": 0.9}, 0, 3),
+    (timed, {"io_stall": 0.4}, 0, 3),
+    (lambda n: timed(n, timed_out=False, infra="slurm_timeout"), {"mem_stall": 0.5}, 0, 3),
+])
+def test_slurm_kills_and_timeouts_count_with_pressure_on_their_node(bad, pressure, kills,
+                                                                    stalls):
+    runs = [bad(n) for n in range(20, 23)]
+    calm = node_rows("n1", "n2")
+    own = one(slurm(runs=runs, samples=calm + [sample(2, 10, host="n1", **pressure)]))
+    assert (own["evidence"]["kills"], own["evidence"]["stalls"]) == (kills, stalls)
+    assert (own["kind"] == "recommend" and own["to"] == 1) is bool(kills + stalls)
+    other = one(slurm(runs=runs, samples=calm + [sample(2, 10, host="n2", **pressure)]))
+    assert (other["evidence"]["kills"], other["evidence"]["stalls"], other["to"]) == (0, 0, 3)
+
+
+def test_slurm_a_kill_reads_the_highest_memory_stall_of_a_merged_row():
+    row = {**peaked(2, 10, "mem_stall", 0.5), "host": "n1"}
+    got = one(slurm(runs=[killed(20)], samples=node_rows("n1", "n2") + [row]))
+    assert got["evidence"]["kills"] == 1
+
+
+def test_slurm_pressure_is_read_over_the_jobs_own_time():
+    # a job Slurm ended: its result has no duration and starts at the time of submit (10:00)
+    ended = [node_run(n, day=2, infra="slurm_timeout", start=at(2, 10), end=at(2, 10),
+                      job_start=at(2, 13), job_end=at(2, 14)) for n in range(20, 23)]
+    before = node_rows("n1") + [sample(2, 10, host="n1", cpu_stall=0.9)]
+    assert one(slurm(runs=ended, samples=before))["evidence"]["stalls"] == 0
+    during = node_rows("n1") + [sample(2, 13, host="n1", cpu_stall=0.9)]
+    assert one(slurm(runs=ended, samples=during))["evidence"]["stalls"] == 3
+
+
+@pytest.mark.parametrize("change", [
+    dict(host=None), dict(job_start=None), dict(job_end=None),
+    dict(job_start=at(2, 18), job_end=at(2, 19)),       # started outside the periods
+])
+def test_slurm_a_kill_without_a_known_node_time_is_not_counted(change):
+    rows = node_rows("n1") + [sample(2, h, host="n1", mem_stall=0.5) for h in (10, 18)]
+    got = one(slurm(runs=[killed(20, **change)], samples=rows))
+    assert got["evidence"]["kills"] == 0
+
+
+def test_slurm_a_kill_at_the_jobs_own_limit_is_not_counted():
+    rows = node_rows("n1") + [sample(2, 10, host="n1", mem_stall=0.5)]
+    got = one(slurm(runs=[killed(20, limit_mb=4000, peak_mb=3900.0)], samples=rows))
+    assert got["evidence"]["kills"] == 0
+
+
+def test_without_slurm_the_queue_and_the_node_are_not_read():
+    got = one(slurm(slurm=False, waited=10, jobs=10, runs=[killed(20)]))
+    assert got["evidence"]["kills"] == 1 and got["kind"] == "no_change"      # calm, still counted
+    assert "jobs" not in got["evidence"] and "Slurm" not in T.evidence_text(got)
+    assert one(slurm(slurm=False, waited=10, jobs=4))["kind"] == "recommend"
+
+
+def test_slurm_the_later_check_is_not_held_when_the_wait_moved_to_slurm():
+    since = at(10, 0)
+    quiet = lambda **kw: slurm(current=3, waits=[], **kw)
+    assert T.check(applied(), quiet(jobs=20, waited=1), since, NOW)["status"] == "held"
+    got = T.check(applied(), quiet(jobs=20, waited=2), since, NOW)
+    assert (got["status"], got["measured"], got["final"]) == ("not held", 0.0, True)
+    assert T.check(applied(), quiet(jobs=0), since, NOW)["status"] == "held"   # none judged
+    # a job that waited before the change was applied is not judged
+    old = quiet(jobs=0, runs=[node_run(30, day=12, wait=600)])
+    old.periods = old.periods + [(at(12, 10), at(12, 16), True, 3)]
+    assert T.check(applied(), old, since, NOW)["status"] == "held"
+    other = quiet(jobs=20, waited=2, slurm=False)
+    assert T.check(applied(), other, since, NOW)["status"] == "held"

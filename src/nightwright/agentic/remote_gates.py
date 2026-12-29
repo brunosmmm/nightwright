@@ -577,6 +577,12 @@ def _frame(line: bytes, job_id: str) -> dict:
     return rec
 
 
+def _stamp(frame: dict) -> str | None:
+    """A frame's `at`; None when it is not a time."""
+    at = frame.get("at")
+    return at if isinstance(at, str) and RJ.epoch(at) is not None else None
+
+
 def _num(frame: dict, key: str) -> float:
     """A worker-supplied duration (absent: 0). Anything but a finite, non-negative number is a
     protocol failure, so a bad frame falls back instead of raising out of `run_all`."""
@@ -1393,6 +1399,7 @@ class _Job:
         self.seen = 0
         self.results: list = []
         self.started, self.worker_wait = False, 0.0
+        self.host = self.job_began = None       # SPEC-0979: from the `started` frame
         self.wait_reason = None                 # SPEC-0510: Slurm's last pending reason
         self.started_at, self.t0 = store.now_iso(), time.monotonic()
         self.last_seen = _now()
@@ -1479,6 +1486,9 @@ class _Job:
         elif kind == "started":
             self.started = True
             self.worker_wait = _num(frame, "slot_wait_s")
+            host = frame.get("host")
+            self.host = host if isinstance(host, str) and host else None
+            self.job_began = _stamp(frame)
             if self.lease_free and n > self.cursor:
                 # SPEC-0513: from the job's start, not its submit (Slurm's queue time is free)
                 self.deadline = self._start_deadline(frame)
@@ -1487,6 +1497,7 @@ class _Job:
             # SPEC-0515: a requeued job (preemption, a node failure) reruns from scratch:
             # the earlier attempt's partial results go, and its files once (past the cursor)
             self.results = []
+            self.host = self.job_began = None
             if n > self.cursor:
                 for p in self.gates_dir.glob(f"{self.seq:03d}-*"):
                     p.unlink(missing_ok=True)
@@ -1511,11 +1522,19 @@ class _Job:
         """SPEC-0515: the run of a job Slurm ended without a result (`infra_run`)."""
         by_name = {g.get("name"): g for g in self.gates}
         gates = [{"required": True, **by_name.get(name, {}), "name": name} for name in self.order]
-        return infra_run(self.seq, self.results, gates, code, frame,
+        return infra_run(self.seq, self.results, gates, code, frame, **self._where(frame),
                          started_at=self.started_at,
                          duration_s=round(time.monotonic() - self.t0, 3),
                          worker=self.worker["name"], job_id=self.job_id,
                          event_uid=f"{self.job_id}:{n}", wait_reason=self.wait_reason)
+
+    def _where(self, frame: dict) -> dict:
+        """SPEC-0979: the `GateRun` fields of where and when the job ran, `frame` being its
+        last. Empty when no `started` frame named a host."""
+        if not self.host:
+            return {}
+        return {"worker_wait_s": self.worker_wait, "worker_host": self.host,
+                "worker_started_at": self.job_began, "worker_ended_at": _stamp(frame)}
 
     def _done(self, frame: dict, n: int) -> G.GateRun:
         ok, cut = _flag(frame, "ok", required=True), _flag(frame, "interrupted", required=False)
@@ -1555,7 +1574,7 @@ class _Job:
                          str(frame.get("started_at") or self.started_at), duration,
                          worker=self.worker["name"], job_id=self.job_id,
                          event_uid=f"{self.job_id}:{n}", changed=changed,
-                         wait_reason=self.wait_reason,
+                         wait_reason=self.wait_reason, **self._where(frame),
                          **({"build_id": frame["build_id"], "bound": True}
                             if self.bind is not None else {}))
 

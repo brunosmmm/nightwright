@@ -244,10 +244,11 @@ def test_facts_of_workers_persona_runs_holds_and_low_disk(tmp_path):
         {"name": "off", "ssh": "h", "enabled": False}]))
     when = lambda h: (now - dt.timedelta(days=1)).replace(hour=h, minute=0, second=0,
                                                           microsecond=0)
-    for name in ("box", "slurm", "slurm2"):                           # nodes send rows back too
+    # nodes send rows back too; SPEC-0979: a row with no running test is not a Slurm worker's
+    for name, extra in (("box", {}), ("slurm", {"tests": 0}), ("slurm2", {})):
         MH.named_path(cfg, name).write_text(json.dumps(
             {"schema": MH.SCHEMA, "at": when(11).isoformat(), "span_s": 30, "host": "h",
-             "mem_available_mb": 100, "tests": 1}) + "\n")
+             "mem_available_mb": 100, "tests": 1, **extra}) + "\n")
     ST._append(cfg, [
         ST._record("usage", "held", when(10).isoformat(), end=when(12).isoformat(),
                    source="usage_holds", backend="claude", refs=["c9"]),
@@ -274,11 +275,19 @@ def test_facts_of_workers_persona_runs_holds_and_low_disk(tmp_path):
     box = facts[("test_slots", "box")]
     assert box.current == 3 and box.measured and len(box.samples) == 1
     assert not facts[("test_slots", "new")].measured
-    for name in ("slurm", "slurm2"):
-        got = facts[("test_slots", name)]
-        assert not got.measured and got.samples == []
-        assert T.finding(got, now)["reason"] == "not measured on this machine"
+    none_usable = facts[("test_slots", "slurm")]
+    assert none_usable.slurm and not none_usable.measured and none_usable.samples == []
+    assert T.finding(none_usable, now)["reason"] == "not measured on this machine"
+    used = facts[("test_slots", "slurm2")]
+    assert used.slurm and used.measured and len(used.samples) == 1
+    assert T.finding(used, now)["reason"] == "0 of 5 days, 0 of 20 hours"
+    assert not box.slurm
+    MH.named_path(cfg, "slurm2").write_text(json.dumps(              # a row without memory
+        {"schema": MH.SCHEMA, "at": when(11).isoformat(), "host": "h", "tests": 1}) + "\n")
+    again = {(f.setting, f.machine): f for f in TF.collect(cfg, {}, now)}
+    assert not again[("test_slots", "slurm2")].measured
     gate, = box.runs
+    assert (gate.queue_s, gate.host, gate.job_start, gate.job_end) == (None,) * 4   # an old event
     assert gate.peak_mb == 900 and T.kill_kind(gate) == "own"     # a worker gate: max_rss_mb
     agent = facts[("agent_slots", "local")]
     persona, = agent.runs
@@ -470,3 +479,118 @@ def test_a_disabled_worker_does_not_void_an_applied_change(tmp_path, change):
         WK.update(cfg, lambda records: records.clear())
     later = TS.recompute(cfg, now + dt.timedelta(days=9))["records"]["tn-0000000a"]
     assert later["check"]["status"] == "void" and later["check"]["final"]
+
+
+def slurm_use(cfg, now, *, limit=2, jobs=10, shift=dt.timedelta()):
+    """SPEC-0979: the worker `box` under Slurm: its gate pool full on 6 days at `limit`, rows of
+    two nodes (and one of an idle node, short of memory) and `jobs` gate jobs."""
+    start = lambda d, h=10: (now - dt.timedelta(days=d)).replace(
+        hour=h, minute=0, second=0, microsecond=0)
+    ST._append(cfg, [ST._record(
+        "slots", "full", (start(d) + shift).isoformat(), end=start(d, 16).isoformat(),
+        source="sample", pool="gate", machine="box", in_use=limit, limit=limit,
+        subject=("gate", "box")) for d in range(1, 7)])
+    row = {"schema": MH.SCHEMA, "span_s": 3600, "n": 120, "mem_available_mb": 9000,
+           "cpu_busy": 0.4, "mem_stall": 0.0, "io_stall": 0.0, "tests": 1}
+    idle = {**row, "tests": 0, "host": "login", "mem_available_mb": 1, "cpu_stall": 0.9}
+    MH.named_path(cfg, "box").write_text("".join(
+        json.dumps(r) + "\n" for d in range(1, 7) for h in range(10, 16)
+        for r in ({**row, "host": "n1", "at": start(d, h).isoformat()},
+                  {**row, "host": "n2", "at": start(d, h).isoformat()},
+                  {**idle, "at": start(d, h).isoformat()})))
+    ledger = S.campaign_dir(cfg, "c1") / "ledger.jsonl"
+    with ledger.open("a") as f:
+        for n in range(jobs):
+            d = 1 + n % 6
+            f.write(json.dumps({
+                "schema": "nw.ledger.event.v1", "campaign": "c1", "by": "tick", "type": "gate",
+                "seq": 300 + n, "gate_seq": 10 + n, "ts": start(d, 12).isoformat(),
+                "started_at": start(d, 11).isoformat(), "worker": "box", "worker_wait_s": 5,
+                "worker_host": "n1", "worker_started_at": start(d, 11).isoformat(),
+                "worker_ended_at": start(d, 12).isoformat(),
+                "results": [{"name": "a", "ok": True, "duration_s": 60,
+                             "resources": {"used": {"max_rss_mb": 500}}},
+                            {"name": "b", "ok": True, "duration_s": 60}]}) + "\n")
+
+
+def slurm_setup(tmp_path, **kw):
+    cfg = cfg_for(tmp_path)
+    now = record_use(cfg)
+    WK.update(cfg, lambda records: records.append(
+        {"name": "box", "ssh": "h", "slots": 2, "executor": "slurm"}))
+    slurm_use(cfg, now, **kw)
+    return cfg, now
+
+
+def of_box(cfg, now):
+    facts = {(f.setting, f.machine): f for f in TF.collect(cfg, {}, now)}
+    return facts[("test_slots", "box")]
+
+
+def test_facts_of_a_slurm_worker(tmp_path):
+    cfg, now = slurm_setup(tmp_path)
+    cache = {}
+    facts = {(f.setting, f.machine): f for f in TF.collect(cfg, cache, now)}
+    box = facts[("test_slots", "box")]
+    assert box.slurm and box.measured and {s["host"] for s in box.samples} == {"n1", "n2"}
+    assert len(box.samples) == 72 and not facts[("test_slots", "local")].slurm
+    assert len(box.runs) == 20 and len({r.job for r in box.runs}) == 10
+    first = next(r for r in box.runs if r.id == "c1:g10.0")
+    day = (now - dt.timedelta(days=1)).replace(hour=11, minute=0, second=0, microsecond=0)
+    assert (first.job, first.queue_s, first.host, first.job_start, first.job_end) == \
+        ("c1:g10", 5, "n1", day, day + dt.timedelta(hours=1))
+    assert TF.read_runs(cfg, cache, now) == TF.read_runs(cfg, {}, now)     # as cached
+    old = dict(cache["runs"]["c1:g10.0"])                   # a row cached before SPEC-0979
+    for key in ("queue_s", "host", "job", "job_start", "job_end"):
+        del old[key]
+    cache["runs"] = {old["id"]: old}
+    got, = TF.read_runs(cfg, cache, now)
+    assert (got.queue_s, got.host, got.job, got.job_start, got.job_end) == (None,) * 5
+    row = T.finding(box, now)
+    assert (row["kind"], row["to"]) == ("recommend", 3), row
+    assert (row["evidence"]["nodes"], row["evidence"]["jobs"]) == (2, 10)
+
+
+def test_an_ended_slurm_job_is_checked_against_the_rows_of_its_whole_time(tmp_path):
+    cfg, now = slurm_setup(tmp_path, jobs=0)
+    when = lambda h: (now - dt.timedelta(days=1)).replace(hour=h, minute=0, second=0,
+                                                          microsecond=0)
+
+    def stalls(pressed_hour) -> int:
+        rows = MH.read(cfg, MH.named_path(cfg, "box"))
+        for r in rows:
+            hit = r["host"] == "n1" and dt.datetime.fromisoformat(r["at"]) == when(pressed_hour)
+            r["cpu_stall"] = 0.9 if hit else 0.0
+        MH.named_path(cfg, "box").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        got = of_box(cfg, now)
+        assert [(r.start, r.end) for r in got.runs] == [(when(10), when(10))]
+        return T.finding(got, now)["evidence"]["stalls"]
+
+    with (S.campaign_dir(cfg, "c1") / "ledger.jsonl").open("a") as f:
+        f.write(json.dumps({
+            "schema": "nw.ledger.event.v1", "campaign": "c1", "by": "tick", "type": "gate",
+            "seq": 300, "gate_seq": 9, "ts": when(15).isoformat(),
+            "started_at": when(10).isoformat(), "worker": "box", "worker_wait_s": 7200,
+            "worker_host": "n1", "worker_started_at": when(12).isoformat(),
+            "worker_ended_at": when(14).isoformat(),
+            "results": [{"name": "a", "ok": False, "infra": "slurm_timeout",
+                         "duration_s": 0.0}]}) + "\n")
+    assert stalls(13) == 1             # during the job
+    assert stalls(10) == 0             # at the submit, before the job ran
+
+
+def test_a_slurm_workers_recommendation_is_applied_checked_and_undone(tmp_path):
+    cfg, now = slurm_setup(tmp_path)
+    records = TS.recompute(cfg)["records"]
+    rid, = [i for i, r in records.items() if r["machine"] == "box"]
+    assert (records[rid]["from"], records[rid]["to"]) == (2, 3)
+    TS.apply(cfg, rid, "me")
+    assert WK.read_strict(cfg)[0]["slots"] == 3
+    slurm_use(cfg, now, limit=3, shift=dt.timedelta(minutes=1))     # then the same use at 3
+    doc = TS.load(cfg)
+    doc["records"][rid]["applied_at"] = (now - dt.timedelta(days=10)).isoformat()
+    TS._save(cfg, doc)
+    check = TS.recompute(cfg)["records"][rid]["check"]
+    assert check["status"] == "not held" and check["measured"] is not None
+    TS.undo(cfg, rid, "me")
+    assert WK.read_strict(cfg)[0]["slots"] == 2

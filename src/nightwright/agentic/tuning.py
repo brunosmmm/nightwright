@@ -22,6 +22,8 @@ OWN_KILLS, MACHINE_KILLS = 3, 2
 ROOM = 1.25                         # free memory for one more run, over its p95 peak
 CPU_P90, MEM_STALL_P95, IO_STALL_P95 = 0.75, 0.05, 0.20
 AT_LIMIT = 0.95                     # a peak this close to the limit: killed at its own limit
+QUEUED_S = 60                       # SPEC-0979: a job Slurm kept longer than this waited
+QUEUED_SHARE, MIN_JOBS = 0.10, 10   # under this share waiting, of at least these jobs
 STEP_MB = 500
 RAM_CAP = 0.75
 _STALLS = (("cpu_stall", "cpu"), ("mem_stall", "memory"), ("io_stall", "io"))
@@ -45,6 +47,12 @@ class Run:
     model: str | None = None
     backend: str | None = None
     cost: float = 0.0
+    # SPEC-0979: of a gate run on a worker; None where the event did not say
+    queue_s: float | None = None    # the job's wait on the worker (under Slurm, its queue)
+    host: str | None = None         # the node it ran on, as sample rows name it
+    job: str | None = None          # one for all results of a `gate` event
+    job_start: dt.datetime | None = None
+    job_end: dt.datetime | None = None
 
 
 @dataclass
@@ -63,6 +71,7 @@ class Slots:
     low: list = field(default_factory=list)         # (start, end): low disk or temporary space
     measured: bool = True
     top: int = 16
+    slurm: bool = False             # SPEC-0979: rows and jobs are of the nodes Slurm picked
 
 
 @dataclass
@@ -203,17 +212,44 @@ def _waiting(f: Slots, periods, full) -> tuple:
 
 
 def _bad_events(f: Slots, periods, samples) -> tuple:
-    """`(memory kills as the machine ran out, runs stopped while it was under pressure)`."""
+    """`(memory kills as the machine ran out, runs stopped while it was under pressure)`.
+    SPEC-0979: under Slurm both need pressure on the run's own node during its job."""
     kills = stalls = 0
     for run in f.runs:
-        if not _within(run.start, periods):
+        if f.slurm and not (run.host and run.job_start and run.job_end):
             continue
-        if kill_kind(run) == "machine":
+        if not _within(run.job_start if f.slurm else run.start, periods):
+            continue
+        kill = kill_kind(run) == "machine"
+        late = run.timed_out or (f.slurm and run.infra == "slurm_timeout")
+        if not (kill or late):
+            continue
+        if f.slurm:
+            during = [s for s in f.samples if s.get("host") == run.host
+                      and _touches(s, [(run.job_start, run.job_end)])]
+        else:
+            during = [s for s in samples if _touches(s, [(run.start, run.end)])]
+        if kill and (not f.slurm or any(_mem_stalled(s) for s in during)):
             kills += 1
-        elif run.timed_out and any(pressured(s, peak=True) and _touches(s, [(run.start, run.end)])
-                                   for s in samples):
+        elif late and any(pressured(s, peak=True) for s in during):
             stalls += 1
     return kills, stalls
+
+
+def _mem_stalled(sample: dict) -> bool:
+    return (_share(sample, "mem_stall", True) or 0.0) >= PRESSED["memory"] / 100
+
+
+def _jobs(f: Slots, full) -> dict:
+    """SPEC-0979: `{job: queue_s}` of the jobs that ran, or waited in Slurm, while the pool was
+    full."""
+    return {r.job: r.queue_s for r in f.runs
+            if r.queue_s is not None and r.host and r.job_start and r.job_end
+            and intersect([(r.job_start - dt.timedelta(seconds=r.queue_s), r.job_end)], full)}
+
+
+def _queued(jobs: dict) -> int:
+    return sum(wait > QUEUED_S for wait in jobs.values())
 
 
 def _costliest(f: Slots, periods, since) -> str:
@@ -256,6 +292,11 @@ def slots_finding(f: Slots, now, since=None) -> dict:
         "lowest_free_mb": min((v for v in free if v is not None), default=None),
         "cpu_busy_p90": _percentile([s.get("cpu_busy") for s in full_samples], 0.90),
         "pressure_share": round(share, 3), "kills": kills, "stalls": stalls}
+    jobs = _jobs(f, full) if f.slurm else {}
+    queued = _queued(jobs)
+    if f.slurm:
+        evidence.update(nodes=len({s.get("host") for s in samples if s.get("host")}),
+                        jobs=len(jobs), queued_jobs=queued)
     base["evidence"] = evidence
     weekly = 7 / had["days"]
 
@@ -295,6 +336,9 @@ def slots_finding(f: Slots, now, since=None) -> dict:
         return {**base, "kind": "not_enough_data",
                 "reason": "no peak memory is known for this kind of run" if peak is None
                           else "no machine sample while the pool was full"}
+    if f.slurm and len(jobs) < MIN_JOBS:
+        return {**base, "kind": "not_enough_data",
+                "reason": f"{len(jobs)} of {MIN_JOBS} jobs with a Slurm queue time"}
     room = _percentile(free, 0.05)
     mem = _percentile([_share(s, "mem_stall", True) for s in full_samples], 0.95)
     io = _percentile([_share(s, "io_stall", True) for s in full_samples], 0.95)
@@ -303,7 +347,9 @@ def slots_finding(f: Slots, now, since=None) -> dict:
         ("free memory", room is not None and room >= ROOM * peak),
         ("cpu", cpu is not None and cpu < CPU_P90),
         ("memory (stalls)", mem is None or mem < MEM_STALL_P95),
-        ("io", io is None or io < IO_STALL_P95)) if not ok]
+        ("io", io is None or io < IO_STALL_P95),
+        (f"Slurm's queue ({queued} of {len(jobs)} jobs waited)",
+         not f.slurm or queued < QUEUED_SHARE * len(jobs))) if not ok]
     if short:
         return {**base, "kind": "no_room",
                 "reason": f"{items} items waited {wait_s / 3600:.1f} hours, but there is no room: "
@@ -392,6 +438,10 @@ def check(record: dict, f, applied_at, now) -> dict | None:
         return {**out, "measured": None if measured is None else round(measured, 3),
                 "status": "not enough data", "final": now - applied_at >= CHECK_FINAL}
     held = record["baseline"] - measured >= record["gain"] / 2
+    if record["quantity"] == "waiting_hours" and getattr(f, "slurm", False):
+        # SPEC-0979: a wait that only moved into Slurm's queue is no gain
+        jobs = _jobs(f, _counted(f, applied_at, now)[1])
+        held = held and not (jobs and _queued(jobs) >= QUEUED_SHARE * len(jobs))
     return {**out, "measured": round(measured, 3), "status": "held" if held else "not held",
             "final": True}
 
@@ -433,6 +483,9 @@ def evidence_text(row: dict) -> str:
             parts.append(f"cpu {e['cpu_busy_p90']:.0%}")
         parts.append(f"under pressure {e['pressure_share']:.0%} of full time")
         parts.append(f"{e['kills']} kills, {e['stalls']} stalls")
+        if "nodes" in e:
+            parts.append(f"{e['nodes']} node{'' if e['nodes'] == 1 else 's'}")
+            parts.append(f"Slurm kept {e['queued_jobs']} of {e['jobs']} jobs waiting")
     return "; ".join(parts)
 
 

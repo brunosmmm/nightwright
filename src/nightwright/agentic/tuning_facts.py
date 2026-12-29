@@ -16,7 +16,7 @@ from . import workers as WK
 LOOK_BACK = T.CHECK_FINAL               # the later check reads back this far
 KEEP_RUNS = dt.timedelta(days=30)
 LOCAL = "local"
-_TIMES = ("start", "end")
+_TIMES = ("start", "end", "job_start", "job_end")
 
 
 def disabled_values(cfg) -> dict:
@@ -39,7 +39,8 @@ def slot_values(cfg) -> dict:
 
 def _slurm_workers(cfg) -> set:
     """Workers that run jobs under Slurm, as set or as they last reported. Their machine rows are
-    of whichever node ran a job, so they say nothing about the room for the worker's slots."""
+    of whichever node ran a job, so only those with a test running say something about the room
+    for the worker's slots (SPEC-0979)."""
     return {r.get("name") for r in WK.read_strict(cfg)
             if "slurm" in (r.get("executor"), r["info"].get("executor")
                            if isinstance(r.get("info"), dict) else None)}
@@ -86,13 +87,18 @@ def _ledger_runs(cid, event: dict):
                    cost=_number(event.get("cost_usd")) or 0.0)
         return
     began = H._parse_ts(event.get("started_at")) or ts
+    seq = event.get("gate_seq") or f"s{event.get('seq')}"          # a synthetic gate has none
+    at = {k: H._parse_ts(event.get(f"worker_{k}")) for k in ("started_at", "ended_at")}
+    job = {"job": f"{cid}:g{seq}", "queue_s": _number(event.get("worker_wait_s")),
+           "host": event.get("worker_host"),                        # SPEC-0979
+           "job_start": at["started_at"] and at["started_at"].isoformat(),
+           "job_end": at["ended_at"] and at["ended_at"].isoformat()}
     for n, result in enumerate(event.get("results") or []):
         if not isinstance(result, dict):
             continue
         end = began + dt.timedelta(seconds=_number(result.get("duration_s")) or 0)
-        seq = event.get("gate_seq") or f"s{event.get('seq')}"      # a synthetic gate has none
         yield _run(cid, f"g{seq}.{n}", "gate", result, began, end,
-                   event.get("worker") or LOCAL)
+                   event.get("worker") or LOCAL, **job)
         began = end
 
 
@@ -116,7 +122,8 @@ def read_runs(cfg, cache: dict, now) -> list:
     for rid, row in list(runs.items()):
         if H._parse_ts(row["end"]) < cutoff:
             del runs[rid]
-    return [T.Run(**{**r, **{k: H._parse_ts(r[k]) for k in _TIMES}}) for r in runs.values()]
+    return [T.Run(**{**r, **{k: H._parse_ts(r[k]) for k in _TIMES if r.get(k)}})
+            for r in runs.values()]
 
 
 def _samples(cfg, machine: str) -> list:
@@ -167,7 +174,9 @@ def collect(cfg, cache: dict, now: dt.datetime) -> list:
     for (setting, machine), current in slot_values(cfg).items():
         agent = setting == "agent_slots"
         pool = "campaign" if agent else "gate"
-        samples = [] if machine in slurm else _samples(cfg, machine)
+        samples = _samples(cfg, machine)
+        if machine in slurm:        # SPEC-0979: the rows of the nodes while they ran its tests
+            samples = [s for s in samples if (s.get("tests") or 0) > 0]
         out.append(T.Slots(
             setting=setting, machine=machine, current=current,
             periods=periods.get((pool, machine), []), samples=samples,
@@ -179,7 +188,8 @@ def collect(cfg, cache: dict, now: dt.datetime) -> list:
             costs=[r for r in runs if r.kind == "persona"] if agent else [],
             runs=[r for r in runs if r.machine == machine
                   and r.kind == ("persona" if agent else "gate")],
-            low=low.get(machine, []), top=WK.MAX_SLOTS if not agent else 10 ** 6))
+            low=low.get(machine, []), top=WK.MAX_SLOTS if not agent else 10 ** 6,
+            slurm=machine in slurm))
     out.append(T.Memory(current=memory_value(cfg), ram_mb=LM.total_ram_mb(),
                         runs=[r for r in runs if r.machine == LOCAL]))
     return out

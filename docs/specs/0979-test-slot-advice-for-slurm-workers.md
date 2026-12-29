@@ -2,7 +2,7 @@
 id: SPEC-0979
 title: Test slot advice for Slurm workers
 short_title: "Slurm test slot advice"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -134,25 +134,25 @@ Applying writes the worker's `slots` as for any worker.
 
 ## Acceptance criteria
 
-- [ ] A worker's `gate` event carries `worker_wait_s`, `worker_host`, `worker_started_at` and
+- [x] A worker's `gate` event carries `worker_wait_s`, `worker_host`, `worker_started_at` and
       `worker_ended_at` when the worker sent a `host`, also for a job Slurm ended; a local run's event and a
       run of a worker that sends none carry none of them.
-- [ ] A Slurm worker with sample rows from its jobs' nodes is judged from them and no longer reads
+- [x] A Slurm worker with sample rows from its jobs' nodes is judged from them and no longer reads
       `not measured`; rows with no running test are not counted, and one with no usable row still reads
       `not measured on this machine`.
-- [ ] Below 5 days or 20 hours it reads `not enough data`; with fewer than 10 jobs with a queue time it does
+- [x] Below 5 days or 20 hours it reads `not enough data`; with fewer than 10 jobs with a queue time it does
       too where one more slot would otherwise be judged.
-- [ ] One more slot is recommended when items waited, the job nodes had room and under 10 percent of the jobs
+- [x] One more slot is recommended when items waited, the job nodes had room and under 10 percent of the jobs
       waited over 60 seconds in Slurm; with 10 percent or more it reads `no room` naming Slurm's queue.
-- [ ] A long Slurm queue alone never recommends fewer slots.
-- [ ] A memory kill or timeout counts against the slots only when the run's own node was under the pressure
+- [x] A long Slurm queue alone never recommends fewer slots.
+- [x] A memory kill or timeout counts against the slots only when the run's own node was under the pressure
       named in Design; pressure on another node does not make it count.
-- [ ] Pressure and the queue window are judged over the job's own start and end, also for a job Slurm ended
+- [x] Pressure and the queue window are judged over the job's own start and end, also for a job Slurm ended
       whose results have `duration_s` 0: pressure during the job counts, and pressure only before it started
       does not.
-- [ ] The evidence names the nodes, the jobs and how many waited in Slurm.
-- [ ] A recommendation for a Slurm worker is applied, undone and checked later like any worker's.
-- [ ] Findings for the runner's machine and for workers without Slurm are unchanged.
+- [x] The evidence names the nodes, the jobs and how many waited in Slurm.
+- [x] A recommendation for a Slurm worker is applied, undone and checked later like any worker's.
+- [x] Findings for the runner's machine and for workers without Slurm are unchanged.
 
 ## Test plan
 
@@ -171,6 +171,43 @@ Applying writes the worker's `slots` as for any worker.
 - **Manual verification:** none; the rules are decided from recorded data that the tests supply.
 - **Regression guard:** the existing cases of the three files pass, and the project's gates pass.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_tuning.py`, `tests/test_tuning_store.py` and
+  `tests/test_remote_worker_metering.py` pass. `python3 tools/test_tiers.py --check` and the spec lint pass.
+  The affected tests were left to gating.
+- AC1: `tests/test_remote_worker_metering.py::test_a_worker_gate_event_says_where_and_when_the_job_ran`,
+  `::test_the_event_of_a_job_slurm_ended_says_where_and_when_it_ran`,
+  `::test_without_a_named_host_the_event_says_nothing_of_where`.
+- AC2: `tests/test_tuning_store.py::test_facts_of_a_slurm_worker`,
+  `::test_facts_of_workers_persona_runs_holds_and_low_disk`.
+- AC3: `tests/test_tuning.py::test_slurm_needs_ten_jobs_only_where_one_more_slot_is_judged`.
+- AC4: `tests/test_tuning.py::test_slurm_one_more_slot_and_its_evidence`,
+  `::test_slurm_queue_blocks_one_more_slot_at_the_share`, `::test_slurm_a_job_waited_only_over_a_minute`.
+- AC5: `tests/test_tuning.py::test_slurm_a_long_queue_never_means_fewer_slots`.
+- AC6: `tests/test_tuning.py::test_slurm_kills_and_timeouts_count_with_pressure_on_their_node`.
+- AC7: `tests/test_tuning.py::test_slurm_pressure_is_read_over_the_jobs_own_time`,
+  `tests/test_tuning_store.py::test_an_ended_slurm_job_is_checked_against_the_rows_of_its_whole_time`.
+- AC8: `tests/test_tuning.py::test_slurm_one_more_slot_and_its_evidence`.
+- AC9: `tests/test_tuning_store.py::test_a_slurm_workers_recommendation_is_applied_checked_and_undone`,
+  `tests/test_tuning.py::test_slurm_the_later_check_is_not_held_when_the_wait_moved_to_slurm`.
+- AC10: `tests/test_tuning.py::test_without_slurm_the_queue_and_the_node_are_not_read` and the existing
+  cases.
+
+### As shipped
+
+Differences from the Design, from the spec review:
+
+- The `started` frame's `host` is added in `agentic/worker.py`, which emits that frame, not in
+  `worker_job.py`.
+- `host` is `worker_samples.host_name()`, the name the node's sample rows carry, not the raw
+  `socket.gethostname()`.
+- The later check of a `waiting_hours` record on a Slurm worker reads `not held` when 10 percent or more of
+  the jobs judged since it was applied waited over 60 seconds in Slurm: a wait that only moved from nw into
+  Slurm's queue is no gain.
+- A job nw gave up before its `started` frame has no queue time on record and is not judged.
+- A requeued job is placed and timed by its last attempt's `started` frame.
+
 ## Rollout / migration
 
 No migration. A Slurm worker is judged at once from its stored sample rows, and one more slot can be advised
@@ -182,11 +219,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named test files pass.
-- [ ] No regressions: the project's gates pass.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named test files pass.
+- [x] No regressions: the project's gates pass.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

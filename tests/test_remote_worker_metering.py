@@ -45,6 +45,7 @@ from nightwright.cli import cli
 from remote_support import (CID, VERDICT, Remote, _gate, _req, _script, _short_runtime_dir,
                             _world)
 from slurm_fake import SlurmFake
+from test_gate_infra_outcomes import _frame, _job, _slurm_error
 
 pytestmark = pytest.mark.remote
 
@@ -138,6 +139,58 @@ def results(run) -> dict:
 
 
 # ---- gates --------------------------------------------------------------------------------------
+
+WHERE = ("worker_wait_s", "worker_host", "worker_started_at", "worker_ended_at")
+
+
+def test_a_worker_gate_event_says_where_and_when_the_job_ran(tmp_path, fake):
+    """SPEC-0979; a local run's event says none of it."""
+    w, r, run = remote_gates_run(tmp_path, [_gate("ok", "sleep 0.1")])
+    payload = G.job_payload(run)
+    assert payload["worker_host"] == WS.host_name() and payload["worker"] == "box"
+    frames = {f["type"]: f for f in r.frames()}
+    assert frames["started"]["host"] == WS.host_name()
+    assert (payload["worker_started_at"], payload["worker_ended_at"]) == \
+        (frames["started"]["at"], frames["done"]["at"])
+    assert payload["worker_wait_s"] == frames["started"]["slot_wait_s"]
+    project = {"project": "demo", "base": "main", "gates": [_gate("ok", "true")]}
+    local = G.job_payload(G.run_all(project, w.state, w.cfg, seq=2, local=True))
+    assert local["ok"] and "worker" not in local and not set(WHERE) & set(local)
+
+
+@pytest.mark.parametrize("state", ["OUT_OF_MEMORY", "TIMEOUT"])
+def test_the_event_of_a_job_slurm_ended_says_where_and_when_it_ran(tmp_path, state):
+    _cfg, job = _job(tmp_path)
+    began, ended = at(0), at(600)
+    job.feed(_frame(1, "started", slot_wait_s=42.5, host="n7", at=began))
+    payload = G.job_payload(job.feed({**_slurm_error(2, state), "at": ended}))
+    assert [payload[k] for k in WHERE] == [42.5, "n7", began, ended]
+    assert {r["duration_s"] for r in payload["results"]} == {0.0}
+
+
+@pytest.mark.parametrize("frames", [
+    [{"slot_wait_s": 1.0}],                                     # a worker on an older nw
+    [{"slot_wait_s": 1.0, "host": ""}],
+    [{"slot_wait_s": 1.0, "host": 7}],
+    [],                                                         # ended before it started
+    [{"slot_wait_s": 1.0, "host": "n7"}, "attempt"],            # requeued, then never started
+])
+def test_without_a_named_host_the_event_says_nothing_of_where(tmp_path, frames):
+    _cfg, job = _job(tmp_path)
+    for n, frame in enumerate(frames, 1):
+        job.feed(_frame(n, "attempt", attempt=2) if frame == "attempt"
+                 else _frame(n, "started", at=at(0), **frame))
+    run = job.feed({**_slurm_error(len(frames) + 1, "TIMEOUT"), "at": at(600)})
+    payload = G.job_payload(run)
+    assert payload["worker"] == "box" and not set(WHERE) & set(payload)
+
+
+def test_a_frame_time_that_cannot_be_read_is_left_empty(tmp_path):
+    _cfg, job = _job(tmp_path)
+    job.feed(_frame(1, "started", slot_wait_s=0.0, host="n7", at="soon"))
+    payload = G.job_payload(job.feed(_slurm_error(2, "TIMEOUT")))          # no `at` at all
+    assert [payload[k] for k in WHERE] == [0.0, "n7", None, None]
+
 
 def test_a_worker_gate_records_its_scope_and_the_box_is_sampled(tmp_path, fake):
     envf = tmp_path / "env"

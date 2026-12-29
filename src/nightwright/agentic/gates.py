@@ -113,6 +113,12 @@ class GateRun:
     yielded: dict | None = None     # SPEC-0667: no gate ran; the local `placement` it would have had
     selection: dict | None = None   # SPEC-0685: a loop run's `gate_selection.record`
     detached: bool = False          # SPEC-0866: left running for the next runner to adopt
+    # SPEC-0979: of a worker job whose `started` frame named a host: the worker wait (under
+    # Slurm, its queue), the node, and the job's own start and end
+    worker_wait_s: float | None = None
+    worker_host: str | None = None
+    worker_started_at: str | None = None
+    worker_ended_at: str | None = None
 
 
 DEFAULT_LOCAL_CPUS = 5      # SPEC-0812
@@ -1287,6 +1293,9 @@ def as_payload(run: GateRun) -> dict:
            "duration_s": run.duration_s, "slot_wait_s": run.slot_wait_s}
     if run.worker:                          # SPEC-0338: a local run's payload is unchanged
         out["worker"] = run.worker
+    if run.worker and run.worker_host:      # SPEC-0979: an older worker names no host
+        for key in ("worker_wait_s", "worker_host", "worker_started_at", "worker_ended_at"):
+            out[key] = getattr(run, key)
     for key in ("head", "tree"):            # SPEC-0359: the tree the run gated
         if getattr(run, key):
             out[key] = getattr(run, key)
