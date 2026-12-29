@@ -18,6 +18,7 @@ import pytest
 
 from nightwright.agentic import executor_slurm as ES
 from nightwright.agentic import executors as EX
+from nightwright.agentic import runner as R
 from nightwright.agentic import worker as W
 from nightwright.agentic import worker_job as WJ
 from nightwright.agentic import workers as WK
@@ -303,6 +304,34 @@ def test_a_slurm_gate_job_returns_box_rows_that_count_it(src, tmp_path, wenv, fa
     (row,) = _frames(job)[-1]["machine"]
     assert (row["tests"], row["agents"]) == (1, 0) and row["host"]
     assert _read(job / "proc.json")["host"]
+
+
+def test_a_slurm_persona_job_returns_box_rows_that_count_it(src, tmp_path, wenv, fake,
+                                                            monkeypatch):
+    """SPEC-0890: the persona job samples in `run-job` too, and counts as one agent."""
+    script = tmp_path / "persona.json"
+    script.write_text(json.dumps([{"verdict": {"summary": "lgtm"}, "cost_usd": 0.0}]))
+    monkeypatch.setenv("NW_AGENTIC_RUNNER", "fake")
+    monkeypatch.setenv("NW_AGENTIC_FAKE_SCRIPT", str(script))
+    h, data = _bundle_job(src, tmp_path, [])
+    req = R.RunRequest(persona="reviewer", prompt="look", system_append="", cwd=tmp_path,
+                       model="sonnet", effort=None, max_budget_usd=1.0, timeout_s=600,
+                       permission_mode="bypassPermissions", read_only=True, allowed_tools=(),
+                       add_dirs=(), json_schema={"type": "object"}, env={},
+                       run_dir=tmp_path / "run")
+    h["kind"] = "persona"
+    h["payload"] = {"run_id": "001-reviewer", "persona": "reviewer", "read_only": True,
+                    "request": R.request_to_job(req, tmp_path), "json_schema": req.json_schema,
+                    "timeout_s": 600, "max_budget_usd": 1.0, "runner": None,
+                    "resources": _resources(), "job_class": "persona"}
+    cfg = _cfg(wenv)
+    assert _submit(cfg, h, data)[0] == 0
+    job, jid = _job_dir(wenv, h["job_id"]), fake.ids()[0]
+    assert fake.run(jid) == 0
+    done = _frames(job)[-1]
+    assert done["type"] == "done" and done["ok"] is True
+    (row,) = done["machine"]
+    assert (row["agents"], row["tests"]) == (1, 0)
 
 
 def test_a_gate_inside_slurm_sees_the_job_s_slurm_keys_and_the_granted_cpus(src, tmp_path, wenv,

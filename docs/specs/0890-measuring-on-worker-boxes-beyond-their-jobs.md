@@ -250,8 +250,9 @@ real-kernel tests ran and were not skipped. The sampling thread took 0.006 % of 
 - AC11: `tests/test_remote_worker_metering.py::test_a_failing_sampler_fails_nothing`,
   `::test_a_failing_meter_or_store_never_raises`
 
-The Slurm persona case has no test of its own: it takes the same `run-job` and frame writer as the
-Slurm gate job and the local persona run above.
+The Slurm persona case: `tests/test_executor_slurm.py::test_a_slurm_persona_job_returns_box_rows_that_count_it`.
+The repository's own map is drawn at all five widths
+(`tests/test_dashboard_layout.py::test_the_repositorys_map_is_drawn_without_crossed_boxes_or_covered_labels`).
 
 ### As shipped
 
@@ -267,6 +268,8 @@ Slurm gate job and the local persona run above.
 - A SIGKILLed gate in a worker's scope also reads the journal, as a persona run does: under
   `OOMPolicy=continue` the unit's result does not show the kill.
 - A replayed row already inside a merged row (same host and time bucket) is not added again.
+- In the map's `Agent runs` view, `System timeline` is placed above `Prompt builder` (`_map.yaml`
+  `rows`), so that its new link crosses no box.
 
 ## Rollout / migration
 
