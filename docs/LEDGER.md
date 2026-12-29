@@ -425,7 +425,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0895](./specs/0895-idea-care-flags-ideas-as-done-because-of-a-spec.md) Idea care does not take another idea's spec for an idea's own because the number was reused — done (pending post-merge: AC11)
   - [x] [SPEC-0896](./specs/0896-propose-project-epic-and-duplicates-for-ideas.md) Propose project, epic and duplicates for ideas that lack them — done
   - [x] [SPEC-0897](./specs/0897-a-shared-file-wait-ends-at-the-merge.md) A wait for shared files ends when the other item merges — done
-  - [ ] [SPEC-0898](./specs/0898-accept-or-reject-proposals-on-the-ideas-page.md) Accept or reject proposals on the Ideas page — proposed
+  - [ ] [SPEC-0898](./specs/0898-accept-or-reject-proposals-on-the-ideas-page.md) Accept or reject proposals on the Ideas page — accepted
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -538,7 +538,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0898](./specs/0898-accept-or-reject-proposals-on-the-ideas-page.md) | Accept or reject proposals on the Ideas page | feature | proposed | — | 2026-12-29 |
+| [SPEC-0898](./specs/0898-accept-or-reject-proposals-on-the-ideas-page.md) | Accept or reject proposals on the Ideas page | feature | accepted | — | 2026-12-29 |
 
 ## Done
 

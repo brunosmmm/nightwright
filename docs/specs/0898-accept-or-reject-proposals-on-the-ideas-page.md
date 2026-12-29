@@ -2,7 +2,7 @@
 id: SPEC-0898
 title: "Accept or reject proposals on the Ideas page"
 short_title: "Proposals on the Ideas page"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
