@@ -1,0 +1,276 @@
+---
+id: SPEC-0901
+title: "Tell the steward, then the human, when one project's queue runs dry"
+short_title: "Dry project notice"
+status: proposed
+owner: user
+created: 2026-12-29
+kind: feature
+parent: SPEC-0651
+source_idea: IDEA-2023
+depends_on: [SPEC-0829, SPEC-0870, SPEC-0838, SPEC-0842, SPEC-0863, SPEC-0874, SPEC-0876, SPEC-0875, SPEC-0881, SPEC-0888, SPEC-0887]
+---
+
+## Context
+
+On 2026-12-28, from about 04:30 to 08:17, the project boardwright had an empty queue, 45 open ideas
+and a live steward that only renewed its mailbox watch. Nobody was told that the project had run dry.
+
+The work suggestions ([SPEC-0829](./0829-suggest-what-to-queue-when-the-system-is-idle.md),
+[SPEC-0870](./0870-home-page-suggested-next-work-when-the-queue-is.md)) are read on request and on the
+home page. They tell neither the steward nor the human, and one dry project is easy to miss while
+other projects keep the slots busy. Chat-only questions are covered by
+[SPEC-0828](./0828-a-question-asked-only-in-chat-is-not-on-the.md).
+
+What exists and is reused: the runner tick (`queue._suggest_tick`), `suggest.view(cfg, project=P)`
+(no model call, no write), `queue.unqueued_view`, the escalation records, the mailbox, the check for
+an armed mailbox follower (`events.reader_holder`), and the one desktop and phone notice for unread
+mail to `human` ([SPEC-0842](./0842-notify-on-mail-addressed-to-the-human.md)). The dashboard does not
+show mail to `human`. There is no way to mark a project as paused or finished for now.
+
+## Goals / Non-goals
+
+**Goals**
+- A project with work left and nothing in the queue is noticed per project, without a model call.
+- Its steward is mailed once per dry period.
+- If nothing changes, the human gets one notice on the desktop and on the dashboard.
+- The human can exempt a project.
+- nw-steward says what to do when the project's queue is empty.
+
+**Non-goals**
+- Queuing anything. Only a person queues suggested work (SPEC-0829).
+- A question or escalation record for the notice. It blocks nothing.
+- Stopping or delaying admission for an exempt project. The mark only silences this notice.
+- A dashboard button for the exempt mark.
+- A list of past dry periods or a wait cause for them.
+
+## Decision
+
+The runner judges every recently worked project on its own. A project that stays dry for 30 minutes
+gets one mail to its steward, with the current work suggestions. A project still dry 30 minutes after
+that mail gets one notice to the human: a mail to `human` (which raises the existing desktop and phone
+notice) and a line in the head of the home page's Queued panel. With no steward listening the human
+notice goes at once. `nw queue quiet PROJECT` exempts a project.
+
+```nw-picture
+part: Queue
+pictures:
+  - type: design change
+    title: The queue now watches each project for running dry
+    inside: system
+    parts:
+      - {name: Queue, mark: changed, says: Runs the watch on its tick}
+      - {name: Dry project watch, mark: new, says: Finds dry projects and tells once, file: dry_projects.py}
+      - {name: Work suggestions, says: Lists what could be queued}
+      - {name: Questions, says: Holds open questions and mail}
+      - {name: Dashboard, mark: changed, says: Shows the idle line and sends notices}
+    links:
+      - [Queue, Dry project watch, runs]
+      - [Dry project watch, Work suggestions, asks]
+      - [Dry project watch, Questions, reads and mails]
+      - [Dashboard, Dry project watch, reads notices]
+      - [Dashboard, Questions, reads mail]
+  - type: order of events
+    title: A steward hears first, and you only if the project stays dry
+    actors: [Queue, Steward, Human]
+    steps:
+      - {at: Queue, says: a project has been dry for 30 minutes, mark: new}
+      - {from: Queue, to: Steward, says: "mails once, with suggestions", mark: new}
+      - {at: Queue, says: if no steward listens it does not wait, mark: new}
+      - {at: Queue, says: if one listens it waits 30 more minutes, mark: new}
+      - {from: Queue, to: Human, says: "if still dry, sends one notice", mark: new}
+```
+
+## Design
+
+### 1. When a project is dry (`agentic/dry_projects.py`, new)
+
+Project `P` is dry when all of these hold. A campaign without a project counts as
+`queue.INTERNAL_PROJECT`.
+
+1. A campaign of `P`, in any state, was updated in the last 30 days (`suggest.RECENT_DAYS`). The
+   `agentic.suggest.projects` words do not change this.
+2. No campaign of `P` is outside `store.TERMINAL_STATES`. Queued, running, waiting and parked
+   campaigns all count.
+3. There is work left: `queue.unqueued_view(cfg, statuses=("accepted",),
+   idea_states=suggest.IDEA_STATES)` has at least one row of `P` without `previous_campaign` that is
+   not a generated post-merge check or review follow-up (`followups.follow_up_kind`,
+   `suggest.LEFT_OUT`). Work blocked on a dependency or an open question counts: with nothing queued
+   it does not unblock by itself.
+4. No open escalation record (`escalations.open_live`) belongs to `P`, by its `project`, else by its
+   campaign's project.
+5. `P` has no quiet mark (§4).
+
+The idea's wording "no queued, running or parked campaign, open real ideas or accepted unqueued
+specs" is read as "no campaign, with open real ideas or accepted specs": the reported case had 45
+open ideas.
+
+A **dry period** is the unbroken stretch of evaluations in which `P` is dry. It starts at the first
+such evaluation and ends at the first one in which any condition is false. A later dry stretch is a
+new period with new notices, also when it follows an answered escalation.
+
+### 2. Settings
+
+Read from the user config only, as `agentic.suggest` is:
+
+- `agentic.dry.after_min`: minutes dry before the steward is mailed. Default 30. `0` turns the whole
+  watch off and drops the stored periods.
+- `agentic.dry.human_after_min`: minutes from the steward mail to the human notice. Default 30.
+  `0` sends both in one evaluation.
+
+An invalid value is replaced by its default and reported once in the runner's log.
+
+### 3. The pass
+
+`dry_projects.on_tick(cfg, now=None)` is called from `queue._suggest_tick`. It never raises. It
+evaluates at most once a minute, and computes the backlog only for projects that already pass
+conditions 1, 2, 4 and 5. `now` is the fake clock's entry point.
+
+The store is `<data_dir>/dry_projects.json`, read and written under `dry_projects.lock`, held across a
+pass so two runner processes cannot send twice:
+
+```json
+{"schema": "nw.dry.v1", "evaluated_at": "…",
+ "periods": {"boardwright": {"since": "…", "steward_at": null, "human_at": null}},
+ "quiet": {"gizmo": {"at": "…", "by": "human", "reason": "done for now"}}}
+```
+
+A runner restart reads the same store, so a period is not reported again. An unreadable store is
+logged and nothing is sent.
+
+**Steward mail.** Once `now - since >= after_min` and `steward_at` is empty:
+`mailbox.send(to="steward:P", frm="conductor", kind="info", needs_reply=False)`. The text names the
+project and since when it is dry, says "nothing is queued by itself; see nw-steward, When the queue
+is empty", and lists up to 5 entries of `suggest.view(cfg, project=P)["suggestions"]` (key and title,
+the entry's `action` when it is `close`) with the command `nw queue suggest --project P`. With no
+entries, or when the view raises, the list is left out. The mail is sent whether or not a follower is
+armed, so a later steward finds it.
+
+**Human notice.** It is due when `steward_at` is set, `human_at` is empty and either
+`now - steward_at >= human_after_min`, or no follower was armed for `mailbox:steward:P` at the steward
+mail. It is also due at once when `steward:P` is not a valid address (then `steward_at` is set without
+a mail). It is `mailbox.send(to="human", frm="conductor", kind="info", needs_reply=False)` without
+`noticed`, so SPEC-0842 notifies it once per channel with no reminder. The text says "`P` is idle
+since TIME: nothing is queued and there is open work", whether a steward was listening, and the
+suggest command.
+
+The steward has "done something" when the period ends (work queued, a question filed, the project
+marked quiet). A chat line or a mail reply alone does not end it. A mark is set only after its send
+succeeds, so a failed send is retried at the next evaluation.
+
+### 4. Exempt projects
+
+The human's "paused" and "finished for now" are one mark:
+
+- `nw queue quiet P [--reason TEXT]` sets it. An unknown project is refused.
+- `nw queue quiet P --off` removes it.
+- `nw queue quiet` lists the marked projects and the open dry periods, and writes nothing.
+
+The mark stays until removed. It records `at`, `by` and `reason`. Setting it ends the open period.
+
+### 5. Dashboard
+
+`dry_projects.section(cfg)` returns `[{project, since}]` for open periods with `human_at` set, leaving
+out projects marked quiet since the last pass. The snapshot serves it as `dry`
+(`dashboard/snapshot.py`, with `_safe` and the store's mtime in the signature). `home.js` shows one
+short text in the head of the existing Queued panel: `Idle: boardwright since 08:00`, further projects
+as `+N`, with the full list as its tooltip. It shows while the queue has rows and while it has none.
+No new area is added and nothing moves. The text goes away when the period ends.
+
+### 6. nw-steward
+
+`skills/nw-steward/SKILL.md` gets a section **When the queue is empty**:
+
+1. Tell the human in one line that the project's queue is empty.
+2. Go on with preparation that needs no answer, and with bugs the human's standing orders already
+   allow.
+3. Put the choice of new work to the human as an ESC record (`nw queue escalate`), not only in chat.
+4. One unanswered question never stops unrelated work.
+5. Do not queue suggested work: only a person does. Run `nw queue quiet` only when the human said the
+   project is paused or finished for now.
+
+### Map changes
+
+- `Dry project watch`: Tells the steward and you when a project's queue runs dry
+  (new part, `in: Queue`, owns `src/nightwright/agentic/dry_projects.py`; uses Work suggestions,
+  Questions and Ideas and specs; the Queue runs it and the Dashboard reads it)
+- `_records.yaml`: add the record `Dry project note`, where `data folder`, fields
+  `[dry since and what was sent, "quiet mark, by whom and why"]`
+
+## Alternatives considered
+
+- **An escalation record as the human notice** — it reads as a question that blocks, and it would
+  itself end the dry state.
+- **A new source in the dashboard's watcher** — mail to `human` already gives one notice per channel
+  without reminders.
+- **Judging the whole system's idleness** (SPEC-0829's clock) — misses one dry project while others
+  are busy.
+- **Mailing the steward only when it is listening** — a steward started later would never learn of it.
+
+## Acceptance criteria
+
+- [ ] A project that meets §1 gets no mail before `after_min` minutes and exactly one steward mail at
+      or after it, also while another project has running campaigns and no slot is free.
+- [ ] No period exists for a project with a queued, running or parked campaign, with an open
+      escalation, without work left (only generated follow-ups count as none), without queue work in
+      30 days, or with a quiet mark.
+- [ ] The steward mail lists the entries of `suggest.view` for that project when there are any and is
+      still sent when there are none or the view raises.
+- [ ] With a listening steward, exactly one mail to `human` follows `human_after_min` minutes after
+      the steward mail if the project is still dry, and none if the period ended first.
+- [ ] With no steward listening, the human mail is sent in the same evaluation as the steward mail.
+- [ ] Further ticks and a fresh process on the same data folder send nothing more in the same period.
+- [ ] A second dry period sends one new steward mail and, under the same rules, one new human mail.
+- [ ] The human mail carries no `noticed` channel and no `needs_reply`, and no escalation record is
+      created.
+- [ ] `after_min: 0` sends nothing.
+- [ ] `nw queue quiet` sets, lists and removes the mark, refuses an unknown project, and does not
+      change which campaigns are admitted.
+- [ ] The snapshot's `dry` section holds only projects whose human notice was sent and whose period
+      is open, and the home page's Queued panel head names them.
+- [ ] The pass makes no model call and queues nothing.
+- [ ] `skills/nw-steward/SKILL.md` has the section of §6 with its five rules.
+- [ ] The system map holds the changes under Map changes and `python3 tools/system_map.py` exits 0.
+
+## Test plan
+
+- **Automated tests:** new `tests/test_dry_projects.py` with `pytestmark = pytest.mark.fast`, a
+  temporary data folder and a fake clock passed as `now`:
+  - one dry project while another project's campaigns fill every slot;
+  - each false condition of §1, including a quiet (paused) project and an open escalation;
+  - a listening steward (follower lock held): steward mail, then the human mail after the wait, and
+    none when the period ended first;
+  - no steward running: both mails in one evaluation;
+  - repeated ticks and a reload send nothing more; a second dry period sends again;
+  - suggestions present, absent and raising; `after_min: 0`; a failed send is retried;
+  - a model runner and the queue's add functions replaced by stubs that fail when called;
+  - `nw queue quiet` through the CLI runner;
+  - `dry_projects.section` and the snapshot's `dry` key;
+  - the head text of the Queued panel, built by a pure function in `home.js` and run with `node`
+    (skipped without `node`, as `tests/test_temp_space_notice.py` does);
+  - the nw-steward section's heading and rules.
+- **Manual verification:** none before merge. `python3 tools/test_tiers.py --check` and
+  `python3 tools/system_map.py` exit 0.
+- **Regression guard:** `tests/test_dashboard_assets.py` and `tests/test_dashboard_layout.py` pass;
+  the project's gates pass.
+
+## Rollout / migration
+
+No migration: the store is created at the first pass. The watch is on by default. At the first pass
+every project that is already dry starts its period then, so nothing is sent for 30 minutes.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
