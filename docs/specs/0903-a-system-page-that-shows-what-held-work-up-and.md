@@ -2,9 +2,10 @@
 id: SPEC-0903
 title: "A System page that shows what held work up, and when"
 short_title: "System page"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2226
 parent: SPEC-0865
 kind: feature
