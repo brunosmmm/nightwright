@@ -2220,3 +2220,84 @@ def test_a_foreign_row_in_a_kept_node_file_is_not_summed(cfg):
         good, {**good, "load": None}, {**good, "node": 5}, {**good, "worker": None})) + "torn")
     got = MH.workers(cfg, since=after(-60), until=after(60))
     assert got["box"]["nodes"]["n1"]["rows"] == 1
+
+
+def deliver(cfg, *, now=NOW) -> list:
+    """One job's frame of node rows, as this data directory would send it to a coordinator that
+    keeps them under `box`."""
+    sampler = WS.start(cfg, "slurm", {"machine_after": MH.held(cfg, "box")})
+    sampler.stop()
+    rows = sampler.node_rows()
+    MH.keep_node_rows(cfg, "box", rows, now=now)
+    return rows
+
+
+def kept_rows(cfg) -> list:
+    return MH.read(cfg, MH.node_path(cfg, "box"))
+
+
+@pytest.mark.parametrize("first_now", [after(HOUR + 1800), NOW],
+                         ids=["held-raw", "held-merged"])
+def test_an_hour_the_worker_merged_after_a_part_was_sent_arrives_whole(cfg, monkeypatch,
+                                                                      first_now):
+    monkeypatch.setattr(MH, "box_sample", lambda *a: None)
+    early = [node_row(HOUR + s) for s in (0, 600, 1200)]
+    write_node_rows(cfg, early)
+    assert deliver(cfg, now=first_now) == early
+    write_node_rows(cfg, early + [node_row(HOUR + 1800, load=9.0), node_row(HOUR + 2400),
+                                  node_row(HOUR + 3000)])
+    MH._thin_nodes(cfg, NOW, MH.node_path(cfg))             # more than 24 hours later
+    (merged,) = node_rows(cfg)
+    assert (merged["at"], merged["until"]) == (early[0]["at"], node_row(HOUR + 3000)["at"])
+    assert deliver(cfg) == [merged]
+    (got,) = kept_rows(cfg)
+    assert (got["n"], got["peak"], got["cost_ms"]) == (6, {"load": 9.0}, 6.0)
+    assert (got["at"], got["until"], got["load"]) == (merged["at"], merged["until"], merged["load"])
+    assert deliver(cfg) == []
+    MH.keep_node_rows(cfg, "box", [merged], now=NOW)        # replayed
+    MH.keep_node_rows(cfg, "box", early, now=NOW)
+    assert kept_rows(cfg) == [got]
+
+
+def test_a_merged_row_replaces_only_the_held_rows_it_covers(cfg):
+    """The worker no longer has the hour's first sample: the held one stays."""
+    MH.keep_node_rows(cfg, "box", [node_row(HOUR), node_row(HOUR + 600)], now=after(HOUR + 900))
+    MH.keep_node_rows(cfg, "box", [node_row(HOUR + 600, n=2, cost_ms=2.0,
+                                            until=node_row(HOUR + 1200)["at"])], now=NOW)
+    (got,) = kept_rows(cfg)
+    assert (got["n"], got["cost_ms"]) == (3, 3.0)
+    assert (got["at"], got["until"]) == (node_row(HOUR)["at"], node_row(HOUR + 1200)["at"])
+
+
+@pytest.mark.parametrize("b_last", [2400, 3000, 3300])
+def test_merged_rows_over_one_frames_limit_all_arrive(cfg, monkeypatch, b_last):
+    """Node `a`'s merged row starts first; `b`'s ends before, with or after it."""
+    monkeypatch.setattr(MH, "box_sample", lambda *a: None)
+    monkeypatch.setattr(WS, "NODE_ROWS_MAX", 1)
+    write_node_rows(cfg, [node_row(HOUR, "a"), node_row(HOUR + 3000, "a"),
+                          node_row(HOUR + 600, "b"), node_row(HOUR + b_last, "b")])
+    MH._thin_nodes(cfg, NOW, MH.node_path(cfg))
+    assert len(node_rows(cfg)) == 2
+    for _ in range(3):
+        deliver(cfg)
+    assert sorted((r["node"], r["n"]) for r in kept_rows(cfg)) == [("a", 2), ("b", 2)]
+    assert deliver(cfg) == []
+
+
+def test_a_node_rows_cost_includes_the_sinfo_childs_cpu_time(cfg, sinfo, monkeypatch):
+    child = SimpleNamespace(ru_utime=5.0, ru_stime=1.0)
+
+    def getrusage(who):
+        assert who == MH.resource.RUSAGE_CHILDREN
+        return SimpleNamespace(**vars(child))
+    stub = ES._run
+
+    def run(*a, **kw):                          # the call's child uses 3 s of cpu
+        child.ru_utime += 2.0
+        child.ru_stime += 1.0
+        return stub(*a, **kw)
+    ask(cfg, 0)
+    monkeypatch.setattr(MH.resource, "getrusage", getrusage)
+    monkeypatch.setattr(ES, "_run", run)
+    ((row,),) = ask(cfg, 600)
+    assert 3000 <= row["cost_ms"] < 3500

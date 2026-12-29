@@ -168,13 +168,14 @@ class Sampler:
 
     def node_rows(self) -> list:
         """SPEC-0964: with `machine_after`, this data directory's node rows newer than the time
-        it names for them, oldest first: whole samples (rows of one `at`) up to `NODE_ROWS_MAX`
-        rows, and at least one sample. The rest comes with a later job."""
+        it names for them, oldest first: whole samples up to `NODE_ROWS_MAX` rows, and at least
+        one sample. The rest comes with a later job. A row's time is that of its last sample
+        (`MH._until`), as in `MH.held`: a merged row goes while any of it is newer."""
         try:
             if self.after is None:
                 return []
             after = self.after.get(MH.HELD_NODES)
-            found = sorted(((H._parse_ts(r["at"]), r)
+            found = sorted(((MH._until(r), r)
                             for r in MH.read(self.cfg, MH.node_path(self.cfg))),
                            key=lambda x: x[0])
             out: list = []

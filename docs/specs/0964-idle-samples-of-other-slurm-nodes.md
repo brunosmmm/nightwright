@@ -137,9 +137,14 @@ carries `nodes`. `data_usage.py` counts the new files.
 
 Built to the Design, with these points that it did not settle:
 
-- A merged node row also carries `until`, the time of its last sample. `keep_node_rows` treats a row of that
-  node and hour as held only up to `until`, so rows of the same hour that come with a later frame are added
-  to the merged row, not dropped. `"slurm:nodes"` in `held` is `until` for a merged row, else `at`.
+- A merged node row also carries `until`, the time of its last sample. A row's time in the exchange is
+  `until` for a merged row, else `at`: `"slurm:nodes"` in `held` is the newest such time, and the worker
+  selects, orders and groups the frame's node rows by it. So a merged row that holds any sample newer than
+  the named time is sent, and the cut falls between those times.
+- The coordinator holds a node's hour only up to the newest such time. A later unmerged row of that hour is
+  added. A merged row from the worker that reaches later takes the place of the held rows lying within its
+  `at` and `until`, so an hour the worker merged after a part of it was sent counts each sample once; a
+  merged row that reaches no later is skipped.
 - An `asked_at` ahead of the clock makes a call due at once. That call writes no row and sets `asked_at` anew.
 - `nw system timeline` prints the node line of a worker before its machine line, and no machine line for a
   worker with node rows only.
@@ -224,6 +229,11 @@ After the first gate run (a bare `thread.join` in the new loopback fixture, now 
 - `uv run pytest -q tests/test_test_waits.py tests/test_remote_worker_metering.py` (58).
 - The `tree_guard` tests, named by their files (488).
 
+After the review (merged node rows in the exchange, the `sinfo` child in `cost_ms`):
+
+- `uv run pytest -q tests/test_resource_meter.py tests/test_system_timeline.py` and
+  `uv run pytest -q tests/test_remote_worker_metering.py`.
+
 Tests by criterion:
 
 - AC1: `tests/test_resource_meter.py::test_sinfo_is_asked_once_per_600_seconds_and_data_directory`,
@@ -238,12 +248,16 @@ Tests by criterion:
 - AC5: `tests/test_remote_worker_metering.py::test_node_rows_come_back_with_a_later_gate_job_and_are_kept_once`,
   `tests/test_remote_worker_metering.py::test_node_rows_come_back_with_a_persona_job`,
   `tests/test_remote_worker_metering.py::test_node_rows_over_one_frames_limit_come_with_the_next_job`,
-  `tests/test_resource_meter.py::test_the_frames_node_rows_are_those_not_held_in_whole_samples`
+  `tests/test_resource_meter.py::test_the_frames_node_rows_are_those_not_held_in_whole_samples`,
+  `tests/test_resource_meter.py::test_an_hour_the_worker_merged_after_a_part_was_sent_arrives_whole`,
+  `tests/test_resource_meter.py::test_a_merged_row_replaces_only_the_held_rows_it_covers`,
+  `tests/test_resource_meter.py::test_merged_rows_over_one_frames_limit_all_arrive`
 - AC6: `tests/test_remote_worker_metering.py::test_headers_that_differ_only_in_the_held_node_time_are_the_same_job`,
   `tests/test_resource_meter.py::test_held_names_the_newest_node_row_within_64_entries`
 - AC7: `tests/test_resource_meter.py::test_old_node_rows_merge_per_node_and_hour`, `tests/test_resource_meter.py::test_node_rows_are_thinned_hourly`,
   `tests/test_resource_meter.py::test_the_node_file_stays_under_its_cap`
-- AC8: `tests/test_system_timeline.py::test_a_workers_slurm_nodes_are_summed_apart_from_its_machine`
+- AC8: `tests/test_system_timeline.py::test_a_workers_slurm_nodes_are_summed_apart_from_its_machine`,
+  `tests/test_resource_meter.py::test_a_node_rows_cost_includes_the_sinfo_childs_cpu_time`
 - AC9: `tests/test_resource_meter.py::test_a_due_sample_of_64_nodes_is_within_its_budget`
 
 ## Rollout / migration

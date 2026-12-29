@@ -1356,7 +1356,8 @@ def test_a_workers_slurm_nodes_are_summed_apart_from_its_machine(cfg, monkeypatc
     MH.keep_rows(cfg, "box", [row(1)])
     before = ST.report(cfg)
     assert before["workers"]["box"]["nodes"] is None
-    rows = [node(1, "n1", 2.0, alloc_cpus=4, mem_free_mb=700, cost_ms=5.0), node(11, "n1", 6.0),
+    rows = [node(1, "n1", 2.0, alloc_cpus=4, mem_free_mb=700, cost_ms=5.0),
+            node(11, "n1", 6.0, peak={"load": 10.0}),       # a merged row's highest load
             node(1, "n2", 1.0, mem_free_mb=None), node(3 * 24 * 60, "old", 99.0, cost_ms=9000.0)]
     MH.keep_node_rows(cfg, "box", rows)
     MH.keep_node_rows(cfg, "only", [node(1, "n3", 4.0, cost_ms=7.0)])
@@ -1366,7 +1367,7 @@ def test_a_workers_slurm_nodes_are_summed_apart_from_its_machine(cfg, monkeypatc
     for key in ("rows", "machine", "idle"):
         assert box[key] == before["workers"]["box"][key]
     assert box["nodes"] == {
-        "n1": {"rows": 2, "cpus": 8, "load": {"mean": 4.0, "peak": 6.0}, "alloc_cpus": 4,
+        "n1": {"rows": 2, "cpus": 8, "load": {"mean": 4.0, "peak": 10.0}, "alloc_cpus": 4,
                "mem_free_mb": 700},
         "n2": {"rows": 1, "cpus": 8, "load": {"mean": 1.0, "peak": 1.0}, "alloc_cpus": 0,
                "mem_free_mb": None}}
@@ -1380,10 +1381,10 @@ def test_a_workers_slurm_nodes_are_summed_apart_from_its_machine(cfg, monkeypatc
     lines = [ln for ln in out.output.splitlines() if ln.startswith("worker ")]
     assert [ln.split(":")[0] for ln in lines] == ["worker box nodes", "worker box",
                                                   "worker only nodes"]
-    assert lines[0] == ("worker box nodes: 2 nodes, highest load per cpu 0.75, "
+    assert lines[0] == ("worker box nodes: 2 nodes, highest load per cpu 1.25, "
                         "lowest free memory 700 MB")
     out = run_cli(cfg, monkeypatch, ["system", "timeline", "--json"])
-    assert json.loads(out.output)["workers"]["box"]["nodes"]["n1"]["load"]["peak"] == 6.0
+    assert json.loads(out.output)["workers"]["box"]["nodes"]["n1"]["load"]["peak"] == 10.0
 
 
 def test_node_lines_leave_out_what_no_node_says(capsys):

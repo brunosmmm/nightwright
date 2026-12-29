@@ -489,7 +489,9 @@ def _valid_node(row) -> bool:
 
 def keep_node_rows(cfg, worker: str, rows, *, now: dt.datetime | None = None) -> None:
     """Add the node rows of a worker's `done` frame that are not held yet, by `node` and `at`
-    (or inside a merged row), to that worker's file, under the timeline lock. Never raises."""
+    (or inside a merged row), to that worker's file, under the timeline lock. A merged row that
+    reaches later than what is held of its node and hour takes the place of the held rows it
+    covers. Never raises."""
     try:
         rows = [r for r in rows if _valid_node(r)] if isinstance(rows, list) else []
         if not rows:
@@ -502,22 +504,27 @@ def keep_node_rows(cfg, worker: str, rows, *, now: dt.datetime | None = None) ->
         def hour(row):
             return row["node"], int(H._parse_ts(row["at"]).timestamp() // width)
         with ST._lock(cfg):
-            have = [r for r in read(cfg, file) if _valid_node(r)]
-            seen = {(r["node"], r["at"]) for r in have}
-            merged: dict = {}
-            for r in have:
-                if (r.get("n") or 1) > 1:
-                    merged[hour(r)] = max(_until(r), merged.get(hour(r), _until(r)))
-            new = []
+            held_rows: dict = {}                    # by node and hour
+            for r in read(cfg, file):
+                if _valid_node(r):
+                    held_rows.setdefault(hour(r), []).append(r)
+            added = False
             for row in rows:
-                until = merged.get(hour(row))
-                if (row["node"], row["at"]) in seen \
-                        or until and H._parse_ts(row["at"]) <= until:
+                have = held_rows.setdefault(hour(row), [])
+                at = H._parse_ts(row["at"])
+                if (row.get("n") or 1) > 1:         # merged by the worker
+                    until = _until(row)
+                    if have and until <= max(map(_until, have)):
+                        continue
+                    have[:] = [r for r in have
+                               if not (at <= H._parse_ts(r["at"]) and _until(r) <= until)]
+                elif any(r["at"] == row["at"] or (r.get("n") or 1) > 1 and at <= _until(r)
+                         for r in have):
                     continue
-                seen.add((row["node"], row["at"]))
-                new.append({**row, "worker": worker})
-            if new:
-                _thin_nodes(cfg, now, file, have + new)
+                have.append({**row, "worker": worker})
+                added = True
+            if added:
+                _thin_nodes(cfg, now, file, [r for have in held_rows.values() for r in have])
     except Exception:                       # noqa: BLE001 — never fails a gate or a run
         pass
 
