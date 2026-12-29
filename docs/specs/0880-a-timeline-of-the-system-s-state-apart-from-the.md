@@ -1,0 +1,244 @@
+---
+id: SPEC-0880
+title: "A timeline of the system's state, apart from the work items"
+short_title: "Timeline of the system's state"
+status: proposed
+owner: user
+created: 2026-12-29
+source_idea: IDEA-2152
+parent: SPEC-0865
+kind: feature
+milestone: "M9: agentic workflow"
+tags: [queue, observability]
+depends_on: [SPEC-0867, SPEC-0874]
+---
+
+## Context
+
+nw records what happens to each work item, and since SPEC-0664 why it waited. The state of the system around
+the items is spread out:
+
+- `runner.jsonl` (about 20 MB, mostly ticks) has runner starts, stops, drains, config reloads and worker
+  updates.
+- `events.jsonl` (about 97 MB) has the red-main episodes (`red_main`, `red_main_cleared`).
+- `usage-limits.jsonl` (SPEC-0867) has every usage limit.
+- `workers.json` and the slot counts hold only the present, so past machine states are lost.
+
+So "why was this held up at 15:00" and "what did this outage cost" take reading several files by hand.
+
+## Goals / Non-goals
+
+**Goals**
+- One log of system periods and changes, each with start, end, what and why.
+- Built from the journals that already record a fact; new sampling only for what is lost today.
+- One reader that joins it with campaign waits by time, shown by `nw system timeline`.
+- Bounded size, and reading only what is new (SPEC-0695).
+
+**Non-goals**
+- A dashboard page (epic SPEC-0865: it needs a mockup the human has seen).
+- Measuring what agents and tests use (IDEA-2153) and recommending settings (IDEA-2154).
+- The dashboard notice and admission stop for low temporary space (IDEA-2209). This spec only records it.
+- Changing any waiting cause, total, hold or setting, and alerting.
+- Work item history in the timeline.
+
+## Decision
+
+A new module builds an append-only log, `system-timeline.jsonl`, from the runner journal, the red-main events
+and the usage limit record, and samples the machine states, slot counts, disk and memory that nothing records.
+The runner updates it after each tick; the reader updates it from the journals before reading. The first
+update fills in the past. One report function joins the periods with campaign waits, and
+`nw system timeline [--since --until --json]` prints it. System periods are shown to every session; the
+per-item waiting rows follow the session's project scope.
+
+```nw-picture
+part: History
+pictures:
+  - type: design change
+    title: nw keeps one timeline of the system and joins waiting to it
+    inside: History
+    parts:
+      - {name: Queue}
+      - {name: Command line and terminal app, mark: changed, says: Adds nw system timeline}
+      - {name: System timeline, mark: new, says: Keeps periods of system state, file: system_timeline.py}
+      - {name: Journals, says: "Runner, red-main and usage limit records"}
+      - {name: Waiting causes, mark: changed, says: Gives each item's waits in a window, file: waits.py}
+    links:
+      - [Queue, System timeline, updates after ticks]
+      - [Command line and terminal app, System timeline, asks]
+      - [System timeline, Journals, reads what is new]
+      - [System timeline, Waiting causes, joins waits]
+```
+
+## Design
+
+### The log (`agentic/system_timeline.py`, new)
+
+`<agentic>/system-timeline.jsonl`. Each line is a whole record and the last line per `id` wins, so a period is
+appended open and appended again when it ends. Writes are under `system-timeline.lock`.
+
+| field | meaning |
+|---|---|
+| `schema` | `nw.system.v1` |
+| `id` | kind, subject and start; the same fact read twice gives the same id |
+| `kind`, `what` | see the table below |
+| `start`, `end` | `end` null while open; a change has `end = start` |
+| `why` | short text: a stop reason, limit kind, red sha, changed keys |
+| `machine`, `backend`, `project` | whichever applies, else null |
+| `refs` | work item ids the source names; nothing else of an item is copied |
+| `source` | `journal`, `events`, `usage_limits` or `sample` |
+
+| `kind` | `what` | source |
+|---|---|---|
+| `runner` | `up`, `draining`, `stopped` | `runner.jsonl`: `start`, `draining`, `stop`, `crash`; a silent restart through `history.RunnerDowns` |
+| `backend` | `limited` | `usage_limits.read_periods`, read when the file changes; a model's limit names the model in `why` |
+| `main` | `failing` (with `held`: merges are held) | `red_main` to `red_main_cleared` of one episode; `held` is the `red_main.hold_merges` setting when written |
+| `settings` | `changed`, `invalid` | `config_reloaded` (scope and key names, no values) and `config_load_failed`; both are changes |
+| `machine` | `up`, `down`, `draining`, `updating`, `off` | sample of the worker registry |
+| `slots` | `free`, `full` (with `in_use`, `limit`; subject `campaign` or `gate` and the machine) | sample |
+| `resource` | `low_disk`, `low_memory` (per machine) | sample |
+
+### Sampling
+
+Only the runner samples, at most once every 30 seconds. A sample reads files and kernel counters: no
+subprocess, no process scan, no connection to a worker.
+
+- **Machine:** from the registry record. `enabled: false` is `off`; draining with `update_pending` is
+  `updating`; other draining is `draining`; a `cooldown_until` in the future is `down`; else `up`.
+- **Slots:** campaign slots are the busy count and limit the tick already computes for `admission_blocked`,
+  now carried on the tick report whether or not anything is blocked. Gate slots are the local slot holders and,
+  per worker, its live job records, each against its limit. `full` is `in_use >= limit`. A new record starts
+  when `what`, `in_use` or `limit` changes.
+- **Low disk:** under 5 GiB or 5 percent free, by `statvfs` of the data dir and the temp dir locally, and the
+  registry's cached `info.free_bytes` for a worker.
+- **Low memory:** available under 10 percent of total, from `/proc/meminfo` locally and the cached
+  `info.capacity` for a worker (the Slurm numbers on a Slurm server, SPEC-0514).
+- A low state ends only when the value is 25 percent above its threshold, so it does not flap.
+- A value that cannot be read opens and closes nothing.
+- When the journal shows the runner stopped (or restarted silently), every open sampled period ends at that
+  time: the state while no runner watched is unknown.
+
+### Updating and filling in the past
+
+`sync(cfg, sample=None)` reads `runner.jsonl` and `events.jsonl` from the offsets kept in
+`system-timeline.state.json` (`readcache.fold_jsonl`, which starts over on a replaced or truncated file) and
+appends only records that are new or differ. The first call, with no offsets, fills in the past; reading again
+after a restart from 0 adds nothing twice.
+
+Past runner, limit, main and settings periods are filled in. Past `updating` periods come from the
+`worker_update_*` journal rows older than the first sample. Past slot counts, other machine states and low
+disk or memory were never recorded and are absent.
+
+`queue.run()` calls `sync` with a sample after each tick, beside the SPEC-0874 checks, also while draining. An
+error is journalled as `system_timeline_failed` and tried again next tick; it never fails the tick.
+
+### Bounds
+
+Above 20 MB the file is rewritten atomically under the lock: the last line per `id`, without periods that ended
+more than 90 days ago. While it is still above 15 MB the oldest ended `slots` records go first, then the
+oldest ended others. Open periods are always kept. Records that old are not filled in again. The reader folds
+the log with `readcache`, so it parses only new lines. `data_usage.py` counts the three new files.
+
+A runner that died without a journal row is handled at read time only: when no process holds the queue lease,
+the reader ends the open `up` period at the last journal row and shows `stopped` from there.
+
+### The reader
+
+`report(cfg, *, since=None, until=None, now=None, scope=None)`; the default window is the last 24 hours. It
+takes the segments of every campaign alive in the window from `waits` (a new public
+`waits.window_segments`, over the same cached computation as `project_report`) and returns:
+
+- `periods`: the records overlapping the window, each with `waiting_h` (all item waiting inside the period and
+  window) and `cost_h` (the part whose cause the period explains, else null).
+- `causes`: the window's waiting hours by cause, all projects.
+- `items`: `{campaign, project, cause, detail, hours}` for the campaigns of the caller's scope.
+- `gaps`: what could not be read.
+
+| period | waits counted in `cost_h` |
+|---|---|
+| `backend limited` (not one model) | `usage_limit` with that backend |
+| `runner draining`, `runner stopped` | `runner_restart`; `other` with `runner_not_running` |
+| `main failing` | `merge_held` with `red_base`, of that project |
+| `slots full`, campaign | `campaign_slot` |
+| `slots full`, gate; `machine` not `up` | `gate_slot` |
+
+Periods can overlap, so their `cost_h` values are not added up; `causes` is the total.
+
+### Command
+
+`nw system timeline [--since T] [--until T] [--json]` (`T` as `waits.parse_when` reads it). It runs `sync`
+without a sample, then `report`. Text output lists the periods by start (without `slots free` and `runner up`
+rows) with end, what, subject, why and cost, then the causes and the items. `--json` holds everything.
+
+Periods belong to no project, so every session reads them, also one without a project. `items` follows
+`cli_scope` (SPEC-0863): a session's own project, all for the conductor and non-agent callers, none when no
+scope can be resolved. The command never fails for want of a scope.
+
+### Map changes
+
+- `system-timeline.yaml` (new part): `System timeline`, in `History`, does "Keeps what state the system was
+  in, and what waited then", owns `src/nightwright/agentic/system_timeline.py`. The command module
+  `agentic/cli_system.py` is already placed by the command line part's `agentic/cli*.py`.
+- `_records.yaml`: a new record `System period` (where: system timeline file; fields: what and why, start and
+  end, "machine, backend or project") with the link `[Usage limit, System period, is shown as]`.
+
+## Alternatives considered
+
+- **Merge the journals at each read, with no log** — parses over 100 MB per cold read, and machine states and
+  slot counts stay lost.
+- **Have each writer also write the timeline** — the same fact written twice, which the idea rules out, and no
+  way to fill in the past.
+- **Keep it in `events.jsonl`** — backfilled and sampled rows would wake followers and grow the largest file.
+
+## Acceptance criteria
+
+- [ ] A runner journal with start, drain, stop, crash and a silent restart yields `up`, `draining` and
+  `stopped` periods with start, end and why.
+- [ ] A usage limit record yields one `backend limited` period that follows later changes of the record; a
+  red-main episode yields one `main failing` period with `held`; config rows yield `settings` changes.
+- [ ] Samples yield machine `up`, `down`, `draining`, `updating` and `off`, slot records with `in_use` and
+  `limit`, and low disk and memory periods with hysteresis; an unchanged sample appends nothing, two samples
+  within 30 seconds count once, and a sample starts no subprocess.
+- [ ] A runner stop ends the open sampled periods, and a dead runner shows as `stopped` when read.
+- [ ] The first update fills in the past, a second appends nothing, a re-read from the start adds no
+  duplicate, and a later update parses only the new journal lines.
+- [ ] An oversized log is compacted under the stated limits and keeps every open period.
+- [ ] The report gives each period `waiting_h` and `cost_h` by the table, and the causes of the window.
+- [ ] `nw system timeline` takes `--since`, `--until` and `--json`; a session scoped to one project, or to
+  none, gets all periods and only its own project's items.
+- [ ] The runner updates the timeline after each tick, and a failing update does not fail the tick.
+- [ ] The map holds the new part and record.
+
+## Test plan
+
+- **Automated tests:**
+  - `tests/test_system_timeline.py` (new, `pytestmark = pytest.mark.fast`), with fixture journals, registry and
+    campaigns in a temporary data dir: each source's periods; sampling, hysteresis, the 30 second limit and no
+    subprocess; runner stop and dead runner; backfill, idempotence and reading only new lines; compaction; the
+    join and its cost table; the command's options and project scope; the runner call and its failure.
+  - `tests/test_system_map.py`: the pinned list of records holds `System period`.
+  - `python3 tools/test_tiers.py --check` exits 0.
+- **Manual verification:** none.
+- **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and
+  `python3 tools/spec_lint.py` exit 0.
+
+## Rollout / migration
+
+No data moves. After the merge the runner reloads and its first tick fills in the past from the journals.
+Removing the two `system-timeline` data files makes the next update build them again, without the sampled
+periods.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
