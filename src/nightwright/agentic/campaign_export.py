@@ -109,7 +109,8 @@ NOTES = [
     "the campaign cap (the close allowance), 0 when there was none.",
     "reviewer_runs, reviewer_findings, reviewer_blocking, the *_per_reviewer_run ratios and "
     "first_review_must_fix / first_review_major (SPEC-0396) compare campaigns across profiles. "
-    "Only builtin reviewer personas are counted (not reviewers declared by users or projects); a "
+    "Counted are the builtin reviewer personas and the declared reviewers that the campaign's "
+    "review.set events record (SPEC-0966); a "
     "reviewer run counts only with a valid verdict; blocking is must_fix plus major. "
     "first_review_* counts reviewer findings before the first return to IMPLEMENTING after the "
     "first REVIEWING entry: it does not depend on how many fix rounds the profile allows, but "

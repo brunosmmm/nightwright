@@ -20,7 +20,6 @@ from __future__ import annotations
 import ast
 import re
 from datetime import datetime
-from . import review_set as RS
 
 SCHEMA = "nw.campaign.story.v1"
 # SPEC-0515: how a gate's infra outcome (`GateResult.infra`) reads next to the gate
@@ -48,6 +47,8 @@ TERMINAL = frozenset(PHASES["done"])
 # Equal to `campaign_export.FIX_REASONS` (a test pins it): a transition to IMPLEMENTING with
 # one of these reasons starts a new loop.
 FIX_REASONS = frozenset({"triage_fix", "review_fix"})
+# `personas.REVIEWER_PERSONAS`, kept here: this module imports only the standard library
+BUILTIN_REVIEWERS = ("conformance_reviewer", "test_reviewer", "adversarial_reviewer")
 SEVERITIES = ("must_fix", "major", "minor", "nit", "info")
 # Line categories: the TUI's SPEC-0246 filter groups, kept so `f` still means something.
 CATEGORIES = ("transitions", "runs", "gates", "findings", "notes")
@@ -151,7 +152,7 @@ def _reviewer_short(p) -> str:
 
 def is_reviewer(p, names=()) -> bool:
     """A builtin reviewer, or one of `names` (SPEC-0966: the campaign's recorded reviewers)."""
-    return p in RS.names() or p in names
+    return p in BUILTIN_REVIEWERS or p in names
 
 
 def raw_text(ev: dict, width: int = 60) -> str:
@@ -192,7 +193,8 @@ class _Builder:
         self.machine = machine                 # SPEC-0862: None with one machine
         self.campaign = campaign
         self.state = state or {}
-        self.reviewers = set(RS.names(self.state))
+        recorded = self.state.get("reviewer_names") if isinstance(self.state, dict) else None
+        self.reviewers = {*BUILTIN_REVIEWERS, *(recorded or [])}
         self.now = now
         self.loops: list[dict] = []
         self.group: dict | None = None

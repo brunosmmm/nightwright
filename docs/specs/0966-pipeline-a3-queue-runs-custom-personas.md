@@ -232,7 +232,8 @@ Run: `uv run pytest -q` on `tests/test_agentic_review_set.py`,
 `tests/test_agentic_declared_reviewers_integration.py`, `tests/test_agentic_reviewers.py` and
 `tests/test_agentic_review_triage.py` (the last two unedited): all passed.
 `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0. The affected
-tests were left to gating.
+tests were left to gating. `tests/test_campaign_timeline.py` was added to the run after the first
+gate failed on its standard-library import check, and passed.
 
 Below, `S` is `test_agentic_review_set.py`, `Q` is
 `test_agentic_declared_reviewers_queue_integration.py` and `D` is
@@ -247,7 +248,9 @@ Below, `S` is `test_agentic_review_set.py`, `Q` is
   Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them
 - AC5: Q::test_a_restart_adopts_the_open_declared_reviewer_run
 - AC6: Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them,
-  S::test_names_from_state_and_events_include_any_recorded_name
+  S::test_names_from_state_and_events_include_any_recorded_name,
+  `test_campaign_timeline.py::test_the_builder_starts_from_the_recorded_reviewers`,
+  `test_campaign_timeline.py::test_builtin_reviewers_match_the_persona_registry`
 - AC7: S::test_when_selects_with_paths_and_labels_as_and,
   S::test_failing_changed_files_selects_the_paths_reviewer_and_notes_it,
   S::test_a_set_without_a_required_reviewer_gets_the_conformance_reviewer,
@@ -280,6 +283,9 @@ As designed, with these details:
   from the delta prompt. This applies only to campaigns with a review set.
 - When the profile no longer resolves at harvest, or when the conductor's escalation reads the
   review findings, the recorded review set stands in for the profile.
+- `timeline.py` may import only the standard library, so it does not use `review_set.names`: it
+  keeps its own copy of the builtin reviewer names (a test compares it with the persona registry)
+  and adds the campaign's `reviewer_names` and the names of its `review.set` events.
 - `history.py`, `escalations.py` and the merge preview now pass the project root. The slot-count
   lookups (`slots_for` and the config check) still do not; they read no reviewers.
 

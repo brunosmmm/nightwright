@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from nightwright.agentic import campaign_export as CE
+from nightwright.agentic import personas as PS
 from nightwright.agentic import timeline as T
 
 pytestmark = pytest.mark.fast
@@ -272,6 +273,23 @@ def test_fix_loop_predicate_matches_the_export():
     assert T.FIX_REASONS == CE.FIX_REASONS
     assert T.is_fix_loop({"type": "transition", "to": "IMPLEMENTING", "reason": "review_fix"})
     assert not T.is_fix_loop({"type": "transition", "to": "IMPLEMENTING", "reason": "resumed"})
+
+
+def test_builtin_reviewers_match_the_persona_registry():
+    """SPEC-0966: the module's own copy (it may import only the standard library)."""
+    assert set(T.BUILTIN_REVIEWERS) == set(PS.REVIEWER_PERSONAS)
+    assert all(T.is_reviewer(p) for p in PS.REVIEWER_PERSONAS)
+    assert not T.is_reviewer("spec_reviewer") and not T.is_reviewer("board_check")
+    assert T.is_reviewer("board_check", {"board_check"})
+
+
+@pytest.mark.parametrize("state,recorded", [
+    ({"reviewer_names": ["board_check"]}, {"board_check"}), ({}, set()), (None, set()),
+    ("not a mapping", set()),
+])
+def test_the_builder_starts_from_the_recorded_reviewers(state, recorded):
+    builder = T._Builder("c", state, None)
+    assert builder.reviewers == {*PS.REVIEWER_PERSONAS, *recorded}
 
 
 def test_the_module_imports_only_the_standard_library():
