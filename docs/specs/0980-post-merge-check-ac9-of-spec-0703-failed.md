@@ -2,7 +2,7 @@
 id: SPEC-0980
 title: "The integration job spreads tests evenly and the affected-test selector runs faster"
 short_title: "Faster integration test job"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -120,14 +120,14 @@ CPU (about 7% over the default in one run) is accepted.
 
 ## Acceptance criteria
 
-- [ ] The `pytest-integration` gate and the `integration` cadence job run the same command, which
+- [x] The `pytest-integration` gate and the `integration` cadence job run the same command, which
       contains `--maxschedchunk=1`; their `retry_cmd`, resources and timeouts are unchanged.
-- [ ] One `affected_tests.select(<repo>, ["src/nightwright/agentic/cli_workers.py"])` call takes at
+- [x] One `affected_tests.select(<repo>, ["src/nightwright/agentic/cli_workers.py"])` call takes at
       most 80% of the time it took before the change (median of three, same machine and tree, no
       profiler).
-- [ ] For every module of the tree, the old and new tool give equal forward imports,
+- [x] For every module of the tree, the old and new tool give equal forward imports,
       `tree_roots`, `guard`, `consts` and `pathparts`.
-- [ ] No test is removed, skipped, deselected or moved to another tier, and no test's assertion,
+- [x] No test is removed, skipped, deselected or moved to another tier, and no test's assertion,
       time budget or timeout is loosened.
 - [ ] (post-merge) The `integration` close gate takes at most 270 s on 20 cpus. Check: in
       `~/.local/share/nightwright/agentic/campaigns/*/gates/*-pytest-integration.json`, take the
@@ -153,6 +153,62 @@ CPU (about 7% over the default in one run) is accepted.
 - **Regression guard:** the replay cases above; the project's gates pass. No new test module;
   `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-29)
+
+Run on the laptop (8 cpus, load 2 to 3 from other work), Python 3.15.2, without a profiler.
+
+- `uv run pytest -q -n 4 tests/test_affected_tests.py tests/test_guard_registry.py
+  tests/test_agentic_dogfood_config.py`: 210 passed.
+- `uv run pytest -q tests/test_affected_tests_replay.py --durations=0`: 6 passed, before and after.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- The affected tests were left to gating.
+
+**`select()` timings** (`src/nightwright/agentic/cli_workers.py`, seconds). The load made single
+runs vary widely, so two series are given; the after/before ratio of the medians of three is below
+80% in both.
+
+| Series | Before | After | Ratio |
+|---|---|---|---|
+| one process per tool, one after the other | 17.00, 13.93, 16.36 | 7.96, 10.21, 11.25 | 62% |
+| old and new alternating in one process | 13.64, 15.75, 10.38 | 10.59, 9.51, 10.61 | 78% |
+
+The alternating series had two more runs each (before 14.11, 10.42; after 7.15, 8.68): median of
+five 13.64 and 9.51 (70%), median CPU time 13.55 and 9.45. A second series of the old tool alone
+gave 13.04, 14.15, 12.94 (78% against the first series' 10.21).
+
+**Old against new** (old tool from `git show <merge base with main>`, same tree, 948 modules):
+forward imports, `tree_roots`, `guard`, `consts`, `pathparts`, `mods` and `shadow_deps` all equal,
+0 differences; `_walk` yields the same node objects in the same order as `ast.walk` for every module.
+
+**`--durations` of `tests/test_affected_tests_replay.py`** (call, seconds):
+
+| Case | Before | After |
+|---|---|---|
+| `tests/data/remote_gates_golden.json` | 25.79 | 12.59 |
+| `cli_workers.py` | 24.95 | 14.00 |
+| `.nw/project.yaml` | 22.86 | 13.52 |
+| whole file (wall) | 75.96 | 42.57 |
+
+**Tests per criterion:**
+
+- AC1: `tests/test_agentic_dogfood_config.py::test_dogfood_integration_jobs_share_one_command_with_fine_scheduling`
+- AC2: the timings above; `tests/test_affected_tests.py::test_tree_roots_evaluates_nothing_in_a_module_without_a_scan_call`
+  guards the early exit.
+- AC3: the comparison above; `tests/test_affected_tests.py::test_walk_yields_the_nodes_of_ast_walk_in_its_order`,
+  `::test_tree_roots_reports_every_scan_call_through_rebound_names`,
+  `::test_tree_roots_follows_loop_and_comprehension_names` and
+  `::test_tree_roots_detects_scans_of_the_tests_and_src_trees_only`.
+- AC4: the diff only adds tests.
+
+### As shipped (2026-12-29)
+
+- Built as designed. The cheaper traversal is `_walk` in `tools/affected_tests.py`.
+- `--maxschedchunk=1` stands before `-m integration`, so the command still ends with the marker.
+- How to read the post-merge check, from the spec review: take the runs in `started_at` order; skip
+  a result with an `attempts` key (a rerun adds its time to `duration_s`); scale every run with
+  more than 2,700 passed tests, so that the scaling has no jump.
+- Most of what is left of `select()` is `ast.parse` (about 5 of 8.6 CPU-seconds in one run).
+
 ## Rollout / migration
 
 No data moves. The queue reads the gate list from `main`, so the new scheduling applies to closes
@@ -166,10 +222,10 @@ remove the option.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

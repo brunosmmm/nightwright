@@ -133,6 +133,21 @@ def test_dogfood_cadence_declares_the_five_heavy_jobs():
     assert '-m "not (integration or tui or remote or perf)"' in retry and "{failing}" in retry
 
 
+def test_dogfood_integration_jobs_share_one_command_with_fine_scheduling():
+    """SPEC-0980: the close gate and the cadence job hand tests out one at a time; a rerun is
+    serial and has no scheduling option."""
+    doc = P.load_project_config(ROOT / ".nw" / "project.yaml")
+    gate = {g["name"]: g for g in doc["gates"]}["pytest-integration"]
+    job = {j["name"]: j for j in doc["cadence"]}["integration"]
+    assert gate["cmd"] == job["cmd"]
+    assert "--maxschedchunk=1 " in gate["cmd"] and gate["cmd"].endswith("-m integration")
+    for j in (gate, job):
+        assert j["retry_cmd"] == "uv run pytest -q -n 0 -m integration {failing}"
+        assert j["timeout_s"] == 2400
+    assert (gate["resources"]["cpus"], gate["resources"]["mem"]) == (20, "10G")
+    assert (job["resources"]["cpus"], job["resources"]["mem"]) == (24, "12G")
+
+
 def test_dogfood_pytest_gates_size_xdist_from_their_allocation():
     """SPEC-0509: no fixed `-n 2` / `-n 4`: xdist workers come from NW_GATE_CPUS, and nothing
     sizes from the machine."""

@@ -202,6 +202,23 @@ def _scan(repo):
     return mods, shadowed
 
 
+def _walk(tree):
+    """The nodes of `tree` as a list, in `ast.walk` order, without its generator chain
+    (SPEC-0980: the walk is most of an `Index`)."""
+    nodes = [tree]
+    push, node_type = nodes.append, ast.AST
+    for node in nodes:                      # read while it grows: breadth-first
+        for field in node._fields:
+            value = getattr(node, field, None)
+            if isinstance(value, node_type):
+                push(value)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, node_type):
+                        push(item)
+    return nodes
+
+
 def _parse(repo, rel):
     try:
         return ast.parse((Path(repo) / rel).read_text(encoding="utf-8"), filename=rel)
@@ -338,9 +355,15 @@ def _tree_roots(rel, nodes):
     `os.listdir(` on one). Only a scan of exactly such a root counts; a scan of a subdirectory or
     of a `tmp_path` is not a tree scan."""
     nodes = list(nodes or ())
+    names = _SCAN_ATTRS + _SCAN_OS
+    scans = [n for n in nodes if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute) and n.func.attr in names]
+    if not scans:                           # SPEC-0980: nothing to resolve, skip the passes
+        return set()
+    binds = [n for n in nodes if isinstance(n, (ast.Assign, ast.For, ast.comprehension))]
     env = {}
     for _ in range(4):                      # names bound from other names: a small fixed point
-        for n in nodes:
+        for n in binds:
             if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
                 got = _eval_paths(n.value, env, rel)
                 if got:
@@ -350,9 +373,7 @@ def _tree_roots(rel, nodes):
                 if got:
                     env[n.target.id] = got
     roots = set()
-    for n in nodes:
-        if not isinstance(n, ast.Call):
-            continue
+    for n in scans:
         f = n.func
         target = None
         if isinstance(f, ast.Attribute) and f.attr in _SCAN_ATTRS:
@@ -414,7 +435,7 @@ class Index:
         self.info = {}
         for name, rel in self.mods.items():
             tree = _parse(repo, rel)
-            nodes = list(ast.walk(tree)) if tree is not None else None   # one walk, two uses
+            nodes = _walk(tree) if tree is not None else None   # one walk, two uses
             deps = _imports(repo, rel, name, self.mods, tree, nodes)
             self.forward[name] = deps
             for dep in deps:

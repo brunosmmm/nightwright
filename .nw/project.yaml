@@ -137,8 +137,10 @@ gates:
     when: close
     parallel: suites
     paths: *code-paths
+    # SPEC-0980: xdist hands tests out one at a time, so slow neighbors in one file do not pile up
+    # on one worker. Measured 2026-12-29, same tree, 16 cpus: 261 s against 322 s by default.
     cmd: &integration-cmd >-
-      uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} > 5 ? ${NW_GATE_CPUS:-5} - 1 : 4 )) -m integration
+      uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} > 5 ? ${NW_GATE_CPUS:-5} - 1 : 4 )) --maxschedchunk=1 -m integration
     retry_cmd: &integration-retry uv run pytest -q -n 0 -m integration {failing}
     results: {format: pytest}
     timeout_s: 2400

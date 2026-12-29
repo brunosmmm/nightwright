@@ -3,6 +3,7 @@ loop and close gates.
 
 Every case builds a small temp git repo shaped like nightwright (src/nightwright + tests), branches off main,
 changes files, and checks the selection (or the full-suite fallback)."""
+import ast
 import importlib.util
 import json
 import subprocess
@@ -891,6 +892,49 @@ def test_tree_roots_detects_scans_of_the_tests_and_src_trees_only(grepo):
     assert roots["tests/test_tmp_glob.py"] == set()           # tmp_path is not the tree
     assert roots["tests/test_sub_glob.py"] == set()           # a subdirectory is not a root
     assert roots["tests/test_base.py"] == set()
+
+
+def _roots(source):
+    return AT._tree_roots("tests/test_x.py", AT._walk(ast.parse(source)))
+
+
+@pytest.mark.parametrize("scan", ["SRC.glob('*.py')", "SRC.rglob('*.py')", "SRC.iterdir()",
+                                  "os.walk(SRC)", "os.scandir(SRC)", "os.listdir(SRC)"])
+def test_tree_roots_reports_every_scan_call_through_rebound_names(scan):
+    """SPEC-0980: the early exit and the binding-only passes drop no scan. `SRC` is bound from a
+    name that is assigned further down, so it takes a second pass."""
+    source = ("import os\nfrom pathlib import Path\n"
+              "if True:\n    pass\n"
+              f"def f():\n    return list({scan})\n"
+              "SRC = BASE / 'src' / 'nightwright'\n"
+              "BASE = Path(__file__).parents[1]\n")
+    assert _roots(source) == {"src/nightwright"}
+
+
+@pytest.mark.parametrize("loop", ["for d in ('src', 'tests'):\n    list((ROOT / d).rglob('*.py'))\n",
+                                  "F = [p for d in ('src', 'tests') for p in (ROOT / d).rglob('*')]\n"])
+def test_tree_roots_follows_loop_and_comprehension_names(loop):
+    source = "from pathlib import Path\nROOT = Path(__file__).parents[1]\n" + loop
+    assert _roots(source) == {"src", "tests"}
+
+
+def test_tree_roots_evaluates_nothing_in_a_module_without_a_scan_call(monkeypatch):
+    def fail(*_args):
+        raise AssertionError("a module with no scan call was evaluated")
+    monkeypatch.setattr(AT, "_eval_paths", fail)
+    source = ("from pathlib import Path\nROOT = Path(__file__).parents[1]\n"
+              "for d in ('src',):\n    x = ROOT / d\nwalk(ROOT)\n")     # a bare name is no scan
+    assert _roots(source) == set()
+    assert _roots("") == set()
+
+
+@pytest.mark.parametrize("source", [
+    "", (ROOT / "tools" / "affected_tests.py").read_text(),
+    "d = {**a, 'k': 1}\ndef f(a, /, b=1, *c, d, e=2, **g) -> int:\n    global x\n"
+    "match d:\n    case {'k': 1, **rest} if rest: pass\n    case [_, *_]: pass\n"])
+def test_walk_yields_the_nodes_of_ast_walk_in_its_order(source):
+    tree = ast.parse(source)
+    assert [id(n) for n in AT._walk(tree)] == [id(n) for n in ast.walk(tree)]
 
 
 def test_guards_flag_adds_every_guard_to_a_docs_only_selection(grepo):
