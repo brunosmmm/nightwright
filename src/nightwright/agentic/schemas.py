@@ -207,6 +207,7 @@ RUNNER_KINDS = {"start": ("pid", "argv", "interval_s"),
                 "ordering_scout": ("project", "asked", "files", "needs", "cost_usd", "status",
                                    "error"),                      # SPEC-0757
                 "ordering_scout_failed": ("error",),
+                "suggest_sort": ("candidate", "project", "cost_usd", "status", "error"),
                 "suggest_check": ("candidate", "project", "verdict", "cost_usd", "status",
                                   "error"),                        # SPEC-0829
                 "suggest_failed": ("error",),

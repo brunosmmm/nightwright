@@ -827,6 +827,60 @@ def check(cfg, settings: dict, kind: str, cand: dict, base: C.Base, now=None) ->
     return out
 
 
+def sort_one(cfg, settings: dict, kind: str, cand: dict, now=None) -> dict:
+    """SPEC-0896: one sort run of the idea `cand`, in an empty folder; `idea_sort` reads the
+    answer. `status` is `ok`, `failed` (not tried again today) or `limit` (no call, or a usage
+    limit stopped it: not counted, not stored)."""
+    from . import idea_sort as IS
+    now = now or _now()
+    today = now.date().isoformat()
+    out = {"candidate": cand["idea_id"], "project": cand["project"], "cost_usd": None,
+           "status": "limit", "error": None}
+    req, cost, limited = None, None, False
+    try:
+        prompt, shown = IS.ask(cfg, cand)
+        run_id = f"{today}-{os.getpid()}-{secrets.token_hex(4)}"
+        run_dir = Path(cfg["data_dir"]) / C.RUNS / run_id
+        (run_dir / "empty").mkdir(parents=True, exist_ok=True)
+        req = C.request(cfg, settings, run_dir, run_dir / "empty", prompt, IS.ANSWER)
+        req = dataclasses.replace(req, system_append=IS.SYSTEM,
+                                  backend=os.environ.get("NW_AGENTIC_RUNNER") or kind)
+    except Exception as e:                      # noqa: BLE001 — no call was made
+        out["error"] = f"{type(e).__name__}: {e}"
+    if req is not None and not M.reserve(cfg, LOCK, load, _save, settings["call_usd"],
+                                         settings["daily_usd"], today):
+        return out
+    if req is not None:
+        try:
+            result = R.select_runner(cfg, runner=kind).run(req)
+            cost = result.cost_usd
+            UL.note_run(cfg, result)
+            limited = result.is_error and bool(
+                PG._is_claude_limit(result) or UL.model_of(UL._message(result)[0]))
+            if not limited:
+                if result.timed_out or result.is_error or not result.verdict_ok:
+                    why = ("timed out" if result.timed_out else "failed" if result.is_error
+                           else "returned an answer that does not match the schema")
+                    raise ValueError(f"the sort run {why} (see {req.run_dir})")
+                values, why = IS.judge(result.verdict, shown)
+                IS.note(cfg, cand, values, why, shown, run=req.run_dir.name,
+                        model=settings["model"])
+        except Exception as e:                  # noqa: BLE001 — a failed run proposes nothing
+            out["error"] = f"{type(e).__name__}: {e}"
+    if req is not None:
+        with M.flock(cfg, LOCK):
+            doc = load(cfg)
+            M.settle(doc, settings["call_usd"], cost, today)
+            _save(cfg, doc)
+    out["cost_usd"] = cost
+    if not limited:
+        out["status"] = "failed" if out["error"] else "ok"
+        if out["error"]:
+            IS.failed(cfg, cand["idea_id"], today)
+    Q.journal(cfg, "suggest_sort", **out)
+    return out
+
+
 def check_next(cfg, now=None) -> dict | None:
     """Gather the candidates and check the first that could enter the list; None when there is
     nothing to check or the system is busy again."""
@@ -852,6 +906,11 @@ def check_next(cfg, now=None) -> dict | None:
     if care is None:
         return check(cfg, settings, kinds[cand["project"]], cand, bases[cand["project"]], now)
     cand, base, kind = care
+    if cand.get("sort"):
+        result = sort_one(cfg, settings, kind, cand, now)
+        if result["status"] != "limit":
+            IC.count_sort(cfg, today)
+        return result
     result = check(cfg, settings, kind, cand, base, now)
     if result["status"] != "limit":
         IC.count_check(cfg, today)

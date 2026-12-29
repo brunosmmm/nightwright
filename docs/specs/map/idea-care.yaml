@@ -1,8 +1,9 @@
 name: Idea care
-does: Keeps open ideas checked, and records what nw did to them
+does: Keeps open ideas checked and sorted, and records what nw did
 in: Queue
 uses:
   Ideas and specs: marks and closes
 owns:
   - src/nightwright/agentic/idea_care.py
   - src/nightwright/agentic/cli_idea_care.py
+  - src/nightwright/agentic/idea_sort.py

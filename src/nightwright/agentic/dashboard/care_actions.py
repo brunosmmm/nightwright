@@ -45,7 +45,7 @@ def _plan(cfg, iid, form) -> tuple[dict, dict, str, list[str]]:
     """`(closed or asked entry, what the token is bound to, summary, effects)`, or a 409.
     Writes nothing."""
     try:
-        listed = IC.view(cfg)["closed" if form == "undo" else "asks"]
+        listed = IC.view(cfg, proposals=False)["closed" if form == "undo" else "asks"]
         entry = next((e for e in listed if e["idea"] == iid), None)
         if entry is None:
             raise IA._refused(f"{iid} is not on the list of ideas nw closed" if form == "undo"

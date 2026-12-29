@@ -141,7 +141,7 @@ def _care_lists(cfg) -> dict | None:
     be read. Reads afresh, so it is called before the board is loaded."""
     from .. import idea_care as IC
     try:
-        found = IC.view(cfg)
+        found = IC.view(cfg, proposals=False)
         return {key: {e["idea"]: e for e in found[key]} for key in ("closed", "asks")}
     except (Exception, SystemExit) as e:        # noqa: BLE001 - the page still serves
         log.warning("dashboard idea care unavailable: %s: %s", type(e).__name__, e)

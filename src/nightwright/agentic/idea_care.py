@@ -1,7 +1,7 @@
 """SPEC-0885: keep the open ideas sorted and clean. A rule pass without an agent marks, flags and
 closes ideas when a project's base moves; the agent check is that of SPEC-0829 (`suggest`), which
-asks here what else to check and reports every stored check back. Everything nw does on an idea is
-recorded on it by this module. State: `<data_dir>/idea_care.json`."""
+asks here what else to check or sort (`idea_sort`, SPEC-0896) and reports every stored check back.
+Everything nw does on an idea is recorded on it by this module. State: `<data_dir>/idea_care.json`."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from .. import postmerge as PM
 from .. import spec_scope as SS
 from .. import specmeta as SM
 from .. import specs as SP
+from ..rules import INTERNAL_PROJECT
 from . import followups as FU
 from . import gitops as git
 from . import metered as M
@@ -34,7 +35,8 @@ SCHEMA = "nw.idea_care.v1"
 LIST_SCHEMA = "nw.idea_care.list.v1"
 STORE = "idea_care.json"
 LOCK = "idea_care.lock"
-DEFAULTS = {"enabled": True, "auto_close": True, "daily_checks": 20}
+DEFAULTS = {"enabled": True, "auto_close": True, "daily_checks": 20,
+            "daily_sorts": 10}
 EVERY_S = 60
 
 BY_NW = "nw, not a person:"
@@ -77,7 +79,8 @@ def settings_for(cfg) -> tuple[dict, list[str]]:
 
         for key, what, ok in (("enabled", "true or false", flag),
                               ("auto_close", "true or false", flag),
-                              ("daily_checks", "a whole number of 0 or more", count)):
+                              ("daily_checks", "a whole number of 0 or more", count),
+                              ("daily_sorts", "a whole number of 0 or more", count)):
             if key not in raw:
                 continue
             if ok(raw[key]):
@@ -91,7 +94,8 @@ def settings_for(cfg) -> tuple[dict, list[str]]:
 
 def _empty() -> dict:
     return {"schema": SCHEMA, "bases": {}, "marks": {}, "flags": {}, "offers": {},
-            "day": {"date": "", "checks": 0}, "ideas": ""}
+            "day": {"date": "", "checks": 0, "sorts": 0}, "ideas": "",
+            "proposals": {}, "sorted": {}}
 
 
 def store_path(cfg) -> Path:
@@ -107,6 +111,9 @@ def load(cfg) -> dict:
                 isinstance(doc.get(k), dict)
                 for k in ("bases", "marks", "flags", "offers", "day"))):
             raise ValueError(f"not an {SCHEMA} store")
+        for key in ("proposals", "sorted"):     # SPEC-0896: an older store has neither
+            if not isinstance(doc.setdefault(key, {}), dict):
+                raise ValueError(f"not an {SCHEMA} store")
     except FileNotFoundError:
         return _empty()
     except (OSError, ValueError, RecursionError) as e:
@@ -221,19 +228,24 @@ def _head(cfg, project: str) -> str | None:
         return None
 
 
-def _entry(action: str, *, by: str, reason: str, evidence, project: str, sha, person=False) -> str:
-    lines = [f"{BY_WORD if person else BY_NW} {action}.",
+def _entry(action: str, *, by: str, reason: str, evidence, project: str, sha, person=False,
+           trailer=None) -> str:
+    """`trailer`: the two lines of `who`, for what nw did at a person's word."""
+    lines = [f"{BY_WORD if person or trailer else BY_NW} {action}.",
              f"By: {by}",
              f"Reason: {_clean(reason) or 'none'}",
              f"Evidence: {'; '.join(evidence) or 'none'}",
              f"Checked against: {f'{project} {sha}' if sha else 'none'}"]
     if person:
         lines += ["Decided by: a person", "Carried out by: nw"]
+    if trailer:
+        lines.append(trailer)
     return "\n".join(lines)
 
 
 def record(cfg, iid: str, action: str, *, by: str, reason: str = "", evidence=(), sha=None,
-           closed_from=None, checked=None, person=False, pin=None, care=True, log=True) -> None:
+           closed_from=None, checked=None, person=False, pin=None, care=True, log=True,
+           trailer=None) -> None:
     """Write one automatic change or check on the idea: the Log entry and the fields of §3.
     `closed_from` (the previous state) marks a close; `checked` (the class) a check; `care=False`
     keeps `:NW_CARE:`; `log=False` when the close already wrote the entry."""
@@ -251,7 +263,7 @@ def record(cfg, iid: str, action: str, *, by: str, reason: str = "", evidence=()
             OW.set_property(cfg, task, "NW_KEEP", "yes", touch=False)
         if log:
             EX.append_log(cfg, iid, _entry(action, by=by, reason=reason, evidence=evidence,
-                                           project=project, sha=sha, person=person),
+                                           project=project, sha=sha, person=person, trailer=trailer),
                           incubate=False, touch=False, task=_find(cfg, iid, pin))
         date, joined = _today(), "; ".join(evidence) or "none"
         fields = {}
@@ -266,7 +278,8 @@ def record(cfg, iid: str, action: str, *, by: str, reason: str = "", evidence=()
 
 
 def close(cfg, iid: str, outcome: str, *, by: str, action: str, why: str, reason: str = "",
-          evidence=(), sha=None, person=False, checked=None, folded_into=None) -> None:
+          evidence=(), sha=None, person=False, checked=None, folded_into=None,
+          trailer=None) -> None:
     """A close by nw: one Log entry, `CLOSE_REASON`, `:NW_CARE:` and `:NW_CLOSED:`."""
     with OW.org_write_lock(cfg):
         task = _find(cfg, iid)
@@ -276,7 +289,7 @@ def close(cfg, iid: str, outcome: str, *, by: str, action: str, why: str, reason
         sha = (sha or (_head(cfg, project) if project else None) or "")[:8] or None
         evidence = [_clean(e) for e in evidence if _clean(e)]
         note = _entry(action, by=by, reason=reason or why, evidence=evidence, project=project,
-                      sha=sha, person=person)
+                      sha=sha, person=person, trailer=trailer)
         EX.close_idea(cfg, iid, outcome, reason=f"Closed by nw on {_today()}: {why}",
                       folded_into=folded_into, note=note)
         previous = "IDEA" if closes(cfg, task.state) else task.state      # a retried close
@@ -692,6 +705,8 @@ def _prune(cfg) -> None:
         doc["offers"] = {i: o for i, o in doc["offers"].items() if i in ideas
                          and o["text"] == _text_hash(ideas[i],
                                                      EX.idea_summary_text(cfg, ideas[i]))}
+    from . import idea_sort as IS
+    IS.prune(cfg)
 
 
 def run_rules(cfg) -> None:
@@ -729,7 +744,9 @@ def run_rules(cfg) -> None:
         with _edit(cfg) as now:
             now["bases"][project] = base.sha
     if ran or edited:
+        from . import idea_sort as IS
         _prune(cfg)
+        failed = not _attempt(cfg, IS.rule_step, cfg) or failed
     if not failed:
         with _edit(cfg) as now:
             now["ideas"] = signature
@@ -776,16 +793,18 @@ def _candidate(cfg, iid: str, task, project: str, specs: dict) -> dict:
 
 
 def next_candidate(cfg, cands: list, checks: dict, now: dt.datetime) -> tuple | None:
-    """`(candidate, base, runner kind)` of the next idea to check for care, or None. `cands` and
-    `checks` are those of `suggest`."""
+    """`(candidate, base, runner kind)` of the next idea to check or sort for care, or None:
+    marked ideas, then ideas to sort (a `sort` candidate, which needs no base), then the other care
+    checks. `cands` and `checks` are those of `suggest`."""
     from . import suggest as S
     settings, _problems = settings_for(cfg)
     if not settings["enabled"]:
         return None
     doc = load(cfg)
     today = now.date().isoformat()
-    day = doc["day"]
-    if (day.get("checks", 0) if day.get("date") == today else 0) >= settings["daily_checks"]:
+    checking = _used(doc, today, "checks") < settings["daily_checks"]
+    sorting = _used(doc, today, "sorts") < settings["daily_sorts"]
+    if not (checking or sorting):
         return None
     campaigns = store.list_campaigns(cfg, include_terminal=True)
     allowed = S.suggested_projects(S.settings_for(cfg)[0], campaigns, now)
@@ -809,7 +828,10 @@ def next_candidate(cfg, cands: list, checks: dict, now: dt.datetime) -> tuple | 
     live_ideas = {(st.get("idea") or {}).get("id") for st in live}
     live_specs = {st.get("spec_id") for st in live if st.get("spec_id")}
     rows = []
-    for task in _open_ideas(cfg):
+    if sorting:
+        from . import idea_sort as IS
+        rows += IS.candidates(cfg, doc, allowed, today)
+    for task in _open_ideas(cfg) if checking else ():
         iid, project = _iid(task), SS.idea_project(task)
         if project not in allowed or IO.class_of(
                 task.properties.get(IO.PROPERTY)) in CHECK_CLASSES:
@@ -827,28 +849,44 @@ def next_candidate(cfg, cands: list, checks: dict, now: dt.datetime) -> tuple | 
         mark = doc["marks"].get(iid)
         at, check, checked_as = max(found, key=lambda f: f[0]) if found else ("", None, None)
         if mark and not (at and not _newer(mark, at)):
-            rank = (0, mark["at"])
+            rank = (0, 0, mark["at"])
         elif not found:
             created = S._CREATED_RE.search(str(task.properties.get("CREATED") or ""))
-            rank = (1, created.group(0) if created else "9999")
+            rank = (2, 1, created.group(0) if created else "9999")
         else:
             here = base_of(project)
             if here is None or (checked_as and S.fresh(check, checked_as, here[0])):
                 continue
             # a check newer than the mark covers it; no longer fresh, the mark still counts
-            rank = (0, mark["at"]) if mark else (2, at)
+            rank = (0, 0, mark["at"]) if mark else (2, 2, at)
         rows.append((rank, iid, cand))
     for _rank, _id, cand in sorted(rows, key=lambda r: r[:2]):
-        if here := base_of(cand["project"]):
+        if cand.get("sort"):
+            if kind := S._runner(cfg, cand["project"] or INTERNAL_PROJECT)[0]:
+                return cand, None, kind
+        elif here := base_of(cand["project"]):
             return cand, *here
     return None
 
 
-def count_check(cfg, today: str) -> None:
+def _used(doc: dict, today: str, key: str) -> int:
+    day = doc["day"]
+    return day.get(key, 0) if day.get("date") == today else 0
+
+
+def _count(cfg, today: str, key: str) -> None:
     with _edit(cfg) as doc:
-        day = doc["day"]
-        doc["day"] = {"date": today,
-                      "checks": (day.get("checks", 0) if day.get("date") == today else 0) + 1}
+        doc["day"] = {"date": today, "checks": _used(doc, today, "checks"),
+                      "sorts": _used(doc, today, "sorts")}
+        doc["day"][key] += 1
+
+
+def count_check(cfg, today: str) -> None:
+    _count(cfg, today, "checks")
+
+
+def count_sort(cfg, today: str) -> None:
+    _count(cfg, today, "sorts")
 
 
 def note_check(cfg, cand: dict, stored: dict, base: C.Base, *, run: str, model: str) -> None:
@@ -924,8 +962,9 @@ def _apply(cfg, settings: dict, iid: str, row: dict, heading, summary: str, base
 
 # ---- the command (§7) -------------------------------------------------------------------------
 
-def view(cfg, project: str | None = None) -> dict:
-    """What `nw idea care` lists. Reads only."""
+def view(cfg, project: str | None = None, *, proposals: bool = True) -> dict:
+    """What `nw idea care` lists. Reads only. `proposals=False` skips checking them, for a caller
+    that reads only the rest."""
     settings, problems = settings_for(cfg)
     try:
         doc = load(cfg)
@@ -965,8 +1004,10 @@ def view(cfg, project: str | None = None) -> dict:
                 grouped.update(ref.split(", "))
             flags.append({"idea": iid, "kind": kind, "reference": ref,
                           "title": open_[iid].heading})
+    from . import idea_sort as IS
     day = doc["day"]
-    return {"schema": LIST_SCHEMA, "closed": sorted(closed, key=lambda c: (c["date"], c["idea"])),
+    return {"schema": LIST_SCHEMA, "proposals": IS.listing(cfg, doc["proposals"], set(open_)) if proposals else [],
+            "closed": sorted(closed, key=lambda c: (c["date"], c["idea"])),
             "asks": asks,
             "flags": flags,
             "marked": sum(iid in open_ for iid in doc["marks"]),
@@ -993,7 +1034,7 @@ def ask_class(verdict: str) -> str:
 def undo(cfg, iid: str, *, decided_by: str | None = None, env=None) -> str:
     """Reopen an idea of the closed list to its previous state; returns that state."""
     iid = iid.strip().upper()
-    if all(row["idea"] != iid for row in view(cfg)["closed"]):
+    if all(row["idea"] != iid for row in view(cfg, proposals=False)["closed"]):
         raise ValueError(f"{iid} is not on the list of ideas nw closed; see `nw idea care`")
     _agent, lines = who(cfg, decided_by, env)
     with OW.org_write_lock(cfg):
@@ -1001,12 +1042,15 @@ def undo(cfg, iid: str, *, decided_by: str | None = None, env=None) -> str:
         if task is None:
             raise ValueError(f"{iid}: no single idea with this id")
         previous = task.properties["NW_CLOSED"].split(" | ", 4)[3]
+        care = task.properties.get("NW_CARE") or ""
         if previous in _active(cfg):
             EX.reopen_idea(cfg, iid, previous)
         else:
             EX.set_idea_state(cfg, iid, "EXPORTED" if previous == "EXPORTED" else "IDEA")
         for name in ("NW_CLOSED", "CLOSE_REASON"):
             OW.clear_property(cfg, _find(cfg, iid), name)
+        from . import idea_sort as IS
+        IS.undone(cfg, iid, care)
         OW.set_property(cfg, _find(cfg, iid), "NW_KEEP", "yes")
         EX.append_log(cfg, iid, f"{BY_WORD} Undone: reopened.\n{lines}", incubate=False)
     return previous

@@ -539,7 +539,7 @@ def complete_idea_id(ctx, param, incomplete):
 def complete_nw_closed_id(ctx, param, incomplete):
     """The ideas `nw idea care undo` takes: those on nw's closed list (SPEC-0885)."""
     from .agentic import idea_care
-    rows = idea_care.view(_cfg_from_ctx(ctx))["closed"]
+    rows = idea_care.view(_cfg_from_ctx(ctx), proposals=False)["closed"]
     return _items([r["idea"] for r in rows], incomplete,
                   helps={r["idea"]: r["title"] for r in rows})
 

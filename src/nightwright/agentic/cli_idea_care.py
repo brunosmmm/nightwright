@@ -1,4 +1,5 @@
-"""`nw idea care` (SPEC-0885): what nw closed, what it asks about, undo and keep."""
+"""`nw idea care` (SPEC-0885, SPEC-0896): what nw closed, asks about and proposes; undo, keep,
+accept and reject."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ def _print(text: str) -> None:
 @click.option("--json", "as_json", is_flag=True, help="machine-readable output")
 @click.pass_context
 def care_group(ctx, project, as_json):
-    """List the ideas nw closed, the ones it asks about and its flags."""
+    """List the ideas nw closed, the ones it asks about, its proposals and its flags."""
     if ctx.invoked_subcommand:
         return
     from . import idea_care as IC
@@ -36,6 +37,11 @@ def care_group(ctx, project, as_json):
     for row in doc["asks"]:
         _print(f"  {row['idea']}  {row['class'].replace('_', ' ')}  {row['title']}\n"
                    f"    {row['evidence']}\n    {row['close']}\n    {row['keep']}")
+    _print("Proposals:" if doc["proposals"] else "Proposals: none")
+    for row in doc["proposals"]:
+        value = f"{row['value']} {row['value_title']}".rstrip()
+        _print(f"  {row['idea']}  {row['kind']}: {value}  ({row['title']})\n"
+                   f"    {row['why']} · by {row['by']}\n    {row['accept']}\n    {row['reject']}")
     _print("Flags:" if doc["flags"] else "Flags: none")
     for row in doc["flags"]:
         if row["kind"] == "duplicate":
@@ -74,3 +80,22 @@ def keep_cmd(cfg, idea_id, decided_by):
     except ValueError as e:
         raise click.ClickException(str(e))
     _print(f"{idea_id.upper()} is kept")
+
+
+def _proposal_command(name: str, text: str, said: str):
+    @care_group.command(name, help=text)
+    @click.argument("idea_id", shell_complete=C.complete_idea_id)
+    @click.argument("kind", type=click.Choice(("project", "epic", "duplicate")))
+    @click.option("--decided-by", default=None, help="who decided, when someone else carries it out")
+    @click.pass_obj
+    def command(cfg, idea_id, kind, decided_by):
+        from . import idea_sort as IS
+        try:
+            done = getattr(IS, name)(cfg, idea_id, kind, decided_by=decided_by)
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        _print(f"{idea_id.upper()}: {said}{done}")
+
+
+_proposal_command("accept", "Apply a proposal: set the project or epic, or close a duplicate.", "")
+_proposal_command("reject", "Reject a proposal; nw does not make it again.", "rejected ")

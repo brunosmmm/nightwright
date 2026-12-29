@@ -190,6 +190,7 @@ def test_no_check_past_the_daily_limit_or_with_a_bad_setting(env, off):
 
 
 def test_failed_check_is_not_retried_that_day(env):
+    env.cfg["agentic"]["idea_care"] = {"daily_sorts": 0}    # SPEC-0896: no sort runs after it
     env.answers(answer(timed_out=True, cost_usd=None), answer(evidence=""))
     make_idle(env.cfg)
     assert tick(env) and tick(env)

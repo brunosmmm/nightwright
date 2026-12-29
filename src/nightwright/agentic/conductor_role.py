@@ -245,7 +245,7 @@ GUARDED = _paths("""
     idea: normalize-logs normalize-questions priority project publish questions reopen retitle
     idea: spec-link state summary tags workstream
     idea ext: clear set
-    idea care: keep undo
+    idea care: accept keep reject undo
     ideas: backfill-origin export group-followups
     links: repair restore
     mailbox: send follow

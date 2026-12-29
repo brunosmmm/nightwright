@@ -51,6 +51,7 @@ def commit(repo, files, message="change"):
 def env(tmp_path, entries=()):
     repo, cfg = make_env(tmp_path, entries)
     cfg["org_idea_keywords"] += ["EXPORTED", "SHIPPED"]
+    cfg["agentic"]["idea_care"] = {"daily_sorts": 0}   # care checks only; sorting: test_idea_sort
     commit(repo, {"src/pkg/thing.py": f"import os\n{QUOTE}\n    return os\n"})
     return repo, cfg
 
@@ -268,7 +269,7 @@ def test_duplicate_and_spec_done_flags(tmp_path):
 def test_settings_store_and_tick(tmp_path):
     _repo, cfg = env(tmp_path)
     iid = idea(cfg, "done", origin=IO.review_leftover("aaa"), summary="- [x] one")
-    assert IC.settings_for(cfg) == (IC.DEFAULTS, [])
+    assert IC.settings_for({"agentic": {}}) == (IC.DEFAULTS, [])
     for bad in ("x", {"enabled": "yes"}, {"daily_checks": -1}, {"auto_close": 1}):
         cfg["agentic"]["idea_care"] = bad
         settings, problems = IC.settings_for(cfg)
@@ -456,11 +457,11 @@ def test_candidate_order_limit_and_freshness(tmp_path):
         checks[iid] = {"failed": now().date().isoformat()}          # not retried the same day
     assert order == [lapsed, marked_old, marked_new, unchecked_older, unchecked, stale_older,
                      stale]
-    cfg["agentic"]["idea_care"] = {"daily_checks": 1}
+    cfg["agentic"]["idea_care"] = {"daily_checks": 1, "daily_sorts": 0}
     assert IC.next_candidate(cfg, [], {}, now())
     IC.count_check(cfg, now().date().isoformat())
     assert IC.next_candidate(cfg, [], {}, now()) is None
-    cfg["agentic"]["idea_care"] = {"daily_checks": 0}
+    cfg["agentic"]["idea_care"] = {"daily_checks": 0, "daily_sorts": 0}
     assert IC.next_candidate(cfg, [], {}, now()) is None
 
 

@@ -2,7 +2,7 @@
 id: SPEC-0896
 title: "Propose project, epic and duplicates for ideas that lack them"
 short_title: "Propose project, epic and duplicates"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -203,6 +203,26 @@ proposed again for that idea; a rejected duplicate pair is not proposed in eithe
 - Stored data: `Idea care note` also holds the proposals (fields: marks and flags, offers and
   proposals, last base seen).
 
+### As shipped (2026-12-29)
+
+Built as designed. Points the Design leaves open or words differently:
+
+- The run itself is `suggest.sort_one`, beside SPEC-0829's `check`; `idea_sort` gives it the
+  candidate, the prompt and the answer check. The request has a system prompt of its own, since the
+  backlog checker's speaks of a repository and the run has an empty folder.
+- The "body" given to the model is that of a SPEC-0829 check: the accepted spec written from the
+  idea, else empty.
+- The prompt's epic list holds only epics a proposal could stand for, so an epic is also left out
+  when another epic's Breakdown names the idea.
+- A stored epic proposal keeps the project of the epic it was shown for, so that a later spec of the
+  same number drops it.
+- A duplicate the model names that lands on the target idea adds an entry to both ideas.
+- Equal titles in different projects are not pairs: those that do not pair with the idea that stays
+  are paired among themselves.
+- `idea_care.view` takes `proposals=False` for `undo` and shell completion, which do not need them.
+- The older care tests run with `daily_sorts: 0`, since sort runs now come before unmarked care
+  checks.
+
 ## Alternatives considered
 
 - **Ask these questions inside the code check of SPEC-0829** — ideas with no project have no base,
@@ -215,33 +235,33 @@ proposed again for that idea; a rejected duplicate pair is not proposed in eithe
 
 ## Acceptance criteria
 
-- [ ] An open idea with no project is sorted and can get a `project` and a `duplicate` proposal; one
+- [x] An open idea with no project is sorted and can get a `project` and a `duplicate` proposal; one
       with a project and no epic can get an `epic` proposal; an idea with `:EPIC: none` or a spec
       gets none for its epic.
-- [ ] Two open ideas with equal titles, also two with no project and a pair flagged earlier, and an
+- [x] Two open ideas with equal titles, also two with no project and a pair flagged earlier, and an
       idea that one open epic's Breakdown names, get their proposals without a model run; the
       duplicate proposal stands on the idea §3 names and never on a kept one.
-- [ ] Every epic that is proposed is the one that its bare id resolves to once written to `:EPIC:`.
-- [ ] Sort runs come after marked ideas and before other care checks, share the spend record and
+- [x] Every epic that is proposed is the one that its bare id resolves to once written to `:EPIC:`.
+- [x] Sort runs come after marked ideas and before other care checks, share the spend record and
       `daily_usd` of `agentic.suggest`, stop at `daily_sorts` without using `daily_checks`, and are
       not repeated for the same title, summary and project.
-- [ ] A value that was not in the list shown, a failed run and an idea changed during the run make
+- [x] A value that was not in the list shown, a failed run and an idea changed during the run make
       no proposal.
-- [ ] Making a proposal leaves project, epic, state, title, summary and `:UPDATED:` as they were and
+- [x] Making a proposal leaves project, epic, state, title, summary and `:UPDATED:` as they were and
       adds one Log entry that names the run and model or the rule.
-- [ ] `nw idea care` lists each proposal with its accept and reject commands, also for ideas with no
+- [x] `nw idea care` lists each proposal with its accept and reject commands, also for ideas with no
       project, in text and in JSON.
-- [ ] `accept` sets the project or epic, or closes the duplicate with `:FOLDED_INTO:`, and the Log
+- [x] `accept` sets the project or epic, or closes the duplicate with `:FOLDED_INTO:`, and the Log
       entry says who decided and who carried it out; an agent session without `--decided-by` and a
       proposal that no longer stands change nothing, including a duplicate whose idea has since got a
       spec or a live campaign, or is kept.
-- [ ] A rejected proposal is recorded on the idea and is not proposed again, also when the store is
+- [x] A rejected proposal is recorded on the idea and is not proposed again, also when the store is
       lost.
-- [ ] `undo` of an accepted duplicate reopens the idea, removes `:FOLDED_INTO:` and the pair is not
+- [x] `undo` of an accepted duplicate reopens the idea, removes `:FOLDED_INTO:` and the pair is not
       proposed again.
-- [ ] An idea that got its project by `accept`, in a project SPEC-0829 suggests for, is eligible for
+- [x] An idea that got its project by `accept`, in a project SPEC-0829 suggests for, is eligible for
       a care check and due for an epic.
-- [ ] `daily_sorts: 0` stops sort runs and keeps rule proposals; `enabled: false` stops both.
+- [x] `daily_sorts: 0` stops sort runs and keeps rule proposals; `enabled: false` stops both.
 
 ## Test plan
 
@@ -269,6 +289,36 @@ proposed again for that idea; a rejected duplicate pair is not proposed in eithe
 - **Regression guard:** `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit
   0, and the project's gates pass.
 
+### Test record (2026-12-29)
+
+`uv run pytest -q -n 4` on `tests/test_idea_sort.py`, `test_idea_care.py`, `test_queue_suggest.py`,
+`test_queue_suggest_integration.py`, `test_system_map.py`, `test_completion.py` and
+`test_rich_output_guard.py`: 414 passed; two cases added after that run, then
+`tests/test_idea_sort.py`: 43 passed. `python3 tools/test_tiers.py --check` and
+`python3 tools/spec_lint.py` exit 0. The affected tests were left to gating.
+
+Tests in `tests/test_idea_sort.py`, by acceptance criterion:
+
+- AC1: `test_due_ideas_and_asked_fields`, `test_run_proposes_records_and_is_not_repeated`
+- AC2: `test_equal_titles_without_project_and_already_flagged`, `test_group_of_three_keeps_one_target`,
+  `test_the_duplicate_stands_on_the_idea_that_can_be_closed`, `test_breakdown_proposal`
+- AC3: `test_internal_epic_shadowed_by_the_projects_spec_is_left_out`, `test_a_stale_epic_proposal`
+- AC4: `test_order_limits_and_settings`, `test_run_proposes_records_and_is_not_repeated`,
+  `test_a_usage_limit_is_not_counted_or_stored`
+- AC5: `test_unlisted_values_make_no_proposal`,
+  `test_a_failed_run_proposes_nothing_and_is_not_retried_that_day`,
+  `test_an_idea_changed_during_the_run_stays_due`
+- AC6: `test_run_proposes_records_and_is_not_repeated`,
+  `test_equal_titles_without_project_and_already_flagged`
+- AC7: `test_listing_in_text_and_json`
+- AC8: `test_accept_project_then_due_for_an_epic_and_a_care_check`, `test_accept_epic`,
+  `test_accept_duplicate_and_undo`, `test_refusals_change_nothing`,
+  `test_a_stale_duplicate_changes_nothing`, `test_a_stale_project_proposal`
+- AC9: `test_a_rejected_value_is_not_proposed_again`
+- AC10: `test_accept_duplicate_and_undo`
+- AC11: `test_accept_project_then_due_for_an_epic_and_a_care_check`
+- AC12: `test_daily_sorts_zero_keeps_rules_and_disabled_stops_both`
+
 ## Rollout / migration
 
 No data moves. The first rule pass makes the proposals that need no model. The agent pass then sorts
@@ -280,11 +330,11 @@ the open ideas, ideas with no project first, at most `daily_sorts` a day.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
