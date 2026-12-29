@@ -233,7 +233,7 @@ such a close holds the last old runner as before.
 
 ## Split remainders
 
-- While a close holds a restart, shorter merges may go and the wait names its expected end — For
+- IDEA-2175 — While a close holds a restart, shorter merges may go and the wait names its expected end — For
   closes that still hold the restart: `close_duration_s` (median duration of the project's newest
   close gate runs); `until` on close blocker rows, in `restart_wait_text` (expected end, overdue or
   end unknown) and in the lease `draining` info; and a draining tick that starts a close of another
