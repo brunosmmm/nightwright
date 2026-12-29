@@ -119,8 +119,8 @@ commands that read or ack an inbox (not on `send`).
 
 ### Which commands are checked
 
-- The check runs at the command line, not in library functions, so the runner and the dashboard
-  are unaffected.
+- The check runs at the command line, not in library functions (the cursor writes below are the
+  one exception).
 - `conductor_role` holds two lists of command paths, **guarded** (changes state) and **open**
   (reads, hooks, `conductor-take`). The guard is attached to every guarded leaf command after
   the command tree is built. A test walks the tree and fails on a command in neither list, so a
@@ -128,6 +128,24 @@ commands that read or ack an inbox (not on `send`).
 - `queue events` is guarded only with `--ack`, or with `--follow --for`.
 - A guarded command is checked once, when it starts. One that already runs when the role is
   taken finishes.
+
+### The runner is not a session
+
+A runner started from a session inherits its variables (`queue.detach_runner` copies the
+environment), and it runs `nw` through the command line itself.
+
+- Once `queue run` has passed its own check, however it was started (foreground, `--detach`,
+  unit or re-exec), it removes `cli_scope.AGENT_VARS` and `NW_MAILBOX_ADDR` from its
+  environment. `--detach` removes them before it starts the child. So nothing the runner starts
+  (`queue runner-job`, `mailbox wake`, post-merge command checks, agent runs) is taken for the
+  session that started it.
+- `restart.clean_env` removes the same variables: `queue restart` can start the new runner with
+  the old one's exec environment, which `/proc` still shows.
+- A `queue run` that carries the lease handover (`lease.HANDOVER_ENV`) is the running runner
+  re-executing itself and is not checked.
+- `queue runner-job` and `mailbox wake` are **open**: the runner starts them, also while it
+  still runs code from before this change. `--to` on `mailbox wake` names who is woken, not who
+  acts.
 
 ### Acks and the follower
 
@@ -185,6 +203,9 @@ commands that read or ack an inbox (not on `send`).
 - [ ] An agent session that was never conductor is refused `--by conductor` while the role is
       held, and works as before with `--by human`. A steward's writes work.
 - [ ] With no session variables set, every command above works, as `--by conductor` too.
+- [ ] A runner started by session A keeps none of A's session variables: after B takes the role,
+      its re-exec, its `queue runner-job` child and its `mailbox wake --to conductor` child are
+      not refused, and `queue restart` by B starts a runner that is not refused.
 - [ ] With the role free, writes and acks behave as before, and a first
       `--follow --for conductor` claims the role.
 - [ ] A's running follower prints `role_lost`, exits 0 and frees the reader lock after B's take,
@@ -202,8 +223,10 @@ commands that read or ack an inbox (not on `send`).
   (`pytestmark = pytest.mark.fast`), with a temporary data directory and the session variables
   set or cleared by `monkeypatch`: taking and numbering; the check table; refused acks and queue
   writes through the command line; the follower exiting and being refused; redelivery of unacked
-  events; the old follower that keeps the lock; the command-tree classification; brief and
-  status output; the skill's text.
+  events; the old follower that keeps the lock; the command-tree classification; a runner
+  started by the old holder (foreground and `--detach`, its re-exec, its `runner-job` and
+  `mailbox wake` children, `queue restart`), with process starts and `execve` replaced by
+  fakes; brief and status output; the skill's text.
 - Update the pinned stored records in `tests/test_system_map.py`.
 - **Regression guard:** `tests/test_conductor_liveness.py`, `tests/test_conductor_presence.py`,
   `tests/test_conductor_wake.py`, `tests/test_events_follow_reload_e2e.py` and
