@@ -70,6 +70,7 @@ class RunRequest:
     pi_id: str | None = None
     pi_thinking: str | None = None
     runner: str | None = None                   # model-set backend; None keeps the host runner
+    backend: str | None = None                  # SPEC-0867: the backend it is launched on
     tier: str | None = None                     # SPEC-0553: role tier when `lean.tiers` is pinned
     effort_clamped_from: str | None = None      # SPEC-0557: the effort before the ceiling lowered it
     # SPEC-0556 (`lean.sessions` only; all unset otherwise, so argv and SDK calls are unchanged)
@@ -548,6 +549,7 @@ def write_run_record(req: RunRequest, result: RunResult, started_at: str) -> Run
         "verdict": result.verdict,
         "profile": req.profile, "profile_sources": list(req.profile_sources),
         "worker": result.worker,                                 # SPEC-0344: null when local
+        "backend": req.backend or req.runner or ("pi" if req.pi_provider else "claude"),  # SPEC-0867
         "files": {"prompt": "prompt.md", "raw": "result.json", "stderr": "stderr.log"},
     }
     if req.tier:                                                 # SPEC-0553
@@ -626,6 +628,8 @@ def _request_doc(req: RunRequest, started_at: str) -> dict:
             doc["system_append"] = req.system_append
     if req.runner:
         doc["runner"] = req.runner
+    if req.backend:                                              # SPEC-0867
+        doc["backend"] = req.backend
     if req.tier:                                                 # SPEC-0553
         doc["tier"] = req.tier
     if req.effort_clamped_from:                                  # SPEC-0557
@@ -662,6 +666,7 @@ def rebuild_request(run_dir, *, budget: float | None = None) -> RunRequest:
         allowed_tools=(), add_dirs=(), json_schema=doc.get("json_schema") or {}, env={},
         run_dir=run_dir, pi_provider=doc.get("pi_provider"), pi_id=doc.get("pi_id"),
         pi_thinking=doc.get("pi_thinking"), runner=doc.get("runner"), tier=doc.get("tier"),
+        backend=doc.get("backend"),
         effort_clamped_from=doc.get("effort_clamped_from"),
         fresh_prompt=_fresh_prompt(run_dir), **session_fields(doc),
         tools=tuple(doc.get("tools") or ()), setting_sources=doc.get("setting_sources"),
@@ -1067,6 +1072,8 @@ def request_to_job(req: RunRequest, worktree) -> dict:
         doc["pi_provider"] = req.pi_provider
         doc["pi_id"] = req.pi_id
         doc["pi_thinking"] = req.pi_thinking
+    if req.backend:                                              # SPEC-0867
+        doc["backend"] = req.backend
     if req.tier:                                                 # SPEC-0553
         doc["tier"] = req.tier
     if req.effort_clamped_from:                                  # SPEC-0557
@@ -1107,7 +1114,7 @@ def request_from_job(doc: dict, tree, run_dir, env: dict | None = None) -> RunRe
         profile_sources=tuple(doc.get("profile_sources") or ()),
         model_alias=doc.get("model_alias"),
         pi_provider=doc.get("pi_provider"), pi_id=doc.get("pi_id"),
-        pi_thinking=doc.get("pi_thinking"), tier=doc.get("tier"),
+        pi_thinking=doc.get("pi_thinking"), tier=doc.get("tier"), backend=doc.get("backend"),
         effort_clamped_from=doc.get("effort_clamped_from"),
         **{k: v for k, v in session_fields(doc).items() if k != "session_dir"})
 

@@ -59,6 +59,7 @@ from . import cadence as CAD
 from . import close as CL
 from . import collator as CO
 from . import sessions as SS
+from . import usage_limits as UL
 from . import cost_policy as CP
 from . import decisions as DEC
 from . import divergence as DV
@@ -1031,7 +1032,8 @@ def _usage_paused(cfg, rr, *, spec_review: bool = False) -> bool:
     if rr is None or not PG.is_usage_exhausted(rr):
         return False
     try:
-        PG.note_usage(cfg, result=rr, spec_review=spec_review)
+        campaign, run = UL.run_identity(rr)
+        PG.note_usage(cfg, result=rr, spec_review=spec_review, campaign=campaign, run=run)
     except (OSError, ValueError):
         pass
     return True
@@ -4250,6 +4252,7 @@ def _do_spec_review(ctx: _Ctx, state: dict, step: Step, run_id: str, req,
                     and git.is_clean(worktree, untracked=False):                # SPEC-0572
                 res.run_id, req, res.run_result = _spec_session_fallback(
                     ctx, state, step, run_id, req, budget, res.run_result, started)
+            _note_rate_limit(ctx, state, res.run_result, started, "spec_reviewer")  # SPEC-0867
         except Exception as e:                  # the reset below must still run
             res.error = getattr(e, "tail", None) or str(e)
             if not isinstance(e, (GitError, ValueError, OSError)):
@@ -4552,13 +4555,18 @@ def _run_persona(req, step: Step) -> str | None:
 def _note_rate_limit(ctx: _Ctx, state: dict, outcome, started, persona=None) -> None:
     """SPEC-0345: fold a finished campaign persona run into the account's rate-limit backoff.
     An ungated persona's run (spec-review) is outside the backoff: it neither starts nor
-    resets it. Never fails the step."""
+    resets it. Every persona's run is first folded into the usage-limit record (SPEC-0867).
+    Never fails the step."""
     cfg = getattr(ctx, "cfg", None)
-    if cfg is None or outcome is None or outcome is DETACHED or persona in PG.UNGATED_PERSONAS:
+    if cfg is None or outcome is None or outcome is DETACHED:
+        return
+    UL.note_run(cfg, outcome, campaign=state.get("id"), started=started)
+    if persona in PG.UNGATED_PERSONAS:
         return
     try:
         if PG.is_usage_exhausted(outcome):
-            PG.note_usage(cfg, result=outcome)
+            PG.note_usage(cfg, result=outcome, campaign=state.get("id"),
+                          run=UL.run_identity(outcome)[1])
         PG.note_run(cfg, outcome, started, campaign=state.get("id"))
     except (OSError, ValueError) as e:
         journal(cfg, "rate_limit_note_failed", campaign=state.get("id"),
@@ -8488,6 +8496,7 @@ def tick(cfg, *, stop: threading.Event | None = None, runner=None, admit=True,
         ORD.tick(cfg)
         from . import repeats as REP               # SPEC-0742: it imports this module
         REP.tick(cfg)
+        UL.tick(cfg)                               # SPEC-0867
         from . import steward_questions as SQ      # SPEC-0718: outside every item lock
         SQ.tick(cfg)
         from . import steward_watch as SWA         # SPEC-0792: the same

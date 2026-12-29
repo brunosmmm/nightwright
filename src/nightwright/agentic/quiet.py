@@ -59,6 +59,8 @@ RULES = {
     "order_suggested": "hold",
     # SPEC-0345: a rate-limit backoff episode began (dispatch resumes on its own at `until`)
     "rate_limited": "hold",
+    # SPEC-0867: a usage limit's period began or ended (the pause acts on its own)
+    "usage_limit_started": "hold", "usage_limit_ended": "hold",
     # SPEC-0710: a suggestion; a scope or product choice arrives as an escalation.
     # SPEC-0728: in `auto` mode it wakes when the queue will not apply it
     "park_judged": "cond",

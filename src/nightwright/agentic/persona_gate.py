@@ -180,12 +180,20 @@ def usage_until(cfg, now=None) -> float | None:
     return until if until is not None and _now_epoch(now) < until else None
 
 
-def note_usage(cfg, now=None, result=None, spec_review: bool = False) -> None:
+def note_usage(cfg, now=None, result=None, spec_review: bool = False, *, campaign=None,
+               run=None) -> None:
     """Start or refresh a pause until the reset the failed run's message names, else of
     `USAGE_PAUSE_S`. A later end is left alone. The pause also holds spec reviews when it is the
-    claude account's, or a spec review ran into it (SPEC-0756)."""
+    claude account's, or a spec review ran into it (SPEC-0756). The cut run is kept in the
+    usage limit's period (SPEC-0867; `campaign` and `run` default to the run folder's)."""
     now_e = _now_epoch(now)
     until = reset_at(result, now_e) or now_e + USAGE_PAUSE_S
+    _write_pause(cfg, now_e, until, result, spec_review)
+    from . import usage_limits as UL
+    UL.note_wall(cfg, result, now_e, until, campaign=campaign, run=run)
+
+
+def _write_pause(cfg, now_e: float, until: float, result, spec_review: bool) -> None:
     with _rate_lock(cfg):
         doc = _read_json(usage_path(cfg))
         current = _epoch(doc.get("until"))
@@ -227,6 +235,15 @@ def reset_at(result, now=None) -> float | None:
         return None
     msg, now_e = _limit_message(result, _raw_result(getattr(result, "raw_path", None)) or {}), \
         _now_epoch(now)
+    at = named_reset(msg, now_e)
+    if at is None:
+        return None
+    return at + RESET_MARGIN_S if now_e < at + RESET_MARGIN_S <= now_e + MAX_RESET_WAIT_S else None
+
+
+def named_reset(msg: str, now_e: float) -> float | None:
+    """The reset time (epoch) a limit message names, None when it names none. A clock time is
+    the next one after `now_e` (less `RESET_MARGIN_S`)."""
     epoch, clock = _RESET_EPOCH_RE.search(msg), _RESET_CLOCK_RE.search(msg)
     if epoch:
         at = float(epoch.group(1))
@@ -246,7 +263,7 @@ def reset_at(result, now=None) -> float | None:
             at = (day + dt.timedelta(days=1)).timestamp()
     else:
         return None
-    return at + RESET_MARGIN_S if now_e < at + RESET_MARGIN_S <= now_e + MAX_RESET_WAIT_S else None
+    return at
 
 
 def is_usage_exhausted(result) -> bool:

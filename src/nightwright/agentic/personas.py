@@ -1320,6 +1320,8 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
         pi_id=pi_id,
         pi_thinking=pi_thinking,
         runner=spawn_runner,
+        backend=os.environ.get("NW_AGENTIC_RUNNER") or spawn_runner or _R.resolve_runner(
+            cfg, campaign=state, project=state.get("project")),      # SPEC-0867
         tier=tier,
         effort_clamped_from=clamped_from,
         private_tmp=bool(cid) and _PT.enabled(cfg),             # SPEC-0713

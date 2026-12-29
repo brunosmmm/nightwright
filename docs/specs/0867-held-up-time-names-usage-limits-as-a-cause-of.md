@@ -2,7 +2,7 @@
 id: SPEC-0867
 title: "nw keeps a record of every usage limit"
 short_title: "Record of usage limits"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -132,21 +132,21 @@ empty, so this runs once.
 
 ## Acceptance criteria
 
-- [ ] A run cut by an account limit opens one period with backend, kind, `reset_at` and the run; a cut within
+- [x] A run cut by an account limit opens one period with backend, kind, `reset_at` and the run; a cut within
   30 minutes of `until` extends it, a later one opens a new period, and a run noted twice counts once.
-- [ ] The kinds `five_hour`, `weekly`, `model` and `credits` are told from their messages; a model's limit is
+- [x] The kinds `five_hour`, `weekly`, `model` and `credits` are told from their messages; a model's limit is
   recorded and starts no pause.
-- [ ] The first successful run afterwards, a spec review included, sets `resumed_at`; a period with no such
+- [x] The first successful run afterwards, a spec review included, sets `resumed_at`; a period with no such
   run is closed with `end = until`.
-- [ ] `usage_limit_started` and `usage_limit_ended` are appended once per live period, the latter with
+- [x] `usage_limit_started` and `usage_limit_ended` are appended once per live period, the latter with
   `runs_cut` and `recovery`.
-- [ ] A conductor's resume of a cut campaign, a runner restart and the runner's first successful run are
+- [x] A conductor's resume of a cut campaign, a runner restart and the runner's first successful run are
   listed in `recovery`.
-- [ ] A failure while recording a period leaves the step, the tick and the usage pause as they are without it.
-- [ ] A new run record names its backend.
-- [ ] Backfill from `run_failed` events and `rate_limited` waits yields the expected periods, ignores short
+- [x] A failure while recording a period leaves the step, the tick and the usage pause as they are without it.
+- [x] A new run record names its backend.
+- [x] Backfill from `run_failed` events and `rate_limited` waits yields the expected periods, ignores short
   backoffs, appends no events and runs once, also when a live cut comes before the first tick.
-- [ ] `_records.yaml` and `queue.yaml` hold the map changes.
+- [x] `_records.yaml` and `queue.yaml` hold the map changes.
 
 ## Test plan
 
@@ -158,6 +158,40 @@ empty, so this runs once.
 - **Manual verification:** none.
 - **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and
   `python3 tools/spec_lint.py` exit 0.
+
+### Test record (2026-12-28)
+
+- `uv run pytest -q -p no:cacheprovider tests/test_usage_limits.py`: 47 passed.
+- `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py`: exit 0.
+- The affected tests and the suites were left to the queue's gates.
+
+All tests are in `tests/test_usage_limits.py`:
+
+- AC1: `::test_an_account_cut_opens_one_period`, `::test_a_cut_extends_within_30_minutes_and_opens_a_new_period_later`, `::test_a_run_noted_twice_counts_once`
+- AC2: `::test_kinds_and_backends`, `::test_a_models_limit_is_recorded_and_starts_no_pause`
+- AC3: `::test_the_first_successful_run_afterwards_sets_resumed_at`, `::test_a_spec_review_resumes`, `::test_a_spec_review_by_hand_resumes`, `::test_a_period_no_run_closes_ends_at_until_and_a_later_success_fills_resumed_at`
+- AC4: `::test_events_once_per_period_with_runs_cut_and_recovery`
+- AC5: `::test_events_once_per_period_with_runs_cut_and_recovery`
+- AC6: `::test_a_failure_while_recording_changes_nothing_else`, `::test_a_failing_recovery_or_event_still_closes_the_period`
+- AC7: `::test_a_new_run_record_names_its_backend`, `::test_the_backend_survives_adoption_and_a_remote_job`, `::test_a_built_request_carries_the_spawn_backend`
+- AC8: `::test_backfill_builds_the_past_periods_once_without_events`, `::test_a_live_cut_before_the_first_tick_backfills_first`, `::test_a_backfilled_period_still_open_resumes_and_a_timeout_is_no_limit`, `::test_the_first_queue_tick_writes_the_file_even_when_empty`
+- AC9: `::test_the_map_holds_the_new_record`
+
+### As shipped (2026-12-28)
+
+- **Recovery** reads the cut campaigns' ledger `resume` entries, not the queue's `resumed` events:
+  those are projected from the ledger only later, so a period could close before they exist. The
+  author is the same. A runner start after a `code_changed` stop (a self-reload) is not listed.
+- **`last_cut`** is stored in each period beside the listed fields. It is what "started after the last
+  cut" and a model's `until` are read from.
+- **Backend of a new run** is set on the request where it is built (the same resolution as
+  `spawn_backend`, with `NW_AGENTIC_RUNNER` winning) and kept through `request.json` and a remote job.
+  A request that names none records its model set's runner, else `pi` with a Pi provider, else `claude`.
+- **Backfilled periods** have no `resumed_at`: successful runs from before this change name no
+  backend. One that is closed stays so; one still open resumes like a live one. A closed one lists the
+  recovery up to 30 minutes past `until`, when a tick would have closed it, not up to the backfill.
+- `persona_gate.named_reset` is `reset_at`'s clock and epoch reading, without the margin and the cap.
+- The conductor skill lists the two new events as always held.
 
 ## Rollout / migration
 
@@ -183,11 +217,11 @@ The first tick after the update backfills `usage-limits.jsonl`. Ledgers and even
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

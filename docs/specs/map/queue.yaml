@@ -24,6 +24,7 @@ owns:
   - src/nightwright/agentic/orders.py
   - src/nightwright/agentic/spec_review.py
   - src/nightwright/agentic/spec_write.py
+  - src/nightwright/agentic/usage_limits.py
   - src/nightwright/agentic/autopark.py
   - src/nightwright/agentic/cost_policy.py
   - src/nightwright/agentic/divergence.py

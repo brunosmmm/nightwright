@@ -1,0 +1,400 @@
+"""SPEC-0867: a kept record of every usage limit.
+
+`<agentic>/usage-limits.jsonl`: append-only, one whole record per line, the last line per `id`
+wins; one period per backend, kind (and model) and stretch of time. It is written where the queue
+notes a usage wall (`persona_gate.note_usage`) and after each persona run (`note_run`: a limit of
+one model, and the first successful run afterwards). `tick` builds past periods once and closes
+those no run closed. Recording never fails a step or a tick; a failure is journalled. Nothing
+here changes what the usage pause holds."""
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+
+from . import persona_gate as PG
+from . import store
+
+EXTEND_S = 1800         # a cut this long after `until` still belongs to the period
+_FAMILY_RE = re.compile(r"opus|sonnet|haiku|fable")
+
+
+def periods_path(cfg) -> Path:
+    return store.agentic_dir(cfg) / "usage-limits.jsonl"
+
+
+def read_periods(cfg) -> list[dict]:
+    """The periods in the order they were first written; unreadable lines are skipped."""
+    try:
+        text = periods_path(cfg).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out: dict = {}
+    for line in text.splitlines():
+        try:
+            rec = json.loads(line)
+            out[rec["id"]] = rec
+        except (ValueError, TypeError, KeyError):
+            continue
+    return list(out.values())
+
+
+# ---- what a run says --------------------------------------------------------------------------
+
+def run_identity(result) -> tuple[str | None, str | None]:
+    """`(campaign, run)` from the run folder, the parent of `raw_path`; campaign None for a run
+    of no campaign."""
+    raw = getattr(result, "raw_path", None)
+    if raw is None:
+        return None, None
+    d = Path(raw).parent
+    return (d.parent.parent.name if d.parent.name == "runs" else None), d.name
+
+
+def _record(result) -> dict:
+    """The run's `run.json`, {} when there is none."""
+    raw = getattr(result, "raw_path", None)
+    return {} if raw is None else PG._read_json(Path(raw).parent / "run.json")
+
+
+def _message(result) -> tuple[str, dict]:
+    obj = PG._raw_result(getattr(result, "raw_path", None)) or {}
+    msg = obj.get("result") if isinstance(obj.get("result"), str) else \
+        str(getattr(result, "result_text", "") or "")
+    return msg.strip(), obj
+
+
+def kind_of(text: str) -> str:
+    """The kind of an account limit's message; `unknown` when it does not say."""
+    low = text.lower()
+    if "weekly" in low:
+        return "weekly"
+    if re.search(r"\b5[- ]hour\b|session limit", low):
+        return "five_hour"
+    if re.search(r"out of usage|\bcredits?\b|feature_unavailable", low):
+        return "credits"
+    return "unknown"
+
+
+def model_of(message: str) -> str | None:
+    """The model family when `message` is the limit of one model (SPEC-0756), else None."""
+    low = message.strip().lower()
+    if "\n" in low or len(low) > PG.LIMIT_MESSAGE_MAX or "rate limit" in low \
+            or low.startswith("api error"):
+        return None
+    found = PG._MODEL_LIMIT_RE.search(low)
+    return _FAMILY_RE.match(found.group(0)).group(0) if found else None
+
+
+def _backend_of_wording(text: str) -> str:
+    return "claude" if PG._CLAUDE_LIMIT_RE.search(text) else "cursor"
+
+
+def _cut_time(rec: dict, now: float) -> float:
+    start, took = PG._epoch(rec.get("started_at")), rec.get("duration_s")
+    if start is None or not isinstance(took, (int, float)):
+        return now
+    return min(now, start + took)
+
+
+# ---- writing ----------------------------------------------------------------------------------
+
+def _failed(cfg, where: str, e: Exception) -> None:
+    from .queue import journal
+    journal(cfg, "usage_limit_record_failed", where=where, error=f"{type(e).__name__}: {e}"[:500])
+
+
+def _append(cfg, period: dict) -> None:
+    path = periods_path(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        os.write(fd, (json.dumps(period) + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+
+
+def _event(period: dict, *, ended: bool) -> tuple[str, dict]:
+    data = {k: period.get(k) for k in ("backend", "kind", "model", "reset_at", "until")}
+    if not ended:
+        return "usage_limit_started", data
+    data.update({k: period.get(k) for k in ("start", "end", "resumed_at", "recovery")},
+                runs_cut=len(period.get("cut_runs") or []))
+    return "usage_limit_ended", data
+
+
+def _emit(cfg, events: list) -> None:
+    from . import events as EV
+    for etype, data in events:
+        try:
+            EV.append(cfg, etype, by="queue", data=data)
+        except Exception as e:                  # noqa: BLE001 — recording never fails a step
+            _failed(cfg, etype, e)
+
+
+def recovery(cfg, period: dict, upto: float) -> list[dict]:
+    """What brought the work back between `start` and `upto`: resumes of cut campaigns, runner
+    starts after a stop or crash, and the first successful run. Resumes are read from the
+    campaigns' ledgers (the source of the `resumed` events, which are projected only later)."""
+    from .queue import read_journal
+    start = PG._epoch(period.get("start"))
+    cut = {r.get("campaign") for r in period.get("cut_runs") or [] if r.get("campaign")}
+    out = []
+
+    def add(ts, by, what, campaign=None):
+        at = PG._epoch(ts)
+        if at is not None and start <= at <= upto:
+            out.append({"ts": ts, "by": by, "what": what, "campaign": campaign})
+
+    for cid in sorted(cut):
+        for ev in store.read_ledger(cfg, cid, types=["resume"]):
+            by = ev.get("by")
+            by = "runner" if by in ("queue", "tick", "nw", "runner") else \
+                "conductor" if by == "conductor" else "human"
+            add(ev.get("ts"), by, "resumed", cid)
+    last = None
+    for row in read_journal(cfg):
+        if row.get("kind") not in ("start", "stop", "crash"):
+            continue
+        # a start after a start is a runner that died silently; a code reload is no recovery
+        if row["kind"] == "start" and last is not None \
+                and not (last["kind"] == "stop" and last.get("reason") == "code_changed"):
+            add(row.get("ts"), "runner", "restarted")
+        last = row
+    if period.get("resumed_at"):
+        out.append({"ts": period["resumed_at"], "by": "runner", "what": "work_resumed",
+                    "campaign": None})
+    return sorted(out, key=lambda r: PG._epoch(r["ts"]))
+
+
+def _close(cfg, period: dict, now: float, events: list, resumed: float | None = None) -> None:
+    until = PG._epoch(period["until"])
+    if resumed is not None:
+        period["resumed_at"] = PG._iso(resumed)
+    period["end"] = PG._iso(until if resumed is None else min(until, resumed))
+    try:
+        period["recovery"] = recovery(cfg, period, now if resumed is None else resumed)
+    except Exception as e:                      # noqa: BLE001 — the period still closes
+        _failed(cfg, "recovery", e)
+    _append(cfg, period)
+    events.append(_event(period, ended=True))
+
+
+def _new_period(backend, kind, model, at: float, source: str) -> dict:
+    stamp = PG._iso(at)
+    return {"id": ":".join(x for x in (backend, kind, model, stamp) if x), "backend": backend,
+            "kind": kind, "model": model, "start": stamp, "last_cut": stamp, "reset_at": None,
+            "until": stamp, "end": None, "resumed_at": None, "cut_runs": [], "recovery": [],
+            "source": source}
+
+
+def _add_cut(period: dict, campaign, run, at: float, reset: float | None, until: float) -> None:
+    period["cut_runs"].append({"campaign": campaign, "run": run})
+    period["start"] = PG._iso(min(PG._epoch(period["start"]), at))
+    period["last_cut"] = PG._iso(max(PG._epoch(period["last_cut"]), at))
+    period["until"] = PG._iso(max(PG._epoch(period["until"]), until))
+    if reset is not None:
+        period["reset_at"] = PG._iso(reset)
+
+
+def note_cut(cfg, *, campaign, run, backend: str, kind: str, model: str | None, at: float,
+             reset: float | None, until: float, now: float) -> None:
+    """Fold one cut run into its backend's period (a run already listed is left alone)."""
+    events: list = []
+    with PG._rate_lock(cfg):
+        _backfill_locked(cfg, now)              # before the first line of its own
+        periods = read_periods(cfg)
+        key = {"campaign": campaign, "run": run}
+        if any(key in p.get("cut_runs", []) for p in periods):
+            return
+        period = next((p for p in reversed(periods) if p.get("end") is None
+                       and (p["backend"], p["kind"], p.get("model")) == (backend, kind, model)),
+                      None)
+        if period is not None and at > PG._epoch(period["until"]) + EXTEND_S:
+            _close(cfg, period, now, events)
+            period = None
+        fresh = period is None
+        if fresh:
+            period = _new_period(backend, kind, model, at, "live")
+        _add_cut(period, campaign, run, at, reset, until)
+        _append(cfg, period)
+        if fresh:
+            events.append(_event(period, ended=False))
+    _emit(cfg, events)
+
+
+def note_wall(cfg, result, now: float, until: float, *, campaign=None, run=None) -> None:
+    """A run cut by an account limit, for which a pause until `until` was taken. Never raises."""
+    if result is None:
+        return
+    try:
+        found_campaign, found_run = run_identity(result)
+        campaign, run = campaign or found_campaign, run or found_run
+        if run is None:
+            return
+        msg, obj = _message(result)
+        text = "\n".join([msg, str(getattr(result, "result_text", "") or ""),
+                          str(obj.get("error_message") or "")])
+        if obj.get("cost_error") == "feature_unavailable" and not str(obj.get("result") or ""):
+            text += "\nfeature_unavailable"
+        rec = _record(result)
+        at = _cut_time(rec, now)
+        note_cut(cfg, campaign=campaign, run=run,
+                 backend=rec.get("backend") or _backend_of_wording(text), kind=kind_of(text),
+                 model=None, at=at, reset=PG.named_reset(msg, at), until=until, now=now)
+    except Exception as e:                      # noqa: BLE001 — recording never fails a step
+        _failed(cfg, "cut", e)
+
+
+def note_run(cfg, result, *, campaign=None, started: float | None = None, now=None) -> None:
+    """After any persona run: a limit of one model is a cut; a success resumes the periods of its
+    backend (and model) whose last cut it started after. Never raises."""
+    if result is None or getattr(result, "interrupted", False):
+        return
+    try:
+        now_e = PG._now_epoch(now)
+        rec = _record(result)
+        if result.is_error:
+            msg, _ = _message(result)
+            model = None if getattr(result, "timed_out", False) else model_of(msg)
+            found_campaign, run = run_identity(result)
+            if model is None or run is None:
+                return
+            at = _cut_time(rec, now_e)
+            reset = PG.named_reset(msg, at)
+            note_cut(cfg, campaign=campaign or found_campaign, run=run,
+                     backend=rec.get("backend") or "claude", kind="model", model=model, at=at,
+                     reset=reset, until=reset or at + PG.USAGE_PAUSE_S, now=now_e)
+        elif int(result.exit_code or 0) == 0:
+            begun = PG._epoch(rec.get("started_at"))
+            _note_resume(cfg, rec.get("backend"), str(rec.get("model") or "").lower(),
+                         started if begun is None else begun, now_e)
+    except Exception as e:                      # noqa: BLE001
+        _failed(cfg, "run", e)
+
+
+def _resumes(period: dict, backend: str, model: str, started: float) -> bool:
+    # a closed backfilled period stays without a resume: old successful runs name no backend
+    waiting = period.get("end") is None or (period.get("resumed_at") is None
+                                            and period.get("source") == "live")
+    return waiting and period["backend"] == backend and started > PG._epoch(period["last_cut"]) \
+        and (period["kind"] != "model" or period["model"] in model)
+
+
+def _note_resume(cfg, backend, model: str, started: float | None, now: float) -> None:
+    if backend is None or started is None or not periods_path(cfg).exists():
+        return
+    events: list = []
+    with PG._rate_lock(cfg):
+        for period in read_periods(cfg):
+            if not _resumes(period, backend, model, started):
+                continue
+            if period.get("end") is None:
+                _close(cfg, period, now, events, resumed=started)
+                continue
+            period["resumed_at"] = PG._iso(started)     # closed without a run: no second event
+            period["recovery"] = recovery(cfg, period, started)
+            _append(cfg, period)
+    _emit(cfg, events)
+
+
+def tick(cfg, now=None) -> None:
+    """Build the past periods when there is no file yet, and close those 30 minutes past `until`.
+    Never raises."""
+    try:
+        now_e, events = PG._now_epoch(now), []
+        with PG._rate_lock(cfg):
+            _backfill_locked(cfg, now_e)
+            for period in read_periods(cfg):
+                if period.get("end") is None and now_e > PG._epoch(period["until"]) + EXTEND_S:
+                    _close(cfg, period, now_e, events)
+        _emit(cfg, events)
+    except Exception as e:                      # noqa: BLE001 — recording never fails a tick
+        _failed(cfg, "tick", e)
+
+
+# ---- backfill (once) --------------------------------------------------------------------------
+
+def _old_failures(cfg) -> list[tuple]:
+    """`(at, backend, kind, model, campaign, run, reset)` of each `run_failed` event with the
+    wording of an account or model limit."""
+    from . import events as EV
+    out = []
+    for ev in EV.read_since(cfg, 0, types=["run_failed"]):
+        data = ev.get("data") or {}
+        at, msg = PG._epoch(ev.get("ts")), str(data.get("error") or "").strip()
+        run = data.get("run_id")
+        if at is None or run is None or data.get("timed_out"):
+            continue
+        low = msg.lower()
+        model = model_of(msg)
+        if model is None and not (PG._USAGE_RE.search(low) or (
+                PG._ACCOUNT_LIMIT_RE.search(low) and "\n" not in msg
+                and len(msg) <= PG.LIMIT_MESSAGE_MAX)):
+            continue
+        out.append((at, "claude" if model else _backend_of_wording(msg),
+                    "model" if model else kind_of(msg), model, ev.get("campaign"), str(run),
+                    PG.named_reset(msg, at)))
+    return sorted(out, key=lambda f: f[0])
+
+
+def _old_waits(cfg) -> list[tuple]:
+    """`(start, end)` of the ledgers' `rate_limited` waits."""
+    out = []
+    for st in store.list_campaigns(cfg):
+        begun = None
+        for ev in store.read_ledger(cfg, st["id"], types=["wait", "transition", "run.start"]):
+            at = PG._epoch(ev.get("ts"))
+            if at is None:
+                continue
+            if begun is not None:
+                out.append((begun, at))
+            begun = at if ev["type"] == "wait" and ev.get("detail") == "rate_limited" else None
+        if begun is not None:
+            out.append((begun, begun))
+    return sorted(out)
+
+
+def _group_until(period: dict, waits: list) -> float:
+    """The reset time, else the end of the last `rate_limited` wait overlapping the group, else
+    the last cut plus the pause."""
+    reset = PG._epoch(period.get("reset_at"))
+    if reset is not None:
+        return reset
+    start, last = PG._epoch(period["start"]), PG._epoch(period["last_cut"])
+    reach, end = last + PG.USAGE_PAUSE_S, None
+    for a, b in waits:
+        if a <= reach and b >= start:
+            reach, end = max(reach, b), b if end is None else max(end, b)
+    return last + PG.USAGE_PAUSE_S if end is None else max(end, last)
+
+
+def _backfill_locked(cfg, now: float) -> None:
+    """Write the file from what is already recorded, once (also when empty). No events."""
+    path = periods_path(cfg)
+    if path.exists():
+        return
+    waits = _old_waits(cfg)
+    periods, current = [], {}
+    for at, backend, kind, model, campaign, run, reset in _old_failures(cfg):
+        key = (backend, kind, model)
+        if any({"campaign": campaign, "run": run} in p["cut_runs"] for p in periods):
+            continue
+        period = current.get(key)
+        if period is None or at > PG._epoch(period["until"]) + EXTEND_S:
+            period = current[key] = _new_period(backend, kind, model, at, "backfill")
+            periods.append(period)
+        _add_cut(period, campaign, run, at, reset, at)
+        period["until"] = PG._iso(_group_until(period, waits))
+    for period in periods:
+        until = PG._epoch(period["until"])
+        if now > until + EXTEND_S:
+            period["end"] = period["until"]
+            try:                                # up to when a tick would have closed it
+                period["recovery"] = recovery(cfg, period, until + EXTEND_S)
+            except Exception as e:              # noqa: BLE001
+                _failed(cfg, "recovery", e)
+    from ..export import _atomic_write
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write(path, "".join(json.dumps(p) + "\n" for p in periods))

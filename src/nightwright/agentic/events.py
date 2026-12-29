@@ -53,6 +53,9 @@ EVENT_TYPES = {
     "worker_updated": ("worker", "state", "build_id"),             # SPEC-0386
     "worker_update_failed": ("worker", "reason", "error"),         # SPEC-0386
     "rate_limited": ("until", "backoff_s"),                        # SPEC-0345
+    "usage_limit_started": ("backend", "kind", "model", "reset_at", "until"),   # SPEC-0867
+    "usage_limit_ended": ("backend", "kind", "model", "reset_at", "until", "start", "end",
+                          "resumed_at", "runs_cut", "recovery"),
     "parked": ("reason", "detail", "resume_to"),
     "resumed": ("to",),
     "merged": ("merged_sha",),

@@ -15,7 +15,10 @@ records:
     fields: [options, "answer, and who gave it"]
   - name: Agent run
     where: in the item's folder
-    fields: ["role, model", verdict, cost]
+    fields: ["role, model", which backend ran it, verdict, cost]
+  - name: Usage limit
+    where: usage limits file
+    fields: [backend and kind, start and end, reset time, runs cut and when work resumed]
   - name: Step
     where: the item's ledger
     fields: [what happened, "when, and by whom"]
@@ -52,6 +55,7 @@ links:
   - [Queue item, Question, may ask many]
   - [Queue item, Agent run, has many]
   - [Queue item, Step, has many]
+  - [Usage limit, Agent run, cut]
   - [Queue item, Test result, has many]
   - [Queue item, Main check, may leave]
   - [Step, Event, some become]
@@ -60,5 +64,5 @@ links:
 rows:
   - [Idea, Spec, Queue item, Work suggestion]
   - [Question, Agent run, Step, Test result]
-  - [Main check, Refused sign-in, Event]
+  - [Main check, Refused sign-in, Usage limit, Event]
   - [Skill load note, Phone subscription, Phone channel, Phone answer code]

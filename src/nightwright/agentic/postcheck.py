@@ -640,7 +640,7 @@ def harvest(cfg, pool, *, cut: bool = False) -> None:
         and not result.timed_out and not interrupted))
     usage = result is not None and PG.is_usage_exhausted(result)
     if usage:
-        PG.note_usage(cfg, result=result)
+        PG.note_usage(cfg, result=result, campaign=cid, run=job["run_dir"].name)
     cut = cut and (result is None or result.interrupted or not result.verdict_ok)
     never = interrupted and not launched            # cut before there was anything to pay for
     charged = cost if cost is not None else \

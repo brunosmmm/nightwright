@@ -31,6 +31,7 @@ from . import project as P
 from . import store
 from .gates import tmp_env
 from .profiles import SIZING_VERDICTS, resolve_profile, select_profile
+from . import usage_limits as UL
 from .runner import _TAIL_CHARS, select_runner
 
 SCHEMA = "nw.spec.review.v1"
@@ -719,6 +720,7 @@ def run_spec_review(cfg, spec_path, spec_id, *, profile=None, idea_text=None,
         pi_id=pi_id,
         pi_thinking=pi_thinking,
         runner=spawn_runner,
+        backend=kind,
         effort_clamped_from=clamped_from,
         private_tmp=PT.enabled(cfg),                    # SPEC-0713
     )
@@ -730,6 +732,7 @@ def run_spec_review(cfg, spec_path, spec_id, *, profile=None, idea_text=None,
         runner = select_runner(cfg, runner=spawn_runner) if spawn_runner else select_runner(cfg)
         result = runner.run(req)
         cost = result.cost_usd
+        UL.note_run(cfg, result)                                        # SPEC-0867
         if result.timed_out or result.is_error or not result.verdict_ok:
             why = ("timed out" if result.timed_out else "failed" if result.is_error
                    else "returned a verdict that does not match the schema")
