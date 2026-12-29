@@ -262,6 +262,11 @@ Runs:
   `test_dashboard_layout.py`); no seeded color slots (`test_work_names.py`); the `~/org` defaults
   (`test_ideas.py`, `test_org.py`, `test_archive_path_default.py`, which keeps the old-folder case
   and adds the new one); the system zone in `test_doctor.py`.
+- Merged with [SPEC-0874](./0874-the-runner-checks-that-the-conductor-is-alive-not.md), which
+  landed first: its absence text and `steward out of usage until TIME` stand. `parked items not
+  handled` and `project helper stopped` replace only its `conductor down` and `steward down`
+  fallbacks. In the runner card, a conductor or steward that a usage limit covers reads `is out of
+  usage until TIME`, with no start command.
 
 ## Rollout / migration
 
