@@ -32,6 +32,8 @@ STAGE_STATES = {
     "close": ("CLOSING",),
 }
 STAGES = tuple(STAGE_STATES)
+# SPEC-0872: the agent stages that can lie ahead of a step, each with the state naming its personas
+LATER_AGENT_STAGES = {"build": "IMPLEMENTING", "review": "REVIEWING"}
 STAGE_OF = {state: stage for stage, states in STAGE_STATES.items() for state in states}
 
 SPEC_KINDS = (None, "implement", "spec", "idea")    # a spec campaign's `kind` is `implement`
@@ -468,8 +470,9 @@ def _job(cfg, st, live, samples, evidence, now) -> dict:
 
 def _hold_for_limit(job, samples, evidence, now) -> None:
     """SPEC-0872: no agent step of a limited backend starts before the reset. A next step that is
-    an agent run sets `hold`, the earliest start of the remaining time; any other raises `floor`
-    by the reset plus the sample time of the agent stage ahead."""
+    an agent run sets `hold`, the earliest start of the remaining time. A later agent stage of a
+    limited backend (the next step being no agent run, or another backend's) raises `floor` to the
+    reset plus the sample time of the agent stages from that one on."""
     st, pos = job["st"], job.get("pos")
     if pos is None or not evidence.backends or not WT.holding_period(evidence.periods, now):
         return
@@ -480,21 +483,25 @@ def _hold_for_limit(job, samples, evidence, now) -> None:
 
     if Q.needs_claude({**st, "state": WT.step_state(st)}):
         job["hold"] = until_reset(evidence.backends(st)) or 0.0
+    if st.get("kind") in Q.NO_CLAUDE_KINDS:
         return
-    # past `tests` and `close`, the only agent stage that can lie ahead is the review
-    if "review" not in _later(pos["stage"]) or st.get("kind") in Q.NO_CLAUDE_KINDS:
+    later = [stage for stage in _later(pos["stage"]) if stage in LATER_AGENT_STAGES]
+    waits = [until_reset(evidence.backends({**st, "state": LATER_AGENT_STAGES[stage]}))
+             for stage in later]
+    if all(wait is None for wait in waits):
         return
-    wait = until_reset(evidence.backends({**st, "state": "REVIEWING"}))
-    if wait is None:
-        return
-    for project in (_project(st), None):
-        rows = [s for s in select(samples, project, pos["writes"]) if remaining(s, pos)]
-        if len(rows) >= MIN_CONDITIONAL:
-            break
-    ahead = [_later_time(s, "review", pos) for s in rows]
+    # all samples, not only those usable for `pos`: a later stage's time does not depend on it
+    rows = select(samples, _project(st), pos["writes"])
+    if len(rows) < MIN_CONDITIONAL:
+        rows = select(samples, None, pos["writes"])
     floor = job["floor"] or (0.0, 0.0)
-    job["floor"] = tuple(max(f, wait + (quantile(ahead, q) if ahead else 0.0))
-                         for f, q in zip(floor, QUANTILES))
+    for n, wait in enumerate(waits):
+        if wait is None:
+            continue
+        ahead = [sum(_later_time(s, stage, pos) for stage in later[n:]) for s in rows]
+        floor = tuple(max(f, wait + (quantile(ahead, q) if ahead else 0.0))
+                      for f, q in zip(floor, QUANTILES))
+    job["floor"] = floor
 
 
 def _rounded(now, offset, up) -> str:

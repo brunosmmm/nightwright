@@ -533,7 +533,8 @@ def print_waits(doc) -> None:
             continue
         if seg["cause"] != "usage_limit":
             words = cause(seg["cause"], seg["detail"])
-        elif n == len(segs) - 1 and current.get("label"):
+        elif n == len(segs) - 1 and current.get("label") and not doc.get("until") \
+                and seg["detail"] == current.get("detail"):      # the wait in force, not clipped
             words = current["label"]
         else:
             words = f"usage limit ({seg['detail']})"

@@ -993,6 +993,22 @@ def test_a_limited_item_past_its_forecast_not_yet_stalled_reports_the_limit(env)
     assert env.raised(5) == [("SPEC-0001", "usage_limit", "claude")]
     part = O.status(env.cfg, "SPEC-0001")["orders"][0]["parts"][0]
     assert part["late"]["reason"] == "usage_limit" and part["late"]["cause"] == "usage_limit"
+    (_, _, first), = OL.latenesses(O.load(env.cfg)["orders"][0])
+    assert env.raised(10) == []                                 # raised once, and its record stays
+    (_, _, record), = OL.latenesses(O.load(env.cfg)["orders"][0])
+    assert record == first
+
+
+def test_a_progressing_part_past_forecast_reports_past_forecast_once_the_limit_ends(env):
+    cid = env.work()
+    env.forecasts = {cid: forecast(1)}
+    _limit(env, minutes=8)
+    env.log(cid, "wait", cause="usage_limit", detail="claude")
+    assert env.reasons(5) == ["usage_limit"]
+    assert env.reasons(10) == ["past_forecast"]
+    assert env.reasons(12) == []
+    (_, _, record), = OL.latenesses(O.load(env.cfg)["orders"][0])
+    assert record["key"] == ["past_forecast", ""]
 
 
 def test_a_limited_item_that_is_neither_stalled_nor_past_forecast_raises_nothing(env):

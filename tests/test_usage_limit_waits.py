@@ -339,7 +339,7 @@ def test_print_waits_ranks_one_line_per_limited_backend(monkeypatch):
     label = "usage limit (claude), until 4:20 pm"
     seg = {"kind": "wait", "cause": "usage_limit", "detail": "claude"}
     CCA.print_waits({"campaign": "c", "totals": total, "gaps": [], "limit_labels": {
-        "claude": label}, "current": {"label": label, "cause": "usage_limit"},
+        "claude": label}, "current": {"label": label, "cause": "usage_limit", "detail": "claude"},
         "segments": [{**seg, "start": "A", "end": "B"}, {**seg, "start": "B", "end": "C"}]})
     assert said[1:] == [f"  {label}: 13m 20s", "  no free campaign slot: 10m 00s",
                         "  usage limit (cursor): 1m 40s", "A  B  usage limit (claude)",
@@ -348,6 +348,14 @@ def test_print_waits_ranks_one_line_per_limited_backend(monkeypatch):
     CCA.print_waits({"project": "P", "totals": total, "gaps": [], "limit_labels": {},
                      "campaigns": [{"campaign": "c", "state": "X", "totals": total}]})
     assert said[-1].endswith("mostly usage limit (claude) 13m 20s")
+
+    current = {"label": label, "cause": "usage_limit", "detail": "claude"}
+    for clipped in ({"until": "B", "segments": [{**seg, "start": "A", "end": "B"}]},
+                    {"segments": [{**seg, "detail": "cursor", "start": "A", "end": "B"}]}):
+        said.clear()                  # an older segment never carries the current wait's label
+        CCA.print_waits({"campaign": "c", "totals": total, "gaps": [], "current": current,
+                         "limit_labels": {"claude": label}, **clipped})
+        assert said[-1] == f"A  B  usage limit ({clipped['segments'][0]['detail']})"
 
 
 # ---- a day with a limit (AC9) ----------------------------------------------------------------

@@ -256,7 +256,8 @@ The first gate run failed on one stale expectation in `tests/test_dashboard_snap
   `::test_no_agent_step_of_a_limited_backend_starts_before_the_reset`,
   `::test_a_step_that_is_no_agent_run_ends_after_the_reset_and_the_stages_ahead`,
   `::test_only_build_holds_jobs_for_a_limit`, `::test_a_limit_with_no_known_reset_holds_until_its_end`,
-  `::test_ordering_facts_and_their_schedule_ignore_the_hold`
+  `::test_ordering_facts_and_their_schedule_ignore_the_hold`,
+  `::test_a_later_stage_of_a_limited_backend_starts_after_the_reset`
 - AC9: `tests/test_usage_limit_waits.py::test_other_is_under_five_percent_of_held_up_time_on_a_day_with_a_limit`
   (recorded `rate_limited`, `between_steps`, `not_recorded` and `persona_cap` waits inside a limit;
   held-up time is all waiting except `parked` and `dependency`)
@@ -267,8 +268,14 @@ The first gate run failed on one stale expectation in `tests/test_dashboard_snap
 - The tick keeps every row that matched a campaign (`queue._match_wait`) and picks the winner at the end
   of the tick, after turning the replaced rows of a limited campaign into `usage_limit`.
   `("usage_limit", None)` is last in `_WAIT_ORDER`.
-- Past `tests` or `close` the only agent stage that can lie ahead is the review, so the forecast's hold of
-  a step that is no agent run uses the reviewers' backends and the review's sample time.
+- The forecast's hold also applies behind a next step whose backend is not limited: a build or review stage
+  ahead on a limited backend ends no earlier than the reset plus the sample time of the agent stages from
+  it on (past `tests` or `close` only the review can lie ahead). Stage times do not split a stage, so a spec
+  review, a gate triage, a divergence triage or a conflict resolution that would follow an unlimited step
+  is not held.
+- A progressing part's `usage_limit` lateness is raised once while the limit of that backend holds, as
+  `past_forecast` is.
+- `nw campaign waits` puts the reset time only on the current wait's own line, and not with `--until`.
 - `limit_labels` (`{backend: label}`) is in the `nw.waits.v1` and project documents too, and the current
   wait of the campaign document has a `label`; `print_waits` and the forecast text read them.
 - `nw queue list` shows the label in brackets after the state.

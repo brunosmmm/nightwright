@@ -799,6 +799,23 @@ def test_a_step_that_is_no_agent_run_ends_after_the_reset_and_the_stages_ahead(
     assert lands(cfg, "run") == (35, 35)
 
 
+@pytest.mark.parametrize("state, limited, lands_at", [
+    ("IMPLEMENTING", "REVIEWING", 110),          # the reset, then the review
+    ("SPEC_WRITING", "REVIEWING", 110),
+    ("SPEC_WRITING", "IMPLEMENTING", 170),       # the reset, then build (60) and review
+])
+def test_a_later_stage_of_a_limited_backend_starts_after_the_reset(
+        cfg, runner, monkeypatch, state, limited, lands_at):
+    """The next step's own backend is not limited."""
+    history(cfg, writing=1)
+    running(cfg, "run", state, since=-5)
+    limit(cfg, monkeypatch, backend="cursor")
+    monkeypatch.setattr(WT, "next_backends",
+                        lambda c, st: {"cursor" if st["state"] == limited else "claude"})
+    (job,) = FC.jobs(cfg, at(0), limits=True)
+    assert job["hold"] == 0.0 and job["floor"] == (lands_at * 60, lands_at * 60)
+
+
 def test_a_merge_request_has_no_review_ahead_to_hold(cfg, runner, monkeypatch):
     history(cfg)
     running(cfg, "run", "GATING", since=-5, kind="merge")

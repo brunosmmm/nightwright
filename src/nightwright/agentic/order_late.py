@@ -523,10 +523,11 @@ class _Order:
         past = self.forecast(unit, rec)
         v = self.judge(unit)
         if v["progress"]:
-            _forget(rec, lambda k: k[0] == "past_forecast")
+            backend = self._limit(unit["st"]) if past else None        # SPEC-0872
+            _forget(rec, lambda k: k[0] == "past_forecast" or k == _key("usage_limit", backend))
             rec["owns_used"] = []
             rows = [("past_forecast", unit["key"], self._wait_cause(unit["st"]))] if past else []
-            if past and (backend := self._limit(unit["st"])):          # SPEC-0872
+            if backend:
                 rows = [("usage_limit", backend, "usage_limit")]
         else:
             rows = self.reasons(v, past) if v["late"] or past else []
