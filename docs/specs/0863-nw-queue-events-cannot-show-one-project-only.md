@@ -67,8 +67,14 @@ federation read the log in-process and do not change.
   counts as its repository). Move this lookup out of `chat_question_guard._project` into a
   shared function that both use. Outside a repository, or in an unregistered one, there is none.
 - **Agent session:** any of `CLAUDECODE`, `CURSOR_AGENT`, `CLAUDE_CODE_SESSION_ID`,
-  `NW_PERSONA`, `NW_PERSONA_RUN`, `NW_CAMPAIGN`, `NW_RUN_ID` is set, or there is a `conductor`
-  or `steward:` address. Every other caller counts as a human (terminal, pipe or script).
+  `CURSOR_CONVERSATION_ID`, `PI_SESSION_ID`, `NW_PERSONA`, `NW_PERSONA_RUN`, `NW_CAMPAIGN`,
+  `NW_RUN_ID` is set, or there is a `conductor` or `steward:` address. Every other caller counts
+  as a human (terminal, pipe or script).
+- **Post-merge command check:** it is not a session. `postcheck._command_env` sets
+  `NW_EVENT_SCOPE=all`, which `cli_scope` reads before anything else (before the address, the
+  agent variables and the checkout): without `--project` or `--campaign` the command gets every
+  project, as today, and prints no stderr line. With `--project` or `--campaign` it gets what was
+  named, without a refusal. This holds whatever identity the queue runner was started with.
 
 ### Which scope (`events` history, `events --follow`, `escalations list`)
 
@@ -96,8 +102,10 @@ checks get no extra output. stdout formats do not change.
 
 An event's project is the first of: its `project` key; the `project` of its campaign's state;
 the `project` of its escalation record (`data.escalation_id`); for a `message`, the `<P>` of a
-`steward:<P>` sender or recipient. `nw mailbox send` of a message without a campaign sets the
-event's `project` from such an address, so a recipient counts for new events.
+`steward:<P>` sender (`data.from`). `nw mailbox send` of a message without a campaign sets the
+event's `project` to the recipient's `<P>` when the recipient is `steward:<P>`, else to the
+sender's. A message between two stewards is therefore in the recipient's view only; events
+written before this change are assigned by the sender.
 
 A project view holds the events of that project plus the health types, whatever their project:
 `runner_dead`, `lease_stale`, `runner_journal_silent`, `runner_draining`,
@@ -143,10 +151,16 @@ The stderr line also says how many records of this listing the scope hid.
 - `skills/nw-steward/SKILL.md` and `skills/nw-orient/SKILL.md` name
   `nw queue events --follow --text` as a project session's watch, `--campaign` for work asked of
   another project, and say not to poll `nw queue events --since`.
+- `skills/nw-steward/SKILL.md` arms the mailbox Monitor before `nw escalations list` (the follow
+  registers the session as `steward:<P>`), so catch-up also lists the records the steward asked
+  about another project. A steward that is not Claude Code is not registered and prefixes that
+  read with `NW_MAILBOX_ADDR=steward:<P>`.
 - `skills/nw-conduct/SKILL.md` arms its Monitor before its first history or escalation read (the
   follow registers the session), puts `--all-projects` on `nw queue events` history reads and
-  `nw escalations list`, and names the helper watch for non-conductor sessions. A runner that
-  sets no session id prefixes those reads with `NW_MAILBOX_ADDR=conductor`.
+  `nw escalations list`, and names the helper watch for non-conductor sessions. A conductor that
+  is not Claude Code (nw registers only `CLAUDE_CODE_SESSION_ID`) prefixes those reads with
+  `NW_MAILBOX_ADDR=conductor`; the skill's "Never prefix a command" rule is reworded to say it
+  applies to Claude Code, whose allow rules it is about.
 - `completion.py` classifies the new options.
 
 ## Alternatives considered
@@ -167,7 +181,14 @@ The stderr line also says how many records of this listing the scope hid.
       A's events and the health events, and no event of project B nor a `conductor_ping`.
 - [ ] A steward address wins over the checkout's project.
 - [ ] An event without a `project` key is assigned by its campaign, its escalation record or its
-      steward address, and a new campaign-less message to `steward:A` carries `project` A.
+      steward sender. A new campaign-less message to `steward:A` carries `project` A; one from
+      `steward:B` to `steward:A` is in A's view and not in B's; one from `steward:B` to a
+      non-steward carries `project` B.
+- [ ] A session marked only by `PI_SESSION_ID`, and one marked only by
+      `CURSOR_CONVERSATION_ID`, counts as an agent session.
+- [ ] `nw queue events` run with the post-merge command environment from a project worktree
+      returns every project's events, with empty stderr, also when the parent environment holds a
+      steward address.
 - [ ] Such a session is refused `--project B` and `--all-projects`, in history, the watch and
       `escalations list`: non-zero exit, empty stdout, the reason on stderr.
 - [ ] An agent session with no project gets an error naming `--project`; `--project A` then
@@ -190,6 +211,11 @@ The stderr line also says how many records of this listing the scope hid.
       project, and reports the number hidden.
 - [ ] The three skills name the commands described under *Skills and wiring*, and nw-steward and
       nw-orient say not to poll the raw stream.
+- [ ] In nw-steward the mailbox Monitor step comes before the `nw escalations list` read, and a
+      steward that is not Claude Code is told to prefix that read.
+- [ ] nw-conduct tells a conductor that is not Claude Code to prefix its reads with
+      `NW_MAILBOX_ADDR=conductor`, and its "Never prefix a command" rule says it applies to
+      Claude Code.
 
 ## Test plan
 
@@ -197,15 +223,26 @@ The stderr line also says how many records of this listing the scope hid.
   `pytestmark = pytest.mark.fast`. It registers two temporary projects with git checkouts (one
   with a linked worktree), writes events and escalation records for both plus health and
   project-less ones, and drives the commands through `CliRunner` with the environment and
-  current directory of each caller in the table. It covers every acceptance criterion but the
-  last; the watch cases use `follow`'s `max_events` / `stop` hooks and `tests/waits.py`.
-- The skill criterion: assertions in the same module that the three `SKILL.md` files hold the
-  command strings.
+  current directory of each caller in the table. An autouse fixture clears `NW_EVENT_SCOPE`,
+  `NW_MAILBOX_ADDR` and every agent variable first. It covers every acceptance criterion but the
+  three about the skills; the watch cases use `follow`'s `max_events` / `stop` hooks and
+  `tests/waits.py`. Among its cases:
+  - a session marked only by `PI_SESSION_ID` and one marked only by `CURSOR_CONVERSATION_ID` are
+    refused `--all-projects`;
+  - the environment built by `postcheck._command_env`, over a parent environment holding a
+    steward address, run from a project's linked worktree, returns every project's events
+    (a `conductor_ping` included) with empty stderr;
+  - a campaign-less message between two stewards is in the recipient's view only.
+- The skill criteria: assertions in the same module that the three `SKILL.md` files hold the
+  command strings, that nw-steward's Monitor step precedes its escalation read, and that the
+  prefix rules read as described.
 - **Regression guard:** run `tests/test_agentic_events.py`, `tests/test_agentic_quiet.py`,
   `tests/test_agentic_escalations_cli.py`, `tests/test_agentic_escalation_timeout.py`,
   `tests/test_herdr_autowatch.py`, `tests/test_identity_documents.py`,
   `tests/test_dashboard_inbox.py`, `tests/test_skill_note.py`,
-  `tests/test_unmerged_spec_names.py` and `tests/test_work_names_messages.py`. Where one of them
+  `tests/test_unmerged_spec_names.py`, `tests/test_work_names_messages.py`,
+  `tests/test_postmerge_checks.py` and `tests/test_postmerge_run_e2e.py`. `tests/conftest.py` adds `NW_EVENT_SCOPE` to the variables
+  it clears, so a post-merge check that runs tests does not widen their scope. Where one of them
   relied on unscoped output while setting an agent variable, it passes `--all-projects` as the
   conductor or clears the variable.
 - `python3 tools/test_tiers.py --check` exits 0, and `python3 tools/spec_lint.py` exits 0.
