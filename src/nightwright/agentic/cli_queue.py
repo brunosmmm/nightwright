@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import socket
 import sys
 import textwrap
@@ -3427,8 +3428,55 @@ def attach(queue_group):
                       f"{RM.failed_fixforwards(rec)}; the next tick opens another attempt",
                       highlight=False)
 
+    _attach_quiet(queue_group)
     _attach_cost_policy(queue_group)
     return queue_group
+
+
+def _attach_quiet(queue_group):
+    """`nw queue quiet` (SPEC-0901)."""
+
+    @queue_group.command("quiet")
+    @click.argument("project", required=False, shell_complete=C.complete_project)
+    @click.option("--reason", default=None, help="why it is paused or finished for now")
+    @click.option("--off", is_flag=True, help="remove the mark")
+    @click.pass_obj
+    def queue_quiet(cfg, project, reason, off):
+        """Stop the notice that PROJECT's queue ran dry (SPEC-0901); --off brings it back.
+
+        Without PROJECT, list the quiet projects and the open dry periods. A mark stays until
+        removed and changes nothing about which work is admitted."""
+        from . import dry_projects as DRY
+        from .cli_campaign import note_actor
+
+        def say(text):
+            console.print(text, markup=False, highlight=False, soft_wrap=True)
+
+        if off and reason is not None:
+            raise click.UsageError("--reason does not go with --off")
+        if project is None and (off or reason is not None):
+            raise click.UsageError("name the project")
+        try:
+            if project is None:
+                doc = DRY.load(cfg)
+                for name, mark in sorted(doc["quiet"].items()):
+                    say(f"quiet  {name}  since {mark.get('at')} by {mark.get('by')}"
+                        + (f": {mark['reason']}" if mark.get("reason") else ""))
+                for name, period in sorted(doc["periods"].items()):
+                    told = ("human told" if period.get("human_at") else
+                            "steward told" if period.get("steward_at") else "nobody told yet")
+                    say(f"dry    {name}  since {period.get('since')} ({told})")
+                if not doc["quiet"] and not doc["periods"]:
+                    say("no quiet projects and no dry periods")
+            elif off:
+                name, marked = DRY.remove_quiet(cfg, project)
+                say(f"{name} is no longer quiet" if marked else f"{name} was not quiet")
+            else:
+                name = DRY.set_quiet(cfg, project, by=note_actor(cfg, os.environ)[0],
+                                     reason=reason)
+                say(f"{name} is quiet until `nw queue quiet {shlex.quote(name)} --off`")
+        except (ValueError, OSError) as e:
+            raise click.ClickException(str(e))
 
 
 def _attach_cost_policy(queue_group):

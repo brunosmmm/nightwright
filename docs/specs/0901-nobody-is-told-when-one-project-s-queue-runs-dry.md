@@ -2,7 +2,7 @@
 id: SPEC-0901
 title: "Tell the steward, then the human, when one project's queue runs dry"
 short_title: "Dry project notice"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -222,33 +222,33 @@ No new area is added and nothing moves. The text goes away when the period ends.
 
 ## Acceptance criteria
 
-- [ ] A project that meets §1 gets no mail before `after_min` minutes and exactly one steward mail at
+- [x] A project that meets §1 gets no mail before `after_min` minutes and exactly one steward mail at
       or after it, also while another project has running campaigns and no slot is free.
-- [ ] No period starts, and a running one ends, for a project with a queued, running or parked
+- [x] No period starts, and a running one ends, for a project with a queued, running or parked
       campaign, without work left (only generated follow-ups count as none), without queue work in
       30 days, or with a quiet mark.
-- [ ] No period starts while an escalation of the project is open. One that opens later does not end
+- [x] No period starts while an escalation of the project is open. One that opens later does not end
       the period, and nothing is sent while it is open.
-- [ ] A steward's escalation that is answered with nothing queued leads to no further steward mail and
+- [x] A steward's escalation that is answered with nothing queued leads to no further steward mail and
       no human mail.
-- [ ] The steward mail lists the entries of `suggest.view` for that project when there are any and is
+- [x] The steward mail lists the entries of `suggest.view` for that project when there are any and is
       still sent when there are none or the view raises.
-- [ ] With a listening steward, exactly one mail to `human` follows `human_after_min` minutes after
+- [x] With a listening steward, exactly one mail to `human` follows `human_after_min` minutes after
       the steward mail if the project is still dry and no escalation was open or created since that
       mail, and none if the period ended first.
-- [ ] With no steward listening, the human mail is sent in the same evaluation as the steward mail.
-- [ ] Further ticks and a fresh process on the same data folder send nothing more in the same period.
-- [ ] A second dry period sends one new steward mail and, under the same rules, one new human mail.
-- [ ] The human mail carries no `noticed` channel and no `needs_reply`, and no escalation record is
+- [x] With no steward listening, the human mail is sent in the same evaluation as the steward mail.
+- [x] Further ticks and a fresh process on the same data folder send nothing more in the same period.
+- [x] A second dry period sends one new steward mail and, under the same rules, one new human mail.
+- [x] The human mail carries no `noticed` channel and no `needs_reply`, and no escalation record is
       created.
-- [ ] `after_min: 0` sends nothing.
-- [ ] `nw queue quiet` sets, lists and removes the mark, refuses an unknown project, and does not
+- [x] `after_min: 0` sends nothing.
+- [x] `nw queue quiet` sets, lists and removes the mark, refuses an unknown project, and does not
       change which campaigns are admitted.
-- [ ] The snapshot's `dry` section holds only projects whose human notice was sent and whose period
+- [x] The snapshot's `dry` section holds only projects whose human notice was sent and whose period
       is open, and the home page's Queued panel head names them.
-- [ ] The pass makes no model call and queues nothing.
-- [ ] `skills/nw-steward/SKILL.md` has the section of §6 with its five rules.
-- [ ] The system map holds the changes under Map changes and `python3 tools/system_map.py` exits 0.
+- [x] The pass makes no model call and queues nothing.
+- [x] `skills/nw-steward/SKILL.md` has the section of §6 with its five rules.
+- [x] The system map holds the changes under Map changes and `python3 tools/system_map.py` exits 0.
 
 ## Test plan
 
@@ -275,6 +275,44 @@ No new area is added and nothing moves. The text goes away when the period ends.
 - **Regression guard:** `tests/test_dashboard_assets.py` and `tests/test_dashboard_layout.py` pass;
   the project's gates pass.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_dry_projects.py` (new, fast tier): 81 passed.
+- `uv run pytest -q tests/test_dashboard_assets.py`: 59 passed.
+- `tests/test_dashboard_layout.py` on a worker (GATEJOB-5576): passed.
+- `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py`, `python3 tools/spec_lint.py`: exit 0.
+- The affected tests and the full suites were left to gating.
+
+All tests named below are in `tests/test_dry_projects.py`.
+
+- AC1: `test_one_steward_mail_after_after_min_while_other_projects_fill_the_slots`
+- AC2: `test_no_period_starts_when_a_condition_is_false`, `test_a_running_period_ends_when_a_condition_turns_false`
+- AC3: `test_no_period_starts_while_an_escalation_is_open`, `test_an_escalation_opened_later_keeps_the_period_and_holds_the_mail`
+- AC4: `test_an_answered_steward_escalation_sends_nothing_again`
+- AC5: `test_the_mail_lists_up_to_five_suggestions`, `test_the_mail_goes_without_a_list`
+- AC6: `test_with_a_listening_steward_the_human_hears_after_the_wait`, `test_no_human_mail_when_the_period_ended_first`, `test_an_open_one_after_the_mail_holds_everything`
+- AC7: `test_no_listening_steward_both_mails_go_at_once`
+- AC8: `test_a_fresh_process_sends_nothing_more`
+- AC9: `test_a_second_dry_period_sends_again`
+- AC10: `test_with_a_listening_steward_the_human_hears_after_the_wait`
+- AC11: `test_after_min_zero_sends_nothing_and_drops_the_periods`, `test_after_min_zero_from_the_start_writes_no_store`
+- AC12: `test_quiet_sets_lists_and_removes_the_mark`, `test_quiet_refusals`, `test_quiet_does_not_change_admission`
+- AC13: `test_the_section_holds_only_told_open_periods`, `test_the_queued_panel_head_names_the_idle_projects`
+- AC14: `test_no_model_call_and_nothing_queued`
+- AC15: `test_the_steward_skill_says_what_to_do`
+- AC16: `test_the_system_map_holds_the_watch`
+
+### As shipped
+
+- "The runner's log" is the runner journal: kind `dry_failed`, once per process and problem.
+- `nw queue quiet` knows the registered projects and those a campaign or the store already names,
+  so a project without a steward address can be marked too. `--off` on an unmarked project says so
+  and succeeds.
+- The steward mail carries the `nw queue suggest` command also when it has no list.
+- A spec or campaign state that cannot be parsed counts as unreadable, like a failed read: the
+  watch changes and sends nothing until it is mended.
+- The idle text is last in the Queued panel head. `worknames.js` now exports its `hm`.
+
 ## Rollout / migration
 
 No migration: the store is created at the first pass. The watch is on by default. At the first pass
@@ -286,11 +324,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

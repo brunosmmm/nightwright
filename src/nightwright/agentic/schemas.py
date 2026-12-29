@@ -214,6 +214,7 @@ RUNNER_KINDS = {"model_set_changed": ("campaign", "from", "to"),        # SPEC-0
                 "suggest_check": ("candidate", "project", "verdict", "cost_usd", "status",
                                   "error"),                        # SPEC-0829
                 "suggest_failed": ("error",),
+                "dry_failed": ("error",),                            # SPEC-0901
                 # SPEC-0847: the daily check makes these routine: the sentinel, its cadence jobs
                 # and the red-main records a red run leads to
                 "sentinel_started": ("project",),

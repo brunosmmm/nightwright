@@ -133,7 +133,17 @@ function errorList(snap) {
   var h = snap.health || {}, inbox = snap.inbox || {};
   return [h.runner, h.conductor, h.stewards, h.temp, develops(snap) ? h.herdr_watch : null, snap.totals, snap.slots, snap.gate_pools,
     snap.gate_slots, snap.spec_reviews, snap.main, snap.waits_today, snap.active, snap.needs_you, snap.conductor_handling,
-    snap.waiting, snap.backlog, snap.delivered, snap.ordering, snap.usage, inbox.escalations, inbox.parks].filter(isErr);
+    snap.waiting, snap.backlog, snap.delivered, snap.ordering, snap.usage, snap.dry, inbox.escalations,
+    inbox.parks].filter(isErr);
+}
+
+/* SPEC-0901: the Queued head's words for the projects whose queue ran dry; null without any */
+function idleWords(rows) {
+  var idle = list(rows);
+  if (!idle.length) return null;
+  function one(r) { return r.project + " since " + (N.hm(r.since) || "?"); }
+  return { text: "Idle: " + one(idle[0]) + (idle.length > 1 ? " +" + (idle.length - 1) : ""),
+           title: idle.map(one).join("\n") };
 }
 
 /* SPEC-0893: the status strip's usage fact: one part per window with a level. SPEC-0899: `as of`
@@ -1181,6 +1191,13 @@ function createHome(h) {
     var n = view.queue.length ? workEntries().length : 0;
     return n ? el("span", "order", trig("", "list:work", counted(n, "work suggestion"))) : null;
   }
+  function idleHead() {                       /* SPEC-0901 */
+    var words = idleWords(view.snap.dry);
+    if (!words) return null;
+    var out = el("span", "order mu", words.text);
+    out.setAttribute("title", words.title);
+    return out;
+  }
   function workDo(e, form) {
     var key = e.key;
     if (work.busy[key]) return;
@@ -1992,7 +2009,7 @@ function createHome(h) {
     var L = dockLayout(H, width(), view.queue.length, view.delivered.length, ph);
     function panel(title, count, more, key, label, body) {
       var head = el("h2", "", [title, el("em", "", count)]
-        .concat(key === "list:q" ? mineHead().concat(orderHead(), workHead()) : []));
+        .concat(key === "list:q" ? mineHead().concat(orderHead(), workHead(), idleHead()) : []));
       if (more) head.appendChild(trig("", key, more + " more"));
       var s = el("section", "panel", [head, body]);
       s.setAttribute("aria-label", label);
@@ -2261,7 +2278,7 @@ function createHome(h) {
 var api = { homeView: homeView, gridLayout: gridLayout, dockLayout: dockLayout, cardModel: cardModel,
   queueWaits: queueWaits, foldCalm: foldCalm, troubleModel: troubleModel, configWords: configWords, tempWords: tempWords, previewModel: previewModel,
   createHome: createHome, dur: dur, rowsBelow: rowsBelow, shortId: shortId,
-  UPDATING: UPDATING, develops: develops, nwUpdating: nwUpdating, absenceWords: absenceWords,
+  idleWords: idleWords, UPDATING: UPDATING, develops: develops, nwUpdating: nwUpdating, absenceWords: absenceWords,
   WORDS: WORDS, drainWords: drainWords };
 if (typeof window !== "undefined") window.nwHome = api;
 else module.exports = api;

@@ -70,6 +70,9 @@ records:
   - name: Conductor role
     where: conductor folder
     fields: [holding session, its number, since when]
+  - name: Dry project note
+    where: data folder
+    fields: [dry since and what was sent, "quiet mark, by whom and why"]
 links:
   - [Idea care note, Idea, is about]
   - [Idea, Spec, becomes]

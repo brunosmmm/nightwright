@@ -15,6 +15,7 @@ import time
 from ...render import warn
 from ...rules import develops_nw, project_shown
 from ...workflow import first_step
+from .. import dry_projects as DRY
 from .. import escalations as ESC
 from .. import events as E
 from .. import gate_slots as GS
@@ -32,7 +33,7 @@ SCHEMA = "nw.dashboard.v1"
 TOP_KEYS = ("schema", "generated_at", "rev", "health", "totals", "slots", "gate_pools",
             "active", "needs_you", "conductor_handling", "waiting", "backlog", "delivered",
             "recent_events", "inbox", "flow_definition", "gate_slots", "spec_reviews", "main", "project_slots",
-            "forecast", "waits_today", "ordering", "first_step", "work", "usage")
+            "forecast", "waits_today", "ordering", "first_step", "work", "usage", "dry")
 RECENT_TYPES = ("merged", "handed_off", "abandoned", "run_failed", "parked", "resumed",
                 "escalation", "escalation_answered", "escalation_withdrawn", "runner_dead",
                 "lease_stale", "cost_warning", "worker_failed")
@@ -162,7 +163,7 @@ def watermark(cfg) -> tuple:
                   sorted((store.agentic_dir(cfg) / "projects").glob(f"*/{RM.FILE}"))),
             _stat(SR.journal_path(cfg)), _stat(FLOG.latest_path(cfg)),
             _stat(OS.record_path(cfg)), _stat(OH.moves_path(cfg)), MS.signature(cfg),
-            WS.signature(cfg), ULV.signature(cfg), *livecfg.mark(cfg))
+            WS.signature(cfg), ULV.signature(cfg), _stat(DRY.store_path(cfg)), *livecfg.mark(cfg))
 
 
 # ---- rev ---------------------------------------------------------------------------------
@@ -323,6 +324,11 @@ def _main_red(cfg) -> dict:
                     "nobody": RM.nobody_working(cfg, p.parent.name, rec)})     # SPEC-0856
     return {"red": [r for r in out if project_shown(cfg, r["project"])],
             "projects": [r for r in MS.statuses(cfg) if project_shown(cfg, r["project"])]}
+
+
+def _dry(cfg) -> list[dict]:
+    """SPEC-0901: the idle projects the human was told about, of those listings show."""
+    return [r for r in DRY.section(cfg) if project_shown(cfg, r["project"])]
 
 
 def _runner_ran(cfg) -> bool | None:
@@ -530,6 +536,7 @@ def _build(cfg, now) -> dict:
         "first_step": _safe(first_step, cfg),       # SPEC-0869
         "work": _safe(WS.section, cfg),                              # SPEC-0870
         "usage": _safe(ULV.view, cfg, now),                          # SPEC-0893
+        "dry": _safe(_dry, cfg),                                     # SPEC-0901
     }
     doc = ID.annotate(cfg, doc)                     # SPEC-0692
     doc["rev"] = compute_rev(doc)

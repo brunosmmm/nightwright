@@ -166,7 +166,7 @@ var api = { has: has, workName: workName, nameNode: nameNode, tagNode: tagNode,
             ideaLink: ideaLink, firstStep: firstStep,
             waitCauses: waitCauses, waitDur: waitDur,
             landsText: landsText, noTimeText: noTimeText,
-            changedText: changedText, pastText: pastText };
+            changedText: changedText, pastText: pastText, hm: hm };
 if (typeof window !== "undefined") window.nwNames = api;
 if (typeof module !== "undefined" && module.exports) module.exports = api;
 })();

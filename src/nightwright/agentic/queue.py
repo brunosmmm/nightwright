@@ -9357,10 +9357,11 @@ def _refresh_ordering(cfg, pool: StepPool, progress) -> None:
 
 def _suggest_tick(cfg, pool: StepPool) -> None:
     """SPEC-0829: the idle clock of the work suggestions and, when idle, one backlog check.
-    SPEC-0885: the rule pass over the open ideas."""
-    from . import idea_care, suggest
+    SPEC-0885: the rule pass over the open ideas. SPEC-0901: the projects that ran dry."""
+    from . import dry_projects, idea_care, suggest
     idea_care.on_tick(cfg, pool)
     suggest.on_tick(cfg, pool)
+    dry_projects.on_tick(cfg)
 
 
 def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, own: bool,

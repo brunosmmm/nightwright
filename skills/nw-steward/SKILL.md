@@ -191,6 +191,19 @@ For the orders `nw order status` shows as owned by this steward:
 Run `nw order act <event id> "what was done" --by steward:<Project>` only for something you did
 yourself.
 
+## When the queue is empty
+
+The runner mails you when your project has open work and nothing queued (SPEC-0901).
+
+1. Tell the human in one line that the project's queue is empty.
+2. Go on with preparation that needs no answer, and with bugs the human's standing orders
+   already allow.
+3. Put the choice of new work to the human as an ESC record, not only in chat:
+   `nw queue escalate --project <Project> --from steward:<Project> --question "…" --option "…"`.
+4. One unanswered question never stops unrelated work.
+5. Do not queue suggested work: only a person does. Run `nw queue quiet <Project>` only when the
+   human said the project is paused or finished for now.
+
 ## Conductor-relayed human decisions are authoritative
 
 When a conductor message quotes or relays a human decision or OK ("the human said land all",

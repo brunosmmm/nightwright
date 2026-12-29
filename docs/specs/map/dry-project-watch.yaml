@@ -1,0 +1,11 @@
+name: Dry project watch
+does: Tells the steward and you when a project's queue runs dry
+in: Queue
+uses:
+  Work suggestions: asks what to queue
+  Questions: reads and mails
+  Ideas and specs: reads
+  Queue: reads backlog
+  History: asks who listens
+owns:
+  - src/nightwright/agentic/dry_projects.py

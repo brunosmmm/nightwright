@@ -11,6 +11,7 @@ uses:
   Merging: reads main status
   Private /tmp: reads the pause note
   Usage levels: reads
+  Dry project watch: reads notices
 owns:
   - src/nightwright/agentic/dashboard/**
   - src/nightwright/agentic/roadmap_map.py
