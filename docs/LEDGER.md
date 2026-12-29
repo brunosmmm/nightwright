@@ -489,7 +489,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0869](./specs/0869-the-first-dashboard-says-not-started-yet-and.md) The first dashboard says not started yet and shows the next step — done
   - [x] [SPEC-0871](./specs/0871-the-dashboard-keeps-old-settings-until-it-restarts.md) The dashboard rereads config.yaml when it changes — done
   - [x] [SPEC-0875](./specs/0875-plain-words-and-neutral-defaults-instead-of-the.md) Plain words and neutral defaults instead of the owner's setup — done
-- **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (16/16 done · 4 breakdown open · 3 remainders open)
+- **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (16/17 done · 4 breakdown open · 3 remainders open)
   - [x] [SPEC-0867](./specs/0867-held-up-time-names-usage-limits-as-a-cause-of.md) nw keeps a record of every usage limit — done
   - [x] [SPEC-0872](./specs/0872-held-up-time-names-a-usage-limit-as-its-own-cause.md) Held-up time names a usage limit as its own cause — done
   - [x] [SPEC-0874](./specs/0874-the-runner-checks-that-the-conductor-is-alive-not.md) The runner checks that the conductor is alive — done
@@ -505,6 +505,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0890](./specs/0890-measuring-on-worker-boxes-beyond-their-jobs.md) Measure worker boxes and the runs on a worker without Slurm — done (pending post-merge: AC12, AC13)
   - [x] [SPEC-0891](./specs/0891-nw-is-ready-to-run-agents-on-a-chatgpt-plan.md) nw is ready to run agents on a ChatGPT plan through Pi — done
   - [x] [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) Show how close Claude's usage limits are and when they will be reached — done (pending post-merge: AC9)
+  - [ ] [SPEC-0899](./specs/0899-read-the-usage-level-cursor-and-pi-report.md) Read the usage level Cursor and Pi report — proposed
   - [x] [SPEC-0905](./specs/0905-the-start-check-asks-only-for-providers-in-use.md) The start check asks only for the Pi providers in use — done
 
 ## Active & planned
@@ -540,6 +541,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
+| [SPEC-0899](./specs/0899-read-the-usage-level-cursor-and-pi-report.md) | Read the usage level Cursor and Pi report | feature | proposed | M9: agentic workflow | 2026-12-29 |
 
 ## Done
 
