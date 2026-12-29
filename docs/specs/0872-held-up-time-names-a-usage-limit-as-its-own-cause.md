@@ -237,7 +237,9 @@ The first gate run failed on one stale expectation in `tests/test_dashboard_snap
   `tests/test_waits_tick_integration.py::test_a_slot_held_by_paused_items_is_the_limit`
 - AC3: `tests/test_usage_limit_waits.py::test_each_kept_cause_stays`, `::test_no_change_outside_the_limit`,
   `::test_a_step_that_is_no_agent_run_is_not_limited`,
-  `tests/test_waits_tick_integration.py::test_kept_rows_beat_the_limit`
+  `tests/test_waits_tick_integration.py::test_kept_rows_beat_the_limit`,
+  `::test_a_kept_row_beats_a_usage_pause_hold_on_the_same_item` (the hold is put on the gate, since a
+  drain defers a step before the gate and no real tick holds an item both ways)
 - AC4: `tests/test_waits_tick_integration.py::test_an_idle_limited_item_records_the_limit_and_the_reading_agrees`,
   `::test_a_usage_pause_hold_is_the_limit_whatever_the_backend`,
   `::test_a_short_backoff_is_the_limit_only_inside_a_period_of_its_backend`,
@@ -248,11 +250,13 @@ The first gate run failed on one stale expectation in `tests/test_dashboard_snap
   `::test_report_rows_and_forecast_name_the_limit`, `::test_print_waits_ranks_one_line_per_limited_backend`,
   `tests/test_agentic_queue_visibility.py::test_queue_list_names_the_usage_limit_in_place_of_the_pause`,
   `tests/js/page_logic.test.js` (the `SPEC-0872` tests)
-- AC7: `tests/test_order_late.py` (the tests under "usage limits (SPEC-0872)")
+- AC7: `tests/test_order_late.py` (the tests under "usage limits (SPEC-0872)"),
+  `tests/test_forecast.py::test_ordering_facts_and_their_schedule_ignore_the_hold`
 - AC8: `tests/test_forecast.py::test_stage_times_leave_limit_time_out`,
   `::test_no_agent_step_of_a_limited_backend_starts_before_the_reset`,
   `::test_a_step_that_is_no_agent_run_ends_after_the_reset_and_the_stages_ahead`,
-  `::test_only_build_holds_jobs_for_a_limit`
+  `::test_only_build_holds_jobs_for_a_limit`, `::test_a_limit_with_no_known_reset_holds_until_its_end`,
+  `::test_ordering_facts_and_their_schedule_ignore_the_hold`
 - AC9: `tests/test_usage_limit_waits.py::test_other_is_under_five_percent_of_held_up_time_on_a_day_with_a_limit`
   (recorded `rate_limited`, `between_steps`, `not_recorded` and `persona_cap` waits inside a limit;
   held-up time is all waiting except `parked` and `dependency`)

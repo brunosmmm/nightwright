@@ -11,6 +11,7 @@ from test_agentic_e2e import make_cfg, run_cli
 from nightwright.agentic import forecast as FC
 from nightwright.agentic import history as H
 from nightwright.agentic import lease as L
+from nightwright.agentic import ordering_facts as OF
 from nightwright.agentic import queue as Q
 from nightwright.agentic import redmain as RM
 from nightwright.agentic import roadmap_view as RV
@@ -745,7 +746,8 @@ def limit(cfg, monkeypatch, *, reset=90, backend="claude"):
     path = UL.periods_path(cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"id": "p", "backend": backend, "kind": "weekly", "start": ts(0),
-                                "until": ts(240), "end": None, "reset_at": ts(reset)}) + "\n")
+                                "until": ts(240), "end": None,
+                                "reset_at": None if reset is None else ts(reset)}) + "\n")
     monkeypatch.setattr(WT, "next_backends", lambda cfg, st: {"claude"})
 
 
@@ -775,6 +777,13 @@ def test_no_agent_step_of_a_limited_backend_starts_before_the_reset(cfg, runner,
     assert lands(cfg, "wait")[0] >= 180              # it takes the slot as before
     limit(cfg, monkeypatch, backend="cursor")        # a limit of another backend holds nothing
     assert (lands(cfg, "run"), lands(cfg, "wait")) == before
+
+
+def test_a_limit_with_no_known_reset_holds_until_its_end(cfg, runner, monkeypatch):
+    history(cfg)
+    running(cfg, "run")
+    limit(cfg, monkeypatch, reset=None)
+    assert lands(cfg, "run") == (330, 330)           # `until` (240), then the remaining 90
 
 
 def test_a_step_that_is_no_agent_run_ends_after_the_reset_and_the_stages_ahead(
@@ -823,3 +832,23 @@ def test_only_build_holds_jobs_for_a_limit(cfg, runner, monkeypatch):
     limit(cfg, monkeypatch)
     assert inputs() == before
     assert [hold for _, hold, *_ in inputs(limits=True)] == [90 * 60]
+
+
+def test_ordering_facts_and_their_schedule_ignore_the_hold(cfg, runner, monkeypatch):
+    """A tests step and a queued campaign: `build` would hold both."""
+    history(cfg)
+    running(cfg, "run", "GATING", since=-5)
+    queued(cfg, "q1")
+    real = FC.jobs
+    monkeypatch.setattr(FC, "jobs", lambda c, now=None, *a, **kw: real(c, at(0), *a, **kw))
+
+    def ordering():
+        facts, schedule = OF.gather(cfg)
+        return facts, schedule({}, {})
+
+    before = ordering()
+    assert set(before[0]["campaigns"]) >= {"run", "q1"} and set(before[1]) == {"run", "q1"}
+    held_before = lands(cfg, "run"), lands(cfg, "q1")
+    limit(cfg, monkeypatch)
+    assert lands(cfg, "run") != held_before[0] and lands(cfg, "q1") != held_before[1]
+    assert ordering() == before

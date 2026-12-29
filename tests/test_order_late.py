@@ -995,6 +995,11 @@ def test_a_limited_item_past_its_forecast_not_yet_stalled_reports_the_limit(env)
     assert part["late"]["reason"] == "usage_limit" and part["late"]["cause"] == "usage_limit"
 
 
+def test_a_limited_item_that_is_neither_stalled_nor_past_forecast_raises_nothing(env):
+    _limited(env)
+    assert env.raised(5) == []
+
+
 def test_a_limit_of_another_backend_is_not_the_reason(env):
     cid = env.work()
     _limit(env, backend="cursor")

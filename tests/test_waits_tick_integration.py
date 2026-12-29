@@ -287,3 +287,22 @@ def test_kept_rows_beat_the_limit(opened):
     put(cfg, cid, "SPEC_WRITING")
     limit(cfg, next(iter(WT.next_backends(cfg, S.read_state(cfg, cid)))))
     twice(cfg, cid, ("runner_restart", "draining"), draining=True)
+
+
+def test_a_kept_row_beats_a_usage_pause_hold_on_the_same_item(opened, monkeypatch):
+    """A drain defers a step before the dispatch gate, so no real tick holds an item both ways:
+    the pause hold is put on the gate here, beside the drain's row."""
+    cfg, cid, _ = opened
+    put(cfg, cid, "SPEC_WRITING")
+    limit(cfg, "another")
+    real = PG.Gate.__init__
+
+    def held(self, *a, **k):
+        real(self, *a, **k)
+        self.holds[cid] = {"held_by": "usage_pause"}
+
+    monkeypatch.setattr(PG.Gate, "__init__", held)
+    twice(cfg, cid, ("runner_restart", "draining"), draining=True)
+    assert ("usage_limit", "another") not in waits(cfg, cid)
+    monkeypatch.setattr(Q, "plan_step", lambda *a, **k: Q.Step("none"))
+    twice(cfg, cid, ("usage_limit", "another"))      # the hold alone: the drain has no step left
