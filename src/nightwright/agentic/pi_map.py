@@ -175,17 +175,9 @@ def probe_providers(cfg, *, campaigns=None) -> list[str]:
     from . import runner as R
     from . import store
 
-    from .model_sets import resolve_model_set, uses_pi
+    from .model_sets import models_of, resolve_model_set, uses_pi
     selected = resolve_model_set(cfg)
-    providers: set[str] = set()
-    if uses_pi(selected):
-        if selected.get("runner") == "pi":
-            providers.add(selected["model"].split("/", 1)[0])
-        for row in (selected.get("personas") or {}).values():
-            if isinstance(row, dict) and row.get("runner", selected.get("runner")) == "pi":
-                model = row.get("model") or selected.get("model")
-                if model:
-                    providers.add(model.split("/", 1)[0])
+    providers: set[str] = {m.split("/", 1)[0] for m in models_of(selected)}
     if not uses_pi(selected) or R.resolve_runner(cfg) == "pi":
         providers.update(distinct_providers(cfg=cfg))
     if campaigns is None:
@@ -195,6 +187,12 @@ def probe_providers(cfg, *, campaigns=None) -> list[str]:
         except (OSError, TypeError, ValueError, KeyError):
             campaigns = ()
     for st in campaigns or ():
+        if st.get("model_set"):                  # SPEC-0891: the item's own set
+            try:
+                providers.update(m.split("/", 1)[0] for m in models_of(
+                    resolve_model_set(cfg, state=st)))
+            except ValueError:
+                pass
         try:
             if R.resolve_runner(cfg, campaign=st, project=st.get("project")) != "pi":
                 continue

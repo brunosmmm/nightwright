@@ -184,7 +184,7 @@ async function killDetachedChildren(piMod, deps) {
   }
 }
 
-function failResult(out, err, message, { code = "startup", secrets = [] } = {}) {
+function failResult(out, err, message, { code = "startup", secrets = [], billed = {} } = {}) {
   if (err) err.write(scrub(message, secrets) + "\n");
   writeLine(out, {
     type: "result",
@@ -195,6 +195,7 @@ function failResult(out, err, message, { code = "startup", secrets = [] } = {}) 
     usage: {},
     total_cost_usd: null,
     error_code: code,
+    ...billed,
   });
 }
 
@@ -505,6 +506,60 @@ function addStoredAuthSecrets(store, add) {
   }
 }
 
+// SPEC-0891: faults the coordinator holds a step on
+const NEEDS_KEY = "anthropic in Pi needs an API key";
+const signInText = (provider) => `sign in to ${provider} again`;
+const refusedText = (provider, id) => `model ${provider}/${id} refused by the account`;
+const CATALOG_RE = /model_not_in_accessible_catalog/i;
+const AUTH_RE =
+  /\b401\b|unauthorized|authentication[_ ]error|invalid[_ ](x-)?api[_ -]?key|invalid_grant|token[_ ](is )?(expired|invalid|revoked)|oauth refresh failed/i;
+
+function faultOf(message, provider, modelId, status) {
+  if (CATALOG_RE.test(message)) return refusedText(provider, modelId);
+  if (status === 401 || AUTH_RE.test(message)) return signInText(provider);
+  return null;
+}
+
+// Resolves (and refreshes) the credential. `anthropic` takes an API credential only.
+export async function resolveSignIn(runtime, provider) {
+  let auth;
+  try {
+    auth = await runtime.getAuth(provider);
+  } catch {
+    return { kind: "signin", fault: signInText(provider) };
+  }
+  if (!auth) return { kind: "missing", fault: `no credential for provider ${provider}` };
+  const account =
+    auth.source === "OAuth" || auth.type === "oauth" || auth.source === "ANTHROPIC_OAUTH_TOKEN";
+  if (provider === "anthropic") {
+    const values = [auth.auth?.apiKey, ...Object.values(auth.auth?.headers ?? {})];
+    const oat = values.some((v) => typeof v === "string" && /^(Bearer )?sk-ant-oat/.test(v.trim()));
+    if (account || oat) return { kind: "needs_key", fault: NEEDS_KEY };
+  }
+  return { auth, billing: account ? "account" : "api_key" };
+}
+
+function headerNumber(value) {
+  const n = value === undefined || value === "" ? NaN : Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+// The `x-codex-*` rate-limit headers: percent used and reset time (epoch seconds) per window.
+export function planFromHeaders(headers) {
+  const h = {};
+  for (const [k, v] of Object.entries(headers ?? {})) h[k.toLowerCase()] = v;
+  const usage = {};
+  for (const window of ["primary", "secondary"]) {
+    usage[`${window}_pct`] = headerNumber(h[`x-codex-${window}-used-percent`]);
+    let reset = headerNumber(h[`x-codex-${window}-reset-at`]);
+    const after = headerNumber(h[`x-codex-${window}-reset-after-seconds`]);
+    if (reset === null && after !== null) reset = Math.round(Date.now() / 1000 + after);
+    usage[`${window}_reset`] = reset;
+  }
+  const sent = usage.primary_pct !== null || usage.secondary_pct !== null;
+  return { plan: h["x-codex-plan-type"] || null, usage: sent ? usage : null };
+}
+
 async function collectSecretsAsync(modelRuntime, provider, authCheck) {
   const secrets = [];
   const add = (s) => pushSecret(secrets, s);
@@ -662,16 +717,22 @@ export async function execute(runDir, deps = {}) {
     return 1;
   }
 
-  let auth;
-  try {
-    auth = await modelRuntime.checkAuth(provider);
-  } catch {
-    auth = null;
-  }
-  if (!auth) {
-    failResult(out, err, `no credential for provider ${provider}`);
+  const signIn = await resolveSignIn(modelRuntime, provider);
+  if (signIn.fault) {
+    failResult(out, err, signIn.fault);
     return 1;
   }
+  const auth = signIn.auth;
+  const billed = { provider, billing: signIn.billing, plan: null, plan_usage: null };
+  let lastStatus = null;
+  const observeResponses = (api) => {
+    api.on("after_provider_response", (event) => {
+      lastStatus = event.status;
+      const seen = planFromHeaders(event.headers);
+      billed.plan = seen.plan ?? billed.plan;
+      billed.plan_usage = seen.usage ?? billed.plan_usage;
+    });
+  };
 
   const secrets = await collectSecretsAsync(modelRuntime, provider, auth);
   const piBashBefore = listPiBashSpillPaths();
@@ -710,6 +771,7 @@ export async function execute(runDir, deps = {}) {
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
+      extensionFactories: [observeResponses],
       agentsFilesOverride: agentsUnderCwdOnly(cwd),
       appendSystemPrompt: req.system_append ? [req.system_append] : [],
     });
@@ -844,7 +906,7 @@ export async function execute(runDir, deps = {}) {
       const errMsg = last?.errorMessage ?? resultText;
       if (errMsg) {
         err.write(scrub(errMsg, streamSecrets) + "\n");
-        resultText = errMsg;
+        resultText = faultOf(errMsg, provider, modelId, lastStatus) ?? errMsg;
       }
     }
     const usage = usageFromAssistant(assistants);
@@ -864,6 +926,7 @@ export async function execute(runDir, deps = {}) {
         session_id: sessionId,
         usage,
         total_cost_usd: totalCost,
+        ...billed,
       },
       streamSecrets,
     );
@@ -880,7 +943,10 @@ export async function execute(runDir, deps = {}) {
     } catch {
       /* keep initial list */
     }
-    failResult(out, err, msg, { secrets: catchSecrets });
+    failResult(out, err, faultOf(msg, provider, modelId, lastStatus) ?? msg, {
+      secrets: catchSecrets,
+      billed,
+    });
     exitCode = 1;
   } finally {
     await killDetachedChildren(pi, deps);
@@ -904,19 +970,68 @@ export async function probeProviders(providers, deps = {}) {
     const pi = await importPi();
     const runtime = deps.modelRuntime ?? (await pi.ModelRuntime.create({ modelsPath: null }));
     const missing = [];
+    let error = null;
     for (const p of providers) {
-      let ok = false;
-      try {
-        ok = Boolean(await runtime.checkAuth(p));
-      } catch {
-        ok = false;
-      }
-      if (!ok) missing.push(p);
+      const signIn = await resolveSignIn(runtime, p);
+      if (!signIn.fault) continue;
+      missing.push(p);
+      if (signIn.kind !== "missing") error = error ?? signIn.fault;
     }
-    return { ok: missing.length === 0, missing, error: null };
+    return { ok: missing.length === 0, missing, error };
   } catch (e) {
     return { ok: false, missing: [...providers], error: String(e) };
   }
+}
+
+async function askOne(runtime, spec, timeoutMs) {
+  const slash = spec.indexOf("/");
+  const provider = spec.slice(0, slash);
+  const id = spec.slice(slash + 1);
+  try {
+    const model = slash > 0 ? runtime.getModel(provider, id) : null;
+    if (!model) return "unknown";
+    const signIn = await resolveSignIn(runtime, provider);
+    if (signIn.kind === "signin" || signIn.kind === "missing") return "signin";
+    if (signIn.fault) return "unknown"; // no model request for a refused credential
+    let status = null;
+    const reply = await runtime.completeSimple(
+      model,
+      { messages: [{ role: "user", content: "Reply with OK.", timestamp: Date.now() }] },
+      {
+        maxTokens: 16,
+        signal: AbortSignal.timeout(timeoutMs),
+        onResponse: (response) => {
+          status = response.status;
+        },
+      },
+    );
+    if (reply.stopReason !== "error" && reply.stopReason !== "aborted") return "answered";
+    const message = String(reply.errorMessage ?? "");
+    if (CATALOG_RE.test(message)) return "refused";
+    return faultOf(message, provider, id, status) ? "signin" : "unknown";
+  } catch (e) {
+    const message = String(e?.message ?? e);
+    if (CATALOG_RE.test(message)) return "refused";
+    return AUTH_RE.test(message) ? "signin" : "unknown";
+  }
+}
+
+// SPEC-0891 `--ask`: one minimal request per `provider/id`, no tools, no project content.
+export async function askModels(specs, deps = {}) {
+  const importPi = deps.importPi ?? importPiSdk;
+  const results = {};
+  try {
+    const pi = await importPi();
+    const runtime = deps.modelRuntime ?? (await pi.ModelRuntime.create({ modelsPath: null }));
+    await Promise.all(
+      specs.map(async (spec) => {
+        results[spec] = await askOne(runtime, spec, deps.timeoutMs ?? 25000);
+      }),
+    );
+  } catch {
+    for (const spec of specs) results[spec] = results[spec] ?? "unknown";
+  }
+  return results;
 }
 
 async function main(argv = process.argv.slice(2)) {
@@ -929,6 +1044,15 @@ async function main(argv = process.argv.slice(2)) {
     const rec = await probeProviders(providers);
     process.stdout.write(JSON.stringify(rec) + "\n");
     return rec.ok ? 0 : 1;
+  }
+  if (argv[0] === "--ask") {
+    const specs = argv.slice(1).filter(Boolean);
+    if (!specs.length) {
+      process.stderr.write("usage: pi_exec.mjs --ask <provider/id>...\n");
+      return 2;
+    }
+    process.stdout.write(JSON.stringify(await askModels(specs)) + "\n");
+    return 0;
   }
   if (!argv[0] || argv[0].startsWith("-")) {
     process.stderr.write("usage: node pi_exec.mjs RUN_DIR\n");

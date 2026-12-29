@@ -497,6 +497,11 @@ class Gate:
                     continue
                 if kind in ("cursor", "pi"):
                     checks.append((kind, list(providers or ())))
+                if kind == "pi":             # SPEC-0891: a known refused model holds the step
+                    known = BP.cached_model_fault(self.cfg, state, persona)
+                    if known:
+                        BP.note_fault(self.cfg, "pi", known, where="gate")
+                        return known
         else:
             try:
                 from .runner import resolve_runner
@@ -507,7 +512,11 @@ class Gate:
                 checks.append((kind, []))
             elif kind == "pi":
                 try:
-                    checks.append((kind, PM.probe_providers(self.cfg, campaigns=[state])))
+                    from . import pi_consent            # SPEC-0891: never for a refused one
+                    providers = [p for p in PM.probe_providers(self.cfg, campaigns=[state])
+                                 if pi_consent.permitted(self.cfg, state.get("project"), p)]
+                    if providers:
+                        checks.append((kind, providers))
                 except (ValueError, OSError):      # e.g. an unknown model set
                     return None
         fault = None

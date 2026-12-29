@@ -6,7 +6,7 @@ import pytest
 
 from nightwright.agentic import queue as Q
 from nightwright.agentic import runner as R
-from nightwright.agentic.model_sets import bind, resolve_model_set
+from nightwright.agentic.model_sets import bind, models_of, resolve_model_set
 
 pytestmark = pytest.mark.fast
 
@@ -67,7 +67,7 @@ def test_gpt_set_binds_every_persona_to_pi_and_openai():
         assert bound["runner"] == "pi"
         assert bound["model"].startswith("openai/gpt-")
     assert bind(selected, "implementer", "sonnet", "high")["model"] == "openai/gpt-6.1-terra"
-    assert bind(selected, "conformance_reviewer", "opus", "high")["model"] == "openai/gpt-5.6-sol"
+    assert bind(selected, "conformance_reviewer", "opus", "high")["model"] == "openai/gpt-6.2-sol"
     assert bind(selected, "test_reviewer", "opus", "high")["model"] == "openai/gpt-5.6-luna"
     cfg = {"agentic": {"runner": "claude", "model_set": "gpt"}}
     assert R.pi_needed(cfg, campaigns=[])
@@ -138,3 +138,19 @@ def test_local_runner_passes_the_request_runner():
             return "old"
 
     assert Q._local_runner(Old(), {}, SimpleNamespace(runner="cursor")) == "old"
+
+
+def test_the_items_set_wins_over_the_hosts():          # SPEC-0891
+    cfg = {"agentic": {"model_set": "claude"}}
+    assert resolve_model_set(cfg, state={"model_set": "gpt"})["name"] == "gpt"
+    assert resolve_model_set(cfg, state={})["name"] == "claude"
+    assert resolve_model_set({}, state={"model_set": "gpt"})["name"] == "gpt"
+    assert R.pi_needed({}, campaigns=[{"model_set": "gpt"}])
+    assert R.cursor_needed({}, campaigns=[{"model_set": "grok"}])
+
+
+def test_gpt_set_names_no_refused_model():             # SPEC-0891
+    selected = _set("gpt")
+    assert "openai/gpt-5.6-sol" not in models_of(selected, "pi")
+    for persona in ("spec_reviewer", "conformance_reviewer", "adversarial_reviewer"):
+        assert bind(selected, persona, "opus", "high")["model"] == "openai/gpt-6.2-sol"

@@ -1201,9 +1201,11 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
     alias = str(settings.get("model") or "sonnet")
     from . import effort_ceiling as _EC
     effort, clamped_from = _EC.clamp_effort(settings.get("effort"), _EC.ceiling(cfg))  # SPEC-0557
-    from .model_sets import bind, resolve_model_set
+    from .model_sets import bind, models_of, resolve_model_set
     from . import runner as _R
-    chosen = resolve_model_set(cfg, project_root=project_root)
+    base_effort = effort
+    chosen = resolve_model_set(cfg, project_root=project_root, state=state)
+    set_providers = {m.split("/", 1)[0] for m in models_of(chosen)}
     if chosen is not None:
         bound = bind(chosen, persona, alias, effort)
         model, model_alias, spawn_runner = bound["model"], bound["model_alias"], bound["runner"]
@@ -1233,8 +1235,14 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
         if tier == "deep" or not T.explicit_model(cfg, profile, p, model_set=chosen,
                                                   backend=backend, project_root=project_root):
             row = T.tier_model(cfg, backend, tier, project_root)
-            effort = row["effort"] or effort
-            if backend == "cursor":
+            # SPEC-0891: a set keeps its providers: another provider's row is ignored
+            ignored = backend == "pi" and chosen is not None \
+                and row["model"].split("/", 1)[0] not in set_providers
+            if not ignored:
+                effort = row["effort"] or effort
+            if ignored:
+                pass                    # the persona's set model stays
+            elif backend == "cursor":
                 from .model_sets import cursor_id
                 model, model_alias = cursor_id(row["model"], effort), alias
             elif backend == "pi":
@@ -1253,6 +1261,9 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
         tier = judge["tier"] if tier else None      # recorded only on a lean-tiers campaign
         effort = row["effort"] or effort
         chosen_model = judge["model"] or row["model"]
+        if backend == "pi" and chosen is not None and not judge["model"] \
+                and row["model"].split("/", 1)[0] not in set_providers:
+            chosen_model, effort = f"{pi_provider}/{pi_id}", base_effort     # SPEC-0891
         if backend == "cursor":
             from .model_sets import cursor_id
             model, model_alias = cursor_id(chosen_model, effort), alias
@@ -1266,6 +1277,27 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
             pi_thinking = effort or "high"
         else:
             model, model_alias = chosen_model, None
+    from . import pi_consent as _PC                          # SPEC-0891: the permission
+    _, refused = _PC.route(cfg, state.get("project"),
+                           "pi" if pi_provider else "claude", pi_provider)
+    if refused:                     # the run is built for claude: alias, or the claude tier row
+        spawn_runner, pi_provider, pi_id, pi_thinking = "claude", None, None, None
+        effort, model, model_alias = base_effort, alias, None
+        pinned = None               # the park judge's configured claude model
+        if persona == _PJ.NAME:
+            judge = _PJ.settings(cfg, state.get("project"))
+            tier_name = judge["tier"]
+            if judge["model"] and "/" not in judge["model"]:
+                pinned = judge["model"]
+        else:
+            tier_name = tier
+            if tier_name and tier_name != "deep" and T.explicit_model(
+                    cfg, profile, p, backend="claude", project_root=project_root):
+                tier_name = None
+        if tier_name:
+            row = T.tier_model(cfg, "claude", tier_name, project_root)
+            effort, model = row["effort"] or effort, pinned or row["model"]
+        _PC.note(cfg, state, refused)
     from . import auto_decisions as _AD                      # SPEC-0675: "the request says so"
     if (is_rev or persona == "implementer" or p.role == "implementer") \
             and _AD.accept_on(cfg, state):
@@ -1320,9 +1352,11 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
         pi_id=pi_id,
         pi_thinking=pi_thinking,
         runner=spawn_runner,
-        backend=os.environ.get("NW_AGENTIC_RUNNER") or spawn_runner or _R.resolve_runner(
+        backend=("claude" if refused else os.environ.get("NW_AGENTIC_RUNNER"))  # SPEC-0891
+        or spawn_runner or _R.resolve_runner(
             cfg, campaign=state, project=state.get("project")),      # SPEC-0867
         tier=tier,
+        project=str(state.get("project") or "") or None,        # SPEC-0891
         effort_clamped_from=clamped_from,
         private_tmp=bool(cid) and _PT.enabled(cfg),             # SPEC-0713
         **sess,

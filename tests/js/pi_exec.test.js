@@ -133,6 +133,16 @@ function stubPi(over = {}) {
   return { pi, session, runtime, over };
 }
 
+// SPEC-0891: the sign-in resolves with `getAuth`; later calls (secret collection) throw.
+function afterSignIn(message) {
+  let calls = 0;
+  return async () => {
+    calls += 1;
+    if (calls === 1) return {};
+    throw new Error(message);
+  };
+}
+
 test("execute: in-memory session, settings, loader flags, appendSystemPrompt", async () => {
   const execute = await loadExecute();
   const runDir = layout();
@@ -787,9 +797,7 @@ test("execute: auth.json GAC path loads PEM for scrubbing", async () => {
       modelRuntime: {
         getModel: () => ({ cost: { input: 1 } }),
         checkAuth: async () => ({}),
-        getAuth: async () => {
-          throw new Error("force auth.json");
-        },
+        getAuth: afterSignIn("force auth.json"),
       },
     });
     const blob = out.chunks.join("");
@@ -1752,9 +1760,10 @@ test("probeProviders: missing credential lists missing and does not call model",
   let modelCalls = 0;
   const runtime = {
     checkAuth: async (p) => (p === "anthropic" ? { type: "api_key" } : null),
-    getAuth: async () => {
+    getAuth: async (p) => (p === "anthropic" ? { auth: { apiKey: SENTINEL } } : undefined),
+    completeSimple: async () => {
       modelCalls += 1;
-      return { auth: { apiKey: SENTINEL } };
+      return {};
     },
   };
   const rec = await probeProviders(["anthropic", "openai"], {
@@ -1831,9 +1840,7 @@ test("execute: scrubs auth.json key access refresh env when getAuth throws", asy
     const runtime = {
       getModel: () => ({ cost: { input: 1 } }),
       checkAuth: async () => ({ type: "oauth", source: "ANTHROPIC_API_KEY" }),
-      getAuth: async () => {
-        throw new Error("getAuth failed");
-      },
+      getAuth: afterSignIn("getAuth failed"),
     };
     const { pi } = stubPi({
       messages: [
@@ -1891,9 +1898,7 @@ test("execute: auth.json env scrubs credential keys only, not project id", async
     const runtime = {
       getModel: () => ({ cost: { input: 1 } }),
       checkAuth: async () => ({ type: "oauth" }),
-      getAuth: async () => {
-        throw new Error("getAuth failed");
-      },
+      getAuth: afterSignIn("getAuth failed"),
     };
     const { pi } = stubPi({
       messages: [
@@ -2176,4 +2181,158 @@ test("execute: a resumed run whose session file is gone fails before any turn", 
   const last = chunksToLines(out.chunks).at(-1);
   assert.equal(last.is_error, true);
   assert.equal(last.error_code, "resume_missing");
+});
+
+// SPEC-0891: sign-in, the anthropic rule, --ask, and provider / billing / usage on the result
+const OPENAI = { pi_provider: "openai", pi_id: "gpt-6.2-sol" };
+
+async function runSignIn(layoutOver, over, onPrompt) {
+  const execute = await loadExecute();
+  const runDir = layout(layoutOver);
+  const out = { chunks: [], write(s) { this.chunks.push(s); } };
+  const { pi, session, runtime } = stubPi(over);
+  let prompted = 0;
+  const prompt = session.prompt.bind(session);
+  session.prompt = async (text) => {
+    prompted += 1;
+    if (onPrompt) await onPrompt({ pi, session, over });
+    return prompt(text);
+  };
+  const code = await execute(runDir, {
+    out,
+    err: { write() {} },
+    importPi: async () => pi,
+    modelRuntime: runtime,
+  });
+  return { code, prompted, last: JSON.parse(out.chunks.at(-1)), blob: out.chunks.join("") };
+}
+
+// drives the inline extension the child registers, as the SDK would
+function emitResponse(over, status, headers) {
+  const handlers = [];
+  for (const factory of over.loaderOpts.extensionFactories) {
+    factory({ on: (name, fn) => name === "after_provider_response" && handlers.push(fn) });
+  }
+  for (const fn of handlers) fn({ type: "after_provider_response", status, headers });
+}
+
+test("SPEC-0891 execute: a refused refresh is a sign-in fault before any prompt", async () => {
+  const { pi, session, runtime } = stubPi();
+  const execute = await loadExecute();
+  const out = { chunks: [], write(s) { this.chunks.push(s); } };
+  let prompted = false;
+  session.prompt = async () => { prompted = true; };
+  runtime.getAuth = async () => { throw new Error("OAuth refresh failed for openai"); };
+  const code = await execute(layout(OPENAI), {
+    out, err: { write() {} }, importPi: async () => pi, modelRuntime: runtime,
+  });
+  assert.equal(code, 1);
+  assert.equal(prompted, false);
+  assert.equal(JSON.parse(out.chunks.at(-1)).result, "sign in to openai again");
+});
+
+test("SPEC-0891 execute: anthropic account credentials are refused with no model request", async () => {
+  for (const getAuth of [
+    { source: "OAuth", auth: { apiKey: "account-token-value" } },
+    { source: "ANTHROPIC_OAUTH_TOKEN", auth: { apiKey: "some-token-value" } },
+    { source: "ANTHROPIC_API_KEY", auth: { apiKey: "sk-ant-oat01-zzzzzzzz" } },
+    { source: "ANTHROPIC_AUTH_TOKEN", auth: { headers: { Authorization: "Bearer sk-ant-oat01-zz" } } },
+  ]) {
+    const r = await runSignIn({}, { getAuth });
+    assert.equal(r.code, 1);
+    assert.equal(r.prompted, 0);
+    assert.equal(r.last.result, "anthropic in Pi needs an API key");
+  }
+  for (const getAuth of [
+    { source: "ANTHROPIC_API_KEY", auth: { apiKey: "sk-ant-api03-zzzz" } },
+    { source: "workload identity federation", auth: {} },
+  ]) {
+    const r = await runSignIn({}, { getAuth });
+    assert.equal(r.prompted, 1);
+    assert.equal(r.last.billing, "api_key");
+  }
+});
+
+test("SPEC-0891 execute: usage headers reach the result, without the credential", async () => {
+  const getAuth = { source: "OAuth", auth: { apiKey: SENTINEL } };
+  const sent = await runSignIn(OPENAI, { getAuth }, ({ over }) =>
+    emitResponse(over, 200, {
+      "X-Codex-Primary-Used-Percent": "12.5",
+      "x-codex-primary-reset-at": "1900000000",
+      "x-codex-secondary-used-percent": "40",
+      "x-codex-secondary-reset-at": "1900003600",
+      "x-codex-plan-type": "plus",
+    }));
+  assert.deepEqual(
+    [sent.last.provider, sent.last.billing, sent.last.plan, sent.last.plan_usage],
+    ["openai", "account", "plus", {
+      primary_pct: 12.5, primary_reset: 1900000000,
+      secondary_pct: 40, secondary_reset: 1900003600,
+    }],
+  );
+  assert.ok(!sent.blob.includes(SENTINEL));
+  const none = await runSignIn(OPENAI, { getAuth }, ({ over }) =>
+    emitResponse(over, 200, { "x-codex-turn-state": "x" }));
+  assert.equal(none.last.plan, null);
+  assert.equal(none.last.plan_usage, null);
+});
+
+test("SPEC-0891 execute: a refused model and a 401 during a run are named faults", async () => {
+  const failWith = (message, status) => async ({ over }) => {
+    if (status) emitResponse(over, status, {});
+    throw new Error(message);
+  };
+  const refused = await runSignIn(OPENAI, {}, failWith("400 model_not_in_accessible_catalog"));
+  assert.equal(refused.last.result, "model openai/gpt-6.2-sol refused by the account");
+  assert.equal(refused.last.provider, "openai");
+  const signin = await runSignIn(OPENAI, {}, failWith("request failed", 401));
+  assert.equal(signin.last.result, "sign in to openai again");
+  const other = await runSignIn(OPENAI, {}, failWith("socket hang up"));
+  assert.equal(other.last.result, "socket hang up");
+});
+
+test("SPEC-0891 --probe: a refused refresh names the sign-in", async () => {
+  const { probeProviders } = await import(PI_EXEC);
+  const runtime = { getAuth: async () => { throw new Error("refresh refused"); } };
+  const rec = await probeProviders(["openai"], {
+    importPi: async () => ({ ModelRuntime: { create: async () => runtime } }),
+  });
+  assert.deepEqual(rec, { ok: false, missing: ["openai"], error: "sign in to openai again" });
+});
+
+test("SPEC-0891 --ask: one result per model, no tools and no project content", async () => {
+  const { askModels } = await import(PI_EXEC);
+  const seen = [];
+  const replies = {
+    ok: { stopReason: "stop" },
+    no: { stopReason: "error", errorMessage: "model_not_in_accessible_catalog" },
+    auth: { stopReason: "error", errorMessage: "401 Unauthorized" },
+    busy: { stopReason: "error", errorMessage: "429 rate limit" },
+  };
+  const runtime = {
+    getModel: (p, id) => (id === "gone" ? null : { provider: p, id }),
+    getAuth: async (p) => {
+      if (p === "dead") throw new Error("refresh refused");
+      if (p === "anthropic") return { source: "OAuth", auth: {} };
+      return { source: "OAuth", auth: { apiKey: SENTINEL } };
+    },
+    completeSimple: async (model, context) => {
+      seen.push({ model, context });
+      if (model.id === "slow") throw new Error("The operation timed out");
+      return replies[model.id];
+    },
+  };
+  const got = await askModels(
+    ["openai/ok", "openai/no", "openai/auth", "openai/busy", "openai/slow", "openai/gone",
+      "dead/ok", "anthropic/ok"],
+    { importPi: async () => ({}), modelRuntime: runtime },
+  );
+  assert.deepEqual(got, {
+    "openai/ok": "answered", "openai/no": "refused", "openai/auth": "signin",
+    "openai/busy": "unknown", "openai/slow": "unknown", "openai/gone": "unknown",
+    "dead/ok": "signin", "anthropic/ok": "unknown",
+  });
+  assert.ok(seen.every((s) => s.model.provider === "openai"));
+  assert.deepEqual(Object.keys(seen[0].context), ["messages"]);
+  assert.ok(!JSON.stringify(got).includes(SENTINEL));
 });

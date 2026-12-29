@@ -652,14 +652,14 @@ def test_preflight_hold_passing_pi_leaves_runner(tmp_path, monkeypatch):
     _pi_ok_env(monkeypatch)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("OPENAI_API_KEY", "k-test-value")
-    cfg = {"data_dir": str(tmp_path / "d"), "agentic": {"runner": "pi"}}
+    cfg = {"data_dir": str(tmp_path / "d"), "agentic": {"runner": "pi", "pi_consent": {"p": ["openai"]}}}
     rd = tmp_path / "runs" / "001-implementer"
     rd.mkdir(parents=True)
     req = RunRequest(
         persona="implementer", prompt="p", system_append="", cwd=tmp_path,
         model="openai/x", effort="high", max_budget_usd=1.0, timeout_s=10,
         permission_mode="default", read_only=False, allowed_tools=(), add_dirs=(),
-        json_schema={}, env={}, run_dir=rd, pi_provider="openai")
+        json_schema={}, env={}, run_dir=rd, pi_provider="openai", project="p")
     out = Q._preflight_hold(SimpleNamespace(cfg=cfg), {"id": "c1"}, req, PiRunner())
     assert isinstance(out, PiRunner)
 
@@ -679,14 +679,14 @@ def test_gate_holds_persona_less_pi_implement(tmp_path, monkeypatch):
 def test_preflight_hold_wraps_pi_and_not_claude(tmp_path, monkeypatch):
     _pi_ok_env(monkeypatch)
     _pi_check_fail_openai(monkeypatch)
-    cfg = {"data_dir": str(tmp_path / "d"), "agentic": {"runner": "pi"}}
+    cfg = {"data_dir": str(tmp_path / "d"), "agentic": {"runner": "pi", "pi_consent": {"p": ["openai"]}}}
     rd = tmp_path / "runs" / "001-implementer"
     rd.mkdir(parents=True)
     req = RunRequest(
         persona="implementer", prompt="p", system_append="", cwd=tmp_path,
         model="openai/x", effort="high", max_budget_usd=1.0, timeout_s=10,
         permission_mode="default", read_only=False, allowed_tools=(), add_dirs=(),
-        json_schema={}, env={}, run_dir=rd, pi_provider="openai")
+        json_schema={}, env={}, run_dir=rd, pi_provider="openai", project="p")
     BP.reset_noted()
     held = Q._preflight_hold(SimpleNamespace(cfg=cfg), {"id": "c1"}, req, PiRunner())
     assert isinstance(held, PreflightHeldRunner)
@@ -703,11 +703,14 @@ def test_preflight_hold_wraps_pi_and_not_claude(tmp_path, monkeypatch):
     assert isinstance(fk, FakeRunner)
 
 
-def test_do_persona_converts_pi_startup_fault(tmp_path, monkeypatch):
+@pytest.mark.parametrize("text", [
+    "pi-coding-agent is not installed", "sign in to openai again",        # SPEC-0891: the last three
+    "model openai/gpt-5.6-sol refused by the account", "anthropic in Pi needs an API key"])
+def test_do_persona_converts_pi_startup_fault(tmp_path, monkeypatch, text):
     monkeypatch.setenv("OPENAI_API_KEY", "k")
     cfg = {"data_dir": str(tmp_path / "d")}
     failed = RunResult(1, False, False, 0.1, True, None,
-                       result_text="pi-coding-agent is not installed")
+                       result_text=text)
 
     class Fake:
         detachable = False
@@ -977,7 +980,7 @@ def test_declared_persona_uses_declared_settings_alias(tmp_path, monkeypatch):
     _pi_ok_env(monkeypatch)
     _pi_check_fail_openai(monkeypatch)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k-test-value")
-    cfg = {"data_dir": str(tmp_path / "d"), "agentic": {"runner": "pi"},
+    cfg = {"data_dir": str(tmp_path / "d"), "agentic": {"runner": "pi", "pi_consent": {"Meta-Tools": ["openai"]}},
            "config_dir": str(tmp_path / "cfg")}
     st = {"id": "c1", "state": "IMPLEMENTING", "project": "Meta-Tools",
           "profile": "balanced", "repo": {"root": str(tmp_path / "repo")}}
@@ -1013,6 +1016,7 @@ def _proj_pi_hold_fixture(tmp_path, monkeypatch, *, model_set=None, pi_map_provi
     st.setdefault("repo", {})["root"] = str(repo_root)
     S.write_state(cfg, cid, st)
     cfg["agentic"]["runner"] = "pi"
+    cfg["agentic"]["pi_consent"] = {st["project"]: ["openai"]}       # SPEC-0891
     if model_set:
         cfg["agentic"]["model_set"] = model_set
     _pi_ok_env(monkeypatch)
@@ -1572,7 +1576,7 @@ def test_one_persona_slot_two_pi_campaigns_one_run_start(tmp_path, monkeypatch):
     _pi_ok_env(monkeypatch)
     _pi_check_fail_openai(monkeypatch)
     monkeypatch.setattr(BP, "spawn_backend", lambda c, s, p: ("pi", ["openai"]))
-    cfg = {"data_dir": str(tmp_path / "d"), "agentic": {"runner": "pi"}}
+    cfg = {"data_dir": str(tmp_path / "d"), "agentic": {"runner": "pi", "pi_consent": {"p": ["openai"]}}}
     worker = {"name": "w", "enabled": True, "kinds": ["persona"], "persona_slots": 1}
     acquire_calls = []
     slot_fd = os.open(os.devnull, os.O_RDONLY)
@@ -1607,7 +1611,7 @@ def test_one_persona_slot_two_pi_campaigns_one_run_start(tmp_path, monkeypatch):
         persona="implementer", prompt="p", system_append="", cwd=str(tmp_path),
         model="openai/x", effort="high", max_budget_usd=1.0, timeout_s=10,
         permission_mode="default", read_only=False, allowed_tools=(), add_dirs=(),
-        json_schema={}, env={}, run_dir=rd, pi_provider="openai")
+        json_schema={}, env={}, run_dir=rd, pi_provider="openai", project="p")
     remote = RPS.dispatch(cfg, st1, "implement", req, reservations=g._slot_reservations)
     assert isinstance(remote, RemoteRunner)
     assert not acquire_calls
@@ -2385,3 +2389,46 @@ def test_backend_fault_probe_exception_releases_staged_slot_fd(tmp_path, monkeyp
     assert err == "no credential for provider openai"
     assert all(fd in closed for fd in slot_fds)
     assert not g._slot_reservations
+
+
+# ---- SPEC-0891: the sign-in, refused model and anthropic faults ------------------------------
+
+@pytest.mark.parametrize("text", [
+    "sign in to openai again", "model openai/gpt-5.6-sol refused by the account",
+    "anthropic in Pi needs an API key"])
+def test_pi_account_faults_are_environment_faults_that_spend_no_retry(tmp_path, text):
+    result = SimpleNamespace(is_error=True, interrupted=False, result_text=text)
+    assert BP.env_fault(result) == text
+    assert BP.fault_kind(text) == "pi"
+    cfg = {"data_dir": str(tmp_path / "d"), "agentic": {}}
+    BP.reset_noted()
+    esc = BP.note_fault(cfg, "pi", text, where="run")
+    assert text in esc["question"] and esc["options"]
+
+
+def test_the_anthropic_question_offers_a_set_or_claude(tmp_path):
+    cfg = {"data_dir": str(tmp_path / "d"), "agentic": {}}
+    BP.reset_noted()
+    esc = BP.note_fault(cfg, "pi", BP.NEEDS_KEY, where="tick")
+    assert "model set" in str(esc["options"]) and "claude" in str(esc["options"])
+
+
+@pytest.mark.parametrize("auth, env, refused", [
+    ({"type": "oauth", "access": "a"}, {}, True),
+    (None, {"ANTHROPIC_OAUTH_TOKEN": "tok-value"}, True),
+    (None, {"ANTHROPIC_API_KEY": "sk-ant-oat01-x"}, True),
+    (None, {"ANTHROPIC_AUTH_TOKEN": "sk-ant-oat01-x"}, True),
+    ({"type": "api_key", "key": "sk-ant-oat01-x"}, {}, True),
+    ({"type": "api_key", "key": "sk-ant-api03-x"}, {}, False),
+    (None, {"ANTHROPIC_API_KEY": "sk-ant-api03-x"}, False),
+    (None, {"ANTHROPIC_IDENTITY_TOKEN_FILE": "@token"}, False),
+])
+def test_anthropic_in_pi_takes_an_api_credential_only(tmp_path, monkeypatch, auth, env, refused):
+    _pi_ok_env(monkeypatch)
+    (tmp_path / "token").write_text("t")
+    if auth:
+        (tmp_path / "auth.json").write_text(json.dumps({"anthropic": auth}))
+    env = {k: str(tmp_path / "token") if v == "@token" else v for k, v in env.items()}
+    environ = {"HOME": str(tmp_path), "PI_CODING_AGENT_DIR": str(tmp_path), **env}
+    got = BP.check("pi", environ, providers=["anthropic"])
+    assert got == (BP.NEEDS_KEY if refused else None)

@@ -1563,9 +1563,21 @@ def _print_link_warnings(warnings) -> None:
         console.print(Text(f"! {w}", style="yellow"), highlight=False)
 
 
+def _pin_model_set(cfg, plan: dict, name, as_json: bool) -> None:
+    """SPEC-0891: put `--model-set` on an add plan, printing its permission warnings."""
+    if not name:
+        return
+    warnings = Q.check_model_set_pin(cfg, name, plan.get("project"))
+    if warnings:
+        plan["model_set_warnings"] = warnings
+    for w in () if as_json else warnings:
+        click.echo(f"warning: {w}", err=True)
+    plan["model_set"] = name
+
+
 def _queue_add_one(cfg, spec_id, project, profile, base, force, priority, do_write, as_json,
                     by="human", after=(), runner=None, lean_request=None, cohort=None,
-                    why=None, for_human=False, set_epic=None):
+                    why=None, for_human=False, set_epic=None, model_set=None):
     """The single-id `nw queue add` (nw.queue.add.v1)."""
     from .. import identity as ID
     links = ID.LinksIndex(cfg)                                         # SPEC-0730
@@ -1576,6 +1588,7 @@ def _queue_add_one(cfg, spec_id, project, profile, base, force, priority, do_wri
                                    lean_request=lean_request, cohort=cohort, why=why,
                                    for_human=for_human, set_epic=set_epic, links_index=links,
                                    by=by)
+            _pin_model_set(cfg, plan, model_set, as_json)
             if do_write:
                 Q.apply_add_idea(cfg, plan, by=by, links_index=links)
         else:
@@ -1584,6 +1597,7 @@ def _queue_add_one(cfg, spec_id, project, profile, base, force, priority, do_wri
                               force=force, priority=priority, after=after, runner=runner,
                               lean_request=lean_request, cohort=cohort, why=why,
                               for_human=for_human, by=by)
+            _pin_model_set(cfg, plan, model_set, as_json)
             if do_write:
                 Q.apply_add(cfg, plan, by=by)
     except ValueError as e:
@@ -1871,6 +1885,8 @@ def attach(queue_group):
                   help="emit nw.queue.add.v1 JSON (nw.queue.add.batch.v1 for a batch)")
     @click.option("--runner", "runner", default=None, type=click.Choice(["claude", "cursor", "pi"]),
                   help="pin this campaign to claude, cursor, or pi (omit = follow host/project)")
+    @click.option("--model-set", "model_set", default=None, metavar="NAME",
+                  help="SPEC-0891: run this campaign on this model set (not with --runner)")
     @click.option("--lean", "lean", is_flag=True,
                   help="SPEC-0558: run this campaign with every lean flag on (tiers, packet, "
                        "collator, sessions, spec_sessions), whatever the config says; cohort "
@@ -1890,8 +1906,8 @@ def attach(queue_group):
                   help="relaying a person's order: automatic reordering leaves it alone")
     @click.pass_obj
     def queue_add(cfg, ids, from_file, epic, set_epic, no_epic, after, skip_invalid, project, profile, base, force,
-                  priority, do_write, as_json, by, runner, lean, lean_flags, cohort, why,
-                  for_human):
+                  priority, do_write, as_json, by, runner, model_set, lean, lean_flags, cohort,
+                  why, for_human):
         """Queue accepted specs and ideas as new campaigns (dry-run unless --yes).
 
         \b
@@ -1915,6 +1931,8 @@ def attach(queue_group):
         if epic and (set_epic is not None or no_epic):
             raise click.UsageError("--set-epic / --no-epic cannot be combined with --epic")
         set_epic = "none" if no_epic else set_epic
+        if model_set and runner:                                       # SPEC-0891
+            raise click.UsageError("give --model-set or --runner, not both")
         priority = _given("priority", priority)                        # SPEC-0669
         from . import tiers as TR
         try:
@@ -1927,7 +1945,7 @@ def attach(queue_group):
             return _queue_add_one(cfg, ids[0], project, profile, base, force, priority,
                                   do_write, as_json, by=actor, after=after, runner=runner,
                                   lean_request=lean_request, cohort=cohort, why=why,
-                                  for_human=for_human, set_epic=set_epic)
+                                  for_human=for_human, set_epic=set_epic, model_set=model_set)
         try:
             batch_ids = list(ids)
             if from_file:
@@ -1945,6 +1963,9 @@ def attach(queue_group):
                                      runner=runner, lean_request=lean_request, cohort=cohort,
                                      by=actor, why=why, for_human=for_human,
                                      set_epic=set_epic, links_index=links)
+            for item in batch["items"]:                                # SPEC-0891
+                if item.get("plan"):
+                    _pin_model_set(cfg, item["plan"], model_set, as_json)
             batch["skipped"] = [s for s in skipped if s["id"] not in explicit]
             refused = None
             if do_write:
@@ -2330,6 +2351,8 @@ def attach(queue_group):
     @queue_group.command("backend")
     @click.argument("target", shell_complete=C.complete_campaign_id)
     @click.argument("runner", required=False, type=click.Choice(["cursor", "claude", "pi", "default"]))
+    @click.option("--model-set", "model_set", default=None, metavar="NAME",
+                  help="SPEC-0891: pin this model set on the campaign (`default` clears it)")
     @click.option("--host", is_flag=True,
                   help="write user agentic.runner (in-flight: the loop reloads)")
     @click.option("--all", "all_items", is_flag=True,
@@ -2339,11 +2362,29 @@ def attach(queue_group):
     @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
     @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.backend.v1 JSON")
     @click.pass_obj
-    def queue_backend(cfg, target, runner, host, all_items, by, do_write, as_json):
+    def queue_backend(cfg, target, runner, model_set, host, all_items, by, do_write, as_json):
         """Switch persona backend: CAMPAIGN cursor|claude|default, or --host/--all cursor.
 
         Does not park or kill the live persona; the next spawn uses the new resolution.
         """
+        if model_set is not None:                                      # SPEC-0891
+            if runner is not None or host or all_items:
+                raise click.UsageError("--model-set takes one campaign and no backend")
+            try:
+                plan = Q.plan_model_set(cfg, target, model_set, by=_actor(cfg, by))
+                if do_write:
+                    Q.apply_model_set(cfg, plan)
+            except ValueError as e:
+                raise click.ClickException(str(e))
+            for w in () if as_json else plan["warnings"]:
+                click.echo(f"warning: {w}", err=True)
+            if as_json:
+                _dump_json({"schema": "nw.queue.backend.v1", "parts": [{"scope": target, **plan}],
+                            "written": bool(do_write)})
+                return
+            console.print(f"[green]✓[/] {target} model set {plan['from'] or 'default'} → "
+                          f"{plan['to'] or 'default'}" if do_write else _NOT_WRITTEN)
+            return
         if host or all_items:
             if runner is not None:
                 raise click.UsageError("with --host/--all, pass only the backend "

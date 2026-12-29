@@ -71,6 +71,7 @@ class RunRequest:
     pi_thinking: str | None = None
     runner: str | None = None                   # model-set backend; None keeps the host runner
     backend: str | None = None                  # SPEC-0867: the backend it is launched on
+    project: str | None = None                  # SPEC-0891: whose permission a Pi launch needs
     tier: str | None = None                     # SPEC-0553: role tier when `lean.tiers` is pinned
     effort_clamped_from: str | None = None      # SPEC-0557: the effort before the ceiling lowered it
     # SPEC-0556 (`lean.sessions` only; all unset otherwise, so argv and SDK calls are unchanged)
@@ -118,6 +119,10 @@ class RunResult:
     resources: dict | None = None               # SPEC-0884: {"used": {...}, "oom"?, "limit"?}
     model: str | None = None                    # SPEC-0884: as `run.json` records them,
     backend: str | None = None                  # for the run's `run.end`
+    pi: dict | None = None                      # SPEC-0891: a Pi run's `PI_KEYS`
+
+
+PI_KEYS = ("provider", "billing", "plan", "plan_usage")     # SPEC-0891
 
 
 class _Detached:
@@ -351,6 +356,8 @@ def cursor_needed(cfg, campaigns=None) -> bool:
             campaigns = ()
     for st in campaigns or ():
         try:
+            if st.get("model_set") and uses_cursor(resolve_model_set(cfg, state=st)):
+                return True
             if resolve_runner(cfg, campaign=st, project=st.get("project")) == "cursor":
                 return True
         except ValueError:
@@ -380,6 +387,8 @@ def pi_needed(cfg, campaigns=None) -> bool:
             campaigns = ()
     for st in campaigns or ():
         try:
+            if st.get("model_set") and uses_pi(resolve_model_set(cfg, state=st)):
+                return True
             if resolve_runner(cfg, campaign=st, project=st.get("project")) == "pi":
                 return True
         except ValueError:
@@ -468,6 +477,7 @@ def parse_result(stdout: str, schema: dict, *, exit_code: int) -> dict:
     except (TypeError, ValueError):
         cost = None
     result_text = obj.get("result") if isinstance(obj.get("result"), str) else ""
+    pi = {k: obj.get(k) for k in PI_KEYS} if obj.get("provider") else None     # SPEC-0891
     # SPEC-0468: a Cursor usage failure leaves `result` empty and the reason on
     # `error_message`. Without this the ledger records `error=error` and a quota
     # wall spends a review retry.
@@ -483,6 +493,7 @@ def parse_result(stdout: str, schema: dict, *, exit_code: int) -> dict:
         "session_id": obj.get("session_id"),
         "is_error": bool(obj.get("is_error", exit_code != 0)),
         "result_text": _tail(result_text),
+        **({"pi": pi} if pi else {}),
     }
 
 
@@ -555,6 +566,8 @@ def write_run_record(req: RunRequest, result: RunResult, started_at: str) -> Run
         "backend": req.backend or req.runner or ("pi" if req.pi_provider else "claude"),  # SPEC-0867
         "files": {"prompt": "prompt.md", "raw": "result.json", "stderr": "stderr.log"},
     }
+    if req.pi_provider and result.pi:                            # SPEC-0891
+        rec.update({k: result.pi.get(k) for k in PI_KEYS})
     if req.tier:                                                 # SPEC-0553
         rec["tier"] = req.tier
     if req.effort_clamped_from:                                  # SPEC-0557
@@ -1284,7 +1297,10 @@ def select_runner(cfg, runner=None) -> PersonaRunner:
     `NW_AGENTIC_RUNNER` / `agentic.runner` == "fake" ⇒ FakeRunner(script); `cursor` ⇒
     CursorRunner; else ClaudeRunner."""
     agentic = (cfg or {}).get("agentic") or {}
-    kind = os.environ.get("NW_AGENTIC_RUNNER") or runner or resolve_runner(cfg)
+    env = os.environ.get("NW_AGENTIC_RUNNER")
+    if env == "pi" and runner == "claude":      # SPEC-0891: a run kept off Pi stays off it
+        env = None
+    kind = env or runner or resolve_runner(cfg)
     if kind == "fake":
         script = os.environ.get("NW_AGENTIC_FAKE_SCRIPT") or agentic.get("fake_script")
         if not script:

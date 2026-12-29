@@ -29,6 +29,7 @@ import queue as _queue
 import subprocess
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from . import gitops
@@ -98,7 +99,8 @@ def _result_doc(rr: R.RunResult) -> dict:
             "verdict_ok": rr.verdict_ok, "result_text": rr.result_text,
             **({"session_cost_usd": rr.session_cost_usd}                 # SPEC-0556
                if rr.session_cost_usd is not None else {}),
-            **({"resources": rr.resources} if rr.resources else {})}      # SPEC-0884
+            **({"resources": rr.resources} if rr.resources else {}),       # SPEC-0884
+            **({"pi": rr.pi} if rr.pi else {})}                            # SPEC-0891
 
 
 def _tree_git(tree: Path, *args) -> str:
@@ -408,6 +410,9 @@ def dispatch(cfg, state: dict, step_kind: str | None, req, *, adopted: bool = Fa
     """The `RemoteRunner` for this run, or None (it runs locally). An adopted run is remote
     exactly when it has a live persona job record; a fresh one when a persona worker has a
     free slot and the run is eligible. Without a persona-capable worker nothing else runs."""
+    from . import pi_consent                    # SPEC-0891: backstop (the local runner holds it)
+    if not adopted and pi_consent.refusal(cfg, req):
+        return None
     if adopted:
         rec = live_record(cfg, state["id"], Path(req.run_dir).name)
         if rec is None:
@@ -507,7 +512,8 @@ def adopted_request(cfg, state: dict, rec: dict, run_dir):
             env.update(G.tmp_env(store.child_tmp(cfg, cid, f"run-{Path(run_dir).name}",
                                                  create=True)))
             env["NW_RUN_ID"] = Path(run_dir).name                    # SPEC-0798
-        return R.request_from_job(doc, wt, run_dir, env=env)
+        return replace(R.request_from_job(doc, wt, run_dir, env=env),
+                       project=state.get("project"))                   # SPEC-0891
     except (KeyError, TypeError, ValueError, OSError):
         return None
 
@@ -592,6 +598,11 @@ def _local(rr: R.RemoteRunner, req, hooks):
         return R._synthetic(req, "the run went local during the rate-limit backoff; the step "
                                  "runs again when the backoff ends", cost_usd=0.0)
     local = rr.local if rr.local is not None else R.select_runner(rr.cfg)
+    if isinstance(local, R.PiRunner):           # SPEC-0891: the backstop of the local fallback
+        from . import pi_consent
+        why = pi_consent.refusal(rr.cfg, req)
+        if why:
+            local = R.PreflightHeldRunner("pi", why)
     if hooks is not None and getattr(local, "detachable", False):
         # an adopted remote run dir has no `proc.json`, so `_adopt` gave the hooks an adoption
         # mode; the local run spawns its own process instead of waiting for a wrapper
@@ -932,6 +943,7 @@ def _finish(rr: R.RemoteRunner, req, hooks, rec: dict, frame: dict):
         verdict_ok=bool(res.get("verdict_ok")), result_text=str(res.get("result_text") or ""),
         raw_path=run_dir / "result.json", worker=rr.worker["name"],
         resources=res["resources"] if isinstance(res.get("resources"), dict) else None,
+        pi={k: res["pi"].get(k) for k in R.PI_KEYS} if isinstance(res.get("pi"), dict) else None,
         session_cost_usd=_num(res["session_cost_usd"], float, None)      # SPEC-0556
         if res.get("session_cost_usd") is not None else None)
     cur = RJ.read(cfg, job_id) or rec

@@ -639,6 +639,19 @@ def _failure_text(spec_id, why, result, req) -> str:
     return f"spec review of {spec_id} {why}{said}. Next: {step} (run folder: {req.run_dir})"
 
 
+def _review_project(cfg, path: Path, root) -> str | None:
+    """SPEC-0891: the registered project a spec review sends code of: an outbox spec's
+    `target_project`, else the project of its root (a campaign worktree's is its repository's)."""
+    from .gate_agent_tests import project_of
+    try:
+        if _in_outbox(cfg, path):
+            fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+            return SP.outbound_project(path, fm)
+        return project_of(cfg, root) if root else None
+    except (ValueError, KeyError, OSError, yaml.YAMLError):
+        return None
+
+
 def run_spec_review(cfg, spec_path, spec_id, *, profile=None, idea_text=None,
                     origin=None, resolved=None) -> dict:
     """Run the spec reviewer on the spec file, store the review and journal the run. A run
@@ -664,10 +677,14 @@ def run_spec_review(cfg, spec_path, spec_id, *, profile=None, idea_text=None,
     run_tmp.mkdir(parents=True, exist_ok=True)
     from .model_sets import bind, resolve_model_set
     from .runner import mapped_model
+    from . import pi_consent as PC
+    project = _review_project(cfg, path, root)                      # SPEC-0891
+    pinned = next((st for st in store.list_campaigns(cfg, project=project, spec_id=spec_id)
+                   if st.get("model_set")), None) if project else None
     alias = str(settings.get("model") or "sonnet")
     from . import effort_ceiling as EC
     effort, clamped_from = EC.clamp_effort(settings.get("effort"), EC.ceiling(cfg))  # SPEC-0557
-    chosen = resolve_model_set(cfg, project_root=str(root) if root else None)
+    chosen = resolve_model_set(cfg, project_root=str(root) if root else None, state=pinned)
     if chosen is not None:
         bound = bind(chosen, PERSONA, alias, effort)
         model, model_alias, spawn_runner = bound["model"], bound["model_alias"], bound["runner"]
@@ -684,7 +701,13 @@ def run_spec_review(cfg, spec_path, spec_id, *, profile=None, idea_text=None,
     elif not spawn_runner and resolve_runner(cfg) == "pi":
         row = map_pi_model(alias, effort, cfg, project_root=str(root) if root else None)
         pi_provider, pi_id, pi_thinking = row["provider"], row["id"], row["thinking"]
+    _, refused = PC.route(cfg, project, "pi" if pi_provider else "claude", pi_provider)
+    if refused:                                                     # SPEC-0891
+        spawn_runner, model, model_alias = "claude", alias, None
+        pi_provider = pi_id = pi_thinking = None
     kind = os.environ.get("NW_AGENTIC_RUNNER") or spawn_runner or resolve_runner(cfg)
+    if refused:
+        kind = "claude" if kind == "pi" else kind
     fin = EC.apply(cfg, effort=effort, model=model, pi_thinking=pi_thinking,
                    runner=spawn_runner or resolve_runner(cfg), clamped_from=clamped_from)
     effort, model, pi_thinking, clamped_from = (
@@ -721,9 +744,13 @@ def run_spec_review(cfg, spec_path, spec_id, *, profile=None, idea_text=None,
         pi_thinking=pi_thinking,
         runner=spawn_runner,
         backend=kind,
+        project=project,                                # SPEC-0891
         effort_clamped_from=clamped_from,
         private_tmp=PT.enabled(cfg),                    # SPEC-0713
     )
+    if pi_provider and (why := PC.refusal(cfg, req)):   # SPEC-0891: the backstop
+        shutil.rmtree(run_tmp, ignore_errors=True)
+        raise ValueError(why)
     journal_start(cfg, run_id, spec_id, req.timeout_s, req.run_dir,
                   reviewer_profile=prof.get("name"), model=req.model)
     t0 = time.monotonic()

@@ -311,7 +311,8 @@ def test_build_request_model_set_binds_the_runner(tmp_path):
 
 def test_build_request_gpt_pi_set_overrides_host_runner(tmp_path):
     cfg, st = _cfg(tmp_path), _state(tmp_path)
-    cfg["agentic"].update({"runner": "cursor", "model_set": "gpt"})
+    cfg["agentic"].update({"runner": "cursor", "model_set": "gpt",
+                          "pi_consent": {"Meta-Tools": ["openai"]}})
     req = PS.build_request(cfg, resolve_profile(cfg), _project_cfg(), st, "implementer",
                            run_dir=tmp_path / "runs" / "001-implementer")
     assert req.runner == "pi"

@@ -763,3 +763,25 @@ def test_pi_sources_cite_spec_0465():
             missing_required.append(str(p.relative_to(repo)))
     assert forbidden_hits == [], f"Pi sources must not cite {forbidden}: {forbidden_hits}"
     assert missing_required == [], f"Pi sources must cite {required}: {missing_required}"
+
+
+@pytest.mark.parametrize("sent", [
+    {"provider": "openai", "billing": "account", "plan": "plus",
+     "plan_usage": {"primary_pct": 12.5, "primary_reset": 1900000000,
+                    "secondary_pct": 40, "secondary_reset": 1900003600}},
+    {"provider": "openai", "billing": "api_key", "plan": None, "plan_usage": None}])
+def test_provider_billing_and_usage_reach_the_run_record(tmp_path, sent):      # SPEC-0891
+    req = _req(tmp_path, pi_provider="openai", pi_id="gpt-6.2-sol")
+    req.run_dir.mkdir(parents=True)
+    line = {"type": "result", "subtype": "success", "is_error": False, "result": "{}",
+            "usage": {}, "total_cost_usd": None, **sent}
+    parsed = R.parse_result(json.dumps(line), {}, exit_code=0)
+    R.write_run_record(req, R.RunResult(exit_code=0, timed_out=False, interrupted=False,
+                                        duration_s=1.0, **parsed), "2026-01-01T00:00:00Z")
+    rec = json.loads((req.run_dir / "run.json").read_text())
+    assert {k: rec[k] for k in R.PI_KEYS} == sent
+    claude = R.parse_result(json.dumps({k: v for k, v in line.items() if k not in sent}), {},
+                            exit_code=0)
+    R.write_run_record(req, R.RunResult(exit_code=0, timed_out=False, interrupted=False,
+                                        duration_s=1.0, **claude), "2026-01-01T00:00:00Z")
+    assert not set(R.PI_KEYS) & set(json.loads((req.run_dir / "run.json").read_text()))

@@ -15,7 +15,7 @@ records:
     fields: [options, "answer, and who gave it"]
   - name: Agent run
     where: in the item's folder
-    fields: ["role, model", which backend ran it, verdict, cost, what it used]
+    fields: ["role, model", which backend ran it, verdict, cost, what it used, "provider, billing and plan use"]
   - name: Usage limit
     where: usage limits file
     fields: [backend and kind, start and end, reset time, runs cut and when work resumed]

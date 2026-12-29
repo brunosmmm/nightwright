@@ -1,0 +1,420 @@
+"""SPEC-0891: the per-project Pi permission, the item's model set and the model check."""
+import json
+import os
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from nightwright.agentic import backend_preflight as BP
+from nightwright.agentic import pi_ask, pi_consent
+from nightwright.agentic import personas as PS
+from nightwright.agentic import queue as Q
+from nightwright.agentic import remote_personas as RPS
+from nightwright.agentic import runner as R
+from nightwright.agentic import runner_jobs as RJOB
+from nightwright.agentic import spec_review as SR
+from nightwright.agentic import store as S
+from nightwright.agentic.persona_gate import Gate
+from nightwright.agentic.profiles import resolve_profile
+from test_agentic_e2e import added, make_cfg, make_repo, run_cli, script
+from test_agentic_personas import _cfg, _project_cfg, _state
+
+pytestmark = pytest.mark.fast
+
+OK = {"Meta-Tools": ["openai"]}
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    monkeypatch.delenv("NW_AGENTIC_RUNNER", raising=False)
+    pi_ask.reset()
+    BP.reset_noted()
+    yield
+    pi_ask.reset()
+
+
+def _build(cfg, st, tmp_path, persona="implementer"):
+    return PS.build_request(cfg, resolve_profile(cfg), _project_cfg(), st, persona,
+                            run_dir=tmp_path / "runs" / f"001-{persona}")
+
+
+def _item(cfg, tmp_path, **over):
+    """A state with a real `state.json`, so its ledger takes events."""
+    st = _state(tmp_path, **over)
+    S.write_state(cfg, st["id"], {**st, "created_at": "2026-01-01T00:00:00Z"})
+    return st
+
+
+def test_without_consent_the_set_builds_claude_and_one_ledger_step(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg["agentic"]["model_set"] = "gpt"
+    st = _item(cfg, tmp_path)
+    for persona in ("implementer", "conformance_reviewer", "implementer"):
+        req = _build(cfg, st, tmp_path, persona)
+        assert (req.runner, req.backend, req.pi_provider, req.pi_id) == (
+            "claude", "claude", None, None)
+        assert "/" not in req.model
+    steps = S.read_ledger(cfg, st["id"], types=["pi_not_permitted"])
+    assert [(e["provider"], e["setting"]) for e in steps] == [
+        ("openai", "agentic.pi_consent.Meta-Tools")]
+    cfg["agentic"]["pi_consent"] = OK
+    req = _build(cfg, st, tmp_path)
+    assert (req.runner, req.pi_provider, req.model, req.project) == (
+        "pi", "openai", "openai/gpt-6.1-terra", "Meta-Tools")
+
+
+@pytest.mark.parametrize("consent, project", [({"Other": ["openai"]}, "Meta-Tools"),
+                                              ({"Meta-Tools": ["google"]}, "Meta-Tools"),
+                                              (OK, None)])
+def test_consent_is_per_project_and_provider(tmp_path, consent, project):
+    cfg = _cfg(tmp_path)
+    cfg["agentic"].update({"model_set": "gpt", "pi_consent": consent})
+    req = _build(cfg, _state(tmp_path, project=project), tmp_path)
+    assert req.runner == "claude" and req.pi_provider is None
+
+
+def test_plain_pi_runner_with_tier_rows_stays_on_claude(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg["agentic"]["runner"] = "pi"
+    st = _state(tmp_path, lean={"tiers": True})
+    req = _build(cfg, st, tmp_path, "test_reviewer")
+    assert (req.backend, req.pi_provider, req.tier) == ("claude", None, "judge")
+    assert req.model.startswith("claude-")
+
+
+def test_env_pi_does_not_put_a_refused_run_back_on_pi(monkeypatch):
+    monkeypatch.setenv("NW_AGENTIC_RUNNER", "pi")
+    assert not isinstance(R.select_runner({}, runner="claude"), R.PiRunner)
+    assert isinstance(R.select_runner({}, runner="pi"), R.PiRunner)
+
+
+def test_a_project_file_grants_nothing(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg["agentic"]["model_set"] = "gpt"
+    root = tmp_path / "proj"
+    (root / ".nw").mkdir(parents=True)
+    (root / ".nw" / "project.yaml").write_text(
+        "agentic:\n  pi_consent:\n    Meta-Tools: [openai]\n")
+    pcfg = {**_project_cfg(), "_root": str(root), "agentic": {"pi_consent": OK}}
+    req = PS.build_request(cfg, resolve_profile(cfg), pcfg, _state(tmp_path), "implementer",
+                           run_dir=tmp_path / "runs" / "001-implementer")
+    assert req.runner == "claude"
+
+
+@pytest.mark.parametrize("raw", [["openai"], {"p": "openai"}, {"p": [1]}, {"p": ["A B"]}])
+def test_a_bad_consent_shape_is_a_config_error(raw):
+    with pytest.raises(ValueError, match="agentic.pi_consent"):
+        pi_consent.check_shape(raw)
+    with pytest.raises(ValueError, match="agentic.pi_consent"):
+        Q.validate_runner_cfg({"agentic": {"pi_consent": raw}})
+
+
+def test_the_backstop_refuses_at_every_launch(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    rd = tmp_path / "runs" / "001"
+    rd.mkdir(parents=True)
+
+    def req(provider, project):
+        return SimpleNamespace(pi_provider=provider, pi_id="m", project=project, run_dir=rd)
+
+    assert pi_consent.refusal(cfg, req("anthropic", None)) is None
+    assert "no known project" in pi_consent.refusal(cfg, req("openai", None))
+    assert "agentic.pi_consent.Meta-Tools" in pi_consent.refusal(cfg, req("openai", "Meta-Tools"))
+    monkeypatch.setattr(BP, "check", lambda *a, **k: None)
+    held = Q._preflight_hold(SimpleNamespace(cfg=cfg), {"id": "c"}, req("openai", "Meta-Tools"),
+                             R.PiRunner())
+    assert isinstance(held, R.PreflightHeldRunner) and "not permitted" in held.error
+    assert RPS.dispatch(cfg, {"id": "c"}, "implement", req("openai", "Meta-Tools")) is None
+    cfg["agentic"]["pi_consent"] = OK
+    assert pi_consent.refusal(cfg, req("openai", "Meta-Tools")) is None
+
+
+def test_no_gate_holds_an_item_for_an_unpermitted_provider(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    cfg["agentic"]["model_set"] = "gpt"
+    seen = []
+    monkeypatch.setattr(BP, "check", lambda kind, *a, **k: seen.append((kind, k)) or (
+        "no credential for provider openai" if kind == "pi" else None))
+    st = _state(tmp_path)
+    monkeypatch.setattr("nightwright.agentic.project.project_config",
+                        lambda c, p: {"_root": str(tmp_path)})
+    assert Gate(cfg, [st["id"]]).backend_fault(st, ("implementer",), remote_ok=False) is None
+    assert not [s for s in seen if s[0] == "pi"]
+    cfg["agentic"].pop("model_set")
+    cfg["agentic"]["runner"] = "pi"
+    monkeypatch.setattr("nightwright.agentic.pi_map.probe_providers", lambda *a, **k: ["openai"])
+    assert Gate(cfg, [st["id"]]).backend_fault(st, remote_ok=False) is None
+
+
+# ---- spec review --------------------------------------------------------------------------
+
+class _Launched(Exception):
+    pass
+
+
+def _review_env(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    cfg["agentic"]["model_set"] = "gpt"
+    spec = tmp_path / "repo" / "docs" / "specs" / "0001-x.md"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("---\nid: SPEC-0001\nstatus: draft\n---\n\n## Decision\n\nx\n")
+    monkeypatch.setattr("nightwright.agentic.gate_agent_tests.project_of",
+                        lambda c, root: "Meta-Tools")
+    seen = []
+
+    def select(cfg, runner=None):
+        def run(req):
+            seen.append((runner, req))
+            raise _Launched("stop here")
+        return SimpleNamespace(run=run)
+
+    monkeypatch.setattr(SR, "select_runner", select)
+    return cfg, spec, seen
+
+
+def _review(cfg, spec):
+    with pytest.raises(_Launched):
+        SR.run_spec_review(cfg, spec, "SPEC-0001", idea_text="x")
+
+
+def test_spec_review_without_consent_runs_on_claude(tmp_path, monkeypatch):
+    cfg, spec, seen = _review_env(tmp_path, monkeypatch)
+    _review(cfg, spec)
+    job = tmp_path / "job"
+    job.mkdir()
+    (job / "claimed.json").write_text(json.dumps({
+        "schema": RJOB.SCHEMA, "kind": next(iter(RJOB.KINDS)), "spec_path": str(spec),
+        "spec_id": "SPEC-0001"}))
+    RJOB.run_job(cfg, job)
+    assert len(seen) == 2
+    for runner, req in seen:
+        assert (runner, req.backend, req.pi_provider) == ("claude", "claude", None)
+        assert "pi_exec.mjs" not in " ".join(R.build_argv(req))
+    cfg["agentic"]["pi_consent"] = OK
+    _review(cfg, spec)
+    assert (seen[-1][0], seen[-1][1].pi_provider) == ("pi", "openai")
+
+
+def test_spec_review_backstop(tmp_path, monkeypatch):
+    cfg, spec, seen = _review_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(pi_consent, "route", lambda c, p, kind, prov: (kind, None))
+    with pytest.raises(ValueError, match="not permitted"):
+        SR.run_spec_review(cfg, spec, "SPEC-0001", idea_text="x")
+    assert seen == []
+
+
+def test_spec_review_uses_the_live_items_pinned_set(tmp_path, monkeypatch):
+    cfg, spec, seen = _review_env(tmp_path, monkeypatch)
+    cfg["agentic"].pop("model_set")
+    cfg["agentic"]["pi_consent"] = OK
+    _review(cfg, spec)                                  # no item: the host's set (none)
+    assert seen[-1][1].pi_provider is None
+    S.write_state(cfg, "c1", {"id": "c1", "project": "Meta-Tools", "spec_id": "SPEC-0001",
+                              "state": "QUEUED", "model_set": "gpt",
+                              "created_at": "2026-01-01T00:00:00Z"})
+    _review(cfg, spec)
+    assert seen[-1][1].model == "openai/gpt-6.2-sol"
+
+
+# ---- the item's model set -----------------------------------------------------------------
+
+def test_add_and_backend_pin_the_set_on_one_item(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    config = Path(cfg["config_dir"]) / "config.yaml"
+    config.write_text("agentic: {}\n")
+    r = run_cli(cfg, monkeypatch, ["queue", "add", "SPEC-0001", "--model-set", "gpt",
+                                   "--runner", "claude"])
+    assert r.exit_code != 0 and "not both" in r.output
+    r = run_cli(cfg, monkeypatch, ["queue", "add", "SPEC-0001", "--model-set", "nope", "--yes"])
+    assert r.exit_code != 0 and "unknown model set" in r.output
+    assert S.list_campaigns(cfg) == []
+    cid = added(cfg, monkeypatch, "SPEC-0001", "--model-set", "gpt")
+    assert S.read_state(cfg, cid)["model_set"] == "gpt"
+
+    def backend(*args):
+        return run_cli(cfg, monkeypatch, ["queue", "backend", cid, *args, "--yes"])
+
+    r = backend("claude")
+    assert r.exit_code == 0, r.output
+    st = S.read_state(cfg, cid)
+    assert st["runner"] == "claude" and "model_set" not in st
+    r = backend("--model-set", "gpt")
+    assert r.exit_code == 0, r.output
+    assert "not permitted" in r.output
+    st = S.read_state(cfg, cid)
+    assert st["model_set"] == "gpt" and "runner" not in st
+    for args, text in ((("claude", "--model-set", "gpt"), "no backend"),
+                       (("--model-set", "nope"), "unknown model set")):
+        r = backend(*args)
+        assert r.exit_code != 0 and text in r.output
+    assert S.read_state(cfg, cid)["model_set"] == "gpt"
+    r = backend("--model-set", "default")
+    assert r.exit_code == 0 and "model_set" not in S.read_state(cfg, cid)
+    assert config.read_text() == "agentic: {}\n" and "model_set" not in cfg["agentic"]
+
+
+def test_an_invalid_set_is_refused(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg["config_dir"] = str(tmp_path / "cfg")
+    sets = tmp_path / "cfg" / "model_sets"
+    sets.mkdir(parents=True)
+    (sets / "bad.yaml").write_text("schema: nw.model_set.v1\nrunner: pi\nmodel: nope\n")
+    with pytest.raises(ValueError, match="invalid model set"):
+        Q.check_model_set_pin(cfg, "bad", "Meta-Tools")
+
+
+# ---- the model check ----------------------------------------------------------------------
+
+def _asker(answers, calls):
+    def run(argv, **kw):
+        assert argv[2] == "--ask" and kw["timeout"] == 30.0
+        calls.append(argv[3:])
+        return subprocess.CompletedProcess(
+            argv, 0, json.dumps({s: answers[s] for s in argv[3:]}), "")
+    return run
+
+
+@pytest.fixture
+def auth(tmp_path, monkeypatch):
+    monkeypatch.setattr("nightwright.agentic.runproc._resolve_binary", lambda *a, **k: "node")
+    (tmp_path / "auth.json").write_text("{}")
+    return {"PI_CODING_AGENT_DIR": str(tmp_path)}
+
+
+@pytest.mark.parametrize("answer, fault", [
+    ("answered", None), ("unknown", None),
+    ("refused", "model openai/a refused by the account"),
+    ("signin", "sign in to openai again")])
+def test_model_check_results_and_cache(auth, monkeypatch, answer, fault):
+    now = [1000.0]
+    monkeypatch.setattr(pi_ask.time, "monotonic", lambda: now[0])
+    calls = []
+    run = _asker({"openai/a": answer}, calls)
+    assert pi_ask.model_fault(["openai/a"], auth, run=run) == fault
+    assert pi_ask.model_fault(["openai/a"], auth, run=run) == fault
+    assert len(calls) == (2 if answer == "unknown" else 1)
+    ttl = 24 * 3600 if answer == "answered" else 3600
+    now[0] += ttl - 1
+    before = len(calls)
+    pi_ask.model_fault(["openai/a"], auth, run=run)
+    assert len(calls) == before + (answer == "unknown")
+    now[0] += 2
+    pi_ask.model_fault(["openai/a"], auth, run=run)
+    assert len(calls) == before + (answer == "unknown") + 1
+
+
+def test_model_check_forgets_on_a_new_sign_in_and_survives_a_broken_child(auth, tmp_path):
+    calls = []
+    run = _asker({"openai/a": "refused"}, calls)
+    assert pi_ask.model_fault(["openai/a"], auth, run=run)
+    os.utime(tmp_path / "auth.json", ns=(1, 1))
+    assert pi_ask.cached_fault(["openai/a"], auth) is None
+    pi_ask.model_fault(["openai/a"], auth, run=run)
+    assert len(calls) == 2
+
+    def boom(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 30)
+
+    assert pi_ask.model_fault(["openai/b"], auth, run=boom) is None
+    assert pi_ask.model_fault([], auth, run=boom) is None
+
+
+def test_the_spawn_asks_set_models_and_its_own(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    cfg["agentic"].update({"model_set": "gpt", "pi_consent": OK})
+    asked = []
+    monkeypatch.setattr(BP, "check", lambda *a, **k: None)
+    monkeypatch.setattr(pi_ask, "model_fault", lambda specs: asked.append(specs) or (
+        "model openai/own refused by the account"))
+    monkeypatch.setattr("nightwright.agentic.project.project_config",
+                        lambda c, p: {"_root": str(tmp_path)})
+    rd = tmp_path / "runs" / "001"
+    rd.mkdir(parents=True)
+    req = SimpleNamespace(pi_provider="openai", pi_id="own", project="Meta-Tools", run_dir=rd)
+    held = Q._preflight_hold(SimpleNamespace(cfg=cfg), {"id": "c"}, req, R.PiRunner())
+    assert isinstance(held, R.PreflightHeldRunner) and "openai/own" in held.error
+    assert set(asked[0]) == {"openai/gpt-5.6-luna", "openai/gpt-6.1-terra",
+                             "openai/gpt-6.2-sol", "openai/own"}
+    BP.note_fault(cfg, "pi", "model openai/own refused by the account", where="run")
+    assert BP.env_fault_text("model openai/own refused by the account")
+
+
+def test_a_run_fault_holds_the_next_gate(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    cfg["agentic"].update({"model_set": "gpt", "pi_consent": OK})
+    monkeypatch.setattr(BP, "check", lambda *a, **k: None)
+    monkeypatch.setattr("nightwright.agentic.project.project_config",
+                        lambda c, p: {"_root": str(tmp_path)})
+    st = _state(tmp_path)
+    assert Gate(cfg, [st["id"]]).backend_fault(st, ("implementer",), remote_ok=False) is None
+    BP.note_fault(cfg, "pi", "sign in to openai again", where="run")
+    assert Gate(cfg, [st["id"]]).backend_fault(
+        st, ("implementer",), remote_ok=False) == "sign in to openai again"
+
+
+def test_a_batch_add_pins_the_set_on_every_item(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    r = run_cli(cfg, monkeypatch, ["queue", "add", "SPEC-0001", "SPEC-0001", "--model-set",
+                                   "gpt", "--yes", "--skip-invalid"])
+    assert [st["model_set"] for st in S.list_campaigns(cfg)] == ["gpt"], r.output
+
+
+def test_probe_providers_reads_an_items_set(tmp_path):
+    from nightwright.agentic.pi_map import probe_providers
+    st = {"id": "c1", "model_set": "gpt", "project": "Meta-Tools"}
+    assert "openai" in probe_providers({"agentic": {}}, campaigns=[st])
+    assert "openai" not in probe_providers({"agentic": {}}, campaigns=[{"id": "c2"}])
+
+
+def test_review_project_of_an_outbox_spec_is_its_target(tmp_path, monkeypatch):
+    spec = tmp_path / "outbox" / "Dir" / "X-0001.md"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("---\nid: X-0001\ntarget_project: Target\n---\n")
+    monkeypatch.setattr(SR, "_in_outbox", lambda c, p: True)
+    assert SR._review_project({}, spec, tmp_path) == "Target"
+    monkeypatch.setattr(SR, "_in_outbox", lambda c, p: False)
+    monkeypatch.setattr("nightwright.agentic.gate_agent_tests.project_of", lambda c, r: None)
+    assert SR._review_project({}, spec, tmp_path) is None
+
+
+def test_the_pi_result_crosses_a_remote_run(tmp_path):
+    sent = {"provider": "openai", "billing": "account", "plan": None, "plan_usage": None}
+    base = dict(exit_code=0, timed_out=False, interrupted=False, duration_s=1.0,
+                is_error=False, cost_usd=None)
+    assert RPS._result_doc(R.RunResult(**base, pi=sent))["pi"] == sent
+    assert "pi" not in RPS._result_doc(R.RunResult(**base))
+
+
+def test_a_remote_run_falling_back_locally_is_held(tmp_path, monkeypatch):
+    ran = []
+    monkeypatch.setattr(R.PreflightHeldRunner, "run",
+                        lambda self, req, **kw: ran.append(self.error))
+    req = SimpleNamespace(pi_provider="openai", project="Meta-Tools", run_dir=tmp_path,
+                          persona="implementer")
+    RPS._local(SimpleNamespace(cfg=_cfg(tmp_path), local=R.PiRunner(), record=None), req, None)
+    assert "not permitted" in ran[0]
+
+
+def test_env_pi_records_a_refused_run_as_claude(tmp_path, monkeypatch):
+    monkeypatch.setenv("NW_AGENTIC_RUNNER", "pi")
+    cfg = _cfg(tmp_path)
+    cfg["agentic"]["model_set"] = "gpt"
+    req = _build(cfg, _state(tmp_path), tmp_path)
+    assert (req.backend, req.runner) == ("claude", "claude")
+
+
+def test_the_preflight_plan_follows_the_permission_and_the_tier_row(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    cfg["agentic"]["runner"] = "pi"
+    st = _state(tmp_path, lean={"tiers": True})
+    monkeypatch.setattr("nightwright.agentic.project.project_config",
+                        lambda c, p: {"_root": str(tmp_path)})
+    assert BP.spawn_plan(cfg, st, "test_reviewer") == ("claude", [], [])
+    cfg["agentic"]["pi_consent"] = OK
+    assert BP.spawn_plan(cfg, st, "test_reviewer") == (
+        "pi", ["openai"], ["openai/gpt-6.2-sol"])
+    assert BP.spawn_backend(cfg, st, "test_reviewer") == ("pi", ["openai"])

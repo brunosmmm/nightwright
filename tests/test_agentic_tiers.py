@@ -299,11 +299,14 @@ def test_cursor_backend_maps_the_tier_and_keeps_cursor_model_override(env):
     assert _req(env, "implementer", lean=ON, cfg_extra=pinned).model == "composer-2.5"
 
 
+PI = {"runner": "pi", "pi_consent": {"NoSuchProject": ["openai"]}}     # SPEC-0891
+
+
 def test_pi_backend_maps_provider_id_and_thinking(env):
-    req = _req(env, "test_reviewer", lean=ON, cfg_extra={"runner": "pi"})
+    req = _req(env, "test_reviewer", lean=ON, cfg_extra=PI)
     assert (req.pi_provider, req.pi_id, req.pi_thinking, req.model, req.tier) == (
-        "openai", "gpt-5.6-sol", "high", "openai/gpt-5.6-sol", "judge")
-    req = _req(env, "review_triager", lean=ON, cfg_extra={"runner": "pi"})
+        "openai", "gpt-6.2-sol", "high", "openai/gpt-6.2-sol", "judge")
+    req = _req(env, "review_triager", lean=ON, cfg_extra=PI)
     assert (req.pi_id, req.pi_thinking) == ("gpt-5.6-luna", "medium")
 
 
@@ -315,7 +318,8 @@ def test_model_set_per_persona_model_overrides_set_model_does_not(env):
     assert (rev.model, rev.runner, rev.tier) == ("grok-4.7-high", "cursor", "judge")
     tri = _req(env, "gate_triager", lean=ON, cfg_extra=grok)
     assert tri.model == "grok-4.7-low"
-    gpt = _req(env, "test_reviewer", lean=ON, cfg_extra={"model_set": "gpt"})
+    gpt = _req(env, "test_reviewer", lean=ON, cfg_extra={"model_set": "gpt",
+                                                     "pi_consent": PI["pi_consent"]})
     assert (gpt.pi_id, gpt.runner) == ("gpt-5.6-luna", "pi")                  # set's own pick
     mixed = _req(env, "implementer", lean=ON, cfg_extra={"model_set": "mixed"})
     assert (mixed.model, mixed.runner) == ("claude-sonnet-5-5", "claude")
@@ -344,3 +348,35 @@ def test_run_record_and_request_carry_the_tier(env, tmp_path):
     assert "tier" not in R._request_doc(off, "t")
     job = R.request_to_job(req, req.cwd)
     assert R.request_from_job(job, req.cwd, req.run_dir).tier == "marshal"
+
+
+def test_builtin_pi_rows_name_no_refused_model():                          # SPEC-0891
+    rows = T.load_tier_map({})["pi"]
+    assert rows["judge"]["model"] == "openai/gpt-6.2-sol"
+    assert "openai/gpt-5.6-sol" not in {r["model"] for r in rows.values()}
+
+
+def test_a_tier_row_of_a_provider_the_set_does_not_name_is_ignored(env):   # SPEC-0891
+    cfg, root = env[0], env[1]
+    (root / ".nw").mkdir(exist_ok=True)
+    (root / ".nw" / "tier_map.yaml").write_text(
+        "schema: nw.tier_map.v1\npi:\n  judge: {model: google/gemini-x, effort: low}\n"
+        "  deep: {model: google/gemini-x, effort: low}\n")
+    consent = {"NoSuchProject": ["openai", "google"]}
+    on = {"model_set": "gpt", "pi_consent": consent}
+    assert T.load_tier_map(cfg, project_root=root)["pi"]["judge"]["model"] == "google/gemini-x"
+    req = _req(env, "park_judge", lean=ON, cfg_extra=on)
+    assert req.model.startswith("openai/") and req.effort != "low"
+    req = _req(env, "adversarial_reviewer", lean=ON, cfg_extra=on,
+               state_extra={"deep_close": {"status": "pending"}})
+    assert (req.model, req.tier) == ("openai/gpt-6.2-sol", "deep")
+    plain = _req(env, "review_triager", lean=ON,
+                 cfg_extra={"runner": "pi", "pi_consent": consent})
+    assert plain.model != "google/gemini-x"         # the triager keeps its own (marshal) row
+
+
+@pytest.mark.parametrize("persona", ["park_judge", "adversarial_reviewer"])
+def test_deep_and_park_judge_under_gpt_use_an_accepted_openai_model(env, persona):  # SPEC-0891
+    req = _req(env, persona, lean=ON, state_extra={"deep_close": {"status": "pending"}},
+               cfg_extra={"model_set": "gpt", "pi_consent": PI["pi_consent"]})
+    assert req.pi_provider == "openai" and req.pi_id != "gpt-5.6-sol"

@@ -2,7 +2,7 @@
 id: SPEC-0891
 title: "nw is ready to run agents on a ChatGPT plan through Pi"
 short_title: "Agents on a ChatGPT plan"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -164,26 +164,26 @@ usage are recorded as today. A run on another backend has none of the four keys.
 
 ## Acceptance criteria
 
-- [ ] The `gpt` set loads and names no `gpt-5.6-sol`; its three strong reviewers name `openai/gpt-6.2-sol`.
-- [ ] With tiers on, a deep-tier or park-judge run under the `gpt` set uses an `openai` model other than `gpt-5.6-sol`, and
+- [x] The `gpt` set loads and names no `gpt-5.6-sol`; its three strong reviewers name `openai/gpt-6.2-sol`.
+- [x] With tiers on, a deep-tier or park-judge run under the `gpt` set uses an `openai` model other than `gpt-5.6-sol`, and
       no `pi` row of the built-in tier map names `gpt-5.6-sol`.
-- [ ] With `pi_consent` empty, an item on the `gpt` set builds `claude` requests only and its ledger has one
+- [x] With `pi_consent` empty, an item on the `gpt` set builds `claude` requests only and its ledger has one
       `pi_not_permitted` step; with `openai` listed for its project the same item builds `pi` requests.
-- [ ] With `pi_consent` empty, `nw spec review` and the queue's review job under the `gpt` set run on `claude` and launch
+- [x] With `pi_consent` empty, `nw spec review` and the queue's review job under the `gpt` set run on `claude` and launch
       no `pi_exec.mjs`.
-- [ ] A `pi_consent` in a project's `.nw/` files grants nothing.
-- [ ] A Pi request for a provider that is neither `anthropic` nor permitted is not launched.
-- [ ] An `anthropic` run in Pi with an account sign-in, `ANTHROPIC_OAUTH_TOKEN` or an `sk-ant-oat` token is refused before
+- [x] A `pi_consent` in a project's `.nw/` files grants nothing.
+- [x] A Pi request for a provider that is neither `anthropic` nor permitted is not launched.
+- [x] An `anthropic` run in Pi with an account sign-in, `ANTHROPIC_OAUTH_TOKEN` or an `sk-ant-oat` token is refused before
       any model request; with an API key it runs.
-- [ ] A sign-in whose refresh is refused holds the step with `sign in to <provider> again`, at preflight, in `--probe` and in
+- [x] A sign-in whose refresh is refused holds the step with `sign in to <provider> again`, at preflight, in `--probe` and in
       a run.
-- [ ] A model the account refuses holds the step with a text naming the model, from the model check and from a run; no retry
+- [x] A model the account refuses holds the step with a text naming the model, from the model check and from a run; no retry
       is spent and the item is not failed.
-- [ ] An `unknown` model check result holds nothing, and a cached `answered` result causes no second request within 24 h.
-- [ ] `nw queue add --model-set gpt` and `nw queue backend <campaign> --model-set gpt` pin the set on that item only, leave
+- [x] An `unknown` model check result holds nothing, and a cached `answered` result causes no second request within 24 h.
+- [x] `nw queue add --model-set gpt` and `nw queue backend <campaign> --model-set gpt` pin the set on that item only, leave
       `config.yaml` unchanged, and refuse an unknown name or a runner given with it. A spec review of that item's spec, by
       `nw spec review` or the queue's review job, uses the pinned set.
-- [ ] A Pi run record holds `provider`, `billing`, `plan` and `plan_usage`, with percentages when the response sends them and
+- [x] A Pi run record holds `provider`, `billing`, `plan` and `plan_usage`, with percentages when the response sends them and
       null when it does not; it holds no credential value.
 
 ## Test plan
@@ -206,6 +206,61 @@ usage are recorded as today. A run on another backend has none of the four keys.
 - **Regression guard:** the existing tests of the files above pass. `python3 tools/test_tiers.py --check` exits 0 when
   `tools/test_tiers.py` exists. The project's gates pass.
 
+### Test record (2026-12-29)
+
+Ran `uv run pytest -q` on `tests/test_pi_providers.py`, `test_model_sets.py`, `test_agentic_tiers.py`,
+`test_agentic_personas.py`, `test_backend_preflight_extend.py`, `test_pi_runner.py` and `test_pi_exec_js.py`: all pass
+(`node --test tests/js/pi_exec.test.js`: 72 pass). `python3 tools/test_tiers.py --check` exits 0. The affected tests and the suites were left to gating.
+
+- AC1: `tests/test_model_sets.py::test_gpt_set_names_no_refused_model`
+- AC2: `tests/test_agentic_tiers.py::test_deep_and_park_judge_under_gpt_use_an_accepted_openai_model`,
+  `::test_builtin_pi_rows_name_no_refused_model`, `::test_a_tier_row_of_a_provider_the_set_does_not_name_is_ignored`
+- AC3: `tests/test_pi_providers.py::test_without_consent_the_set_builds_claude_and_one_ledger_step`
+- AC4: `tests/test_pi_providers.py::test_spec_review_without_consent_runs_on_claude`
+- AC5: `tests/test_pi_providers.py::test_a_project_file_grants_nothing`
+- AC6: `tests/test_pi_providers.py::test_the_backstop_refuses_at_every_launch`, `::test_spec_review_backstop`,
+  `::test_a_remote_run_falling_back_locally_is_held`
+- AC7: `tests/test_backend_preflight_extend.py::test_anthropic_in_pi_takes_an_api_credential_only`;
+  `tests/js/pi_exec.test.js` "anthropic account credentials are refused with no model request"
+- AC8: `tests/js/pi_exec.test.js` "a refused refresh is a sign-in fault before any prompt", "--probe: a refused refresh
+  names the sign-in", "--ask: one result per model"; `tests/test_pi_providers.py::test_model_check_results_and_cache`,
+  `::test_a_run_fault_holds_the_next_gate`
+- AC9: `tests/test_pi_providers.py::test_the_spawn_asks_set_models_and_its_own`;
+  `tests/test_backend_preflight_extend.py::test_do_persona_converts_pi_startup_fault`; `tests/js/pi_exec.test.js` "a
+  refused model and a 401 during a run are named faults"
+- AC10: `tests/test_pi_providers.py::test_model_check_results_and_cache`
+- AC11: `tests/test_pi_providers.py::test_add_and_backend_pin_the_set_on_one_item`,
+  `::test_a_batch_add_pins_the_set_on_every_item`, `::test_spec_review_uses_the_live_items_pinned_set`
+- AC12: `tests/test_pi_runner.py::test_provider_billing_and_usage_reach_the_run_record`; `tests/js/pi_exec.test.js`
+  "usage headers reach the result, without the credential"
+
+Changed existing tests, and why: `gpt-5.6-sol` expectations became `gpt-6.2-sol` (Model set); tests that build or launch
+an `openai` request now list `pi_consent` and a project (Permission); in `pi_exec.test.js` the fakes whose `getAuth`
+always threw now answer the sign-in call and throw afterwards (sign-in resolves with `getAuth`), and the `--probe`
+missing-credential test counts `completeSimple` calls instead of `getAuth` calls for "no model request".
+
+Manual verification with a working `openai` account sign-in (no project content sent):
+
+- `pi_exec.mjs --ask`: `gpt-5.6-luna` answered, `gpt-6.1-terra` answered, `gpt-6.2-sol` answered, `gpt-5.6-sol` refused.
+- One run in an empty directory (`gpt-5.6-luna`, prompt "Reply with {}"): success, `provider` `openai`, `billing`
+  `account`, `plan` and `plan_usage` null; the `after_provider_response` hook fired with status 200.
+
+### As shipped (2026-12-29)
+
+- The `openai` ChatGPT sign-in sends no `x-codex-primary-*` / `x-codex-secondary-*` headers (seen in a real response), so
+  its runs record `plan` and `plan_usage` as null. The SDK names none of these headers; the names read
+  (`-used-percent`, `-reset-at`, `-reset-after-seconds`, `x-codex-plan-type`) are not verified against a sign-in that
+  sends them. Reset times are epoch seconds.
+- `pi_consent.route` is the routing function; `pi_consent.refusal` is the backstop, at the coordinator's preflight hold,
+  the remote dispatch and its local fallback, and `run_spec_review`.
+- The model check is `agentic/pi_ask.py`. A sign-in or refused-model fault reported by a run is cached for 1 h too, so the
+  gate holds the step without another request. A model the SDK does not list is `unknown`.
+- `nw spec review` makes no separate model check: its run fails with the fault text.
+- `ANTHROPIC_OAUTH_TOKEN` counts as a credential in the preflight, so the fault names the missing API key.
+- `NW_AGENTIC_RUNNER=pi` does not put a run that was kept on `claude` back on Pi.
+- The runner's start-up check and `nw doctor` still probe a host set's providers without looking at permissions; they warn
+  and hold no item.
+
 ## Rollout / migration
 
 Nothing changes until the human adds `agentic.pi_consent` and chooses a set. A host that already uses the `gpt` set, or
@@ -218,11 +273,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed or recorded as not made.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed or recorded as not made.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

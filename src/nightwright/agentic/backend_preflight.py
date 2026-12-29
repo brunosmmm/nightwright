@@ -28,7 +28,9 @@ _ENV_FAULT_RE = re.compile(
     r"CURSOR_API_KEY is not set|cursor-sdk is not installed|"
     + re.escape(_PI_PKG)
     + r" is not installed|no credential for provider \S+|"
-    r"node not found on PATH|pi_exec\.mjs missing(?: at \S+)?")
+    r"node not found on PATH|pi_exec\.mjs missing(?: at \S+)?|"
+    r"sign in to [a-z0-9_-]+ again|model [a-z0-9_-]+/\S+ refused by the account|"
+    r"anthropic in Pi needs an API key")
 _VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+-]*$")
 _NOTED: set = set()
 _NOTED_LOCK = threading.Lock()
@@ -79,6 +81,13 @@ def _is_file(env, name: str) -> bool:
 
 def spawn_backend(cfg, state: dict, persona: str) -> tuple[str, list[str]]:
     """The backend and Pi providers `build_request` would spawn for `persona`. May raise."""
+    return spawn_plan(cfg, state, persona)[:2]
+
+
+def spawn_plan(cfg, state: dict, persona: str) -> tuple[str, list[str], list[str]]:
+    """`spawn_backend` plus the Pi models that spawn's preflight asks for. May raise."""
+    from . import pi_consent
+    from . import tiers as T
     from . import personas
     from . import project
     from . import profiles
@@ -99,19 +108,62 @@ def spawn_backend(cfg, state: dict, persona: str) -> tuple[str, list[str]]:
         settings = personas.declared_settings(profile, p)
     alias = str(settings.get("model") or "sonnet")
     effort = settings.get("effort")
-    chosen = model_sets.resolve_model_set(cfg, project_root=project_root)
+    chosen = model_sets.resolve_model_set(cfg, project_root=project_root, state=state)
+    model = None
     if chosen is not None:
         bound = model_sets.bind(chosen, persona, alias, effort)
         kind = bound["runner"]
-        providers = [bound["model"].split("/", 1)[0]] if kind == "pi" else []
+        if kind == "pi":
+            model = bound["model"]
     else:
         kind = runner.resolve_runner(cfg, campaign=state, project=state.get("project"))
         if kind == "pi":
-            providers = [runner.map_pi_model(
-                alias, effort, cfg, project_root=project_root)["provider"]]
-        else:
-            providers = []
-    return kind, providers
+            model = runner.map_pi_model(alias, effort, cfg, project_root=project_root)["model"]
+    if kind == "pi" and T.tiers_on(state):
+        p = personas.get_persona(persona, project_root, user_dir=user_personas_dir(cfg))
+        tier = T.persona_tier(p, state)
+        if tier == "deep" or not T.explicit_model(cfg, profile, p, model_set=chosen,
+                                                  backend=kind, project_root=project_root):
+            row = T.tier_model(cfg, kind, tier, project_root)["model"]
+            if chosen is None or row.split("/", 1)[0] in {
+                    m.split("/", 1)[0] for m in model_sets.models_of(chosen)}:
+                model = row
+    kind, _ = pi_consent.route(cfg, proj, kind, model.split("/", 1)[0] if model else None)
+    if kind != "pi" or not model:
+        return kind, [], []
+    models = [m for m in dict.fromkeys([*model_sets.models_of(chosen), model])
+              if pi_consent.permitted(cfg, proj, m.split("/", 1)[0])]
+    return kind, [model.split("/", 1)[0]], models
+
+
+def cached_model_fault(cfg, state: dict, persona: str) -> str | None:
+    """A refused model or dead sign-in already known for this spawn (no request is made)."""
+    from . import pi_ask
+    try:
+        models = spawn_plan(cfg, state, persona)[2]
+    except (ValueError, OSError, KeyError):
+        return None
+    return pi_ask.cached_fault(models)
+
+
+def model_fault(cfg, state: dict | None, req) -> str | None:
+    """SPEC-0891: ask the account about every model this Pi spawn may use: the resolved set's,
+    of permitted providers with a sign-in, and the request's own (a tier row may set it)."""
+    from . import model_sets, pi_ask, pi_consent, project
+    proj = getattr(req, "project", None)
+    try:
+        root = project.project_config(cfg, proj)["_root"] if proj else None
+    except (ValueError, KeyError, OSError):
+        root = None
+    try:
+        chosen = model_sets.resolve_model_set(cfg, project_root=root, state=state)
+    except (ValueError, OSError):
+        chosen = None
+    own = f"{req.pi_provider}/{req.pi_id}"
+    models = [m for m in dict.fromkeys([*model_sets.models_of(chosen), own])
+              if pi_consent.permitted(cfg, proj, m.split("/", 1)[0])
+              and check("pi", providers=[m.split("/", 1)[0]]) is None]
+    return pi_ask.model_fault(models) if models else None
 
 
 def check(kind, environ=None, *, providers: list[str] | None = None) -> str | None:
@@ -205,6 +257,7 @@ def _has_credential(name: str, environ) -> bool:
     n = str(name).strip().lower()
     if n == "anthropic":
         return (_nonempty(env, "ANTHROPIC_API_KEY") or _nonempty(env, "ANTHROPIC_AUTH_TOKEN")
+                or _nonempty(env, "ANTHROPIC_OAUTH_TOKEN")
                 or _is_file(env, "ANTHROPIC_IDENTITY_TOKEN_FILE")
                 or _auth_provider(auth, "anthropic"))
     if n == "openai":
@@ -238,7 +291,33 @@ def _check_pi(environ, providers: list[str] | None) -> str | None:
     for name in names:
         if not _has_credential(name, environ):
             return f"no credential for provider {name}"
+        if name.lower() == "anthropic" and _anthropic_account(environ):
+            return NEEDS_KEY
     return None
+
+
+NEEDS_KEY = "anthropic in Pi needs an API key"
+
+
+def _anthropic_account(environ) -> bool:
+    """SPEC-0891: whether the sign-in Pi would resolve for `anthropic` is an account one (the
+    SDK's order: the stored credential, then the variables)."""
+    env = _environ(environ)
+
+    def oat(value) -> bool:
+        return str(value or "").strip().startswith("sk-ant-oat")
+
+    row = (_auth_json(environ) or {}).get("anthropic")
+    if isinstance(row, dict) and row:
+        if row.get("type") == "oauth":
+            return True
+        if row.get("key"):
+            return oat(row["key"])
+    if _nonempty(env, "ANTHROPIC_AUTH_TOKEN"):
+        return oat(env.get("ANTHROPIC_AUTH_TOKEN"))
+    if _nonempty(env, "ANTHROPIC_OAUTH_TOKEN"):
+        return True
+    return oat(env.get("ANTHROPIC_API_KEY"))
 
 
 def env_fault_text(text: str) -> str | None:
@@ -263,7 +342,8 @@ def fault_kind(error: str) -> str:
             "no credential for provider ",
             "node not found on PATH",
             "pi_exec.mjs missing",
-    )):
+            "anthropic in Pi needs an API key",
+    )) or re.search(r"sign in to [a-z0-9_-]+ again|refused by the account", error):
         return "pi"
     return "unknown"
 
@@ -271,7 +351,16 @@ def fault_kind(error: str) -> str:
 def _question(kind: str, error: str, cfg) -> tuple[str, list, list]:
     q = (f"The {kind} persona backend cannot start on this host: {error}. Persona steps that "
          "need it are held (no triage or review retry is spent) until it is fixed.")
-    if kind == "pi":
+    if kind == "pi" and NEEDS_KEY in error:
+        opts = ["give Pi an Anthropic API key (not an account sign-in)",
+                "use a permitted model set or the claude backend"]
+    elif kind == "pi" and "sign in to " in error:
+        opts = ["sign in again in Pi on this host (run `pi`, then /login)",
+                "use another permitted model set or the claude backend"]
+    elif kind == "pi" and "refused by the account" in error:
+        opts = ["choose a model set whose models the account offers",
+                "use the claude backend"]
+    elif kind == "pi":
         opts = [
             "install Node and " + _SDK_SCOPE + " (managed install under ~/.pi/agent, or a "
             "node_modules walk that satisfies the check) and export the provider key or store "
@@ -291,6 +380,9 @@ def note_fault(cfg, kind: str, error: str, *, where: str = "tick") -> dict | Non
     """Journal the fault once per process and file one escalation while none is open for
     `kind`. Returns the new escalation record, else None. Never raises."""
     key = (kind, error)
+    if kind == "pi" and where == "run":
+        from . import pi_ask
+        pi_ask.remember(error)
     with _NOTED_LOCK:
         first = key not in _NOTED
         _NOTED.add(key)

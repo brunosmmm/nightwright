@@ -113,9 +113,10 @@ def known_model_sets(cfg=None, *, project_root=None) -> list[str]:
     return sorted(_load(cfg, project_root=project_root))
 
 
-def resolve_model_set(cfg, *, project_root=None) -> dict | None:
-    """The selected set, or None when `agentic.model_set` is unset (today's runner)."""
-    name = ((cfg or {}).get("agentic") or {}).get("model_set")
+def resolve_model_set(cfg, *, project_root=None, state=None) -> dict | None:
+    """The selected set, or None when `agentic.model_set` is unset (today's runner).
+    SPEC-0891: the `model_set` pinned on the item `state` wins over the host's."""
+    name = (state or {}).get("model_set") or ((cfg or {}).get("agentic") or {}).get("model_set")
     if not name:
         return None
     found = _load(cfg, project_root=project_root)
@@ -142,6 +143,17 @@ def uses_pi(model_set: dict | None) -> bool:
     return model_set.get("runner") == "pi" or any(
         isinstance(s, dict) and s.get("runner") == "pi"
         for s in (model_set.get("personas") or {}).values())
+
+
+def models_of(model_set: dict | None, runner: str = "pi") -> list[str]:
+    """Every distinct model the set names for `runner`."""
+    if not model_set:
+        return []
+    out = [model_set.get("model")] if model_set.get("runner") == runner else []
+    for row in (model_set.get("personas") or {}).values():
+        if isinstance(row, dict) and row.get("runner", model_set.get("runner")) == runner:
+            out.append(row.get("model") or model_set.get("model"))
+    return list(dict.fromkeys(str(m).strip() for m in out if m))
 
 
 def cursor_id(base: str, effort: str | None) -> str:

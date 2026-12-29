@@ -55,6 +55,7 @@ from . import park_judge as PJ
 from . import postcheck as PC
 from . import autopark as AP
 from . import backend_preflight as BP
+from . import pi_consent as PIC
 from . import credentials as CR
 from . import runner_jobs as RNJ
 from . import cadence as CAD
@@ -4575,8 +4576,14 @@ def _preflight_hold(ctx, state, req, runner):
             BP.note_fault(cfg, "cursor", error, where="spawn")
         return PreflightHeldRunner("cursor", error)
     if isinstance(runner, PiRunner):
+        if cfg is not None:                     # SPEC-0891: the backstop
+            refused = PIC.refusal(cfg, req)
+            if refused:
+                return PreflightHeldRunner("pi", refused)
         prov = [req.pi_provider] if getattr(req, "pi_provider", None) else []
         error = BP.check("pi", providers=prov)
+        if error is None and cfg is not None and prov:
+            error = BP.model_fault(cfg, state, req)
         if error is None:
             return runner
         if cfg is not None:
@@ -10780,6 +10787,7 @@ def validate_runner_cfg(cfg: dict, campaigns=()) -> None:
     if agentic.get("runner") not in (None, "claude", "fake", "cursor", "pi"):
         raise ValueError(f"unknown agentic.runner {agentic['runner']!r} "
                          f"(expected claude, cursor, pi or fake)")
+    PIC.check_shape(agentic.get("pi_consent"))                 # SPEC-0891
     mapping = agentic.get("project_runners")
     if mapping is not None:
         if not isinstance(mapping, dict):
@@ -13479,6 +13487,8 @@ def apply_add(cfg, plan: dict, *, by="human") -> dict:
     }
     if plan.get("runner"):                                             # SPEC-0436
         state["runner"] = plan["runner"]
+    if plan.get("model_set"):                                          # SPEC-0891
+        state["model_set"] = plan["model_set"]
     _pin_lean_request(state, plan)                                     # SPEC-0558
     _pin_profile_flag(state, plan)                                     # SPEC-0553
     _stamp_provenance(state, plan, by)                                 # SPEC-0423 / SPEC-0669
@@ -13909,6 +13919,8 @@ def apply_add_idea(cfg, plan: dict, *, by="human", links_index=None) -> dict:
         }
         if plan.get("runner"):                                         # SPEC-0436
             state["runner"] = plan["runner"]
+        if plan.get("model_set"):                                      # SPEC-0891
+            state["model_set"] = plan["model_set"]
         _pin_lean_request(state, plan)                                 # SPEC-0558
         if "profile_flag" in plan:                                     # SPEC-0553
             state["sizing"] = {"size": None, "tone": None,
@@ -14251,6 +14263,8 @@ def apply_add_batch(cfg, batch: dict, *, skip_invalid=False, by="human",
         _cascade(items, deps_of)
         if "error" in it:
             continue
+        pin = {k: v for k, v in (it.get("plan") or {}).items()     # SPEC-0891: `--model-set`
+               if k in ("model_set", "model_set_warnings")}
         try:
             if it["kind"] == "idea":
                 plan = plan_add_idea(cfg, it["id"], project=prm.get("project"),
@@ -14260,7 +14274,7 @@ def apply_add_batch(cfg, batch: dict, *, skip_invalid=False, by="human",
                                      lean_request=prm.get("lean_request"),
                                      cohort=prm.get("cohort"), set_epic=prm.get("set_epic"),
                                      links_index=links_index, by=by, **given)
-                apply_add_idea(cfg, {**plan, **inherited}, by=by, links_index=links_index)
+                apply_add_idea(cfg, {**plan, **inherited, **pin}, by=by, links_index=links_index)
             else:
                 plan = plan_add(cfg, it["id"], project=prm.get("project"),
                                 profile=prm.get("profile"), base=prm.get("base"),
@@ -14271,13 +14285,13 @@ def apply_add_batch(cfg, batch: dict, *, skip_invalid=False, by="human",
                                 lean_request=prm.get("lean_request"),
                                 cohort=prm.get("cohort"), links_index=links_index, by=by,
                                 **given)
-                apply_add(cfg, {**plan, **inherited}, by=by)
+                apply_add(cfg, {**plan, **inherited, **pin}, by=by)
         except ValueError as e:
             it["error"] = str(e)
             it.pop("plan", None)
             it.pop("would_block", None)
             continue
-        it["plan"], it["written"] = plan, True
+        it["plan"], it["written"] = {**plan, **pin}, True
     batch.update(_batch_totals(items))
     return batch
 
@@ -14360,6 +14374,57 @@ def apply_after(cfg, plan: dict) -> dict:
                                                    "provenance": True})])
 
 
+def check_model_set_pin(cfg, name: str, project: str | None) -> list[str]:
+    """SPEC-0891: refuse an unknown or invalid set for `project`'s item; the warnings for the
+    providers it names that the project has no permission for."""
+    from . import pi_consent
+    from . import project as P
+    from .model_sets import models_of, resolve_model_set
+    try:
+        root = P.project_config(cfg, project)["_root"] if project else None
+    except (ValueError, KeyError, OSError):
+        root = None
+    chosen = resolve_model_set(cfg, project_root=root, state={"model_set": name})
+    providers = dict.fromkeys(m.split("/", 1)[0] for m in models_of(chosen))
+    return [f"provider {p} is not permitted for {project or 'this project'}: its runs stay on "
+            f"claude (add it to {pi_consent.setting_name(project)})"
+            for p in providers if not pi_consent.permitted(cfg, project, p)]
+
+
+def plan_model_set(cfg, campaign, name, *, by="human") -> dict:
+    """SPEC-0891: pin (`default`: clear) `state.model_set` on a non-terminal campaign."""
+    st = store.read_state(cfg, campaign)
+    if st.get("state") in TERMINAL_STATES:
+        raise ValueError(f"{campaign} is {st.get('state')}; only a non-terminal campaign "
+                         "can change its model set")
+    new = None if name == "default" else name
+    warnings = check_model_set_pin(cfg, new, st.get("project")) if new else []
+    return {"campaign": campaign, "state": st.get("state"), "from": st.get("model_set"),
+            "to": new, "warnings": warnings, "by": by}
+
+
+def apply_model_set(cfg, plan: dict) -> dict:
+    """Write or clear `state.model_set`; setting one clears the runner pin."""
+    cid = plan["campaign"]
+    with store.item_lock(cfg, cid):
+        st = store.read_state(cfg, cid)
+        if st.get("state") in TERMINAL_STATES:
+            raise ValueError(f"{cid} is {st.get('state')}; only a non-terminal campaign "
+                             "can change its model set")
+        old, new = st.get("model_set"), plan["to"]
+        if new is None:
+            st.pop("model_set", None)
+        else:
+            st["model_set"] = new
+            st.pop("runner", None)
+        journal(cfg, "model_set_changed", campaign=cid, **{"from": old, "to": new})
+        text = f"model set: {old or 'default'} → {new or 'default'}"
+        return _transition(cfg, st, st["state"], "model set changed",
+                           by=plan.get("by") or "human",
+                           extra_events=[("note", {"text": text,
+                                                   "author": plan.get("by") or "human"})])
+
+
 def plan_backend(cfg, campaign, runner, *, by="human") -> dict:
     """SPEC-0436: set or clear `state.runner` on a non-terminal campaign (no writes)."""
     if runner not in ("claude", "cursor", "pi", "default"):
@@ -14386,6 +14451,7 @@ def apply_backend(cfg, plan: dict) -> dict:
             st.pop("runner", None)
         else:
             st["runner"] = new
+            st.pop("model_set", None)                  # SPEC-0891: a runner pin clears the set
         journal(cfg, "runner_changed", campaign=cid, **{"from": old, "to": new})
         text = f"backend: {old or 'default'} → {new or 'default'}"
         return _transition(cfg, st, st["state"], "backend changed",
