@@ -269,6 +269,9 @@ Built to the Design, with these choices where it left room:
   the last place. What a summary stores, and the day's spend, are three fields of `Queue item`.
 - `Item summaries` also has a place in the map's `Agent runs` view, where it shows because it uses
   `Launcher`; without one an arrow there crossed a box.
+- `summaries write` is a guarded command of the conductor role, like `queue order scout`: a session
+  that lost the role is refused it. Reading stays open
+  (tests/test_conductor_role.py::test_the_old_holder_is_refused_a_summary_write).
 
 ## Rollout / migration
 

@@ -268,6 +268,17 @@ def test_the_old_holder_is_refused_queue_writes(cfg, session, extra, by):
     assert S.read_state(cfg, CID)["priority"] == 1
 
 
+def test_the_old_holder_is_refused_a_summary_write(cfg, session):             # SPEC-0906
+    take(cfg, A)
+    take(cfg, B)
+    session(A)
+    assert refused(run("queue", "summaries", "write"))
+    assert run("queue", "summaries").exit_code == 0             # reading is open
+    session(B)
+    res = run("queue", "summaries", "write")
+    assert res.exit_code == 0, res.output
+
+
 def test_other_sessions_and_stewards(cfg, session):
     campaign(cfg)
     take(cfg, A)

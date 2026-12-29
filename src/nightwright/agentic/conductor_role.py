@@ -258,6 +258,7 @@ GUARDED = _paths("""
     queue jobs: bump cancel class hold release requeue top
     queue order: apply dismiss scout undo
     queue sentinel: clear resume-fix run
+    queue summaries: write
     queue suggest: cleanup hide unhide
     sheet: record
     skills: install
