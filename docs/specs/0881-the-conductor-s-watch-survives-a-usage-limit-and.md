@@ -95,6 +95,11 @@ pictures:
 - The restarted follower starts with the printed id from the variable. An event at or below it is
   neither printed nor held for a digest again, whether or not it was acked. Events after it are
   handled as usual.
+- In uncommitted mode `follow` calls `cursor_set` for a held or filtered event only while no printed
+  id is above the cursor, whether it was printed in this poll, an earlier one or before a restart,
+  and never with an id at or below the cursor. It checks and writes under the cursor lock. Today a
+  later poll commits a held event that lies between two printed wakes and drops `pending`, the value
+  §2 reads. Held events left uncommitted are read again, and the digest ignores ids it has seen.
 - `--no-code-watch` is unchanged. This applies to every reader of `--follow --for`.
 - Every table that lists the follower's synthetic lines (event kinds, wake classes, the wake-up
   report) treats `code_reloaded` like `code_changed`.
@@ -142,6 +147,11 @@ journaled and SPEC-0874's alert still reaches the human.
 the conductor as `mailbox.follow` registers a steward: with `refresh=True`, `claude_pid` and
 `claude_start_ticks`.
 
+The wake types into the pane in the `conductor` entry of `herdr_panes.json`, which today only a
+follower inside herdr writes and nothing clears. When the conductor follower runs outside herdr,
+`events.follow` removes that entry, after it has taken the reader lock, so only the pane of the
+latest conductor follower is ever typed into. A refused second follower removes nothing.
+
 ### 4. Skill
 
 `skills/nw-conduct/SKILL.md`:
@@ -178,9 +188,12 @@ the conductor as `mailbox.follow` registers a steward: with `refresh=True`, `cla
 - [ ] After a reset that covered the conductor, a registered and idle conductor with no follower
       while something waits, or with an unacked delivered wake, gets one typed line with the text
       for its reason. This holds also for a session resumed under a new pid.
+- [ ] `pending` stays after later polls when a held or filtered event lies between two unacked
+      wakes: the cursor stays below the first of them, and it never moves back.
 - [ ] Nothing is typed when the conductor is followed with nothing unacked, has no live registered
       session, is still covered by a limit, or the reset is older than 6 hours or from a backfilled
-      or other-backend period.
+      or other-backend period, or whose latest follower ran outside herdr, even while an earlier
+      conductor session in a herdr pane is alive.
 - [ ] One reset causes at most one successful wake, also across runner restarts; a refused wake is
       retried no sooner than 60 s later; a later reset can wake again.
 - [ ] The wake starts no session and opens no pane, and a failure in it fails no runner tick.
@@ -203,6 +216,14 @@ the conductor as `mailbox.follow` registers a steward: with `refresh=True`, `cla
     process info, pane read and typed line. `reader_lock` adopting an inherited descriptor and
     ignoring a descriptor of another file. A conductor session that follows again under a new pid
     has its row refreshed. The skill file holds the two statements.
+  - Also in `tests/test_conductor_wake.py`, driven through `events.follow` in uncommitted mode, with
+    no hand-written cursor file: a wake, a held event and a second wake, then a second poll. The
+    cursor stays below the first wake, `pending` stays at the second, and `tick` asks for an
+    `unread` wake. The same with a filtered event in place of the held one. An ack through the
+    second wake during a poll does not move the cursor back.
+  - Also there: a conductor follows inside herdr (placement recorded, session alive), then a newer
+    one follows outside herdr and stops. The `conductor` placement is gone, `wake_unwatched` types
+    nothing and the fake herdr client gets no call. A refused second follower leaves the placement.
   - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none.
 - **Regression guard:** `tests/test_agentic_followers.py`, `tests/test_agentic_codewatch.py`,
