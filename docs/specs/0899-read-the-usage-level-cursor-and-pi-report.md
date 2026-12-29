@@ -225,13 +225,14 @@ Ran and passing: `tests/test_usage_levels.py`, `tests/test_system_timeline.py`, 
   `tests/js/page_logic.test.js`
 - AC6: `tests/test_usage_levels.py::test_words_for_every_window_and_missing_field`
 - AC7: `tests/test_usage_levels.py::test_a_pi_window_of_known_length_has_pace_and_advice_naming_it`,
-  `::test_no_pace_or_advice_without_percent_reset_or_length`
+  `::test_the_pace_settings_follow_the_windows_length`, `::test_no_pace_or_advice_without_percent_reset_or_length`
 - AC8: `tests/test_usage_levels.py::test_a_pi_window_of_known_length_has_pace_and_advice_naming_it`,
   `::test_a_rejected_pi_claude_window_counts_as_full`, `::test_pi_claude_overage_allowed_gets_no_advice`
 - AC9: `tests/js/page_logic.test.js` (`home usage fact: …`)
 - AC10: `tests/test_usage_levels.py::test_a_level_without_a_reset_is_shown_for_a_day_and_starts_again`;
   `tests/test_system_timeline.py::test_usage_record_without_a_reset_time_ends_a_day_after_the_latest_report`,
-  `::test_usage_record_without_a_reset_time_ends_when_another_window_takes_its_place`
+  `::test_usage_record_without_a_reset_time_ends_when_another_window_takes_its_place`;
+  `tests/test_usage_levels.py::test_an_older_report_read_later_leaves_the_first_report_of_a_level_without_a_reset`
 
 Manual verification (Pi 1.12.0, installed Cursor SDK):
 

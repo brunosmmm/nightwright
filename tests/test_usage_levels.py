@@ -661,6 +661,24 @@ def test_a_pi_window_of_known_length_has_pace_and_advice_naming_it(cfg, tmp_path
     assert got["pace"].startswith("At this pace reached at ") and got["advice"] == advice
 
 
+@pytest.mark.parametrize("minutes, span_min, paced", [
+    (120, 9, False), (120, 20, True),               # up to a day: the 5-hour settings
+    (1440, 20, True),
+    (1500, 20, False), (1500, 120, True),           # longer: the weekly settings
+    (10080, 20, False), (10080, 119, False), (10080, 120, True),
+])
+def test_the_pace_settings_follow_the_windows_length(cfg, tmp_path, minutes, span_min, paced):
+    for name, t, percent in (("a", NOW - span_min * 60, 50), ("b", NOW, 80)):
+        note(cfg, tmp_path, limits("pi", t, event=codex("primary", percent, minutes, RESET7)),
+             name=name)
+    [got] = UV.view(cfg, when(NOW))
+    if paced:
+        assert got["pace"].startswith("At this pace reached at ")
+        assert "at this pace its " in got["advice"]
+    else:
+        assert got["pace"] is None and got["advice"] is None
+
+
 @pytest.mark.parametrize("make", [
     lambda t, p: limits("cursor", t, error={"limit": 100, "remaining": 100 - p,
                                             "reset": int(RESET5)}),
@@ -715,6 +733,29 @@ def test_a_level_without_a_reset_is_shown_for_a_day_and_starts_again(cfg, tmp_pa
     assert got["points"] == [[last + 25 * 3600, 30]]
     report(at(1, 30), 99, "d")                                 # an old run read late
     assert levels(cfg)["pi/chatgpt:five_hour"] == got
+
+
+def test_an_older_report_read_later_leaves_the_first_report_of_a_level_without_a_reset(
+        cfg, tmp_path):
+    for name, t, percent in (("a", at(1, 0), 20), ("b", at(0, 30), 10)):
+        note(cfg, tmp_path, limits("pi", t, event=codex("primary", percent, 300)), name=name)
+    got = levels(cfg)["pi/chatgpt:five_hour"]
+    assert (got["first_at"], got["reported_at"], got["percent"]) == (at(1, 0), at(1, 0), 20)
+    [(_, _, rec)] = UV.records(cfg, when(NOW))
+    assert rec["first_at"] == at(1, 0)
+
+
+def test_codex_secondary_headers_with_a_reset_after_seconds(cfg, tmp_path):
+    headers = {"x-codex-secondary-used-percent": "12", "x-codex-secondary-window-minutes": "10080",
+               "x-codex-secondary-reset-after-seconds": "7200"}
+    note(cfg, tmp_path, limits("pi", at(1, 0), headers=headers), backend="pi")
+    got = levels(cfg)["pi/chatgpt:seven_day"]
+    assert (got["percent"], got["reset_at"]) == (12, at(3, 0))
+
+
+def test_a_cursor_reset_five_minutes_off_is_kept(cfg, tmp_path):
+    note(cfg, tmp_path, limits("cursor", at(1, 25), error={"reset": int(at(1, 30))}))
+    assert levels(cfg)["cursor:rate_limit"]["reset_at"] == at(1, 30)
 
 
 def test_queue_list_prints_a_pi_level_after_claudes(cfg, tmp_path, monkeypatch):
