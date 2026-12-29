@@ -2,7 +2,7 @@
 id: SPEC-0857
 title: "Generated ideas get an :ORIGIN: field that nw's decisions read"
 short_title: "Mark generated ideas"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-28
@@ -280,6 +280,10 @@ The merge restarts the runner, and its start runs the backfill. A host without a
   Dropped with the pill `Researched`, never to Open (`ideas_board.classify` does not know the
   state). That bucketing is shared, so the TUI ideas tab moves such ideas out of Open too. The
   roadmap's idea filters, `nw hub` and the TUI ideas tab keep listing generated ideas. (needs: this)
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-2024-20261228-6af7 — `<data_dir>/idea-origin-backfill.done` exists, and every heading in the ideas files that carries one of the markers has an `:ORIGIN:` property, unless its title was edited after the backfill.
 
 ## Definition of done
 
