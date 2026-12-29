@@ -914,11 +914,14 @@ def _facts_path(cfg) -> Path:
     return Path(paths.cache_dir()) / f"ledger-facts-v1-{key}.json"
 
 
+NOT_ACTIVITY = ("wait", "forecast")                # SPEC-0664 / SPEC-0740
+
+
 def _fold(facts: dict, recs) -> dict:
     """Fold ledger entries in file order. Folding an entry twice changes nothing."""
     for ev in recs:
         t = ev.get("type")
-        if t not in ("wait", "forecast"):           # SPEC-0664 / SPEC-0740: not activity
+        if t not in NOT_ACTIVITY:
             facts["active"] = {"ts": ev.get("ts")}
         if t == "run.start":
             if ev.get("run_id") not in facts["ended"]:

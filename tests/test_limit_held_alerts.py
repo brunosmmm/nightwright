@@ -34,7 +34,7 @@ def cfg(tmp_path):
 def period(cfg, start=-3, end=-2, reset=None, backend="claude"):
     path = UL.periods_path(cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
-    rec = {"id": f"p-{backend}", "backend": backend, "kind": "weekly",
+    rec = {"id": f"p-{backend}{start}", "backend": backend, "kind": "weekly",
            "start": at(start).isoformat(), "until": at(end).isoformat(), "end": None,
            "reset_at": at(end if reset is None else reset).isoformat()}
     with open(path, "a", encoding="utf-8") as f:
@@ -42,14 +42,14 @@ def period(cfg, start=-3, end=-2, reset=None, backend="claude"):
 
 
 def campaign(cfg, monkeypatch, cid="SPEC-0001-20261228-aaaa", state="IMPLEMENTING",
-             wait="usage_limit"):
+             wait="usage_limit", backend="claude"):
     """A campaign whose ledger is all older than the limit's end."""
     with monkeypatch.context() as m:
         m.setattr(store, "now_iso", lambda *a, **k: at(-3).isoformat())
         store.create_campaign(cfg, {"schema": "nw.campaign.v1", "id": cid, "state": state,
                                     "spec_id": "SPEC-0001", "project": "P"})
         if wait:
-            store.append_event(cfg, cid, "wait", {"cause": wait, "detail": "claude"})
+            store.append_event(cfg, cid, "wait", {"cause": wait, "detail": backend})
     return cid
 
 
@@ -155,8 +155,8 @@ def test_ping_with_another_item_still_wakes_without_the_held_ones(cfg, monkeypat
 
 def follow(cfg, now, **kw):
     out = io.StringIO()
-    E.follow(cfg, "conductor", poll_s=0, out=out, code_root=None, quiet=True,
-             now=lambda: now, stop=lambda: True, **kw)
+    E.follow(cfg, "conductor", poll_s=0, out=out, code_root=None, now=lambda: now,
+             stop=lambda: True, **{"quiet": True, **kw})
     return out.getvalue().splitlines()
 
 
@@ -301,3 +301,61 @@ def test_unreadable_decisions_leave_reconciled_empty(cfg, monkeypatch):
         raise OSError("no")
     monkeypatch.setattr(QT.decisions, "read", boom)
     assert json.loads(digest.line(cfg=cfg))["data"]["reconciled"] == []
+
+
+def ledger_at(cfg, monkeypatch, cid, when, type_="note", payload=None):
+    with monkeypatch.context() as m:
+        m.setattr(store, "now_iso", lambda *a, **k: when.isoformat())
+        store.append_event(cfg, cid, type_, payload or {"text": "x", "author": "x"})
+
+
+def test_an_older_limit_does_not_date_the_hold_that_a_new_cause_ended(cfg, monkeypatch):
+    period(cfg, -8, -6)                                        # an earlier claude limit
+    cid, digest = watched(cfg, monkeypatch)
+    ledger_at(cfg, monkeypatch, cid, at(-5))                    # work before the alert
+    store.append_event(cfg, cid, "wait", {"cause": "gate_slot", "detail": "x"})
+    assert poll(cfg, digest, HOLDING) == []                     # the current limit still holds
+    assert len(poll(cfg, digest, HOLDING + dt.timedelta(seconds=BOUND + 1))) == 1
+
+
+def test_a_forecast_record_does_not_count_as_activity(cfg, monkeypatch):
+    cid, digest = watched(cfg, monkeypatch)
+    poll(cfg, digest, AFTER)
+    store.append_event(cfg, cid, "forecast", {"moment": "x", "low": None, "high": None,
+                                             "no_time": None, "reasons": [], "facts": {}})
+    assert len(poll(cfg, digest, AFTER + dt.timedelta(seconds=BOUND + 1))) == 1
+
+
+def test_activity_between_the_limits_end_and_the_first_poll_drops_the_watch(cfg, monkeypatch):
+    cid, digest = watched(cfg, monkeypatch)
+    ledger_at(cfg, monkeypatch, cid, at(-2, 10))                # ended at -2, first poll at +60s
+    poll(cfg, digest, AFTER)
+    assert poll(cfg, digest, AFTER + dt.timedelta(seconds=BOUND + 1)) == []
+    assert digest.watches == []
+
+
+def test_each_backend_has_its_own_digest_entry(cfg, monkeypatch):
+    period(cfg, reset=1)
+    period(cfg, reset=2, backend="cursor")
+    a = campaign(cfg, monkeypatch)
+    b = campaign(cfg, monkeypatch, "SPEC-0001-20261228-bbbb", backend="cursor")
+    digest = ctx(cfg).digest
+    for eid, ev in enumerate((alert(cid=a), alert(cid=b), alert("state_stuck", b)), 1):
+        digest.add({**ev, "id": eid}, ctx(cfg, digest=digest))
+    assert digest.pending["usage_limit"] == [
+        {"backend": "claude", "until": at(1).isoformat(), "campaigns": [a], "alerts": 1},
+        {"backend": "cursor", "until": at(2).isoformat(), "campaigns": [b], "alerts": 2}]
+    text = E.summary_line(json.loads(digest.line()))
+    for backend, hours, words in (("claude", 1, "1 alert held for 1 campaign"),
+                                  ("cursor", 2, "2 alerts held for 1 campaign")):
+        hhmm = at(hours).astimezone().strftime("%H:%M")
+        assert f"{backend} limit until {hhmm}: {words}" in text
+
+
+def test_the_follower_with_the_quiet_stream_off_prints_the_alerts(cfg, monkeypatch):
+    period(cfg)
+    cid = campaign(cfg, monkeypatch)
+    E.cursor_set(cfg, "conductor", 0)
+    ids = [emit(cfg, ev)["id"] for ev in (alert(cid=cid), late(cid=cid))]
+    printed = [json.loads(x)["id"] for x in follow(cfg, HOLDING, quiet=False)]
+    assert set(ids) <= set(printed)

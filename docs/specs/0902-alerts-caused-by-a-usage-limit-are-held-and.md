@@ -220,31 +220,38 @@ Ran with `uv run pytest`, all passing: `tests/test_limit_held_alerts.py`, `tests
 `tests/test_agentic_config_reload.py`, `tests/test_agentic_event_scope.py`, `tests/test_agentic_quiet.py`,
 `tests/test_order_late.py`, `tests/test_agentic_events.py`, `tests/test_agentic_queue.py` and
 `tests/test_agentic_idea_link.py`, and after the first gate run `tests/test_conductor_wake.py` and
-`tests/test_agentic_cost_estimate.py`. `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`
+`tests/test_agentic_cost_estimate.py`; after the review, `tests/test_limit_held_alerts.py`,
+`tests/test_runner_rows.py` and `tests/test_conductor_wake.py` again. `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`
 exit 0. The affected tests were left to gating.
 
 - AC1: `tests/test_limit_held_alerts.py::test_alerts_of_a_holding_limit_are_held`,
   `::test_the_follower_holds_a_silent_alert_and_wakes_after_the_limit`
 - AC2: `tests/test_limit_held_alerts.py::test_a_limit_only_digest_waits_for_the_next_one`,
-  `::test_a_newer_reset_replaces_the_older_one`
+  `::test_a_newer_reset_replaces_the_older_one`, `::test_each_backend_has_its_own_digest_entry`
 - AC3: `tests/test_limit_held_alerts.py::test_an_idle_campaign_wakes_past_the_bound_after_the_limit`,
   `::test_ping_leaves_held_items_out_and_keeps_the_event`, `::test_a_campaign_that_moved_is_dropped`,
-  `::test_a_new_limit_starts_the_bound_again`
+  `::test_a_new_limit_starts_the_bound_again`,
+  `::test_an_older_limit_does_not_date_the_hold_that_a_new_cause_ended`,
+  `::test_a_forecast_record_does_not_count_as_activity`,
+  `::test_activity_between_the_limits_end_and_the_first_poll_drops_the_watch`
 - AC4: `tests/test_limit_held_alerts.py::test_alerts_wake_after_the_period_and_for_another_reader`,
   `::test_no_holding_limit_or_another_reason_wakes`, `::test_an_unreadable_record_delivers_the_alert`,
-  `::test_ping_leaves_held_items_out_and_keeps_the_event`; quiet off: the existing
-  `tests/test_agentic_quiet.py` byte-identical tests
+  `::test_ping_leaves_held_items_out_and_keeps_the_event`,
+  `::test_the_follower_with_the_quiet_stream_off_prints_the_alerts`
 - AC5: `tests/test_agentic_queue.py::test_merge_reconciles_the_spec_idea`,
   `::test_merge_reconcile_failure_is_a_minor_finding`,
   `tests/test_runner_rows.py::test_only_a_clean_reconcile_is_recorded_as_one`,
   `::test_the_record_is_listed_in_reconciled_and_answers_no_dispatch`, `::test_the_sweep_records_after_the_lock`
 - AC6: `tests/test_runner_rows.py::test_a_start_on_new_agentic_code_is_confirmed`,
-  `::test_a_start_whose_diff_fails_confirms_nothing`
+  `::test_a_start_whose_diff_fails_confirms_nothing`, `::test_a_failed_confirmation_record_is_journalled_only`
 - AC7: `tests/test_events_follow_reload_e2e.py::test_a_quiet_follower_prints_a_reload_only_for_a_skill_change`,
-  `tests/test_runner_rows.py::test_only_a_reload_that_changes_nothing_is_silent`
+  `tests/test_runner_rows.py::test_only_a_reload_that_changes_nothing_is_silent`,
+  `tests/test_conductor_wake.py::test_a_failing_execv_says_code_changed_and_exits_0`
 - AC8: `tests/test_runner_rows.py::test_old_code_is_raised_once_per_running_sha_while_head_moves`,
   `::test_a_drain_a_deferral_or_no_reexec_raises_nothing`, `::test_a_stale_lease_raises_nothing`,
   `::test_no_agentic_difference_raises_nothing`, `::test_a_reexecing_runner_says_so_in_its_lease`,
+  `::test_a_newer_running_sha_is_raised_again_on_its_own_clock`,
+  `::test_a_lease_without_a_sha_uses_the_start_rows`,
   `tests/test_agentic_config_reload.py::test_reexec_is_deferred_while_the_user_config_is_broken`
 - AC9: `tests/test_agentic_conductor_guard.py::test_conduct_table_leaves_the_routine_steps_to_the_runner`
 
@@ -257,8 +264,11 @@ Built to the Design and its picture, with these points:
   before that lock.
 - A project-repo reconcile that waits for the merge counts as skipped. An outbound spec gets no record, so the
   conductor reconciles it as before.
-- For a limit-held watch, "since the hold ended" counts from the recorded period's end, or from the first poll
-  after the hold when no period of that backend has ended.
+- For a limit-held watch, "since the hold ended" counts from the end of a period of that backend that ended at
+  or after the alert was raised, else from the first poll after the hold (for example, when the cause of waiting
+  changed while the limit still held). An older limit's end does not count.
+- `forecast` records are no activity for a limit-held watch either, as for the watchdog: the runner writes them
+  itself, and the watchdog would not raise the alert again.
 - Three tests in `tests/test_skills.py` expected the restart commands in the `code_changed` row. They now expect
   them in the `runner_behind` row, because this spec removes the runner check from `code_changed`.
 - `tests/test_conductor_wake.py` expected a `code_reloaded` line for a reload that changes no skill. It now

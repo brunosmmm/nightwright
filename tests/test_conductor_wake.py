@@ -531,7 +531,10 @@ def test_an_unsafe_change_ends_the_follower(cfg, monkeypatch, change, preflight)
     assert E.reader_holder(cfg, WHO) is None
 
 
-def test_a_failing_execv_says_code_changed_and_exits_0(cfg, monkeypatch):
+@pytest.mark.parametrize("skills, expected", [
+    (["nw-conduct"], ["code_reloaded", "code_changed"]),
+    ([], ["code_changed"])])                    # SPEC-0902: a silent reload still says it failed
+def test_a_failing_execv_says_code_changed_and_exits_0(cfg, monkeypatch, skills, expected):
     seen, at_exec = [], []
 
     def execv(path, argv):
@@ -544,13 +547,13 @@ def test_a_failing_execv_says_code_changed_and_exits_0(cfg, monkeypatch):
 
     monkeypatch.setattr(CCD.os, "execv", execv)
     monkeypatch.setattr(CCD, "_preflight", lambda reader: True)
-    changed(monkeypatch, {**CHANGE, "skills_changed": ["nw-conduct"]})   # SPEC-0902: it prints
+    changed(monkeypatch, {**CHANGE, "skills_changed": skills})
     group = click.Group()
     CCD.attach(group)
     res = CliRunner().invoke(group, ["events", "--follow", "--for", WHO], obj=cfg)
     assert res.exit_code == 0, res.output
     types = [json.loads(x)["type"] for x in res.output.splitlines() if x.startswith("{")]
-    assert types == ["code_reloaded", "code_changed"]
+    assert types == expected
     assert seen[0].startswith(f"{WHO}:") and E.RESUME_ENV not in os.environ
     assert at_exec == [(True, True, PID)]       # inherited, the reader's lock file, still locked
 

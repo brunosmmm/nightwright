@@ -780,8 +780,8 @@ class Digest:
 def _limit_watch(w, ctx, woken, keep) -> None:
     """SPEC-0902: the release rule of a limit-held watch. It is kept while the limit holds; its
     bound then counts from the first poll after. Past the bound it wakes, in flight or not, when
-    the campaign is in the same state and its ledger has nothing but `wait` records since the
-    hold ended; else it is dropped."""
+    the campaign is in the same state and its ledger has no activity (`wait` and `forecast`
+    records are none) since the hold ended; else it is dropped."""
     ev = w["event"]
     cid, data = ev.get("campaign"), ev.get("data") or {}
     if ctx.limit_hold(cid):
@@ -789,8 +789,10 @@ def _limit_watch(w, ctx, woken, keep) -> None:
         return
     since = w.get("since")
     if not since:
+        raised = H._parse_ts(ev.get("ts"))          # an older limit's end is not this hold's
         ends = [p.end for p in ctx.periods
-                if p.backend == w.get("backend") and p.end <= ctx.now]
+                if p.backend == w.get("backend") and p.end <= ctx.now
+                and (raised is None or p.end >= raised)]
         keep.append({**w, "since": ctx.now.isoformat(),
                      "ended": max(ends, default=ctx.now).isoformat()})
         return
@@ -802,7 +804,7 @@ def _limit_watch(w, ctx, woken, keep) -> None:
     ended = H._parse_ts(w.get("ended") or since)
     for entry in store.read_ledger(ctx.cfg, cid):
         at = H._parse_ts(entry.get("ts"))
-        if entry.get("type") != "wait" and at and ended and at > ended:
+        if entry.get("type") not in E.NOT_ACTIVITY and at and ended and at > ended:
             return
     field = _CLOCK_FIELD[ev.get("type")]
     woken.append({**ev, "data": {**data, field: round(_watch_age(ev, ctx.now))}})

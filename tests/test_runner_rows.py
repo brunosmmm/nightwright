@@ -67,6 +67,7 @@ def reconcile(monkeypatch, *findings):
     ((), {}, "HANDED_OFF", False),
     ((), {"spec_id": None}, "MERGED", False),
     ((), {"kind": "split"}, "MERGED", False),
+    ((), {"spec_id": "PROJ-0001"}, "MERGED", False),            # outbound: the conductor's
 ])
 def test_only_a_clean_reconcile_is_recorded_as_one(cfg, monkeypatch, findings, state, outcome,
                                                    clean):
@@ -167,6 +168,16 @@ def test_a_start_on_new_agentic_code_is_confirmed(cfg, repo, path, recorded):
     assert len(records(cfg, "code_changed")) == recorded
 
 
+def test_a_failed_confirmation_record_is_journalled_only(cfg, repo, monkeypatch):
+    old = git(repo, "rev-parse", "HEAD")
+
+    def boom(*a, **k):
+        raise ValueError("full")
+    monkeypatch.setattr(DEC, "record", boom)
+    Q._confirm_new_code(cfg, repo, old, commit(repo))
+    assert "decision_record_failed" in Q.runner_journal_path(cfg).read_text()
+
+
 def test_a_start_whose_diff_fails_confirms_nothing(cfg, repo):
     Q.journal(cfg, "start", argv=[], interval_s=1, code_sha="0" * 40)
     start(cfg, repo, once=True)
@@ -235,6 +246,30 @@ def test_a_drain_a_deferral_or_no_reexec_raises_nothing(runner, repo, info):
     runner.lease.update_info(draining=None, reexec_deferred=False, reexec=True)
     assert runner.sync(701) == []                               # the clock was dropped
     assert len(runner.sync(1302)) == 1
+
+
+def test_a_newer_running_sha_is_raised_again_on_its_own_clock(runner, repo):
+    commit(repo)
+    assert runner.sync(0) == []
+    assert len(runner.sync(601)) == 1
+    newer = commit(repo)                                        # the runner takes this one
+    runner.lease.update_info(code_sha=newer)
+    commit(repo)                                                # and falls behind again
+    assert runner.sync(2000) == []
+    assert runner.sync(2600) == []
+    ev, = runner.sync(2601)
+    assert ev["data"]["running_sha"] == newer and ev["data"]["behind_s"] == 601
+    assert runner.sync(4000) == []
+
+
+def test_a_lease_without_a_sha_uses_the_start_rows(runner, repo, monkeypatch):
+    monkeypatch.setattr(Q, "_CODE_MEMO", {})
+    Q.journal(runner.cfg, "start", argv=[], interval_s=1, code_sha=runner.sha)
+    runner.lease.update_info(code_sha=None)
+    commit(repo)
+    assert runner.sync(0) == []
+    ev, = runner.sync(601)
+    assert ev["data"]["running_sha"] == runner.sha
 
 
 def test_a_stale_lease_raises_nothing(runner, repo):
