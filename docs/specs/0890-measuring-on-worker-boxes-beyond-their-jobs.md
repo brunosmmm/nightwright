@@ -232,13 +232,16 @@ real-kernel tests ran and were not skipped. The sampling thread took 0.006 % of 
 - AC3: `::test_a_worker_gate_records_its_scope_and_the_box_is_sampled`, `::test_a_metered_gate_times_out_as_before`,
   `::test_a_metered_gate_is_cancelled_as_before`, `::test_the_bus_is_added_only_for_an_environment_without_it`
 - AC4: `::test_no_scope_and_the_same_outcome_without_what_it_needs`, `::test_metering_names_the_reason_in_order`,
-  `::test_workers_check_warns_for_a_local_worker_that_cannot_measure`, `::test_info_says_how_this_worker_meters`
+  `::test_workers_check_warns_for_a_local_worker_that_cannot_measure`, `::test_info_says_how_this_worker_meters`,
+  `::test_a_worker_persona_run_without_lingering_starts_no_scope`
 - AC5: `tests/test_resource_meter.py::test_jobs_sharing_a_box_give_one_row_per_interval`,
   `::test_a_box_under_pressure_is_sampled_every_two_minutes`,
   `tests/test_remote_worker_metering.py::test_a_local_gate_job_samples_the_box`,
-  `tests/test_executor_slurm.py::test_a_slurm_gate_job_returns_box_rows_that_count_it`
+  `tests/test_executor_slurm.py::test_a_slurm_gate_job_returns_box_rows_that_count_it`,
+  `tests/test_resource_meter.py::test_the_sampling_thread_keeps_waking_until_it_is_stopped`
 - AC6: `tests/test_remote_worker_metering.py::test_agents_and_tests_are_this_hosts_running_jobs`,
-  `::test_local_tests_are_the_held_slots_under_the_limit`
+  `::test_local_tests_are_the_held_slots_under_the_limit`,
+  `tests/test_resource_meter.py::test_the_coordinators_slot_limit_counts_before_the_hosts`
 - AC7: `tests/test_resource_meter.py::test_a_reading_older_than_300_s_is_dropped`
 - AC8: `tests/test_resource_meter.py::test_the_coordinator_keeps_each_row_once`,
   `::test_a_frame_without_usable_rows_changes_nothing`, `::test_kept_rows_merge_by_age_and_hosts_stay_apart`,
@@ -265,6 +268,8 @@ follows the Map changes above (where it is kept, and the added "which machine" f
   jobs carry it the same way. The coordinator side stores it in `remote_gates` and
   `remote_personas`.
 - A job's `proc.json` gains `host`, which is how a box counts its own jobs.
+- `metering` has one more value, `off`, when `NW_LOCAL_MEMORY_OFF` is set on the worker;
+  `nw workers check` does not warn for it, as the setting is a deliberate switch.
 - `nw worker info --json` also gives `user` when `metering` is `no_linger`, so that
   `nw workers check` can name the `loginctl enable-linger` command.
 - The probe uses the job's `PATH` and `HOME`, not the worker process's `XDG_RUNTIME_DIR`.

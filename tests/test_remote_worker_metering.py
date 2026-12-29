@@ -208,6 +208,7 @@ def test_a_metered_gate_is_cancelled_as_before(tmp_path, fake, monkeypatch):
     began = time.monotonic()
     result = G.run_gate(gate, tmp_path, env, log, {}, cut=stop)
     assert result.interrupted and time.monotonic() - began < 20
+    assert len(fake.scopes()) == 1
     with pytest.raises(ProcessLookupError):
         os.killpg(int(log.read_text().split()[0]), signal.SIGTERM)
 
@@ -303,15 +304,30 @@ def persona(w):
     return runner.run(req)
 
 
-def test_a_worker_persona_run_returns_its_usage_and_samples(tmp_path, fake, monkeypatch):
-    envf = tmp_path / "penv"
+def claude_world(tmp_path, fake, monkeypatch, envf):
+    """A campaign and its worker, whose `claude` records its environment in `envf`."""
     result = {"type": "result", "subtype": "success", "is_error": False, "result": "ok",
               "total_cost_usd": 0.0, "structured_output": VERDICT}
     _script(fake.dir / "claude", f"env > {envf}\ncat >/dev/null\necho '{json.dumps(result)}'")
     monkeypatch.delenv("NW_AGENTIC_RUNNER", raising=False)
     w = _world(tmp_path)
-    r = Remote(w)
-    r.register(kinds=["gate", "persona"])
+    Remote(w).register(kinds=["gate", "persona"])
+    return w
+
+
+def test_a_worker_persona_run_without_lingering_starts_no_scope(tmp_path, fake, monkeypatch):
+    (fake.linger / USER).unlink()
+    (fake.bus / str(os.getuid())).rmdir()
+    w = claude_world(tmp_path, fake, monkeypatch, tmp_path / "penv")
+    got = persona(w)
+    assert got.worker == "box" and not got.is_error, got.result_text
+    assert got.verdict == VERDICT and fake.scopes() == []
+    assert not (got.resources or {}).get("used")
+
+
+def test_a_worker_persona_run_returns_its_usage_and_samples(tmp_path, fake, monkeypatch):
+    envf = tmp_path / "penv"
+    w = claude_world(tmp_path, fake, monkeypatch, envf)
     got = persona(w)
     assert not got.is_error, got.result_text
     used = got.resources["used"]
@@ -399,6 +415,15 @@ def test_agents_and_tests_are_this_hosts_running_jobs(tmp_path, executor, agents
     job(cfg, "gate-done", "gate", host=me, done=True)
     job(cfg, "persona-here", "persona", host=me)
     job(cfg, "persona-there", "persona", host="other-node")
+    for kind in ("gate", "persona"):
+        gone = subprocess.Popen(["sleep", "30"])        # recorded alive, then it exits
+        job(cfg, f"{kind}-exited", kind, host=me, pid=gone.pid)
+        gone.kill()
+        gone.wait()
+        job(cfg, f"{kind}-reused", kind, host=me)       # the pid is now another process's
+        record = W.jobs_dir(cfg) / f"{kind}-reused" / "proc.json"
+        proc = json.loads(record.read_text())
+        record.write_text(json.dumps({**proc, "start_ticks": proc["start_ticks"] + 1}))
     assert WS.counts(cfg, executor, 2) == {"agents": agents, "tests": tests}
 
 

@@ -11,8 +11,10 @@ import sys
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from waits import until
 
 from nightwright.agentic import gate_cgroup as GC
 from nightwright.agentic import gate_resources as GR
@@ -935,20 +937,51 @@ def test_a_box_sample_starts_nothing_and_lists_no_process(cfg, proc, monkeypatch
     assert not [p for p in listed if p.startswith((str(proc), "/proc"))]
 
 
+def test_the_sampling_thread_keeps_waking_until_it_is_stopped(cfg, monkeypatch):
+    calls = []
+    monkeypatch.setattr(WS, "WAKE_S", 0.01)
+    monkeypatch.setattr(MH, "box_sample", lambda *a: calls.append(a))
+    sampler = WS.start(cfg, "local", {})
+    try:
+        assert until(lambda: len(calls) >= 4)
+    finally:
+        sampler.stop()
+    taken = len(calls)
+    time.sleep(0.1)                                     # ten wake-ups, were it still running
+    assert len(calls) == taken and not sampler._thread.is_alive()
+
+
+@pytest.mark.parametrize("payload,tests", [({"host_slots": 1}, 1), ({"host_slots": 4}, 3), ({}, 2)])
+def test_the_coordinators_slot_limit_counts_before_the_hosts(cfg, proc, payload, tests):
+    from nightwright.agentic import gate_slots
+    cfg = {**cfg, "agentic": {"gates": {"slots": 2}}}
+    fds = [gate_slots._lock_slot(cfg, None, n) for n in range(3)]
+    try:
+        (row,) = WS.start(cfg, "local", payload).rows()
+    finally:
+        for fd in fds:
+            os.close(fd)
+    assert row["tests"] == tests
+
+
 def test_real_sampling_thread_is_within_its_budget(cfg, monkeypatch):
-    """100 due samples, each counting this box's jobs, and the wake-ups between them (6 per
-    30 s row), in this thread's cpu time."""
+    """The thread's `tick()` for 100 due samples, each counting this box's jobs, and the
+    wake-ups between them (6 per 30 s row), in cpu time."""
     if not Path("/proc/meminfo").exists():
         pytest.skip("no /proc")
     monkeypatch.setattr(RSM, "PROC", "/proc")
     sampler = WS.start(cfg, "local", {})
     sampler.stop()
     start = dt.datetime.now().astimezone() + dt.timedelta(hours=1)
-    began, rows = time.thread_time(), 0
+    now = [start]                           # the thread's clock, stepped a wake-up at a time
+    monkeypatch.setattr(WS, "dt", SimpleNamespace(
+        datetime=SimpleNamespace(now=lambda: now[0]), timedelta=dt.timedelta))
+    before = len(box(cfg, sampler.host))
+    began = time.thread_time()
     for wake in range(600):                 # 100 rows of 6 wake-ups
-        at = start + dt.timedelta(seconds=wake * WS.WAKE_S)
-        row = MH.box_sample(cfg, sampler.host, lambda: WS.counts(cfg, "local", 2), at)
-        rows += bool(row)
+        now[0] = start + dt.timedelta(seconds=wake * WS.WAKE_S)
+        sampler.tick()
     share = (time.thread_time() - began) / (600 * WS.WAKE_S)
+    rows = len(box(cfg, sampler.host)) - before
     print(f"sampling thread: {share:.6%} of one cpu over {rows} rows")
     assert rows >= 25 and share < 0.001
