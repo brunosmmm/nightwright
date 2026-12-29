@@ -2,9 +2,10 @@
 id: SPEC-0870
 title: "Home page: suggested next work when the queue is idle"
 short_title: "Suggested next on the home page"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2021
 parent: SPEC-0651
 kind: feature
