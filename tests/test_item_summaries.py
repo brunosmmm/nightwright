@@ -326,6 +326,14 @@ def test_a_spec_item_sends_the_sections_of_the_recorded_file_as_merged(env):
     assert env.record(one)["title"] == "The recorded spec"
 
 
+def test_a_spec_with_broken_frontmatter_only_loses_its_title(env):
+    one = spec_item(env, 1, "---\ntitle: [\n---\n\n## Context\n\nstill sent\n")
+    env.answer(said(one))
+    S.write(env.cfg)
+    assert "still sent" in env.requests[0].prompt
+    assert env.record(one)["title"] == "commit message of item 1"
+
+
 def test_each_part_is_clipped(env):
     one = spec_item(env, 1, f"## Context\n\n{'c' * 5000}\n\n## Decision\n\n{'d' * 5000}\n")
     two = env.add(2, message="m" * 5000, idea={"id": "IDEA-2", "heading": "t" * 5000})

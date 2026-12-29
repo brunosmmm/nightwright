@@ -575,12 +575,14 @@ def test_own_map_loads_and_holds_the_named_parts():
              "Private /tmp", "Run folder"]
     assert set(by_name) == {*main, *outside, *inner, "Dependency cache", "Work suggestions",
                             "Post-merge checks", "Remote git", "System timeline",
-                            "Resource meter", "Idea care", "Usage levels", "Dry project watch"}
+                            "Resource meter", "Idea care", "Usage levels", "Dry project watch",
+                            "Item summaries"}
     assert by_name["Dry project watch"]["in"] == "Queue"                          # SPEC-0901
     assert by_name["Usage levels"]["in"] == "Queue"
     assert by_name["Remote git"]["in"] == "Merging"
     assert by_name["Work suggestions"]["in"] == "Queue"
     assert by_name["Idea care"]["in"] == "Queue"
+    assert by_name["Item summaries"]["in"] == "Queue"
     assert by_name["Dashboard"]["uses"]["Idea care"] == "reads and answers"  # SPEC-0898
     assert by_name["Post-merge checks"]["in"] == "Queue"
     assert by_name["Dependency cache"]["in"] == "Tests"
@@ -930,7 +932,10 @@ def test_the_repositorys_own_list_of_records():
         "Idea": ("ideas file (org)", ["title and summary", "project, epic", "open questions, log",
                                       "where it came from", "what nw did to it"]),
         "Spec":("docs/specs, in the project", ["design", "acceptance criteria", "status"]),
-        "Queue item": ("campaign folder", ["state and priority", "branch", "cost so far"]),
+        "Queue item": ("campaign folder", ["state and priority", "branch", "cost so far",
+                                           "summary: before and now, would you notice, trouble",
+                                           "summary: model and cost",
+                                           "summary spend today, in the data folder"]),
         "Question": ("escalations folder", ["options", "answer, and who gave it"]),
         "Agent run": ("in the item's folder", ["role, model", "which backend ran it", "verdict",
                                                "cost", "what it used",

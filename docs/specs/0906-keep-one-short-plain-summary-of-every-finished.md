@@ -218,9 +218,15 @@ A new `agentic/cli_summaries.py` attaches both to the queue command group, like 
 
 ### Test record (2026-12-29)
 
-`uv run pytest -q tests/test_item_summaries.py tests/test_rich_output_guard.py`: 91 passed.
+`tests/test_item_summaries.py`: 89 passed. On a worker (`nw gate test`), passed:
+`tests/test_dashboard_layout.py -k "repositorys_map or stored_data"`, and `tests/test_system_map.py`
+with `tests/test_item_summaries.py` and `tests/test_rich_output_guard.py`.
 `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0. The affected tests
 were left to gating.
+
+One real Haiku call through the module, with made-up item text and a temporary data folder, stored
+an `ok` record in plain English (cost $0.0012). It used no real merged item, so the post-merge
+criterion stays open.
 
 - AC1: tests/test_item_summaries.py::test_write_stores_every_field_and_never_asks_an_ok_item_again,
   ::test_window_project_and_state_choose_the_items
@@ -240,7 +246,8 @@ were left to gating.
 - AC7: tests/test_item_summaries.py::test_no_call_starts_while_a_limit_holds, ::test_the_daily_limit_stops_the_calls,
   ::test_at_most_ten_items_a_call_per_project_each_once_a_write (journal and cost shares)
 - AC8: tests/test_item_summaries.py::test_list_shows_records_missing_and_failed_without_a_call
-- AC9: `python3 tools/system_map.py`
+- AC9: tests/test_system_map.py::test_own_map_loads_and_holds_the_named_parts,
+  ::test_the_repositorys_own_list_of_records; `python3 tools/system_map.py`
 
 ## As shipped
 
@@ -258,6 +265,8 @@ Built to the Design, with these choices where it left room:
 - `write --json` has schema `nw.item_summaries.write.v1`. The list JSON gets a `problems` key only
   when the settings are invalid.
 - `_records.yaml` also names the day's spend on `Item summary`.
+- `Item summaries` also has a place in the map's `Agent runs` view, where it shows because it uses
+  `Launcher`; without one an arrow there crossed a box.
 
 ## Rollout / migration
 
