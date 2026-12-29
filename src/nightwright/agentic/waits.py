@@ -719,11 +719,11 @@ def _evidence_file(cfg, cid):
     return readcache.cache_file(cfg, "campaign", _EVIDENCE_VERSION, store.campaign_dir(cfg, cid))
 
 
-def _read(cfg, cid, now) -> tuple:
+def _read(cfg, cid, now, state=None) -> tuple:
     """`(state, ledger, runs, gaps)`. SPEC-0697: ledger events and run rows are cut down to what
     `segments` reads and kept per campaign; only appended ledger lines and changed run records
-    are read again."""
-    state = store.read_state(cfg, cid)
+    are read again. `state`: a listed state, which may be slim, when the caller has it."""
+    state = store.read_state(cfg, cid) if state is None else state
     path = store.campaign_dir(cfg, cid) / "ledger.jsonl"
     cache = _evidence_file(cfg, cid)
     doc = readcache.load(cache)
@@ -774,10 +774,11 @@ def _current(state, segs) -> dict | None:
             "since": _iso(last["start"])}
 
 
-def campaign_report(cfg, cid, *, since=None, until=None, now=None, evidence=None) -> dict:
+def campaign_report(cfg, cid, *, since=None, until=None, now=None, evidence=None,
+                    state=None) -> dict:
     """The `nw.waits.v1` document of one campaign."""
     now = H._aware(now or dt.datetime.now().astimezone())
-    state, ledger, runs, gaps = _read(cfg, cid, now)
+    state, ledger, runs, gaps = _read(cfg, cid, now, state)
     if evidence is None:
         evidence = load_evidence(cfg, [state], live=until is None)
     segs = segments(state, ledger, runs, evidence, now)
@@ -799,7 +800,7 @@ def project_report(cfg, project, *, since=None, until=None, now=None) -> dict:
     period (the last 7 days by default). Totals are campaign-seconds."""
     now = H._aware(now or dt.datetime.now().astimezone())
     since = since or (until or now) - dt.timedelta(days=7)
-    states = store.list_campaigns(cfg, include_terminal=True, project=project)
+    states = store.list_campaigns(cfg, include_terminal=True, project=project, slim=True)
     evidence = load_evidence(cfg, states, live=until is None)
     rows, gaps = [], list(evidence.gaps)
     for st in states:
@@ -808,7 +809,7 @@ def project_report(cfg, project, *, since=None, until=None, now=None) -> dict:
             continue
         try:
             doc = campaign_report(cfg, st["id"], since=since, until=until, now=now,
-                                  evidence=evidence)
+                                  evidence=evidence, state=st)
         except Exception as e:                              # noqa: BLE001 - one campaign
             gaps.append(f"{st['id']}: {type(e).__name__}: {e}")
             continue

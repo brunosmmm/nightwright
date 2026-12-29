@@ -2,7 +2,7 @@
 id: SPEC-0697
 title: "Queue reads: terminal campaign index and incremental evidence caches"
 short_title: "Incremental queue reads"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 source_idea: none
@@ -83,8 +83,17 @@ As shipped:
   `result.json` changes. `forecast.build` removes the files of vanished campaigns.
 - **Gate stats:** one file of rows keyed by gate file signature, with the `project` of each
   `state.json` and `job.json`; vanished files drop out.
-- **Roadmap:** `queue roadmap` gains from the index and, through its forecast, from the evidence
-  caches. Spec front matter and org files are still parsed on each run (see Split remainders).
+- **Roadmap:** `queue roadmap` takes specs from `specmeta.read_spec` and idea headings from
+  `identity.file_idea_heads`, both kept in the file index (SPEC-0700). Only a spec that does not
+  parse is read again on each run.
+- **One scan per command:** `store.one_listing` holds one campaign scan; states are parsed when a
+  caller asks for them, and lookups by idea, spec or passed check use the filter keys. The queue
+  commands had grown to about 44 scans each. A caller's own campaign list (SPEC-0744) is used as is.
+- **Slim listing:** `list_campaigns(slim=True)` may leave the `BULKY` report fields out of finished
+  campaigns, and takes those states from one cache file. Roadmap, forecast, waits and the identity
+  index use it. Those fields are nine tenths of 50 MB of states.
+- **What is still opened:** the states of live campaigns, and each needed ledger to check that its
+  end has not moved.
 - **YAML:** `yamlio.safe_load` in place of `yaml.safe_load`; same errors.
 
 ## Alternatives considered
@@ -98,7 +107,7 @@ As shipped:
 - [x] A deleted, corrupt or other-version index gives the same listing and is rebuilt.
 - [x] `queue_payload` calls `list_campaigns` once (filtered dependency lookups aside).
 - [x] `_last_seq` reads a bounded tail of a well-formed ledger.
-- [ ] A second run of forecast, roadmap, waits and gate stats on unchanged data parses no source
+- [x] A second run of forecast, roadmap, waits and gate stats on unchanged data parses no source
       record again; after an append only the new lines are parsed.
 - [x] JSON of `queue status`, forecast, roadmap and gate stats equals the previous code on the same
       data, apart from times that move by nature.
@@ -130,6 +139,20 @@ code with filled caches:
 | `projects waits Meta-Tools --json` | 9.4-10.8 | 2.7-3.0 |
 | `gate stats --json` | 2.9-3.2 | 1.2 |
 
+Checked again on 2026-12-29, after the one-scan and slim listing changes, CPU seconds on the real
+data (best of two or three runs, live queue):
+
+| command | before | after |
+| --- | --- | --- |
+| `queue status` | 1.49 | 0.79 |
+| `queue roadmap` | 2.73 | 1.62 |
+| `queue forecast` | 2.70 | 1.08 |
+| `projects waits Meta-Tools` | 1.80 | 1.14 |
+| `gate stats` | 0.44 | 0.43 |
+
+A repeated `queue roadmap` parses no spec and opens 37 `state.json` files instead of 808. With old
+and new code on the same specs and the same clock, the forecast, waits and roadmap JSON are identical.
+
 The first run with empty caches costs about what it did before (`queue forecast` 7.4,
 `projects waits` 5.2, `gate stats` 4.1). Outputs match the previous code: waits of all 488
 campaigns with a fixed `now` are identical, `gate stats` and `queue roadmap` JSON are identical,
@@ -141,18 +164,15 @@ No data move.
 
 ## Split remainders
 
-- `queue roadmap` still spends its time outside the files this spec owns or on inputs it does not
-  cache: org file discovery (`org.py`), spec front matter in `identity.py` and `roadmap_view`, and
-  repeated full listings from `plan_add` and the epic map. A second run therefore parses those
-  source files again.
+None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated.
 
 ## Open questions
 

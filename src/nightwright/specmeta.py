@@ -145,7 +145,7 @@ def sections(body):
     """Map '## Heading' -> section text (until the next '## ')."""
     out, cur, buf = {}, None, []
     for line in body.splitlines():
-        h = re.match(r"^##\s+(.*?)\s*$", line)
+        h = line.startswith("##") and re.match(r"^##\s+(.*?)\s*$", line)
         if h:
             if cur is not None:
                 out[cur] = "\n".join(buf).strip()

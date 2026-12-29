@@ -47,7 +47,7 @@ from .. import specs as SP
 from .. import worknames as WN
 from ..rules import INTERNAL_PROJECT, registered_projects
 from ..spec_scope import default_project, idea_namespace, idea_project, work_project
-from ..specmeta import split_frontmatter
+from ..specmeta import read_spec, split_frontmatter
 from .. import yamlio
 from . import auto_decisions as AD
 from . import order_hand as OH
@@ -1696,7 +1696,7 @@ def _reused_frontmatter(path) -> dict | None:
     sig = (info.st_mtime_ns, info.st_size, info.st_ino)
     kept = _PARSED_FRONTMATTER.get(str(path))
     if kept is None or kept[0] != sig:
-        fm = _load_frontmatter_text(path)
+        fm = _indexed_frontmatter(path, info)
         if fm is None:
             _PARSED_FRONTMATTER.pop(str(path), None)
             return None
@@ -1704,20 +1704,33 @@ def _reused_frontmatter(path) -> dict | None:
     return copy.deepcopy(kept[1])
 
 
-def _campaigns(cfg, *, project=None, spec_id=None, idea_id=None) -> list[dict]:
-    """`store.list_campaigns`, terminal campaigns included. Inside a `reuse_parsed` view they are
-    listed once and filtered in memory (SPEC-0663). Callers only read the states. `idea_id` only
-    narrows what is read (SPEC-0697): callers still match the idea themselves."""
+def _indexed_frontmatter(path, info) -> dict | None:
+    """`_load_frontmatter_text` through the spec index (SPEC-0700)."""
+    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_WORKTREE_SPEC_BYTES:
+        return None
+    try:
+        fm, _ = read_spec(path)
+    except (OSError, ValueError, yaml.YAMLError, RecursionError, MemoryError):
+        return None
+    return fm if isinstance(fm, dict) else {}
+
+
+def _own_campaigns(cfg) -> list[dict] | None:
+    """The campaigns a caller put into its own `read_once(memo=...)` view (SPEC-0744), or None."""
     memo = getattr(_READ_ONCE, "memo", None)
-    if memo is None or not memo.get("reuse parsed"):
-        return store.list_campaigns(cfg, include_terminal=True, project=project, spec_id=spec_id,
-                                    idea_id=idea_id)
-    key = ("campaigns", str(store.campaigns_dir(cfg)))
-    if key not in memo:
-        memo[key] = store.list_campaigns(cfg, include_terminal=True)
-    return [st for st in memo[key]
-            if (not project or (st.get("project") or INTERNAL_PROJECT) == project)
-            and (not spec_id or st.get("spec_id") == spec_id)]
+    return None if memo is None else memo.get(("campaigns", str(store.campaigns_dir(cfg))))
+
+
+def _campaigns(cfg, *, project=None, spec_id=None, idea_id=None) -> list[dict]:
+    """`store.list_campaigns`, terminal campaigns included. A `reuse_parsed` view lists them once
+    and parses only those a filter keeps (SPEC-0663, SPEC-0697). Callers only read the states.
+    `idea_id` only narrows what is read: callers still match the idea themselves."""
+    if (own := _own_campaigns(cfg)) is not None:
+        return [st for st in own
+                if (not project or (st.get("project") or INTERNAL_PROJECT) == project)
+                and (not spec_id or st.get("spec_id") == spec_id)]
+    return store.list_campaigns(cfg, include_terminal=True, project=project, spec_id=spec_id,
+                                idea_id=idea_id)
 
 
 def _load_frontmatter_text(path) -> dict | None:
@@ -2056,11 +2069,10 @@ def _passed_checks(cfg) -> dict[str, list[str]]:
     if memo is not None and "passed checks" in memo:
         return memo["passed checks"]
     out: dict = {}
-    for st in _campaigns(cfg):
-        for r in st.get("deferrals") or []:
-            if r.get("passed") and r.get("idea_id"):
-                out.setdefault(_canon_id(r["idea_id"]), []).append(
-                    IO.postmerge_check(st["id"], r["key"]))
+    own = _own_campaigns(cfg)
+    for keys in store.listing_keys(cfg) if own is None else map(store.filter_keys, own):
+        for campaign, idea_id, key in keys["passed"]:
+            out.setdefault(_canon_id(idea_id), []).append(IO.postmerge_check(campaign, key))
     if memo is not None:
         memo["passed checks"] = out
     return out
@@ -11903,7 +11915,7 @@ def _detached_run(cfg, state: dict) -> str | None:
     return None
 
 
-@read_once()                                # SPEC-0663
+@read_once(reuse_parsed=True)               # SPEC-0663, SPEC-0697: one listing of the campaigns
 def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=None,
                   brief_terminal=False) -> dict:
     """`nw.queue.v1`: the lease, the slots and every in-flight item. `brief_terminal` (the
@@ -12094,7 +12106,7 @@ def _spec_meta(state: dict) -> dict:
     if hit and hit[0] == mtime:
         return {"title": hit[1]["title"], "depends_on": list(hit[1]["depends_on"])}
     try:
-        fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+        fm, _ = read_spec(path)
     except (OSError, ValueError, yaml.YAMLError, RecursionError):
         return none
     fm = fm if isinstance(fm, dict) else {}
@@ -13172,9 +13184,10 @@ def _split_origin(cfg, spec_id: str, inflight: dict | None = None,
     if inflight is not None:
         same = project is None or (inflight.get("project") or INTERNAL_PROJECT) == project
         return inflight if same and lists(inflight) else None
-    for st in store.list_campaigns(cfg, include_terminal=True, state="MERGED", project=project):
+    for st in store.list_campaigns(cfg, include_terminal=True, state="MERGED", project=project,
+                                   slim=True):
         if lists(st):
-            return st
+            return store.read_state(cfg, st["id"])      # a caller may read its reports
     return None
 
 
@@ -13456,7 +13469,7 @@ def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False
             raise ValueError(f"{spec_id} not found in project {project}: {e}")
     else:
         path = SP.resolve_spec_path(cfg, spec_id)
-    fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+    fm, _ = read_spec(path)
     fm = fm or {}
     status = str(fm.get("status") or "")
     if status != "accepted" and not (force and status == "in-progress"):

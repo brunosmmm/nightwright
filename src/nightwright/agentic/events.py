@@ -1325,6 +1325,12 @@ def federation_rows(cfg, now) -> list[dict]:
 def ping_digest(cfg, now=None, *, reviews=True) -> dict:
     """The `conductor_ping` payload: what needs the conductor's eyes right now. Without `reviews`
     (SPEC-0695) `revise_pending` is left out: it reads every stored spec review."""
+    from .queue import read_once
+    with read_once(reuse_parsed=True):                        # SPEC-0697
+        return _ping_digest(cfg, now, reviews=reviews)
+
+
+def _ping_digest(cfg, now, *, reviews) -> dict:
     from .queue import ACTIVE_STATES, park_view
     now = now or dt.datetime.now().astimezone()
     sett = settings(cfg)

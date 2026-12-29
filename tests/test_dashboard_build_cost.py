@@ -31,7 +31,7 @@ def counted(monkeypatch, mod, name):
 
 
 def test_one_build_lists_the_campaigns_once_and_resolves_a_profile_once(fx, monkeypatch):
-    scans = counted(monkeypatch, S, "_scan")
+    scans = counted(monkeypatch, S, "_entries")
     resolved = counted(monkeypatch, Q, "resolve_profile")
     SN.build(fx["cfg"])
     assert len(scans) == 1

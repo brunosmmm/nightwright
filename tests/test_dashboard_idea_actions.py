@@ -275,7 +275,7 @@ def test_a_plan_reads_each_input_once(world, monkeypatch):
         monkeypatch.setattr(owner, attr, counted)
 
     count("org", ORG, "load_tasks")
-    count("scan", S, "_scan")
+    count("scan", S, "_entries")
     count("breakdowns", ID.Index, "_link_breakdowns")
     ORG.invalidate_tasks_cache()
     IA.plan(world["cfg"], world["iid"], {}, ANS.Identity("local", "h", None),

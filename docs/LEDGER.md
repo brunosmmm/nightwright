@@ -450,10 +450,10 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0733](./specs/0733-idea-campaigns-of-request-linked-ideas-carry-the.md) Idea campaigns of request-linked ideas are named after the request — done
   - [x] [SPEC-0737](./specs/0737-an-epic-with-unbuilt-ideas-is-not-ready-to-close.md) Roadmap: an epic with unbuilt ideas is not ready to close — done
   - [x] [SPEC-0738](./specs/0738-conflicting-links-reported-by-spec-lint-and-nw.md) Conflicting links reported by spec_lint and nw spec lint — done
-- **[SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) — Speed the nw CLI on large data** · in-progress · (4/6 done · 2 breakdown open · 1 remainders open)
+- **[SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) — Speed the nw CLI on large data** · done · (6/6 done)
   - [x] [SPEC-0695](./specs/0695-event-log-reads-bounded-by-what-is-new.md) Event log: append, idle poll and followers read only what is new — done
-  - [ ] [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) Ideas and specs commands read each spec and org file once — in-progress
-  - [ ] [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) Queue reads: terminal campaign index and incremental evidence caches — in-progress
+  - [x] [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) Ideas and specs commands read each spec and org file once — done
+  - [x] [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) Queue reads: terminal campaign index and incremental evidence caches — done
   - [x] [SPEC-0698](./specs/0698-nw-startup-loads-only-what-a-command-needs.md) nw startup: lazy imports for short commands, no heavy imports at decoration, nw --version — done
   - [x] [SPEC-0699](./specs/0699-spec-lint-and-spec-numbering-run-fast.md) Spec lint and numbering: one schema validator, one git batch, no scan under the lock — done
   - [x] [SPEC-0700](./specs/0700-derived-sqlite-index-for-ideas-and-specs.md) Derived SQLite index for ideas and specs, org and markdown stay the source — done
@@ -545,9 +545,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0651](./specs/0651-nw-scheduling.md) | nw scheduling: what runs when, why work waits, and a better order | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
-| [SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) | Speed the nw CLI on large data | epic | in-progress | — | 2026-12-26 |
-| [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
-| [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
@@ -1173,7 +1170,10 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) | Roadmap lane layout: fewer crossings, long chains wrapped | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0692](./specs/0692-dashboard-project-tag-and-both-numbers-on-every.md) | Dashboard: project tag and both numbers on every item | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0693](./specs/0693-messages-and-remaining-terminal-views-name.md) | Messages and remaining terminal views name project, idea and spec | feature | done | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) | Speed the nw CLI on large data | epic | done | — | 2026-12-26 |
 | [SPEC-0695](./specs/0695-event-log-reads-bounded-by-what-is-new.md) | Event log: append, idle poll and followers read only what is new | feature | done | — | 2026-12-26 |
+| [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | done | — | 2026-12-26 |
+| [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | done | — | 2026-12-26 |
 | [SPEC-0698](./specs/0698-nw-startup-loads-only-what-a-command-needs.md) | nw startup: lazy imports for short commands, no heavy imports at decoration, nw --version | feature | done | — | 2026-12-26 |
 | [SPEC-0699](./specs/0699-spec-lint-and-spec-numbering-run-fast.md) | Spec lint and numbering: one schema validator, one git batch, no scan under the lock | feature | done | — | 2026-12-26 |
 | [SPEC-0700](./specs/0700-derived-sqlite-index-for-ideas-and-specs.md) | Derived SQLite index for ideas and specs, org and markdown stay the source | feature | done | — | 2026-12-26 |

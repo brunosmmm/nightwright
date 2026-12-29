@@ -22,6 +22,7 @@ owns:
   - src/nightwright/history.py
   - src/nightwright/jsonl_tail.py
   - src/nightwright/report.py
+  - src/nightwright/rowtable.py
   - src/nightwright/aggregate.py
   - src/nightwright/ingest.py
   - src/nightwright/rules.py

@@ -39,7 +39,7 @@ def attach(projects_group):
     def projects_waits_cmd(cfg, project, since, until, as_json):
         """Working and waiting time of PROJECT's campaigns (SPEC-0664; last 7 days)."""
         period = CCA.waits_period(since, until, dt.datetime.now().astimezone())
-        if not store.list_campaigns(cfg, include_terminal=True, project=project):
+        if not store.list_campaigns(cfg, include_terminal=True, project=project, slim=True):
             try:                    # a configured project with no campaigns is not unknown
                 P.project_config(cfg, project)
             except ValueError as e:

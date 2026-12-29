@@ -519,7 +519,7 @@ def jobs(cfg, now=None, keep_samples=True, *, states=None, progress=None,
     reset (SPEC-0872)."""
     now = H._aware(now or dt.datetime.now().astimezone())
     if states is None:
-        states = store.list_campaigns(cfg, include_terminal=True)
+        states = store.list_campaigns(cfg, include_terminal=True, slim=True)
     live = [s for s in states if s.get("state") not in store.TERMINAL_STATES]
     closed = [s for s in states if s.get("state") in store.TERMINAL_STATES]
     evidence = WT.load_evidence(cfg, live)
@@ -553,7 +553,7 @@ def build(cfg, now=None, facts=False) -> dict:
     """`{campaign: {low, high, no_time, samples, main_red}}` of all non-terminal campaigns. With
     `facts` each also has the `facts` it rested on (SPEC-0740)."""
     now = H._aware(now or dt.datetime.now().astimezone())
-    states = store.list_campaigns(cfg, include_terminal=True)
+    states = store.list_campaigns(cfg, include_terminal=True, slim=True)
     WT.prune(cfg, [s["id"] for s in states if s.get("id")])
     built = jobs(cfg, now, states=states, limits=True)
 

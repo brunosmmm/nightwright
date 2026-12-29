@@ -52,6 +52,17 @@ _DEFAULT_IDEA_KEYWORDS = ("IDEA", "INCUBATE", "SPECCED", "|", "PROMOTED", "EXPOR
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
+def file_idea_heads(path, states: set) -> list:
+    """`idea_heads` of the org file at `path`, from the file index while it is unchanged."""
+    rows = fileindex.cached(
+        "heads", path, json.dumps(sorted(states)),
+        lambda: [[h.state, h.id, h.title, h.properties] for h in idea_heads(
+            Path(path).read_text(encoding="utf-8"), states)])
+    return [SimpleNamespace(state=state, id=iid, title=title, heading=title,
+                            properties=dict(properties))                # SPEC-0845: `heading`
+            for state, iid, title, properties in rows]
+
+
 def idea_heads(text: str, states: set):
     """The idea headings of one org file as `.state` / `.id` / `.title` (the heading text without
     priority cookie and tags) / `.properties` (`:ID:`, `:CREATED:` and the rest of the drawer). orgparse takes ~10 s over the real corpus; this takes
@@ -308,7 +319,7 @@ class Index:
     def _load_campaigns(self):
         from .agentic import queue as Q, store
         try:
-            self.campaigns = store.list_campaigns(self.cfg, include_terminal=True)
+            self.campaigns = self._list_campaigns(store)
         except (OSError, ValueError, KeyError):
             self._flag("campaign states")
         self._check_states(store)
@@ -324,6 +335,9 @@ class Index:
             self._add(*key, path, fm or {}, body, where="worktree")
             worktree = (st.get("repo") or {}).get("worktree")
             self.specs[key].branch_only = bool(worktree) and path.is_relative_to(worktree)
+
+    def _list_campaigns(self, store):
+        return store.list_campaigns(self.cfg, include_terminal=True, slim=True)
 
     def _check_states(self, store):
         """`list_campaigns` drops a corrupt `state.json` silently; flag it."""
@@ -350,16 +364,11 @@ class Index:
             self._flag("org files")
         for path in paths:
             try:
-                heads = fileindex.cached(
-                    "heads", path, json.dumps(sorted(states)),
-                    lambda: [[h.state, h.id, h.title, h.properties] for h in idea_heads(
-                        Path(path).read_text(encoding="utf-8"), states)])
+                heads = file_idea_heads(path, states)
             except (OSError, ValueError):
                 self._flag(path)
                 continue
-            for state, iid, title, properties in heads:
-                head = SimpleNamespace(state=state, id=iid, title=title, heading=title,
-                                       properties=dict(properties))     # SPEC-0845: `heading`
+            for head in heads:
                 if head.id:
                     head.file = str(path)
                     self.ideas[_canon(head.id)].append(head)
@@ -986,6 +995,12 @@ class _Sources(Index):
     def _read(self, path):
         self.paths.append(Path(path))
         return None, ""
+
+    def _list_campaigns(self, store):
+        return store.list_campaigns(self.cfg)       # only live ones add a file (SPEC-0696)
+
+    def _check_states(self, store):
+        """The flags of `Index` are no part of the signature."""
 
 
 def _links_signature(cfg) -> str:

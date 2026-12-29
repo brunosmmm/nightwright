@@ -582,15 +582,18 @@ def shared_ledger(cfg, campaign_id) -> list[dict]:
 
 _STATE_CACHE: dict = {}      # SPEC-0372: path -> (signature, marshalled state, filter keys)
 # SPEC-0697: the on-disk index of terminal campaigns, `{dir name: [*signature, state, project,
-# spec_id, idea_id]}`, lets a listing reject one without parsing its state.json.
-_INDEX_VERSION = 1
-_FILTER_KEYS = ("state", "project", "spec_id", "idea_id")
+# spec_id, idea_id, passed post-merge checks]}`, lets a listing reject one without parsing its
+# state.json.
+_INDEX_VERSION = 2
+_INDEX_KEYS = ("state", "project", "spec_id", "idea_id", "passed")
 
 
-def _filter_keys(st: dict) -> dict:
+def filter_keys(st: dict) -> dict:
     idea = st.get("idea")
     return {"state": st.get("state"), "project": st.get("project"), "spec_id": st.get("spec_id"),
-            "idea_id": idea.get("id") if isinstance(idea, dict) else None}
+            "idea_id": (idea.get("id") if isinstance(idea, dict) else None) or st.get("idea_id"),
+            "passed": [[st.get("id"), r["idea_id"], r.get("key")] for r in st.get("deferrals") or []
+                       if isinstance(r, dict) and r.get("passed") and r.get("idea_id")]}
 
 
 def _load_state_cached(p, sig, keep=None):
@@ -604,7 +607,7 @@ def _load_state_cached(p, sig, keep=None):
         return marshal.loads(hit[1]), hit[2]
     with open(p, encoding="utf-8") as f:
         st = json.loads(f.read())
-    keys = _filter_keys(st) if isinstance(st, dict) else None
+    keys = filter_keys(st) if isinstance(st, dict) else None
     _STATE_CACHE[p] = (sig, marshal.dumps(st), keys)
     if keep is not None and keys is not None and not keep(keys):
         return None, keys
@@ -629,10 +632,10 @@ def one_listing(*, hold_terminal=False):
 
 
 def list_campaigns(cfg, *, include_terminal=False, project=None, spec_id=None,
-                   state=None, idea_id=None) -> list[dict]:
+                   state=None, idea_id=None, slim=False) -> list[dict]:
     """Scan `campaigns/*/state.json`, newest first by `created_at`. Hides terminal states
     unless `include_terminal`; optional exact filters on project / spec_id / state, and on the
-    source idea (case ignored)."""
+    source idea (case ignored). With `slim` a terminal state may lack its `BULKY` fields."""
     root = campaigns_dir(cfg)
     if not root.is_dir():
         return []
@@ -648,12 +651,21 @@ def list_campaigns(cfg, *, include_terminal=False, project=None, spec_id=None,
         return not state or st.get("state") == state
 
     memo = getattr(_LISTING, "memo", None)
-    if memo is not None:
-        if str(root) not in memo:
-            memo[str(root)] = _scan(cfg, root, load=_load_state_held if memo.get(_HOLD)
-                                    else _load_state_cached)
-        return [st for st in memo[str(root)] if keep(_filter_keys(st))]
-    return _scan(cfg, root, keep)
+    if slim and not (memo and memo.get(_HOLD)):         # a holding view has them parsed
+        entries = _entries(cfg, root, _load_state_cached) if memo is None \
+            else _listed_once(cfg, root, memo)
+        _slim_down(cfg, root, entries)
+        return _newest_first(st for e in entries
+                             if keep(e.keys) and (st := e.slim or e.state()))
+    if memo is None:
+        return _newest_first(_scan(cfg, root, keep))
+    return _newest_first(st for e in _listed_once(cfg, root, memo)
+                         if keep(e.keys) and (st := e.state()))
+
+
+def _newest_first(states) -> list[dict]:
+    return sorted(states, key=lambda s: (s.get("created_at") or "", s.get("id") or ""),
+                  reverse=True)
 
 
 _HELD_STATES: dict = {}      # SPEC-0724: path -> (signature, terminal state, filter keys)
@@ -673,11 +685,35 @@ def _load_state_held(p, sig, keep=None):
     return (hit[1] if keep is None or keep(hit[2]) else None), hit[2]
 
 
-def _scan(cfg, root, keep=None, load=None) -> list[dict]:
-    load = load or _load_state_cached       # looked up per call, so it can be replaced
+class _Entry:
+    """One campaign of a listing. A terminal one the index vouches for is parsed only when a filter
+    keeps it (SPEC-0697)."""
+    __slots__ = ("keys", "name", "sig", "slim", "_path", "_load", "_state")
+
+    def __init__(self, keys, name, path, sig, load, state=None):
+        self.keys, self.name, self.sig, self.slim = keys, name, sig, None
+        self._path, self._load, self._state = path, load, state
+
+    def state(self) -> dict | None:
+        """The state, or None when the file has become unreadable since it was listed."""
+        if self._state is None and self._load is not None:
+            try:
+                self._state = self._load(self._path, self.sig)[0]
+            except (FileNotFoundError, ValueError):
+                pass
+            self._load = None
+        return self._state
+
+
+def _scan(cfg, root, keep=None) -> list[dict]:
+    entries = _entries(cfg, root, _load_state_cached, keep)
+    return [st for e in entries if (st := e.state()) is not None]
+
+
+def _entries(cfg, root, load, keep=None):
+    """An `_Entry` per readable campaign that `keep` accepts; saves the terminal index."""
     index_path = readcache.cache_file(cfg, "terminal-index", _INDEX_VERSION, root)
-    index, fresh = readcache.load(index_path), {}
-    out = []
+    index, fresh, out = readcache.load(index_path), {}, []
     with os.scandir(root) as entries:       # plain strings: followers run this every poll
         found = [(e.name, os.path.join(e.path, "state.json")) for e in entries]
     for name, p in found:
@@ -689,23 +725,71 @@ def _scan(cfg, root, keep=None, load=None) -> list[dict]:
             continue
         sig = [stt.st_mtime_ns, stt.st_size, stt.st_ino]
         row = index.get(name)
-        if (isinstance(row, list) and len(row) == 3 + len(_FILTER_KEYS) and row[:3] == sig
+        if (isinstance(row, list) and len(row) == 3 + len(_INDEX_KEYS) and row[:3] == sig
                 and row[3] in TERMINAL_STATES):
             fresh[name] = row
-            if keep is not None and not keep(dict(zip(_FILTER_KEYS, row[3:]))):
-                continue
+            keys = dict(zip(_INDEX_KEYS, row[3:]))
+            if keep is None or keep(keys):
+                out.append(_Entry(keys, name, p, sig, load))
+            continue
         try:
             st, keys = load(p, sig, keep)
         except ValueError:
             continue
         if keys is not None and keys["state"] in TERMINAL_STATES:
-            fresh[name] = [*sig, *(keys[k] for k in _FILTER_KEYS)]
-        if st is not None:
-            out.append(st)
+            fresh[name] = [*sig, *(keys[k] for k in _INDEX_KEYS)]
+        if st is not None and keys is not None:
+            out.append(_Entry(keys, name, p, sig, None, st))
     if fresh != index:
         readcache.save(index_path, fresh)
-    out.sort(key=lambda s: (s.get("created_at") or "", s.get("id") or ""), reverse=True)
     return out
+
+
+# SPEC-0697: reports of the last gate and review, nine tenths of the states of finished campaigns.
+# No listing reads them.
+BULKY = ("last_gate", "last_review", "last_green_loop", "last_verdict", "packet_prev",
+         "review_carry")
+_SLIM_VERSION = 1            # bump when `BULKY` changes
+
+
+def _slim_down(cfg, root, entries) -> None:
+    """Give every terminal entry its `slim` state, from one cache file for all of them."""
+    todo = [e for e in entries if e.keys["state"] in TERMINAL_STATES and e.slim is None]
+    if not todo:
+        return
+    path = readcache.cache_file(cfg, "terminal-slim", _SLIM_VERSION, root)
+    saved, fresh, changed = readcache.load(path), {}, False
+    for e in todo:
+        row = saved.get(e.name)
+        if not (isinstance(row, list) and len(row) == 2 and row[0] == e.sig
+                and isinstance(row[1], dict)):
+            state = e.state()
+            if state is None:
+                continue
+            row, changed = [e.sig, {k: v for k, v in state.items() if k not in BULKY}], True
+        fresh[e.name], e.slim = row, row[1]
+    if changed or len(fresh) != len(saved):
+        readcache.save(path, fresh)
+
+
+def listing_keys(cfg) -> list[dict]:
+    """`{state, project, spec_id, idea_id, passed}` of every campaign, terminal ones included,
+    without parsing an unchanged terminal state (SPEC-0697). `passed` holds `[campaign id, idea id,
+    check key]` per passed post-merge record (SPEC-0810)."""
+    root = campaigns_dir(cfg)
+    if not root.is_dir():
+        return []
+    memo = getattr(_LISTING, "memo", None)
+    if memo is None:
+        return [e.keys for e in _entries(cfg, root, _load_state_cached)]
+    return [e.keys for e in _listed_once(cfg, root, memo)]
+
+
+def _listed_once(cfg, root, memo) -> list:
+    if str(root) not in memo:
+        load = _load_state_held if memo.get(_HOLD) else _load_state_cached
+        memo[str(root)] = _entries(cfg, root, load)
+    return memo[str(root)]
 
 
 def active_campaign_for_spec(cfg, spec_id, project=None) -> dict | None:

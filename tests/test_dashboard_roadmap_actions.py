@@ -166,9 +166,9 @@ def test_an_add_reads_one_row_scans_once_and_asks_for_one_plan(world, monkeypatc
         "slot": {"since": "2026-01-01T00:00:00+00:00"},
         "project": "Meta-Tools",
         "repo": {"root": str(world["repo"]), "base": "main", "branch": "nw/other"}})
-    calls = counted(monkeypatch, (RV, "build"), (Q, "backlog_view"), (Q, "plan_add"), (S, "_scan"))
+    calls = counted(monkeypatch, (RV, "build"), (Q, "backlog_view"), (Q, "plan_add"), (S, "_entries"))
     plan = preview(world["srv"])
-    assert sorted(calls) == ["_scan", "plan_add"], calls
+    assert sorted(calls) == ["_entries", "plan_add"], calls
     calls.clear()
     st, out = confirm(world["srv"], plan)
     assert st == 200, out

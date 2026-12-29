@@ -2,7 +2,7 @@
 id: SPEC-0694
 title: "Speed the nw CLI on large data"
 short_title: "nw CLI speed"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 source_idea: none
@@ -63,8 +63,8 @@ specs, before the children.
 ## Breakdown / sub-specs
 
 - [x] SPEC-0695 - event log, followers and conductor pings
-- [ ] SPEC-0696 - ideas and specs reads
-- [ ] SPEC-0697 - queue side reads
+- [x] SPEC-0696 - ideas and specs reads
+- [x] SPEC-0697 - queue side reads
 - [x] SPEC-0698 - startup
 - [x] SPEC-0699 - spec lint and numbering
 - [x] SPEC-0700 - derived SQLite index (after the other five are merged)
@@ -73,8 +73,8 @@ Sequencing: the first five own separate files and go in parallel; SPEC-0700 foll
 
 ## Acceptance criteria
 
-- [ ] Every child is done.
-- [ ] JSON output of the measured commands equals the previous code's on the same data, times that
+- [x] Every child is done.
+- [x] JSON output of the measured commands equals the previous code's on the same data, times that
       move by nature aside.
 - [x] CPU time per measured command, before and after, is recorded in this spec.
 
@@ -105,8 +105,21 @@ Sequencing: the first five own separate files and go in parallel; SPEC-0700 foll
 | event append | 3.28 | under 0.001 |
 | digest per `herdr watch` refresh | about 14 | 0.06 |
 
-Open: SPEC-0696 (the `next` and `ideas` tables can read specs a second time) and SPEC-0697 (roadmap
-still reads org and spec files), and the JSON comparison of every measured command on one data set.
+**2026-12-29.** Before: main that day, where queue commands had grown to about 44 campaign scans
+each; after: with SPEC-0696 and SPEC-0697 finished. CPU seconds, best of two or three runs:
+
+| Command | Before | After |
+|---|---|---|
+| `nw hub --json` | 0.47 | 0.44 |
+| `nw next` | 1.84 | 1.17 |
+| `nw ideas` | 1.44 | 0.79 |
+| `nw queue status` | 1.49 | 0.79 |
+| `nw queue forecast` | 2.70 | 1.08 |
+| `nw queue roadmap` | 2.73 | 1.62 |
+
+JSON of `hub`, `next`, `ideas`, idea search, `queue status`, forecast, roadmap and gate stats was
+compared between that main and the new code on the live data. All are equal, times aside; forecast
+was compared at a fixed clock, and roadmap between two runs of the old code, because the queue moves.
 
 ## Rollout / sequencing
 
@@ -118,10 +131,10 @@ None.
 
 ## Definition of done
 
-- [ ] All child specs `done`, `superseded` or `rejected`, not all rejected.
-- [ ] Integration test plan executed.
-- [ ] Acceptance criteria met; epic body reflects what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] All child specs `done`, `superseded` or `rejected`, not all rejected.
+- [x] Integration test plan executed.
+- [x] Acceptance criteria met; epic body reflects what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

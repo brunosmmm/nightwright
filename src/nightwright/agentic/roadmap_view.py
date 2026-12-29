@@ -16,12 +16,13 @@ import yaml
 
 from .. import org as ORG
 from .. import specs as SP
-from ..identity import idea_heads
+from ..identity import file_idea_heads
 from ..rules import INTERNAL_PROJECT, project_shown
 from ..spec_children import OtherRepos
 from ..spec_links import link_value, split_ref
 from ..spec_scope import campaign_spec_path, idea_namespace, idea_project, owns_idea
-from ..specmeta import DECIDED_CHILD, epic_tally, open_remainders, sections, split_frontmatter
+from ..specmeta import (
+    DECIDED_CHILD, epic_tally, open_remainders, read_spec, sections, split_frontmatter)
 from . import followups as FU
 from . import forecast as FC
 from . import forecast_log as FLOG
@@ -115,14 +116,20 @@ def _salvage(path: Path, text: str) -> dict:
 
 
 def _read_spec(path: Path) -> tuple[dict, str]:
-    """One spec file's `(front matter, body)`; a finished spec carries only the fields
-    `_closed_fields` reads, one that does not parse what `_salvage` finds."""
+    """One spec file's `(front matter, body)`, from the file index while it is unchanged
+    (SPEC-0697). One that does not parse carries the fields `_closed_fields` reads when it is
+    finished, else what `_salvage` finds."""
+    try:
+        fm, body = read_spec(path)
+        if isinstance(fm, dict) and fm.get("id"):
+            return fm, body
+    except (OSError, ValueError, yaml.YAMLError, RecursionError, MemoryError):
+        pass
     text, body = "", ""
     try:
         text = path.read_text(encoding="utf-8")
         fm = _closed_fields(text)
-        if fm is None:
-            fm, body = split_frontmatter(text)
+        fm, body = (fm, text) if fm else split_frontmatter(text)
     except (OSError, ValueError, yaml.YAMLError, RecursionError, MemoryError):
         fm = None
     if not (isinstance(fm, dict) and fm.get("id")):
@@ -280,10 +287,9 @@ def _open_ideas(cfg) -> int | None:
             return None
     try:
         if path:
-            Path(os.path.expanduser(str(path))).read_text(encoding="utf-8")
+            file_idea_heads(os.path.expanduser(str(path)), states)      # can be read
         for source in ORG._iter_org_paths(cfg):
-            text = Path(source).read_text(encoding="utf-8")
-            count += sum(1 for t in idea_heads(text, states)
+            count += sum(1 for t in file_idea_heads(source, states)
                          if Q.idea_is_open(t) and project_shown(cfg, idea_project(t)))
     except (OSError, ValueError):
         return None
@@ -348,7 +354,7 @@ def add_row(cfg, spec_id: str) -> dict | None:
     if not fm or not _listed(spec_id, fm):
         return None
     listed = {spec_id: fm}
-    campaigns = store.list_campaigns(cfg, include_terminal=True)
+    campaigns = store.list_campaigns(cfg, include_terminal=True, slim=True)
     claims = _claims(listed)
     # another spec may claim the same idea, which only reading every spec tells
     if any(not st.get("spec_id") and _owner(st, listed, claims) for st in campaigns):
@@ -436,7 +442,7 @@ def _keys(rows: dict, live: dict, spec_keys: set) -> None:
 
 def _epic_title(cfg, specs_dir, specs: dict, project: str, epic_id: str) -> str | None:
     """The title of the epic `epic_id` of `project`; None when it cannot be read. A finished
-    epic of this repo was read without its title (`_closed_fields`), so that file is read in full."""
+    epic of this repo that does not parse may lack its title (`_closed_fields`)."""
     local = project == INTERNAL_PROJECT
     fm = specs.get(epic_id, ({},))[0] if local else {}
     if "title" not in fm and (epic_id in specs or not local):
@@ -627,14 +633,15 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
     specs = _read_specs(specs_dir, paths)
 
     def body_of(sid):
-        """A finished spec was read without its body; the whole file's `## ` sections serve."""
-        if specs[sid][1]:
-            return specs[sid][1]
+        """A spec that does not parse has no body; the whole file's `## ` sections serve."""
+        fm, body = specs[sid]
+        if not fm.get(UNREADABLE):
+            return body
         try:
             return paths[sid].read_text(encoding="utf-8")
         except (OSError, ValueError):
             return ""
-    campaigns = store.list_campaigns(cfg, include_terminal=True)
+    campaigns = store.list_campaigns(cfg, include_terminal=True, slim=True)
     rows, live, newest = _collect(cfg, specs_dir, specs, campaigns)
     if not project_shown(cfg, INTERNAL_PROJECT):    # SPEC-0861: only its rows with live work
         rows = {k: row for k, row in rows.items()

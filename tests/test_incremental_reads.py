@@ -1,17 +1,23 @@
 """SPEC-0697: the terminal campaign index and the incremental evidence caches."""
+import builtins
 import datetime as dt
+import io
 import json
+import os
 import re
 from pathlib import Path
 
 import pytest
+from test_dashboard_roadmap import seed_roadmap
 from test_forecast import at, camp, cfg, past, running, ts  # noqa: F401 - `cfg` is a fixture
 from test_gate_stats import _cfg, _gate
 
+from nightwright import fileindex, specmeta
 from nightwright.agentic import forecast as FC
 from nightwright.agentic import gate_stats as GS
 from nightwright.agentic import history as H
 from nightwright.agentic import queue as Q
+from nightwright.agentic import roadmap_view as RV
 from nightwright.agentic import store as S
 from nightwright.agentic import waits as WT
 
@@ -70,7 +76,7 @@ def test_an_indexed_terminal_campaign_is_not_parsed(cached, monkeypatch):
 def test_a_lost_damaged_or_stale_index_gives_the_same_listing(cached):
     past(cached, "done"), running(cached, "live")
     first = listings(cached)
-    (index,) = reads(cached).glob("terminal-index-v1-*.json")
+    (index,) = reads(cached).glob("terminal-index-v2-*.json")
     for damage in ("{", "[]", '{"done": [1]}', None):
         index.unlink() if damage is None else index.write_text(damage)
         fresh()
@@ -261,3 +267,127 @@ def test_an_idea_lookup_parses_only_that_ideas_terminal_campaigns(cached, monkey
     got = S.list_campaigns(cached, include_terminal=True, idea_id="idea-2")
     assert [r["id"] for r in got] == ["idea2"]
     assert [Path(a[0]).parent.name for a in parsed] == ["idea2"]
+
+
+# ---- one view per command -------------------------------------------------------------------
+
+def test_a_view_scans_once_and_parses_only_the_campaigns_it_keeps(cached, monkeypatch):
+    past(cached, "done"), past(cached, "other", project="O"), running(cached, "live")
+    want = listings(cached)
+    fresh()
+    scans = counted(monkeypatch, S, "_entries")
+    parsed = counted(monkeypatch, S, "_load_state_cached")
+    with S.one_listing():
+        assert [r["id"] for r in S.list_campaigns(cached)] == ["live"]
+        assert [r["id"] for r in S.list_campaigns(cached, include_terminal=True, project="O")] \
+            == ["other"]
+        assert sorted(Path(a[0]).parent.name for a in parsed) == ["live", "other"]   # not "done"
+        assert listings(cached) == want
+    assert len(scans) == 1 and len(parsed) == 3
+
+
+def test_a_campaign_removed_during_a_view_is_left_out(cached):
+    past(cached, "done"), running(cached, "live")
+    S.list_campaigns(cached, include_terminal=True)
+    fresh()
+    with S.one_listing():
+        S.list_campaigns(cached)
+        (S.campaign_dir(cached, "done") / "state.json").unlink()
+        assert [r["id"] for r in S.list_campaigns(cached, include_terminal=True)] == ["live"]
+
+
+def test_passed_checks_come_from_the_index(cached, monkeypatch):
+    past(cached, "done", deferrals=[{"key": "k1", "idea_id": "IDEA-7", "passed": {"date": "d"}},
+                                    {"key": "k2", "idea_id": "IDEA-8"}])
+    running(cached, "live")
+    want = Q._passed_checks(cached)
+    assert list(want) == ["IDEA-7"] and "done k1" in want["IDEA-7"][0]
+    fresh()
+    parsed = counted(monkeypatch, S, "_load_state_cached")
+    assert Q._passed_checks(cached) == want
+    assert [Path(a[0]).parent.name for a in parsed] == ["live"]
+    st = S.read_state(cached, "done")
+    st["deferrals"][1]["passed"] = {"date": "d"}
+    S.write_state(cached, "done", st)
+    assert sorted(Q._passed_checks(cached)) == ["IDEA-7", "IDEA-8"]
+
+
+def test_a_queue_view_scans_once_whatever_waits(cached, monkeypatch):
+    for n in range(4):
+        camp(cached, f"w{n}", "QUEUED", after=[{"ref": f"IDEA-{n}", "kind": "idea"}])
+        past(cached, f"p{n}", kind="idea", idea={"id": f"IDEA-{n}"})
+    scans = counted(monkeypatch, S, "_entries")
+    Q.queue_payload(cached)
+    assert len(scans) == 1
+
+
+def test_an_exported_hint_finds_the_ideas_campaign(cached):
+    from nightwright.workflow import exported_hint
+    past(cached, "done", kind="idea", idea={"id": "IDEA-7"})
+    assert exported_hint(cached, "P-0001", "accepted", "IDEA-7") == "nw spec pull-status P-0001"
+    assert exported_hint(cached, "P-0001", "accepted", "IDEA-8").endswith("nw queue add P-0001")
+
+
+def test_a_slim_listing_leaves_out_only_the_reports_of_finished_campaigns(cached, monkeypatch):
+    bulky = {k: {"text": "x"} for k in S.BULKY}
+    past(cached, "done", **bulky), past(cached, "old"), running(cached, "live", **bulky)
+    full = S.list_campaigns(cached, include_terminal=True)
+    want = [{k: v for k, v in st.items() if st["id"] == "live" or k not in S.BULKY}
+            for st in full]
+    assert S.list_campaigns(cached, include_terminal=True, slim=True) == want
+    fresh()
+    parsed = counted(monkeypatch, S, "_load_state_cached")
+    assert S.list_campaigns(cached, include_terminal=True, slim=True) == want
+    assert [Path(a[0]).parent.name for a in parsed] == ["live"]
+    with S.one_listing():
+        assert S.list_campaigns(cached, include_terminal=True, slim=True) == want
+        assert S.list_campaigns(cached, include_terminal=True) == full     # still whole
+    with S.one_listing(hold_terminal=True):
+        assert S.list_campaigns(cached, include_terminal=True, slim=True) == full
+    (pack,) = reads(cached).glob("terminal-slim-v*.json")
+    for damage in ("{", '{"done": [1]}', None):
+        pack.unlink() if damage is None else pack.write_text(damage)
+        assert S.list_campaigns(cached, include_terminal=True, slim=True) == want
+    S.write_state(cached, "done", {**S.read_state(cached, "done"), "title": "changed"})
+    assert "changed" in [st.get("title")
+                         for st in S.list_campaigns(cached, include_terminal=True, slim=True)]
+
+
+def test_a_callers_own_campaigns_are_not_listed_again(cached, monkeypatch):
+    past(cached, "done", kind="idea", idea={"id": "IDEA-7"},
+         deferrals=[{"key": "k", "idea_id": "IDEA-8", "passed": {"date": "d"}}])
+    own = S.list_campaigns(cached, include_terminal=True)
+    scans = counted(monkeypatch, S, "_entries")
+    with Q.read_once(memo={"reuse parsed": True,
+                           ("campaigns", str(S.campaigns_dir(cached))): own}):
+        assert Q._campaigns(cached, spec_id=own[0]["spec_id"]) == own
+        assert list(Q._passed_checks(cached)) == ["IDEA-8"]
+    assert scans == []
+
+
+def test_a_second_roadmap_build_opens_no_spec_or_ideas_file(tmp_path, monkeypatch):
+    """SPEC-0697: a new process on unchanged files takes them from the index."""
+    cfg = seed_roadmap(tmp_path)["cfg"]
+    org = tmp_path / "some-ideas.org"
+    org.write_text("* IDEA one\n:PROPERTIES:\n:ID: IDEA-1\n:END:\n")
+    cfg.update(org_ideas_file=str(org), org_files=[str(org)],
+               org_idea_keywords=["IDEA", "|", "DONE"])
+    specs = sorted(Path(cfg["specs_dir"]).glob("[0-9]*.md"))
+    for path in [org, *specs]:                          # old enough to be kept
+        os.utime(path, (1_700_000_000, 1_700_000_000))
+    fileindex.use(tmp_path / "index")                   # conftest turns it off again
+    first = RV.build(cfg)
+    assert first["summary"]["ideas"] == 1
+    fileindex.flush()
+    specmeta._SPECS.clear()
+    Q._TITLE_CACHE.clear()
+    opened, real = [], io.open
+
+    def spy(file, *a, **k):
+        opened.append(str(file))
+        return real(file, *a, **k)
+    monkeypatch.setattr(io, "open", spy)
+    monkeypatch.setattr(builtins, "open", spy)
+    again = RV.build(cfg)
+    assert again["sections"] == first["sections"] and again["summary"] == first["summary"]
+    assert not {str(p) for p in [org, *specs]} & set(opened)

@@ -25,6 +25,7 @@ from .render import err_console
 from .history import read_history
 from .ingest import load_all_streams
 from .org import filter_tasks, join_time, load_tasks
+from .rowtable import RowTable
 from .rules import load_mappings, load_overrides, resolve_facets, set_facets
 from .topics import JIRA_RE, RepoResolver
 from .workflow import exported_spec_open, first_step, one_other_repos
@@ -32,8 +33,8 @@ from .workflow import exported_spec_open, first_step, one_other_repos
 
 def _dump_json(payload):
     """Stdout JSON for agent --json paths (SPEC-0026)."""
-    json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
-    sys.stdout.write("\n")
+    # `dumps` uses the C encoder, `dump` does not (SPEC-0697)
+    sys.stdout.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 
 
 def idea_row(cfg, task, *, with_next=True) -> dict:
@@ -1419,7 +1420,7 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
         keys = ("id", "state") + optional + tail
     widths, budget = _idea_table_widths(prows, keys)
 
-    t = Table(box=box.SIMPLE_HEAVY, header_style="dim", pad_edge=False)
+    t = RowTable(box=box.SIMPLE_HEAVY, header_style="dim", pad_edge=False)
     for k in keys:
         t.add_column(k, no_wrap=True, min_width=widths[k])
     t.add_column("idea", no_wrap=True, overflow="ellipsis")
@@ -1501,7 +1502,7 @@ def next_ideas(cfg, *, all_done=False, as_json=False, plain=False, state=None, k
     keys = ("id", "state", "kind", "next")
     widths, budget = _idea_table_widths(prows, keys)
 
-    t = Table(box=box.SIMPLE_HEAVY, header_style="dim", pad_edge=False)
+    t = RowTable(box=box.SIMPLE_HEAVY, header_style="dim", pad_edge=False)
     for k in keys:
         t.add_column(k, no_wrap=True, min_width=widths[k],
                      style="cyan" if k == "next" else None)

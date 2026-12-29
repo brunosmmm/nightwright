@@ -142,10 +142,13 @@ def test_serving_writes_nothing(s):
 
 
 def counted_loads(monkeypatch):
-    """The spec files `queue._load_frontmatter_text` parses, by name."""
-    seen, real = [], Q._load_frontmatter_text
-    monkeypatch.setattr(Q, "_load_frontmatter_text",
-                        lambda path: seen.append(Path(path).name) or real(path))
+    """The spec files whose front matter the queue reads, kept or not, by name."""
+    seen = []
+    for name in ("_load_frontmatter_text", "_indexed_frontmatter"):
+        def read(path, *rest, real=getattr(Q, name)):
+            seen.append(Path(path).name)
+            return real(path, *rest)
+        monkeypatch.setattr(Q, name, read)
     return seen
 
 
@@ -196,8 +199,8 @@ def test_the_view_campaign_list_filters_as_the_store_does(tmp_path, project, spe
 
 def test_campaign_listings_do_not_grow_with_the_waiting_rows(tmp_path, monkeypatch):
     """SPEC-0663: one listing per view for the rows that wait `after` a spec."""
-    listings, real = [], S.list_campaigns
-    monkeypatch.setattr(S, "list_campaigns",
+    listings, real = [], S._entries
+    monkeypatch.setattr(S, "_entries",
                         lambda *a, **k: listings.append(1) or real(*a, **k))
     counts = []
     for waiting in (1, 10):
@@ -216,7 +219,7 @@ def test_campaign_listings_do_not_grow_with_the_waiting_rows(tmp_path, monkeypat
         counts.append(len(listings))
         assert rows(doc)[f"SPEC-{959 + waiting:04d}"]["needs"] == ["SPEC-0931"]
         assert doc == RV._build(cfg)                    # outside a view: every lookup lists
-    assert counts[0] == counts[1], counts
+    assert counts == [1, 1]
 
 
 def viewed(path):
@@ -228,9 +231,9 @@ def test_a_failed_read_is_not_kept(tmp_path, monkeypatch):
     """SPEC-0663: a passing fault moves no signature, so the next view reads the file again."""
     spec = tmp_path / "0001-a.md"
     spec.write_text("---\nstatus: draft\n---\n")
-    real, faults = Q._load_frontmatter_text, [None]
-    monkeypatch.setattr(Q, "_load_frontmatter_text",
-                        lambda path: faults.pop() if faults else real(path))
+    real, faults = Q._indexed_frontmatter, [None]
+    monkeypatch.setattr(Q, "_indexed_frontmatter",
+                        lambda *a: faults.pop() if faults else real(*a))
     assert viewed(spec) is None
     assert viewed(spec) == {"status": "draft"}
 

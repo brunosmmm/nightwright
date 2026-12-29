@@ -256,9 +256,9 @@ def exported_hint(cfg, spec_id: str, status: str, idea_id: str | None = None) ->
     count."""
     from .agentic import store
 
-    mine = [c for c in store.list_campaigns(cfg, include_terminal=True)
-            if c.get("state") != "ABANDONED"
-            and (c.get("spec_id") == spec_id or (idea_id and c.get("idea_id") == idea_id))]
+    mine = [k for k in store.listing_keys(cfg)
+            if k["state"] != "ABANDONED"
+            and (k["spec_id"] == spec_id or (idea_id and k["idea_id"] == idea_id))]
     if any(c.get("state") not in store.TERMINAL_STATES for c in mine):
         return "nw queue watch"
     if mine:
@@ -327,7 +327,7 @@ def first_step(cfg) -> dict | None:
         return _first("project", "Register a project", "nw projects add NAME --repo PATH --yes",
                       "nw projects init NAME --yes")
     if any(project_shown(cfg, c.get("project") or INTERNAL_PROJECT)
-           for c in store.list_campaigns(cfg, include_terminal=True)):
+           for c in store.listing_keys(cfg)):
         return None
     found = {p: _repo_and_config(cfg, p) for p in shown}
     if not any(config for _, config in found.values()):

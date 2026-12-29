@@ -472,10 +472,10 @@ def test_one_build_loads_the_ideas_and_each_dependency_file_once(cfg, tmp_path, 
     spec(cfg, 1, "superseded", superseded_by=S(2)), spec(cfg, 2)
     spec(cfg, 3, deps=(1,)), spec(cfg, 4, deps=(1,))
     loads, reads = [], []
-    real_load, real_read = ORG.load_tasks, Q._load_frontmatter_text
+    real_load, real_read = ORG.load_tasks, Q._indexed_frontmatter
     monkeypatch.setattr(ORG, "load_tasks", lambda c: loads.append(1) or real_load(c))
-    monkeypatch.setattr(Q, "_load_frontmatter_text",
-                        lambda p: reads.append(str(p)) or real_read(p))
+    monkeypatch.setattr(Q, "_indexed_frontmatter",
+                        lambda p, info: reads.append(str(p)) or real_read(p, info))
     rows = by_id(RV.build(cfg))
     assert rows["IDEA-1"]["blocked_by"] == [] and rows[S(3)]["also_needs"] == [S(1)]
     assert len(loads) == 1

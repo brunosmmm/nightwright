@@ -2,7 +2,7 @@
 id: SPEC-0696
 title: "Ideas and specs commands read each spec and org file once"
 short_title: "One read per spec and org file"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 source_idea: none
@@ -93,9 +93,14 @@ file name; Python 3.12 keeps working.
 - **Tag pattern:** `_split_tag_cookie` (SPEC-0687) already covers both call sites; the orgparse
   wrappers are now installed only where the attribute exists.
 - **Org cache:** `<path sha256>.<stamp sha256, 12 hex>.json`, three versions per org file.
-- **Not covered:** `identity.link_map` (work names, SPEC-0682), used by the `next` and `ideas`
-  tables, has its own reader and disk cache and is outside this spec's files. Without libyaml a
-  rebuild took about 20 s of a profiled `next`.
+- **`identity.link_map`** (work names, SPEC-0682), used by the `next` and `ideas` tables, reads specs
+  through `read_spec` too. Its index lists only live campaigns, and `next` finds the campaigns of an
+  idea by the filter keys of the listing, not by parsing every campaign.
+- **Tables:** `rowtable.RowTable` writes the plain rows of the `next` and `ideas` tables itself and
+  leaves anything else to Rich.
+- **Checked 2026-12-29** on the real data with a counter on every file open: a repeated `hub`, `next`
+  or `ideas` parses no spec and opens no spec file twice. CPU seconds before and after that change:
+  `next` 1.84 and 1.17, `ideas` 1.44 and 0.79.
 
 CPU seconds (user + sys) on real data, installed Python with libyaml, against the base that already
 has SPEC-0687; one run each on a busy machine:
@@ -120,10 +125,8 @@ and the `ideas` table identical apart from relative ages; `hub --json` differed 
 
 ## Acceptance criteria
 
-- [ ] `hub`, `next` and `ideas` parse each spec file at most once and list the specs directory once,
-      whatever the number of epics. (True for `hub`, every `--json` output and the spec repository;
-      the `next` and `ideas` tables still read specs a second time through `identity.link_map`
-      when its disk cache is stale, see As shipped.)
+- [x] `hub`, `next` and `ideas` parse each spec file at most once and list the specs directory once,
+      whatever the number of epics.
 - [x] A changed, added or removed spec is seen by a long-lived process on the next call.
 - [x] `reconcile_ideas` runs once per `hub` / `next`.
 - [x] Each org file is read at most once per command by the summary and question-count walk.
@@ -153,11 +156,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
-- [ ] No regressions.
+- [x] No regressions.
 - [x] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated.
+- [x] `docs/LEDGER.md` updated.
 
 ## Open questions
 

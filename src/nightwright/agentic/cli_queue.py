@@ -7,6 +7,7 @@ with `--yes`; `--json` emits `{"schema": "nightwright.queue.<x>.v1", …plan, "w
 `ValueError`s become `click.ClickException`s."""
 from __future__ import annotations
 
+import functools
 import json
 import os
 import shlex
@@ -51,6 +52,16 @@ from . import store
 from .gitops import GitError
 
 _NOT_WRITTEN = "[yellow]not written — re-run with --yes to commit[/]"
+
+
+def _one_view(command):
+    """A read-only command as one view (SPEC-0697): campaigns, ideas and specs are read once. Not
+    for a command that writes: the states are shared."""
+    @functools.wraps(command)
+    def run(*args, **kwargs):
+        with Q.read_once(reuse_parsed=True):
+            return command(*args, **kwargs)
+    return run
 
 
 def _actor(cfg, by) -> str:
@@ -2084,6 +2095,7 @@ def attach(queue_group):
                        "(SPEC-0530; dials no host)")
     @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.v1 JSON")
     @click.pass_obj
+    @_one_view
     def queue_list(cfg, include_terminal, project, state, all_hosts, as_json):
         """What is in flight, in which state, at what cost — plus the lease and the slots."""
         payload = Q.queue_payload(cfg, include_terminal=include_terminal, project=project,
@@ -2116,7 +2128,8 @@ def attach(queue_group):
     @click.pass_obj
     def queue_backlog(cfg, as_json):
         """The inactive backlog in admission order: priority, then age; what each item waits on."""
-        items = Q.backlog_view(cfg)
+        with Q.read_once(reuse_parsed=True):
+            items = Q.backlog_view(cfg)
         if as_json:
             _dump_json({"schema": "nw.queue.backlog.v1",
                         "items": I.with_identity(cfg, items)})
@@ -2132,6 +2145,7 @@ def attach(queue_group):
     @click.option("--all", "include_terminal", is_flag=True, help="include terminal campaigns")
     @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.graph.v1 JSON")
     @click.pass_obj
+    @_one_view
     def queue_graph(cfg, project, include_terminal, as_json):
         """The queue as a dependency tree (SPEC-0356): dependents under their dependencies, a
         stub for every dependency without a campaign, cycles listed apart. Read-only."""
@@ -2153,6 +2167,7 @@ def attach(queue_group):
     @click.option("--json", "as_json", is_flag=True,
                   help="emit nw.dashboard.roadmap.v1 JSON")
     @click.pass_obj
+    @_one_view
     def queue_roadmap(cfg, as_json):
         """Every unfinished spec and live campaign (SPEC-0632), grouped by what can start and
         what blocks it, waiting rows under their blocker. Read-only."""
@@ -2187,6 +2202,7 @@ def attach(queue_group):
     @click.option("--json", "as_json", is_flag=True,
                   help="emit nw.forecast.v1 (with --accuracy, nw.forecast.accuracy.v1) JSON")
     @click.pass_obj
+    @_one_view
     def queue_forecast(cfg, project, accuracy, as_json):
         """When each queued and running campaign is expected to land (SPEC-0671). Read-only."""
         if project and not store.list_campaigns(cfg, include_terminal=True, project=project):
