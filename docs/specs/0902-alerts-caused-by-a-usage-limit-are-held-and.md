@@ -32,7 +32,8 @@ conductor only to check that the runner also took the new code.
 
 **Non-goals**
 - Moving any merge, waiver, cap, abandon, resume or restart decision.
-- Changing which events are raised or what `nw queue events` lists.
+- Changing which existing events are raised or what `nw queue events` lists for them. The one new event is
+  `runner_behind`.
 - Changing what a steward's follower receives, or the dashboard.
 - Re-arming the conductor's watch after a `code_changed` exit: only the session can do that.
 
@@ -45,7 +46,7 @@ true after the limit.
 The runner applies the routine case of two decision-table rows: it records the reconcile after a merge when its own
 reconcile was clean, and it confirms its own restart onto new code. Both are recorded with `by: queue` (the runner's
 name in the decision log). A follower restart that changes no skill no longer wakes the conductor. A runner that stays
-on old code raises a new `runner_behind` event.
+on old code, and not on purpose, raises a new `runner_behind` event.
 
 ```nw-picture
 part: Queue
@@ -59,7 +60,7 @@ pictures:
       - {at: Follower, says: "if a usage limit caused an alert, holds it", mark: new}
       - {from: Follower, to: Conductor, says: "in the next digest, one line with the reset", mark: new}
       - {at: Follower, says: "if its restart changed no skill, stays quiet", mark: changed}
-      - {from: Follower, to: Conductor, says: "if the runner stays on old code, wakes it", mark: new}
+      - {from: Follower, to: Conductor, says: "if the runner is stuck on old code, wakes it", mark: new}
 ```
 
 ## Design
@@ -88,13 +89,21 @@ None, so the alert is delivered.
 
 Only for the reader `conductor` with the quiet stream on (`quiet.py`):
 
-- `campaign_silent` and `state_stuck` with a `limit_hold` are held. Their `Digest.watches` entry is kept without waking
-  while the hold lasts, as for a red-held campaign (SPEC-0832), and its bound counts from the first poll after the hold.
-  A campaign still silent then wakes the conductor.
+- `campaign_silent` and `state_stuck` with a `limit_hold` are held. `Digest.track_watch` keeps the event marked
+  `limit_held`, on a replay pass too, whatever its age.
+- A limit-held watch has its own release rule in `watch_wakes`. It is kept, marked `limit_held`, while `limit_hold` is
+  not None. Its bound then counts from the first poll after the hold. When the bound has passed it wakes, whether or
+  not `_silent_hold` or `_alive` holds (an idle campaign wakes too), if the campaign is still in the event's
+  `data.state` and its ledger has no newer entry, `wait` records aside, since the hold ended; otherwise it is dropped.
+  `wait` records do not count because the runner writes one when the cause of waiting changes. A new limit hold
+  before the bound passes starts this again. The red-held rule (SPEC-0832) applies first and keeps the mark. Watches
+  without the mark follow the rules of today.
 - `order_late` with reason `usage_limit` whose recorded period still holds is held. Other reasons (a human question, a
   red main, a gate slot) wake as before.
-- `ping_digest` leaves limit-held campaigns out of `stuck`, and limit-held latenesses out of `late_orders`. No
-  `nw order act` is recorded for them, so a lateness that outlives the limit is listed again by a later ping.
+- `ping_digest` and the recorded `conductor_ping` are unchanged. For the conductor with the quiet stream on,
+  `quiet.ping_fingerprint` does not count a `stuck` campaign with a `limit_hold`, nor a `late_orders` item with reason
+  `usage_limit` whose period still holds (`_ping_fp` passes both in from its context). The digest's `ping_items` leave
+  them out in the same way. A ping with no other item is therefore held. No `nw order act` is recorded for them.
 
 `Digest` gains `usage_limit`: one entry per backend, `{backend, until, campaigns, alerts}`, with each campaign id once
 and `alerts` the number of held alerts. A newer reset time replaces the older one. The `conductor_digest` line carries
@@ -109,6 +118,9 @@ finding and was not skipped:
 `decisions.record(kind="reconcile", rule="conductor_digest.reconcile", by="queue", campaign=cid, …)`. A campaign with no
 spec (a merge campaign, a split) gets no record. A failed record is journalled and never changes the close.
 
+The runner's two records (this one and the new-code confirmation below) are not an answer to a dispatch:
+`decisions.open_dispatches` ignores records by `queue` whose rule is `code_changed` or `conductor_digest.reconcile`.
+
 The `conductor_digest` data gains `reconciled`: the ids in `merged` that have such a record. The conductor runs
 `nw spec reconcile --apply` only when some id in `merged` is not in it. The line per merge to the human is unchanged.
 
@@ -121,10 +133,20 @@ The `conductor_digest` data gains `reconciled`: the ids in `merged` that have su
   when `skills_changed` is empty and `diff_failed` is not set. It records the delivery as `hold` and restarts as
   before. `code_changed` (exit) and a reload that changes skills print as before.
 - **`runner_behind`.** A new event (`running_sha`, `head_sha`, `behind_s`), raised by `events.sync` once per
-  `head_sha`. All must hold: the runner's lease is held and not stale, it is not draining, `src/nightwright/agentic/`
-  differs between its `code_sha` and the checkout's HEAD, and this has lasted more than 600 seconds since it was first
-  seen with that HEAD. A drain stays the business of `runner_draining`. It wakes the conductor, and its row is the old
-  restart step: `nw queue stop --yes`, then `nw queue run --detach` (`stop` refuses inside the close guard).
+  `running_sha` (the lease's `code_sha`, else the last `start` row's). All must hold: the runner's lease is held and
+  not stale, it re-execs, it is not draining or deferring, `src/nightwright/agentic/` differs between `running_sha` and
+  the checkout's HEAD, and this has lasted more than 600 seconds since `src/nightwright/agentic/` was first seen to
+  differ from that `running_sha`. Later HEAD moves do not restart the clock. A failed diff counts as no difference.
+  The projector state keeps the first-seen time and the `running_sha` already reported.
+  - It is not raised while the runner defers its re-exec because the user config is invalid (`reexec_deferred`,
+    SPEC-0226). The runner sets the lease key `reexec_deferred` where it journals that, and clears it once the config
+    is valid again.
+  - It is not raised for a runner that does not re-exec (`--no-reexec`, `--once`). The runner writes the lease key
+    `reexec` (true or false) at `start`, and only a lease with `reexec: true` can raise the event.
+  - A drain stays the business of `runner_draining`. The clock is dropped while the runner drains or defers.
+  - It is a runner health type like `runner_draining` in `cli_scope.py` (`HEALTH_TYPES` and `NEVER_IN_CAMPAIGN`), so
+    every project's `nw queue events` view lists it. A steward's follower (`nw mailbox follow`) receives only mail, so
+    it does not receive it. In `quiet.py` it wakes the conductor.
 
 ### Decision table (`skills/nw-conduct/SKILL.md`)
 
@@ -132,7 +154,9 @@ The `conductor_digest` data gains `reconciled`: the ids in `merged` that have su
   Remove the runner check from both rows; the runner records it.
 - `conductor_digest`: reconcile only for merges missing from `reconciled`. A merge that changed `.nw/project.yaml`
   keeps its re-exec check, written out in this row. `usage_limit` entries need no action and no report.
-- New row `runner_behind`.
+- New row `runner_behind`: read `nw queue runner-log --tail 3` first. If it shows a deferred or refused re-exec, do
+  not stop the runner; escalate with the reason. Else `nw queue stop --yes`, then `nw queue run --detach` (`stop`
+  refuses inside the close guard).
 
 ## Alternatives considered
 
@@ -148,29 +172,36 @@ The `conductor_digest` data gains `reconciled`: the ids in `merged` that have su
       `usage_limit`) events do not wake the conductor's follower.
 - [ ] AC2: The next delivered digest has one `usage_limit` entry per backend with the reset time, the campaign ids and
       the number of alerts, and a digest holding only such entries is not delivered.
-- [ ] AC3: After the limit ends, a campaign still silent or stuck past the watch bound wakes the conductor, and an
-      order part still late without an action is listed in a ping's `late_orders`.
+- [ ] AC3: After the limit ends, a campaign still silent or stuck past the watch bound wakes the conductor, also an
+      idle one that is not in flight, and an order part still late without an action counts again in a ping and can
+      wake the conductor.
 - [ ] AC4: An alert of a campaign with no holding limit, an `order_late` with another reason, and every alert with the
-      quiet stream off or for another reader are delivered as before.
+      quiet stream off or for another reader are delivered as before. The recorded `conductor_ping` is unchanged.
 - [ ] AC5: A clean reconcile at a merge leaves a decision record `conductor_digest.reconcile` by `queue`, and the digest
       lists the campaign in `reconciled`. A reconcile that failed, was skipped or added a `minor` finding leaves neither.
+      The record is no answer to a dispatch, and an open `dispatch` stays open.
 - [ ] AC6: A runner start on changed `src/nightwright/agentic/` code leaves a `code_changed` record by `queue`; a start
-      on the same code leaves none.
+      on the same code leaves none. The record is no answer to a dispatch, and an open `dispatch` stays open.
 - [ ] AC7: A conductor follower reload that changes no skill prints nothing. A reload that changes a skill, or with a
       failed diff, and a `code_changed` exit print as before.
-- [ ] AC8: `runner_behind` is raised once when a running, not draining runner has stayed on old code for over 600
-      seconds, and not otherwise.
+- [ ] AC8: `runner_behind` is raised once per `running_sha` when a running, re-executing runner that is neither
+      draining nor deferring has stayed on old code for over 600 seconds, also when HEAD moves in between. It is not
+      raised for a deferred re-exec, a runner that does not re-exec, a drain or a stale lease.
 - [ ] AC9: The `nw-conduct` decision table matches the design above, including a `runner_behind` row.
 
 ## Test plan
 
 - **Automated tests:**
   - `tests/test_limit_held_alerts.py` (new, `pytestmark = pytest.mark.fast`): with a recorded period and wait, holding
-    of the three event types, the ping's omissions, the digest entry and its text form, no delivery of a limit-only
-    digest, the return of alerts after the period ends (injected clock), and the unchanged cases (AC1 to AC4).
+    of the three event types, the ping fingerprint and `ping_items` leaving held items out while the recorded ping
+    keeps them, the digest entry and its text form, no delivery of a limit-only digest, the return of alerts after the
+    period ends (injected clock), and the unchanged cases (AC1 to AC4). One case is an idle campaign (not in flight,
+    no live process) that wakes after the period ends; one has a newer ledger entry and is dropped.
   - `tests/test_runner_rows.py` (new, `pytestmark = pytest.mark.fast`): reconcile record and `reconciled` for clean,
-    failed, skipped, minor-finding and no-spec closes; the start record for changed and unchanged code; `runner_behind`
-    for old code, drain, stale lease, short age and repeat (AC5, AC6, AC8).
+    failed, skipped, minor-finding and no-spec closes; the start record for changed and unchanged code; an open
+    `dispatch` (with and without a campaign) that stays open after either record; `runner_behind` for old code, a HEAD
+    that keeps moving within 600 seconds, drain, deferred re-exec, `reexec: false`, stale lease, short age and repeat
+    (AC5, AC6, AC8).
   - `tests/test_events_follow_reload_e2e.py` (extend): silent reload, and printed lines for a skill change and a
     `code_changed` exit (AC7). Existing assertions that expect a `code_reloaded` line for a conductor follower are
     updated to the new behavior.
@@ -178,12 +209,14 @@ The `conductor_digest` data gains `reconciled`: the ids in `merged` that have su
     `usage_limit` (AC9).
   - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none.
-- **Regression guard:** `tests/test_agentic_quiet.py`, `tests/test_order_late.py` and `tests/test_agentic_events.py`
-  pass, and the project's gates pass.
+- **Regression guard:** `tests/test_agentic_quiet.py`, `tests/test_order_late.py`, `tests/test_agentic_events.py`
+  and `tests/test_agentic_event_scope.py` pass, and the project's gates pass.
 
 ## Rollout / migration
 
-No data moves. A digest file without `usage_limit` reads as empty. The first runner start after the merge records a
+No data moves. A digest file without `usage_limit` reads as empty. A runner started before this work has no `reexec`
+lease key, so it raises no `runner_behind`; the conductor confirms by hand, this once, that it took the merged code
+(`nw queue runner-log --tail 3`). The first runner start after the merge records a
 confirmation if the agentic code changed, and a follower on the old code prints its last `code_reloaded` line. A
 conductor re-reads `nw-conduct` on the reload, because this work changes a skill.
 
