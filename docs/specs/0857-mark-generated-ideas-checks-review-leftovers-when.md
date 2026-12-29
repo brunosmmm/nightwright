@@ -267,7 +267,7 @@ The merge restarts the runner, and its start runs the backfill. A host without a
 
 ## Split remainders
 
-- Listings keep generated ideas apart, and RESEARCHED ideas are not Open — `nw ideas` and `nw next`
+- IDEA-2148 — Listings keep generated ideas apart, and RESEARCHED ideas are not Open — `nw ideas` and `nw next`
   leave each generated class out unless its flag (`--checks`, `--failed-checks`, `--leftovers`) or
   `--all` is given, in the table, `--tree`, `--json` and counts, with a last line that says how many
   were left out; `nw ideas --query` searches all. JSON idea rows, `nw queue unqueued` idea rows and
