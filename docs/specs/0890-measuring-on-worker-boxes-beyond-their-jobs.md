@@ -287,7 +287,7 @@ enables lingering, which `nw workers check` points out.
 
 ## Split remainders
 
-- Samples of an idle worker box — machine samples of a worker box while no nw job runs on it, such as load from other users of the box; this spec samples a worker only during its jobs. (needs: this)
+- IDEA-2253 — Samples of an idle worker box — machine samples of a worker box while no nw job runs on it, such as load from other users of the box; this spec samples a worker only during its jobs. (needs: this)
 
 ## Post-merge checks
 
