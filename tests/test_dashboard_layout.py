@@ -23,7 +23,7 @@ from waits import WAIT_S
 pytestmark = pytest.mark.fast
 
 STATIC = Path(__file__).resolve().parent.parent / "src/nightwright/agentic/dashboard/static"
-SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "pictures.js", "map_view.js", "ideas_reader.js", "ideas.js", "system.js", "app.js")
+SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "pictures.js", "map_view.js", "ideas_reader.js", "ideas.js", "system.js", "story.js", "app.js")
 MEASURE = """
 setTimeout(function () {
   var box = function (e) {
@@ -82,11 +82,12 @@ setTimeout(function () {
 """
 
 
-def page(snapshot, measure_js=MEASURE, stored=None, drill=None, road=None, idea=None):
+def page(snapshot, measure_js=MEASURE, stored=None, drill=None, road=None, idea=None, story=None):
     """index.html with its stylesheet and scripts inlined, and `snapshot` behind `fetch`.
     `stored` is the theme in `localStorage` before theme.js runs; `drill` answers a campaign;
     `road` answers the roadmap, and the page opens on it; `idea` is the (list, detail) of one
-    idea, and the page opens on it."""
+    idea, and the page opens on it; `story` is (address, GET /api/story answers in turn, the last
+    one repeated, None fails; ms a write takes; its status), and every request is kept in order."""
     doc = (STATIC / "index.html").read_text(encoding="utf-8")
     doc = re.sub(r'<script src="[^"]*" defer></script>\n', "", doc)
     theme = (STATIC / "theme.js").read_text(encoding="utf-8")
@@ -114,6 +115,28 @@ def page(snapshot, measure_js=MEASURE, stored=None, drill=None, road=None, idea=
                  "if (u.indexOf('/api/ideas') < 0) return rest(url);"
                  f"return new Response(u.indexOf('/api/ideas/') < 0 ? {listing} : {detail}, "
                  "{ status: 200, headers: { etag: 'i' } }); };")
+    if story is not None:
+        address, answers, delay, status = story
+        data_, answers_ = (json.dumps(d).replace("</", "<\\/") for d in (snapshot, answers))
+        stub += (f"location.hash = {json.dumps(address)}; window.__snap = {data_};"
+                 f"window.__docs = {answers_}; window.__log = []; window.__notes = [];"
+                 "new MutationObserver(function () { var h = document.getElementById('story');"
+                 "var t = h && h.textContent || ''; if (/could be written|being written/.test(t))"
+                 "window.__notes.push([window.__log.filter(function (e) { return e.url === '/api/story'; }).length, t]);"
+                 "}).observe(document.documentElement, { childList: true, subtree: true, characterData: true });"
+                 "var before = window.fetch; window.fetch = async function (url, o) { var u = String(url);"
+                 "window.__log.push({ m: o && o.method || 'GET', url: u, body: o && o.body || null,"
+                 " csrf: o && o.headers && o.headers['X-NW-CSRF'] || null,"
+                 " at: Math.round(performance.now()) });"
+                 "if (u === '/api/story/write') { await new Promise(function (r) { setTimeout(r, "
+                 f"{delay}); }}); return new Response('{{\"ok\": true, \"reason\": \"bad_csrf\"}}', {{ status: {status} }}); }}"
+                 "if (u === '/') return new Response('<meta name=\"nw-csrf\" content=\"fresh\">');"
+                 "if (u === '/api/story') { var d = window.__docs.length > 1 ? window.__docs.shift() : window.__docs[0];"
+                 "if (d && d._wait) await new Promise(function (r) { setTimeout(r, d._wait); });"
+                 "return new Response(JSON.stringify(d || {}), { status: d ? 200 : 500 }); }"
+                 "if (u !== '/api/snapshot') return before(url);"
+                 "return new Response(JSON.stringify(window.__snap), { status: 200,"
+                 " headers: { etag: String(window.__snap.rev) } }); };")
     sources = [stub, *((STATIC / n).read_text(encoding="utf-8") for n in SCRIPTS), measure_js]
     scripts = "".join(f"<script>{s}</script>\n" for s in sources)
     head, _, tail = doc.rpartition("</body>")
@@ -137,7 +160,7 @@ def document(tmp_path_factory):
     return out
 
 
-def measure(document, width, scheme=None, scrollbars=False):
+def measure(document, width, scheme=None, scrollbars=False, budget=5000):
     binary = chromium()
     if not binary:
         pytest.skip("no headless Chromium on this box")
@@ -146,7 +169,7 @@ def measure(document, width, scheme=None, scrollbars=False):
         [binary, "--headless", "--no-sandbox", "--disable-gpu",
          *([] if scrollbars else ["--hide-scrollbars"]),
          f"--user-data-dir={profile}", f"--window-size={width},900",
-         "--virtual-time-budget=5000", "--dump-dom", document.as_uri()],
+         f"--virtual-time-budget={budget}", "--dump-dom", document.as_uri()],
         capture_output=True, text=True, timeout=WAIT_S * 6, check=True).stdout
     found = re.search(r'<pre id="layout">(.*?)</pre>', dom, re.S)
     assert found, dom[-2000:]
@@ -2599,3 +2622,434 @@ def test_suggested_work_rows_fit(header_snapshot, tmp_path, width, height):
         assert seen["rows"] >= 1, seen
         if seen["rows"] < 5:
             assert f"{5 - seen['rows']} more" in seen["more"], seen
+
+
+# ---- SPEC-0973: the story page ------------------------------------------------------------------
+
+STORY_JS = """
+var out = {};
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+function $(s) { return document.querySelector(s); }
+function all(s) { return Array.from(document.querySelectorAll(s)); }
+function texts(s) { return all(s).map(function (n) { return n.textContent; }); }
+function shown(s) { var n = $(s); return !!n && n.getClientRects().length > 0; }
+function byText(s, t) { return all(s).filter(function (n) { return n.textContent.indexOf(t) >= 0; })[0]; }
+function box(s) { var r = $(s).getBoundingClientRect();
+  return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width }; }
+function rects() { return all("#story rect.st-mk").map(function (n) { return n.getAttribute("class"); }); }
+function log() { return window.__log.filter(function (e) { return e.url.indexOf("/api/story") === 0; }); }
+async function go(hash) { location.hash = hash; await sleep(100); }
+(async function () {
+  await sleep(500);
+  %s
+  var p = document.body.appendChild(document.createElement("pre"));
+  p.id = "layout";
+  p.textContent = JSON.stringify(out);
+  if (window.parent !== window) window.parent.postMessage(p.textContent, "*");
+})();
+"""
+
+
+def item(n, at, **kw):
+    return {"id": f"i{n}", "name": f"IDEA-{n} / SPEC-{n}", "merged_at": at, "title": f"Title {n}",
+            "summarized": True, "before": f"old {n}", "now": f"now {n}", "trouble": "", **kw}
+
+
+ITEMS = [item(4, "2026-12-29T05:20:00+00:00", before="", now=""),
+         item(3, "2026-12-29T03:00:00+00:00", trouble="it stopped once"),
+         item(2, "2026-12-29T00:10:00+00:00"), item(1, "2026-12-28T23:40:00+00:00")]
+WRONG = [{"text": "A merge was repaired.", "spans": [["2026-12-29T01:00:00+00:00", "2026-12-29T02:00:00+00:00"],
+                                                      ["2026-12-29T04:10:00+00:00", None]]},
+         {"text": "Four spans.", "spans": [["2026-12-29T01:00:00+00:00", None]] * 4},
+         {"text": "No span.", "spans": []}]
+
+
+def told(items, **kw):
+    ids = [i["id"] for i in items]
+    story = {"opening": "Two things got better.",
+             "stories": [{"headline": "Alpha", "text": "About alpha.", "items": [i for i in ids if i in ("i1", "i2")]},
+                         {"headline": "Beta", "text": "About beta.", "items": [i for i in ids if i == "i3"]}],
+             "smaller": {"text": "Tidying.", "items": [i for i in ids if i not in ("i1", "i2", "i3")]}}
+    return {"items": items, "single": len(items) == 1, "story": story, "state": "ready",
+            "wrong": WRONG, "decided_auto": 3, "slot": 1, **kw}
+
+
+def bare(items, state="none", **kw):
+    return {"items": items, "single": len(items) == 1, "story": None, "state": state,
+            "wrong": [], "decided_auto": 0, "slot": 2, **kw}
+
+
+def stories(away, week, to="2026-12-29T07:50:00+00:00", pauses=None):
+    pauses = [["2026-12-29T01:00:00+00:00", "2026-12-29T02:00:00+00:00"]] if pauses is None else pauses
+    periods = {"week": {"from": "2026-12-22T07:50:00+00:00", "to": to, "pauses": pauses, "projects": week}}
+    if away is not None:
+        periods["away"] = {"from": "2026-12-28T23:00:00+00:00", "to": to, "pauses": pauses, "projects": away}
+    return {"schema": "nw.stories.v1", "away": {} if away is not None else None, "periods": periods}
+
+
+def asking(snapshot, rev="r1"):
+    who = lambda p: {"project": p}
+    return {**snapshot, "rev": rev, "inbox": {"auto_applied": [], "escalations": [
+        {"id": f"ESC-{n}", "campaign": f"N{n}", "identity": who(p), "question": f"Which way {n}?",
+         "options": [{"n": 1, "label": "go"}], "forms": ["choose", "text"], "answerable": True}
+        for n, p in ((1, "Meta-Tools"), (2, "Other"))],
+        "parks": [{"campaign": "N3", "identity": who("Meta-Tools"), "park": {"reason": "tests failed"}}]}}
+
+
+def story_page(snapshot, tmp_path, monkeypatch, answers, script, size=(1440, 900),
+               address="#/story/Meta-Tools", delay=200, status=200, budget=60000):
+    monkeypatch.setenv("TZ", "UTC")
+    html_ = page(snapshot, STORY_JS % script, story=(address, answers, delay, status))
+    (tmp_path / "story.html").write_text(html_, encoding="utf-8")
+    frame = tmp_path / "frame.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="story.html" style="border:0;width:{size[0]}px;height:{size[1]}px"></iframe></body>',
+        encoding="utf-8")
+    return measure(frame, max(800, size[0]), budget=budget)
+
+
+def test_the_story_is_asked_for_and_appears_on_an_untouched_page(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC2, AC3."""
+    none = stories({"Meta-Tools": bare(ITEMS)}, {})
+    writing = stories({"Meta-Tools": bare(ITEMS, "writing")}, {})
+    ready = stories({"Meta-Tools": told(ITEMS)}, {})
+    got = story_page(header_snapshot, tmp_path, monkeypatch, [none, writing, ready],
+                     """await sleep(20000);
+                        out.log = log(); out.notes = window.__notes.map(function (n) { return n[0]; });
+                        out.say = $("#story h1").textContent; out.rows = texts("#story .st-story strong");""",
+                     delay=1000)
+    assert got["say"] == "Two things got better." and got["rows"] == ["Alpha", "Beta", "1 smaller item"], got
+    assert [(e["m"], e["url"]) for e in got["log"]] == [
+        ("GET", "/api/story"), ("POST", "/api/story/write"), ("GET", "/api/story"), ("GET", "/api/story")], got
+    assert json.loads(got["log"][1]["body"]) == {"project": "Meta-Tools", "period": "away"}
+    assert 1000 <= got["log"][2]["at"] - got["log"][1]["at"] < 1500, got      # when the POST ends
+    assert 5000 <= got["log"][3]["at"] - got["log"][2]["at"] < 5500, got
+    assert got["notes"] and min(got["notes"]) >= 2, got      # no note before the read after the POST
+
+
+def test_a_failed_write_still_reads_and_says_no_story(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC2, AC3, AC6."""
+    none = stories({"Meta-Tools": bare(ITEMS)}, {})
+    got = story_page(header_snapshot, tmp_path, monkeypatch, [none],
+                     """await sleep(12000); out.log = log(); out.note = texts("#story .st-note")[0];
+                        out.items = all("#story .st-list .st-item").length;""", status=500)
+    assert [e["m"] for e in got["log"]] == ["GET", "POST", "GET"], got
+    assert got["note"] == "No story could be written." and got["items"] == 4, got
+
+
+def test_a_one_item_project_is_not_asked_for_and_a_second_item_is(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC2, AC6: one item shows itself without a note; a poll that brings a second asks once."""
+    one = stories({"Meta-Tools": bare(ITEMS[:1], "writing")}, {})
+    two = stories({"Meta-Tools": bare(ITEMS[:2], "writing")}, {})
+    got = story_page(header_snapshot, tmp_path, monkeypatch, [one, one, two],
+                     """out.first = [log().length, all("#story .st-item").length, all("#story .st-list .st-note").length,
+                                     $("#story h1").textContent, window.__notes.length];
+                        await sleep(22000); out.log = log().map(function (e) { return e.m; });
+                        out.note = texts("#story .st-list .st-note");""")
+    assert got["first"] == [1, 1, 0, "Meta-Tools: 1 item", 0], got
+    assert got["log"].count("POST") == 1 and got["log"].index("POST") == 3, got
+    assert got["note"] == ["The story is being written…"], got
+
+
+def test_a_kept_story_stays_and_an_unchanged_read_redraws_nothing(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC3, AC4: `to` moves on every read; a failed read keeps the data held."""
+    docs = [stories({"Meta-Tools": told(ITEMS, state="writing")}, {}, to=f"2026-12-29T07:50:0{n}+00:00")
+            for n in range(5)]
+    got = story_page(header_snapshot, tmp_path, monkeypatch, [docs[0], docs[1], docs[2], None, docs[3]],
+                     """var row = $("#story .st-story"); row.click(); row = $("#story .st-story");
+                        row.focus(); var svg = $("#story svg");
+                        await sleep(24000);
+                        out.same = [row === $("#story .st-story"), svg === $("#story svg"),
+                                    document.activeElement === row, row.getAttribute("aria-pressed")];
+                        out.gets = log().filter(function (e) { return e.m === "GET"; }).length;
+                        out.posts = log().filter(function (e) { return e.m === "POST"; }).length;
+                        out.notes = window.__notes.length; out.msg = shown("#story .st-msg");""")
+    assert got["same"] == [True, True, True, "true"], got
+    assert got["gets"] >= 5 and got["posts"] == 1 and got["notes"] == 0 and not got["msg"], got
+
+
+def test_a_failed_first_read_says_so(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC1."""
+    got = story_page(header_snapshot, tmp_path, monkeypatch, [None],
+                     """await sleep(2000); out.msg = $("#story .st-msg").textContent;
+                        out.parts = [shown("#story .st-list"), shown("#story .st-head"), shown("#main")];
+                        out.log = log().length;""")
+    assert got == {"msg": "nw could not read the story data.", "parts": [False, False, False], "log": 1}
+
+
+def test_the_page_opens_by_address_with_tabs_and_periods(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC1."""
+    week = {"Meta-Tools": told(ITEMS), "Other": bare(ITEMS[:1]), "Week-Only": bare(ITEMS[:2], slot=3)}
+    doc = stories({"Meta-Tools": told(ITEMS), "Other": bare(ITEMS[:1])}, week)
+    got = story_page(asking(header_snapshot), tmp_path, monkeypatch, [doc],
+                     """var seg = function () { return all("#story .st-seg button").map(function (b) {
+                          return [b.textContent, b.getAttribute("aria-pressed"), b.disabled]; }); };
+                        var tab = function () { return $("#story [aria-current=page]").textContent; };
+                        out.main = [shown("#main"), shown("#story"), all(".navlink").length];
+                        out.tabs = texts("#story .st-tab"); out.cls = $("#story .st-tab").className;
+                        out.seg = seg(); out.tab = tab();
+                        await go("#/story/Week-Only"); out.kept = [tab(), seg()[0][1]];
+                        await go("#/"); out.home = [shown("#main"), shown("#story"), document.body.classList.contains("is-story")];
+                        await go("#/story/Week-Only"); out.week = [tab(), seg()];
+                        all("#story .st-seg button")[0].click(); out.switched = tab();
+                        await go("#/"); await go("#/story/Nope"); out.unknown = [tab(), seg()[1][1]];
+                        byText("#story .st-tab", "Other").click(); await sleep(100);
+                        out.clicked = [location.hash, tab()];""")
+    assert got["main"] == [False, True, 4], got
+    assert got["tabs"] == ["Meta-Tools4needs you", "Other1needs you"] and "pj-s1" in got["cls"], got
+    assert got["seg"] == [["Since you left", "true", False], ["Last 7 days", "false", False]], got
+    assert got["tab"].startswith("Meta-Tools") and got["kept"] == ["Week-Only2", "false"], got      # by address: its own default
+    assert got["home"] == [True, False, False], got
+    assert got["week"][0] == "Week-Only2" and got["week"][1][1][1] == "true", got
+    assert got["switched"].startswith("Meta-Tools"), got      # nothing of it since the absence
+    assert got["unknown"][0].startswith("Meta-Tools") and got["unknown"][1] == "true", got
+    assert got["clicked"] == ["#/story/Other", "Other1needs you"], got
+
+
+@pytest.mark.parametrize("away,message", [(None, "Nothing finished in the last 7 days."),
+                                          ({}, "Nothing finished in the last 7 days.")])
+def test_nothing_finished_and_no_absence(header_snapshot, tmp_path, monkeypatch, away, message):
+    """SPEC-0973 AC1: "Since you left" is disabled without an absence."""
+    got = story_page(header_snapshot, tmp_path, monkeypatch, [stories(away, {})],
+                     """out.msg = $("#story .st-msg").textContent; out.list = shown("#story .st-list");
+                        var b = all("#story .st-seg button")[0]; out.disabled = b.disabled;
+                        if (!b.disabled) { b.click(); out.away = $("#story .st-msg").textContent; }""")
+    assert got["msg"] == message and not got["list"] and got["disabled"] == (away is None), got
+    if away is not None:
+        assert got["away"] == "Nothing finished since you left.", got
+
+
+def test_heading_chart_stories_and_choosing_one(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC4, AC5."""
+    week = [*ITEMS, item(5, "2026-12-24T12:00:00+00:00")]
+    doc = stories({"Meta-Tools": told(ITEMS)}, {"Meta-Tools": told(week)})
+    got = story_page(header_snapshot, tmp_path, monkeypatch, [doc],
+                     """var head = function () { return [$("#story .st-when").textContent, $("#story h1").textContent,
+                                                          $("#story .st-chart h2").textContent]; };
+                        var row = function (n) { return all("#story .st-story")[n]; };
+                        var open = function () { return all("#story .st-side .st-item").length; };
+                        out.head = head(); out.rects = rects(); out.pauses = all("#story rect.st-pause").length;
+                        out.pause = $("#story rect.st-pause title").textContent;
+                        out.rows = texts("#story .st-story");
+                        row(1).click(); out.dim = rects();
+                        out.beta = [texts("#story .st-side h2"), texts("#story .st-side .st-item > p"),
+                                    $("#story .st-time").textContent, $("#story .st-item a").getAttribute("href"),
+                                    $("#story .st-item a").textContent];
+                        out.beside = box("#story .st-side").left >= box("#story .st-list").right;
+                        row(1).click(); out.again = [open(), rects()];
+                        row(2).click(); out.small = texts("#story .st-side .st-item > p");
+                        $("#story .st-close").click(); out.closed = [open(), document.activeElement === row(2)];
+                        row(0).click(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+                        out.escape = open();
+                        row(0).click(); all("#story .st-seg button")[1].click(); out.period = open();
+                        out.week = head(); out.bars = [rects().length, all("#story rect.st-pause").length,
+                          all("#story svg text.st-axis").length, all("#story svg text").length];
+                        row(0).click(); out.day = $("#story .st-time").textContent;""")
+    assert got["head"] == ["Mon 11 pm to Tue 7:50 am", "Two things got better.",
+                           "When the items were finished (gray: stopped by a usage limit)"], got
+    assert got["rects"] == ["st-mk st-t0", "st-mk st-t0", "st-mk st-t1", "st-mk st-t5"], got
+    assert got["pauses"] == 1 and got["pause"] == "Usage limit, 1 am to 2 am", got
+    assert got["rows"] == ["AlphaAbout alpha.2 items", "BetaAbout beta.1 item", "1 smaller itemTidying.show"], got
+    assert got["dim"] == ["st-mk st-t0 dim", "st-mk st-t0 dim", "st-mk st-t1", "st-mk st-t5 dim"], got
+    assert got["beta"] == [["Beta"], ["now 3", "Before: old 3", "it stopped once"], "3 am", "#/c/i3",
+                           "IDEA-3 / SPEC-3"], got
+    assert got["beside"] and got["again"] == [0, got["rects"]], got
+    assert got["small"] == ["Title 4"], got      # `now` else the title; no "Before:", no trouble
+    assert got["closed"] == [0, True] and got["escape"] == 0 and got["period"] == 0, got
+    assert got["week"] == ["Tue, Dec 22 to Tue, Dec 29", "Two things got better.", "Items finished per day"], got
+    # five items on three days: a bar per story and day, a count over each day's and a name per day
+    assert got["bars"] == [5, 0, 8, 11], got
+    assert got["day"] == "Mon 11:40 pm" or got["day"] == "Tue 12:10 am", got
+
+
+@pytest.mark.parametrize("project,note,say,items", [
+    (bare(ITEMS, "writing"), ["The story is being written…"], "Meta-Tools: 4 items", 4),
+    (bare(ITEMS), ["No story could be written."], "Meta-Tools: 4 items", 4),
+    (bare(ITEMS[:1]), [], "Meta-Tools: 1 item", 1)])
+def test_without_a_story_the_items_are_listed(header_snapshot, tmp_path, monkeypatch, project, note, say, items):
+    """SPEC-0973 AC6."""
+    got = story_page(header_snapshot, tmp_path, monkeypatch, [stories({"Meta-Tools": project}, {}, pauses=[])],
+                     """await sleep(1000); out.note = texts("#story .st-list .st-note"); out.say = $("#story h1").textContent;
+                        out.items = all("#story .st-list .st-item").length; out.cls = rects();
+                        out.title = $("#story .st-chart h2").textContent;""")
+    assert got["note"] == note and got["say"] == say and got["items"] == items, got
+    assert got["cls"] == ["st-mk st-t0"] * items and got["title"] == "When the items were finished", got
+
+
+def test_the_side_area_and_the_answer_panel(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC7."""
+    doc = stories({"Meta-Tools": told(ITEMS), "Other": bare(ITEMS[:1], wrong=None),
+                   "Quiet": bare(ITEMS[:1], slot=3)}, {"Meta-Tools": told(ITEMS)})
+    got = story_page(asking(header_snapshot), tmp_path, monkeypatch, [doc],
+                     """var side = function () { return [texts("#story .st-side .st-ask p"), texts("#story .st-side .st-btn"),
+                          texts("#story .st-auto"), texts("#story .st-side li"), texts("#story .st-side .st-note")]; };
+                        out.first = side();
+                        var b = $("#story .st-btn"); b.click(); await sleep(100);
+                        out.open = [shown("#h-pv"), $("#h-pv").textContent.indexOf("Which way 1?") >= 0];
+                        out.button = box("#story .st-btn"); out.panel = box("#h-pv");
+                        window.dispatchEvent(new Event("resize")); await sleep(100);
+                        var next = JSON.parse(JSON.stringify(window.__snap)); next.rev = "r2";
+                        next.inbox.parks = []; window.__snap = next; await sleep(20000);
+                        out.after = [shown("#h-pv"), box("#h-pv").left, box("#h-pv").top];
+                        out.followed = texts("#story .st-side .st-btn");
+                        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await sleep(100);
+                        out.shut = shown("#h-pv");
+                        all("#story .st-seg button")[1].click(); out.week = texts("#story .st-side li");
+                        all("#story .st-seg button")[0].click();
+                        await go("#/story/Other"); out.other = side();
+                        await go("#/story/Quiet"); out.quiet = side();""")
+    assert got["first"] == [["Which way 1?", "tests failed"], ["Answer ESC-1", "Answer"],
+                            ["Decided automatically: 3"],
+                            ["A merge was repaired. (1 am to 2 am, since 4:10 am)", "Four spans.", "No span."], []], got
+    assert got["open"] == [True, True], got
+    button, panel = got["button"], got["panel"]
+    assert panel["left"] == pytest.approx(min(button["left"], 1440 - panel["width"] - 8), abs=2), got
+    assert got["after"] == [True, panel["left"], panel["top"]], got
+    assert got["followed"] == ["Answer ESC-1"] and not got["shut"], got
+    assert got["week"] == ["A merge was repaired.", "Four spans.", "No span."], got
+    assert got["other"][1:] == [["Answer ESC-2"], [], [], ["nw could not read its records."]], got
+    assert got["quiet"][1:] == [[], [], [], ["Nothing in this project.", "Nothing."]], got
+
+
+def test_unreadable_questions_are_not_nothing(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC7."""
+    snap = asking(header_snapshot)
+    snap["inbox"]["escalations"] = {"error": "unreadable"}
+    snap["inbox"]["parks"] = []
+    got = story_page(snap, tmp_path, monkeypatch, [stories({"Meta-Tools": told(ITEMS)}, {})],
+                     """out.notes = texts("#story .st-side .st-note");""")
+    assert got["notes"] == ["Open questions are unavailable."], got
+
+
+def long_story():
+    word = "unbroken" * 20
+    many = [item(n, "2026-12-29T03:00:00+00:00", trouble=word) for n in range(1, 30)]
+    project = told(many)
+    project["story"] = {"opening": "A long opening " * 8 + word, "smaller": {"text": "", "items": []},
+                        "stories": [{"headline": f"Story {n} " + word, "text": "<img src=x style=y> " + "words " * 40,
+                                     "items": [i["id"] for i in (many if n == 0 else [])]} for n in range(12)]}
+    return stories({"Meta-Tools": project, "Another-project-with-a-long-name": bare(ITEMS)}, {})
+
+
+def test_the_desktop_page_does_not_scroll_and_text_stays_text(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC8, AC9."""
+    got = story_page(asking(header_snapshot), tmp_path, monkeypatch, [long_story()],
+                     """var size = function () { var d = document.documentElement; return [d.scrollWidth, d.scrollHeight,
+                          innerHeight]; };
+                        var inner = function (s) { var n = $(s); return n.scrollHeight > n.clientHeight + 20 &&
+                          getComputedStyle(n).overflowY === "auto"; };
+                        out.size = size(); out.list = inner("#story .st-list");
+                        $("#story .st-story").click(); out.chosen = size(); out.side = inner("#story .st-side");
+                        out.colors = all("#story .st-story").map(function (n) { return n.classList[1]; });
+                        out.img = [all("#story img").length, $("#story .st-words span").textContent.indexOf("<img src=x style=y>")];""")
+    for width, height, window in (got["size"], got["chosen"]):
+        assert width <= 1440 and height <= window == 900, got
+    assert got["list"] and got["side"], got
+    assert got["img"] == [0, 0], got
+    assert got["colors"] == [f"st-t{n % 5}" for n in range(12)], got
+
+
+def test_the_phone_page_has_no_horizontal_scroll_and_a_sheet(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC5, AC8."""
+    got = story_page(asking(header_snapshot), tmp_path, monkeypatch, [long_story()],
+                     """var d = document.documentElement;
+                        out.wide = [d.scrollWidth]; out.tall = d.scrollHeight > innerHeight;
+                        $("#story .st-story").click(); out.wide.push(d.scrollWidth);
+                        var s = $("#story .st-side");
+                        out.sheet = [getComputedStyle(s).position, box("#story .st-side").left,
+                                     box("#story .st-side").width, innerHeight - box("#story .st-side").bottom];
+                        $("#story .st-close").click(); out.shut = getComputedStyle(s).position;
+                        $("#story .st-btn").click(); await sleep(100);
+                        out.panel = [shown("#h-pv"), box("#h-pv").left, box("#h-pv").width,
+                                     innerHeight - box("#h-pv").bottom];""",
+                     size=(390, 844))
+    assert max(got["wide"]) <= 390 and got["tall"], got
+    assert got["sheet"][0] == "fixed" and got["sheet"][1:] == pytest.approx([0, 390, 0], abs=1), got
+    assert got["shut"] != "fixed", got
+    assert got["panel"][0] and got["panel"][1:] == pytest.approx([0, 390, 0], abs=1), got
+
+
+def test_each_story_coming_on_show_is_asked_for_and_leaving_stops_reading(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC2, AC5: a tab or period asks again, a snapshot does not; another tab ends a choice."""
+    both = {"Meta-Tools": told(ITEMS, state="writing"), "Other": bare(ITEMS[:2])}
+    got = story_page(asking(header_snapshot), tmp_path, monkeypatch, [stories(both, both)],
+                     """var posts = function () { return log().filter(function (e) { return e.m === "POST"; })
+                          .map(function (e) { var b = JSON.parse(e.body); return b.project + " " + b.period; }); };
+                        var open = function () { return all("#story .st-side .st-item").length; };
+                        $("#story .st-story").click(); out.open = [open()];
+                        byText("#story .st-tab", "Other").click(); await sleep(500); out.open.push(open());
+                        byText("#story .st-tab", "Meta-Tools").click(); await sleep(500); out.open.push(open());
+                        all("#story .st-seg button")[1].click(); await sleep(500);
+                        var next = JSON.parse(JSON.stringify(window.__snap)); next.rev = "r2"; window.__snap = next;
+                        await sleep(20000); out.posts = posts();
+                        await go("#/"); var n = log().length; await sleep(20000); out.after = log().length - n;
+                        await go("#/story/Meta-Tools"); await sleep(1000); out.again = posts().slice(-1);
+                        out.reread = log().length > n;""")
+    assert got["posts"] == ["Meta-Tools away", "Other away", "Meta-Tools away", "Meta-Tools week"], got
+    assert got["open"][0] > 0 and got["open"][1:] == [0, 0], got
+    assert got["after"] == 0 and got["reread"] and got["again"] == ["Meta-Tools away"], got
+
+
+def test_a_failed_read_after_the_write_is_tried_again(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC3: no note until a read after the write succeeded."""
+    none = stories({"Meta-Tools": bare(ITEMS)}, {})
+    got = story_page(header_snapshot, tmp_path, monkeypatch, [none, None, none],
+                     """await sleep(2000); out.before = window.__notes.length; await sleep(10000);
+                        out.log = log(); out.note = texts("#story .st-list .st-note");""")
+    assert got["before"] == 0 and [e["m"] for e in got["log"]] == ["GET", "POST", "GET", "GET"], got
+    assert got["note"] == ["No story could be written."], got
+
+
+def test_a_write_that_ends_during_a_read_is_read_after_it(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC2: the read in flight may predate the write's end."""
+    writing = stories({"Meta-Tools": bare(ITEMS, "writing")}, {})
+    got = story_page(header_snapshot, tmp_path, monkeypatch,
+                     [writing, {**writing, "_wait": 3000}, stories({"Meta-Tools": told(ITEMS)}, {})],
+                     """await sleep(20000); out.log = log(); out.say = $("#story h1").textContent;""", delay=6000)
+    gets = [e["at"] - got["log"][0]["at"] for e in got["log"] if e["m"] == "GET"]
+    assert len(gets) == 3 and 8000 <= gets[2] < 9000, got
+    assert got["say"] == "Two things got better.", got
+
+
+def test_a_write_refused_for_its_csrf_value_is_sent_once_more(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC2."""
+    got = story_page(header_snapshot, tmp_path, monkeypatch, [stories({"Meta-Tools": bare(ITEMS)}, {})],
+                     """await sleep(5000); out.csrf = log().filter(function (e) { return e.m === "POST"; })
+                          .map(function (e) { return e.csrf; });""", status=403)
+    assert len(got["csrf"]) == 2 and got["csrf"][1] == "fresh", got
+
+
+@pytest.mark.parametrize("to,title,axis", [
+    ("2026-12-30T11:00:00+00:00", "When the items were finished (gray: stopped by a usage limit)", None),
+    ("2026-12-30T11:01:00+00:00", "Items finished per day", 3)])
+def test_a_period_of_up_to_36_hours_has_half_hours(header_snapshot, tmp_path, monkeypatch, to, title, axis):
+    """SPEC-0973 AC4: bars and the pause stand at their half-hours."""
+    got = story_page(header_snapshot, tmp_path, monkeypatch, [stories({"Meta-Tools": told(ITEMS)}, {}, to=to)],
+                     """var w = $("#story svg").getBoundingClientRect().width;
+                        out.title = $("#story .st-chart h2").textContent; out.axis = all("#story text.st-axis").length;
+                        out.at = all("#story rect.st-mk").map(function (r) {
+                          return (+r.getAttribute("x") + r.getAttribute("width") / 2) / w; });
+                        var p = $("#story rect.st-pause");
+                        out.pause = p && [p.getAttribute("x") / w, p.getAttribute("width") / w];""")
+    assert got["title"] == title, got
+    if axis is None:      # 72 half-hours from 11 pm; 23:40, 00:10, 03:00, 05:20
+        assert got["at"] == pytest.approx([(n + 0.5) / 72 for n in (1, 2, 8, 12)], abs=0.002), got
+        assert got["pause"] == pytest.approx([4 / 72, 2 / 72], abs=0.002), got
+    else:
+        assert got["axis"] == axis and got["pause"] is None, got
+
+
+def test_leaving_the_story_page_closes_its_answer_panel(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0973 AC7: and a redraw that changes the page keeps the focus."""
+    got = story_page(asking(header_snapshot), tmp_path, monkeypatch,
+                     [stories({"Meta-Tools": told(ITEMS)}, {})],
+                     """var tab = $("#story .st-tab"); tab.focus();
+                        var next = JSON.parse(JSON.stringify(window.__snap)); next.rev = "r2";
+                        next.inbox.parks = []; window.__snap = next; await sleep(20000);
+                        out.focus = [tab !== $("#story .st-tab"), document.activeElement === $("#story .st-tab")];
+                        $("#story .st-btn").click(); await sleep(100); out.open = shown("#h-pv");
+                        await go("#/"); out.left = shown("#h-pv");""")
+    assert got == {"focus": [True, True], "open": True, "left": False}, got

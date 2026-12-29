@@ -283,6 +283,8 @@ function createApp(env) {
   var systemLib = env.system || (typeof window !== "undefined" ? window.nwSystem : require("./system.js"));
   /* SPEC-0780: the ideas page */
   var ideasLib = env.ideas || (typeof window !== "undefined" ? window.nwIdeas : require("./ideas.js"));
+  /* SPEC-0973: the story page; the dashboard works without it */
+  var storyLib = env.story || (typeof window !== "undefined" ? window.nwStory : require("./story.js"));
   if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) { hideTip(); renderRun(); renderChart(); renderPane(); } });
   doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") { unhover(); if (!escapeCard()) closePanel(); } });
   var st = {
@@ -306,8 +308,25 @@ function createApp(env) {
     reorder: function (body) { return reorderQueue(body); },
     suggestWork: function (key, step, form, token) { return workAction(key, step, form, token); },
     addControl: function (entry, onApplied, onBusy) { return workControl(entry, onApplied, onBusy); },
+    covered: function () { return onStory; },
     refetch: function () { refetch(); }
   });
+
+  var onStory = false;
+  var story = storyLib ? storyLib.createStory({
+    doc: doc, env: env,
+    read: function () {
+      return bounded("/api/story", { cache: "no-store", credentials: "same-origin" }, READ_MS, readJson);
+    },
+    write: async function (project, period) {
+      var body = { project: project, period: period };
+      var r = await post("/api/story/write", body);
+      if (badCsrf(r) && await refreshCsrf()) await post("/api/story/write", body);
+    },
+    view: function () { return home.view(); },
+    answer: function (key, button) { home.open(key, true, false, button); },
+    navigate: function (hash) { env.location.hash = hash; route(); chrome(); }
+  }) : null;
 
   var ideas = ideasLib.createIdeas({
     doc: doc, env: env,
@@ -862,6 +881,7 @@ function createApp(env) {
                            updating: updating() ? builtAt() : null,
                            held: !!st.snap && st.snap.held === true,
                            asOf: st.lastOk === null ? null : clockS(asOfMs()) });
+    if (story) story.update();
     openQuestion();
   }
 
@@ -3192,8 +3212,13 @@ function createApp(env) {
 
   function showViews(cid, onIdeas, onSystem) {
     var here = !cid && !rd.open && ag.filters === null && !onIdeas && !onSystem;
-    if (doc.body) doc.body.classList.toggle("home", here);
-    if (!here) home.close(false);
+    var covers = !!story && story.route(env.location.hash);      /* SPEC-0973 */
+    if (doc.body) doc.body.classList.toggle("home", here);       /* the story page keeps its panel */
+    if (doc.body) doc.body.classList.toggle("is-story", covers);
+    if (!here || covers !== onStory) home.close(false);
+    var left = onStory && !covers;
+    onStory = covers;
+    if (left) home.redraw();                      /* it was measured while hidden */
     var main = $("main"), drill = $("drill"), road = $("road"), agg = $("agg");
     if (main) main.classList.toggle("hidden", !!cid || rd.open || ag.filters !== null || onIdeas || onSystem);
     var link = $("ideas-link");                                   /* SPEC-0780 */
@@ -4826,7 +4851,7 @@ function createApp(env) {
     if (env.listen) {
       env.listen("hashchange", route);
       env.listen("online", onOnline);
-      env.listen("resize", function () { home.redraw(); system.redraw(); });
+      env.listen("resize", function () { home.redraw(); system.redraw(); if (story) story.redraw(); });
     }
     route();
     chrome();

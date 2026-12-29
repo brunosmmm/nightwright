@@ -2,7 +2,7 @@
 id: SPEC-0973
 title: "The story page: what finished and what went wrong"
 short_title: "While you were away: the story page"
-status: accepted
+status: in-progress
 owner: user
 kind: feature
 created: 2026-12-29
@@ -150,24 +150,24 @@ inside themselves. On a phone there is no horizontal scroll.
 
 ## Acceptance criteria
 
-- [ ] `#/story/<project>` opens the page by its address, with no new navigation entry; its tabs,
+- [x] `#/story/<project>` opens the page by its address, with no new navigation entry; its tabs,
       counts, "needs you" mark, both periods, the disabled "Since you left", the default period and
       the nothing-finished text work as designed.
-- [ ] The shown story of a project with two or more items is asked for with `POST /api/story/write`
+- [x] The shown story of a project with two or more items is asked for with `POST /api/story/write`
       when it comes on show, a one-item project is not, and the data is read when the POST ends and
       every 5 seconds while the story is `writing`.
-- [ ] On an untouched page the story appears once it is written, and "No story could be written." is
+- [x] On an untouched page the story appears once it is written, and "No story could be written." is
       not shown before the read that follows the POST.
-- [ ] The heading, the chart (colors by story; half-hours with gray pauses up to 36 hours, days
+- [x] The heading, the chart (colors by story; half-hours with gray pauses up to 36 hours, days
       beyond), the stories and the smaller-items row are as designed.
-- [ ] Choosing a story shows its items with name link, time, now, before and trouble, beside the
+- [x] Choosing a story shows its items with name link, time, now, before and trouble, beside the
       list (a sheet on a phone), and dims the others in the chart.
-- [ ] The being-written, no-story and one-item cases are shown as designed.
-- [ ] The side area lists the project's escalations and parks with Answer opening the home page's
+- [x] The being-written, no-story and one-item cases are shown as designed.
+- [x] The side area lists the project's escalations and parks with Answer opening the home page's
       answer panel over the page, shows "Decided automatically" only above zero, and shows "What
       went wrong" with its times, "Nothing." and "nw could not read its records." in their cases.
-- [ ] The page does not scroll at 1440×900 and has no horizontal scroll at 390×844.
-- [ ] `/story.js` is in `assets.ROUTES`, loaded by `index.html` before `app.js` and in the built
+- [x] The page does not scroll at 1440×900 and has no horizontal scroll at 390×844.
+- [x] `/story.js` is in `assets.ROUTES`, loaded by `index.html` before `app.js` and in the built
       package; the page uses no `style` attribute, inline script or HTML parsing of story texts.
 - [ ] (post-merge) A real Sonnet story of nightwright's own project (`Meta-Tools`) groups its items
       sensibly and does not tell fixed problems as having happened. Check: read the kept story file
@@ -195,6 +195,63 @@ inside themselves. On a phone there is no horizontal scroll.
 - **Regression guard:** `tests/test_dashboard_page_logic.py` passes, the existing tests of the three
   modules above pass, the project's gates pass, and `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none.
+
+### Test record (2026-12-29)
+
+- On this computer: `uv run pytest -q tests/test_dashboard_assets.py tests/test_dashboard_packaging.py
+  tests/test_dashboard_page_logic.py` (the assets module again after a CSS move): passed.
+- On a worker: `nw gate test --cmd 'uv run pytest -q tests/test_dashboard_layout.py'`: passed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`. The affected tests were left
+  to gating.
+- Screenshots of the page at 1440×900 and 390×844 were compared with the mockup.
+
+Tests by criterion (`layout` is `tests/test_dashboard_layout.py`, `assets` is
+`tests/test_dashboard_assets.py`):
+
+- AC1: `layout::test_the_page_opens_by_address_with_tabs_and_periods`,
+  `::test_nothing_finished_and_no_absence`, `::test_a_failed_first_read_says_so`
+- AC2: `layout::test_the_story_is_asked_for_and_appears_on_an_untouched_page`,
+  `::test_each_story_coming_on_show_is_asked_for_and_leaving_stops_reading`,
+  `::test_a_one_item_project_is_not_asked_for_and_a_second_item_is`,
+  `::test_a_write_that_ends_during_a_read_is_read_after_it`,
+  `::test_a_write_refused_for_its_csrf_value_is_sent_once_more`
+- AC3: `layout::test_the_story_is_asked_for_and_appears_on_an_untouched_page`,
+  `::test_a_failed_write_still_reads_and_says_no_story`,
+  `::test_a_failed_read_after_the_write_is_tried_again`,
+  `::test_a_kept_story_stays_and_an_unchanged_read_redraws_nothing`
+- AC4: `layout::test_heading_chart_stories_and_choosing_one`,
+  `::test_a_period_of_up_to_36_hours_has_half_hours`
+- AC5: `layout::test_heading_chart_stories_and_choosing_one`,
+  `::test_the_phone_page_has_no_horizontal_scroll_and_a_sheet`
+- AC6: `layout::test_without_a_story_the_items_are_listed`
+- AC7: `layout::test_the_side_area_and_the_answer_panel`,
+  `::test_unreadable_questions_are_not_nothing`,
+  `::test_leaving_the_story_page_closes_its_answer_panel`
+- AC8: `layout::test_the_desktop_page_does_not_scroll_and_text_stays_text`,
+  `::test_the_phone_page_has_no_horizontal_scroll_and_a_sheet`
+- AC9: `assets::test_the_story_page_loads_before_app_js_and_sets_no_style`,
+  `assets::test_app_js_forbidden_tokens[story.js]`,
+  `tests/test_dashboard_packaging.py::test_wheel_contains_the_page_files`,
+  `layout::test_the_desktop_page_does_not_scroll_and_text_stays_text`
+
+### As shipped
+
+As designed, with these points settled or added:
+
+- A story is asked for when it comes on show, also when a poll first brings it (a second item, for
+  example). A read after a POST or a poll never asks again for a story already on show.
+- The story page keeps `body.home` (the answer panel is styled under it) and adds `body.is-story`.
+  `home.open` takes the Answer button as a fourth argument: the panel stands by it, in the middle of
+  the window when opened otherwise, and a snapshot redraw does not move or close it. Leaving the
+  page closes it.
+- A project that is unknown or has nothing in the chosen period shows the first tab. The default
+  period follows the address until a period or a tab is picked on the page.
+- "Since you left" with nothing finished says "Nothing finished since you left.", not the text about
+  7 days, which would be untrue there.
+- "Needs you" says "Open questions are unavailable." when the snapshot's inbox cannot be read.
+- A failed read after a POST is tried again every 5 seconds. A POST refused with `bad_csrf` is sent
+  once more with a fresh value, as the dashboard's other writes are.
+- The half-hour bars start at the hour at or before the period's start.
 
 ## Rollout / migration
 
@@ -236,10 +293,10 @@ part records visits, "Since you left" is there only when an absence was recorded
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

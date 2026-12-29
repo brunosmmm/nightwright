@@ -16,6 +16,7 @@ ROUTES: dict[str, tuple[str, str]] = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/home.js": ("home.js", "application/javascript; charset=utf-8"),
+    "/story.js": ("story.js", "application/javascript; charset=utf-8"),
     "/flow.js": ("flow.js", "application/javascript; charset=utf-8"),
     "/ideas.js": ("ideas.js", "application/javascript; charset=utf-8"),
     "/ideas_reader.js": ("ideas_reader.js", "application/javascript; charset=utf-8"),

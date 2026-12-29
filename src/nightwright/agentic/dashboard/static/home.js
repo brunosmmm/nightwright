@@ -789,12 +789,21 @@ function createHome(h) {
     if (!twins[key].length) { delete twins[key]; delete triggers[key]; }
   }
 
+  /* SPEC-0973: the story page hides the home page and its entries */
+  function covered() { return !!h.covered && h.covered(); }
+
   function mark(on) { var a = triggers[pv.key]; if (a) a.classList.toggle("on", on); }
 
   /* `linked` (SPEC-0848): opened from the address, so a question that is already closed says so */
-  function open(key, pinned, linked) {
+  /* `at` (SPEC-0973): the story page's own button, to stand by instead of the home page's entry */
+  function open(key, pinned, linked, at) {
     stopTimer();
     if (!view) return;
+    if (at) {
+      var rect = at.getBoundingClientRect();
+      pv.at = { el: at, getBoundingClientRect: function () { return rect; },
+                focus: function () { at.focus(); } };
+    } else if (pv.shown === null || pv.shown === undefined) pv.at = null;
     var inside = pv.key !== null && $("h-pv").contains(doc.activeElement);
     mark(false);
     var anchor = triggers[key] ? key : pv.key || key;     /* a list entry keeps the list's anchor */
@@ -815,8 +824,9 @@ function createHome(h) {
   function close(back) {
     stopTimer();
     if (pv.shown === null || pv.shown === undefined) return;
-    var anchor = triggers[pv.key];
+    var anchor = covered() ? pv.at : triggers[pv.key];
     mark(false);
+    pv.at = null;
     if (String(pv.shown).indexOf("work:") === 0) {     /* an unconfirmed ask ends with its panel */
       var left = pv.shown.slice(5);
       if (work.ask[left] && !work.ask[left].busy) delete work.ask[left];
@@ -833,7 +843,7 @@ function createHome(h) {
   }
 
   function place() {
-    var box = $("h-pv"), a = triggers[pv.key];
+    var box = $("h-pv"), a = covered() ? pv.at : triggers[pv.key];
     if (phone()) return;
     var w = box.offsetWidth || 400, hh = box.offsetHeight || 300, m = 8;
     if (!a) {       /* SPEC-0848: nothing on the page to stand by: the middle of the window */
