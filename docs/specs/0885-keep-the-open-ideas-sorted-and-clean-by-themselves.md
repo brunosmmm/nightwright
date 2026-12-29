@@ -411,7 +411,8 @@ parameters complete in the shell. All names below are in `tests/test_idea_care.p
 - AC8: `test_marks_from_a_newly_done_spec`, `test_clear_proof_closes`, `test_list_undo_keep`,
   `test_unchanged_check_and_text_changed_during_a_check`
 - AC9: `test_list_undo_keep`, `test_the_command_is_registered`,
-  `test_undo_completes_closed_ideas_and_keep_open_ones`
+  `test_undo_completes_closed_ideas_and_keep_open_ones`,
+  `test_the_command_prints_brackets_and_long_lines_as_written`
 - AC10: `test_list_undo_keep`, `test_reopened_by_another_route_is_never_closed_again`,
   `test_other_reopen_routes_keep_the_idea`
 - AC11: `test_close_records_who_decided`
@@ -434,6 +435,8 @@ Built to Design, with these choices and differences:
 - A `deferred: IDEA-N` split remainder line names an idea too (§6.5).
 - In the shell, `care undo` completes the ideas on nw's closed list and `care keep` the open
   ideas; `--decided-by` is free text.
+- `nw idea care` prints through Rich. `care_group` is on the raw-output list of
+  `tests/test_rich_output_guard.py` (SPEC-0185) for its `--json` line only.
 - `explore.append_log` also takes the entry itself (`task`), for ideas that share an `:ID:`;
   `explore.close_idea` also takes `trailer`, the two lines of a close at a person's word.
 - Existing tests changed: the close reason now starts `Closed by nw on <date>:`

@@ -804,3 +804,19 @@ def test_undo_completes_closed_ideas_and_keep_open_ones(tmp_path):
     assert offered("undo") == [closed]
     assert offered("undo", "IDEA-999") == []
     assert offered("keep") == [still_open]
+
+
+def test_the_command_prints_brackets_and_long_lines_as_written(tmp_path):
+    repo, cfg = env(tmp_path)
+    run = lambda *args: CliRunner().invoke(care_group, list(args), obj=cfg).output
+    empty = run()
+    assert "nw asks about: nothing" in empty and "Flags: none" in empty
+    spec(repo, "0003", status="done")
+    title = "[bold]not markup[/bold] " + "long " * 40 + "end"
+    iid = idea(cfg, title)
+    checked(cfg, repo, iid)
+    assert f"  {iid}  " in run() and title in run()                 # neither styled nor wrapped
+    assert f"{iid} reopened as IDEA" in run("undo", iid)
+    assert f"{iid} is kept" in run("keep", iid)
+    IC.store_path(cfg).write_text("{nope")
+    assert "Problem: idea care store unreadable" in run()

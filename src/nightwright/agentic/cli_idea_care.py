@@ -7,6 +7,11 @@ import json
 import click
 
 from .. import completion as C
+from ..console import console
+
+
+def _print(text: str) -> None:
+    console.print(text, markup=False, highlight=False, soft_wrap=True)
 
 
 @click.group("care", invoke_without_command=True)
@@ -23,21 +28,21 @@ def care_group(ctx, project, as_json):
     if as_json:
         click.echo(json.dumps(doc, indent=2, ensure_ascii=False))
         return
-    click.echo("Closed by nw:")
+    _print("Closed by nw:")
     for row in doc["closed"]:
-        click.echo(f"  {row['idea']}  {row['date']}  {row['title']}\n"
+        _print(f"  {row['idea']}  {row['date']}  {row['title']}\n"
                    f"    {row['by']} · evidence: {row['evidence']}\n    undo: {row['undo']}")
-    click.echo("nw asks about:" if doc["asks"] else "nw asks about: nothing")
+    _print("nw asks about:" if doc["asks"] else "nw asks about: nothing")
     for row in doc["asks"]:
-        click.echo(f"  {row['idea']}  {row['class'].replace('_', ' ')}  {row['title']}\n"
+        _print(f"  {row['idea']}  {row['class'].replace('_', ' ')}  {row['title']}\n"
                    f"    {row['evidence']}\n    {row['close']}\n    {row['keep']}")
-    click.echo("Flags:" if doc["flags"] else "Flags: none")
+    _print("Flags:" if doc["flags"] else "Flags: none")
     for row in doc["flags"]:
-        click.echo(f"  {row['idea']}  {row['kind']}: {row['reference']}")
-    click.echo(f"Marked for a new check: {doc['marked']} · checks today: "
+        _print(f"  {row['idea']}  {row['kind']}: {row['reference']}")
+    _print(f"Marked for a new check: {doc['marked']} · checks today: "
                f"{doc['checks_today']} of {doc['daily_checks']}")
     for problem in doc["problems"]:
-        click.echo(f"Problem: {problem}")
+        _print(f"Problem: {problem}")
 
 
 @care_group.command("undo")
@@ -51,7 +56,7 @@ def undo_cmd(cfg, idea_id, decided_by):
         state = IC.undo(cfg, idea_id, decided_by=decided_by)
     except ValueError as e:
         raise click.ClickException(str(e))
-    click.echo(f"{idea_id.upper()} reopened as {state}")
+    _print(f"{idea_id.upper()} reopened as {state}")
 
 
 @care_group.command("keep")
@@ -65,4 +70,4 @@ def keep_cmd(cfg, idea_id, decided_by):
         IC.keep(cfg, idea_id, decided_by=decided_by)
     except ValueError as e:
         raise click.ClickException(str(e))
-    click.echo(f"{idea_id.upper()} is kept")
+    _print(f"{idea_id.upper()} is kept")

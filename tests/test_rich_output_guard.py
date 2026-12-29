@@ -17,6 +17,7 @@ ALLOWED = {
     ("explore.py", "dump_idea_show_json"): "JSON emitter",
     ("explore.py", "print_idea_show"): "idea show --plain / piped: exact org text",
     ("cli.py", "projects_list_cmd"): "JSON emitter (--json)",
+    ("agentic/cli_idea_care.py", "care_group"): "JSON emitter (--json) (SPEC-0885)",
     ("cli.py", "migrate_from_wt_cmd"): "JSON emitter (--json)",
     ("cli.py", "projects_add_cmd"): "JSON emitter (--json)",
     ("cli.py", "projects_rename_cmd"): "JSON emitter (--json)",
