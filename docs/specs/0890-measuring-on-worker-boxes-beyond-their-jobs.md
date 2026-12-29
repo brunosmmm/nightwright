@@ -1,0 +1,220 @@
+---
+id: SPEC-0890
+title: "Measure worker boxes and the runs on a worker without Slurm"
+short_title: "Measure worker boxes"
+status: proposed
+owner: user
+created: 2026-12-29
+source_idea: IDEA-2235
+parent: SPEC-0865
+kind: feature
+milestone: "M9: agentic workflow"
+tags: [queue, observability]
+depends_on: [SPEC-0884]
+---
+
+## Context
+
+[SPEC-0884](./0884-measure-what-agents-and-tests-use-on-each-machine.md) measures runs and the runner's own
+machine. On a worker box two things are missing:
+
+- Nobody samples the box itself. How busy it was, and how much memory it had left, is not kept.
+- On a worker with the `local` executor, a gate records only the `wait4` numbers (largest single process and
+  cpu seconds) and a persona run records nothing. Only a Slurm job is read from its cgroup.
+
+A worker has no daemon. Its code runs when a job runs, and the runner does not contact it on a schedule. A
+job is started over SSH and outlives the session, while a systemd user manager without lingering stops after
+the user's last session and takes its scopes with it.
+
+## Goals / Non-goals
+
+**Goals**
+- Each worker box, with or without Slurm, keeps a history of itself while nw jobs run on it.
+- A gate and a persona run on a worker without Slurm record the same usage as on the runner's machine.
+- SPEC-0884's budget holds on a worker: no daemon, no process scan, no subprocess per sample, no extra SSH
+  call, under 0.1 percent of one cpu.
+
+**Non-goals**
+- Recommending slot counts or other settings (IDEA-2154).
+- A dashboard page (IDEA-2226).
+- A memory limit for work on a worker.
+- Enabling lingering or otherwise changing a worker box.
+- Changing what is measured on the runner's machine or in a Slurm job.
+
+## Decision
+
+The job that runs on a worker does the measuring. While it runs, it samples its box into a bounded file on
+that box, and its `done` frame carries the rows back to the coordinator, which keeps one history per worker.
+Under the `local` executor its gates and persona runs also get a scope without a limit, read as SPEC-0884
+reads one, but only where the worker's user manager outlives the SSH session (the user lingers).
+
+```nw-picture
+part: History
+pictures:
+  - type: design change
+    title: A worker box samples itself while nw jobs run on it
+    inside: system
+    parts:
+      - {name: Tests, mark: changed, says: Its worker job samples the box and returns the rows, file: src/nightwright/agentic/}
+      - {name: Run wrapper, mark: changed, says: "Without Slurm, measures if the worker user lingers", file: runproc.py}
+      - {name: Resource meter, says: Reads kernel counters, file: resource_meter.py}
+      - {name: System timeline, mark: changed, says: Keeps a history for each worker box, file: machine_history.py}
+    links:
+      - [Tests, Resource meter, measures with]
+      - [Run wrapper, Resource meter, measures with]
+      - [Tests, System timeline, records samples with]
+```
+
+## Design
+
+### When a worker can measure a run
+
+A run on a worker gets a metered scope when all of these hold: the job's executor is `local`, the process is
+in no Slurm job, `NW_LOCAL_MEMORY_OFF` is unset, `/var/lib/systemd/linger/<user>` exists,
+`/run/user/<uid>` exists, and `local_memory`'s probe succeeds. These are file reads and SPEC-0721's cached
+probe.
+
+The job's environment may lack `XDG_RUNTIME_DIR`. It is set to `/run/user/<uid>` for `systemd-run` only:
+the gate or agent sees the same environment as before.
+
+The scope has no `MemoryMax` and `OOMPolicy=continue`, for gates too, so an out-of-memory kill takes the same
+process it takes today and not the whole gate. The command keeps its process group, so cancel, timeout and
+cleanup work as before. No scope, or a failed one, means the command starts plainly.
+
+- **Gates** (`worker._run_gates`): each gate is marked for metering. `gates.run_gate` adds SPEC-0884's
+  `scope_peak_mb`, `scope_cpu_s`, `disk_read_mb`, `disk_write_mb`, `stall_s`, `oom_kills` and
+  `monitor_cpu_ms` beside `wait4`'s values, which stay what size suggestions read. A kill counted in the
+  scope reaches the queue's `oom_kill` row and the timeline through SPEC-0884's existing path.
+- **Persona runs** (`remote_personas.run_job`): the job asks the launcher to measure, which today it refuses
+  for a worker's reduced child environment. The wrapper writes `resources`, and the job's result already
+  returns it to the coordinator.
+
+`nw worker info --json` gains `metering`: `scope`, `slurm`, `no_linger` or `no_user_manager`.
+`nw workers check` warns for a `local` executor worker with `no_linger` or `no_user_manager`, naming
+`loginctl enable-linger <user>` for the former.
+
+### Samples of the box
+
+Every job (`submit` and `gate-job`, gate and persona, either executor) runs a sampling thread that wakes
+every 5 seconds. It calls SPEC-0884's sampler with the worker's own files under its data directory:
+`machine-samples-<host>.jsonl` and `machine-state-<host>.json`, under a non-blocking `flock`. The state file
+says when the next sample is due, so several jobs on one box give one row per 30 seconds (120 under
+pressure), and a thread that finds the lock held or no sample due does nothing more. Rows have SPEC-0884's
+shape plus `host`. Thinning and the 5 MB cap apply.
+
+- `agents` and `tests` are the persona jobs live on that box and its held gate slots.
+- A previous reading older than 300 seconds is dropped: the first sample after an idle time has memory but no
+  shares and `span_s` 0.
+- `cost_ms` counts the whole call that produced the row.
+
+The `done` frame gains `machine`: this host's rows taken since the job started, the newest 1000 at most.
+A coordinator that does not know the key ignores it, and a frame without it (older worker) adds nothing.
+The coordinator appends the rows it does not yet hold, by `host` and `at`, to
+`<agentic>/machine-samples-<worker>.jsonl` under the timeline lock, with `worker` added. Rows of different
+hosts are never merged. A job that ends without a `done` frame delivers nothing; another job that overlapped
+it delivers the shared rows. Time with no job has no rows and reads as unknown, not idle.
+
+A sampling or storing error never fails a job, a gate or a run.
+
+### In the timeline
+
+`report` gains `workers`: for each worker with rows in the window, `{rows, machine, monitor}` with the same
+summary and share as SPEC-0884's `machine` and `monitor`, which stay about the runner's machine alone.
+`nw system timeline` prints one summary line per worker, also in `--json`. `data_usage.py` counts the new
+files.
+
+### Known limit
+
+Where `systemd-oomd` watches the user manager, a gate or agent in a scope is one of the units it may kill,
+as on the runner's machine.
+
+### Map changes
+
+- `_records.yaml`, `Machine sample`: where becomes "machine samples files, one per machine"; fields gain
+  "which machine".
+- `tests.yaml`: `Tests` also uses `System timeline` (records samples with).
+
+## Alternatives considered
+
+- **A sampling daemon or a systemd timer on each worker** — a new thing to install and keep alive on a box
+  that has none, and a timer starts a process per sample.
+- **The runner asks each worker on a schedule** — an SSH call and a subprocess per sample, against the budget.
+- **A scope without requiring lingering** — the user manager may stop when the SSH session ends and kill a
+  running gate.
+- **Sum `/proc` for disk and stall without a scope** — a process scan, which SPEC-0884 forbids.
+
+## Acceptance criteria
+
+- [ ] A gate on a `local` executor worker whose user lingers records the scope's peak memory, cpu seconds,
+  disk, stall and kill count in `resources.used`; `max_rss_mb`, `cpu_s` and size suggestions are unchanged.
+- [ ] A persona run on such a worker returns peak memory, cpu seconds, disk and stall to the coordinator, in
+  `run.json` and `run.end`.
+- [ ] The measured command sees the same environment as before, is cancelled and timed out as before, and
+  its scope has no memory limit and `OOMPolicy=continue`.
+- [ ] Without lingering, without a user manager, or in a Slurm job, no scope is started and the job's outcome
+  is as before. `nw worker info --json` names the reason and `nw workers check` warns for a `local` worker
+  that cannot measure.
+- [ ] A job on a worker, under either executor, appends samples of its box at 30 seconds (120 under
+  pressure), one row per interval however many jobs run, with memory, cpu, the three pressures, agents and
+  tests.
+- [ ] The first sample after more than 300 seconds without one has no shares and `span_s` 0.
+- [ ] The coordinator keeps the rows of a `done` frame in one file per worker, each row once, merged by age
+  and under 5 MB; a frame without rows changes nothing.
+- [ ] `nw system timeline` shows each worker's summary and monitor share, also in `--json`; the runner's
+  `machine` and `monitor` do not include worker rows.
+- [ ] A sample starts no subprocess and lists no process, and on the real kernel the sampling thread takes
+  under 0.1 percent of one cpu.
+- [ ] A failing sample or meter never fails a job, a gate or a run.
+- [ ] (post-merge) After the workers are updated, a job on a worker box leaves samples of it with the monitor
+  within budget. Check: `nw system timeline --since <update time> --json` has `workers.<name>.rows` above 0
+  and `workers.<name>.monitor.share` under 0.001. No data until a job of at least a minute has run on an
+  updated worker.
+- [ ] (post-merge) A gate on a real lingering worker without Slurm records its scope. Check: a gate record of
+  `nw campaign export --stdout` run on a worker whose `nw worker info --json` says `metering: scope` has
+  `resources.used.scope_peak_mb`. No data until such a worker has run a gate.
+
+## Test plan
+
+- **Automated tests:**
+  - `tests/test_remote_worker_metering.py` (new, `pytestmark = pytest.mark.remote`), over the loopback
+    worker with a faked linger directory and runtime directory: the gate mark and recorded keys; `wait4`
+    values unchanged; a persona result's `resources`; the scope's argv and the command's environment; cancel
+    and timeout of a metered gate; no scope without lingering, without a runtime directory or in a Slurm job;
+    `metering` and the check warning; rows in the `done` frame of gate and persona jobs under both
+    executors; the coordinator's per-worker file, repeated rows and an old frame; a raising sampler. With a
+    real user manager and cgroup v2 (skipped elsewhere): one gate and one persona run read from their scopes
+    on the loopback worker.
+  - `tests/test_resource_meter.py`: two samplers sharing one state file give one row per interval; the
+    pressure interval; the dropped old reading; rows of two hosts never merged; no subprocess and no listing
+    of `/proc`; the real-kernel budget of the sampling thread, measured with `time.thread_time` over its
+    wake-ups and 100 due samples.
+  - `tests/test_system_timeline.py`: `workers` in the report and the command, `machine` and `monitor`
+    unchanged by worker rows, the data usage count.
+  - `python3 tools/test_tiers.py --check` exits 0.
+- **Manual verification:** run `tests/test_remote_worker_metering.py` and `tests/test_resource_meter.py` on
+  the laptop so that the real-kernel tests are not skipped, and record the measured share under
+  `### Test record`.
+- **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and
+  `python3 tools/spec_lint.py` exit 0.
+
+## Rollout / migration
+
+No data moves. A worker measures once it is updated (`nw workers update`); an older one sends no rows and no
+new usage. A `local` worker whose user does not linger records samples but no scope usage until the human
+enables lingering, which `nw workers check` points out.
+
+## Split remainders
+
+- Samples of an idle worker box — machine samples of a worker box while no nw job runs on it, such as load from other users of the box; this spec samples a worker only during its jobs. (needs: this)
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass; manual steps performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
