@@ -627,6 +627,11 @@ function createHome(h) {
   function $(id) { return doc.getElementById(id); }
   function width() { return env.innerWidth ? env.innerWidth() : 1280; }
   function height() { return env.innerHeight ? env.innerHeight() : 720; }
+  /* SPEC-0975: what the away line above the strip leaves of the window; its margins are 15 px */
+  function below() {
+    var away = $("h-away");
+    return height() - (away && away.offsetHeight ? away.offsetHeight + 15 : 0);
+  }
   function phone() { return width() <= 820; }
 
   function el(tag, cls, kids) {
@@ -2177,7 +2182,7 @@ function createHome(h) {
       .filter(function (s) { return isErr(view.snap[s[0]]); })
       .map(function (s) { return s[1] + " are unavailable"; });
     /* a note takes no more than the alarm bar does */
-    var layout = gridLayout(n, width(), height(), view.needs.length > 0 || needsFailed().length > 0,
+    var layout = gridLayout(n, width(), phone() ? height() : below(), view.needs.length > 0 || needsFailed().length > 0,
                             alarmShown || (n > 0 && lost.length > 0), head);
     view.folded = [];
     var grid;

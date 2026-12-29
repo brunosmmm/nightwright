@@ -283,10 +283,10 @@ def test_the_roadmap_diagram_is_gone():
 
 def test_home_is_header_strip_alarm_grid_and_dock():
     """SPEC-0661: the old sections are gone; home.js draws into the three hosts, and the preview
-    and its veil sit outside `main`."""
+    and its veil sit outside `main`. SPEC-0975: story.js's away line stands above the strip."""
     html = shipped("index.html")
     main = html[html.index('<main id="main">'):html.index("</main>")]
-    assert re.findall(r'\bid="([^"]+)"', main) == ["main", "h-strip", "h-alarm", "h-body"]
+    assert re.findall(r'\bid="([^"]+)"', main) == ["main", "h-away", "h-strip", "h-alarm", "h-body"]
     assert '<div id="h-pv" role="dialog"' in html.split("</main>")[1]
     assert html.index('src="/home.js" defer') < html.index('src="/app.js" defer')
 

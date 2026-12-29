@@ -10,7 +10,8 @@ const { Document, Clock } = require("./fakedom.js");
 
 const STATIC = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static");
 const APP = require(path.join(STATIC, "app.js"));
-const IDS = [...fs.readFileSync(path.join(STATIC, "index.html"), "utf8").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+const IDS = [...fs.readFileSync(path.join(STATIC, "index.html"), "utf8").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1])
+  .filter((id) => id !== "h-away"); /* SPEC-0975: without it the load reads no story data */
 
 async function main() {
   const base = `http://127.0.0.1:${process.argv[2]}`;

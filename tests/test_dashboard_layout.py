@@ -13,12 +13,13 @@ from urllib.parse import unquote
 
 import pytest
 
+from chromium_cdp import Browser
 from fixtures.dashboard_data import DRILL, seed_drill, seed_flow
 from nightwright import system_map
 from nightwright.agentic.dashboard import campaign as CP
 from nightwright.agentic.dashboard import ideas_build as IB
 from nightwright.agentic.dashboard import snapshot as SN
-from waits import WAIT_S
+from waits import WAIT_S, until
 
 pytestmark = pytest.mark.fast
 
@@ -118,6 +119,9 @@ def page(snapshot, measure_js=MEASURE, stored=None, drill=None, road=None, idea=
     if story is not None:
         address, answers, delay, status = story
         data_, answers_ = (json.dumps(d).replace("</", "<\\/") for d in (snapshot, answers))
+        # SPEC-0975: no visit, so no request of one, unless the test drives the page (CDP)
+        stub += ("if (!window.__controlled) Object.defineProperty(Navigator.prototype, 'webdriver',"
+                 " { get: function () { return true; }, configurable: true });")
         stub += (f"location.hash = {json.dumps(address)}; window.__snap = {data_};"
                  f"window.__docs = {answers_}; window.__log = []; window.__notes = [];"
                  "new MutationObserver(function () { var h = document.getElementById('story');"
@@ -131,6 +135,13 @@ def page(snapshot, measure_js=MEASURE, stored=None, drill=None, road=None, idea=
                  "if (u === '/api/story/write') { await new Promise(function (r) { setTimeout(r, "
                  f"{delay}); }}); return new Response('{{\"ok\": true, \"reason\": \"bad_csrf\"}}', {{ status: {status} }}); }}"
                  "if (u === '/') return new Response('<meta name=\"nw-csrf\" content=\"fresh\">');"
+                 "if (u === '/api/story/visit') { var v = window.__visit || {};"
+                 "if (v.wait) await new Promise(function (r) { setTimeout(r, v.wait); });"
+                 "if (v.fail) throw new Error('down');"
+                 "if (v.refuse) { v.refuse = false; return new Response('{\"reason\": \"bad_csrf\"}', { status: 403 }); }"
+                 "return new Response('{\"ok\": true}'); }"
+                 "if (u === '/api/story/hide') { var s = (window.__hide || []).shift() || 200;"
+                 "return new Response('{\"reason\": \"bad_csrf\"}', { status: s }); }"
                  "if (u === '/api/story') { var d = window.__docs.length > 1 ? window.__docs.shift() : window.__docs[0];"
                  "if (d && d._wait) await new Promise(function (r) { setTimeout(r, d._wait); });"
                  "return new Response(JSON.stringify(d || {}), { status: d ? 200 : 500 }); }"
@@ -3105,3 +3116,375 @@ def test_leaving_the_story_page_closes_its_answer_panel(header_snapshot, tmp_pat
                         $("#story .st-btn").click(); await sleep(100); out.open = shown("#h-pv");
                         await go("#/"); out.left = shown("#h-pv");""")
     assert got == {"focus": [True, True], "open": True, "left": False}, got
+
+
+# ---- SPEC-0975: visits --------------------------------------------------------------------------
+
+VISIT_INIT = """
+window.__controlled = true; window.__webdriver = %s; window.__vis = %s; window.__skew = 0;
+window.__visit = %s;
+Object.defineProperty(Navigator.prototype, "webdriver",
+  { get: function () { return window.__webdriver; }, configurable: true });
+Object.defineProperty(document, "visibilityState",
+  { get: function () { return window.__vis; }, configurable: true });
+(function () { var real = Date.now.bind(Date); Date.now = function () { return real() + window.__skew; }; })();
+"""
+
+REQUESTS = ("window.__log.filter(function (e) { return e.url.indexOf('/api/story') === 0; })"
+            ".map(function (e) { return [e.m, e.url.slice(5), e.body, e.csrf, e.at]; })")
+VISIT, GET, WRITE = ("POST", "story/visit"), ("GET", "story"), ("POST", "story/write")
+
+
+def browser(snapshot, tmp_path, answers, address="#/", visit=None, webdriver=False, visible=True):
+    binary = chromium()
+    if not binary:
+        pytest.skip("no headless Chromium on this box")
+    (tmp_path / "visit.html").write_text(
+        page(snapshot, "", story=(address, answers, 100, 200)), encoding="utf-8")
+    init = VISIT_INIT % (json.dumps(webdriver), json.dumps("visible" if visible else "hidden"),
+                         json.dumps(visit or {}))
+    return Browser(binary, tmp_path / "profile", (tmp_path / "visit.html").as_uri(), init)
+
+
+def requests(b):
+    return [((m, u), body, csrf, at) for m, u, body, csrf, at in b.evaluate(REQUESTS)]
+
+
+def sent(b, what):
+    return [r for r in requests(b) if r[0] == what]
+
+
+def count(b, what, n):
+    """Waits until `n` requests of the kind were sent, and no more."""
+    until(lambda: len(sent(b, what)) >= n)
+    assert len(sent(b, what)) == n, (what, n, requests(b))
+
+
+def later(b):
+    b.evaluate("window.__skew += 61000")
+
+
+def settle(b, ms=400):
+    """Only before an assertion that nothing more was sent."""
+    b.evaluate(f"new Promise(function (r) {{ setTimeout(r, {ms}); }})")
+
+
+SCRIPTED = """
+[new PointerEvent("pointerdown", {bubbles: true}), new KeyboardEvent("keydown", {key: "a", bubbles: true}),
+ new WheelEvent("wheel", {bubbles: true}), new TouchEvent("touchstart", {bubbles: true})]
+  .forEach(function (e) { document.body.dispatchEvent(e); });
+"""
+
+
+def test_a_visit_is_sent_at_load_and_for_trusted_input_once_a_minute(header_snapshot, tmp_path):
+    """SPEC-0975 AC1, AC2."""
+    with browser(header_snapshot, tmp_path, [stories({}, {})]) as b:
+        count(b, VISIT, 1)
+        b.click(2, 890)                                  # within the minute
+        b.key()
+        count(b, VISIT, 1)
+        b.evaluate("window.__skew += 50000")             # still within it
+        b.key()
+        count(b, VISIT, 1)
+        later(b)
+        b.evaluate(SCRIPTED)
+        count(b, VISIT, 1)
+        b.evaluate("window.__vis = 'hidden'; document.dispatchEvent(new Event('visibilitychange'))")
+        b.click(2, 890)
+        b.key()
+        b.wheel(2, 890)
+        b.touch(2, 890)
+        settle(b)
+        count(b, VISIT, 1)
+        b.evaluate("window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange'))")
+        count(b, VISIT, 2)
+        later(b)
+        b.click(2, 890)
+        count(b, VISIT, 3)
+        later(b)
+        b.key()
+        count(b, VISIT, 4)
+        later(b)
+        b.wheel(2, 890)
+        count(b, VISIT, 5)
+        later(b)                                         # a touch is a pointerdown too: stop that one
+        b.evaluate("window.addEventListener('pointerdown', function (e) { e.stopImmediatePropagation(); }, true)")
+        b.touch(2, 890)
+        count(b, VISIT, 6)
+
+
+def test_no_visit_under_webdriver_and_the_data_is_read_at_once(header_snapshot, tmp_path):
+    """SPEC-0975 AC2, AC3."""
+    with browser(header_snapshot, tmp_path, [stories({}, {})], webdriver=True) as b:
+        count(b, GET, 1)
+        later(b)
+        b.click(2, 890)
+        b.key()
+        settle(b)
+        assert [r[0] for r in requests(b)] == [GET], requests(b)
+
+
+def test_a_hidden_load_reads_at_once_and_visits_when_it_shows(header_snapshot, tmp_path):
+    """SPEC-0975 AC3, AC4."""
+    with browser(header_snapshot, tmp_path, [stories({}, {})], visible=False,
+                 visit={"wait": 800}) as b:
+        count(b, GET, 1)
+        assert [r[0] for r in requests(b)] == [GET], requests(b)
+        b.evaluate("window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange'))")
+        count(b, GET, 2)
+        got = requests(b)
+        assert [r[0] for r in got] == [GET, VISIT, GET] and got[2][3] - got[1][3] >= 750, got
+
+
+@pytest.mark.parametrize("how,address", [({"wait": 800}, "#/"), ({"wait": 800, "fail": True}, "#/"),
+                                         ({"wait": 800}, "#/story/Meta-Tools")],
+                         ids=["answered", "failed", "story-address"])
+def test_the_load_reads_once_after_the_visit_ends(header_snapshot, tmp_path, how, address):
+    """SPEC-0975 AC3."""
+    with browser(header_snapshot, tmp_path, [stories({}, {})], address=address, visit=how) as b:
+        count(b, GET, 1)
+        settle(b, 600)
+        got = requests(b)
+        assert [r[0] for r in got] == [VISIT, GET], got
+        assert got[1][3] - got[0][3] >= 750 and got[0][2], got        # after it; with the CSRF header
+
+
+def test_a_refused_visit_is_sent_once_more_with_a_fresh_value(header_snapshot, tmp_path):
+    """SPEC-0975 AC3."""
+    with browser(header_snapshot, tmp_path, [stories({}, {})], visit={"refuse": True}) as b:
+        count(b, GET, 1)
+        got = requests(b)
+        assert [r[0] for r in got] == [VISIT, VISIT, GET] and got[1][2] == "fresh" != got[0][2], got
+
+
+def test_after_a_later_visit_the_story_page_reads_and_asks_again(header_snapshot, tmp_path):
+    """SPEC-0975 AC4."""
+    ready = stories({"Meta-Tools": told(ITEMS)}, {})
+    with browser(header_snapshot, tmp_path, [ready], address="#/story/Meta-Tools") as b:
+        count(b, WRITE, 1)
+        count(b, GET, 2)                                 # the load's, and after the POST
+        later(b)
+        b.key()
+        count(b, GET, 4)                                 # after the visit, and after the POST
+        settle(b)
+        assert [r[0] for r in requests(b)] == [VISIT, GET, WRITE, GET, VISIT, GET, WRITE, GET], requests(b)
+
+
+def test_after_a_later_visit_the_line_asks_again_for_its_rows(header_snapshot, tmp_path):
+    """SPEC-0975 AC4, AC7: any page is read; asking waits for the line to be on show."""
+    doc = lined({"Meta-Tools": told(ITEMS), "Other": told(ITEMS[:2]), "Solo": bare(ITEMS[:1])})
+    with browser(header_snapshot, tmp_path, [doc]) as b:
+        count(b, WRITE, 2)
+        count(b, GET, 3)
+        later(b)
+        b.key()
+        count(b, WRITE, 4)
+        count(b, GET, 6)
+        assert sorted(json.loads(r[1])["project"] for r in sent(b, WRITE)) == [
+            "Meta-Tools", "Meta-Tools", "Other", "Other"]
+        b.evaluate("location.hash = '#/ideas'")
+        later(b)
+        b.key()
+        count(b, GET, 7)                                 # read on another page, nothing asked
+        settle(b)
+        count(b, WRITE, 4)
+        b.evaluate("location.hash = '#/'")
+        count(b, WRITE, 6)                               # asked once it is on show again
+        count(b, GET, 9)
+        b.evaluate("location.hash = '#/ideas'")
+        b.evaluate("location.hash = '#/'")
+        settle(b)
+        count(b, WRITE, 6)                               # returning does not ask again
+
+
+def test_a_read_in_flight_at_a_visit_is_followed_by_another(header_snapshot, tmp_path):
+    """SPEC-0975 AC4."""
+    with browser(header_snapshot, tmp_path, [stories({}, {})]) as b:
+        count(b, GET, 1)
+        b.evaluate(f"window.__docs = [{{_wait: 1200, periods: {{}}}}, {json.dumps(stories({}, {}))}]")
+        later(b)
+        b.key()
+        count(b, GET, 2)
+        later(b)
+        b.key()                                          # while that read is in flight
+        count(b, VISIT, 3)
+        count(b, GET, 3)
+
+
+# ---- SPEC-0975: the line ------------------------------------------------------------------------
+
+LINE_JS = """
+var rows = function () { return all("#h-away .aw").map(function (n) {
+  return Array.from(n.children, function (c) { return c.textContent; }); }); };
+var says = function () { return texts("#h-away .aw-say"); };
+var writes = function () { return log().filter(function (e) { return e.url === "/api/story/write"; })
+  .map(function (e) { return JSON.parse(e.body).project + ":" + JSON.parse(e.body).period; }); };
+var reads = function () { return log().filter(function (e) { return e.m === "GET"; }).map(function (e) { return e.at; }); };
+"""
+
+
+def lined(away, show=True, start="2026-12-28T23:00:00+00:00", to="2026-12-29T07:50:00+00:00"):
+    doc = stories(away, {}, to=to)
+    doc["away"] = {"from": start, "to": to}
+    doc["periods"]["away"]["from"] = start
+    doc["line"] = {"show": show}
+    return doc
+
+
+def line_page(snapshot, tmp_path, monkeypatch, answers, script, **kw):
+    return story_page(snapshot, tmp_path, monkeypatch, answers, LINE_JS + script, address="#/", **kw)
+
+
+def test_the_line_has_a_row_and_a_sentence_per_project(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0975 AC5, AC6, AC7, AC8: an untouched page; the opening sentence appears by itself."""
+    solo = bare(ITEMS[:1], "writing", slot=3)                    # now is empty: the title
+    away = {"Zed": told(ITEMS[1:3], state="writing", slot=1), "My Writing": bare(ITEMS[1:3], "writing"),
+            "Plain": bare([ITEMS[3], ITEMS[1]], slot=4), "Solo": solo}
+    done = {**away, "My Writing": told(ITEMS[1:3], slot=2), "Zed": told(ITEMS[1:3], state="writing", slot=1)}
+    more = {**done, "Zed": told(ITEMS[1:3], slot=1), "Solo": bare(ITEMS[1:3], slot=3)}   # a second item
+    w = lined({**away, "Zed": told(ITEMS[1:3], slot=1)})
+    got = line_page(header_snapshot, tmp_path, monkeypatch, [lined(away), w, w, w, lined(done), lined(more)],
+                    """out.shown = shown("#h-away");
+                       out.order = $("#h-away").compareDocumentPosition($("#h-strip")) & 4;
+                       out.head = texts("#h-away .aw-hd > *"); out.early = says();
+                       out.classes = all("#h-away .aw-pj").map(function (n) { return n.className; });
+                       out.color = getComputedStyle($("#h-away .aw-pj")).backgroundColor;
+                       out.hide = texts("#h-away .aw-hide");
+                       await sleep(3000); out.after = says(); out.title = $("#h-away .aw-say").title;
+                       await sleep(30000); out.rows = rows(); out.writes = writes(); out.reads = reads();""",
+                    delay=2000)
+    assert got["shown"] and got["order"] == 4, got
+    assert got["head"] == ["While you were away", "11 pm to 7:50 am"], got
+    opening, being = "Two things got better.", "The story is being written…"
+    assert got["early"] == [opening, being, "", "Title 4"], got          # nothing before the read
+    assert got["after"] == [opening, being, "now 3", "Title 4"] and got["title"] == opening, got
+    assert got["rows"] == [["Zed", "2 items", opening, "Read"], ["My Writing", "2 items", opening, "Read"],
+                           ["Plain", "2 items", "now 3", "Read"], ["Solo", "2 items", "now 3", "Read"]], got
+    assert got["classes"][0] == "aw-pj pj-s1" and got["color"] != "rgba(0, 0, 0, 0)", got
+    assert got["hide"] == ["Hide"]
+    assert sorted(got["writes"][:3]) == ["My Writing:away", "Plain:away", "Zed:away"], got
+    assert got["writes"][3:] == ["Solo:away"], got               # once, when the poll brought it
+    gaps = [b - a for a, b in zip(got["reads"], got["reads"][1:])]
+    # load, one for each POST that ended, two polls while a story is written, the second item's
+    # POST; then none
+    assert len(got["reads"]) == 7 and 5000 <= got["reads"][4] - got["reads"][0] < 5600, got
+    assert 5000 <= gaps[4] < 5600, got
+
+
+@pytest.mark.parametrize("start,when", [("2026-12-27T23:00:00+00:00", "Sun 11 pm to Tue 7:50 am"),
+                                        ("2026-12-28T07:50:00+00:00", "7:50 am to 7:50 am")],
+                         ids=["over-a-day", "exactly-a-day"])
+def test_the_line_names_the_days_only_beyond_24_hours(header_snapshot, tmp_path, monkeypatch, start, when):
+    """SPEC-0975 AC5."""
+    got = line_page(header_snapshot, tmp_path, monkeypatch, [lined({"Solo": bare(ITEMS[:1])}, start=start)],
+                    """out.when = $("#h-away small").textContent; out.writes = writes();""")
+    assert got == {"when": when, "writes": []}, got
+
+
+@pytest.mark.parametrize("doc", [lined({"Meta-Tools": told(ITEMS)}, show=False), lined({})],
+                         ids=["show-false", "no-projects"])
+def test_there_is_no_line_when_there_is_nothing_to_say(header_snapshot, tmp_path, monkeypatch, doc):
+    """SPEC-0975 AC5, AC9."""
+    got = line_page(header_snapshot, tmp_path, monkeypatch, [doc],
+                    """await sleep(12000); out.shown = shown("#h-away"); out.log = log().map(function (e) { return e.m; });""")
+    assert got == {"shown": False, "log": ["GET"]}, got
+
+
+def test_read_opens_the_story_of_that_project_since_you_left(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0975 AC9."""
+    doc = lined({"My Project": told(ITEMS)})
+    got = line_page(header_snapshot, tmp_path, monkeypatch, [doc],
+                    """$("#h-away .aw-read").click(); await sleep(500);
+                       out.hash = location.hash; out.story = shown("#story"); out.line = shown("#h-away");
+                       out.period = texts("#story .st-seg [aria-pressed=true]");
+                       await go("#/"); await sleep(500); out.back = shown("#h-away"); out.writes = writes();""")
+    assert got["hash"] == "#/story/My%20Project" and got["story"] and not got["line"], got
+    assert got["period"] == ["Since you left"] and got["back"], got
+    assert got["writes"] == ["My Project:away"] * 2, got        # the line's and the page's, none on return
+
+
+def test_hide_takes_the_line_away_and_a_read_in_flight_does_not_bring_it_back(header_snapshot, tmp_path,
+                                                                              monkeypatch):
+    """SPEC-0975 AC9."""
+    writing = lined({"Meta-Tools": bare(ITEMS, "writing")})
+    hidden = lined({"Meta-Tools": bare(ITEMS, "writing")}, show=False)
+    got = line_page(header_snapshot, tmp_path, monkeypatch, [writing],
+                    """window.__docs = [Object.assign({_wait: 2000}, window.__docs[0]), %s];
+                       window.__hide = [500, 403, 200];
+                       $("#h-away .aw-hide").click(); await sleep(100); out.failed = shown("#h-away");
+                       while (reads().length < 3) await sleep(100);     // a poll, still in flight
+                       var n = reads().length;
+                       $("#h-away .aw-hide").click(); await sleep(100); out.gone = shown("#h-away");
+                       await sleep(2500); out.late = shown("#h-away"); out.followed = reads().length - n;
+                       await sleep(12000); out.stays = shown("#h-away"); out.quiet = reads().length - n;
+                       out.hides = log().filter(function (e) { return e.url === "/api/story/hide"; })
+                         .map(function (e) { return e.csrf === "fresh"; });""" % json.dumps(hidden))
+    assert got == {"failed": True, "gone": False, "late": False, "followed": 1, "stays": False,
+                   "quiet": 1, "hides": [False, False, True]}, got
+
+
+# ---- SPEC-0975: the line's layout ---------------------------------------------------------------
+
+AWAY_MEASURE = """
+setTimeout(function () {
+  var d = document.documentElement, main = document.getElementById("main");
+  var line = document.getElementById("h-away"), rows = line.querySelector(".aw-rows");
+  var got = JSON.stringify({ shown: line.getClientRects().length > 0,
+    rows: line.querySelectorAll(".aw").length, tall: d.scrollHeight - window.innerHeight,
+    wide: d.scrollWidth - window.innerWidth, inner: main.scrollHeight - main.clientHeight,
+    across: main.scrollWidth - main.clientWidth, box: rows.getBoundingClientRect().height,
+    scrolls: rows.scrollHeight > rows.clientHeight, height: window.innerHeight,
+    buttons: Array.from(line.querySelectorAll("button"), function (b) { return b.getBoundingClientRect().height; }) });
+  var out = document.body.appendChild(document.createElement("pre"));    /* after measuring */
+  out.id = "layout";
+  out.textContent = got;
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 1500);
+"""
+
+
+@pytest.mark.parametrize("width,height", [(1280, 680), (1440, 900), (1920, 1080), (390, 844)])
+def test_the_line_adds_no_scroll_and_fits_a_phone(header_snapshot, tmp_path, width, height):
+    """SPEC-0975 AC10: eight projects, over crowded home pages."""
+    away = {f"Project-{n}-with-a-long-name": told(ITEMS, slot=n + 1) for n in range(8)}
+    for n, needs, queued in ((0, 0, 0), (4, 2, 15), (12, 3, 15)):
+        snap = crowded(header_snapshot, n, needs, queued)
+        stub = page(snap, AWAY_MEASURE, story=("#/", [lined(away)], 100, 200))
+        (tmp_path / "away.html").write_text(stub, encoding="utf-8")
+        frame = tmp_path / f"frame{n}.html"
+        frame.write_text(
+            '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+            'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+            'p.textContent = e.data; });</script>'
+            f'<iframe src="away.html" style="border:0;width:{width}px;height:{height}px"></iframe></body>',
+            encoding="utf-8")
+        got = measure(frame, max(width, 800))
+        assert got["shown"] and got["rows"] == 8 and got["wide"] <= 0 and got["across"] <= 0, (n, got)
+        assert len(got["buttons"]) == 9, got
+        if width > 820:
+            assert got["tall"] <= 0 and got["inner"] <= 0, (n, got)
+            assert got["box"] <= min(144, got["height"] * 0.2) + 0.5 and got["scrolls"], (n, got)
+        else:
+            assert min(got["buttons"]) >= 43.5, (n, got)
+
+
+def test_the_home_page_is_redrawn_when_the_line_comes_and_goes(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0975 AC10: the line appears after the home page was drawn, and Hide takes it away."""
+    late = {**lined({f"P{n}": told(ITEMS) for n in range(8)}), "_wait": 3000}
+    got = line_page(crowded(header_snapshot, 4, 2, 15), tmp_path, monkeypatch, [late],
+                    """var dock = function () { return all("#h-body > *").map(function (n) { return Math.round(n.getBoundingClientRect().height); }).join(); };
+                       var tall = function () { return $("#main").scrollHeight - $("#main").clientHeight; };
+                       await sleep(1000); out.before = [shown("#h-away"), dock()];
+                       await sleep(5000); out.line = [shown("#h-away"), dock()]; out.tall = tall();
+                       $("#h-away .aw-hide").click(); await sleep(500); out.after = [shown("#h-away"), dock()];""")
+    assert [got[k][0] for k in ("before", "line", "after")] == [False, True, False], got
+    assert got["line"][1] != got["before"][1] and got["after"][1] == got["before"][1] and got["tall"] <= 0, got
+
+
+def test_the_line_is_not_polled_while_another_page_is_on_show(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0975 AC7."""
+    writing = lined({"Meta-Tools": bare(ITEMS, "writing")})
+    got = line_page(header_snapshot, tmp_path, monkeypatch, [writing],
+                    """await go("#/ideas"); var n = reads().length; await sleep(20000); out.away = reads().length - n;
+                       await go("#/"); await sleep(6000); out.back = reads().length - n; out.writes = writes().length;""")
+    assert got == {"away": 0, "back": 1, "writes": 1}, got

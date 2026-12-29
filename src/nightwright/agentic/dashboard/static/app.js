@@ -33,6 +33,7 @@ var DRILL_MS = 10000;                /* SPEC-0617: an open drilldown reloads thi
 var DRILL_FINAL = ["MERGED", "ABANDONED"];  /* HANDED_OFF still moves: the sweep merges it */
 var DRILL_REFUSED = [401, 403, 404];        /* not retried: no repeated refusals in the audit log */
 var WRITE_MS = 20000;
+var VISIT_MS = 60000;                 /* SPEC-0975: at most one visit a minute */
 var AGG_MS = 60000;                 /* SPEC-0614: a cold read goes through every ledger */
 var GONE_MS = 60000;                /* SPEC-0434: an answered escalation stays hidden at most this long */
 var OLD_TOKEN_KEY = "nw-dashboard-token";   /* SPEC-0428: removed from storage when found */
@@ -318,11 +319,11 @@ function createApp(env) {
     read: function () {
       return bounded("/api/story", { cache: "no-store", credentials: "same-origin" }, READ_MS, readJson);
     },
-    write: async function (project, period) {
-      var body = { project: project, period: period };
-      var r = await post("/api/story/write", body);
-      if (badCsrf(r) && await refreshCsrf()) await post("/api/story/write", body);
+    write: function (project, period) {
+      return storyPost("/api/story/write", { project: project, period: period });
     },
+    hide: function () { return storyPost("/api/story/hide", {}); },
+    moved: function () { home.redraw(); },
     view: function () { return home.view(); },
     answer: function (key, button) { home.open(key, true, false, button); },
     navigate: function (hash) { env.location.hash = hash; route(); chrome(); }
@@ -560,6 +561,25 @@ function createApp(env) {
   }
 
   function badCsrf(r) { return r.status === 403 && r.body && r.body.reason === "bad_csrf"; }
+
+  async function storyPost(path, body) {
+    var r = await post(path, body);
+    if (badCsrf(r) && await refreshCsrf()) r = await post(path, body);
+    return r;
+  }
+
+  /* SPEC-0975: a visit says a person has the page in front of them; one a minute at most. The
+     story data is read only after it. */
+  var visited = null;
+  function visit() {
+    if (!env.webdriver || hidden() || env.webdriver()) return;
+    var now = env.now();
+    if (visited !== null && now - visited < VISIT_MS) return;
+    visited = now;
+    var sent = storyPost("/api/story/visit", {});
+    if (story) story.visit(sent);
+  }
+  function onInput(ev) { if (ev && ev.isTrusted === true) visit(); }
   function badToken(r) { return r.status === 400 && r.body && r.body.reason === "bad_plan_token"; }
 
   /* SPEC-0434: a fresh CSRF value from the page itself (same-origin GET /), for a secret that
@@ -3229,6 +3249,7 @@ function createApp(env) {
     if (drill) drill.classList.toggle("hidden", !cid);
     if (road) road.classList.toggle("hidden", !rd.open);
     if (doc.body) doc.body.classList.toggle("is-run", !!cid);      /* SPEC-0662: the one-screen grid */
+    if (story) story.main(here && !covers);                         /* SPEC-0975: the line */
   }
   function route() {
     routeRoad();
@@ -4821,6 +4842,7 @@ function createApp(env) {
       lv.mode = "off";
       return;
     }
+    visit();                                 /* SPEC-0975: before anything reads the stories */
     if (dv.cid) { dv.tail.run = dv.tail.ended ? dv.tail.run : null; loadDrill(); }
     loadRoad();
     st.visibleSince = env.now();
@@ -4848,12 +4870,17 @@ function createApp(env) {
     dropFragmentToken();
     st.startedAt = st.visibleSince = env.now();
     doc.addEventListener("visibilitychange", onVisibility);
+    if (env.webdriver) ["pointerdown", "keydown", "wheel", "touchstart"].forEach(function (type) {
+      doc.addEventListener(type, onInput, { capture: true, passive: true });
+    });
     if (env.listen) {
       env.listen("hashchange", route);
       env.listen("online", onOnline);
       env.listen("resize", function () { home.redraw(); system.redraw(); if (story) story.redraw(); });
     }
+    visit();
     route();
+    if (story) story.load();
     chrome();
     poll();
     armTick();
@@ -4902,6 +4929,7 @@ if (typeof window !== "undefined") {
     setTimeout: function (f, ms) { return window.setTimeout(f, ms); },
     clearTimeout: function (id) { window.clearTimeout(id); },
     visibility: function () { return window.document.visibilityState; },
+    webdriver: function () { return window.navigator.webdriver === true; },
     innerHeight: function () { return window.innerHeight; },
     scrollBy: function (x, y) { window.scrollBy(x, y); },
     innerWidth: function () { return window.innerWidth; },

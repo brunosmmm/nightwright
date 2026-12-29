@@ -11,7 +11,8 @@ const { Document, Element, Clock, checkGeometry, flatten, overlayEdges } = requi
 
 const STATIC = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static");
 const APP = require(path.join(STATIC, "app.js"));
-const IDS = [...fs.readFileSync(path.join(STATIC, "index.html"), "utf8").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+const IDS = [...fs.readFileSync(path.join(STATIC, "index.html"), "utf8").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1])
+  .filter((id) => id !== "h-away"); /* SPEC-0975: without it the load reads no story data */
 const DATA_IDS = ["h-strip", "h-alarm", "h-body"];
 
 // every attribute the page sets; of the SVG ones (SPEC-0610) only aria-label is data-derived

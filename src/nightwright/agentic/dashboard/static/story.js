@@ -1,12 +1,14 @@
 /* SPEC-0973: the story page (#/story/<project>): what finished in a period and what went wrong,
    from GET /api/story. It asks POST /api/story/write for the story it shows and reads again while
-   one is written. Every server text is set as textContent; colors are classes. */
+   one is written. Every server text is set as textContent; colors are classes.
+   SPEC-0975: it also holds that data for the "While you were away" line of the main page. */
 "use strict";
 (function () {
 
 var SVG_NS = "http://www.w3.org/2000/svg";
 var POLL_MS = 5000, SHORT_MS = 36 * 3600000, HALF_MS = 1800000, DAY_MS = 86400000;
 var UNREAD = "nw could not read the story data.";
+var AWAY = "away";
 
 function list(v) { return Array.isArray(v) ? v : []; }
 function isErr(v) { return !!v && typeof v === "object" && !Array.isArray(v) && typeof v.error === "string"; }
@@ -27,13 +29,18 @@ function routeProject(hash) {
 }
 
 /* h: {doc, env, read() -> Promise of {res, val}, write(project, period) -> Promise,
-   view() -> the home page's view or null, answer(key, button), navigate(hash)} */
+   hide() -> Promise of {status}, view() -> the home page's view or null, answer(key, button),
+   navigate(hash), moved() when the line's height changed} */
 function createStory(h) {
   var doc = h.doc, env = h.env;
   var want = null, data = null, failed = false, fresh = false;
   var chosen = null, sel = null;     /* the period picked here; the chosen story's key */
   var shown = null, pending = {};    /* the story on show; per asked story: "posting" | "reading" */
   var inflight = false, again = false, timer = null, painted = null, nodes = null;
+  /* the line: is the main page on show; the rows asked for since the last visit; the stories read
+     after a write; visits on their way; a visit settled and not yet read; hides done */
+  var onMain = false, asked = {}, answered = {}, holds = 0, renew = false, hides = 0;
+  var lineSig = null, lineHeight = 0, lineNodes = null;
 
   function $(id) { return doc.getElementById(id); }
   function el(tag, cls, text) {
@@ -112,15 +119,44 @@ function createStory(h) {
     h.write(m.name, m.period).then(done, done);
   }
 
+  /* a row per project that finished something while the user was away; null: no line */
+  function awayProjects() {
+    if (!data || !data.line || !data.line.show) return null;
+    var p = ((data.periods || {}).away || {}).projects;
+    return p && Object.keys(p).length ? p : null;
+  }
+
+  function askLine() {
+    var ps = awayProjects();
+    Object.keys(ps || {}).forEach(function (name) {
+      if (ps[name].items.length < 2 || asked[name]) return;
+      asked[name] = true;
+      var key = name + "\n" + AWAY;
+      pending[key] = "posting";
+      var done = function () { pending[key] = "reading"; read(); };
+      h.write(name, AWAY).then(done, done);
+    });
+  }
+
   function read() {
+    if (holds) return;                 /* the visit on its way reads when it ends */
     if (inflight) { again = true; return; }
     var covers = Object.keys(pending).filter(function (k) { return pending[k] === "reading"; });
+    var renews = renew, since = hides;
+    renew = false;
     inflight = true;
     h.read().then(function (r) {
       if (r.res.status !== 200 || !r.val || !r.val.periods) throw new Error("unread");
       data = r.val;
       failed = false;
-      covers.forEach(function (k) { if (pending[k] === "reading") delete pending[k]; });
+      if (since !== hides) {           /* sent before a Hide: it must not bring the line back */
+        data.line = { show: false };
+        again = true;
+      }
+      if (renews) { shown = null; asked = {}; }
+      covers.forEach(function (k) {
+        if (pending[k] === "reading") { delete pending[k]; answered[k] = true; }
+      });
     }).catch(function () { failed = !data; }).then(function () {
       inflight = false;
       fresh = true;
@@ -130,7 +166,14 @@ function createStory(h) {
   }
 
   function writing() {
-    if (want === null || !data) return false;
+    if (!data) return false;
+    if (want === null) {
+      var ps = onMain && awayProjects();
+      return !!ps && Object.keys(ps).some(function (name) {
+        return ps[name].items.length >= 2 &&
+          (ps[name].state === "writing" || pending[name + "\n" + AWAY] === "reading");
+      });
+    }
     var m = model();
     return !!m.project && (m.project.state === "writing" || pending[m.name + "\n" + m.period] === "reading");
   }
@@ -144,10 +187,76 @@ function createStory(h) {
   }
 
   function update() {
-    if (want === null) return;
-    ask();
-    paint();
+    if (want !== null) { ask(); paint(); }
+    else if (onMain) { askLine(); paintLine(); }
+    else return;
     arm();
+  }
+
+  /* ---- the line on the main page ---- */
+
+  function said(project, key) {
+    var of = function (item) { return item.now || item.title; };
+    if (project.items.length === 1) return of(project.items[0]);
+    if (project.story) return project.story.opening;
+    if (project.state === "writing") return "The story is being written…";
+    if (!answered[key]) return "";
+    return of(project.items.reduce(function (a, b) {
+      return Date.parse(b.merged_at) > Date.parse(a.merged_at) ? b : a;
+    }));
+  }
+
+  function awayTimes(away) {
+    var from = Date.parse(away.from), to = Date.parse(away.to), long = to - from > DAY_MS;
+    var at = function (t) { return (long ? weekday(t) + " " : "") + hm(t); };
+    return at(from) + " to " + at(to);
+  }
+
+  function hide() {
+    h.hide().then(function (r) {
+      if (r.status !== 200) return;
+      hides++;
+      if (data) data.line = { show: false };
+      update();
+    });
+  }
+
+  function lineRow(row) {
+    var line = el("p", "aw-say", row.say);
+    line.setAttribute("title", row.say);
+    return add(el("div", "aw"), [
+      el("span", "aw-pj pj-s" + row.slot, row.name), el("span", "aw-c", counted(row.count, "item")), line,
+      button("aw-read", "away:read:" + row.name, "Read", function () {
+        h.navigate("#/story/" + encodeURIComponent(row.name));
+      })]);
+  }
+
+  function paintLine() {
+    var host = $("h-away");
+    if (!host) return;
+    var ps = awayProjects();
+    var rows = Object.keys(ps || {}).map(function (name) {
+      return { name: name, slot: ps[name].slot, count: ps[name].items.length,
+               say: said(ps[name], name + "\n" + AWAY) };
+    });
+    var sig = JSON.stringify(ps ? [data.away, rows] : null);
+    if (sig === lineSig) return;
+    lineSig = sig;
+    if (!lineNodes) {
+      lineNodes = { when: el("small"), rows: el("div", "aw-rows") };
+      add(host, [add(el("div", "aw-hd"), [el("b", "", "While you were away"), lineNodes.when]),
+                 lineNodes.rows, button("aw-hide", "away:hide", "Hide", hide)]);
+    }
+    var active = doc.activeElement;
+    var focus = active && host.contains && host.contains(active) ? active.getAttribute("data-k") : null;
+    var scroll = lineNodes.rows.scrollTop;
+    lineNodes.when.textContent = ps ? awayTimes(data.away) : "";
+    fill(lineNodes.rows, rows.map(lineRow));
+    show(host, !!ps);
+    lineNodes.rows.scrollTop = scroll;
+    if (focus) focusOn(focus, host);
+    var high = host.offsetHeight || 0;
+    if (high !== lineHeight) { lineHeight = high; h.moved(); }
   }
 
   /* ---- drawing ---- */
@@ -169,8 +278,8 @@ function createStory(h) {
   }
 
   /* compared as text: a key holds server text, which a selector would have to escape */
-  function focusOn(key) {
-    var node = Array.from($("story").querySelectorAll("[data-k]"))
+  function focusOn(key, host) {
+    var node = Array.from((host || $("story")).querySelectorAll("[data-k]"))
       .filter(function (n) { return n.getAttribute("data-k") === key; })[0];
     if (node) node.focus({ preventScroll: true });
   }
@@ -443,6 +552,20 @@ function createStory(h) {
       return true;
     },
     update: update,      /* a snapshot: the "needs you" entries may have changed */
+    /* whether the main page, and so the line, is on show */
+    main: function (on) { onMain = on; update(); },
+    /* the first read, unless the address or a visit already sees to it */
+    load: function () { if ($("h-away") && !inflight) read(); },
+    /* no story data is read before the visit ends; the read after it asks again */
+    visit: function (promise) {
+      holds++;
+      var done = function () {
+        holds--;
+        renew = true;
+        if (want !== null || $("h-away")) read();
+      };
+      promise.then(done, done);
+    },
     redraw: function () { update(); }
   };
 }

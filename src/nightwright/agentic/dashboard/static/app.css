@@ -941,6 +941,23 @@ button.pane-all { flex: none; border: 0; background: none; padding: 0 0.25rem; m
                    white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; background: var(--bg);
                    border-radius: 4px; padding: 0.1rem 0.35rem; }
 .road-bare > .first-step { flex: 1 0 100%; margin-top: 0; }
+/* SPEC-0975: the "While you were away" line above the status strip */
+body.home #h-away:not(.hidden) { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 1.2rem; margin: .5rem 14px .4rem; padding: .25rem .75rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+body.home #h-away small { display: block; color: var(--muted); font-size: .85rem; }
+body.home #h-away .aw-rows { max-height: min(9rem, 20dvh); overflow-y: auto; min-width: 0; }
+body.home #h-away .aw { display: grid; grid-template-columns: 6.5rem 3.6rem minmax(0, 1fr) auto; align-items: center; gap: 0 .6rem; min-height: 28px; }
+body.home #h-away .aw-pj { justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--card); border-radius: 3px; padding: 0 .4rem; font-size: .85rem; font-weight: 600; }
+body.home #h-away .aw-c { color: var(--muted); white-space: nowrap; }
+body.home #h-away .aw-say { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.home #h-away .aw-read { height: 26px; padding: 0 .8rem; border: 1px solid var(--fg); border-radius: .4rem; font-weight: 600; text-align: center; }
+body.home #h-away .aw-hide { height: 26px; padding: 0 .4rem; color: var(--muted); text-decoration: underline; text-align: center; }
+body.home.phone #h-away:not(.hidden) { grid-template-columns: minmax(0, 1fr) auto; padding: .4rem .75rem; }
+body.home.phone #h-away .aw-hide { grid-row: 1; grid-column: 2; }
+body.home.phone #h-away .aw-rows { grid-column: 1 / -1; grid-row: 2; }
+body.home.phone #h-away .aw { grid-template-columns: auto minmax(0, 1fr) auto; border-top: 1px solid var(--line); padding: .5rem 0; }
+body.home.phone #h-away .aw-say { grid-column: 1 / -1; order: 3; white-space: normal; overflow-wrap: anywhere; }
+body.home.phone #h-away button { height: auto; min-height: 44px; min-width: 44px; }
+body.home.phone #h-away .aw-read { min-width: 5rem; }
 body.home .dock.first { flex: 1 0 auto; }
 body.home .dock.first .wdock { flex: none; }
 body.home .none.unstarted { flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }

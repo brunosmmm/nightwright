@@ -10,7 +10,8 @@ const { Document } = require("./fakedom.js");
 
 const STATIC = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static");
 const APP = require(path.join(STATIC, "app.js"));
-const IDS = [...fs.readFileSync(path.join(STATIC, "index.html"), "utf8").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+const IDS = [...fs.readFileSync(path.join(STATIC, "index.html"), "utf8").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1])
+  .filter((id) => id !== "h-away"); /* SPEC-0975: without it the load reads no story data */
 const BASE = process.env.NW_LIVE_BASE;
 // SPEC-0428: no token; the page sends no Authorization header
 const SCENARIO = process.env.NW_LIVE_SCENARIO;

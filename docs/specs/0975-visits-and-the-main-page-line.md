@@ -2,7 +2,7 @@
 id: SPEC-0975
 title: Visits and the main-page line
 short_title: "Visits and the away line"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -150,30 +150,30 @@ least 44 px high.
 
 ## Acceptance criteria
 
-- [ ] With `navigator.webdriver` false and the document visible, a load sends one visit, and a
+- [x] With `navigator.webdriver` false and the document visible, a load sends one visit, and a
       trusted `pointerdown`, `keydown`, `wheel` or `touchstart`, or the document becoming visible,
       each more than a minute after the last visit, sends one.
-- [ ] A second trusted event within a minute, a script-dispatched event, and any event while the
+- [x] A second trusted event within a minute, a script-dispatched event, and any event while the
       document is hidden send none; under webdriver none is sent.
-- [ ] The visit goes through `post()` with the CSRF header. With a due visit no `GET /api/story` is
+- [x] The visit goes through `post()` with the CSRF header. With a due visit no `GET /api/story` is
       sent before the visit ends, and one follows a failed visit too. With none due at load the
       data is read at once. A load sends one first `GET /api/story`, also on a story address;
       further reads at load come only from a write request ending or from the 5-second poll.
-- [ ] The data is read after each later visit; the first such read makes the story page ask once
+- [x] The data is read after each later visit; the first such read makes the story page ask once
       more for the story it shows, and the line once more for each shown row with two or more items.
-- [ ] With `line.show` true the line stands above `#h-strip` with the head, the away times (day
+- [x] With `line.show` true the line stands above `#h-strip` with the head, the away times (day
       names beyond 24 hours) and one row per away project: color, name, count, sentence, Read and,
       for the line, Hide. With `line.show` false there is no line.
-- [ ] Each row's sentence follows the five rules of the Design, and no fallback sentence shows
+- [x] Each row's sentence follows the five rules of the Design, and no fallback sentence shows
       before the read after the row's POST.
-- [ ] The line sends one write request for each row with two or more items when it first comes on
+- [x] The line sends one write request for each row with two or more items when it first comes on
       show and one more after each later visit, none a second time after a read that follows a POST
       or a poll, and none for a one-item project; it reads when the POST ends and every 5 seconds
       while a shown story is `writing`, and stops when none is.
-- [ ] On an untouched page the opening sentence appears in the line by itself.
-- [ ] Read opens that project's story page on "Since you left". Hide sends `POST /api/story/hide`,
+- [x] On an untouched page the opening sentence appears in the line by itself.
+- [x] Read opens that project's story page on "Since you left". Hide sends `POST /api/story/hide`,
       and the line stays away through later reads and on a load whose data has `line.show` false.
-- [ ] At the desktop sizes of the home-page layout test the line adds no scroll to the document or
+- [x] At the desktop sizes of the home-page layout test the line adds no scroll to the document or
       to `#main`, also with eight projects. On a phone there is no horizontal scroll, and Read and
       Hide are at least 44 px high.
 
@@ -204,6 +204,54 @@ least 44 px high.
   project's gates pass. Record under `### Test record` whether the Chromium tests ran or were
   skipped.
 
+### Test record (2026-12-29)
+
+Chromium tests **ran** (none skipped for a missing browser).
+
+- `uv run pytest -q tests/test_dashboard_layout.py` on a worker (`nw gate test`, GATEJOB-5739):
+  passed. `test_the_line_is_not_polled_while_another_page_is_on_show` and
+  `test_the_home_page_is_redrawn_when_the_line_comes_and_goes` were added or tightened after that
+  run and passed locally.
+- Locally: `tests/test_dashboard_assets.py`, `test_dashboard_packaging.py`,
+  `test_dashboard_page_logic.py`, `test_test_waits.py`, and the runners of the changed Node files
+  (`test_dashboard_answer_page.py`, `_parked.py`, `_live.py`, `_page.py`; one test skipped):
+  passed. `tools/test_tiers.py --check` and `tools/spec_lint.py` exit 0.
+- Mutation checks: without the line's height taken from the home layout, or without the redraw
+  when the line's height changes, the layout tests fail.
+- The affected tests are left to gating.
+
+Criteria:
+
+- AC1: `tests/test_dashboard_layout.py::test_a_visit_is_sent_at_load_and_for_trusted_input_once_a_minute`
+- AC2: the same test, and `tests/test_dashboard_layout.py::test_no_visit_under_webdriver_and_the_data_is_read_at_once`
+- AC3: `tests/test_dashboard_layout.py::test_the_load_reads_once_after_the_visit_ends`,
+  `::test_a_refused_visit_is_sent_once_more_with_a_fresh_value`,
+  `::test_a_hidden_load_reads_at_once_and_visits_when_it_shows`
+- AC4: `tests/test_dashboard_layout.py::test_after_a_later_visit_the_story_page_reads_and_asks_again`,
+  `::test_after_a_later_visit_the_line_asks_again_for_its_rows`,
+  `::test_a_read_in_flight_at_a_visit_is_followed_by_another`
+- AC5: `tests/test_dashboard_layout.py::test_the_line_has_a_row_and_a_sentence_per_project`,
+  `::test_the_line_names_the_days_only_beyond_24_hours`,
+  `::test_there_is_no_line_when_there_is_nothing_to_say`
+- AC6, AC8: `tests/test_dashboard_layout.py::test_the_line_has_a_row_and_a_sentence_per_project`
+- AC7: the same test, `::test_after_a_later_visit_the_line_asks_again_for_its_rows`,
+  `::test_the_line_is_not_polled_while_another_page_is_on_show`
+- AC9: `tests/test_dashboard_layout.py::test_read_opens_the_story_of_that_project_since_you_left`,
+  `::test_hide_takes_the_line_away_and_a_read_in_flight_does_not_bring_it_back`,
+  `::test_there_is_no_line_when_there_is_nothing_to_say`
+- AC10: `tests/test_dashboard_layout.py::test_the_line_adds_no_scroll_and_fits_a_phone`,
+  `::test_the_home_page_is_redrawn_when_the_line_comes_and_goes`
+
+### As shipped
+
+- `static/home.js` changed too: its card layout is computed from the window height, so on a
+  desktop it now takes the line's height off. Without this `#main` scrolled.
+- Rule 4 of the sentence applies to the row's first write request on the page. A renewed request
+  keeps the sentence shown.
+- A read that was in flight when Hide succeeded does not show the line again; another read follows.
+- The Node page tests leave `h-away` out of their fake DOM, so they read no story data.
+  `test_dashboard_assets.py` lists `h-away` among the hosts of `#main`.
+
 ## Rollout / migration
 
 No data moves. The running dashboard serves the changed files after its usual restart. The first
@@ -215,11 +263,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; its automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; its automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
