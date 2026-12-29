@@ -163,13 +163,17 @@ tests/test_agentic_mailbox.py` passed (136 tests); the clean-up tests (`-k resto
 after the last change to the clean-up. With `--literal-pathspecs` taken out, the two bracket-name
 tests failed. The affected tests were left to gating.
 
+After review, the staged-then-deleted cases and the note after a failed close were added:
+`uv run pytest -q -n 4 tests/test_remote_close_adopt.py -k restore` passed.
+
 - AC1: `tests/test_remote_close_adopt.py::test_restore_writes_reads_a_tracked_name_literally`
 - AC2: `tests/test_remote_close_adopt.py::test_restore_writes_reads_a_new_name_literally`
 - AC3: `tests/test_remote_close_adopt.py::test_restore_writes_keeps_a_copy_of_all_it_changes`,
   `::test_restore_writes_copies_what_stands_in_the_way`,
   `::test_restore_writes_never_reaches_through_a_symlinked_folder`,
   `::test_restore_writes_twice_keeps_the_first_copies`
-- AC4: `tests/test_remote_close_adopt.py::test_adoption_that_restores_leaves_a_note`
+- AC4: `tests/test_remote_close_adopt.py::test_adoption_that_restores_leaves_a_note`,
+  `::test_restore_note_survives_a_failed_worktree_phase`
 - AC5: `tests/test_remote_close_adopt.py::test_restore_writes_changes_nothing_when_a_copy_fails`
 - AC6: `tests/test_agentic_events.py::test_cli_events_tail`,
   `::test_cli_events_tail_zero_with_one_campaign_and_without_a_cursor`

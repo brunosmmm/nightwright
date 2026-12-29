@@ -394,7 +394,7 @@ def test_restore_writes_reads_a_new_name_literally(tmp_path):
 
 
 def test_restore_writes_keeps_a_copy_of_all_it_changes(tmp_path):
-    wt = repo(tmp_path / "wt", "mod.gen", "gone.gen", "edited.gen", "back.gen")
+    wt = repo(tmp_path / "wt", "mod.gen", "gone.gen", "edited.gen", "back.gen", "cut.gen")
     (wt / "mod.gen").write_bytes(b"\x00modified\r\n")
     (wt / "gone.gen").unlink()
     (wt / "new.gen").write_text("new\n")
@@ -404,9 +404,12 @@ def test_restore_writes_keeps_a_copy_of_all_it_changes(tmp_path):
     (wt / "back.gen").write_text("a\n")           # the file is HEAD's again, the index is not
     (wt / "both.gen").write_text("later new\n")   # new, staged, edited again
     (wt / "link.gen").symlink_to("nowhere")
+    for name in ("cut.gen", "lost.gen"):          # staged, then deleted: only the index has it
+        stage(wt, name, "staged\n")
+        (wt / name).unlink()
     folder, paths = restore(wt, "*.gen")
-    assert sorted(paths) == ["back.gen", "both.gen", "edited.gen", "gone.gen", "link.gen",
-                             "mod.gen", "new.gen"]
+    assert sorted(paths) == ["back.gen", "both.gen", "cut.gen", "edited.gen", "gone.gen",
+                             "link.gen", "lost.gen", "mod.gen", "new.gen"]
     assert folder.parent == tmp_path / "kept" and folder.name.startswith("JOB-1-")
     now, staged = folder / "worktree", folder / "staged"
     assert (now / "mod.gen").read_bytes() == b"\x00modified\r\n"
@@ -415,8 +418,9 @@ def test_restore_writes_keeps_a_copy_of_all_it_changes(tmp_path):
     assert (now / "back.gen").read_text() == "a\n"
     assert (now / "both.gen").read_text() == "later new\n"
     assert (now / "link.gen").is_symlink() and os.readlink(now / "link.gen") == "nowhere"
-    assert not (now / "gone.gen").exists()
-    assert sorted(f.name for f in staged.iterdir()) == ["back.gen", "both.gen", "edited.gen"]
+    assert not any((now / name).exists() for name in ("gone.gen", "cut.gen", "lost.gen"))
+    assert sorted(f.name for f in staged.iterdir()) == ["back.gen", "both.gen", "cut.gen",
+                                                        "edited.gen", "lost.gen"]
     assert all(f.read_text() == "staged\n" for f in staged.iterdir())
     assert status(wt) == ""
 
@@ -518,6 +522,20 @@ def test_adoption_that_restores_leaves_a_note(box):
     assert note["author"] == "queue"
     finish(box)
     assert box.env.state(box.cid) == "MERGED", notes(box)
+
+
+def test_restore_note_survives_a_failed_worktree_phase(box, monkeypatch):
+    attach(box)
+    add_writes(box, "gen.txt")
+    restart(box)
+    wt = CI.Path(box.env.st(box.cid)["repo"]["worktree"])
+    (wt / "gen.txt").write_text("left by the old run\n")
+
+    def boom(*a, **k):
+        raise OSError("disk gone")
+    monkeypatch.setattr(CL, "_regenerate_after_rebase", boom)     # after the clean-up
+    adopt_after_restart(box)
+    assert "disk gone" in notes(box) and "close clean-up restored files" in notes(box)
 
 
 def test_adopted_close_heads_its_train(box, monkeypatch):
