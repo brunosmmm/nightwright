@@ -225,6 +225,11 @@ After the first gate: `tests/test_runner_selfheal.py` read the `parked` event fr
 return value after `queue run`; the runner now projects it itself, so the test reads the stream
 (`E.read_since`), with the same assertion. The file passes (7 tests).
 
+After the later gate: the out-of-usage wording case compared the mail, worded at the test's injected
+time, with words built from the real clock, so it passed only on 2026-12-28. It now expects the
+injected time for the mail and the real one for the event line and the herdr notice.
+`tests/test_conductor_presence.py` passes (37 tests, run on 2026-12-29).
+
 - AC1: `tests/test_conductor_presence.py::test_the_loop_runs_the_checks_with_no_follower`,
   `::test_the_loop_checks_after_the_tick_also_while_draining`
 - AC2: `::test_the_loop_never_sweeps_pull_requests`,

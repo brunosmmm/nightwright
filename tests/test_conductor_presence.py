@@ -393,8 +393,11 @@ def test_out_of_usage_words_in_line_mail_and_notice(tmp_path):
     line = E.summary_line(ev)
     (mail,) = human_mail(cfg)
     title, body, _ = HW.notification_for(ev)
-    words = f"conductor out of usage until {UL.clock_words(at(20000), dt.datetime.now().astimezone())}"
-    for text in (line, mail["text"], body):
+    # the mail is worded at the injected time; the line and the notice when they are printed
+    until = "conductor out of usage until "
+    assert until + UL.clock_words(at(20000), at(1800)) in mail["text"]
+    words = until + UL.clock_words(at(20000), dt.datetime.now().astimezone())
+    for text in (line, body):
         assert words in text
     for text in (line, mail["text"], body, title):
         assert "unresponsive" not in text and "stop" not in text.lower()
