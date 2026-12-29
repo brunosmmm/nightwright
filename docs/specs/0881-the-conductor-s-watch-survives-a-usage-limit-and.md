@@ -239,6 +239,8 @@ latest conductor follower is ever typed into. A refused second follower removes 
   the assertion was changed, `tests/test_herdr.py`: 56 passed, 2 skipped.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
 - The affected tests were left to the queue's gates. herdr was a fake client in every test.
+- After the first gate, `_reexec` in `cli_conduct.py` was added to the raw-output allowlist (the
+  Monitor reads that line, as for the mailbox follower's): `tests/test_rich_output_guard.py` passes.
 
 Criteria (`W` = `tests/test_conductor_wake.py`, `E2E` = `tests/test_events_follow_reload_e2e.py`):
 
