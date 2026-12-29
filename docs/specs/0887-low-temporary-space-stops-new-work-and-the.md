@@ -25,8 +25,9 @@ What exists:
 - The tick then sets `admission_paused = "temp_pressure"` and records the wait as `("other", "temp_pressure")`.
 - `tmp_space.largest` lists the largest entries with an owner of `queue`, `session` or `unknown`. It goes only into the
   `temp_pressure` event, and does not say which session.
-- `disk_clean.sweep` removes the `tmp` folders of finished campaigns and killed spec reviews. A run or gate folder that
-  a killed process left in a live campaign stays.
+- `disk_clean.sweep` removes the `tmp` folders of finished campaigns, and of killed spec reviews after a day.
+- `store.sweep_campaign_tmp` (every tick) and the `run.end` append already remove the folder of a run or gate whose end is
+  in the campaign's ledger; a run or gate folder without that event stays until the campaign ends.
 - Several nw commands make folders in the system temp folder; one that is killed leaves its folder behind.
 
 In the 2026-12-28 event the largest entries were session folders and two folders nw cannot show it made (`/tmp/rt.Mify`,
@@ -43,6 +44,7 @@ pause: saying why it happened, and who holds the space, is the main part.
 **Non-goals**
 - Changing when nw pauses, its thresholds or what a pause stops.
 - Removing anything a session or a person made, or judging a folder by its name.
+- Changing or recording the existing removals of run and gate folders.
 - Cleaning or watching temp space on workers.
 - A dashboard page of the timeline (IDEA-2226) and usage limit handling (the other parts of SPEC-0865).
 
@@ -51,8 +53,8 @@ pause: saying why it happened, and who holds the space, is the main part.
 `temp_space` ("low temporary space") joins `waits.CAUSES` and replaces `other`/`temp_pressure`, also for past records.
 The system timeline keeps a `resource` `low_temp` period while the pause condition holds. While it holds, the dashboard
 and `nw queue suggest` say so, and the dashboard lists the largest folders with who uses each. Before pausing, nw
-removes its own ended run and gate folders and marked leftovers, records them in a `temp_removed` event and checks
-again. A folder is nw's only when it is inside nw's own data folder or carries nw's marker.
+removes its own leftovers that the existing removals miss, records them in a `temp_removed` event and checks again. A
+folder is nw's only when it is inside nw's own data folder or carries nw's marker.
 
 ```nw-picture
 part: Queue
@@ -113,8 +115,10 @@ Each row of `largest` gets `who`, a short text:
 
 A process uses a folder when its `TMPDIR` or `CLAUDE_CODE_TMPDIR`, its working directory or an open file is the folder
 or inside it (read from `/proc`, inside the existing time budget; only for the listed folders, only while space is low).
-The conductor and helper are the processes, or their children, that nw already records as such; the project is the
-registered project that holds the working directory. nw's own runner and dashboard processes do not count.
+A process belongs to the conductor or a helper when it, or one of its ancestors, is that session's Claude Code process:
+the `claude_pid` (with its start ticks, `conductor_cost.session_alive`) recorded for the conductor's reader, or for a
+`steward:<project>` mailbox. The project of any other session is the registered project that holds the working
+directory. nw's own runner and dashboard processes do not count.
 
 ### Removing nw's own leftovers (`agentic/disk_clean.py`, `agentic/tmp_space.py`)
 
@@ -123,21 +127,31 @@ registered project that holds the working directory. nw's own runner and dashboa
 folder on exit. The `tempfile.TemporaryDirectory` calls of `release_archive.py`, `backlog.py`, `gate_agent_tests.py`,
 `gitops.py`, `remote_personas.py`, `runner_unit.py`, `workers_bootstrap.py` and `workers_update.py` use it.
 
-**What may be removed.** Only these, and only when no live process of this user uses the folder (the test above):
+**Existing removals.** `store.sweep_campaign_tmp`, the `run.end` append, a gate run's own removal of its folder and the
+terminal campaign sweep stay as they are: they emit no `temp_removed` and make no use test. The first three have no off
+switch; the terminal sweep stays under `agentic.disk_clean.enabled`, as today.
+
+**What the new cleanup may remove.** Only these, and only when no live process of this user uses the folder (the test
+above):
 
 | folder | ended when |
 |---|---|
-| `campaigns/<id>/tmp/run-<run_id>` | the run's record says it finished and its process group is gone |
-| `campaigns/<id>/tmp/gate-<seq>` | the campaign's ledger holds the result of that gate run |
+| `campaigns/<id>/tmp/run-<run_id>` | the run has no `run.end`, and its `proc.json` wrapper and `child.json` process group are gone |
+| `campaigns/<id>/tmp/gate-<seq>` | its owner record names a process that is gone, and the campaign has no live close job |
 | `spec-reviews/*/tmp` | its process is gone (no one-day wait while space is low) |
 | `$TMPDIR` or `/tmp`: `nw-*` with a marker | the marker's `path` is this folder and its `pid`/`started` process is gone |
 
+The gate owner record is new: `gates.py` writes `campaigns/<id>/tmp/gate-<seq>.json` (`{pid, started}` of the process
+running the gate run) beside the folder when it claims or takes over the folder, and removes it with the folder. It
+needs no `gate` event, and it is a process marker like `proc.json`, not inside the gate's `TMPDIR`.
+
 A symlink, a folder of another user, a folder without a readable marker in the temp folder, and anything whose state
-cannot be established stay. The name alone never counts. Folders made before this change have no marker and stay. The
-ssh control folder stays. A live campaign loses only the ended run and gate folders above (SPEC-0524 touched none).
+cannot be established (a gate folder without an owner record, a run folder without both process records) stay. The name
+alone never counts. Folders made before this change have no marker and stay. The ssh control folder stays.
 
 **When.** When a tick finds temp pressure, it runs this cleanup (at most once every 5 minutes), checks again and admits
-work if the pressure is gone. The hourly sweep does the same removals. `agentic.disk_clean.enabled: false` turns both off.
+work if the pressure is gone. The hourly sweep does the same removals. `agentic.disk_clean.enabled: false` turns this
+cleanup off in both places.
 
 **Record.** Each cleanup that removed something emits one `temp_removed` event: `{reason: "low_space"|"sweep", count, mb,
 folders: [{path, mb}]}` (at most 20 folders listed; `count` and `mb` cover all). It wakes nobody and shows in the same
@@ -155,6 +169,14 @@ event scope as `temp_pressure`.
   or column is added or moved.
 - `busy_why` (`agentic/suggest.py`) says `the queue is paused: temporary space is low (502 MB free in /tmp)`; for a
   usage limit it says `the queue is paused: a usage limit holds it`.
+
+### Map changes
+
+- `Private /tmp`: Scratch folders of runs and of nw, and who fills temp space
+- `queue.yaml`: add `Private /tmp: asks who uses` under `uses`.
+- `_records.yaml`: add record `name: Temp space note`, `where: data folder`,
+  `fields: [how much is free, largest folders and who uses them, what nw removed]`, and place it in the last row as
+  `[Temp space note, ~, System period]`.
 
 ## Alternatives considered
 
@@ -176,12 +198,14 @@ event scope as `temp_pressure`.
 - [ ] A folder used by a live process is listed with that session (its project, or `conductor` or `helper of …`), a
       campaign's folder with the campaign, and any other as `owner not known`.
 - [ ] `busy_why` names temporary space with the free amount, or the usage limit, in its paused answer.
-- [ ] Cleanup removes an ended run folder, an ended gate folder and a marked folder whose maker is gone, and emits
-      `temp_removed` naming them with their sizes.
-- [ ] Cleanup keeps: an unmarked folder (also one named `nw…`), a marked folder whose maker lives or whose marker names
-      another path, a symlink, a run or gate not shown to have ended, and any folder a live process uses.
-- [ ] When the cleanup ends the pressure, the same tick admits work; with `agentic.disk_clean.enabled: false` nothing
-      is removed.
+- [ ] Cleanup removes a run folder left without `run.end` whose processes are gone, a gate folder whose recorded owner
+      is gone, a killed spec review's `tmp` (also one less than a day old) and a marked folder whose maker is gone, and
+      emits `temp_removed` naming them with their sizes.
+- [ ] A gate run writes its owner record when it claims its folder and removes it with the folder.
+- [ ] This cleanup keeps: an unmarked folder (also one named `nw…`), a marked folder whose maker lives or whose marker
+      names another path, a symlink, a run or gate not shown to have ended, and any folder a live process uses.
+- [ ] When the cleanup ends the pressure, the same tick admits work; with `agentic.disk_clean.enabled: false` this
+      cleanup removes nothing.
 - [ ] Every listed `TemporaryDirectory` call makes its folder through `made_folder`, and the folder is gone after a
       normal exit.
 
@@ -194,9 +218,11 @@ event scope as `temp_pressure`.
   - `tests/test_system_timeline.py`: the period's open and end, `why` for space and inodes, the join with waits.
   - `tests/test_queue_suggest.py`: both paused answers.
   - `tests/test_tmp_quota.py`: `who` for a campaign folder, a folder held by a real child process (by environment and
-    by working directory), and an unused one.
+    by working directory), and an unused one; `who` is `conductor`, and `helper of <project>`, for a folder held by a
+    sibling of the follower under a stand-in session process.
   - `tests/test_disk_clean.py`: every removed and every kept case above on a temporary tree, the event, the off switch,
-    and `made_folder` on normal exit and after its maker was killed.
+    `made_folder` on normal exit and after its maker was killed, and the gate owner record of a real gate run (written,
+    then removed).
 - **New module** `tests/test_temp_space_notice.py` with `pytestmark = pytest.mark.fast`: `health.temp` with and without
   pressure and with a stale pause note; the top line and runner card words, running `home.js` with `node` as
   `tests/test_main_state.py` does (skipped without `node`); the cause words in `worknames.js`.
