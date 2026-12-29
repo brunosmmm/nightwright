@@ -249,7 +249,7 @@ criterion stays open.
 - AC9: tests/test_system_map.py::test_own_map_loads_and_holds_the_named_parts,
   ::test_the_repositorys_own_list_of_records; `python3 tools/system_map.py`
 
-## As shipped
+### As shipped
 
 Built to the Design, with these choices where it left room:
 
