@@ -2,7 +2,7 @@
 id: SPEC-0868
 title: "Dashboard server tests wait for a due refresh, so a slow build no longer fails them with 304"
 short_title: Dashboard tests survive slow builds
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -80,14 +80,14 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] `test_snapshot_serves_full_inbox` and
+- [x] `test_snapshot_serves_full_inbox` and
       `test_ledger_only_change_gives_a_new_etag_after_refresh` use `full_wait`, and each makes its
       snapshot builds take longer than the unpatched `PEEK_SOON_S`.
-- [ ] `uv run pytest tests/test_dashboard_server.py` passes with those slow builds.
-- [ ] With `full_wait` temporarily removed from the two tests and the slow builds kept, both tests
+- [x] `uv run pytest tests/test_dashboard_server.py` passes with those slow builds.
+- [x] With `full_wait` temporarily removed from the two tests and the slow builds kept, both tests
       fail: the inbox test gets `304` for `200`, and the ledger test gets the old answer. The
       observed failures are recorded under `### Test record`.
-- [ ] The change adds no skip, xfail or retry, and touches no file under `src/`.
+- [x] The change adds no skip, xfail or retry, and touches no file under `src/`.
 
 ## Test plan
 
@@ -102,6 +102,30 @@ picture: none
 - **Regression guard:** the whole of `tests/test_dashboard_server.py` passes, and `git status`
   shows no change under `src/`.
 
+### Test record (2026-12-28)
+
+`uv run pytest tests/test_dashboard_server.py`, run on this computer.
+
+- Slow builds added, without `full_wait` (`-k "full_inbox or ledger_only_change"`): 2 failed.
+  `test_snapshot_serves_full_inbox` failed with `assert (304 == 200)`, and so did
+  `test_ledger_only_change_gives_a_new_etag_after_refresh`: it got the old answer.
+- With `full_wait`, same command: 2 passed.
+- Whole module: 42 passed, 1 skipped. No skip was added by this change.
+- `tests/test_dashboard_roadmap.py` (imports `Srv` from the changed module) and
+  `tests/test_test_waits.py`: 25 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- `git status`: nothing under `src/`.
+- Affected tests and the no-regressions suites were left to gating.
+
+By criterion:
+
+- AC1: `tests/test_dashboard_server.py::test_snapshot_serves_full_inbox` and
+  `::test_ledger_only_change_gives_a_new_etag_after_refresh` take `full_wait` and call
+  `slow_builds` (`3 * PEEK_SOON_S`) before the first request.
+- AC2: the whole-module run above.
+- AC3: the run without `full_wait` above.
+- AC4: the diff of the module adds no skip, xfail or retry; `git status` shows no `src/` change.
+
 ## Rollout / migration
 
 None. Test-only change.
@@ -112,11 +136,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; `tests/test_dashboard_server.py` passes.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; `tests/test_dashboard_server.py` passes.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

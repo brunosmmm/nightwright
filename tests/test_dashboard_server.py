@@ -3,6 +3,7 @@ against the seeded data dir. A loopback bind needs no credential (SPEC-0428)."""
 import http.client
 import json
 import threading
+import time
 
 import pytest
 import waits
@@ -15,6 +16,18 @@ from nightwright.agentic.dashboard import server as DS
 from nightwright.agentic.dashboard import snapshot as SN
 
 pytestmark = pytest.mark.fast
+
+SLOW_BUILD_S = 3 * SN.PEEK_SOON_S   # longer than a request waits for a refresh without `full_wait`
+
+
+def slow_builds(cache):
+    """Make each build of `cache` take `SLOW_BUILD_S`, as on a busy machine."""
+    build = cache.builder
+
+    def slow(cfg):
+        time.sleep(SLOW_BUILD_S)
+        return build(cfg)
+    cache.builder = slow
 
 
 class Clock:
@@ -73,6 +86,14 @@ def s(tmp_path):
     srv.close()
 
 
+@pytest.fixture
+def full_wait(monkeypatch):
+    """A request waits for a due refresh to end, not the server's short wait after which it serves
+    the previous document (SPEC-0659, SPEC-0755)."""
+    monkeypatch.setattr(SN, "PEEK_SOON_S", waits.WAIT_S)
+    monkeypatch.setattr(SN, "PEEK_WAIT_S", waits.WAIT_S)
+
+
 def test_snapshot_200_with_etag_equal_to_rev(s):
     st, h, body = s.req()
     doc = json.loads(body)
@@ -100,7 +121,8 @@ def test_one_serialization_and_one_build_for_one_rev(s):
     assert b1 == b2 and s.srv.serializations == 1 and s.cache.builds == 1
 
 
-def test_ledger_only_change_gives_a_new_etag_after_refresh(s):
+def test_ledger_only_change_gives_a_new_etag_after_refresh(s, full_wait):
+    slow_builds(s.cache)
     _, h, _ = s.req()
     ledger_run_end(s.cfg, ACTIVE, 0.9)
     s.clock.t += 1
@@ -345,12 +367,13 @@ def test_make_server_runs_the_bind_gate_itself(tmp_path, bind, word):
 
 # ---- SPEC-0403: the full decisions inbox over HTTP, with no server change ------------------
 
-def test_snapshot_serves_full_inbox(tmp_path):
+def test_snapshot_serves_full_inbox(tmp_path, full_wait):
     from fixtures.dashboard_data import I_DEC, seed_inbox
     from nightwright.agentic import escalations as ESC
     fx = seed_inbox(tmp_path)
     srv = Srv(fx)
     try:
+        slow_builds(srv.cache)
         st, h, body = srv.req()
         assert st == 200
         inbox = json.loads(body)["inbox"]
