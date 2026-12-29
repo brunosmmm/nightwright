@@ -27,6 +27,8 @@ What is recorded today:
 - Slurm's queue time of a job reaches the coordinator in the `started` frame, but the `gate` ledger event adds
   it to nw's own wait for a slot (`slot_wait_s`), so it cannot be told apart. The event does not say which node
   ran the job.
+- A `gate` event does not say when the job ran either. For a job Slurm ended, its `started_at` is the time of
+  submit and a gate that never reported has `duration_s` 0 (`remote_gates.infra_run`).
 - SPEC-0964's rows of other nodes come from `sinfo`.
 
 A slot of a Slurm worker is a job nw may have in Slurm at once. One more helps only if Slurm would start it.
@@ -64,10 +66,14 @@ picture: none
   gates).
 - `agentic/remote_gates.py` and `agentic/gates.py`: the `GateRun` of a worker carries `worker_wait_s` (the
   `started` frame's `slot_wait_s`; under Slurm, the time from `sbatch` to the job's start) and `worker_host`,
-  whether the job ended with a result or as infra. The `gate` ledger event writes both beside `worker` when a
-  `started` frame with a `host` was seen. A local run's payload is unchanged, and `slot_wait_s` keeps its
-  meaning.
-- A worker on an older nw sends no `host`, so its runs write neither key.
+  whether the job ended with a result or as infra.
+- The `GateRun` of a worker also carries `worker_started_at` (the `at` of the `started` frame) and
+  `worker_ended_at` (the `at` of the final `done` or `error` frame). The event's own `started_at` of a job Slurm
+  ended is the time of submit, and a gate that never reported has `duration_s` 0, so neither says when the job
+  ran.
+- The `gate` ledger event writes these four keys beside `worker` when a `started` frame with a `host` was seen.
+  A local run's payload is unchanged, and `slot_wait_s` keeps its meaning.
+- A worker on an older nw sends no `host`, so its runs write none of the four keys.
 
 ### Facts
 
@@ -75,6 +81,8 @@ picture: none
 
 - A `Run` of a gate event gains `queue_s` (`worker_wait_s`), `host` (`worker_host`) and `job`
   (`<campaign>:g<seq>`, one for all results of an event). Cached rows without them read as None.
+- A `Run` of a Slurm worker also gains `job_start` and `job_end` from `worker_started_at` and `worker_ended_at`.
+  All results of an event share them.
 - For a Slurm worker (`_slurm_workers`, as now), the samples are the rows of `machine-<worker>.jsonl` with
   `tests` above 0. This drops rows of a node with no nw test on it, such as the reached host's idle rows.
   `Slots` gains `slurm: bool`. The worker is measured when such a row has `mem_available_mb`, else it still
@@ -91,12 +99,13 @@ pool is under pressure while any of them is.
 
 For `slurm` facts only:
 
-- **Bad events.** A run counts only when it has a `host` and a sample row of that host that overlaps the run
-  shows pressure. A memory kill needs a memory stall at or above the threshold, reading the row's highest
+- **Bad events.** A run counts only when it has a `host`, `job_start` and `job_end`, `job_start` is inside a
+  period at the current value, and a sample row of that host that overlaps the job (`job_start` to `job_end`)
+  shows pressure. The run's own start and end, which are summed from result durations, are not used here. A memory kill needs a memory stall at or above the threshold, reading the row's highest
   value. A stall is a run that timed out (`timed_out`, or `infra: slurm_timeout`) with any pressure. A memory
   kill on a calm node is the job reaching what it requested from Slurm, which fewer slots would not change.
-- **Slurm's queue.** A job is one gate event with a `queue_s` and a `host`. The jobs judged are those whose
-  time, from `queue_s` before its start to its end, overlaps a period when the pool was full, inside the
+- **Slurm's queue.** A job is one gate event with a `queue_s`, a `host`, a `job_start` and a `job_end`. The
+  jobs judged are those whose time, from `queue_s` before `job_start` to `job_end`, overlaps a period when the pool was full, inside the
   14 days. A job *waited* when `queue_s` is over 60 seconds (`QUEUED_S`).
 - **One more slot** needs at least 10 judged jobs (`MIN_JOBS`); with fewer the setting reads `not enough data`
   (`4 of 10 jobs with a Slurm queue time`). Fewer than 10 percent of them (`QUEUED_SHARE`) may have waited.
@@ -124,8 +133,9 @@ Applying writes the worker's `slots` as for any worker.
 
 ## Acceptance criteria
 
-- [ ] A worker's `gate` event carries `worker_wait_s` and `worker_host` when the worker sent a `host`; a local
-      run's event and a run of a worker that sends none carry neither.
+- [ ] A worker's `gate` event carries `worker_wait_s`, `worker_host`, `worker_started_at` and
+      `worker_ended_at` when the worker sent a `host`, also for a job Slurm ended; a local run's event and a
+      run of a worker that sends none carry none of them.
 - [ ] A Slurm worker with sample rows from its jobs' nodes is judged from them and no longer reads
       `not measured`; rows with no running test are not counted, and one with no usable row still reads
       `not measured on this machine`.
@@ -136,6 +146,9 @@ Applying writes the worker's `slots` as for any worker.
 - [ ] A long Slurm queue alone never recommends fewer slots.
 - [ ] A memory kill or timeout counts against the slots only when the run's own node was under the pressure
       named in Design; pressure on another node does not make it count.
+- [ ] Pressure and the queue window are judged over the job's own start and end, also for a job Slurm ended
+      whose results have `duration_s` 0: pressure during the job counts, and pressure only before it started
+      does not.
 - [ ] The evidence names the nodes, the jobs and how many waited in Slurm.
 - [ ] A recommendation for a Slurm worker is applied, undone and checked later like any worker's.
 - [ ] Findings for the runner's machine and for workers without Slurm are unchanged.
@@ -148,10 +161,12 @@ Applying writes the worker's `slots` as for any worker.
     node and with pressure only on another node, and the evidence text.
   - `tests/test_tuning_store.py`: facts of a Slurm worker (node rows with and without running tests, `queue_s`,
     `host` and `job` from ledger events, old events without them), and apply, undo and the later check of its
-    recommendation. The existing expectation that a Slurm worker is not measured changes to the case with no
+    recommendation. An infra gate event whose results have `duration_s` 0 is checked against the rows of
+    the job's whole time, not those at its `started_at`. The existing expectation that a Slurm worker is not measured changes to the case with no
     usable row.
-  - `tests/test_remote_worker_metering.py`: a loopback worker run writes `worker_wait_s` and `worker_host`; a
-    `started` frame without `host` and a local run write neither.
+  - `tests/test_remote_worker_metering.py`: a loopback worker run writes `worker_wait_s`, `worker_host`,
+    `worker_started_at` and `worker_ended_at`; a job Slurm ended (`OUT_OF_MEMORY` or `TIMEOUT` error frame)
+    writes the four keys; a `started` frame without `host` and a local run write none of them.
 - **Manual verification:** none; the rules are decided from recorded data that the tests supply.
 - **Regression guard:** the existing cases of the three files pass, and the project's gates pass.
 
