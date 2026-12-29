@@ -17,8 +17,6 @@ from nightwright.agentic import store as S
 from nightwright.agentic import usage_limits as UL
 from nightwright.agentic import waits as WT
 from nightwright.agentic.dashboard import snapshot as SN
-from nightwright.agentic.dashboard import work_suggestions as WS
-from waits import join
 
 pytestmark = pytest.mark.fast
 
@@ -160,11 +158,6 @@ def test_one_org_load_and_no_subprocess(cfg, monkeypatch, queued):
     for n in range(queued):
         _campaign(cfg, _cid(n, "q"), "QUEUED", NOW, kind="idea", spec_id=None, idea={"id": f"IDEA-{n + 1}"})
     calls = []
-    # SPEC-0870: the build's cost only; the background suggestion thread loads the ideas itself
-    monkeypatch.setattr(WS, "_start", lambda *a: None)
-    for held in list(WS._HELD.values()):        # nor one an earlier test left running
-        if held.thread is not None:
-            join(held.thread)
     monkeypatch.setattr(ORG, "load_tasks", _counted(calls, ORG.load_tasks))
     real = subprocess.Popen
 

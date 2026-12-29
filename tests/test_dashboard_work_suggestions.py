@@ -25,6 +25,11 @@ LINE = "- [ ] nwfu:{n:012x} major tests/x: gap {n} (files: gates/test.sh)"
 
 
 @pytest.fixture(autouse=True)
+def _no_background_work_suggestions():
+    """These tests need the real background thread, which `conftest.py` stubs everywhere else."""
+
+
+@pytest.fixture(autouse=True)
 def _env(monkeypatch):
     monkeypatch.delenv("NW_MAILBOX_ADDR", raising=False)
     monkeypatch.delenv("NW_PERSONA_RUN", raising=False)

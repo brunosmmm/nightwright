@@ -14,7 +14,6 @@ from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import roadmap as RM
 from nightwright.agentic.dashboard import snapshot as SN
-from nightwright.agentic.dashboard import work_suggestions as WS
 from waits import join, until
 
 pytestmark = pytest.mark.fast
@@ -280,11 +279,6 @@ def test_ledger_only_change_yields_new_rev(fx):
 def test_one_snapshot_loads_the_org_ideas_once(fx, monkeypatch, queued):
     """SPEC-0656: the cost of a build does not grow with the number of queued ideas."""
     cfg, loads = fx["cfg"], []
-    # SPEC-0870: the build's cost only; the background suggestion thread loads the ideas itself
-    monkeypatch.setattr(WS, "_start", lambda *a: None)
-    for held in list(WS._HELD.values()):        # nor one an earlier test left running
-        if held.thread is not None:
-            join(held.thread)
     monkeypatch.setattr(ORG, "load_tasks", lambda *a, **k: loads.append(1) or [])
     for n in range(queued):
         S.create_campaign(cfg, {

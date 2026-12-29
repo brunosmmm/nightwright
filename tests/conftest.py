@@ -341,6 +341,15 @@ def _no_background_order_scout(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_background_work_suggestions(monkeypatch):
+    """SPEC-0870: a snapshot build or watermark starts a daemon thread that reads the backlog. It
+    would be counted by the build-cost tests and can outlive its test, so no test starts one.
+    `test_dashboard_work_suggestions.py` overrides this and keeps the real function."""
+    from nightwright.agentic.dashboard import work_suggestions
+    monkeypatch.setattr(work_suggestions, "_start", lambda cfg, held: None)
+
+
+@pytest.fixture(autouse=True)
 def _own_ssh_dirs_removed(monkeypatch):
     """SPEC-0713: a data dir with a long path puts its ssh control folder in the real /tmp
     (`nw-ssh-<uid>-<hash>`). Remove the ones this test created, and only those."""

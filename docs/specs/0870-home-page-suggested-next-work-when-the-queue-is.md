@@ -288,10 +288,9 @@ writes, or read `app.css`.
 - After the user config changes, a computation reads its `agentic` settings again.
 - A wrong or expired confirm token is a 409, as on the roadmap route.
 - The order trigger's words changed in the existing page-logic tests.
-- `test_one_snapshot_loads_the_org_ideas_once` and `test_one_org_load_and_no_subprocess` replace
-  `work_suggestions._start` with a no-op, and wait for any thread an earlier test left running.
-  They measure the cost of the build itself; the background thread loads the ideas once more and
-  reads git, by design. Their assertions are unchanged.
+- The test suite stubs the background thread (`work_suggestions._start`, `tests/conftest.py`)
+  everywhere but in the work-suggestions tests, because build-cost tests measure the build alone.
+  No assertion changed for it.
 - The page's styles for the rows stand before the ideas-page block of `app.css`, which must stay
   the file's ideas-only tail.
 
