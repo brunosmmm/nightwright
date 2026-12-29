@@ -583,6 +583,10 @@ def test_own_map_loads_and_holds_the_named_parts():
     assert by_name["Work suggestions"]["in"] == "Queue"
     assert by_name["Idea care"]["in"] == "Queue"
     assert by_name["Item summaries"]["in"] == "Queue"
+    assert by_name["Item summaries"]["uses"] == {                             # SPEC-0906
+        "Ideas and specs": "reads", "Your repositories": "reads the change",
+        "Launcher": "starts a call"}
+    assert by_name["Command line and terminal app"]["uses"]["Item summaries"] == "reads and asks"
     assert by_name["Dashboard"]["uses"]["Idea care"] == "reads and answers"  # SPEC-0898
     assert by_name["Post-merge checks"]["in"] == "Queue"
     assert by_name["Dependency cache"]["in"] == "Tests"

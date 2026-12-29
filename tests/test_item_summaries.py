@@ -376,8 +376,9 @@ def test_a_fast_forward_after_a_rebase_sends_no_other_items_commits(env):
     assert env.record(one)["title"] == "first of mine"
 
 
+@pytest.mark.parametrize("mode", ["pr", "draft-pr"])
 @pytest.mark.parametrize("how", ["merge", "squash", "rebase", "no target"])
-def test_pull_request_ranges_hold_only_the_items_own_commits(env, how):
+def test_pull_request_ranges_hold_only_the_items_own_commits(env, how, mode):
     repo = env.repo
     pushed_on = git(repo, "rev-parse", "HEAD")
     git(repo, "checkout", "-q", "-b", "feat")
@@ -392,7 +393,7 @@ def test_pull_request_ranges_hold_only_the_items_own_commits(env, how):
         git(repo, "commit", "-q", "-m", "squashed request")
     else:
         git(repo, "cherry-pick", first, second)
-    close = {"mode": "pr", "merged_sha": git(repo, "rev-parse", "HEAD"),
+    close = {"mode": mode, "merged_sha": git(repo, "rev-parse", "HEAD"),
              "target_sha": None if how == "no target" else pushed_on}
     one = env.add(1, close=close)
     st = store.read_state(env.cfg, one)
@@ -502,6 +503,14 @@ def test_many_long_stops_are_cut_by_whole_stops():
                for a, b in zip(lines[::2], lines[1::2]))
     assert "how it ended was not recorded" in S.stops_of([{"type": "park", "reason": "x"}])
     assert S.stops_of([]) == ""
+
+
+def test_one_long_stop_has_its_detail_and_note_cut():
+    events = [{"type": t, **p} for t, p in (park("d" * 5000), resume("e" * 5000))]
+    text = S.stops_of(events)
+    assert len(text) <= S.PART_CHARS and text.endswith(S.FINISHED)
+    for letter in "de":
+        assert letter * 300 in text and letter * 301 not in text
 
 
 # ---- checking the answer ----------------------------------------------------------------------
@@ -649,6 +658,19 @@ def test_no_call_starts_while_a_limit_holds(env, hold, why):
     assert env.requests == [] and env.record(one) is None and env.journal() == []
 
 
+@pytest.mark.parametrize("hold, why", [
+    (lambda env: pause(PG.rate_limit_path, env), "a rate-limit backoff"),
+    (lambda env: period(env), "an open usage limit")])
+def test_a_limit_that_appears_during_a_call_stops_the_next_one(env, monkeypatch, hold, why):
+    one, two = env.add(1), env.add(2, project="Q")
+    monkeypatch.setattr(UL, "note_run", lambda cfg, result: hold(env))
+    env.answer(said(one))
+    env.answer(said(two))
+    out = S.write(env.cfg)
+    assert (out["stopped"], out["written"]) == (why, 1)
+    assert len(env.requests) == 1 and env.record(two) is None
+
+
 @pytest.mark.parametrize("fields", [
     {"kind": "model", "model": "opus"}, {"backend": "cursor"}, {"end": ago(0)},
     {"until": ago(1)}])
@@ -695,14 +717,15 @@ def test_default_settings():
     assert S.settings_for({"agentic": {"item_summaries": {"daily_usd": 0}}})[0]["daily_usd"] == 0
 
 
-def test_an_unreadable_spend_file_is_not_overwritten(env):
+@pytest.mark.parametrize("content", ["{", "[]", '{"spend": {}}'])
+def test_an_unreadable_spend_file_is_not_overwritten(env, content):
     env.add(1)
     (env.tmp / "data").mkdir(exist_ok=True)
     path = env.tmp / "data" / S.SPEND
-    path.write_text("{")
+    path.write_text(content)
     with pytest.raises(ValueError, match="spend unreadable"):
         S.write(env.cfg)
-    assert path.read_text() == "{" and env.requests == []
+    assert path.read_text() == content and env.requests == []
     result = invoke(env, "write")
     assert result.exit_code == 1 and "spend unreadable" in result.output
 
@@ -777,7 +800,7 @@ def test_write_command_reports_calls_counts_cost_and_why_it_stopped(env):
 
 @pytest.mark.parametrize("args", [
     ("--json", "write"), ("--project", "P", "write"), ("--since", "3", "write"),
-    ("--since", "0"), ("write", "--since", "0")])
+    ("--since", "0"), ("write", "--since", "0"), ("--since", "36501")])
 def test_refused_options(env, args):
     env.add(1)
     assert invoke(env, *args).exit_code == 2 and env.requests == []

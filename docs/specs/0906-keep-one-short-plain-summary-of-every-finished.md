@@ -218,9 +218,8 @@ A new `agentic/cli_summaries.py` attaches both to the queue command group, like 
 
 ### Test record (2026-12-29)
 
-`tests/test_item_summaries.py`: 89 passed. On a worker (`nw gate test`), passed:
-`tests/test_dashboard_layout.py -k "repositorys_map or stored_data"`, and `tests/test_system_map.py`
-with `tests/test_item_summaries.py` and `tests/test_rich_output_guard.py`.
+`tests/test_item_summaries.py` and `tests/test_system_map.py` pass. On a worker (`nw gate test`),
+passed: `tests/test_dashboard_layout.py -k "repositorys_map or stored_data"`.
 `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0. The affected tests
 were left to gating.
 
@@ -233,17 +232,18 @@ criterion stays open.
 - AC2: tests/test_item_summaries.py::test_a_spec_item_sends_the_sections_of_the_recorded_file_as_merged,
   ::test_a_spec_without_context_or_decision_sends_the_change,
   ::test_a_fast_forward_after_a_rebase_sends_no_other_items_commits,
-  ::test_pull_request_ranges_hold_only_the_items_own_commits,
+  ::test_pull_request_ranges_hold_only_the_items_own_commits (`pr` and `draft-pr`),
   ::test_a_local_record_without_target_sends_the_merged_commit_alone
 - AC3: tests/test_item_summaries.py::test_every_stop_is_sent_with_how_it_ended_and_that_the_item_merged,
   ::test_no_stop_means_empty_trouble_whatever_the_answer_says,
-  ::test_many_long_stops_are_cut_by_whole_stops
+  ::test_many_long_stops_are_cut_by_whole_stops, ::test_one_long_stop_has_its_detail_and_note_cut
 - AC4: tests/test_item_summaries.py::test_an_id_that_differs_in_any_way_stores_no_summary, ::test_a_duplicate_id_is_discarded
 - AC5: tests/test_item_summaries.py::test_word_limits, ::test_code_like_tokens_are_refused,
   ::test_refused_texts_are_not_stored_then_failed_and_only_retry_asks_again
 - AC6: tests/test_item_summaries.py::test_a_failed_call_stores_nothing_and_counts_no_attempt,
   ::test_an_unfetched_merge_commit_is_skipped_and_sent_once_it_resolves
 - AC7: tests/test_item_summaries.py::test_no_call_starts_while_a_limit_holds, ::test_the_daily_limit_stops_the_calls,
+  ::test_a_limit_that_appears_during_a_call_stops_the_next_one,
   ::test_at_most_ten_items_a_call_per_project_each_once_a_write (journal and cost shares)
 - AC8: tests/test_item_summaries.py::test_list_shows_records_missing_and_failed_without_a_call
 - AC9: tests/test_system_map.py::test_own_map_loads_and_holds_the_named_parts,
