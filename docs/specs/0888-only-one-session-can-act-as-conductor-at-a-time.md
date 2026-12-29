@@ -2,9 +2,10 @@
 id: SPEC-0888
 title: "Only one session can act as conductor at a time"
 short_title: "One conductor at a time"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2189
 parent: SPEC-0865
 kind: feature
