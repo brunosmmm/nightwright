@@ -7,6 +7,7 @@ import pytest
 
 from nightwright import idea_origin as IO
 from nightwright import org_write as OW
+from nightwright import specs as SP
 from nightwright.agentic import followups as FU
 from nightwright.agentic import idea_care as IC
 from nightwright.agentic import metered as M
@@ -449,7 +450,16 @@ def test_a_reused_number_is_not_the_specs_idea(tmp_path):
            f"---\nid: SPEC-0004\nstatus: accepted\ncreated: 2026-12-01\nsource_idea: {first}\n"
            "---\n\nbody\n")
 
+    # an outbound spec is of the project whose outbox holds it
+    theirs = idea(cfg, "of acme", project="acme")
+    born(theirs, "2026-09-01")
+    for num, value in (("0001", theirs), ("0002", on_the_day)):
+        _write(SP.outbox_dir(cfg), f"acme/ACME-{num}-x.md",
+               f"---\nid: ACME-{num}\nstatus: accepted\ncreated: 2026-10-01\n"
+               f"source_idea: {value}\n---\n\nbody\n")
+
     specs = S.spec_index(cfg)
+    assert (specs["ACME-0001"]["idea"], specs["ACME-0002"]["idea"]) == (theirs, "")
     assert {sid: specs[f"SPEC-{sid}"]["idea"] for sid in (*named, "0004")} == {
         "0003": "", "0004": first, "0005": "", "0006": on_the_day, "0007": "",
         "0008": "IDEA-999", "0009": "none-such"}

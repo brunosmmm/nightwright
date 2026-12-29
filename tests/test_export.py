@@ -509,6 +509,61 @@ def test_sync_writes_nothing_on_an_idea_created_after_the_spec(tmp_path, capsys)
             write(cfg, outbound_id, "a note")
 
 
+@pytest.mark.parametrize("own", [True, False])
+def test_sync_of_a_number_two_ideas_hold(tmp_path, monkeypatch, capsys, own):
+    cfg = _cfg(tmp_path, outbox_targets={
+        "acme": {"repo_path": str(tmp_path / "target-repo"), "spec_dir": "docs/specs"},
+    })
+    W.add_idea(cfg, "the first holder")
+    W.set_property(cfg, _find(cfg, "first holder"), "CREATED", "[2020-01-01 Wed]")
+    src, outbound_id = S.scaffold_outbound(cfg, "acme", from_idea="IDEA-001", title="Twice")
+    src.write_text(re.sub(r"(?m)^created: .*$", "created: 2021-01-01", src.read_text()))
+    dest_spec, _ = E.export_spec(cfg, outbound_id)
+    W.add_idea(cfg, "the later holder")                  # created after the spec
+    W.set_property(cfg, _find(cfg, "later holder"), "ID", "IDEA-001")
+    W.set_state(cfg, _find(cfg, "later holder"), "EXPORTED")
+    text = dest_spec.read_text().replace("status: draft", "status: done", 1)
+    dest_spec.write_text(text.replace("CLOCK-IN: [timestamp]\nCLOCK-OUT: [timestamp]",
+                                      "CLOCK-IN: 2026-08-06T09:00:00\n"
+                                      "CLOCK-OUT: 2026-08-06T10:00:00", 1))
+
+    def holders():
+        return [_find(cfg, f"{name} holder") for name in ("first", "later")]
+
+    def untouched():
+        return [(t.state, list(t.clock)) for t in holders()] == [("EXPORTED", [])] * 2
+
+    assert untouched()
+    # the resolver names neither of two holders
+    with pytest.raises(ValueError, match="ambiguous"):
+        E.pull_clock(cfg, outbound_id)
+    E.pull_status(cfg, outbound_id)
+    assert "ambiguous" in capsys.readouterr().err and untouched()
+
+    # were it to name one, only the spec's own would be written to
+    dest_spec.write_text(dest_spec.read_text().replace("status: done", "status: in-progress", 1))
+    E.pull_status(cfg, outbound_id)
+    dest_spec.write_text(dest_spec.read_text().replace("status: in-progress", "status: done", 1))
+    real, named = W.resolve_selector, "first holder" if own else "later holder"
+
+    def picks(cfg_, selector):
+        return _find(cfg_, named) if selector == "IDEA-001" else real(cfg_, selector)
+
+    monkeypatch.setattr(E, "resolve_selector", picks)
+    monkeypatch.setattr(W, "resolve_selector", picks)
+    if own:
+        assert E.pull_clock(cfg, outbound_id) == ("IDEA-001", 1)
+        E.pull_status(cfg, outbound_id)
+        first, later = holders()
+        assert first.state == "SHIPPED" and len(first.clock) == 1
+        assert (later.state, list(later.clock)) == ("EXPORTED", [])
+    else:
+        with pytest.raises(ValueError, match="likely reused"):
+            E.pull_clock(cfg, outbound_id)
+        E.pull_status(cfg, outbound_id)
+        assert untouched()
+
+
 def test_source_idea_is_checked_by_number_and_project(tmp_path):
     cfg = {**_cfg(tmp_path), "config_dir": str(tmp_path / "config")}
     W.add_idea(cfg, "other project's idea", project="elsewhere")

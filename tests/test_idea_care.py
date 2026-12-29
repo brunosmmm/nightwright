@@ -1103,6 +1103,25 @@ def test_a_spec_flags_only_the_idea_it_was_written_from(tmp_path):
                                      linked: {"spec-done": "SPEC-0009"}}
 
 
+def test_a_number_two_ideas_hold_flags_only_the_specs_own(tmp_path):
+    repo, cfg = env(tmp_path)
+
+    def pair(closed_day, open_day):
+        """An open and a closed idea under one number, both created before the specs."""
+        opened = born(cfg, idea(cfg, f"open since {open_day}"), open_day)
+        closed = born(cfg, idea(cfg, f"closed, since {closed_day}"), closed_day)
+        EX.close_idea(cfg, closed, "drop", reason="not wanted")
+        OW.set_property(cfg, task(cfg, closed), "ID", opened)
+        return opened
+
+    older_open = pair("2026-09-15", "2026-09-01")
+    newer_open = pair("2026-09-01", "2026-09-15")
+    spec(repo, "0003", status="done", extra=f"source_idea: {older_open}\n")
+    spec(repo, "0004", status="done", extra=f"source_idea: {newer_open}\n")
+    IC.run_rules(cfg)
+    assert IC.load(cfg)["flags"] == {newer_open: {"spec-done": "SPEC-0004"}}
+
+
 def test_a_spec_flags_no_idea_of_another_project(tmp_path):
     _repo, cfg = env(tmp_path)
     other = born(cfg, idea(cfg, "elsewhere", project="Elsewhere"))
@@ -1163,8 +1182,10 @@ def test_a_wrong_flag_is_corrected_once_on_open_and_closed_ideas(tmp_path):
     old_flag(cfg, later)
     old_flag(cfg, closed, "SPEC-0004")
     # an unrelated nw entry of the same date after the flag does not stand for a correction
-    IC.record(cfg, later, "checked on 2026-12-29, still wanted; not changed", by="agent",
-              care=False)
+    unrelated = IC._entry("checked on 2026-12-29, still wanted; not changed", by="agent",
+                          reason="seen", evidence=[], project=PROJECT, sha=None)
+    EX.append_log(cfg, later, unrelated, when="[2026-12-29 Tue 11:00]", incubate=False,
+                  touch=False, task=task(cfg, later))
     EX.close_idea(cfg, closed, "drop", reason="not wanted")
     assert "retracted" not in IC.load(cfg)
     IC.run_rules(cfg)

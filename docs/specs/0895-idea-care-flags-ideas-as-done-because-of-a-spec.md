@@ -215,7 +215,8 @@ and the full suite were left to gating.
 - AC2: `tests/test_idea_care.py::test_a_spec_flags_no_idea_of_another_project`,
   `::test_source_of_a_spec`
 - AC3: `tests/test_idea_care.py::test_a_spec_flags_only_the_idea_it_was_written_from`
-  (the `linked` idea), `::test_duplicate_and_spec_done_flags`
+  (the `linked` idea), `::test_duplicate_and_spec_done_flags`;
+  a number two ideas hold: `::test_a_number_two_ideas_hold_flags_only_the_specs_own`
 - AC4: `tests/test_idea_care.py::test_a_wrong_flag_is_corrected_once_on_open_and_closed_ideas`,
   `::test_one_correction_for_each_flag_date`
 - AC5: `tests/test_idea_care.py::test_a_flag_not_proven_wrong_gets_no_correction[undated-idea]`
@@ -223,7 +224,7 @@ and the full suite were left to gating.
 - AC7: `tests/test_idea_care.py::test_a_failed_correction_is_tried_again`
 - AC8: `tests/test_queue_suggest.py::test_a_reused_number_is_not_the_specs_idea`
 - AC9: `tests/test_export.py::test_sync_writes_nothing_on_an_idea_created_after_the_spec`,
-  `::test_source_idea_is_checked_by_number_and_project`
+  `::test_sync_of_a_number_two_ideas_hold`, `::test_source_idea_is_checked_by_number_and_project`
 - AC10: `tests/test_idea_care.py::test_flags_are_listed_with_titles_and_one_row_per_group`
 
 Changed assertion: `test_list_undo_keep` now expects the new duplicate line
@@ -245,6 +246,8 @@ Built to the Design. Points it left open:
 - `idea_project` reads an idea with no `:PROJECT:` but a `:CAMPAIGN:` as nightwright's own. An
   outbound spec that was linked to such an idea by hand (`source_idea` only, no `:SPEC:`) is
   therefore not synced. `nw spec new --from-idea` writes `:SPEC:`, so its ideas are unaffected.
+- When two ideas hold the number, the status and clock sync cannot tell which one the number
+  resolves to, so it refuses as "ambiguous" and writes nothing, as before this spec.
 - A further wrong entry of the same date is covered by one correcting entry for that date.
 
 ## Rollout / migration
