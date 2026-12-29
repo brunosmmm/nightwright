@@ -131,10 +131,16 @@ def test_usage_limits_as_the_cause():
     assert one(less)["kind"] == "recommend"            # 5 h held is less than 6 h of waiting
 
 
-def test_waiting_during_a_usage_limit_is_taken_out_for_agents_only():
-    limits = [(at(1, 10), at(1, 13)), (at(2, 10), at(2, 13))]
-    assert one(facts(limits=limits))["evidence"]["waiting_hours"] == 0.0
-    assert one(facts(limits=limits, setting="test_slots"))["evidence"]["waiting_hours"] == 6.0
+@pytest.mark.parametrize("setting", ["agent_slots", "test_slots"])
+def test_waiting_during_a_usage_limit_or_hold_is_taken_out(setting):
+    every = [(at(1, 10), at(1, 13)), (at(2, 10), at(2, 13))]
+    row = one(facts(limits=every, setting=setting))
+    assert row["evidence"]["waiting_hours"] == 0.0 and row["kind"] == "no_change"
+    part = one(facts(limits=every[:1], setting=setting))
+    assert part["evidence"]["waiting_hours"] == 3.0 and part["kind"] == "no_change"
+
+
+def test_test_slot_waiting_counts_only_while_the_pool_was_full():
     free = [(at(d, 10), at(d, 16), False, 2) for d in range(1, 7)]
     assert one(facts(periods=free, setting="test_slots"))["evidence"]["waiting_hours"] == 0.0
 
@@ -304,3 +310,11 @@ def test_a_memory_recommendation_names_its_evidence_and_weekly_gain():
     assert "33 runs, peak 1000 MB" in evidence and "3 kills at the limit" in evidence
     text = T.recommendation_text(row)
     assert "4000 MB to 5000 MB" in text and "3.5 fewer kills at the limit per week" in text
+
+
+def test_a_run_at_its_time_limit_without_pressure_is_not_a_stall():
+    runs = [run()] + [run(n, timed_out=True) for n in range(1, 4)]          # day 2, 10 to 11
+    for samples in (samples_with(), samples_with() + [sample(2, 12, mem_stall=0.5)]):
+        row = one(facts(runs=runs, samples=samples))
+        assert row["evidence"]["stalls"] == 0
+        assert (row["kind"], row["to"]) == ("recommend", 3)

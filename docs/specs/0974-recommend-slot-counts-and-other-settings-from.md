@@ -282,6 +282,15 @@ tests (`test_no_settings_writes`, `test_rich_output_guard`, `test_org_write_race
 `test_identity`, `test_git_net`, `test_history_cache`, `test_agentic_profiles`, `test_no_textual_skips`,
 `test_affected_tests`) pass.
 
+After the review: test slot waiting now excludes usage limits and holds, as Design says, and a Slurm worker
+reads `not measured on this machine`. `tests/test_tuning.py`, `test_tuning_store.py`, `test_tuning_cli.py`
+and `test_dashboard_tuning.py` pass. Added for the review:
+- AC1, AC2, AC5: tests/test_tuning_store.py::test_agent_slots_and_a_workers_pool_from_recorded_data
+- AC2 (low temporary space), AC3 (usage limit periods and waits as collected): the same test
+- AC3, AC9: tests/test_tuning.py::test_waiting_during_a_usage_limit_or_hold_is_taken_out, ::test_test_slot_waiting_counts_only_while_the_pool_was_full
+- AC4: tests/test_tuning.py::test_a_run_at_its_time_limit_without_pressure_is_not_a_stall
+- AC5 (Slurm): tests/test_tuning_store.py::test_facts_of_workers_persona_runs_holds_and_low_disk
+
 - AC1: tests/test_tuning.py::test_below_the_minimum_says_what_there_is_and_what_is_needed, ::test_data_at_another_value_does_not_count
 - AC2: tests/test_tuning.py::test_one_more_slot_needs_every_condition, ::test_low_disk_and_kills_outside_the_counted_periods_do_not_block
 - AC3: tests/test_tuning.py::test_usage_limits_as_the_cause
@@ -303,13 +312,14 @@ tests (`test_no_settings_writes`, `test_rich_output_guard`, `test_org_write_race
   pressured sample during it.
 - An agent slot is sized by persona runs on the runner's machine; persona runs on a worker do not count.
 - `run_memory` `from` and `to` are in MB and apply writes `<N>M`; undo restores the stored text.
-  Test slot waiting is not reduced by usage limits.
 - The recompute and apply read the settings from `config.yaml` again, so a process that has not reloaded
   does not call an applied change `void`. Apply checks that the written value took effect and takes it back
   when another profile layer overrides it.
 - A parent mapping written on one line (`agentic: {…}`) is not extended: apply prints the line to add.
 - The home page draws the lines for all three settings in the slots panel, which opens from the slots figure
   in the top line.
+- A Slurm worker is one whose registry record, or last reported `info`, names the `slurm` executor. Its
+  machine rows come from whichever node ran a job, so they are not read for test slot advice.
 - `tuning.json` is counted under the system timeline's group in the data usage report.
 - `nw system suggest apply`, `undo` and `dismiss` are guarded commands of the conductor role (SPEC-0888).
   A failed recompute writes a `tuning_failed` journal row, registered with the other runner rows.

@@ -31,6 +31,14 @@ def slot_values(cfg) -> dict:
     return out
 
 
+def _slurm_workers(cfg) -> set:
+    """Workers that run jobs under Slurm, as set or as they last reported. Their machine rows are
+    of whichever node ran a job, so they say nothing about the room for the worker's slots."""
+    return {r.get("name") for r in WK.read_strict(cfg)
+            if "slurm" in (r.get("executor"), r["info"].get("executor")
+                           if isinstance(r.get("info"), dict) else None)}
+
+
 def memory_value(cfg) -> int | None:
     got = LM.limit(cfg)
     return got["ram_mb"] if got else None
@@ -148,11 +156,11 @@ def collect(cfg, cache: dict, now: dt.datetime) -> list:
                 waits[seg["cause"]].append((row["campaign"], seg["start"], seg["end"]))
     held = waits["usage_limit"] + [(cid, a, b) for (a, b), refs in holds for cid in refs]
     runs = read_runs(cfg, cache, now)
-    out = []
+    out, slurm = [], _slurm_workers(cfg)
     for (setting, machine), current in slot_values(cfg).items():
         agent = setting == "agent_slots"
         pool = "campaign" if agent else "gate"
-        samples = _samples(cfg, machine)
+        samples = [] if machine in slurm else _samples(cfg, machine)
         out.append(T.Slots(
             setting=setting, machine=machine, current=current,
             periods=periods.get((pool, machine), []), samples=samples,

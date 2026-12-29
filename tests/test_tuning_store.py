@@ -17,6 +17,7 @@ from nightwright.agentic import system_timeline as ST
 from nightwright.agentic import tuning as T
 from nightwright.agentic import tuning_facts as TF
 from nightwright.agentic import tuning_store as TS
+from nightwright.agentic import usage_limits as UL
 from nightwright.agentic import workers as WK
 from tuning_world import CONFIG, cfg_for, record_use
 
@@ -236,13 +237,17 @@ def test_facts_of_workers_persona_runs_holds_and_low_disk(tmp_path):
     cfg = cfg_for(tmp_path)
     now = record_use(cfg)
     WK.update(cfg, lambda records: records.extend([
-        {"name": "box", "ssh": "h", "slots": 3}, {"name": "slurm", "ssh": "h"},
+        {"name": "box", "ssh": "h", "slots": 3},
+        {"name": "slurm", "ssh": "h", "executor": "slurm"},           # as set
+        {"name": "slurm2", "ssh": "h", "info": {"executor": "slurm"}},  # as reported
+        {"name": "new", "ssh": "h"},                                  # no sample yet
         {"name": "off", "ssh": "h", "enabled": False}]))
     when = lambda h: (now - dt.timedelta(days=1)).replace(hour=h, minute=0, second=0,
                                                           microsecond=0)
-    MH.named_path(cfg, "box").write_text(json.dumps(
-        {"schema": MH.SCHEMA, "at": when(11).isoformat(), "span_s": 30, "host": "h",
-         "mem_available_mb": 100}) + "\n")
+    for name in ("box", "slurm", "slurm2"):                           # nodes send rows back too
+        MH.named_path(cfg, name).write_text(json.dumps(
+            {"schema": MH.SCHEMA, "at": when(11).isoformat(), "span_s": 30, "host": "h",
+             "mem_available_mb": 100, "tests": 1}) + "\n")
     ST._append(cfg, [
         ST._record("usage", "held", when(10).isoformat(), end=when(12).isoformat(),
                    source="usage_holds", backend="claude", refs=["c9"]),
@@ -267,7 +272,12 @@ def test_facts_of_workers_persona_runs_holds_and_low_disk(tmp_path):
     facts = {(f.setting, f.machine): f for f in TF.collect(cfg, cache, now)}
     assert ("test_slots", "off") not in facts
     box = facts[("test_slots", "box")]
-    assert box.current == 3 and box.measured and not facts[("test_slots", "slurm")].measured
+    assert box.current == 3 and box.measured and len(box.samples) == 1
+    assert not facts[("test_slots", "new")].measured
+    for name in ("slurm", "slurm2"):
+        got = facts[("test_slots", name)]
+        assert not got.measured and got.samples == []
+        assert T.finding(got, now)["reason"] == "not measured on this machine"
     gate, = box.runs
     assert gate.peak_mb == 900 and T.kill_kind(gate) == "own"     # a worker gate: max_rss_mb
     agent = facts[("agent_slots", "local")]
@@ -326,3 +336,60 @@ def test_agent_slots_are_written_to_the_default_profile_and_take_effect(tmp_path
     assert TF.slot_values(TS.fresh(cfg))[("agent_slots", "local")] == 3
     TS.undo(cfg, "tn-0000000c", "me")
     assert real.read_text() == CONFIG
+
+
+def test_agent_slots_and_a_workers_pool_from_recorded_data(tmp_path):
+    cfg = cfg_for(tmp_path)
+    now = record_use(cfg)                       # samples of 6 days, and the local gate pool
+    WK.update(cfg, lambda records: records.append({"name": "box", "ssh": "h", "slots": 3}))
+    when = lambda d, h: (now - dt.timedelta(days=d)).replace(hour=h, minute=0, second=0,
+                                                             microsecond=0)
+    period = lambda pool, machine, d, limit: ST._record(
+        "slots", "full", when(d, 10).isoformat(), end=when(d, 16).isoformat(), source="sample",
+        pool=pool, machine=machine, in_use=limit, limit=limit, subject=(pool, machine))
+    ST._append(cfg, [period("campaign", "local", d, 2) for d in range(1, 7)]
+               + [period("gate", "box", 1, 3),
+                  ST._record("resource", "low_temp", when(9, 10).isoformat(),
+                             end=when(9, 11).isoformat(), source="sample", machine="local")])
+    UL.periods_path(cfg).write_text(json.dumps(
+        {"id": "u1", "backend": "claude", "kind": "session", "start": when(8, 10).isoformat(),
+         "end": when(8, 12).isoformat()}) + "\n")
+    S.create_campaign(cfg, {"id": "c2", "state": "QUEUED", "priority": 3, "project": "P",
+                            "spec_id": "SPEC-0002", "created_at": when(9, 1).isoformat(),
+                            "lean": {}})
+    rows = [("wait", when(8, 10), {"cause": "usage_limit", "detail": "claude"}),
+            ("wait", when(8, 12), {"cause": "other"}),
+            ("wait", when(3, 10), {"cause": "campaign_slot"}),
+            ("wait", when(3, 13), {"cause": "other"}),
+            ("wait", when(2, 10), {"cause": "campaign_slot"}),
+            ("wait", when(2, 13), {"cause": "other"}),
+            ("run.end", when(1, 15), {"run_id": "r1", "persona": "implementer",
+                                      "backend": "claude", "duration_s": 60,
+                                      "resources": {"used": {"max_rss_mb": 700}}})]
+    with (S.campaign_dir(cfg, "c2") / "ledger.jsonl").open("a") as f:
+        for n, (kind, at, extra) in enumerate(rows):
+            f.write(json.dumps({"schema": "nw.ledger.event.v1", "ts": at.isoformat(),
+                                "seq": 100 + n, "campaign": "c2", "type": kind, "by": "tick",
+                                **extra}) + "\n")
+    facts = {(f.setting, f.machine): f for f in TF.collect(cfg, {}, now)}
+
+    agent = facts[("agent_slots", "local")]
+    assert sorted(agent.periods) == [(when(d, 10), when(d, 16), True, 2)
+                                     for d in range(6, 0, -1)]
+    assert [w for w in agent.waits] == [("c2", when(3, 10), when(3, 13)),
+                                        ("c2", when(2, 10), when(2, 13))]
+    assert (when(8, 10), when(8, 12)) in agent.limits
+    assert agent.limited_backends == {"claude": [(when(8, 10), when(8, 12))]}
+    assert agent.limited == [("c2", when(8, 10), when(8, 12))]
+    assert agent.low == [(when(9, 10), when(9, 11))]
+    row = T.finding(agent, now)
+    assert (row["kind"], row["from"], row["to"]) == ("recommend", 2, 3), row
+    assert row["evidence"]["waiting_hours"] == 6.0
+
+    box = facts[("test_slots", "box")]
+    assert box.periods == [(when(1, 10), when(1, 16), True, 3)] and box.runs == []
+    assert len(facts[("test_slots", "local")].periods) == 6
+
+    memory = facts[("run_memory", "local")]
+    assert memory.current == TF.memory_value(cfg)
+    assert sorted(r.kind for r in memory.runs) == ["gate", "persona"]

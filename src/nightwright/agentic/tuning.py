@@ -164,9 +164,7 @@ def _had(f: Slots, samples) -> dict:
 
 def _waiting(f: Slots, periods, full) -> tuple:
     """`(seconds of slot waiting, of them with exactly one item waiting, items held up)`."""
-    scope = periods if f.setting == "agent_slots" else full
-    if f.setting == "agent_slots":
-        scope = subtract(scope, f.limits)
+    scope = subtract(periods if f.setting == "agent_slots" else full, f.limits)
     by_item: dict = {}
     for item, a, b in f.waits:
         by_item.setdefault(item, []).append((a, b))
