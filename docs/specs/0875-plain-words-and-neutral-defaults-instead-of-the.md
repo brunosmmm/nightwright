@@ -2,9 +2,10 @@
 id: SPEC-0875
 title: "Plain words and neutral defaults instead of the owner's setup"
 short_title: "Plain words and neutral defaults"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2069
 parent: SPEC-0844
 kind: feature
