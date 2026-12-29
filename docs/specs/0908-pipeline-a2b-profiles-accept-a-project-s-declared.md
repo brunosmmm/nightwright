@@ -232,6 +232,10 @@ AC8; it states both points.
 
 Built to the Design, with these points settled:
 
+- **Placeholder names in the usage-limit tests.** `test_step_personas` and
+  `test_any_of_several_backends_and_a_spawn_that_raises` in `tests/test_usage_limit_waits.py`
+  listed made-up reviewer names, which the queue filter now leaves out. They use builtin reviewer
+  names; their assertions check the same things.
 - **One existing assertion changed.** The regression guard expects
   `tests/test_agentic_profiles.py` to pass unchanged, but it asserted
   `reviewers_of({"reviewers": ["x"]}) == ["x"]`, which AC5 and the queue filter rule out. It

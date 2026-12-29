@@ -193,11 +193,11 @@ def test_periods_skip_model_limits_and_use_until_while_open():
 @pytest.mark.parametrize("st, personas", [
     ("SPEC_WRITING", ("spec_writer",)), ("SPEC_REVIEW", ("spec_reviewer",)),
     ("IMPLEMENTING", ("implementer",)), ("TRIAGING", ("gate_triager",)),
-    ("REVIEWING", ("a_reviewer", "b_reviewer")), ("DIVERGENCE_TRIAGE", ("divergence_triager",)),
+    ("REVIEWING", ("conformance_reviewer", "adversarial_reviewer")), ("DIVERGENCE_TRIAGE", ("divergence_triager",)),
     ("GATING", ()), ("CLOSING", ()), ("PARKED", ()), ("OPENING", ("implementer",)),
     ("QUEUED", ("implementer",))])
 def test_step_personas(st, personas):
-    profile = {"reviewers": ["a_reviewer", "b_reviewer"]}
+    profile = {"reviewers": ["conformance_reviewer", "adversarial_reviewer"]}
     assert WT.step_personas(state(st), profile) == personas
 
 
@@ -212,13 +212,13 @@ def test_step_personas_of_conflicts_missing_specs_and_resumes():
 
 def test_any_of_several_backends_and_a_spawn_that_raises(monkeypatch):
     from nightwright.agentic import profiles as PR
-    monkeypatch.setattr(PR, "resolve_profile",
-                        lambda *a, **k: {"reviewers": ["a", "b", "boom"]})
+    monkeypatch.setattr(PR, "resolve_profile", lambda *a, **k: {
+        "reviewers": ["conformance_reviewer", "adversarial_reviewer", "test_reviewer"]})
 
     def spawn(cfg, st, persona):
-        if persona == "boom":
+        if persona == "test_reviewer":
             raise ValueError("no")
-        return {"a": "cursor", "b": "claude"}[persona], []
+        return {"conformance_reviewer": "cursor", "adversarial_reviewer": "claude"}[persona], []
     monkeypatch.setattr(BP, "spawn_backend", spawn)
     got = WT.next_backends({}, state("REVIEWING"))
     assert got == {"cursor", "claude"}
