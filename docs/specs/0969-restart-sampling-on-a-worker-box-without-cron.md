@@ -81,6 +81,7 @@ The unit is `nw-idle-samples-<12 hex digits of the data directory path's sha256>
 Description=nightwright idle samples
 [Service]
 Type=simple
+WorkingDirectory=/
 Environment="NW_DATA_DIR=<dir>"
 Environment="NW_CONFIG_DIR=<dir>"
 ExecStart="<python>" -m nightwright.agentic.worker_samples
@@ -91,6 +92,8 @@ WantedBy=default.target
 - The sampler is the unit's own main process. `--start` is not used here: it detaches a child and exits, and
   systemd would then kill what is left in the unit. With no lock file for this host, or with a sampler already
   running, the process exits 0.
+- `WorkingDirectory=/`: `python -m` imports from the working directory, which would else be the user's home;
+  the crontab line does `cd /` for the same reason.
 - The `NW_CONFIG_DIR` line is there only when the job has a config directory. In the `Environment=` values `\`
   and `"` are backslash-escaped and `%` is written `%%`. `<python>` is `sys.executable`, with `%` written `%%`.
   A line break in any of the paths, or `$`, `"` or `\` in the interpreter path, gives no unit.
@@ -140,9 +143,9 @@ warning.
 - [ ] After a submitted job or a `gate-job` on a box whose user lingers, there is one unit file for that data
   directory and its `default.target.wants` link, with or without a working `crontab`; a further job writes
   neither, and a unit that no longer matches is replaced.
-- [ ] The unit's `ExecStart`, run with only its `Environment=` values added to a minimal environment, is itself
-  the sampler (it starts no child and stays); with one already running, or with no lock file for the host, it
-  exits 0. Rows it takes reach the coordinator with a later job.
+- [ ] The unit sets `WorkingDirectory=/`, and its `ExecStart`, run there with only its `Environment=` values
+  added to a minimal environment, is itself the sampler (it starts no child and stays); with one already
+  running, or with no lock file for the host, it exits 0. Rows it takes reach the coordinator with a later job.
 - [ ] `systemd-analyze verify` reports nothing about the unit written for a data directory whose path holds a
   space, `%` and `"`.
 - [ ] On a box whose user does not linger no unit is written. A unit that cannot be written leaves the job's
@@ -162,13 +165,14 @@ warning.
 - **Automated tests:**
   - `tests/test_resource_meter.py` (extended), with a temporary linger directory named by `NW_LINGER_DIR`, the
     temporary unit directory of `NW_SYSTEMD_USER_DIR` and the stand-in `crontab` of `tests/crontab_stub.py`:
-    unit and link written with a working, a missing and a failing `crontab`; no second write; a stale unit
+    unit and link written with a working, a missing and a failing `crontab`; the unit holds
+    `WorkingDirectory=/`; no second write; a stale unit
     replaced; none without lingering; none for a path the unit cannot hold; an unwritable unit directory; the
     off case; the values of `idle_restart`; no lingering seen by default. One test runs the real
     `systemd-analyze verify` on the written unit and is skipped where the command is missing.
   - `tests/test_remote_worker_metering.py` (extended), over the loopback worker: unit and link after a
-    submitted job and after a `gate-job`; the `ExecStart` words run directly with a minimal environment give a
-    sampler whose rows are in the next job's frame, a second one exits 0, and one without a lock file exits 0;
+    submitted job and after a `gate-job`; the `ExecStart` words run directly, in the unit's
+    `WorkingDirectory` and with a minimal environment, give a sampler whose rows are in the next job's frame, a second one exits 0, and one without a lock file exits 0;
     `idle-off` removes both and exits 1 when it cannot; `workers rm` of an unreachable worker prints the new
     text. Each test ends the samplers it started and waits with `tests/waits.py`.
   - `tests/test_workers_registry.py` (extended): no warning for `unit`; the `loginctl enable-linger` text for
