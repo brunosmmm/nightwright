@@ -133,15 +133,20 @@ The page already shows `gaps` after "Not all could be read: ", so it needs no ch
     thresholds for a small, a large and an unknown-size drive; an open wrong period ends at the next sample;
     `low_temp` as before; a worker with and without `total_bytes`. Cases that expect the temporary folder to
     open `low_disk` are changed.
-  - `tests/test_history.py` (extended): a run in progress adds no gap; an ended run without a record and an
-    unended run of a closed campaign do.
+  - `tests/test_history.py` (extended and changed): a run in progress adds no gap; an ended run without a
+    record and an unended run of a closed campaign do. The two direct calls of `_run_rows` pass a state, and
+    the case that expects `run r3: no run record` for an unended run of an open campaign now expects no gap.
+  - `tests/test_flow.py` (changed): `test_cli_text_parked_with_unplaced_other_and_gaps` gives run 003 a
+    `run.end`, so it still shows `run 003: no run record`.
+  - `tests/test_history_fixture.py` (changed): `test_history_bad_inputs_become_gaps` adds a `run.end` for
+    the run `missing` to the ledger, so both of its gaps remain.
   - `tests/test_dashboard_system_doc.py` (extended): two runs with gaps in one campaign give one text with
     its work name; a journal gap gives the system text; no file name or run id appears. The assertion on
     `runner.jsonl: missing` is changed to the system text.
   - `tests/test_worker.py` (extended): the key set of `worker info` has `total_bytes`.
 - **Manual verification:** none.
-- **Regression guard:** `tests/test_history_fixture.py`, `tests/test_flow.py` and
-  `tests/test_dashboard_system_page.py` pass. `python3 tools/test_tiers.py --check` exits 0.
+- **Regression guard:** `tests/test_history_fixture.py`, `tests/test_flow.py` (both with the changes above)
+  and `tests/test_dashboard_system_page.py` pass. `python3 tools/test_tiers.py --check` exits 0.
 
 ## Rollout / migration
 
