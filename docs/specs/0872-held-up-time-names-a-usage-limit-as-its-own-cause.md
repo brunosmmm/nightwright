@@ -1,0 +1,212 @@
+---
+id: SPEC-0872
+title: "Held-up time names a usage limit as its own cause"
+short_title: "Usage limit as a waiting cause"
+status: proposed
+owner: user
+created: 2026-12-28
+source_idea: IDEA-2177
+parent: SPEC-0865
+kind: feature
+milestone: "M9: agentic workflow"
+tags: [queue, observability, dashboard]
+depends_on: [SPEC-0867]
+---
+
+## Context
+
+[SPEC-0867](./0867-held-up-time-names-usage-limits-as-a-cause-of.md) keeps each usage limit as a period
+(`usage_limits.read_periods`: backend, kind, start, `until`, `end`, `reset_at`, cut runs). Nothing reads
+it for waiting time yet:
+
+- `waits.CAUSES` has no cause for a limit. The tick records a usage pause as `other` / `rate_limited`
+  (`queue._HOLD_WAITS`), the same as a short backoff (SPEC-0345).
+- An item that waits for a slot while paused items hold the slots counts as `campaign_slot`.
+- `between_steps` and `not_recorded` are details of `other`, so "other" says little.
+- Stage times of the forecast include limit time, and late orders name a slot or a stall instead.
+
+Measured 2026-12-28: of 53.5 h held up, 11.8 h of "other" were a usage limit and 7.7 h of "no free
+campaign slot" fell inside a limit.
+
+## Goals / Non-goals
+
+**Goals**
+- A limit is its own waiting cause, per backend, in the tick and in the reading of old events.
+- Every place that says why an item is held up names it, with the reset time when known.
+- Forecasts and late orders take a limit into account.
+
+**Non-goals**
+- Keeping the record of limits: SPEC-0867, the first part (part of the split of SPEC-0867).
+- Changing what the usage pause or the backoff holds, or for how long; changing any setting.
+- A limit of one model: it changes no cause.
+- The system timeline (IDEA-2152), resource measuring (IDEA-2153) and slot recommendations (IDEA-2154).
+
+## Decision
+
+`waits` gets the causes `usage_limit`, `between_steps` and `not_recorded`. One pure rule, used by the tick
+and by the derived reading, replaces the causes a limit explains with `usage_limit` while the limit of the
+item's next agent step holds. The detail is the backend. The dashboard, the CLI, late orders and the
+forecast read this cause.
+
+```nw-picture
+part: History
+picture: none
+```
+
+## Design
+
+### Causes (`agentic/waits.py`)
+
+- `CAUSES` gains `usage_limit` ("usage limit"), `between_steps` ("between steps") and `not_recorded`
+  ("not recorded").
+- Reading a ledger or derived value `other` / `between_steps` or `other` / `not_recorded` yields the new
+  cause with no detail, so old events count the same way. `other` / `runner_not_running` stays.
+- The tick records `between_steps` as its own cause.
+
+### The rule
+
+**Limit periods** are those of `usage_limits.read_periods` whose `kind` is not `model`. A period holds from
+`start` to `end`, or to `until` while `end` is null.
+
+**Next step is an agent run** on backend B:
+
+- The item's state (for `WAITING`: the state it resumes to; for `QUEUED`: `OPENING`) passes
+  `queue.needs_claude`. `GATING` and a `CLOSING` with nothing to resolve do not.
+- In the tick, B comes from `backend_preflight.spawn_backend` for the persona or personas of that step.
+- In the derived reading, B is the `backend` of the item's first run that started at or after the moment,
+  else of its last run before it. A run record without one (older than SPEC-0867) falls back to
+  `spawn_backend` for the state's persona as configured now. For a past `WAITING` visit the resumed state
+  is that of the next visit; a past `CLOSING` visit counts only if a run started later in it.
+
+**Replacement.** When a period of B holds, these become `usage_limit` with detail B: `campaign_slot`,
+`between_steps`, `not_recorded`, `other` / `rate_limited` and `other` / `persona_cap`. This applies also
+when paused items hold the slots. Every other cause is kept: `runner_restart`, `dependency`,
+`other` / `temp_pressure`, `other` / `merge_pile`, `other` / `runner_not_running`, `parked`, `merge_held`,
+`gate_slot` and `other` / `backend_unavailable`. With several such periods, the one that ends last names
+the backend.
+
+**The usage pause.** An item the pause holds (`held_by: usage_pause`, spec reviews included) is
+`usage_limit` whatever its own backend is, with the backend of the holding period that ends last. With no
+holding period (the record failed) it stays `other` / `rate_limited`. A short backoff outside every period
+stays `other` / `rate_limited`.
+
+**Tick (`queue._record_waits`).** `usage_limit` ranks in `_WAIT_ORDER` after all kept rows and before the
+replaced ones, so it is matched only when no kept row matched. An unflying, unparked item whose next step
+runs on a limited backend records it also when no row matched.
+
+**Derived reading (`waits.segments`).** `Evidence` carries the periods and the backend fallback, so
+`segments` stays pure. The periods are read again only when the file changes, and are part of the key of the
+closed-campaign cache. Period starts and ends are cut points, so a wait is split where a limit begins or
+ends. `history.campaign_run_rows` and `_RUN_KEYS` carry the run's `backend`. A recorded `usage_limit` wait
+is kept as recorded.
+
+### Words
+
+`waits.limit_label(backend, periods, now)` is the one wording: `usage limit (claude), until 4:20 pm` while a
+period of that backend holds and its `reset_at` is known and ahead (local time, with the weekday when it is
+another day), else `usage limit (claude)`.
+
+- `totals` and `_sum` gain `limits: {backend: seconds}`, the split of `causes.usage_limit`.
+- **`nw campaign waits`** (`cli_campaign.print_waits`): one ranked line per limited backend with the label;
+  the current wait uses it too. The JSON documents carry `limits`.
+- **`nw queue list`**: an item whose wait in force is `usage_limit` and whose period still holds gets
+  `limit_label` in the item JSON. The text form shows it after the state or waiting-on text of its row, in
+  place of `[held: usage_pause]`.
+- **Dashboard held up hover** (`dashboard/static/home.js`): `waits_today` project rows carry `limits`, and
+  the section carries `limit_labels` (`{backend: label}`). The row "Time so far" counts an open limit wait
+  under its backend; `wait_now.label` is the label.
+- **Run page**: the `waits` section of `dashboard/campaign.py` carries `limits` and `limit_labels`;
+  `runpage.js` passes them on.
+- `worknames.js` `waitCauses`: one entry per limited backend with its label; `between_steps` reads "between
+  steps", `not_recorded` "with no record of why" and `other` "for another reason".
+- The forecast's "waiting: …" text uses the label.
+
+No area is added, moved or resized: these are words and lines inside areas that exist.
+
+### Late orders (`agentic/order_late.py`)
+
+`reasons` gives `("usage_limit", backend, "usage_limit")` when the item's wait in force is `usage_limit` and
+the period still holds. It is checked after the person, dependency, merge and runner reasons and after
+`no_slot` for a gate slot, and before `no_slot` for a campaign slot, `past_forecast` and `stalled`. An item
+waiting for a gate slot stays `no_slot` (gate). `ACTIONS` and the reason table of
+`skills/nw-conduct/SKILL.md` gain: wait for the reset; never switch backends or raise a cap, a slot count or
+a priority. A limit produces no ordering suggestion.
+
+### Forecast (`agentic/forecast.py`)
+
+- `_excluded` includes `usage_limit`, so stage times and a campaign's spent time leave limit time out. The
+  samples cache schema goes up, so old samples are computed again.
+- `jobs(..., limits=False)`; only `build` asks for them. A job whose next step is an agent run on a limited
+  backend starts its remaining time no earlier than the reset (`reset_at`, else `until`); it still takes a
+  slot as before. A job in a step that is no agent run, with agent stages ahead, ends no earlier than the
+  reset plus the sample time of those agent stages.
+- `ordering_facts` keeps the default, so a limit changes no ordering suggestion through the simulation.
+
+## Alternatives considered
+
+- **One cause per backend** (`usage_limit_claude`) — every consumer of `CAUSES` would grow with each
+  backend; the detail already says it.
+- **Rewrite old `wait` events** — history is not rewritten; the reading applies the rule.
+- **Count a limit from the holds alone** — misses items behind paused slot holders, which was 7.7 h.
+
+## Acceptance criteria
+
+- [ ] AC1: `CAUSES` has `usage_limit`, `between_steps` and `not_recorded`; old `other` / `between_steps` and
+  `other` / `not_recorded` events count under the new causes.
+- [ ] AC2: Inside a holding period, an item whose next step is an agent run on that backend has each of the
+  five replaced causes as `usage_limit` with that backend, also when paused items hold the slots.
+- [ ] AC3: Each kept cause stays inside a period; outside a period, on another backend, on a step that is no
+  agent run, and for a model's limit no cause changes, except for an item the usage pause holds.
+- [ ] AC4: The tick and the derived reading give the same cause for the same situation; the tick records
+  `usage_limit` for a usage pause hold and `other` / `rate_limited` for a short backoff outside a period.
+- [ ] AC5: A wait that spans a period's start or end is split there, and a closed campaign's cached segments
+  are computed again when the periods change.
+- [ ] AC6: The held up hover, the run page, `nw campaign waits` and `nw queue list` show
+  `usage limit (claude), until 4:20 pm` for a holding limit with a known reset, and no "until" without one.
+- [ ] AC7: `order_late` reports `usage_limit` in the stated place; an item waiting for a gate slot stays
+  `no_slot` (gate); a limit yields no ordering suggestion.
+- [ ] AC8: Stage times contain no limit time; `build` lets no agent step of a limited backend start before
+  the reset; ordering facts are the same with and without that hold.
+- [ ] AC9: On a fixture day with a usage limit, `other` is under 5 percent of held-up time.
+- [ ] AC10: The conductor skill names what to do about a `usage_limit` lateness.
+
+## Test plan
+
+- **Automated tests:**
+  - `tests/test_usage_limit_waits.py` (new, `pytestmark = pytest.mark.fast`): the rule for every replaced and
+    kept cause, backends, a model's limit, a pause hold on another backend, old events and old runs without
+    a backend, splitting at period bounds, the cache, labels with and without a reset, `print_waits`, and
+    the fixture day with `other` under 5 percent.
+  - `tests/test_waits.py`: updated for the new causes.
+  - `tests/test_waits_tick_integration.py`: pause hold, short backoff, slot held by paused items, kept rows
+    win, and tick and derived reading agree.
+  - `tests/test_order_late.py`: the reason's place, the gate slot case, no suggestion.
+  - `tests/test_forecast.py`: stage times, the reset hold, ordering facts unchanged.
+  - `tests/test_dashboard_home_data.py` and `tests/test_dashboard_page_logic.py`: `limits`, labels and the
+    words of `waitCauses`.
+  - `tests/test_agentic_queue_visibility.py`: `limit_label` in `nw queue list`.
+  - `python3 tools/test_tiers.py --check` exits 0.
+- **Manual verification:** none.
+- **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and
+  `python3 tools/spec_lint.py` exit 0.
+
+## Rollout / migration
+
+No data moves. Ledgers are read with the new rule, so past days change their split between causes. Forecast
+samples are computed again once.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
