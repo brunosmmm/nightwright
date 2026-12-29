@@ -9,6 +9,7 @@ import json
 import statistics
 import threading
 
+from . import review_set as RS
 from . import flow as FL
 from . import followups
 from . import history as H
@@ -139,7 +140,8 @@ def campaign_medians(cfg, cid, state, events, reader, *, now, gaps=()) -> dict:
     project, nodes, cost = state.get("project"), {}, None
     if project:
         runs, _ = H.campaign_run_rows(cfg, cid, state, events, now=now, gaps=gaps)
-        leaves = FL._persona_leaves(_reviewer_names((state.get("repo") or {}).get("root")))
+        leaves = FL._persona_leaves((*_reviewer_names((state.get("repo") or {}).get("root")),
+                                     *RS.names(events)))
         medians, cost = reader.references(project, exclude=cid, now=now)
         nodes = FL.compare_durations(FL.node_durations(events, runs, leaves), medians)
     return {"project": project, "window_days": MEDIAN_DAYS, "nodes": nodes, "cost": cost}

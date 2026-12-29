@@ -84,6 +84,7 @@ from . import red_area as RA
 from . import redmain as RM
 from . import remote_jobs as RJ
 from . import remote_personas as RPS
+from . import review_set as RS
 from . import sentinel as SN
 from . import spec_review as SR
 from . import spec_write as SW
@@ -281,7 +282,7 @@ def _valid_verdicts(state: dict, profile: dict) -> dict:
     `verdicts`, counts as none."""
     stored = (state.get("last_review") or {}).get("verdicts") or {}
     loop = int((state.get("counters") or {}).get("loops", 0))
-    return {p: stored[p] for p in reviewers_of(profile)
+    return {p: stored[p] for p in reviewers_of(profile, state)
             if isinstance(stored.get(p), dict) and stored[p].get("loop") == loop}
 
 
@@ -299,7 +300,8 @@ def _pending_reviewers(state: dict, profile: dict) -> list:
     """Reviewers without a valid current-loop verdict; the full list when none is pending
     (a review is never skipped)."""
     valid = _valid_verdicts(state, profile)
-    return [p for p in reviewers_of(profile) if p not in valid] or reviewers_of(profile)
+    return [p for p in reviewers_of(profile, state) if p not in valid] \
+        or reviewers_of(profile, state)
 
 
 def campaign_label(state: dict) -> str:
@@ -373,7 +375,7 @@ def plan_step(state: dict, profile: dict, project_cfg: dict | None = None, *, re
             return _plan_resolve(state, profile, project_cfg, cap_kw)
         return Step("close")
     if st == "REVIEWING":
-        reviewers = reviewers_of(profile)
+        reviewers = reviewers_of(profile, state)
         valid_now = _valid_verdicts(state, profile)
         if len(valid_now) == len(reviewers) and CO.pending(state, valid_now):
             # SPEC-0555: the collation of this verdict set; the cap was checked when it became
@@ -1158,6 +1160,7 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
     attest_hit = []
     basis_demoted = []
     out_scope = []                # SPEC-0555: findings the collation scoped out
+    skip = RS.advisory(profile)   # SPEC-0966: `required: false`, never makes the outcome `fix`
     for p in personas:
         v = verdicts[p]
         raw = [f for f in v.get("findings") or [] if isinstance(f, dict)]
@@ -1189,14 +1192,14 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
                          "title": f.get("title") or "", "detail": finding_detail(f),
                          "files": list(f.get("files") or []), "ac": f.get("ac"),
                          "category": f.get("category"), "synthetic": False, **tie})
-        wants_fix[p] = v.get("verdict") == "fix" or any(r["severity"] == "must_fix"
-                                                       for r in recs)
-        if v.get("verdict") == "fix" and not raw:
+        wants_fix[p] = p not in skip and (v.get("verdict") == "fix" or any(
+            r["severity"] == "must_fix" for r in recs))
+        if p not in skip and v.get("verdict") == "fix" and not raw:
             brief = (v.get("fix_brief") or "").strip()[:80]
             recs.append({"id": f"{p}#fix", "personas": [p], "severity": "major",
                          "title": brief or f"{p} returned fix without findings", "detail": None,
                          "files": [], "ac": None, "category": None, "synthetic": True})
-        for j, entry in enumerate(v.get("ac_assessment") or []):
+        for j, entry in enumerate([] if p in skip else v.get("ac_assessment") or []):
             if not isinstance(entry, dict) or entry.get("met") is not False \
                     or entry.get("post_merge"):        # SPEC-0675: unmet until after merge
                 continue
@@ -1229,7 +1232,11 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
                 if r["files"] and not r["synthetic"]:
                     groups[key] = m
             else:
-                if rank[r["severity"]] < rank[m["severity"]]:      # strictly higher wins
+                # SPEC-0966: a required reporter's severity beats an advisory one's
+                new, had = p not in skip, any(x not in skip for x in m["personas"])
+                if (new and not had and not m.get("security_block")) or (
+                        (new == had or r.get("security_block"))
+                        and rank[r["severity"]] < rank[m["severity"]]):   # strictly higher wins
                     m.update(id=r["id"], severity=r["severity"], detail=r["detail"],
                              ac=r["ac"], category=r["category"])
                 if p not in m["personas"]:
@@ -1247,6 +1254,10 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
     human_ids = [m["id"] for m in merged if human_gone(m)]
     gone |= {id(m) for m in merged if human_gone(m)}
     surviving = [m for m in merged if id(m) not in gone]
+    # SPEC-0966: only advisory reviewers reported it: listed, not scored (security blocks)
+    unscored = [m for m in surviving
+                if set(m["personas"]) <= skip and not m.get("security_block")]
+    surviving = [m for m in surviving if m not in unscored]
     # SPEC-0688: the triager's sort, `minor`/`nit` only
     by_sort = _sort_by_key(sorted_)
     decided = {}                              # id(record) -> its decision
@@ -1266,7 +1277,8 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
             m["severity"] == "must_fix" for m in surviving):
         kept = []
         for m in surviving:
-            if (m["personas"] == [ADVERSARIAL_REVIEWER] and m["severity"] == "major"
+            if ([p for p in m["personas"] if p not in skip] == [ADVERSARIAL_REVIEWER]
+                    and m["severity"] == "major"
                     and not m["synthetic"] and not m.get("security_block")):
                 demoted.append(m)
             else:
@@ -1296,7 +1308,7 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
     else:
         blocking = [m for m in surviving if m["severity"] in ("must_fix", "major")]
     basis_demoted = [m for m in basis_demoted if not human_gone(m)]
-    advisory = [m for m in surviving if m not in blocking] + demoted + basis_demoted
+    advisory = [m for m in surviving if m not in blocking] + demoted + basis_demoted + unscored
     keys = ("id", "personas", "severity", "title", "detail", "files", "ac", "category")
     out = lambda ms: [{**{k: m[k] for k in keys}, **({"tie": m["tie"]} if m.get("tie") else {}),
                        **({"basis_outside_delta": True} if m.get("basis_outside_delta") else {}),
@@ -1402,11 +1414,12 @@ def decide_reviews(state: dict, profile: dict, valid: dict, failed=(), waived=()
     The caller mutates the counters."""
     counters = state.get("counters") or {}
     loop_max = int(profile.get("loop_max") or 3)
-    reviewers = reviewers_of(profile)
+    reviewers = reviewers_of(profile, state)
+    n_set = len(reviewers) + len(RS.dropped(state))
     missing = tuple(p for p in reviewers if p not in valid)
     if missing:
         out = tuple(p for p in missing
-                    if _retries_used(counters, p, len(reviewers)) >= REVIEW_RETRY_MAX)
+                    if _retries_used(counters, p, n_set) >= REVIEW_RETRY_MAX)
         if out:
             who = "the conformance reviewer" if out == ("conformance_reviewer",) \
                 else ", ".join(out)
@@ -3667,7 +3680,7 @@ def _previous_runs(cfg, state: dict, persona: str) -> list:
         ends = [e for e in store.read_ledger(cfg, state["id"], types=["run.end"])
                 if e.get("persona") not in group]
         return ends[-2:]
-    if persona not in PS.REVIEWER_PERSONAS or entry is None:
+    if persona not in RS.names(state) or entry is None:
         return store.read_ledger(cfg, state["id"], types=["run.end"], tail=2)
     ends = store.read_ledger(cfg, state["id"], types=["run.end"])
     ends = [e for e in ends if int(str(e.get("run_id") or "0-").split("-")[0] or 0) <= entry]
@@ -5168,10 +5181,17 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             "author": "queue"}))
     try:
         profile = ctx.profile(state)
-    except ValueError:
-        if not res.error:
+    except ValueError as e:
+        if res.reviews and state.get("review_set") \
+                and res.step.persona not in ("review_triager", PK.MARSHAL, CO.NAME):
+            # SPEC-0966: record the fan-out, store its verdicts, then park with this error
+            profile = RS.recorded_profile(state)
+            if not any(r.config_error for r in res.reviews):
+                res.reviews[0].config_error, res.reviews[0].error = True, f"profile: {e}"
+        elif not res.error:
             raise
-        profile = {}                   # the step failed on this very profile; the park needs none
+        else:
+            profile = {}               # the step failed on this very profile; the park needs none
     counters = _counters(state)
 
     def finish(to, reason, *, park=None):
@@ -5200,7 +5220,8 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                       "mem_boost", "gate_local",             # SPEC-0515
                       "raised", "deep_close", "cap_ignored",    # SPEC-0553 (lean only)
                       "packet", "packet_prev", "review_heads",   # SPEC-0554 (lean only)
-                      "sessions"):                               # SPEC-0556 (lean only)
+                      "sessions",                                # SPEC-0556 (lean only)
+                      "review_set"):                             # SPEC-0966: dropped reviewers
                 if k in state:
                     current[k] = state[k]
             # SPEC-0775: only these steps change it; any other step's snapshot may predate the
@@ -6905,7 +6926,7 @@ def _store_verdicts(state: dict, profile: dict, counters: dict, results, enf=Non
             entry["ac_assessment"] = AD.mark_postmerge(cfg, state, v["ac_assessment"])
         if "coverage_assessment" in v:
             entry["coverage_assessment"] = v["coverage_assessment"]
-        if enf is not None:
+        if enf is not None and not (cfg and RS.joined_late(cfg, state, r.step.persona)):
             entry["findings"], entry["demoted"] = PK.enforce(
                 state.get("spec_id"), r.step.persona, v, enf)
             entry["prior_status"] = [x for x in v.get("prior_status") or []
@@ -6916,7 +6937,7 @@ def _store_verdicts(state: dict, profile: dict, counters: dict, results, enf=Non
         verdicts[r.step.persona] = entry
         stored = True
     if stored:
-        order = [p for p in reviewers_of(profile) if p in verdicts]
+        order = [p for p in reviewers_of(profile, state) if p in verdicts]
         lr.update(verdicts=verdicts, runs={p: verdicts[p]["run"] for p in order},
                   run=verdicts[order[-1]]["run"], loop=counters["loops"])
         state["last_review"] = lr
@@ -7184,7 +7205,7 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
     order; `events` is `_apply`'s list, `finish` its closure. The review triager's result
     (SPEC-0206) is handled by `_apply_triager` and then routed the same way."""
     cfg, cid = ctx.cfg, state["id"]
-    reviewers = reviewers_of(profile)
+    reviewers = reviewers_of(profile, state)
     if res.step.persona == PK.MARSHAL:                                # SPEC-0554
         return _apply_marshal(ctx, state, counters, res, row, events, finish)
     if res.step.persona == CO.NAME:                                   # SPEC-0555
@@ -7215,7 +7236,10 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
     bad = next((r for r in res.reviews if r.config_error), None)
     interrupted = any(r.interrupted or (r.run_result and r.run_result.interrupted)
                       for r in res.reviews) or (multi and ctx.stop.is_set())
-    held = bad is not None and ctx.hold_config(state.get("project"), bad.error)   # SPEC-0851
+    # SPEC-0966: a `profile:` error parks after the sibling verdicts are stored, never held
+    broken = bad is not None and str(bad.error).startswith("profile: ")
+    held = bad is not None and not broken \
+        and ctx.hold_config(state.get("project"), bad.error)          # SPEC-0851
     if interrupted or held:
         # No decision, no retry counted: the next tick re-spawns the reviewers still lacking a
         # valid verdict (one reviewer: state unchanged, as SPEC-0187).
@@ -7228,12 +7252,15 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
             _write_snapshot(cfg, cid, state)
         row["to"], row["reason"] = res.from_state, "interrupted" if interrupted else "config_stale"
         return row
-    if bad is not None:
+    if bad is not None and not broken:
         return finish("PARKED", "config_invalid", park={
             "reason": "config_invalid", "detail": f"project config: {bad.error}",
             "resume_to": "REVIEWING"})
     _store_verdicts(state, profile, counters, res.reviews,
                     PK.enforcement(cfg, state) if PK.on(state) else None, cfg)  # SPEC-0554
+    if broken:
+        return finish("PARKED", "config_invalid", park={
+            "reason": "config_invalid", "detail": bad.error, "resume_to": "REVIEWING"})
     _note_deep_close(state, profile, res, events)                      # SPEC-0553
     if res.step.held:
         # SPEC-0345: the persona cap held part of the fan-out; no routing until every reviewer
@@ -7249,8 +7276,11 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
             _usage_paused(cfg, rr)
         failed = [r.step.persona for r in res.reviews
                   if r.step.persona not in valid and r.step.persona not in walled]
+        n_set = len(reviewers) + len(RS.dropped(state))
+        gone = _drop_advisory(state, profile, failed, counters, events)
+        failed = [p for p in failed if p not in gone]
         out = tuple(p for p in failed
-                    if _retries_used(counters, p, len(reviewers)) >= REVIEW_RETRY_MAX)
+                    if _retries_used(counters, p, n_set) >= REVIEW_RETRY_MAX)
         if out:
             who = "the conformance reviewer" if out == ("conformance_reviewer",) \
                 else ", ".join(out)
@@ -7274,13 +7304,22 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
     return _route_reviews(ctx, state, profile, counters, row, events, finish)
 
 
+def _drop_advisory(state: dict, profile: dict, failed, counters: dict, events: list) -> list:
+    """SPEC-0966: leave out, with a note, the advisory reviewers that are out of retries."""
+    out = RS.drop(state, profile, failed, counters, REVIEW_RETRY_MAX)
+    for p in out:
+        events.append(("note", {"text": f"{p} (advisory) returned no usable verdict; left "
+                                        "out of this review", "author": "queue"}))
+    return out
+
+
 def _deep_close_due(state: dict, profile: dict) -> bool:
     """SPEC-0553: a hand-raised campaign (`raised`, `lean.tiers` pinned) gets one fresh
     deep-tier adversarial pass before it closes; once per campaign, and only when the
     profile's reviewers include the adversarial reviewer."""
     return (TR.tiers_on(state) and state.get("raised") is True
             and not state.get("deep_close")
-            and TR.DEEP_PERSONA in reviewers_of(profile))
+            and TR.DEEP_PERSONA in reviewers_of(profile, state))
 
 
 def _start_deep_close(state: dict, counters: dict, events: list, finish):
@@ -7326,9 +7365,11 @@ def _route_reviews(ctx, state, profile, counters, row, events, finish):
     """Follow `decide_reviews` on the stored verdicts and waivers (SPEC-0203, SPEC-0206): retry
     missing reviewers, ask the triager (`triage` pending) or skip it on the cap, then pass, park
     or send the implementer back."""
-    reviewers = reviewers_of(profile)
-    multi = len(reviewers) > 1
     valid = _valid_verdicts(state, profile)
+    _drop_advisory(state, profile,
+                   [p for p in reviewers_of(profile, state) if p not in valid], counters, events)
+    reviewers = reviewers_of(profile, state)
+    multi = len(reviewers) > 1
     if CO.on(state) and len(valid) == len(reviewers):                  # SPEC-0555
         started = _start_collation(ctx, state, profile, valid, events, finish)
         if started is not None:
@@ -9692,6 +9733,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
                 st["id"], Step("open"), st["state"], error=str(e),
                 config_error=isinstance(e, ProjectConfigError))))
             continue
+        if st["state"] == "REVIEWING":
+            RS.ensure(cfg, st, profile)                             # SPEC-0966
         step = plan_step(st, profile, pcfg, **ctx.cost_args(profile))
         if step.kind == "park" and step.reason == "cost_cap":       # SPEC-0422
             step = _cost_policy_step(ctx, st, profile, pcfg, step, report)
@@ -9955,12 +9998,15 @@ def _adopt_class(ev: dict):
     return (entry[0], entry[1] or None) if entry else None
 
 
-def _adopt_request(rd: Path, ev: dict):
+def _adopt_request(rd: Path, ev: dict, root=None):
     req = rebuild_request(rd, budget=ev.get("max_budget_usd"))
     if (rd / "request.json").is_file():
         return req
     import dataclasses
-    persona = PS.PERSONAS.get(ev.get("persona"))
+    try:                                  # SPEC-0966: a declared reviewer's schema too
+        persona = PS.get_persona(ev.get("persona"), root)
+    except (ValueError, OSError):
+        persona = None
     return dataclasses.replace(
         req, persona=ev.get("persona") or req.persona, model=ev.get("model") or "",
         effort=ev.get("effort"), timeout_s=int(ev.get("timeout_s") or 0),
@@ -9977,7 +10023,7 @@ def _close_stale(cfg, cid: str, ev: dict, ctx: _Ctx) -> str:
     rid, persona = ev["run_id"], ev["persona"]
     rd = store.runs_dir(cfg, cid) / rid
     label = RP.run_status(rd)
-    req = _adopt_request(rd, ev)
+    req = _adopt_request(rd, ev, _repo_root(store.read_state(cfg, cid)) or None)
     budget = float(ev.get("max_budget_usd") or req.max_budget_usd or 0.0)
     if label in ("finished", "vanished"):
         rr = collect(req, cfg)
@@ -10014,7 +10060,7 @@ def _adopted_held(ctx: _Ctx, snap: dict, personas: tuple, record: dict | None = 
     except (ValueError, OSError):
         return ()
     valid = _valid_verdicts(snap, prof)
-    return tuple(p for p in reviewers_of(prof) if p not in personas and p not in valid)
+    return tuple(p for p in reviewers_of(prof, snap) if p not in personas and p not in valid)
 
 
 def _adopt(cfg, ctx: _Ctx, pool: StepPool, report: TickReport) -> None:
@@ -10055,7 +10101,7 @@ def _adopt(cfg, ctx: _Ctx, pool: StepPool, report: TickReport) -> None:
                         or any(m["persona"] == e["persona"] for m in members):
                     break
                 members.append(e)
-            order = key or tuple(p for p in PS.REVIEWER_PERSONAS)
+            order = key or RS.names(store.read_state(cfg, cid))
             members.sort(key=lambda e: order.index(e["persona"]) if e["persona"] in order
                          else len(order))
         else:
@@ -10074,6 +10120,11 @@ def _adopt(cfg, ctx: _Ctx, pool: StepPool, report: TickReport) -> None:
                 and (e.get("seq") or 0) > first_seq for e in store.read_ledger(cfg, cid)):
             snap["_superseded"] = True
         snap["state"] = start_state
+        if start_state == "REVIEWING" and not snap.get("_superseded"):     # SPEC-0966
+            try:
+                RS.ensure(cfg, snap, ctx.profile(snap))
+            except (ValueError, OSError):
+                pass                        # the harvest parks a broken profile
         fl = pool.flights[cid] = _Flight(snap, ctx)
         group = None
         if cls and cls[0] == "review":
@@ -10086,7 +10137,7 @@ def _adopt(cfg, ctx: _Ctx, pool: StepPool, report: TickReport) -> None:
         for ev in members:
             rid, persona = ev["run_id"], ev["persona"]
             rd = store.runs_dir(cfg, cid) / rid
-            req = _adopt_request(rd, ev)
+            req = _adopt_request(rd, ev, _repo_root(snap) or None)
             budget = float(ev.get("max_budget_usd") or req.max_budget_usd or 0.0)
             hooks = pool.hooks(rd, phase="wait")
             label = RP.run_status(rd)
@@ -10176,7 +10227,7 @@ def _prepare_reviews(ctx: _Ctx, pgate: PG.Gate, st: dict, step: Step, profile: d
     SPEC-0187; with several it is that reviewer's missing result and its siblings still run.
     Returns the `_ReviewGroup` to apply when its flight is harvested, or None."""
     # the triager (SPEC-0206) never takes the one-reviewer campaign-wide error path
-    multi = len(reviewers_of(profile)) > 1 or step.persona in ("review_triager", PK.MARSHAL,
+    multi = len(reviewers_of(profile, st)) > 1 or step.persona in ("review_triager", PK.MARSHAL,
                                                                  CO.NAME)
     if step.persona == PK.MARSHAL:                                    # SPEC-0554
         return _prepare_marshal(ctx, pgate, st, step, profile, pending_agent, report)
@@ -10199,7 +10250,8 @@ def _prepare_reviews(ctx: _Ctx, pgate: PG.Gate, st: dict, step: Step, profile: d
         except (ValueError, OSError) as e:
             if not multi:
                 report.steps.append(_apply(ctx, st, StepResult(
-                    st["id"], step, st["state"], error=str(e))))
+                    st["id"], step, st["state"], error=str(e),
+                    config_error=isinstance(e, PS.ReviewerLoadError))))
                 return None
             if isinstance(e, _RunStarted):          # run.start is written: it needs a run.end
                 report.errors.append(f"{st['id']}: {e!r}")
@@ -10209,7 +10261,8 @@ def _prepare_reviews(ctx: _Ctx, pgate: PG.Gate, st: dict, step: Step, profile: d
             else:
                 group.results[persona] = StepResult(
                     st["id"], sub, st["state"], error=str(e),
-                    config_error=isinstance(e, ProjectConfigError))
+                    config_error=isinstance(e, (ProjectConfigError,
+                                                PS.ReviewerLoadError)))
             continue
         group.meta[persona] = (run_id, budget)
         pending_agent.append((st, sub, run_id, req, budget, group))
@@ -10471,8 +10524,13 @@ def _finish_reviews(ctx: _Ctx, report: TickReport, group: _ReviewGroup) -> dict:
     raised or errored after `run.start` becomes a synthetic failed run (a `run.end` and the
     budget charge), so the reviewer is simply missing."""
     st = group.state
-    multi = len(reviewers_of(ctx.profile(st))) > 1 \
-        or group.step.persona in ("review_triager", PK.MARSHAL, CO.NAME)
+    special = group.step.persona in ("review_triager", PK.MARSHAL, CO.NAME)
+    try:
+        multi = len(reviewers_of(ctx.profile(st), st)) > 1 or special
+    except ValueError:
+        if special or not st.get("review_set"):
+            raise
+        multi = True            # SPEC-0966: keep the paid verdicts; `_apply` parks
     ordered = []
     for persona in group.step.personas:
         item = group.results.get(persona)
@@ -12681,7 +12739,7 @@ def _review_chips(state: dict, ledger: list, reviewers, now=None) -> list:
     if reviewers is None:
         seen = {p for p, v in stored.items() if isinstance(v, dict) and v.get("loop") == loop}
         seen |= {ev.get("persona") for ev in window if ev.get("type") == "run.start"}
-        reviewers = [p for p in PS.REVIEWER_PERSONAS if p in seen]
+        reviewers = [p for p in RS.names(state) if p in seen]
     chips = []
     for persona in reviewers:
         chip = {"persona": persona, "run_id": None, "status": "not_run", "verdict": None,
@@ -13083,10 +13141,11 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
         key = (st.get("profile"), (st.get("repo") or {}).get("root"))
         if key not in reviewers_cache:
             try:
-                reviewers_cache[key] = reviewers_of(view_profile(cfg, *key))
+                reviewers_cache[key] = view_profile(cfg, *key)
             except (ValueError, OSError):       # SPEC-0265: a broken profile never fails the view
                 reviewers_cache[key] = None
-        reviews = _review_chips(st, ledger, reviewers_cache[key], now)
+        prof = reviewers_cache[key]
+        reviews = _review_chips(st, ledger, None if prof is None else RS.shown(st, prof), now)
         phases = phases_for(st)
         if state != "REVIEWING" and all(c["status"] == "not_run" for c in reviews):
             reviews = []
@@ -13842,7 +13901,7 @@ def plan_merge(cfg, branch, *, project=None, worktree=None, profile=None,
         wt_path, own = P.worktree_root(pcfg, root, project) / cid, True
     if profile and TR.effective_lean(cfg, project)[0]["tiers"]:        # SPEC-0553 cap
         profile = cap_flag(cfg, profile, project_root=root)
-    prof = resolve_profile(cfg, profile)
+    prof = resolve_profile(cfg, profile, project_root=root)
     return {
         "campaign": cid, "kind": "merge", "branch": branch, "project": project,
         "profile": prof["name"], "priority": priority, "base": base, "repo_root": str(root),
@@ -15028,7 +15087,7 @@ def classify_advisory_park(state: dict, profile: dict, spec_review=None) -> dict
         # SPEC-0553: a hand-raised campaign still gets its one deep review before it closes
         # (a pending one whose reviewer left the profile never runs: close, as the queue does)
         deep = _deep_close_due(state, profile) or (
-            TR.deep_pass_pending(state) and TR.DEEP_PERSONA in reviewers_of(profile))
+            TR.deep_pass_pending(state) and TR.DEEP_PERSONA in reviewers_of(profile, state))
         return {"kind": "waive", "target": "REVIEWING" if deep else "CLOSING",
                 "waived": _slim_findings(waived),
                 "left_advisory": _slim_findings(left_advisory)}

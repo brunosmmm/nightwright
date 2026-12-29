@@ -23,6 +23,7 @@ import json
 import re
 from pathlib import Path
 
+from . import review_set as RS
 from . import gitops as git
 from . import store
 
@@ -637,7 +638,9 @@ def review_values(cfg, state, persona) -> dict | None:
         return None
     vals = {"packet_path": str(path_of(cfg, state)), "review_mode": doc.get("mode") or "full",
             "packet_loop": doc.get("loop"), "packet_view": view(doc)}
-    if doc.get("mode") == "delta" and doc.get("delta"):
+    if doc.get("mode") == "delta" and RS.joined_late(cfg, state, persona):     # SPEC-0966
+        vals["review_mode"] = "full"
+    elif doc.get("mode") == "delta" and doc.get("delta"):
         cdir = store.campaign_dir(cfg, state["id"])
         try:
             text = (cdir / doc["delta"]["path"]).read_text(encoding="utf-8")

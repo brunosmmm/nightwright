@@ -38,10 +38,10 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+from . import review_set as RS
 from . import store
 
 PERSONAS = ("implementer", "conformance_reviewer", "test_reviewer", "adversarial_reviewer")
-REVIEWERS = PERSONAS[1:]
 SPEC_PERSONAS = ("spec_writer", "spec_reviewer")        # SPEC-0572
 SPEC_FLAG = "spec_sessions"
 _SPEC_DIFF_MAX_LINES = 400         # a larger rewrite of the spec is re-read in a fresh session
@@ -67,11 +67,15 @@ def spec_on(state) -> bool:
     return T.pinned(state).get(SPEC_FLAG) is True
 
 
+def _lean_persona(state, persona) -> bool:
+    return persona in PERSONAS or persona in RS.names(state)     # SPEC-0966: declared reviewers
+
+
 def _keeps(state, persona) -> bool:
     """This persona's runs may carry a session in this campaign (the registry side)."""
     if persona in SPEC_PERSONAS:
         return spec_on(state)
-    return on(state) and persona in PERSONAS
+    return on(state) and _lean_persona(state, persona)
 
 
 def max_tokens(cfg) -> int:
@@ -84,7 +88,7 @@ def managed(state, persona) -> bool:
     from . import tiers as T
     if persona in SPEC_PERSONAS:                            # SPEC-0572
         return spec_on(state) and (state or {}).get("kind") != "split"
-    if not on(state) or persona not in PERSONAS:
+    if not on(state) or not _lean_persona(state, persona):
         return False
     return not (persona == T.DEEP_PERSONA and T.deep_pass_pending(state))
 
@@ -165,7 +169,7 @@ def history_note(cfg, state, persona) -> str:
     """The findings history a fresh loop ≥ 2 run gets: the latest review packet and each
     `findings-loop-N.json` with its in-scope findings. Empty before the first review.
     SPEC-0626: a reviewer cannot read the campaign dir, so its note names no file."""
-    paths = persona not in REVIEWERS
+    paths = persona not in RS.names(state)
     packets = _latest(cfg, state, "packet-loop-")
     files = _latest(cfg, state, "findings-loop-")
     if not files:                       # no review has been collated yet: loop 1
@@ -270,7 +274,7 @@ def shape(cfg, state, persona, ctx, prompt, *, backend, model, tier) -> dict:
     if backend == "pi":
         out["session_dir"] = str(store.campaign_dir(cfg, state["id"]) / "sessions" / "pi")
     entry, _why = check(cfg, state, persona, backend=backend, model=model, tier=tier)
-    if entry is None or (persona in REVIEWERS and ctx.get("review_mode") != "delta"):
+    if entry is None or (persona in RS.names(state) and ctx.get("review_mode") != "delta"):
         return out
     out.update(prompt=continuation(cfg, state, persona, ctx), fresh_prompt=fresh,
                resume_session=str(entry["session_id"]),

@@ -775,8 +775,15 @@ def _review_findings(cfg, st: dict, overridden: bool = True) -> tuple[list, list
     from . import profiles as PR
     from . import queue as Q
     stored = (st.get("last_review") or {}).get("verdicts") or {}
-    profile = PR.resolve_profile(cfg, st.get("profile"))
-    valid = {p: stored[p] for p in Q.reviewers_of(profile)
+    try:
+        profile = PR.resolve_profile(cfg, st.get("profile"),
+                                     project_root=(st.get("repo") or {}).get("root"))
+    except ValueError:
+        if not st.get("review_set"):
+            raise
+        from . import review_set as RS                # SPEC-0966: the declaration broke
+        profile = RS.recorded_profile(st)
+    valid = {p: stored[p] for p in Q.reviewers_of(profile, st)
              if isinstance(stored.get(p), dict)}
     human_waived, attested = Q.human_overrides_of(st) if overridden else ((), ())
     tri = Q.triage_reviews(valid, profile, human_waived=human_waived, attested=attested)

@@ -692,7 +692,8 @@ def _code_review(t: Text, cfg, state) -> None:
                                      project_root=(state.get("repo") or {}).get("root"))
         pass_score = PR.review_params(profile)[0]
         stored = lr.get("verdicts") or {}
-        verdicts = {p: stored[p] for p in PR.reviewers_of(profile) if isinstance(stored.get(p), dict)}
+        verdicts = {p: stored[p] for p in PR.reviewers_of(profile, state)
+                    if isinstance(stored.get(p), dict)}
         ids, sort = Q._stored_sort(state)
         blocking = Q.triage_reviews(verdicts, profile, waived=ids, sorted_=sort)["blocking"]
     except ValueError as e:

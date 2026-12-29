@@ -184,12 +184,6 @@ def profiles_check(ctx, project, as_json):
         for r in results:
             if r["ok"]:
                 console.print(f"[green]✓[/] {r['name']}", highlight=False)
-                if r.get("not_run"):
-                    ran = PR.reviewers_of(PR.resolve_profile(cfg, r["name"], project_root=root))
-                    console.print(Text(
-                        "  declared reviewers not run yet (Pipeline A3): "
-                        f"{', '.join(r['not_run'])}; the queue runs {', '.join(ran)}"),
-                        soft_wrap=True, highlight=False)
             else:
                 console.print(Text(f"✗ {r['name']}: {r['error']}", style="red"), highlight=False)
     if not ok:

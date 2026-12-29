@@ -148,7 +148,8 @@ def count_loops(events) -> int:
 
 def loop_max(cfg, state) -> int | None:
     try:
-        return resolve_profile(cfg, state.get("profile")).get("loop_max")
+        return resolve_profile(cfg, state.get("profile"),
+                               project_root=(state.get("repo") or {}).get("root")).get("loop_max")
     except (TypeError, ValueError):
         return None
 

@@ -2,7 +2,7 @@
 id: SPEC-0966
 title: "Pipeline A3: the queue runs a project's declared reviewers"
 short_title: Queue runs project reviewers
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -173,35 +173,35 @@ queue runs listed reviewers, and what `required` and `when` do.
 
 ## Acceptance criteria
 
-- [ ] AC1. With a profile listing `conformance_reviewer` and a declared `board_reviewer` (no
+- [x] AC1. With a profile listing `conformance_reviewer` and a declared `board_reviewer` (no
       test reviewer, no `personas.board_reviewer` entry), a campaign runs exactly those two,
       the board reviewer read-only from the main checkout's definition, and reaches MERGED.
-- [ ] AC2. A `must_fix`, a `major` under the pass score and a `minor` from the board reviewer
+- [x] AC2. A `must_fix`, a `major` under the pass score and a `minor` from the board reviewer
       give the same outcome, score, blocking list, implementer brief and follow-ups as the same
       findings from `test_reviewer`.
-- [ ] AC3. Cost cap checks count the board reviewer's `max_budget_usd`; its run cost appears
+- [x] AC3. Cost cap checks count the board reviewer's `max_budget_usd`; its run cost appears
       in the campaign's review cost, cost history and campaign export.
-- [ ] AC4. The review triager, the collator, divergence counting and lean reviewer sessions
+- [x] AC4. The review triager, the collator, divergence counting and lean reviewer sessions
       treat the board reviewer as they treat a builtin reviewer.
-- [ ] AC5. A restart with an open board reviewer run adopts it; no second run starts.
-- [ ] AC6. Watch chips, waits, timeline, flow and TUI rows show the board reviewer as a
+- [x] AC5. A restart with an open board reviewer run adopts it; no second run starts.
+- [x] AC6. Watch chips, waits, timeline, flow and TUI rows show the board reviewer as a
       reviewer, also for a declared name not ending in `_reviewer`, and still after its
       declaration is removed.
-- [ ] AC7. `when.paths` and `when.labels` select as designed, both together as AND; a failing
+- [x] AC7. `when.paths` and `when.labels` select as designed, both together as AND; a failing
       `changed_files` selects the `when.paths` reviewer and notes it; an empty or advisory-only
       set also runs `conformance_reviewer`; each review of such a profile writes `review.set`.
-- [ ] AC8. A `required: false` reviewer's `must_fix` (not security) and `fix` verdict do not
+- [x] AC8. A `required: false` reviewer's `must_fix` (not security) and `fix` verdict do not
       cause a fix loop and are listed as advisory; its security `major` does; two unusable
       verdicts from it do not park, in a full pass and in a held fan-out; after it is left out, a
       pending triage or collation of that review still runs and the reviewer is not started again
       in that loop.
-- [ ] AC9. Breaking the declaration between runs parks `config_invalid` with a `profile:`
+- [x] AC9. Breaking the declaration between runs parks `config_invalid` with a `profile:`
       detail and starts no run; restoring it resumes. A load failure while preparing that
       reviewer's run starts no run for it, keeps the sibling verdicts, parks `config_invalid` with
       a `profile:` detail and counts no review retry.
-- [ ] AC10. A campaign whose profile lists no declared reviewer writes no `review_set`,
+- [x] AC10. A campaign whose profile lists no declared reviewer writes no `review_set`,
       `reviewer_names` or `review.set`, and runs, triages and shows as before.
-- [ ] AC11. `nw profiles check` no longer says declared reviewers are not run.
+- [x] AC11. `nw profiles check` no longer says declared reviewers are not run.
 
 ## Test plan
 
@@ -225,6 +225,64 @@ queue runs listed reviewers, and what `required` and `when` do.
   `tests/test_agentic_review_triage.py` pass without edits (AC10); the project's gates pass.
 - **Manual verification:** none.
 
+### Test record (2026-12-29)
+
+Run: `uv run pytest -q` on `tests/test_agentic_review_set.py`,
+`tests/test_agentic_declared_reviewers_queue_integration.py`,
+`tests/test_agentic_declared_reviewers_integration.py`, `tests/test_agentic_reviewers.py` and
+`tests/test_agentic_review_triage.py` (the last two unedited): all passed.
+`python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0. The affected
+tests were left to gating.
+
+Below, `S` is `test_agentic_review_set.py`, `Q` is
+`test_agentic_declared_reviewers_queue_integration.py` and `D` is
+`test_agentic_declared_reviewers_integration.py`.
+
+- AC1: Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them
+- AC2: S::test_triage_of_a_required_declared_reviewer_equals_a_builtin_one,
+  Q::test_a_finding_of_a_required_reviewer_routes_and_counts
+- AC3: S::test_persona_settings_of_a_declared_reviewer,
+  Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them
+- AC4: Q::test_a_finding_of_a_required_reviewer_routes_and_counts,
+  Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them
+- AC5: Q::test_a_restart_adopts_the_open_declared_reviewer_run
+- AC6: Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them,
+  S::test_names_from_state_and_events_include_any_recorded_name
+- AC7: S::test_when_selects_with_paths_and_labels_as_and,
+  S::test_failing_changed_files_selects_the_paths_reviewer_and_notes_it,
+  S::test_a_set_without_a_required_reviewer_gets_the_conformance_reviewer,
+  S::test_a_set_is_kept_in_its_loop_and_rebuilt_in_the_next,
+  Q::test_when_reads_the_branch_and_the_spec_tags
+- AC8: S::test_an_advisory_reviewer_never_causes_a_fix,
+  S::test_an_advisory_brief_stays_out_of_the_fix_brief,
+  S::test_an_advisory_security_finding_blocks,
+  S::test_advisory_findings_do_not_count_for_divergence_but_security_ones_do,
+  Q::test_an_advisory_reviewer_neither_loops_nor_parks,
+  Q::test_a_held_fan_out_drops_an_advisory_reviewer,
+  Q::test_a_pending_triage_runs_after_the_drop,
+  Q::test_a_restart_adopts_the_open_declared_reviewer_run
+- AC9: Q::test_a_broken_declaration_parks_and_resumes,
+  Q::test_a_load_failure_keeps_the_sibling_verdicts,
+  Q::test_a_load_failure_of_the_only_reviewer_parks_config_invalid,
+  Q::test_a_profile_gone_at_harvest_keeps_the_verdicts
+- AC10: Q::test_a_campaign_without_declared_reviewers_records_no_set
+- AC11: D::test_check_no_longer_says_declared_reviewers_are_not_run
+
+### As shipped (2026-12-29)
+
+As designed, with these details:
+
+- `review.set` is a new ledger event type in `agentic/schemas.py`, and `review_set` is one of the
+  keys a step's apply writes back, so a dropped name survives it.
+- A finding reported by both a required and an advisory reviewer takes the required reporter's
+  severity (a security one keeps the higher severity), so an advisory severity cannot cause a fix.
+- A reviewer with no earlier verdict is also exempt from the delta rules on its findings, not only
+  from the delta prompt. This applies only to campaigns with a review set.
+- When the profile no longer resolves at harvest, or when the conductor's escalation reads the
+  review findings, the recorded review set stands in for the profile.
+- `history.py`, `escalations.py` and the merge preview now pass the project root. The slot-count
+  lookups (`slots_for` and the config check) still do not; they read no reviewers.
+
 ## Rollout / migration
 
 No data move. Campaigns and ledgers without `review_set` read as builtin-only. A project that
@@ -237,11 +295,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass; the queue's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass; the queue's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

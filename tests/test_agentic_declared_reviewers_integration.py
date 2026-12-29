@@ -230,19 +230,6 @@ def test_no_project_root_refuses_a_declared_name(env, layer):
                             f"known reviewers: {BUILTINS}")
 
 
-# ---- the queue's review set (AC5) -------------------------------------------------------------
-
-@pytest.mark.parametrize("listed,runs", [
-    (["conformance_reviewer", BOARD], ["conformance_reviewer"]),
-    ([BOARD, "test_reviewer", "other_board", "conformance_reviewer"],
-     ["test_reviewer", "conformance_reviewer"]),
-    ([BOARD], ["conformance_reviewer"]),
-    ([BOARD, "other_board"], ["conformance_reviewer"]),
-])
-def test_reviewers_of_leaves_declared_reviewers_out(listed, runs):
-    assert PR.reviewers_of({"reviewers": listed}) == runs
-
-
 # ---- queue.tick (AC6) -------------------------------------------------------------------------
 
 def _queue_env(tmp_path, monkeypatch, listed):
@@ -255,23 +242,10 @@ def _queue_env(tmp_path, monkeypatch, listed):
     return cfg, added(cfg, monkeypatch), repo
 
 
-@pytest.mark.parametrize("listed", [["conformance_reviewer", BOARD], [BOARD]])
-def test_campaign_runs_only_the_builtin_reviewers(tmp_path, monkeypatch, listed):
-    cfg, cid, _ = _queue_env(tmp_path, monkeypatch, listed)
-    runner = PersonaRunner({"implementer": [impl_done()], "conformance_reviewer": [review()]})
-    drive(cfg, runner)
-    st = S.read_state(cfg, cid)
-    assert st["state"] == "MERGED", st
-    assert runner.calls == ["implementer", "conformance_reviewer"]
-    starts = [e["persona"] for e in S.read_ledger(cfg, cid, types=["run.start"])]
-    assert starts == ["implementer", "conformance_reviewer"]
-    reasons = [e["reason"] for e in S.read_ledger(cfg, cid, types=["transition"])]
-    assert "config_invalid" not in reasons
-
-
 def test_broken_or_removed_listed_declaration_parks_and_resumes(tmp_path, monkeypatch):
     cfg, cid, repo = _queue_env(tmp_path, monkeypatch, ["conformance_reviewer", BOARD])
-    runner = PersonaRunner({"implementer": [impl_done()], "conformance_reviewer": [review()]})
+    runner = PersonaRunner({"implementer": [impl_done()], "conformance_reviewer": [review()],
+                            BOARD: [dict(review(), persona=BOARD)]})
     Q.tick(cfg, runner=runner)                                   # admit + open
     st = S.read_state(cfg, cid)
     assert st["state"] == "IMPLEMENTING" and runner.calls == []
@@ -308,7 +282,7 @@ def test_broken_or_removed_listed_declaration_parks_and_resumes(tmp_path, monkey
     drive(cfg, runner)
     assert S.read_state(cfg, cid)["state"] == "MERGED"
     assert events("transition", "reason").count("config_recovered") == 2
-    assert runner.calls == ["implementer", "conformance_reviewer"]
+    assert sorted(runner.calls) == sorted(["implementer", "conformance_reviewer", BOARD])
 
 
 # ---- nw profiles (AC7) ------------------------------------------------------------------------
@@ -329,22 +303,15 @@ def cli_env(env, monkeypatch):
     return run, profiles
 
 
-def test_check_reports_the_reviewers_not_run(cli_env):
+def test_check_no_longer_says_declared_reviewers_are_not_run(cli_env):
     run, profiles = cli_env
     _declare(profiles.parent / "personas", "second_board")
     _list(profiles, "test_reviewer", BOARD, "second_board")
     _profile(profiles, "only", f"extends: frugal\nreviewers: [{BOARD}]\n")
-    lines = run("check").splitlines()
-    note = "  declared reviewers not run yet (Pipeline A3): "
-    assert lines[lines.index("✓ balanced") + 1] == \
-        f"{note}{BOARD}, second_board; the queue runs test_reviewer"
-    assert lines[lines.index("✓ only") + 1] == \
-        f"{note}{BOARD}; the queue runs conformance_reviewer"
-    assert sum(line.startswith(note) for line in lines) == 2
+    output = run("check")
+    assert "not run" not in output and "✓ balanced" in output and "✓ only" in output
     rows = {r["name"]: r for r in json.loads(run("check", "--json"))["results"]}
-    assert rows["balanced"]["not_run"] == [BOARD, "second_board"]
-    assert rows["only"]["not_run"] == [BOARD]
-    assert set(rows["frugal"]) == {"name", "ok", "error"}
+    assert set(rows["balanced"]) == set(rows["only"]) == {"name", "ok", "error"}
     listed = {p["name"]: p for p in json.loads(run("list", "--json"))["profiles"]}
     assert listed["balanced"]["ok"] and \
         listed["balanced"]["reviewers"] == ["test_reviewer", BOARD, "second_board"]
@@ -376,5 +343,6 @@ def test_docs_say_a_project_profile_may_list_declared_reviewers():
     doc = Path(__file__).resolve().parent.parent / "docs/product/loop/persona-runs.md"
     text = " ".join(doc.read_text(encoding="utf-8").split())
     assert "`.nw/profiles/` may name that project's declared reviewers in `reviewers:`" in text
-    assert "but the queue does not run it yet" in text
+    assert "the queue runs the listed reviewers" in text
+    assert "`required: false`" in text and "`when`" in text
     assert "Profiles cannot name them" not in text

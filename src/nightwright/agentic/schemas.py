@@ -122,6 +122,7 @@ EVENT_KEYS: dict[str, tuple[str, ...]] = {
     "lean_sizing": ("hand", "profile", "source", "reason", "raised"),
     "cap_ignored": ("spec", "hand", "step"),
     "deep_close": ("status", "loop"),
+    "review.set": ("loop", "personas", "left_out", "advisory"),     # SPEC-0966
     # SPEC-0554: a review loop's packet was built (or not) / its marshal map was written
     "review_packet": ("loop", "ok"),
     # SPEC-0555: a review loop's findings were collated (done / skipped) / the collator failed

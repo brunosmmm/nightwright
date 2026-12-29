@@ -1,0 +1,327 @@
+"""SPEC-0966: campaigns whose profile lists a declared reviewer (`board_check`, a name that does
+not end in `_reviewer`, and `board_reviewer`), run by the queue with scripted personas."""
+import json
+import shutil
+
+import pytest
+
+from nightwright.agentic import artifacts as AR
+from nightwright.agentic import campaign_export as CE
+from nightwright.agentic import collator as CO
+from nightwright.agentic import divergence as DV
+from nightwright.agentic import flow as FL
+from nightwright.agentic import history as H
+from nightwright.agentic import personas as PS
+from nightwright.agentic import queue as Q
+from nightwright.agentic import review_set as RS
+from nightwright.agentic import runproc as RP
+from nightwright.agentic import sessions as SS
+from nightwright.agentic import store as S
+from nightwright.agentic import timeline as TL
+from nightwright.agentic import waits as W
+from nightwright.tui import campaign_overview as CV
+from test_agentic_adopt import (adopt_journal, die, run_ends, start_impl, tick_until, until,  # noqa: F401
+                                world)
+from test_agentic_e2e import (_git, _git_env, added, impl_done, make_cfg, make_repo,  # noqa: F401
+                              review, script)
+from test_agentic_reviewers import PersonaRunner, drive
+
+pytestmark = pytest.mark.integration
+
+CONF = "conformance_reviewer"
+BOARD = "board_check"
+
+
+class Recording(PersonaRunner):
+    def __init__(self, scripts):
+        super().__init__(scripts)
+        self.requests = []
+
+    def run(self, req):
+        self.requests.append(req)
+        return super().run(req)
+
+
+def declare(repo, name=BOARD, extra="", reviewers=(CONF, BOARD), review_block="", commit=True):
+    d = repo / ".nw" / "personas"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}.md").write_text("MARKER-MAIN Review {{spec_text}}\n", encoding="utf-8")
+    (d / f"{name}.yaml").write_text(
+        f"schema: nw.persona.v1\nname: {name}\nrole: reviewer\ntemplate: {name}.md\n{extra}",
+        encoding="utf-8")
+    p = repo / ".nw" / "profiles"
+    p.mkdir(exist_ok=True)
+    (p / "balanced.yaml").write_text(
+        f"schema: nw.profile.v1\nreviewers: [{', '.join(reviewers)}]\n{review_block}",
+        encoding="utf-8")
+    if commit:
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "declare a reviewer")
+
+
+def campaign(tmp_path, monkeypatch, **kw):
+    repo = make_repo(tmp_path)
+    declare(repo, **kw)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    return cfg, added(cfg, monkeypatch), repo
+
+
+def board(verdict="pass", **kw):
+    findings = kw.pop("findings", None)
+    out = dict(review(verdict, **kw), persona=BOARD)
+    if findings is not None:
+        out["verdict"]["findings"] = findings
+    for f in out["verdict"]["findings"]:
+        f["category"] = "other"
+    return out
+
+
+def ledger(cfg, cid, *types):
+    return S.read_ledger(cfg, cid, types=list(types))
+
+
+def personas_started(cfg, cid):
+    return [e["persona"] for e in ledger(cfg, cid, "run.start")]
+
+
+def test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them(tmp_path, monkeypatch):
+    cfg, cid, repo = campaign(tmp_path, monkeypatch)
+    done = impl_done()
+    done["edits"].append({"path": f".nw/personas/{BOARD}.md", "write": "HIJACKED\n"})
+    runner = Recording({"implementer": [done], CONF: [review()], BOARD: [board()]})
+    drive(cfg, runner)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "MERGED", st                                                   # AC1
+    assert sorted(personas_started(cfg, cid)) == sorted(["implementer", CONF, BOARD])
+    req = next(r for r in runner.requests if r.persona == BOARD)
+    assert req.permission_mode == "dontAsk" and req.prompt.startswith("MARKER-MAIN")
+    events = S.read_ledger(cfg, cid)
+    (made,) = ledger(cfg, cid, "review.set")                                             # AC7
+    assert made["personas"] == [CONF, BOARD] and st["reviewer_names"] == [BOARD]
+    # AC3: its cost and runs are counted
+    (end,) = [e for e in ledger(cfg, cid, "run.end") if e["persona"] == BOARD]
+    assert end["cost_usd"] == 0.2
+    assert CE._reviewer_stats(events)["reviewer_runs"] == 2
+    now = H.dt.datetime.now(H.dt.timezone.utc)
+    rows, _ = H.campaign_run_rows(cfg, cid, st, events, now=now)
+    assert [r["cost_usd"] for r in rows if r["persona"] == BOARD] == [0.2]
+    model = FL.overlay(st, events, runs=rows, now=now)
+    node = model["nodes"]["reviewers"]
+    assert (node["runs"], round(node["cost_usd"], 2)) == (2, 0.4), node
+    # AC4
+    assert BOARD in CO.review_group(st)
+    monkeypatch.setattr("nightwright.agentic.tiers.pinned",
+                        lambda state: {"sessions": True, "packet": True, "collator": True})
+    assert SS._keeps(st, BOARD) is True and SS.managed(st, BOARD) is True
+    # AC6, also once the declaration is gone
+    shutil.rmtree(repo / ".nw")
+    assert BOARD in RS.names(st) and BOARD in RS.names(events)
+    assert BOARD in AR._personas(st, events)
+    chips = Q._review_chips(st, events, RS.shown(st, {"reviewers": [CONF, BOARD]}))
+    assert [c["persona"] for c in chips] == [CONF, BOARD]
+    assert [c["persona"] for c in Q._review_chips(st, events, None)] == [CONF, BOARD]
+    story = json.dumps(TL.story(events, campaign=cid, state=st), default=str)
+    rounds = [line for loop in TL.story(events, campaign=cid, state=st)["loops"]
+              for group in loop["groups"] for line in group["lines"]
+              if line["kind"] == "review_round"]
+    assert rounds and BOARD in json.dumps(rounds, default=str), story
+    groups = CV._run_groups([{"phase": "review", "loop": 0, "persona": p}
+                             for p in (CONF, BOARD)], RS.names(st))
+    assert [len(g) for g in groups] == [2]
+    profile = {"reviewers": [CONF, BOARD], "declared_reviewers": {BOARD: {}}}
+    assert W.step_personas({**st, "state": "REVIEWING"}, profile) == (CONF, BOARD)
+
+
+@pytest.mark.parametrize("severity", ["must_fix", "minor"])
+def test_a_finding_of_a_required_reviewer_routes_and_counts(tmp_path, monkeypatch, severity):
+    cfg, cid, _ = campaign(tmp_path, monkeypatch)
+    finding = {"severity": severity, "title": "trace too thin", "detail": "widen it",
+               "suggested_fix": "widen", "files": ["feature.txt"], "ac": "width"}
+    first = board(verdict="fix" if severity == "must_fix" else "pass", findings=[finding],
+                  ac_assessment=[], fix_brief="widen the trace")
+    runner = Recording({"implementer": [impl_done(), impl_done(content="wider\n")],
+                        CONF: [review(), review()], BOARD: [first, board()],
+                        "review_triager": [{"persona": "review_triager",
+                                            "verdict": {"sort": []}, "cost_usd": 0.1}]})
+    drive(cfg, runner)
+    events = S.read_ledger(cfg, cid)
+    if severity == "must_fix":                                                    # AC2, AC4
+        assert [r.persona for r in runner.requests].count("implementer") == 2
+        rounds = DV.rounds(events)
+        assert [f.persona for r in rounds for f in r.findings] == [BOARD]
+    else:
+        assert any("trace too thin" in r.prompt for r in runner.requests
+                   if r.persona == "review_triager")
+    assert S.read_state(cfg, cid)["state"] == "MERGED"
+
+
+def test_an_advisory_reviewer_neither_loops_nor_parks(tmp_path, monkeypatch):
+    cfg, cid, _ = campaign(tmp_path, monkeypatch, extra="required: false\n")
+    bad = {"persona": BOARD, "exit_code": 1, "cost_usd": 0.1}
+    runner = Recording({"implementer": [impl_done()], CONF: [review()], BOARD: [bad, bad]})
+    drive(cfg, runner)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "MERGED", st                                                   # AC8
+    assert st["review_set"]["dropped"] == [BOARD]
+    assert personas_started(cfg, cid).count(BOARD) == 2
+    assert any("advisory" in e["text"] for e in ledger(cfg, cid, "note"))
+
+
+def test_a_pending_triage_runs_after_the_drop(tmp_path, monkeypatch):
+    cfg, cid, _ = campaign(tmp_path, monkeypatch, extra="required: false\n")
+    bad = {"persona": BOARD, "exit_code": 1, "cost_usd": 0.1}
+    minor = {"severity": "minor", "title": "a name", "detail": "d", "suggested_fix": "f",
+             "files": ["feature.txt"], "ac": "feature.txt exists"}
+    runner = Recording({"implementer": [impl_done()], BOARD: [bad, bad],
+                        CONF: [review(findings=[minor])],
+                        "review_triager": [{"persona": "review_triager",
+                                            "verdict": {"sort": []}, "cost_usd": 0.1}]})
+    drive(cfg, runner)
+    assert S.read_state(cfg, cid)["state"] == "MERGED"                                   # AC8
+    started = personas_started(cfg, cid)
+    assert started.count(BOARD) == 2 and started[-1] == "review_triager"
+
+
+@pytest.mark.parametrize("tags,runs", [("board", True), ("ui", False)])
+def test_when_reads_the_branch_and_the_spec_tags(tmp_path, monkeypatch, tags, runs):
+    fm = f"tags: [{tags}]\n"
+    repo = make_repo(tmp_path, extra_fm=fm)
+    declare(repo, extra="when:\n  paths: [feature.txt]\n  labels: [board]\n")
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    cid = added(cfg, monkeypatch)
+    drive(cfg, Recording({"implementer": [impl_done(extra=fm)], CONF: [review()],
+                          BOARD: [board()]}))
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "MERGED", st                                                  # AC7
+    assert st["review_set"]["personas"] == ([CONF, BOARD] if runs else [CONF])
+    assert (BOARD in personas_started(cfg, cid)) is runs
+
+
+def test_a_profile_gone_at_harvest_keeps_the_verdicts(tmp_path, monkeypatch):
+    cfg, cid, repo = campaign(tmp_path, monkeypatch)
+
+    class Removing(Recording):
+        def run(self, req):
+            if req.persona == BOARD:
+                (repo / ".nw" / "personas" / f"{BOARD}.yaml").unlink()
+            return super().run(req)
+
+    drive(cfg, Removing({"implementer": [impl_done()], CONF: [review()], BOARD: [board()]}))
+    st = S.read_state(cfg, cid)
+    assert st["park"]["reason"] == "config_invalid", st                                  # AC9
+    assert st["park"]["detail"].startswith("profile: ")
+    assert set(st["last_review"]["verdicts"]) == {CONF, BOARD}
+    assert [e["persona"] for e in ledger(cfg, cid, "run.end")].count(BOARD) == 1
+
+
+def test_a_held_fan_out_drops_an_advisory_reviewer(tmp_path, monkeypatch):
+    cfg, cid, _ = campaign(tmp_path, monkeypatch, extra="required: false\n",
+                           reviewers=(BOARD, CONF))
+    cfg["agentic"]["max_personas"] = 1
+    bad = {"persona": BOARD, "exit_code": 1, "cost_usd": 0.1}
+    runner = Recording({"implementer": [impl_done()], CONF: [review()], BOARD: [bad, bad]})
+    drive(cfg, runner, ticks=20)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "MERGED", st
+    assert st["review_set"]["dropped"] == [BOARD]
+    assert personas_started(cfg, cid).count(BOARD) == 2
+
+
+def test_a_broken_declaration_parks_and_resumes(tmp_path, monkeypatch):
+    cfg, cid, repo = campaign(tmp_path, monkeypatch)
+    runner = Recording({"implementer": [impl_done()], CONF: [review()], BOARD: [board()]})
+    Q.tick(cfg, runner=runner)                                   # admit + open
+    decl = repo / ".nw" / "personas" / f"{BOARD}.yaml"
+    good = decl.read_text()
+    decl.write_text(good + "bogus: 1\n")
+    for _ in range(2):
+        Q.tick(cfg, runner=runner)
+    st = S.read_state(cfg, cid)
+    assert st["park"]["reason"] == "config_invalid"                                      # AC9
+    assert st["park"]["detail"].startswith("profile: ") and runner.calls == []
+    decl.write_text(good)
+    drive(cfg, runner)
+    assert S.read_state(cfg, cid)["state"] == "MERGED"
+
+
+@pytest.mark.parametrize("profile_breaks", [False, True])
+def test_a_load_failure_keeps_the_sibling_verdicts(tmp_path, monkeypatch, profile_breaks):
+    cfg, cid, repo = campaign(tmp_path, monkeypatch)
+    real = PS.get_persona
+
+    def get_persona(name, *a, **kw):
+        if name == BOARD:
+            if profile_breaks:                  # gone before the sibling is harvested
+                (repo / ".nw" / "personas" / f"{BOARD}.yaml").unlink(missing_ok=True)
+            raise ValueError("template cannot be read")
+        return real(name, *a, **kw)
+
+    monkeypatch.setattr(PS, "get_persona", get_persona)
+    runner = Recording({"implementer": [impl_done()], CONF: [review()]})
+    drive(cfg, runner)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "PARKED" and st["park"]["reason"] == "config_invalid", st       # AC9
+    detail = st["park"]["detail"]
+    assert detail.startswith(f"profile: reviewer '{BOARD}'")
+    assert BOARD not in personas_started(cfg, cid) and BOARD not in runner.calls
+    assert st["last_review"]["verdicts"][CONF]["verdict"] == "pass"
+    assert not st["counters"].get("review_retries")
+
+
+def test_a_load_failure_of_the_only_reviewer_parks_config_invalid(tmp_path, monkeypatch):
+    cfg, cid, _ = campaign(tmp_path, monkeypatch, reviewers=(BOARD,))
+    real = PS.get_persona
+
+    def get_persona(name, *a, **kw):
+        if name == BOARD:
+            raise OSError("template cannot be read")
+        return real(name, *a, **kw)
+
+    monkeypatch.setattr(PS, "get_persona", get_persona)
+    drive(cfg, Recording({"implementer": [impl_done()]}))
+    st = S.read_state(cfg, cid)
+    assert st["park"]["reason"] == "config_invalid", st                                  # AC9
+    assert st["park"]["detail"].startswith(f"profile: reviewer '{BOARD}'")
+    assert personas_started(cfg, cid) == ["implementer"]
+
+
+def test_a_campaign_without_declared_reviewers_records_no_set(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    cid = added(cfg, monkeypatch)
+    drive(cfg, Recording({"implementer": [impl_done()], CONF: [review()]}))
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "MERGED", st                                                  # AC10
+    assert "review_set" not in st and "reviewer_names" not in st
+    assert ledger(cfg, cid, "review.set") == []
+    assert personas_started(cfg, cid) == ["implementer", CONF]
+
+
+@pytest.mark.parametrize("extra", ["", "required: false\n"])
+def test_a_restart_adopts_the_open_declared_reviewer_run(world, monkeypatch, extra):
+    cfg = world.cfg
+    repo = world.tmp / "repo"
+    declare(repo, name="board_reviewer", reviewers=(CONF, "board_reviewer"), extra=extra)
+    pool, _ = start_impl(world)
+    monkeypatch.setenv("FAKE_CLAUDE_SLEEP_S", "0")
+    world.release()
+    assert tick_until(world, pool, lambda: S.read_state(cfg, world.cid)["state"] == "GATING")
+    monkeypatch.setenv("FAKE_CLAUDE_VERDICT", json.dumps(review()["verdict"]))
+    monkeypatch.setenv("FAKE_CLAUDE_EDITS", "[]")
+    assert tick_until(world, pool, lambda: S.read_state(cfg, world.cid)["state"] == "REVIEWING")
+    (world.tmp / "release").unlink()
+    monkeypatch.setenv("FAKE_CLAUDE_SLEEP_S", "60")
+    assert tick_until(world, pool, lambda: pool.flights.get(world.cid) is not None
+                      and len(pool.flights[world.cid].tasks) == 2)
+    starts = [e for e in ledger(cfg, world.cid, "run.start") if e["persona"] != "implementer"]
+    rdirs = [S.runs_dir(cfg, world.cid) / e["run_id"] for e in starts]
+    assert until(lambda: all(RP.read_json(d / "child.json") for d in rdirs))
+    die(pool)
+    world.release()
+    assert until(lambda: all((d / "exit.json").exists() for d in rdirs))
+    Q.tick(cfg, runner=world.runner)
+    adopted = adopt_journal(world)[-1]["runs"]                                           # AC5
+    assert sorted(r["persona"] for r in adopted) == ["board_reviewer", CONF]
+    assert {r["status"].startswith("stale") for r in adopted} == {False}
+    assert [e["persona"] for e in ledger(cfg, world.cid, "run.start")].count(
+        "board_reviewer") == 1

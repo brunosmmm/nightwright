@@ -24,6 +24,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from . import review_set as RVS
 from . import cli_constants as K
 from .. import completion as C
 from .. import identity as I
@@ -3543,8 +3544,9 @@ def _attach_cost_policy(queue_group):
                 + f": spent ${r['spent_usd']:.2f} cap ${float(r['cap_usd'] or 0):.2f} base "
                 f"${float(r['base_cap_usd'] or 0):.2f} ceiling ${float(r['ceiling_usd'] or 0):.2f}",
                 highlight=False)
-            used = [p for p in ("implementer", "conformance_reviewer", "adversarial_reviewer")
-                    if p in r["reserves"]]
+            declared = sorted(set(r["reserves"]) - {"implementer", *RVS.names()})    # SPEC-0966
+            used = [p for p in ("implementer", "conformance_reviewer", "adversarial_reviewer",
+                                *declared) if p in r["reserves"]]
             console.print("  reserves: " + ", ".join(
                 f"{p} ${r['reserves'][p]['reserve_usd']:.2f}/{r['reserves'][p]['budget_usd']:.2f}"
                 f" (n={r['reserves'][p]['samples']})" for p in used), highlight=False)

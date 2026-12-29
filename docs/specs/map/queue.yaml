@@ -35,6 +35,7 @@ owns:
   - src/nightwright/agentic/cost_policy.py
   - src/nightwright/agentic/divergence.py
   - src/nightwright/agentic/repeats.py
+  - src/nightwright/agentic/review_set.py
   - src/nightwright/agentic/federation*.py
   - src/nightwright/agentic/hosts.py
   - src/nightwright/agentic/serve_common.py

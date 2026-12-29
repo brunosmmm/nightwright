@@ -251,12 +251,12 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0532](./specs/0532-exactly-once-mail-between-hub-and-host.md) Exactly-once mail between hub and host — done
   - [x] [SPEC-0533](./specs/0533-remote-park-and-resume.md) Remote park and resume — done
   - [x] [SPEC-0595](./specs/0595-federation-wire-mac-domain-separation.md) Federation wire MAC: domain-separate request and response signatures — done
-- **[SPEC-0348](./specs/0348-declarative-per-project-agentic-pipeline.md) — Declarative per-project agentic pipeline: steps, personas and routing as data, with a lean fast-track lane** · accepted · (4/5 done · 9 breakdown open)
+- **[SPEC-0348](./specs/0348-declarative-per-project-agentic-pipeline.md) — Declarative per-project agentic pipeline: steps, personas and routing as data, with a lean fast-track lane** · accepted · (5/5 done · 9 breakdown open)
   - [x] [SPEC-0370](./specs/0370-pipeline-a1-persona-registry-as-data.md) Pipeline A1: persona registry as data (persona_defs/*.yaml, layered loader, nw personas list|show) — done
   - [x] [SPEC-0371](./specs/0371-pipeline-a2-role-limited-custom-personas.md) Pipeline A2a: role-limited custom personas (user/project definitions, role schemas, validator, nw personas validate) — done
   - [x] [SPEC-0394](./specs/0394-declared-persona-run-settings-routing-and-requests.md) Declared personas: run settings, reviewer routing metadata and run requests (rework of SPEC-0296 on the persona registry) — done
   - [x] [SPEC-0908](./specs/0908-pipeline-a2b-profiles-accept-a-project-s-declared.md) Pipeline A2b: profiles accept a project's declared reviewers — done
-  - [ ] [SPEC-0966](./specs/0966-pipeline-a3-queue-runs-custom-personas.md) Pipeline A3: the queue runs a project's declared reviewers — accepted
+  - [x] [SPEC-0966](./specs/0966-pipeline-a3-queue-runs-custom-personas.md) Pipeline A3: the queue runs a project's declared reviewers — done
 - **[SPEC-0360](./specs/0360-look-inside-running-agents-herdr-status-reporting.md) — Look inside running agents: herdr status reporting, stream-json run capture and a tail viewer** · done · (7/7 done)
   - [x] [SPEC-0361](./specs/0361-herdr-reporter-nw-herdr-watch-pushes-queue-tokens.md) herdr reporter: nw herdr watch pushes queue tokens and notifications — superseded
   - [x] [SPEC-0362](./specs/0362-stream-json-capture-of-persona-runs-and-nw.md) Stream-json capture of persona runs and nw campaign tail viewer — done
@@ -554,7 +554,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0966](./specs/0966-pipeline-a3-queue-runs-custom-personas.md) | Pipeline A3: the queue runs a project's declared reviewers | feature | accepted | M9: agentic workflow | 2026-12-29 |
 
 ## Done
 
@@ -1390,6 +1389,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0963](./specs/0963-idle-samples-after-a-worker-restarts-or-stays.md) | Idle samples after a worker restarts or stays without jobs | feature | done (pending post-merge: AC10) | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0964](./specs/0964-idle-samples-of-other-slurm-nodes.md) | Idle samples of other Slurm nodes | feature | done (pending post-merge: AC10) | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0965](./specs/0965-the-story-of-what-happened-while-i-was-away.md) | Write and keep a story of what finished in a period | feature | done | — | 2026-12-29 |
+| [SPEC-0966](./specs/0966-pipeline-a3-queue-runs-custom-personas.md) | Pipeline A3: the queue runs a project's declared reviewers | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0967](./specs/0967-a-queued-item-stores-the-real-main-checkout.md) | A queued item stores the real main checkout | feature | done | — | 2026-12-29 |
 | [SPEC-0968](./specs/0968-a-failed-merge-notice-starts-with-the-failed-tests.md) | A failed merge's notice starts with the tests that failed | feature | done | — | 2026-12-29 |
 | [SPEC-0969](./specs/0969-restart-sampling-on-a-worker-box-without-cron.md) | Restart sampling on a worker box without cron | feature | done | M9: agentic workflow | 2026-12-29 |

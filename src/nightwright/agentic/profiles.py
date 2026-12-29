@@ -415,7 +415,19 @@ def _resolve(layers, name, cfg=None, project_root=None) -> dict:
         # (`packet.MARSHAL_SETTINGS`, `collator.SETTINGS`); a profile may set them but need not
         if persona not in profile["personas"] and persona not in DEFAULTED_PERSONAS:
             missing(f"personas.{persona}")
+    listed_declared = [r for r in profile["reviewers"] or [] if r in declared]
+    if listed_declared:                     # SPEC-0966: complete settings for the queue
+        profile["declared_reviewers"] = {
+            r: _declared_entry(profile, declared[r].persona) for r in listed_declared}
     return profile
+
+
+def _declared_entry(profile, p) -> dict:
+    from . import personas as PS      # personas imports this module
+    d = p.declared or {}
+    return {"settings": PS.declared_settings(profile, p),
+            "required": d.get("required") is not False,
+            "when": {k: list(v) for k, v in (d.get("when") or {}).items()}}
 
 
 # Spec sizing and tone pick the profile (SPEC-0219): tone -> size -> profile. `xl` is "too big
@@ -612,9 +624,7 @@ def profile_sha256(profile: dict) -> str:
 def check_all(cfg, *, project_root=None) -> list:
     """`[{name, ok, error}]` for every profile visible from `project_root` plus
     `agentic.default_profile` (appended when no layer defines it), each resolved in turn.
-    An ok profile that lists declared reviewers also has `not_run`, their names (SPEC-0908).
     `nw profiles check` and `nw doctor` (SPEC-0349) both report these."""
-    from . import personas as PS      # personas imports this module
     try:
         layers = load_layers(cfg, project_root=project_root)
     except ValueError as e:     # an unreadable profiles dir: report it, do not crash
@@ -626,12 +636,8 @@ def check_all(cfg, *, project_root=None) -> list:
     results = []
     for name in names:
         try:
-            profile = _resolve(layers, name, cfg, project_root)
-            row = {"name": name, "ok": True, "error": None}
-            not_run = [r for r in profile["reviewers"] if r not in PS.REVIEWER_PERSONAS]
-            if not_run:
-                row["not_run"] = not_run
-            results.append(row)
+            _resolve(layers, name, cfg, project_root)
+            results.append({"name": name, "ok": True, "error": None})
         except ValueError as e:
             results.append({"name": name, "ok": False, "error": str(e)})
     return results
@@ -645,13 +651,21 @@ def builtin_profiles() -> dict:
                 if k not in ("name", "description", "sources")} for n in sorted(layers[0].defs)}
 
 
-def reviewers_of(profile):
-    """The effective reviewer personas for REVIEWING (SPEC-0201): the builtin reviewers of
-    `profile["reviewers"]`, or `["conformance_reviewer"]` when none is left (SPEC-0187
-    behavior). The project's declared reviewers are left out until the queue runs them
-    (SPEC-0908; Pipeline A3 replaces this filter)."""
+def reviewers_of(profile, state=None):
+    """The reviewer personas for REVIEWING (SPEC-0201, SPEC-0966), or
+    `["conformance_reviewer"]` when none is left (SPEC-0187 behavior). With declared reviewers,
+    a campaign's `state` that has this loop's review set gives that set without the dropped
+    ones; else the whole listed set."""
     from . import personas as PS      # personas imports this module
-    return [r for r in profile.get("reviewers") or [] if r in PS.REVIEWER_PERSONAS] \
+    listed = profile.get("reviewers") or []
+    declared = profile.get("declared_reviewers") or {}
+    if declared and state:
+        from . import review_set as RS
+        rs = RS.current(state, profile)
+        if rs is not None:
+            out = set(rs.get("dropped") or [])
+            return [r for r in rs["personas"] if r not in out]
+    return [r for r in listed if r in PS.REVIEWER_PERSONAS or r in declared] \
         or ["conformance_reviewer"]
 
 
@@ -828,7 +842,11 @@ def followup_cap(profile) -> int:
 
 
 def persona_settings(profile, persona):
-    """`profile["personas"][persona]` or ValueError naming the persona and the profile."""
+    """The settings of a declared reviewer (SPEC-0966), else `profile["personas"][persona]`, or
+    ValueError naming the persona and the profile."""
+    declared = (profile.get("declared_reviewers") or {}).get(persona)
+    if declared:
+        return dict(declared["settings"])
     personas = profile.get("personas") or {}
     if persona not in personas and persona == "review_marshal":      # SPEC-0554
         from .packet import MARSHAL_SETTINGS

@@ -9,10 +9,10 @@ import re
 import stat
 from pathlib import Path
 
+from . import review_set as RS
 from . import collator as CO
 from . import packet as PK
 from . import persona_defs as PD
-from . import personas as PS
 from . import store
 from .followups import finding_key
 
@@ -142,15 +142,16 @@ def _overwritten(events: list, loop: int) -> bool:
     return collations > 1 or builds > 1
 
 
-def _personas(state: dict) -> list:
+def _personas(state: dict, events: list) -> list:
     """The reviewer personas of the campaign's repo, the builtin ones when it cannot be read."""
     root = (state.get("repo") or {}).get("root")
     try:
         if root and Path(root).is_dir():
-            return PD.reviewer_names(root)
+            found = PD.reviewer_names(root)
+            return found + [n for n in RS.names(events) if n not in found]
     except (ValueError, OSError):
         pass
-    return list(PS.REVIEWER_PERSONAS)
+    return list(RS.names(events))
 
 
 def _reviewers(names, runs, ends, loop, cutoff, inputs) -> list:
@@ -212,7 +213,7 @@ def summary(cfg, cid, state, events, *, gaps=()) -> dict:
                 unreadable.append(path.name)
         docs[loop] = (packet, collation, inputs, unreadable)
 
-    names = _personas(state)
+    names = _personas(state, events)
     reviewers = set(names).union(*(d[2] for d in docs.values() if d[2]))
     runs = [r for r in _reviewer_runs(events) if r[1] in reviewers]
     for loop in sorted(set(docs) | {r[3] for r in runs if r[3] is not None}):

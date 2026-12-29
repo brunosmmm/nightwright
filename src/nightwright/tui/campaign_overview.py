@@ -19,6 +19,7 @@ from rich.text import Text
 from .. import worknames as WN
 
 from nightwright.agentic.history import PHASE_OF
+from nightwright.agentic import review_set as RS
 
 __all__ = (
     "Overview", "overview", "badge", "reason", "fmt_s", "short_model", "run_glyph",
@@ -339,16 +340,17 @@ def _time_card(history, width) -> Panel:
     return _card("where the time went", body, width)
 
 
-def _run_groups(runs):
+def _run_groups(runs, reviewers=()):
     """Consecutive same-loop review-phase `*_reviewer` runs fold into one row."""
     out, i = [], 0
     while i < len(runs):
         r = runs[i]
-        if r.get("phase") == "review" and str(r.get("persona") or "").endswith("_reviewer"):
+        names = set(RS.names()) | set(reviewers)
+        if r.get("phase") == "review" and r.get("persona") in names:
             j = i
             while (j + 1 < len(runs) and runs[j + 1].get("phase") == "review"
                    and runs[j + 1].get("loop") == r.get("loop")
-                   and str(runs[j + 1].get("persona") or "").endswith("_reviewer")):
+                   and runs[j + 1].get("persona") in names):
                 j += 1
             if j > i:
                 out.append(runs[i:j + 1])
@@ -371,13 +373,13 @@ def _run_seconds(run, ref) -> float | None:
     return None
 
 
-def _runs_card(history, width, max_rows) -> Panel:
+def _runs_card(history, width, max_rows, reviewers=()) -> Panel:
     runs = [r for r in (history.get("runs") or []) if isinstance(r, dict)]
     ref = history.get("generated_at")
     inner = max(10, width - 4)
     if not runs:
         return _card("runs", [Text("no runs yet", style="dim")], width)
-    groups = _run_groups(runs)
+    groups = _run_groups(runs, reviewers)
     rows = []
     for g in groups:
         glyphs = [run_glyph(r) for r in g]
@@ -645,7 +647,7 @@ class Overview:
             return _safe(_time_card, "where the time went", w, h, w)
 
         def runs(w):
-            return _safe(_runs_card, "runs", w, h, w, RUN_ROWS[cols])
+            return _safe(_runs_card, "runs", w, h, w, RUN_ROWS[cols], RS.names(self.state))
 
         def gates(w):
             return _safe(_gates_card, "gates", w, h, w, GATE_ROWS[cols])

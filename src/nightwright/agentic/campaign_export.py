@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .. import specmeta
 from ..export import _atomic_write
-from . import personas as PS
+from . import review_set as RS
 from . import persona_gate as PG
 from . import runs as RN
 from . import store
@@ -92,7 +92,6 @@ SIGNAL_ORDER = ("loops_exhausted", "cap_parked", "cost_near_cap", "many_fix_loop
 ESCALATION_REASONS = frozenset({"triage_escalated", "review_escalated", "implementer_blocked"})
 FINDING_DETAIL_MAX = 500
 FIX_REASONS = H.FIX_REASONS
-_REVIEWERS = frozenset(PS.REVIEWER_PERSONAS)
 BLOCKING = ("must_fix", "major")         # as divergence.BLOCKING
 _AC_LINE = re.compile(r"^\s*[-*] \[[ xX]\]")
 
@@ -234,6 +233,7 @@ def _reviewer_stats(events: list[dict]) -> dict:
     whatever its reason (`review_fix`, or the resume after a `loop_exhausted` park)."""
     runs = findings = blocking = first_must = first_major = 0
     reviewed = first_round_over = False
+    reviewers = set(RS.names(events))
     discarded: set = set()  # reviewer personas whose latest run.end was malformed or interrupted
     for e in events:
         kind = e.get("type")
@@ -242,7 +242,7 @@ def _reviewer_stats(events: list[dict]) -> dict:
                 reviewed = True
             elif e.get("to") == "IMPLEMENTING" and reviewed:
                 first_round_over = True
-        elif kind == "run.end" and e.get("persona") in _REVIEWERS:
+        elif kind == "run.end" and e.get("persona") in reviewers:
             if e.get("verdict_ok") is True and not e.get("interrupted"):
                 runs += 1
             # `_record_run` writes a run's findings right after its run.end, even when the verdict
@@ -252,7 +252,7 @@ def _reviewer_stats(events: list[dict]) -> dict:
                 discarded.add(e.get("persona"))
             else:
                 discarded.discard(e.get("persona"))
-        elif kind == "finding" and e.get("persona") in _REVIEWERS:
+        elif kind == "finding" and e.get("persona") in reviewers:
             if e.get("persona") in discarded:
                 continue
             sev = e.get("severity")
@@ -425,6 +425,7 @@ def finding_rows(crow: dict, events: list[dict]) -> list[dict]:
     the first collation after it that lists its key (null without one)."""
     from .followups import finding_key
     out, cur, open_rows = [], "QUEUED", []
+    reviewers = set(RS.names(events))
     for e in events:
         if e.get("type") == "transition":
             cur = e.get("to") or cur
@@ -434,7 +435,7 @@ def finding_rows(crow: dict, events: list[dict]) -> list[dict]:
             row.pop("scope", None)
             row.pop("tie", None)
             out.append(_project(row, FINDING_COLUMNS))
-            if e.get("persona") in _REVIEWERS:
+            if e.get("persona") in reviewers:
                 open_rows.append((out[-1], finding_key(crow.get("spec_id"), e.get("title"),
                                                        e.get("files"))))
         elif e.get("type") == "findings_collated" and isinstance(e.get("scopes"), list):

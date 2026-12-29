@@ -26,6 +26,7 @@ import json
 import re
 from pathlib import Path
 
+from . import review_set as RS
 from . import packet as PK
 from . import store
 from .profiles import SEVERITIES, security_blocks
@@ -122,8 +123,7 @@ def review_group(state) -> set:
     collator)."""
     c = _lr(state).get("collation")
     runs = c.get("runs") if isinstance(c, dict) and isinstance(c.get("runs"), dict) else {}
-    from .personas import REVIEWER_PERSONAS
-    return set(runs) | set(REVIEWER_PERSONAS) | {PK.MARSHAL, "review_triager", NAME}
+    return set(runs) | set(RS.names(state)) | {PK.MARSHAL, "review_triager", NAME}
 
 
 # ---- input -----------------------------------------------------------------------------------

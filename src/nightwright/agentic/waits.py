@@ -153,7 +153,7 @@ def step_personas(state: dict, profile) -> tuple:
     if not needs_claude({**state, "state": name}):
         return ()
     if name == "REVIEWING":
-        return tuple(reviewers_of(profile))
+        return tuple(reviewers_of(profile, state))
     if name == "OPENING":
         return ("spec_writer" if has_no_spec(state) else "implementer",)
     persona = _STATE_PERSONAS.get(name)

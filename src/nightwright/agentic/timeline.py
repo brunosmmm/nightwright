@@ -20,6 +20,7 @@ from __future__ import annotations
 import ast
 import re
 from datetime import datetime
+from . import review_set as RS
 
 SCHEMA = "nw.campaign.story.v1"
 # SPEC-0515: how a gate's infra outcome (`GateResult.infra`) reads next to the gate
@@ -148,8 +149,9 @@ def _reviewer_short(p) -> str:
     return {"test": "tests"}.get(short, short) or "reviewer"
 
 
-def is_reviewer(p) -> bool:
-    return str(p or "").endswith("_reviewer") and p != "spec_reviewer"
+def is_reviewer(p, names=()) -> bool:
+    """A builtin reviewer, or one of `names` (SPEC-0966: the campaign's recorded reviewers)."""
+    return p in RS.names() or p in names
 
 
 def raw_text(ev: dict, width: int = 60) -> str:
@@ -190,6 +192,7 @@ class _Builder:
         self.machine = machine                 # SPEC-0862: None with one machine
         self.campaign = campaign
         self.state = state or {}
+        self.reviewers = set(RS.names(self.state))
         self.now = now
         self.loops: list[dict] = []
         self.group: dict | None = None
@@ -251,6 +254,8 @@ class _Builder:
 
     def feed(self, ev: dict) -> None:
         self.n += 1
+        if ev.get("type") == "review.set":
+            self.reviewers.update(ev.get("personas") or [])
         seq = ev.get("seq")
         ts = ev.get("ts")
         self.last_ts = ts or self.last_ts
@@ -597,7 +602,9 @@ class _Builder:
         member = {"persona": persona, "run_id": rid, "model": ev.get("model"),
                   "_start": ev, "_end": None, "_cost": None, "seqs": [ev["seq"]],
                   "children": []}
-        if is_reviewer(persona) and g["phase"] == "review":
+        if is_reviewer(persona, self.reviewers):
+            member["_reviewer"] = True
+        if member.get("_reviewer") and g["phase"] == "review":
             rnd = g["_round"]
             if rnd is None or rnd["_closed"] or any(m["persona"] == persona for m in rnd["_members"]):
                 rnd = self._line("", "runs", [], kind="review_round", _members=[], _closed=False)
@@ -984,7 +991,7 @@ def run_text(line) -> tuple[str, str]:
         out = f"{v}" + (f" — round {sr['round']}" if sr.get("round") is not None else "") \
             + _counts(_dict(sr.get("counts")))
         tone = "ok" if v in ("accept", "accepted", "pass") else "warn"
-    elif is_reviewer(persona):
+    elif line.get("_reviewer") or is_reviewer(persona):
         out = f"{verdict.get('verdict') or '?'} {verdict.get('score') if verdict.get('score') is not None else ''}".strip()
         tone = "ok" if verdict.get("verdict") == "pass" else "warn"
     else:

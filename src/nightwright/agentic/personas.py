@@ -1114,6 +1114,14 @@ def prompt_sha256(prompt: str) -> str:
 
 # ---- request -----------------------------------------------------------------------------
 
+class ReviewerLoadError(ValueError):
+    """SPEC-0966: a declared persona's definition or template cannot be loaded; the campaign
+    parks `config_invalid` like any broken profile."""
+
+    def __init__(self, persona, error):
+        super().__init__(f"profile: reviewer '{persona}': {error}")
+
+
 def _gate_tool_patterns(project_cfg) -> list[str]:
     out = []
     for gate in (project_cfg or {}).get("gates") or []:
@@ -1147,7 +1155,12 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
     from .persona_defs import user_personas_dir
     project_root = (project_cfg or {}).get("_root")
     user_dir = user_personas_dir(cfg)
-    p = get_persona(persona, project_root, user_dir=user_dir)
+    try:
+        p = get_persona(persona, project_root, user_dir=user_dir)
+    except (ValueError, OSError) as e:
+        if persona in _tables()["PERSONAS"]:
+            raise
+        raise ReviewerLoadError(persona, e) from e
     settings = persona_settings(profile, persona) if persona in _tables()["PERSONAS"] \
         else declared_settings(profile, p)
     if persona == _PJ.NAME:          # SPEC-0710: `agentic.auto_decisions` wins over the profile

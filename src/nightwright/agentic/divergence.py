@@ -8,6 +8,8 @@ import re
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
+from . import review_set as RS
+from .profiles import security_blocks
 from . import personas as PS
 from . import store
 from .events import _is_transient
@@ -141,13 +143,16 @@ def rounds(records) -> list[Round]:
     out: list[Round] = []
     findings: list[Finding] = []
     gate, env = None, False
+    reviewers, advisory = set(RS.names(records)), RS.advisory_names(records)
     for rec in records[cut:]:
         t = rec.get("type")
         if t == "finding":
             persona, severity = rec.get("persona"), rec.get("severity")
             # `_record_run` writes a reviewer's JSON as-is: only strings can be looked up
             if isinstance(persona, str) and isinstance(severity, str) \
-                    and persona in COUNTED_PERSONAS and severity in COUNTED_SEVERITIES:
+                    and (persona in COUNTED_PERSONAS or persona in reviewers) \
+                    and severity in COUNTED_SEVERITIES \
+                    and (persona not in advisory or security_blocks(rec)):   # SPEC-0966
                 findings.append(Finding(persona, severity, str(rec.get("title") or ""),
                                         str(rec["ac"]) if rec.get("ac") else None))
         elif t == "gate":

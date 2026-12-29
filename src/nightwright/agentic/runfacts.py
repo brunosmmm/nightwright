@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import re
 
+from . import review_set as RS
 from . import history as H
-from . import personas as PS
 from . import store
 from . import timeline as TL
 
@@ -65,7 +65,7 @@ def _round(r, ends) -> dict:
 
 
 def _rounds(events, reviewers) -> list:
-    names = set(PS.REVIEWER_PERSONAS) | set(reviewers)
+    names = set(RS.names(events)) | set(reviewers)
     rounds, ends, current, state, loop = [], {}, None, "QUEUED", 1
 
     def new(started_at):

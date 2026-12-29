@@ -8,6 +8,7 @@ import datetime as dt
 import re
 import statistics
 
+from . import review_set as RS
 from . import collator, finding_blocks, followups, packet, store
 from . import history as H
 from . import waits as WT
@@ -587,7 +588,7 @@ def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
     out = compact_overlay(state, ledger, loop_max=loop_max, waiting=waiting)
     pairs = _transitions(ledger)
     out["edges"], other = _counts(pairs)
-    leaf_of_persona = _persona_leaves(reviewers)
+    leaf_of_persona = _persona_leaves((*reviewers, *RS.names(ledger)))
     parent = {n["id"]: n["parent"] for n in _LEAVES}
     node_runs: dict = {n["id"]: [] for n in _DEFINITION["nodes"]}
     unplaced, run_nodes = [], {}

@@ -21,6 +21,7 @@ import statistics
 from dataclasses import asdict, dataclass, field
 
 from .. import worknames as WN
+from . import review_set as RS
 from . import divergence as DV
 from . import personas as PS
 from . import store
@@ -282,6 +283,7 @@ def review_outcomes(ledger) -> list[dict]:
     first_new = next((int(e.get("seq") or 0) for e in ledger
                       if e.get("type") == "review_outcome"), None)
     out, round_findings = [], {"major": 0, "must_fix": 0}
+    reviewers = _REVIEW_PERSONAS | set(RS.names(ledger))
     for e in ledger:
         t, seq = e.get("type"), int(e.get("seq") or 0)
         if t == "review_outcome":
@@ -292,7 +294,7 @@ def review_outcomes(ledger) -> list[dict]:
             continue
         if first_new is not None and seq >= first_new:
             continue
-        if t == "finding" and e.get("persona") in _REVIEW_PERSONAS \
+        if t == "finding" and e.get("persona") in reviewers \
                 and e.get("severity") in _BLOCKING:
             round_findings[e["severity"]] += 1
         elif t == "note" and e.get("author") == "queue":

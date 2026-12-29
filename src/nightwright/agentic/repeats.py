@@ -26,6 +26,7 @@ from pathlib import Path
 from .. import explore as EX
 from .. import org_write as OW
 from ..export import _atomic_write
+from . import review_set as RS
 from . import flow as FL
 from . import followups as FU
 from . import history as H
@@ -298,7 +299,8 @@ def _stage_samples(cfg, rows, now) -> dict:
                 names[root] = ()
         try:
             runs, _ = H.campaign_run_rows(cfg, cid, state, events, now=now)
-            samples = FL.node_samples(events, runs, FL._persona_leaves(names[root]))
+            samples = FL.node_samples(
+                events, runs, FL._persona_leaves((*names[root], *RS.names(events))))
         except Exception:                                    # noqa: BLE001 - skip that one
             log.exception("stage times of %s", cid)
             continue
