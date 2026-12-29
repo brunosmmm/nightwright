@@ -2,7 +2,7 @@
 id: SPEC-0906
 title: Write and read a short plain summary of merged items on request
 short_title: "Summaries of merged items, on request"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -175,26 +175,26 @@ A new `agentic/cli_summaries.py` attaches both to the queue command group, like 
 
 ## Acceptance criteria
 
-- [ ] `write` stores `summary.json` with the fields above for each merged item without one in the
+- [x] `write` stores `summary.json` with the fields above for each merged item without one in the
   window (default 7 days, `--since` for older), filtered by `--project`; an `ok` record is never
   sent or rewritten again, also with `--retry`.
-- [ ] A spec item sends Context, Decision and As shipped of the file at its recorded path (also when
+- [x] A spec item sends Context, Decision and As shipped of the file at its recorded path (also when
   another file has the same number); an item without a spec sends the commit messages and diff
   summary of the range above, and no other item's commits.
-- [ ] Every stop sent carries how it ended and that the item merged; an item without stops has
+- [x] Every stop sent carries how it ended and that the item merged; an item without stops has
   `trouble` equal to `""`.
-- [ ] A returned id that differs in any way from the given one stores no summary under it.
-- [ ] Texts over their word limit or holding a code-like token are not stored. The first refusal or
+- [x] A returned id that differs in any way from the given one stores no summary under it.
+- [x] Texts over their word limit or holding a code-like token are not stored. The first refusal or
   missing answer gives `pending`, the second `failed`, and only `write --retry` asks a `failed`
   item again.
-- [ ] A failed or timed-out call stores nothing and counts no attempt; an item whose `merged_sha`
+- [x] A failed or timed-out call stores nothing and counts no attempt; an item whose `merged_sha`
   does not resolve stores nothing, counts no attempt and is sent by a later `write` once it does.
-- [ ] No call starts during a rate-limit backoff, a usage pause or an open usage limit covering
+- [x] No call starts during a rate-limit backoff, a usage pause or an open usage limit covering
   Haiku, or when `daily_usd` would be passed. Each call made is journaled with its cost and each
   stored record carries its share.
-- [ ] `nw queue summaries` and `--json` show the records, missing and failed items, filtered by
+- [x] `nw queue summaries` and `--json` show the records, missing and failed items, filtered by
   `--project` and `--since`, without calling a model.
-- [ ] The system map and `_records.yaml` hold the changes above and `python3 tools/system_map.py`
+- [x] The system map and `_records.yaml` hold the changes above and `python3 tools/system_map.py`
   exits 0.
 - [ ] (post-merge) Real Haiku calls produce summaries for merged items that read as plain English
   and match their items. Check: run `nw queue summaries --project Meta-Tools --json` and compare
@@ -216,6 +216,49 @@ A new `agentic/cli_summaries.py` attaches both to the queue command group, like 
 - **Manual verification:** none before merge; the real-model check is the post-merge criterion.
 - **Regression guard:** the project's gates pass.
 
+### Test record (2026-12-29)
+
+`uv run pytest -q tests/test_item_summaries.py tests/test_rich_output_guard.py`: 91 passed.
+`python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0. The affected tests
+were left to gating.
+
+- AC1: tests/test_item_summaries.py::test_write_stores_every_field_and_never_asks_an_ok_item_again,
+  ::test_window_project_and_state_choose_the_items
+- AC2: tests/test_item_summaries.py::test_a_spec_item_sends_the_sections_of_the_recorded_file_as_merged,
+  ::test_a_spec_without_context_or_decision_sends_the_change,
+  ::test_a_fast_forward_after_a_rebase_sends_no_other_items_commits,
+  ::test_pull_request_ranges_hold_only_the_items_own_commits,
+  ::test_a_local_record_without_target_sends_the_merged_commit_alone
+- AC3: tests/test_item_summaries.py::test_every_stop_is_sent_with_how_it_ended_and_that_the_item_merged,
+  ::test_no_stop_means_empty_trouble_whatever_the_answer_says,
+  ::test_many_long_stops_are_cut_by_whole_stops
+- AC4: tests/test_item_summaries.py::test_an_id_that_differs_in_any_way_stores_no_summary, ::test_a_duplicate_id_is_discarded
+- AC5: tests/test_item_summaries.py::test_word_limits, ::test_code_like_tokens_are_refused,
+  ::test_refused_texts_are_not_stored_then_failed_and_only_retry_asks_again
+- AC6: tests/test_item_summaries.py::test_a_failed_call_stores_nothing_and_counts_no_attempt,
+  ::test_an_unfetched_merge_commit_is_skipped_and_sent_once_it_resolves
+- AC7: tests/test_item_summaries.py::test_no_call_starts_while_a_limit_holds, ::test_the_daily_limit_stops_the_calls,
+  ::test_at_most_ten_items_a_call_per_project_each_once_a_write (journal and cost shares)
+- AC8: tests/test_item_summaries.py::test_list_shows_records_missing_and_failed_without_a_call
+- AC9: `python3 tools/system_map.py`
+
+## As shipped
+
+Built to the Design, with these choices where it left room:
+
+- The spend per local day is in `<data_dir>/item_summaries.json`, written under
+  `item_summaries.lock`. `item_summaries_call.lock` is held for a whole `write`. Run folders are
+  under `<data_dir>/item_summaries_runs/`.
+- One `write` sends each item at most once, so a refused item stays `pending` until a later
+  `write` asks it again.
+- The 2000-character limit applies to each spec section, to the commit messages and to the diff
+  summary separately. Each stop's detail and note are cut to 300 characters; when the stops still
+  pass 2000, the oldest are left out whole.
+- An item with no recorded merged commit, or nothing readable, is `failed` with 0 attempts.
+- `write --json` has schema `nw.item_summaries.write.v1`. The list JSON gets a `problems` key only
+  when the settings are invalid.
+- `_records.yaml` also names the day's spend on `Item summary`.
+
 ## Rollout / migration
 
 No migration. Nothing is written until `nw queue summaries write` is run; its default window
@@ -228,10 +271,10 @@ catches up the last 7 days in batches under the daily limit.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

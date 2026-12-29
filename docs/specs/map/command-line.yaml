@@ -4,6 +4,7 @@ uses:
   Ideas and specs: writes
   Queue: adds work
   Work suggestions: asks
+  Item summaries: reads and asks
   Tests: starts a test job
   Merging: reads main status
 owns:

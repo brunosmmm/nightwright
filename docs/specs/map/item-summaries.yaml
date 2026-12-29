@@ -1,0 +1,9 @@
+name: Item summaries
+does: Keeps a short plain summary of merged items
+in: Queue
+uses:
+  Ideas and specs: reads
+  Your repositories: reads the change
+  Launcher: starts a call
+owns:
+  - src/nightwright/agentic/item_summaries.py

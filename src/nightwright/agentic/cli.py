@@ -32,7 +32,7 @@ def register(cli, projects_group):
     """Attach the agentic commands to the root `cli` and the existing `projects` group."""
     from . import (cli_campaign, cli_conduct, cli_conductor, cli_gate_slots, cli_hosts,
                    cli_launch, cli_ordering, cli_personas, cli_profiles, cli_projects, cli_queue,
-                   cli_queue_jobs, cli_suggest, cli_worker, cli_workers)
+                   cli_queue_jobs, cli_suggest, cli_summaries, cli_worker, cli_workers)
 
     cli_projects.attach(projects_group)
     cli_campaign.attach(campaign_group)
@@ -44,6 +44,7 @@ def register(cli, projects_group):
     cli_queue_jobs.attach(queue_group)                  # SPEC-0512
     cli_ordering.attach(queue_group)                    # SPEC-0741
     cli_suggest.attach(queue_group)                     # SPEC-0829
+    cli_summaries.attach(queue_group)                   # SPEC-0906
     cli.add_command(queue_group)
     cli.add_command(cli_worker.worker_group)            # SPEC-0336
     cli.add_command(cli_workers.workers_group)          # SPEC-0337

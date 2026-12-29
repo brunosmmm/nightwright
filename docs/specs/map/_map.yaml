@@ -17,7 +17,7 @@ rows:              # view -> rows of entry names, ~ for an empty place (SPEC-080
     - [System timeline, Work suggestions]
   Queue:
     - [Ideas and specs, Work suggestions, Launcher]
-    - [~, Idea care, ~]
+    - [Item summaries, Idea care, ~]
 quiet:             # uses [from, to] drawn only when one of the two is selected
   - [Agent runs, Command line and terminal app]
   - [Command line and terminal app, Tests]

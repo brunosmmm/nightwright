@@ -9,7 +9,7 @@ records:
     fields: [design, acceptance criteria, status]
   - name: Queue item
     where: campaign folder
-    fields: [state and priority, branch, cost so far]
+    fields: [state and priority, branch, cost so far, "summary: before and now, would you notice, trouble", "summary: model and cost", "summary spend today, in the data folder"]
   - name: Question
     where: escalations folder
     fields: [options, "answer, and who gave it"]
