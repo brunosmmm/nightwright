@@ -50,7 +50,7 @@ def test_document_holds_the_window_waits_items_and_colors(cfg):
     assert set(item) == {"name", "title", "project", "color"}
     assert item["project"] == "P" and "no spec yet" in item["name"] and item["title"] == ""
     assert item["color"] in range(8) and doc["periods"] == []
-    assert "runner.jsonl: missing" in doc["gaps"]
+    assert doc["gaps"] == ["parts of the system's history are incomplete"]
     assert not (Path(cfg["data_dir"]) / "project-colors.json").exists()
 
 
@@ -280,3 +280,53 @@ def test_a_restart_no_up_followed_ends_where_its_record_ended(cfg):
     ST._append(cfg, [mk("runner", "stopped", 40, 45, id="s", source="journal", why="stopped")])
     [mark] = SYS.build(cfg, now=NOW)["periods"]
     assert (mark["start"], mark["end"]) == (at(40).timestamp(), at(45).timestamp())
+
+
+def _gap_campaign(cfg, cid, spec=None, **extra):
+    """A closed campaign with two runs that left no record."""
+    campaign(cfg, cid, "P", (0, "campaign_slot", None))
+    path = S.campaign_dir(cfg, cid) / "state.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "spec_id": spec, **extra}))
+    for rid in ("004-implementer", "005-tester"):
+        (S.runs_dir(cfg, cid) / rid).mkdir(parents=True)
+
+
+def test_gaps_name_each_item_once_and_all_others_in_one_text(cfg):
+    write_lines(ST.log_path(cfg), [])
+    with ST.log_path(cfg).open("a") as stream:
+        stream.write("{\n")                      # the timeline's own gap, beside the journal's
+    _gap_campaign(cfg, "c-late", "SPEC-9009")
+    _gap_campaign(cfg, "c-early", "SPEC-9001")
+    _gap_campaign(cfg, "c-merge", kind="merge", merge={"branch": "topic"})
+    gaps = SYS.build(cfg, now=NOW)["gaps"]
+    assert gaps == ["times of merge:topic are incomplete",
+                    "times of no idea / SPEC-9001 are incomplete",
+                    "times of no idea / SPEC-9009 are incomplete",
+                    "parts of the system's history are incomplete"]
+    text = " ".join(gaps)
+    assert not any(word in text for word in
+                   (".json", "runner", "004-implementer", "005-tester", "c-late", "c-early"))
+
+
+def test_two_campaigns_of_one_name_give_one_text_and_no_other_text_without_cause(
+        cfg, monkeypatch):
+    from nightwright.agentic import waits as WT
+    _gap_campaign(cfg, "c1", "SPEC-9009")
+    _gap_campaign(cfg, "c2", "SPEC-9009")
+    monkeypatch.setattr(ST, "periods", lambda cfg, now=None: ([], []))
+    real = WT.window_segments
+
+    def own_only(cfg, **kw):
+        rows, gaps = real(cfg, **kw)
+        return rows, [g for g in gaps if g.startswith(("c1: ", "c2: "))]
+
+    monkeypatch.setattr(WT, "window_segments", own_only)
+    assert SYS.build(cfg, now=NOW)["gaps"] == [
+        "times of no idea / SPEC-9009 are incomplete"]
+
+
+def test_no_gaps_give_no_text(cfg, monkeypatch):
+    from nightwright.agentic import waits as WT
+    monkeypatch.setattr(ST, "periods", lambda cfg, now=None: ([], []))
+    monkeypatch.setattr(WT, "window_segments", lambda cfg, **kw: ([], []))
+    assert SYS.build(cfg, now=NOW)["gaps"] == []

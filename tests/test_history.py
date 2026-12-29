@@ -370,7 +370,7 @@ def test_partial_json_structures_produce_gaps_without_exceptions(tmp_path):
         "duration_s": "bad", "verdict": [],
     }))
     gaps = []
-    rows = H._run_rows(cfg, cid, [], [], gaps)
+    rows = H._run_rows(cfg, cid, {}, [], [], gaps)
     assert rows and any("cost_usd malformed" in gap for gap in gaps)
     assert any("duration_s malformed" in gap for gap in gaps)
     assert any("verdict malformed" in gap for gap in gaps)
@@ -518,14 +518,64 @@ def test_run_source_priority_fallback_status_budget_and_stream(tmp_path):
     ]
     visits = [H.Visit("review", "REVIEWING", stamp(0), stamp(10), 0)]
     gaps = []
-    rows = {row["run_id"]: row for row in H._run_rows(cfg, cid, events, visits, gaps)}
+    rows = {row["run_id"]: row
+            for row in H._run_rows(cfg, cid, {"state": "REVIEWING"}, events, visits, gaps)}
     assert rows["r1"]["model"] == "preferred"
     assert rows["r1"]["budget_frac"] == 0.5
     assert rows["r1"]["status"] == "ok" and rows["r1"]["has_stream"] is True
     assert rows["r2"]["status"] == "timeout"
     assert rows["r3"]["status"] == "running"
     assert "run r2: no run.json" in gaps
-    assert "run r3: no run record" in gaps
+    assert not any(gap.startswith("run r3:") for gap in gaps)      # SPEC-0909: in progress
+
+
+def _record_file_runs(tmp_path, state, ended):
+    """A campaign with a run for each record-file gap; `ended` runs have a `run.end`."""
+    cfg = {"data_dir": str(tmp_path)}
+    root = tmp_path / "agentic" / "campaigns" / "C-LIVE"
+    runs = root / "runs"
+    for rid in ("bare", "badrun", "badresult"):
+        (runs / rid).mkdir(parents=True)
+    (runs / "badrun" / "run.json").write_text("{")
+    (runs / "badresult" / "result.json").write_text("{")
+    rids = ("bare", "badrun", "badresult", "nofolder")
+    events = [{"type": kind, "run_id": rid, "seq": n, "ts": stamp(n).isoformat()}
+              for n, (kind, rid) in enumerate(
+                  [("run.start", r) for r in rids]
+                  + [("run.end", r) for r in rids if ended], 1)]
+    (root / "state.json").write_text(json.dumps({"id": "C-LIVE", "state": state}))
+    (root / "ledger.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    return cfg, events
+
+
+_RECORD_GAPS = sorted([
+    "run bare: no run.json", "run bare: no run record",
+    "run badrun: run.json malformed", "run badrun: no run.json", "run badrun: no run record",
+    "run badresult: result.json malformed", "run badresult: no run.json",
+    "run badresult: no run record", "run nofolder: no run record",
+])
+
+
+@pytest.mark.parametrize("state,ended,gaps", [
+    ("IMPLEMENTING", False, []),                    # in progress
+    ("PARKED", False, []),                          # open, whatever it is doing
+    ("IMPLEMENTING", True, _RECORD_GAPS),           # ended without a record
+    ("MERGED", False, _RECORD_GAPS),                # closed, never ended
+    ("HANDED_OFF", False, _RECORD_GAPS),
+    ("ABANDONED", False, _RECORD_GAPS),
+])
+def test_only_a_run_in_progress_has_no_record_file_gap(tmp_path, state, ended, gaps):
+    cfg, events = _record_file_runs(tmp_path, state, ended)
+
+    def run_gaps(found):
+        return sorted(gap for gap in found if gap.startswith("run "))
+
+    rows, found = H.campaign_run_rows(cfg, "C-LIVE", {"state": state}, events, now=stamp(9))
+    assert run_gaps(found) == gaps and len(rows) == 4
+    assert run_gaps(H.campaign_history(cfg, "C-LIVE", now=stamp(9))["gaps"]) == gaps
+    collected = []
+    H._records_all(cfg, gaps=collected)
+    assert run_gaps(collected) == gaps
 
 
 def test_timeline_merges_run_events_and_caps_plain_summary():

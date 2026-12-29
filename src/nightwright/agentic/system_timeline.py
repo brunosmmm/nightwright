@@ -424,9 +424,11 @@ def _disk_level(reading) -> tuple:
     """`(low, clear, why)` of a `(free, total or None)` reading."""
     free, total = reading
     share = free / total if total else None
+    # SPEC-0909: the size limit is for a drive much larger than it, or of unknown size
+    by_size = share is None or total >= 4 * LOW_DISK_BYTES
     why = f"{free / 1024 ** 3:.1f} GiB free" + ("" if share is None else f" ({share:.0%})")
-    return (free < LOW_DISK_BYTES or share is not None and share < LOW_DISK_SHARE,
-            free >= LOW_DISK_BYTES * CLEAR
+    return (by_size and free < LOW_DISK_BYTES or share is not None and share < LOW_DISK_SHARE,
+            (not by_size or free >= LOW_DISK_BYTES * CLEAR)
             and (share is None or share >= LOW_DISK_SHARE * CLEAR), why)
 
 
@@ -505,8 +507,9 @@ def _sample_worker(sample: _Sample, rec: dict, live: dict) -> None:
         for low in ("low_disk", "low_memory"):
             sample.close(("resource", low, name), _iso(at + dt.timedelta(seconds=STALE_INFO_S)))
         return
-    free = info.get("free_bytes")
-    sample.low("low_disk", name, [(free, None) if isinstance(free, int) else None], _disk_level)
+    free, total = info.get("free_bytes"), info.get("total_bytes")
+    reading = (free, total if isinstance(total, int) else None) if isinstance(free, int) else None
+    sample.low("low_disk", name, [reading], _disk_level)
     cap = info.get("capacity") if isinstance(info.get("capacity"), dict) else {}
     total, available = cap.get("mem_total_mb"), cap.get("mem_available_mb")
     reading = (available, total) if isinstance(total, int) and total > 0 \
@@ -541,8 +544,8 @@ def _take_sample(cfg, sync: _Sync, given: dict, now: dt.datetime) -> None:
                      gate_slots.settings(cfg)["slots"])
     except OSError:
         pass
-    sample.low("low_disk", LOCAL,
-               [_disk(cfg["data_dir"]), _disk(os.environ.get("TMPDIR") or "/tmp")], _disk_level)
+    # the temporary space has its own limit and period (`_sample_temp`)
+    sample.low("low_disk", LOCAL, [_disk(cfg["data_dir"])], _disk_level)
     sample.low("low_memory", LOCAL, [_memory()], _memory_level)
     _sample_temp(cfg, sample)
     try:

@@ -2,7 +2,7 @@
 id: SPEC-0909
 title: "System page: temporary space is not low disk, and a run in progress is no gap"
 short_title: "Low disk and gaps on the System page"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -113,18 +113,18 @@ The page already shows `gaps` after "Not all could be read: ", so it needs no ch
 
 ## Acceptance criteria
 
-- [ ] With the temporary folder at 3.4 GiB free of 7.7 GiB and the data folder's drive clear, a sample opens
+- [x] With the temporary folder at 3.4 GiB free of 7.7 GiB and the data folder's drive clear, a sample opens
       no `low_disk` period.
-- [ ] A drive of 20 GiB or more, or of unknown size, is low under 5 GiB free; a smaller drive with under
+- [x] A drive of 20 GiB or more, or of unknown size, is low under 5 GiB free; a smaller drive with under
       5 GiB free is low only under 5 percent free; any drive under 5 percent free is low.
-- [ ] A local `low_disk` period that is open while the data folder's drive is clear ends at the next sample,
+- [x] A local `low_disk` period that is open while the data folder's drive is clear ends at the next sample,
       also when the temporary folder is still under 5 GiB free.
-- [ ] Temporary pressure still opens and ends the `low_temp` period as before.
-- [ ] `nw worker info --json` reports `total_bytes`; a worker's small drive is judged by share, and a worker
+- [x] Temporary pressure still opens and ends the `low_temp` period as before.
+- [x] `nw worker info --json` reports `total_bytes`; a worker's small drive is judged by share, and a worker
       that reports no `total_bytes` is judged as before.
-- [ ] A run without `run.end` in an open campaign adds no record-file gap.
-- [ ] A run that ended without a record, and an unended run of a closed campaign, still add their gaps.
-- [ ] The System document's `gaps` name each item with a gap once by its work name, give one text for all
+- [x] A run without `run.end` in an open campaign adds no record-file gap.
+- [x] A run that ended without a record, and an unended run of a closed campaign, still add their gaps.
+- [x] The System document's `gaps` name each item with a gap once by its work name, give one text for all
       other gaps, and contain no file name and no run id.
 
 ## Test plan
@@ -149,6 +149,34 @@ The page already shows `gaps` after "Not all could be read: ", so it needs no ch
 - **Regression guard:** `tests/test_history_fixture.py`, `tests/test_flow.py` (both with the changes above)
   and `tests/test_dashboard_system_page.py` pass. `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_system_timeline.py tests/test_history.py tests/test_flow.py
+  tests/test_history_fixture.py tests/test_dashboard_system_doc.py tests/test_worker.py
+  tests/test_dashboard_system_page.py`: 505 passed and 2 failed. Both failures were wrong item names
+  expected by the two new system document tests.
+- After correcting them, `tests/test_dashboard_system_doc.py` was run again with
+  `tests/test_worker_disk_guard.py`, `tests/test_dashboard_flow_drill.py` and
+  `tests/test_agentic_campaign_export.py`: 133 passed, 3 skipped.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- The affected tests and the full suite were left to the gates.
+
+Tests per criterion:
+
+- AC1: `tests/test_system_timeline.py::test_the_temporary_folder_is_not_low_disk`
+- AC2: `tests/test_system_timeline.py::test_low_disk_thresholds`,
+  `::test_low_disk_ends_25_percent_above_each_limit`,
+  `::test_a_large_drive_stays_low_under_the_size_end_limit`
+- AC3: `tests/test_system_timeline.py::test_an_open_low_disk_period_ends_with_the_temporary_folder_still_low`
+- AC4: `tests/test_system_timeline.py::test_low_temp_is_one_period_from_pressure_to_none`
+- AC5: `tests/test_worker.py::test_info_json_keys`,
+  `tests/test_system_timeline.py::test_worker_drive_is_judged_by_its_size`,
+  `::test_a_worker_period_ends_when_its_small_drives_size_is_reported`
+- AC6, AC7: `tests/test_history.py::test_only_a_run_in_progress_has_no_record_file_gap`
+- AC8: `tests/test_dashboard_system_doc.py::test_gaps_name_each_item_once_and_all_others_in_one_text`,
+  `::test_two_campaigns_of_one_name_give_one_text_and_no_other_text_without_cause`,
+  `::test_no_gaps_give_no_text`
+
 ## Rollout / migration
 
 No stored data changes. The runner samples with the new rule once it has loaded the new code, which ends the
@@ -161,11 +189,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass and the project's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass and the project's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

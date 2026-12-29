@@ -1210,6 +1210,8 @@ def test_history_bad_inputs_become_gaps(tmp_path):
     campaign = root / "campaigns" / cid
     with (campaign / "ledger.jsonl").open("a") as stream:
         stream.write("{\n")
+        stream.write(json.dumps({"type": "run.end", "run_id": "missing",
+                                 "ts": HISTORY_NOW.isoformat()}) + "\n")
     (campaign / "runs" / "missing").mkdir()
     (root / "conductor" / "decisions.jsonl").write_text("{\n")
     (root / "runner.jsonl").unlink()

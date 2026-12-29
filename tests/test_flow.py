@@ -625,7 +625,8 @@ def test_cli_text_parked_with_unplaced_other_and_gaps(invoke):
                       ("CLOSING", "waived"), ("GATING", "regate"),
                       ("TRIAGING", "gates_failed"), ("IMPLEMENTING", "triage_fix"),
                       ("PARKED", "loop_exhausted")),
-              {"type": "run.start", "persona": "implementer", "run_id": "003", "ts": _ts(6)}]
+              {"type": "run.start", "persona": "implementer", "run_id": "003", "ts": _ts(6)},
+              {"type": "run.end", "persona": "implementer", "run_id": "003", "ts": _ts(7)}]
     _campaign(invoke.cfg, state, ledger, [("001", _run("implementer", 0.0)),
                                           ("002", _run("mystery", 0.25))])
     result = invoke(state["id"])

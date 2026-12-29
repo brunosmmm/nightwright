@@ -138,19 +138,36 @@ def _machine(cfg, since: dt.datetime, now: dt.datetime) -> list:
             for at, rows in sorted(buckets.items())]
 
 
-def _items(cfg, projects: dict) -> dict:
+def _name(namer, cid: str) -> str:
+    names = namer.campaign(cid)
+    return worknames.work_name(names, fallback=str(names.get("label") or cid))
+
+
+def _gaps(cfg, namer, gaps: list) -> list:
+    """SPEC-0909: one text per item with a gap, by its work name, and one for all other gaps.
+    A campaign's gap is `<campaign>: <what>`; the raw text names files and runs."""
+    names, other = set(), False
+    for gap in gaps:
+        cid = gap.split(": ", 1)[0]
+        if store.campaign_state(cfg, cid) is None:
+            other = True
+        else:
+            names.add(_name(namer, cid))
+    out = [f"times of {name} are incomplete" for name in sorted(names)]
+    return out + ["parts of the system's history are incomplete"] if other else out
+
+
+def _items(cfg, namer, projects: dict) -> dict:
     """`{campaign: {name, title, project, color}}` for `{campaign: project}`."""
     from .. import queue as Q
-    namer = worknames.Namer(cfg)
     colors = project_colors.slots(cfg, sorted(set(projects.values())), save=False)
     out = {}
     for cid, project in projects.items():
-        names = namer.campaign(cid)
         try:
             title = Q._spec_title(store.read_state(cfg, cid)) or ""
         except Exception:                                   # noqa: BLE001 - one title
             title = ""
-        out[cid] = {"name": worknames.work_name(names, fallback=str(names.get("label") or cid)),
+        out[cid] = {"name": _name(namer, cid),
                     "title": title, "project": project, "color": colors[project]}
     return out
 
@@ -163,13 +180,14 @@ def build(cfg, now=None) -> dict:
     waits = [(s["start"], min(s["end"], now), s["cause"], s["detail"], row["project"],
               row["campaign"])
              for row in rows for s in row["segments"] if s["kind"] == "wait" and s["start"] < now]
+    namer = worknames.Namer(cfg)
     return {"schema": SCHEMA, "since": since.timestamp(), "until": now.timestamp(),
             "waits": [[item, a.timestamp(), b.timestamp(), cause]
                       for a, b, cause, _, _, item in waits],
-            "items": _items(cfg, {w[5]: w[4] for w in waits}),
+            "items": _items(cfg, namer, {w[5]: w[4] for w in waits}),
             "periods": _marks(records, waits, since, now),
             "machine": _machine(cfg, since, now),
-            "gaps": list(dict.fromkeys([*gaps, *wait_gaps]))}
+            "gaps": _gaps(cfg, namer, [*gaps, *wait_gaps])}
 
 
 def _cached_build(cfg) -> ROAD.Roadmap:

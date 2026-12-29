@@ -172,12 +172,17 @@ def min_free_gb(cfg) -> float:
     return v
 
 
-def _free_bytes(cfg) -> int:
+def _disk_usage(cfg):
+    """`shutil.disk_usage` of the filesystem a job's files go to."""
     wd = worker_dir(cfg)
     probe = wd if wd.is_dir() else Path(cfg["data_dir"])
     while not probe.exists() and probe != probe.parent:
         probe = probe.parent
-    return shutil.disk_usage(probe).free
+    return shutil.disk_usage(probe)
+
+
+def _free_bytes(cfg) -> int:
+    return _disk_usage(cfg).free
 
 
 def admission_refusal(cfg) -> str | None:
@@ -1578,7 +1583,8 @@ def info(cfg) -> dict:
             "version": __version__,
             "git_sha": sha, "build_id": buildid.local(), "data_dir": str(cfg["data_dir"]),
             "git": _version_out("git", "--version"), "uv": _version_out("uv", "--version"),
-            "free_bytes": _free_bytes(cfg), "executor": executor, **extra,
+            "free_bytes": _free_bytes(cfg), "total_bytes": _disk_usage(cfg).total,
+            "executor": executor, **extra,
             "capacity": WC.capacity(cfg)}       # SPEC-0508
 
 

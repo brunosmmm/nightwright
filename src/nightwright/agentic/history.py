@@ -431,7 +431,7 @@ def _number(value, source, field, gaps):
     return number
 
 
-def _run_rows(cfg, cid, events, visits, gaps):
+def _run_rows(cfg, cid, state, events, visits, gaps):
     root = store.runs_dir(cfg, cid)
     try:
         dirs = {p.name: p for p in root.iterdir() if p.is_dir()} if root.is_dir() else {}
@@ -447,14 +447,16 @@ def _run_rows(cfg, cid, events, visits, gaps):
         result_path = directory / "result.json" if directory else None
         run_json = _json(run_path) if run_path else None
         result_json = _json(result_path) if result_path else None
-        if run_path and run_path.exists() and run_json is None:
-            gaps.append(f"run {rid}: run.json malformed")
-        if result_path and result_path.exists() and result_json is None:
-            gaps.append(f"run {rid}: result.json malformed")
-        if run_json is None and directory:
-            gaps.append(f"run {rid}: no run.json")
-        if run_json is None and result_json is None:
-            gaps.append(f"run {rid}: no run record")
+        # SPEC-0909: a run in progress has not written its record yet, which is no gap
+        if rid in ends or state.get("state") in _TERMINAL:
+            if run_path and run_path.exists() and run_json is None:
+                gaps.append(f"run {rid}: run.json malformed")
+            if result_path and result_path.exists() and result_json is None:
+                gaps.append(f"run {rid}: result.json malformed")
+            if run_json is None and directory:
+                gaps.append(f"run {rid}: no run.json")
+            if run_json is None and result_json is None:
+                gaps.append(f"run {rid}: no run record")
         start, end = starts.get(rid) or {}, ends.get(rid) or {}
         record = run_json or result_json or {}
         source = record or end or start
@@ -512,7 +514,7 @@ def campaign_run_rows(cfg, cid, state, events, *, now, gaps=()) -> tuple[list[di
     if state.get("state") not in PHASE_OF and state.get("state") not in _TERMINAL:
         gaps.append(f"state {state.get('state')}: no phase")
     gaps.extend(f"state {v.state}: no phase" for v in visits if v.phase == "other")
-    runs = _run_rows(cfg, cid, events, visits, gaps)
+    runs = _run_rows(cfg, cid, state, events, visits, gaps)
     return runs, sorted(set(gaps))
 
 
@@ -1077,7 +1079,7 @@ def _records_all(cfg, headers=None, gaps=None):
         start = _parse_ts(state.get("created_at") or (events[0].get("ts") if events else None))
         now = dt.datetime.now().astimezone()
         visits = phase_visits(state, events, start, now)
-        runs = _run_rows(cfg, cid, events, visits, gaps)
+        runs = _run_rows(cfg, cid, state, events, visits, gaps)
         out.extend(_ledger_records(cfg, cid, state, events, runs, gaps))
         for run in runs:
             directory = store.runs_dir(cfg, cid) / run["run_id"]
@@ -1244,7 +1246,7 @@ def _campaign_history(cfg, cid, now, conductor_shares, *, shared_global=None, ru
     for visit in visits:
         if visit.phase == "other":
             gaps.append(f"state {visit.state}: no phase")
-    runs = _run_rows(cfg, cid, events, visits, gaps)
+    runs = _run_rows(cfg, cid, state, events, visits, gaps)
     phases = _phase_rows(cfg, events, visits, runs, gaps, runner_down=runner_down)
     for key in ("cost", "sizing", "close", "idea", "spec"):
         if state.get(key) is not None and not isinstance(state.get(key), dict):

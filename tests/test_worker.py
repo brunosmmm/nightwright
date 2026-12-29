@@ -5,6 +5,7 @@ import fcntl
 import gzip
 import io
 import json
+import shutil
 import os
 import queue
 import signal
@@ -1120,12 +1121,14 @@ def test_info_json_keys(wenv):
     # `features` since SPEC-0340 (`["async"]`: submit/attach/poll/cancel/jobs)
     # SPEC-0890: `metering` always, and `user` only to name the account that does not linger
     assert set(rec) == {"schema", "protocol", "features", "version", "git_sha", "build_id",
-                        "data_dir", "git", "uv", "free_bytes",
+                        "data_dir", "git", "uv", "free_bytes", "total_bytes",
                         "executor", "capacity",                 # SPEC-0503, SPEC-0508
                         "metering",
                         *(["user"] if rec.get("metering") == "no_linger" else [])}
     assert rec["schema"] == "nw.worker.info.v1" and rec["protocol"] == "nw.job.v1"
     assert rec["data_dir"] == wenv["NW_DATA_DIR"] and isinstance(rec["free_bytes"], int)
+    # SPEC-0909: the size of the filesystem `free_bytes` is read from
+    assert rec["total_bytes"] == shutil.disk_usage(rec["data_dir"]).total >= rec["free_bytes"]
 
 
 def test_workflow_docs_make_the_dedicated_user_mandatory_and_show_the_key_line():

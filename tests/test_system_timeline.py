@@ -387,6 +387,13 @@ def test_sync_without_a_sample_samples_nothing(cfg):
     ([(5 * GIB, 40 * GIB)], "none"),
     ([(9 * GIB, 200 * GIB)], "open"),           # under 5 percent
     ([(10 * GIB, 200 * GIB)], "none"),
+    ([(5 * GIB - 1, 20 * GIB)], "open"),        # SPEC-0909: the smallest size the limit is for
+    ([(5 * GIB - 1, 20 * GIB - 1)], "none"),    # a smaller drive is judged by share alone
+    ([(int(3.4 * GIB), int(7.7 * GIB))], "none"),
+    ([(8 * GIB // 20 - 1, 8 * GIB)], "open"),   # under 5 percent, small
+    ([(8 * GIB // 20 + 1, 8 * GIB)], "none"),
+    ([(5 * GIB - 1, None)], "open"),            # unknown size: judged by size
+    ([(5 * GIB, None)], "none"),
 ])
 def test_low_disk_thresholds(cfg, monkeypatch, readings, state):
     monkeypatch.setattr(ST, "_disk", lambda path: readings[0])
@@ -410,13 +417,59 @@ def test_low_disk_and_memory_hysteresis(cfg, monkeypatch):
     assert [r["why"] for r in got] == ["4.0 GiB free (10%)", "9% available"]
 
 
-def test_either_filesystem_opens_and_unreadable_changes_nothing(cfg, monkeypatch):
-    disks = {cfg["data_dir"]: (100 * GIB, 200 * GIB), "/tmpx": (GIB, 200 * GIB)}
+@pytest.mark.parametrize("total,at_5_5,at_6_25", [
+    (10 * GIB, None, ts(2)),                    # small: the share alone ends it
+    (100 * GIB, None, ts(2)),                   # large: 6.25 percent is also 6.25 GiB here
+])
+def test_low_disk_ends_25_percent_above_each_limit(cfg, monkeypatch, total, at_5_5, at_6_25):
+    free = [total * 4 // 100]
+    monkeypatch.setattr(ST, "_disk", lambda path: (free[0], total))
+    sample(cfg, 0)
+    free[0] = total * 55 // 1000                 # above 5 percent, not 25 percent above
+    sample(cfg, 1)
+    assert [r["end"] for r in of(cfg, "resource")] == [at_5_5]
+    free[0] = total * 625 // 10000
+    sample(cfg, 2)
+    assert [r["end"] for r in of(cfg, "resource")] == [at_6_25]
+
+
+def test_a_large_drive_stays_low_under_the_size_end_limit(cfg, monkeypatch):
+    free = [4 * GIB]
+    monkeypatch.setattr(ST, "_disk", lambda path: (free[0], 20 * GIB))
+    sample(cfg, 0)
+    free[0] = 6 * GIB                            # 30 percent free, under 6.25 GiB
+    sample(cfg, 1)
+    assert [r["end"] for r in of(cfg, "resource")] == [None]
+
+
+def test_the_temporary_folder_is_not_low_disk(cfg, monkeypatch):
+    disks = {cfg["data_dir"]: (100 * GIB, 200 * GIB),
+             "/tmpx": (int(3.4 * GIB), int(7.7 * GIB))}
     monkeypatch.setenv("TMPDIR", "/tmpx")
     monkeypatch.setattr(ST, "_disk", lambda path: disks[path])
     sample(cfg, 0)
-    assert len(of(cfg, "resource")) == 1
-    disks["/tmpx"] = None                          # unreadable: stays open
+    assert of(cfg, "resource", what="low_disk") == []
+    disks["/tmpx"] = (GIB, 200 * GIB)            # low by size and share, still not this limit
+    sample(cfg, 1)
+    assert of(cfg, "resource", what="low_disk") == []
+
+
+def test_an_open_low_disk_period_ends_with_the_temporary_folder_still_low(cfg, monkeypatch):
+    ST._append(cfg, [ST._record("resource", "low_disk", ts(0), subject=("local",),
+                                source="sample", machine="local", why="3.4 GiB free (44%)")])
+    disks = {cfg["data_dir"]: (100 * GIB, 200 * GIB),
+             "/tmpx": (int(3.4 * GIB), int(7.7 * GIB))}
+    monkeypatch.setenv("TMPDIR", "/tmpx")
+    monkeypatch.setattr(ST, "_disk", lambda path: disks[path])
+    sample(cfg, 1)
+    assert [r["end"] for r in of(cfg, "resource", what="low_disk")] == [ts(1)]
+
+
+def test_an_unreadable_data_drive_changes_nothing(cfg, monkeypatch):
+    disk = [(GIB, 200 * GIB)]
+    monkeypatch.setattr(ST, "_disk", lambda path: disk[0])
+    sample(cfg, 0)
+    disk[0] = None                               # unreadable: stays open
     monkeypatch.setattr(ST, "_memory", lambda: None)
     sample(cfg, 1)
     assert [r["end"] for r in of(cfg, "resource")] == [None]
@@ -441,6 +494,29 @@ def test_worker_low_disk_and_memory(cfg):
                          info_at=ts(2)))
     sample(cfg, 3)
     assert [r["end"] for r in of(cfg, "resource")] == [ts(3), ts(3)]
+
+
+@pytest.mark.parametrize("info,opens", [
+    ({"free_bytes": int(3.4 * GIB), "total_bytes": int(7.7 * GIB)}, False),   # small drive
+    ({"free_bytes": int(3.4 * GIB)}, True),                  # an older `nw`: judged by size
+    ({"free_bytes": int(3.4 * GIB), "total_bytes": "big"}, True),
+    ({"free_bytes": int(3.4 * GIB), "total_bytes": 100 * GIB}, True),
+    ({"free_bytes": GIB // 4, "total_bytes": int(7.7 * GIB)}, True),          # under 5 percent
+    ({"total_bytes": int(7.7 * GIB)}, False),                # no free space reported
+])
+def test_worker_drive_is_judged_by_its_size(cfg, info, opens):
+    registry(cfg, worker(info=info, info_at=ts(0)))
+    sample(cfg, 1)
+    assert len(of(cfg, "resource", what="low_disk")) == opens
+
+
+def test_a_worker_period_ends_when_its_small_drives_size_is_reported(cfg):
+    info = {"free_bytes": int(3.4 * GIB)}
+    registry(cfg, worker(info=info, info_at=ts(0)))
+    sample(cfg, 1)
+    registry(cfg, worker(info={**info, "total_bytes": int(7.7 * GIB)}, info_at=ts(2)))
+    sample(cfg, 3)
+    assert [r["end"] for r in of(cfg, "resource", what="low_disk")] == [ts(3)]
 
 
 def test_stale_worker_info_opens_nothing_and_ends_an_open_period(cfg):
