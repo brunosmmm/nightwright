@@ -3,6 +3,7 @@ SPEC-0176 end-to-end harness (temp repo as project, FakeRunner) and SPEC-0209's 
 The fixture repo carries the real linter, schema and TEMPLATE/SCHEMA text, a LEDGER.md and a
 `merge.regenerate` entry, so a written spec is checked by the same tooling as in nightwright itself."""
 import dataclasses
+import hashlib
 import json
 import re
 import shutil
@@ -43,6 +44,27 @@ NUM = {False: 2, True: 101}          # the number nightwright allocates: SPEC-00
 
 # ---- fixtures and builders ---------------------------------------------------------------------
 
+_LEDGERS: dict[str, bytes] = {}     # SPEC-0984: inputs -> generated docs/LEDGER.md, per process
+
+
+def write_fixture_ledger(repo):
+    """Generate the ledger of a repository being prepared, running its linter only for inputs this
+    process has not seen. Not for a run of the linter that a test asserts on."""
+    ledger = repo / "docs" / "LEDGER.md"
+    inputs = sorted(p for p in (repo / "docs" / "specs").rglob("*") if p.is_file())
+    digest = hashlib.sha256()
+    for p in (*inputs, ledger, repo / "tools" / "spec_lint.py"):
+        data = p.read_bytes()
+        digest.update(f"{p.relative_to(repo).as_posix()}\0{len(data)}\0".encode() + data)
+    key = digest.hexdigest()
+    if key in _LEDGERS:
+        ledger.write_bytes(_LEDGERS[key])
+        return
+    subprocess.run([sys.executable, "tools/spec_lint.py", "--write-ledger"], cwd=repo, check=True,
+                   capture_output=True)
+    _LEDGERS[key] = ledger.read_bytes()
+
+
 def make_project(tmp_path, *, regenerate=REGEN, with_epic=False):
     repo = make_repo(tmp_path)
     trivial = repo / "docs/specs/0001-trivial.md"      # SPEC-0707: the real linter runs here
@@ -63,8 +85,7 @@ def make_project(tmp_path, *, regenerate=REGEN, with_epic=False):
     yaml = yaml.replace('setup: ["touch .setup-ran"]',
                         'setup: ["touch .setup-ran", "touch setup-out.txt"]')
     _write(repo, ".nw/project.yaml", yaml)
-    subprocess.run([sys.executable, "tools/spec_lint.py", "--write-ledger"], cwd=repo, check=True,
-                   capture_output=True)
+    write_fixture_ledger(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "spec writer fixture")
     return repo
@@ -179,6 +200,67 @@ class Hooked:
         if self.after:
             self.after(req)
         return out
+
+
+# ---- SPEC-0984: the fixture's ledger is reused ----------------------------------------------------
+
+def test_fixture_ledger_is_generated_once_per_distinct_input(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "_LEDGERS", {})
+    runs, real = [], subprocess.run
+
+    def spy(args, *a, **kw):
+        if "--write-ledger" in args:
+            runs.append(kw["cwd"])
+        return real(args, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    for name in "abc":
+        (tmp_path / name).mkdir()
+    a, b = make_project(tmp_path / "a"), make_project(tmp_path / "b")
+    assert runs == [a]
+    source = (ROOT / "docs/LEDGER.md").read_bytes()
+    reused = (b / "docs/LEDGER.md").read_bytes()
+    assert reused == (a / "docs/LEDGER.md").read_bytes() != source
+    assert _git(b, "status", "--porcelain") == ""
+    (b / "docs/LEDGER.md").write_bytes(source)                 # a fresh run on the same inputs
+    real([sys.executable, "tools/spec_lint.py", "--write-ledger"], cwd=b, check=True,
+         capture_output=True)
+    assert (b / "docs/LEDGER.md").read_bytes() == reused
+
+    c = make_project(tmp_path / "c", with_epic=True)            # more specs
+    assert runs == [a, c] and b"SPEC-0100" in (c / "docs/LEDGER.md").read_bytes()
+
+
+@pytest.mark.parametrize("change", ["spec bytes", "spec name", "ledger", "linter"])
+def test_fixture_ledger_is_generated_again_when_an_input_changes(tmp_path, monkeypatch, change):
+    repo = make_project(tmp_path)
+    monkeypatch.setattr(sys.modules[__name__], "_LEDGERS", {})
+    ledger, spec = repo / "docs/LEDGER.md", repo / "docs/specs/0001-trivial.md"
+    source = (ROOT / "docs/LEDGER.md").read_bytes()
+    runs, real = [], subprocess.run
+
+    def spy(args, *a, **kw):
+        runs.append(args)
+        return real(args, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    ledger.write_bytes(source)
+    write_fixture_ledger(repo)
+    ledger.write_bytes(source)
+    write_fixture_ledger(repo)
+    assert len(runs) == 1
+    ledger.write_bytes(source)
+    if change == "spec bytes":
+        spec.write_text(spec.read_text() + "\nMore.\n")
+    elif change == "spec name":
+        spec.rename(spec.with_name("0001-renamed.md"))
+    elif change == "ledger":
+        ledger.write_bytes(source + b"\nA note outside the generated block.\n")
+    else:
+        linter = repo / "tools/spec_lint.py"
+        linter.write_text(linter.read_text() + "\n# changed\n")
+    write_fixture_ledger(repo)
+    assert len(runs) == 2
 
 
 # ---- AC1: write mode ---------------------------------------------------------------------------
@@ -1262,8 +1344,7 @@ def amend_fx(tmp_path, monkeypatch, entries, *, remainders="None."):
     from test_agentic_e2e import added, write_review
     repo = make_project(tmp_path)
     _write(repo, AMEND_PATH, _spec_md(5, None, status="accepted", remainders=remainders))
-    subprocess.run([sys.executable, "tools/spec_lint.py", "--write-ledger"], cwd=repo, check=True,
-                   capture_output=True)
+    write_fixture_ledger(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "an accepted spec")
     cfg = make_cfg(tmp_path, repo, script(tmp_path, []))

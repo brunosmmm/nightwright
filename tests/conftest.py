@@ -18,6 +18,12 @@ def pytest_configure(config):
         config.pluginmanager.register(tui_budget, "tui_budget")
 
 
+def pytest_ignore_collect(collection_path, config):
+    """SPEC-0984: a run of `-m integration` does not import files that hold no integration test."""
+    import collect_filter
+    return collect_filter.ignores(collection_path, config.option.markexpr)
+
+
 class CodeRepo:
     """A throwaway git repo shaped like a nightwright checkout (SPEC-0231 follower code watch)."""
 

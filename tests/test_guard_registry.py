@@ -1,6 +1,7 @@
 """SPEC-0421: the `tree_guard` registry. A test module that scans the tests or src tree is marked
 `pytestmark = pytest.mark.tree_guard`, so `tools/affected_tests.py --guards` always runs it at the
 loop gate (the close runs whole tiers, SPEC-0714); this test keeps the marks and the detector in agreement."""
+import ast
 import importlib.util
 import tomllib
 from pathlib import Path
@@ -118,3 +119,65 @@ def test_loop_gate_runs_on_a_tool_that_predates_the_flag(tmp_path):
         "sys.exit(0) if '--help' not in sys.argv else print('--guards')\n")
     r = subprocess.run(["sh", "-c", cmd], cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode == 0 and "--guards" in r.stdout, r.stdout + r.stderr
+
+
+# ---- SPEC-0984: what lets `-m integration` skip a file that never names the mark ---------------
+
+def _mark_leaks(tests):
+    """The ways an integration test could reach a test file without the word `integration`, which
+    `tests/collect_filter.py` skips: a helper that applies the mark, or an import of marks or tests
+    from another test module."""
+    out = []
+    for p in sorted(tests.rglob("*.py")):
+        source = p.read_bytes()
+        helper = not p.name.startswith("test_")
+        if not helper and b"integration" in source:
+            continue
+        for n in ast.walk(ast.parse(source)):
+            where = f"{p.relative_to(tests).as_posix()}:{getattr(n, 'lineno', 0)}"
+            if helper and isinstance(n, ast.Attribute):
+                owner = getattr(n.value, "attr", getattr(n.value, "id", ""))
+                if n.attr == "add_marker" or (n.attr, owner) == ("integration", "mark"):
+                    out.append(f"{where}: a helper applies the integration mark")
+            elif (not helper and isinstance(n, ast.ImportFrom)
+                  and (n.module or "").split(".")[-1].startswith("test_")):
+                for name in (x for a in n.names for x in (a.name, a.asname) if x):
+                    if name in ("*", "pytestmark") or name.startswith(("test_", "Test")):
+                        out.append(f"{where}: imports {name} from a test module")
+    return out
+
+
+def test_no_integration_test_can_hide_from_the_collection_filter():
+    assert _mark_leaks(ROOT / "tests") == []
+
+
+@pytest.mark.parametrize("name,source", [
+    ("helper.py", "import pytest\nmarked = pytest.mark.integration\n"),
+    ("helper.py", "from pytest import mark\nmarked = mark.integration\n"),
+    ("conftest.py", "def pytest_collection_modifyitems(items):\n"
+                    "    items[0].add_marker('integration')\n"),
+    ("sub/helper.py", "import pytest\npytestmark = pytest.mark.integration\n"),
+    ("test_star.py", "from test_other import *\n"),
+    ("test_marks.py", "from test_other import pytestmark\n"),
+    ("test_func.py", "from test_other import test_a\n"),
+    ("test_class.py", "from test_other import TestA\n"),
+    ("test_alias.py", "from test_other import helper as test_b\n"),
+    ("test_dotted.py", "def f():\n    from tests.test_other import test_a\n"),
+])
+def test_each_way_around_the_collection_filter_is_reported(tmp_path, name, source):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / name).write_text(source)
+    found = _mark_leaks(tmp_path)
+    assert len(found) == 1 and found[0].startswith(f"{name}:"), found
+
+
+@pytest.mark.parametrize("name,source", [
+    ("helper.py", "import pytest\nmarked = pytest.mark.remote\n"),
+    ("test_names.py", "from test_other import make_repo, _git\n"),
+    ("test_module.py", "import test_other\n"),
+    ("test_lib.py", "from helper import test_a\n"),
+    ("test_named.py", "# integration\nfrom test_other import test_a\n"),
+])
+def test_what_cannot_get_around_the_collection_filter_passes(tmp_path, name, source):
+    (tmp_path / name).write_text(source)
+    assert _mark_leaks(tmp_path) == []

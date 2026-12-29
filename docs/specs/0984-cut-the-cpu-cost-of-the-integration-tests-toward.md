@@ -2,7 +2,7 @@
 id: SPEC-0984
 title: "The integration job collects fewer files and the spec tests stop repeating work"
 short_title: "Less CPU for integration tests"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -119,24 +119,24 @@ saved per close gate, under 10% of 3,121. The rest is under *Split remainders*.
 
 ## Acceptance criteria
 
-- [ ] `pytest --collect-only -q -m integration` (filter on) and
+- [x] `pytest --collect-only -q -m integration` (filter on) and
       `pytest --collect-only -q -m "integration and integration"` (same selection, filter off) list
       identical node ids on the same tree.
-- [ ] With the filter on, the collected total (the second number of `N/M tests collected`) is at
+- [x] With the filter on, the collected total (the second number of `N/M tests collected`) is at
       most 30% of the total with it off, and the median wall time of three collections is at most
       50% of the median with it off, on the same machine.
-- [ ] The filter skips nothing for an empty mark expression or any expression other than
+- [x] The filter skips nothing for an empty mark expression or any expression other than
       `integration`, and nothing that is not a `test_*.py` file under `tests/`.
-- [ ] The tree guard fails for a helper module that applies the `integration` mark and for a test
+- [x] The tree guard fails for a helper module that applies the `integration` mark and for a test
       file without the word that imports marks or tests from another test module, and passes on the
       current tree.
-- [ ] The 20 cases of `test_lint_flags_placeholders_by_status` keep their parameters and
+- [x] The 20 cases of `test_lint_flags_placeholders_by_status` keep their parameters and
       assertions, and their summed call time in a serial run is at most 15% of what it was before,
       on the same machine without a profiler.
-- [ ] Two fixture repositories with identical inputs built in one process start the fixture's
+- [x] Two fixture repositories with identical inputs built in one process start the fixture's
       `spec_lint.py --write-ledger` once, and both hold the same ledger bytes as a fresh run.
       Different inputs start it again.
-- [ ] No test is removed, skipped, deselected or moved to another tier, and no test's assertion,
+- [x] No test is removed, skipped, deselected or moved to another tier, and no test's assertion,
       time budget or timeout is loosened. `.nw/project.yaml` is unchanged.
 
 ## Test plan
@@ -164,6 +164,43 @@ saved per close gate, under 10% of 3,121. The rest is under *Split remainders*.
 - **Regression guard:** the node-id comparison; the project's gates pass;
   `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-29)
+
+Laptop, 8 cpus, other work running, Python 3.15.
+
+**Automated.** `tests/test_collect_filter.py` and `tests/test_guard_registry.py` (41 passed),
+`tests/test_agentic_spec_writer.py` (175 passed), `tests/test_agentic_spec_review.py` with
+`tests/test_agentic_spec_review_loop.py` (156 passed), `tests/test_no_textual_skips.py` (14 passed).
+`python3 tools/test_tiers.py --check` exits 0. The affected tests were left to gating.
+
+**Manual.**
+- Node ids: the sorted lists of the two `--collect-only` commands hold 2,717 ids each and are
+  identical.
+- Collection, three runs each, alternating: filter on 4,467 collected, 2.39 / 2.01 / 3.01 s; filter
+  off 22,903 collected, 7.96 / 8.32 / 9.59 s. The total is 19.5% and the median time 29%.
+- The 20 placeholder lint cases, summed call time: 102.45 s before, 0.21 s after.
+- `tests/test_agentic_spec_writer.py`, `--durations` totals of the 170 tests it had (setup, call and
+  teardown): 98.5 s before, 43.2 s after. The five new tests add 1.5 s. The load was higher during
+  the run after than during the run before.
+
+**By criterion.**
+- AC1: `tests/test_collect_filter.py::test_a_run_collects_fewer_files_and_lists_the_same_tests`,
+  and the manual node-id comparison on the real tree.
+- AC2: the same test (collected total, on a small project); the ratios are the manual measurement.
+- AC3: `tests/test_collect_filter.py::test_other_mark_expressions_skip_nothing`,
+  `::test_marked_files_and_non_test_files_are_kept`,
+  `::test_directories_and_files_outside_the_tests_are_kept`,
+  `::test_the_conftest_hook_gives_the_helpers_answer`.
+- AC4: `tests/test_guard_registry.py::test_no_integration_test_can_hide_from_the_collection_filter`,
+  `::test_each_way_around_the_collection_filter_is_reported`,
+  `::test_what_cannot_get_around_the_collection_filter_passes`.
+- AC5: `tests/test_agentic_spec_review.py::test_lint_flags_placeholders_by_status`; the time is the
+  manual measurement.
+- AC6: `tests/test_agentic_spec_writer.py::test_fixture_ledger_is_generated_once_per_distinct_input`,
+  `::test_fixture_ledger_is_generated_again_when_an_input_changes`.
+- AC7: the diff (no test removed, skipped or moved, assertions unchanged, `.nw/project.yaml`
+  untouched) and the node-id comparison.
+
 ## Rollout / migration
 
 No data moves. The change is in `tests/` only and applies to gates that run a tree holding it. To
@@ -176,11 +213,11 @@ undo the collection filter, remove the hook from `tests/conftest.py`.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass and the manual steps are recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass and the manual steps are recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

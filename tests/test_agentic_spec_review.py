@@ -2,6 +2,7 @@
 spec_reviewer persona/profile defaults, and the linter's placeholder rule."""
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -270,12 +271,13 @@ def test_template_itself_has_placeholders():
                                             ("done", True), ("draft", False),
                                             ("proposed", False)])
 def test_lint_flags_placeholders_by_status(tmp_path, monkeypatch, line, status, flagged):
-    specs = L.load_specs()
-    s = next(x for x in specs if x["id"] == "SPEC-0179")
+    # SPEC-0984: only this spec's problems are looked at, so validate it alone, not the corpus
+    shutil.copy(next(L.SPECS.glob("0179-*.md")), tmp_path)
+    monkeypatch.setattr(L, "SPECS", tmp_path)
+    [s] = L.load_specs()
     s = {**s, "status": status, "text": s["text"] + "\n" + line + "\n",
          "fm": {**s["fm"], "status": status}}
-    others = [x for x in specs if x["id"] != "SPEC-0179"]
-    problems = [p for p in L.validate(others + [s])
+    problems = [p for p in L.validate([s])
                 if p.startswith(s["file"]) and "placeholder" in p]
     assert bool(problems) is flagged, problems
     if flagged:
