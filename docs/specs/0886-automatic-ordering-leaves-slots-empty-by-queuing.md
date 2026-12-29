@@ -1,0 +1,225 @@
+---
+id: SPEC-0886
+title: "Automatic ordering does not leave slots empty for shared files alone"
+short_title: "No empty slots for shared files"
+status: proposed
+owner: user
+created: 2026-12-29
+kind: feature
+source_idea: IDEA-2231
+parent: SPEC-0651
+tags: [agentic, queue, scheduling]
+---
+
+## Context
+
+Measured 2026-12-29 over 72 hours of Meta-Tools (IDEA-2231): waits added by automatic ordering cost
+74 item-hours, 22.5 of them while fewer than 3 items were working, and for about 5 clock hours slots
+were empty with an ordering wait in force. Most of the 41 shared-file waits rest on one file. At
+03:21 one item worked on 4 slots: IDEA-2182, 2209, 2023 and 2027 waited behind IDEA-2154, which
+could not start itself (it needs IDEA-2153).
+
+`ordering._add_wait` (`src/nightwright/agentic/ordering.py:352`) makes the later of two queued items
+wait for the earlier one in slot order, whether or not the earlier one can start. Every shared file
+counts the same, however rarely it conflicts. `nw queue order stats` counts suggestions by rule and
+status only, so nobody sees what the waits cost.
+
+```nw-picture
+part: Queue
+picture: none
+```
+
+## Goals / Non-goals
+
+**Goals**
+- No item waits, for shared files only, on an item that is itself waiting.
+- With an empty slot, a shared-file wait that past campaigns show to be rarely and cheaply needed
+  is not made, and one already made by ordering is removed.
+- `nw queue order stats` shows what ordering waits cost and what they bought.
+
+**Non-goals**
+- Waits a person, steward, conductor or agent set. They are left alone.
+- Waits with another reason: `depends_on`, a `needs` verdict, a file one names and the other adds,
+  split-off parts.
+- Priority rules, and the hub-file rule of SPEC-0759 (a file in more than 3 live campaigns is
+  already ignored).
+- A dashboard view of the new numbers. Time before this is built is not measured afterwards.
+
+## Decision
+
+1. Ordering never makes an item wait, for shared files only, on a held item, and removes its own
+   such waits. The item that can start therefore goes first.
+2. While a slot is empty, ordering weighs a shared-only pair against the project's past campaigns.
+   Where the shared files conflicted rarely and repairs were cheap, both run.
+3. The runner measures ordering waits as they happen, and `nw queue order stats` prints waited
+   hours, empty-slot hours and conflicts avoided.
+
+## Design
+
+### Terms (`agentic/ordering.py`)
+
+- **Own wait:** an `after` entry with `by: ordering` that is not locked (`own_wait`). Only these
+  are ever removed here.
+- **Shared-only pair** (x waits for y): the footprints share a file and no other rule gives a
+  reason: x names no file y adds, `needs[x][y]` is not `yes`, x names no part of y, y is not in x's
+  `depends_on`, and `_incomplete_prereq` does not ask for it.
+- **Held:** y is `PARKED`; or `QUEUED` with a non-empty wait set; or `WAITING`, not able to take a
+  slot now (`slot_item` false) and not resuming into `GATING`.
+- **Open slot for x:** `facts["free_slots"]` is at least the number of campaigns in the set
+  "`slot_item` campaigns plus x". Without the schedule facts there is no open slot.
+
+### Held items
+
+`compute` yields no shared-only `add_wait` on a held y. "Held" is judged against the graph of kept
+edges (`kept`), so a wait added earlier in the same computation makes its holder held: with y, x and
+w queued on one file, x and w both wait for y, and w does not wait for x. A `PARKED` y keeps today's
+notice, which adds no wait.
+
+A held y that becomes free is handled by the existing rule in the next computation: whichever of the
+two is later in slot order waits, or, if one is already running, the other waits for it. No reverse
+wait (held item after startable item) is written ahead of time: admission already starts the free
+one first, and the wait appears once it runs.
+
+### Past conflicts (`agentic/ordering_history.py`, new)
+
+For each `MERGED` campaign of a project, read once and cached in
+`<data>/agentic/ordering_history.json` (a derived cache; a damaged one is rebuilt):
+
+- **files:** the paths changed by its non-merge commits on the base whose subject starts with
+  `nw(<campaign id>)`, without generated files. One `git log` per repo and refresh.
+- **start** and **merged:** its first transition to `IMPLEMENTING` and its transition to `MERGED`.
+- **conflicts:** `(ts, files)` of `rebase_resolved` events and of `finding` events with gate
+  `rebase` and files.
+- **repairs:** `(ts, seconds)` of `conflict_resolver` run ends, and of the time spent parked on
+  `rebase_conflict`.
+
+A **sample** for file F is an ordered pair (A, B) of campaigns merged in the last 60 days where A
+merged while B was in flight and F is the only file both changed. It **conflicted** when B has a
+conflict listing F at or after A's merge. Its repair time is B's repair time from that merge on.
+Per file: `samples`, `conflicts`, `repair_s` (median over the conflicted samples). Per project:
+`typical_s`, the median of `merged - start`, standing for what a wait costs. A campaign with no
+such commit or no `start` is skipped. `ordering_facts.gather` puts this in `facts["history"]`;
+a failure to read it leaves it empty and is added to `problems`.
+
+### Weighing
+
+A shared-only pair is **cheap** when every shared file has at least 10 samples and a conflict rate
+of at most 0.2, and the sum over the shared files of `rate × repair_s` is below `typical_s`. One
+file without enough history makes the pair not cheap. The three numbers are module constants,
+chosen as a cautious start and to be tuned from the stats below.
+
+While x has an open slot and the pair is cheap:
+
+- `_add_wait` yields a notice instead of a wait, for example
+  `x and y run together: runner.py conflicted 1 of 14 times`;
+- an own wait of x on y is removed.
+
+With no open slot nothing changes: a wait then keeps no slot empty. When a slot opens, the own wait
+is weighed and removed.
+
+### Removing and adding again
+
+A held or cheap own wait is removed by a `drop_wait` result marked `own_lapsed`, like
+`_lapsed` (SPEC-0837), so it is applied in `suggest` and `auto` mode. It applies to `QUEUED`
+targets. As in `_drop_wait`, the same edit adds waits for released nodes that are still needed and
+not held. The wait stays when another campaign would lose, through this removal, a node it needs for
+a reason other than shared files.
+
+The change record gets `why: "held"` or `why: "cheap"`. Such a record does not count in the
+reversal check (check 4 of SPEC-0809): the rules above never re-add the wait while its ground holds.
+When ordering adds that wait again, the result id includes the time of the removal, so check 2
+does not block it. An undone or dismissed edit stays blocked (check 3).
+
+### Measuring (`agentic/ordering_store.py`)
+
+`on_tick` measures before its "nothing changed" return, under the same non-blocking lock.
+`ordering.json` gets `measure`; a record without it reads as empty. It holds the last tick time, the
+own waits now in force on `QUEUED` campaigns (`campaign`, `ref`, `project`, shared files, rate) and
+totals per project and day. Each tick adds the time since the last one, at most 300 seconds:
+
+- `waited_s`: once per campaign held by at least one own wait, and by no other wait;
+- `empty_s`: the same, while a slot is empty (`free_slots` above the number of `slot_item`
+  campaigns); counted campaigns are at most the empty slots;
+- `empty_clock_s`: once per tick with a non-zero `empty_s`.
+
+Nothing is added while the queue admits nothing (paused or usage limit). When an own shared-only
+wait ends because the waited campaign merged, `avoided` grows by the highest conflict rate of its
+files, and `unrated` by 1 instead when no file has 10 samples.
+
+Each pair let run together because it is cheap is recorded once under `measure.together`, with its
+files. A measurement failure is journaled and costs the tick nothing.
+
+### Stats (`agentic/ordering_store.py`, `agentic/cli_ordering.py`)
+
+`nw queue order stats [--project P] [--days N] [--json]` (default 7 days) keeps today's lines and
+adds `waited_h`, `empty_slot_h`, `empty_clock_h`, `conflicts_avoided` (expected, from past rates),
+`unrated_waits`, `run_together`, and of those pairs `together_conflicted` and `repair_h`, read from
+the history cache. `--json` puts them under `measured`. With no data they are 0.
+
+## Alternatives considered
+
+- **Also writing the reverse wait** (the held item after the startable one): a held item would
+  collect a wait for each new startable item and could starve.
+- **Never waiting on a named list of files** (`runner.py`, `app.css`, `config.py`): goes stale and
+  ignores what actually conflicted.
+- **Skipping cheap waits also with no empty slot:** changes nothing about slot use and goes beyond
+  the idea.
+
+## Acceptance criteria
+
+- [ ] Of two queued items sharing files where the earlier one in slot order has an unmet wait, the
+      later one gets no wait on it and can be admitted.
+- [ ] No shared-only wait is added on a held item (queued with a wait, parked, or waiting), also
+      when it became held earlier in the same computation.
+- [ ] An own shared-only wait on a held item is removed by the tick in `suggest` and `auto` mode,
+      and the replayed case of four items behind a blocked one leaves a startable item with no wait.
+- [ ] After a held or cheap removal, ordering adds the wait again once its ground is gone.
+- [ ] A wait set by a person, steward, conductor or agent, and a wait with another reason, is
+      unchanged by both rules.
+- [ ] A removal or addition that was undone or dismissed is not made again.
+- [ ] The history counts samples, conflicts and repair time as defined, from a temporary repo and
+      ledgers.
+- [ ] With an open slot a cheap pair gets a notice and no wait, and its own wait is removed; with
+      no open slot, too few samples, a rate above 0.2 or too costly repairs, the wait stands.
+- [ ] `nw queue order stats` prints the waited, empty-slot and empty-clock hours, the expected
+      conflicts avoided and the run-together counts, per project and `--days`, also as JSON.
+- [ ] A failure in history or measurement leaves ordering and the tick working.
+
+## Test plan
+
+- **Automated tests**, each new file with `pytestmark = pytest.mark.fast`:
+  - `tests/test_order_held.py`: held states, same-computation chains, removal in both modes,
+    re-adding, undone and locked waits, other reasons, and the 03:21 case (four items behind one
+    that needs an unbuilt item).
+  - `tests/test_order_history.py`: history from a temporary repo and ledgers, the cache, the
+    60-day window, the cheap rule at each limit, open slot and full slots.
+  - `tests/test_order_measure.py`: tick accounting with a fake clock, the 300-second cap, paused
+    queue, avoided and unrated counts, `stats` text and JSON, damaged cache.
+  - `python3 tools/test_tiers.py --check` exits 0.
+- **Regression guard:** `tests/test_order_suggestions.py`, `tests/test_order_auto.py`,
+  `tests/test_order_drop_wait.py`, `tests/test_order_drop_wait_integration.py`,
+  `tests/test_order_wait_loop_integration.py` and `tests/test_order_priority.py` pass. A test there
+  that expects a shared-file wait on a held item is updated to the new rule.
+- **Manual verification:** none; the tests drive the tick and the command.
+
+## Rollout / migration
+
+Takes effect when the runner restarts on the new code. Existing own waits are judged on the first
+tick. Old `ordering.json` records read as before. The history cache is built on the first
+computation.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
