@@ -229,7 +229,9 @@ def parse_line(line: bytes, mtime: float) -> list[dict]:
         windows = {name: info} if isinstance(name, str) else {}
     over = info.get("isUsingOverage") is True \
         or str(info.get("overageStatus") or "").startswith("allowed")
-    out = []
+    out, when = [], mtime if at is None else at
+    missing = [name for name in WINDOWS if name not in windows] \
+        if windows is info.get("unifiedWindows") else []
     for name in WINDOWS:
         window = windows.get(name)
         if not isinstance(window, dict):
@@ -241,8 +243,16 @@ def parse_line(line: bytes, mtime: float) -> list[dict]:
         if percent is None or reset is None or not 0 < reset < 1e11:
             continue
         out.append({"window": name, "percent": percent, "reset_at": reset, "status": status,
-                    "at": mtime if at is None else at, "overage": over})
+                    "at": when, "overage": over})
+    if out:                                     # SPEC-0911: a report names every running window
+        out += [{"window": name, "gone": True, "at": when} for name in missing]
     return out
+
+
+def _gone(rec: dict) -> bool:
+    """A later report no longer named this window (SPEC-0911): its level is out of date."""
+    gone = _number(rec.get("gone_at"))
+    return gone is not None and gone > (_number(rec.get("reported_at")) or 0)
 
 
 def _apply(levels: dict, backend: str, report: dict) -> dict | None:
@@ -250,19 +260,26 @@ def _apply(levels: dict, backend: str, report: dict) -> dict | None:
     a reset time starts again after `KEEP_S` without a report. Returns the record of the window
     it took the place of."""
     key = f"{backend}:{report['window']}"
-    old, at, reset = levels.get(key), report["at"], report["reset_at"]
+    old, at = levels.get(key), report["at"]
+    if report.get("gone"):                      # SPEC-0911: kept, but not current from `at` on
+        if old is not None and at > old.get("reported_at", 0):
+            levels[key] = {**old, "gone_at": max(at, old.get("gone_at") or 0)}
+        return
+    reset = report["reset_at"]
     percent = report["percent"]
     latest = {"percent": percent, "status": report["status"], "reported_at": at,
               "overage": report["overage"]}
     if old is not None and report.get("computed") and _number(old.get("reset_at")) is not None \
             and abs(old["reset_at"] - reset) <= SAME_RESET_S:
         reset = old["reset_at"]
-    if old is None or old.get("reset_at") != reset \
+    if old is None or old.get("reset_at") != reset or (_gone(old) and at > old["gone_at"]) \
             or (reset is None and at - old.get("reported_at", 0) >= KEEP_S):
         if old is not None and at < old.get("reported_at", 0):
             return                              # an older window, read late
         levels[key] = {**latest, "reset_at": reset, "first_at": at, "first_percent": percent,
                        "points": [] if percent is None else [[at, percent]]}
+        if old is not None and _gone(old):      # a report from before it was gone, read late
+            levels[key]["gone_at"] = old["gone_at"]
         return old
     if reset is None and old.get("reported_at", 0) - at >= KEEP_S:
         return                                  # a run of the level before this one, read late
@@ -400,14 +417,14 @@ def _valid(rec: dict) -> bool:
 
 def records(cfg, now=None) -> list[tuple[str, str, dict]]:
     """`(backend, window, record)` of every kept level, in the order they are shown. Skipped: a
-    record that cannot be read or holds a number no date can be made of, and one without a reset
-    time whose latest report is `KEEP_S` old."""
+    record that cannot be read or holds a number no date can be made of, one without a reset
+    time whose latest report is `KEEP_S` old, and one a later report no longer named."""
     now_e = (now or dt.datetime.now().astimezone()).timestamp()
     out = []
     for key, rec in load(cfg)["levels"].items():
         backend, _, window = key.rpartition(":")
         if backend and (window in LIMIT_NAMES or _minutes(window) is not None) \
-                and isinstance(rec, dict) and _valid(rec) \
+                and isinstance(rec, dict) and _valid(rec) and not _gone(rec) \
                 and (rec["reset_at"] is not None or now_e - rec["reported_at"] < KEEP_S):
             out.append((backend, window, rec))
     return sorted(out, key=_order)

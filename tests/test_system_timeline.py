@@ -1138,6 +1138,17 @@ def test_a_new_window_ends_the_old_usage_record(cfg):
         ["5-hour limit", "weekly limit"]
 
 
+def test_a_usage_record_ends_when_reports_no_longer_name_its_window(cfg):
+    _levels(cfg, 97.0, reset=300)
+    ST.sync(cfg, now=at(10))
+    doc = UV.load(cfg)
+    doc["levels"]["claude:five_hour"]["gone_at"] = at(12).timestamp()
+    UV.levels_path(cfg).write_text(json.dumps(doc))
+    ST.sync(cfg, now=at(20))
+    [rec] = _usage(cfg)
+    assert rec["end"] == ST._iso(at(12))
+
+
 def test_usage_records_explain_no_wait_and_other_records_have_no_level(cfg):
     _levels(cfg, 100, reset=300)
     campaign(cfg, "c1", "P", (0, "usage_limit", "claude"))

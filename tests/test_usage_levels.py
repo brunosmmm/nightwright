@@ -138,6 +138,39 @@ def test_a_new_reset_time_starts_a_new_window_and_an_older_one_is_ignored(cfg, t
     assert got["points"] == [[at(2, 30), 2]]
 
 
+# ---- a window a later report no longer names (SPEC-0911) ---------------------------------------
+
+def test_a_window_no_longer_named_is_not_current(cfg, tmp_path):
+    note(cfg, tmp_path, event(at(1, 0), 0.97, 0.50), event(at(1, 10), None, 0.0))
+    assert list(entries(cfg)) == ["seven_day"]
+    note(cfg, tmp_path, event(at(1, 5), 0.97, 0.50), name="002-late")           # read late
+    note(cfg, tmp_path, event(at(1, 6), 0.98, reset5=at(3, 0)), name="003-late")
+    assert list(entries(cfg)) == ["seven_day"]
+
+
+def test_a_window_named_again_starts_anew(cfg, tmp_path):
+    note(cfg, tmp_path, event(at(1, 0), 0.97, 0.50), event(at(1, 10), None, 0.0),
+         event(at(1, 20), 0.03, 0.01))
+    rec = levels(cfg)["claude:five_hour"]
+    assert (rec["percent"], rec["first_at"], rec["points"]) == (3.0, at(1, 20), [[at(1, 20), 3.0]])
+    assert entries(cfg)["five_hour"]["percent"] == 3.0
+
+
+def test_an_older_report_without_the_window_changes_nothing(cfg, tmp_path):
+    note(cfg, tmp_path, event(at(1, 0), 0.40, 0.50))
+    note(cfg, tmp_path, event(at(0, 50), None, 0.49), name="002-late")
+    note(cfg, tmp_path, event(at(1, 10)), name="003-names-none")
+    assert set(entries(cfg)) == {"five_hour", "seven_day"}
+
+
+def test_a_report_of_one_limit_only_says_nothing_about_the_other(cfg, tmp_path):
+    row = {"type": "rate_limit_event", "written_at": "2026-12-29T06:10:00.000Z",
+           "rate_limit_info": {"status": "allowed", "resetsAt": RESET7, "utilization": 0.5,
+                               "rateLimitType": "seven_day"}}
+    note(cfg, tmp_path, event(at(1, 0), 0.40, 0.50), json.dumps(row) + "\n")
+    assert set(entries(cfg)) == {"five_hour", "seven_day"}
+
+
 def test_points_older_than_a_day_are_dropped(cfg, tmp_path):
     note(cfg, tmp_path, event(at(1, 0, day=27), seven=0.1), event(at(1, 0), seven=0.2))
     assert levels(cfg)["claude:seven_day"]["points"] == [[at(1, 0), 20]]

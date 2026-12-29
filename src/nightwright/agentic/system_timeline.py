@@ -372,13 +372,15 @@ def _usage_levels(cfg, sync: _Sync, now: dt.datetime) -> None:
             continue
         key, _, mark = str(rec["id"]).rpartition(":")
         newer = seen.get(key)
+        kept = levels.get(key.removeprefix("usage:"))
         reset = None if mark.startswith("first-") else int(mark)
         if reset is not None and reset <= now_e:
             sync.end(rec, at(reset))
         elif newer and newer[0] != rec["id"]:
             sync.end(rec, newer[1])
+        elif not newer and isinstance(kept, dict) and UV._gone(kept):       # SPEC-0911
+            sync.end(rec, at(kept["gone_at"]))
         elif reset is None and not newer:
-            kept = levels.get(key.removeprefix("usage:"))
             last = kept.get("reported_at") if isinstance(kept, dict) else None
             if isinstance(last, (int, float)) and last + UV.KEEP_S <= now_e:
                 sync.end(rec, at(last + UV.KEEP_S))
