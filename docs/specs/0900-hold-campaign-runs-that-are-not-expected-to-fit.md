@@ -255,11 +255,16 @@ A failure of the forecast is journalled and the step is not held by it.
   regression guards `tests/test_usage_limits.py`, `tests/test_usage_limit_waits.py`,
   `tests/test_campaign_limit.py`: 745 passed. After the last additions `tests/test_usage_forecast.py`
   alone: 75 passed.
-- Final tree: `tests/test_usage_forecast.py`, `tests/test_remote_persona_limits.py` (changed),
+- Then: `tests/test_usage_forecast.py`, `tests/test_remote_persona_limits.py`,
   `tests/test_park_judge.py`, `tests/test_waits_tick_integration.py`, `tests/test_usage_levels.py`: 307 passed.
 - After the map label was shortened: `tests/test_dashboard_layout.py` and `tests/test_system_map.py` on a
   worker (`nw gate test`): 305 passed, none skipped. With the error and boundary tests added,
   `tests/test_usage_forecast.py` and `tests/test_system_map.py`: 254 passed.
+- After review round 2: `tests/test_usage_forecast.py`, `tests/test_system_timeline.py`,
+  `tests/test_usage_levels.py`: 204 passed; `tests/test_remote_persona_limits.py` (back to its base version):
+  90 passed; the split modules `tests/test_usage_forecast.py` and `tests/test_usage_forecast_integration.py`:
+  91 passed; `tests/test_dashboard_layout.py` and `tests/test_system_map.py` on a worker: 305 passed, none
+  skipped.
 - `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py` pass.
 - The affected tests are left to gating.
 - Manual: the estimate over 4,868 `run.json` files of the last week gave 80th percentile costs of $1.52 for
@@ -278,14 +283,17 @@ Criteria (`tests/test_usage_forecast.py` unless another file is named):
   `test_use_after_a_near_reset_does_not_count`, `test_live_runs_count_spec_reviews_included`,
   `test_admitted_steps_count_until_given_back`
 - AC5: `test_the_tick_gives_the_room_to_the_earlier_campaign`,
-  `test_a_later_smaller_step_starts_when_an_earlier_one_is_held`
+  `test_a_later_smaller_step_starts_when_an_earlier_one_is_held`, `test_the_earlier_park_judge_is_asked_first`
 - AC6: `test_a_fan_out_is_trimmed_in_profile_order`, `test_a_held_reviewer_runs_later_without_a_retry`,
-  `test_an_adopted_fan_out_keeps_the_members_the_forecast_held`, `test_why_an_adopted_fan_out_was_held`
+  `test_an_adopted_fan_out_keeps_what_its_run_start_records`,
+  `tests/test_usage_forecast_integration.py::test_a_restarted_runner_knows_what_the_forecast_held`,
+  `tests/test_usage_forecast_integration.py::test_a_trimmed_fan_out_charges_no_retry_for_a_usage_limit`
 - AC7: `test_the_spec_review_is_held_by_the_same_rule`, `test_the_park_judge_is_held`
 - AC8: `test_nothing_is_held_when_off`, `test_the_config_key`
 - AC9: `test_the_probe`
 - AC10: `test_held_by`, `test_the_tick_gives_the_room_to_the_earlier_campaign`
 - AC11: `test_one_period_per_stretch_of_holding`,
+  `tests/test_system_timeline.py::test_each_backend_and_window_has_its_own_held_period_and_an_ended_one_keeps_its_end`,
   `tests/test_system_timeline.py::test_held_periods_are_recorded_end_after_a_stopped_runner_and_carry_their_cost`
 - AC12: `test_the_view_says_how_many_steps_are_held_while_a_period_is_current`, `test_queue_list_says_it`
 
@@ -298,10 +306,17 @@ Built to the Design, with these points:
 - `persona_gate.live_runs` is the listing; `live_persona_runs` counts it without the spec reviews.
 - A step held before its run is prepared (the local backend check, the spec review's precheck) also gives its
   cap units and points back.
-- `tests/test_remote_persona_limits.py` asserted that an adopted fan-out holds nothing without a cap. The usage
-  hold is on by default now, so it asserts the held member, and nothing with `agentic.usage_hold: false`.
-- The map's label for `Launcher` to `Usage levels` is `asks`, not `asks and records`: the longer one covered
-  `Remote runs`'s `hands reports` on the drawn map at 960 px (`tests/test_dashboard_layout.py`).
+- A reviewer fan-out's `run.start` records in `step` what the gate held of it (`held`, `held_why`), and
+  adoption reads that: the holds file is rewritten by the next tick, so it cannot say this after a restart.
+  `queue._adopted_held` therefore does not depend on the usage hold being on, as the Design had it. A
+  `run.start` without the record (written before this spec) is worked out as before, under `max_personas`.
+  A reviewer the gate did not hold is no longer exempt from a retry after a restart under `max_personas`.
+- In a trimmed fan-out, a reviewer whose run was cut by a usage limit uses no retry and cannot park the
+  campaign; the usage pause is set and it runs again.
+- The restart and usage-limit tick tests are in `tests/test_usage_forecast_integration.py` (`integration`):
+  in the fast module they took it past the 20 s of the tier taxonomy.
+- The map's label for `Launcher` to `Usage levels` is `hands, asks`, not `asks and records`: the longer one
+  covered `Remote runs`'s `hands reports` on the drawn map at 960 px (`tests/test_dashboard_layout.py`).
 
 ## Rollout / migration
 

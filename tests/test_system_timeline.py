@@ -1204,3 +1204,15 @@ def test_held_periods_are_recorded_end_after_a_stopped_runner_and_carry_their_co
     [period] = [p for p in ST.report(cfg, since=at(0), until=at(20), now=at(20))["periods"]
                 if p["what"] == "held"]
     assert period["cost_h"] == pytest.approx(0.05)
+
+
+def test_each_backend_and_window_has_its_own_held_period_and_an_ended_one_keeps_its_end(cfg):
+    """SPEC-0900"""
+    from nightwright.agentic import usage_forecast as UF
+    UF.note_holds(cfg, {("claude", "five_hour"): {"c1"}, ("claude", "seven_day"): {"c2"}},
+                  at(0).timestamp())
+    UF.note_holds(cfg, {("claude", "seven_day"): {"c2"}}, at(3).timestamp())
+    ST.sync(cfg, now=at(4))
+    ST.sync(cfg, now=at(5))                        # a later sync leaves the open one open
+    assert sorted((r["why"], r["end"]) for r in of(cfg, "usage", what="held")) \
+        == [("5-hour limit", ts(3)), ("weekly limit", None)]

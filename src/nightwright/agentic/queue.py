@@ -62,7 +62,6 @@ from . import cadence as CAD
 from . import close as CL
 from . import collator as CO
 from . import sessions as SS
-from . import usage_forecast as UF
 from . import usage_limits as UL
 from . import cost_policy as CP
 from . import decisions as DEC
@@ -3774,7 +3773,12 @@ def _prepare_run(ctx: _Ctx, state: dict, persona: str, step: Step | None = None)
             # SPEC-0225: what adoption needs to rebuild the step and its snapshot
             "state": state.get("state"),
             "step": {"kind": step.kind if step else _KIND_OF_PERSONA.get(persona, "implement"),
-                     "personas": list(step.personas) if step else []},
+                     "personas": list(step.personas) if step else [],
+                     # SPEC-0900: what the gate held of a reviewer fan-out, for adoption
+                     **({"held": list(step.held), "held_why": step.held_why}
+                        if step and step.kind == "review"
+                        and not {"review_triager", PK.MARSHAL, CO.NAME} & set(step.personas)
+                        else {})},
             "profile": req.profile,                                    # SPEC-0238
             **({"tier": req.tier} if req.tier else {}),                # SPEC-0553
             **({"effort_clamped_from": req.effort_clamped_from}        # SPEC-0557
@@ -7182,7 +7186,14 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
         # uses one retry, as in a full pass, and one already out of retries parks
         # review_escalated, as `decide_reviews` would.
         valid = _valid_verdicts(state, profile)
-        failed = [r.step.persona for r in res.reviews if r.step.persona not in valid]
+        # SPEC-0900: one the usage limit cut uses no retry (SPEC-0756), it just runs again
+        walled = {r.step.persona: r.run_result for r in res.reviews
+                  if r.step.persona not in valid and r.run_result is not None
+                  and PG.is_usage_exhausted(r.run_result)}
+        for rr in walled.values():
+            _usage_paused(cfg, rr)
+        failed = [r.step.persona for r in res.reviews
+                  if r.step.persona not in valid and r.step.persona not in walled]
         out = tuple(p for p in failed
                     if _retries_used(counters, p, len(reviewers)) >= REVIEW_RETRY_MAX)
         if out:
@@ -9925,12 +9936,15 @@ def _close_stale(cfg, cid: str, ev: dict, ctx: _Ctx) -> str:
     return f"stale_{label}"
 
 
-def _adopted_held(ctx: _Ctx, snap: dict, personas: tuple) -> tuple:
-    """SPEC-0345: the reviewers an adopted fan-out's members leave out while `max_personas` is
-    set or the usage hold is on (the gate trimmed it): pending reviewers without a valid verdict. They were held, not
-    failed, so applying the adopted members charges them no retry. () without either."""
-    if (PG.max_personas(ctx.cfg) is None and not UF.hold_on(ctx.cfg)) \
-            or "review_triager" in personas \
+def _adopted_held(ctx: _Ctx, snap: dict, personas: tuple, record: dict | None = None) -> tuple:
+    """SPEC-0345 / SPEC-0900: the reviewers the gate held when it started an adopted fan-out:
+    the `held` of `record`, the `step` of the members' `run.start`. They were held, not failed,
+    so applying the adopted members charges them no retry. A `record` without `held` was written
+    before SPEC-0900, when only `max_personas` held: then the pending reviewers without a valid
+    verdict, while it is set."""
+    if record and "held" in record:
+        return tuple(p for p in record["held"] if p not in personas)
+    if PG.max_personas(ctx.cfg) is None or "review_triager" in personas \
             or PK.MARSHAL in personas or CO.NAME in personas:
         return ()
     try:
@@ -9939,15 +9953,6 @@ def _adopted_held(ctx: _Ctx, snap: dict, personas: tuple) -> tuple:
         return ()
     valid = _valid_verdicts(snap, prof)
     return tuple(p for p in reviewers_of(prof) if p not in personas and p not in valid)
-
-
-def _adopted_why(cfg, cid: str) -> str:
-    """SPEC-0900: what held an adopted fan-out: the forecast, unless a cap is set and the last
-    tick's holds do not name the forecast."""
-    entry = PG.read_holds(cfg).get(cid) or {}
-    if PG.max_personas(cfg) is None or entry.get("held_by") == "usage_forecast":
-        return "usage_forecast"
-    return "persona_cap"
 
 
 def _adopt(cfg, ctx: _Ctx, pool: StepPool, report: TickReport) -> None:
@@ -10011,10 +10016,11 @@ def _adopt(cfg, ctx: _Ctx, pool: StepPool, report: TickReport) -> None:
         group = None
         if cls and cls[0] == "review":
             personas = tuple(e["persona"] for e in members)
+            record = members[0].get("step") or {}
             group = fl.group = _ReviewGroup(snap, Step(
                 "review", persona=personas[0], personas=personas,
-                held=_adopted_held(ctx, snap, personas),
-                held_why=_adopted_why(cfg, cid)))
+                held=_adopted_held(ctx, snap, personas, record),
+                held_why=record.get("held_why") or "persona_cap"))
         for ev in members:
             rid, persona = ev["run_id"], ev["persona"]
             rd = store.runs_dir(cfg, cid) / rid

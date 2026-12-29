@@ -15,6 +15,7 @@ from test_park_judge import Runner, world  # noqa: F401
 from test_usage_levels import event, run_dir
 from waits import join
 
+from nightwright.agentic import park_judge as PJ
 from nightwright.agentic import persona_gate as PG
 from nightwright.agentic import queue as Q
 from nightwright.agentic import remote_personas as RPS
@@ -511,13 +512,14 @@ def test_a_held_reviewer_runs_later_without_a_retry(e2e):
     assert not st["counters"].get("review_retries_by_persona")
 
 
-def test_an_adopted_fan_out_keeps_the_members_the_forecast_held(e2e):
+def test_an_adopted_fan_out_keeps_what_its_run_start_records(e2e):
     cfg, cid, repo, runner = e2e({})
     ctx, st = Q._Ctx(cfg), S.read_state(cfg, cid)
-    assert Q._adopted_held(ctx, st, (A,)) == (B,)               # the hold is on by default
-    cfg["agentic"]["usage_hold"] = False
-    assert Q._adopted_held(Q._Ctx(cfg), st, (A,)) == ()
-
+    assert Q._adopted_held(ctx, st, (A,), {"held": [B]}) == (B,)
+    assert Q._adopted_held(ctx, st, (A,), {}) == ()                     # no record, no cap
+    cfg["agentic"]["workers"] = {"max_personas": 1}
+    assert Q._adopted_held(Q._Ctx(cfg), st, (A,), {"held": []}) == ()   # nothing was held
+    assert Q._adopted_held(Q._Ctx(cfg), st, (A,), {}) == (B,)           # a run.start from before
 
 @pytest.mark.parametrize("read", ["note_run", "follow"])
 def test_a_window_ending_in_a_stream_teaches_the_rate(cfg, tmp_path, read):
@@ -570,16 +572,6 @@ def test_a_step_held_before_prepare_gives_its_points_back(cfg, monkeypatch):
     monkeypatch.setattr(PG.Gate, "backend_fault", lambda self, *a, **k: "down")
     assert Q._hold_local_backend_before_prepare(gate, campaign("c1"), "implementer", step())
     assert gate._fit_arg.admitted == {}
-
-
-def test_why_an_adopted_fan_out_was_held(cfg):
-    assert Q._adopted_why(cfg, "c1") == "usage_forecast"
-    cfg["agentic"]["workers"] = {"max_personas": 1}
-    assert Q._adopted_why(cfg, "c1") == "persona_cap"
-    level(cfg, 99)
-    cfg["agentic"]["workers"] = {"max_personas": 5}
-    held_tick(cfg, time.time(), "c1")
-    assert Q._adopted_why(cfg, "c1") == "usage_forecast"
 
 
 @pytest.mark.parametrize("stopped_by", ["precheck", "backend"])
@@ -648,3 +640,44 @@ def test_a_failing_observation_or_period_write_is_journalled(cfg, monkeypatch, c
         monkeypatch.setattr(UV, "_save", lambda *a: 1 / 0)
         UF.note_holds(cfg, {("claude", FIVE): {"c1"}}, NOW)
     assert "usage_levels_failed" in journal_kinds(cfg)
+
+
+@pytest.mark.parametrize("priorities,first", [((3, 1), "c-new"), ((3, 3), "c-old")])
+def test_the_earlier_park_judge_is_asked_first(e2e, monkeypatch, priorities, first):
+    cfg, cid, repo, runner = e2e({})
+    base = S.read_state(cfg, cid)
+    base.pop("base_update", None)
+    S.write_state(cfg, cid, {**base, "state": "ABANDONED"})
+    park = {"reason": "spec_status", "resume_to": "CLOSING", "detail": "x"}
+    for name, created, prio in (("c-old", "2026-01-01T00:00:00+00:00", priorities[0]),
+                                ("c-new", "2026-02-01T00:00:00+00:00", priorities[1])):
+        S.campaign_dir(cfg, name).mkdir(parents=True)
+        S.write_state(cfg, name, {**base, "id": name, "state": "PARKED", "park": park,
+                                  "created_at": created, "priority": prio})
+    level(cfg, 98)                                              # room for one judge
+    asked = []
+    monkeypatch.setattr(PJ, "due", lambda *a: "spec_status")
+    monkeypatch.setattr(PJ, "new_record", lambda *a: {})
+    monkeypatch.setattr(Q, "_prepare_run",
+                        lambda ctx, st, *a, **k: (asked.append(st["id"]), None, 0.0))
+    monkeypatch.setattr(Q, "_submit", lambda *a: None)
+    Q.tick(cfg, pool=Q.StepPool(), runner=runner)
+    assert asked == [first]
+
+
+@pytest.mark.parametrize("last,want", [(20.0, [0.5]), (19.9, [])])
+def test_the_weekly_rise_an_observation_needs(cfg, last, want):
+    line(cfg, cost=20, backend="claude", at=1500)
+    old = {"first_percent": 10.0, "percent": last, "first_at": 1000, "reported_at": 2000}
+    doc = {"rates": {}}
+    UF.observe(cfg, doc, [("claude", WEEK, old)])
+    assert doc["rates"].get(f"claude:{WEEK}", []) == want
+
+
+def test_the_slot_reservations_of_reviewers_the_forecast_held_are_released(cfg, monkeypatch):
+    released = []
+    monkeypatch.setattr(PG.Gate, "release_campaign_reservations",
+                        lambda self, cid, personas=(): released.append((cid, tuple(personas))))
+    level(cfg, 97)
+    admit(cfg, s=Q.Step("review", persona=R1, personas=(R1, R2, R3)))
+    assert released == [("c1", (R3,))]
