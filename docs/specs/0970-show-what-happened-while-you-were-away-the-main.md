@@ -2,10 +2,11 @@
 id: SPEC-0970
 title: "Tell from nw's records what went wrong while you were away"
 short_title: "What went wrong, from nw's records"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2341
 parent: none
 depends_on: [SPEC-0965]
