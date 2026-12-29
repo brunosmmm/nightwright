@@ -188,6 +188,7 @@ RUNNER_KINDS = {"start": ("pid", "argv", "interval_s"),
                 "stop": ("ticks", "reason"),
                 "crash": ("ticks", "error"),
                 "heartbeat_error": ("error",),
+                "system_timeline_failed": ("error",),                        # SPEC-0880
                 "config_reloaded": ("scope", "path", "changed"),
                 "config_load_failed": ("scope", "path", "error"),
                 "reexec_deferred": ("reason", "to_sha"),

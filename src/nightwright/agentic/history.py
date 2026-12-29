@@ -291,18 +291,27 @@ def _gate_wait_intervals(events, visits):
 class RunnerDowns:
     """`runner_downs` over a journal that is read as it grows (SPEC-0705)."""
 
-    def __init__(self):
+    def __init__(self, state: dict | None = None):
+        """`state` is what `state()` returned, to go on where that reader stopped (SPEC-0880)."""
+        state = state or {}
         self.gaps: list = []
         self._out: list = []
-        self._down, self._how = None, (None, None)
-        self._last, self._started, self._line = None, False, 0
+        self._down, self._how = _parse_ts(state.get("down")), tuple(state.get("how") or (None, None))
+        self._last, self._started = _parse_ts(state.get("last")), bool(state.get("started"))
+        self._line = 0
+
+    def state(self) -> dict:
+        return {"down": self._down and self._down.isoformat(), "how": list(self._how),
+                "last": self._last and self._last.isoformat(), "started": self._started}
 
     def skip(self) -> None:
         """Count a row that the next one makes irrelevant."""
         self._line += 1
 
-    def feed(self, row, stamp) -> None:
+    def feed(self, row, stamp) -> bool | None:
+        """True when this `start` follows a silent restart."""
         self._line += 1
+        silent = False
         if not stamp:
             self.gaps.append(f"runner.jsonl: line {self._line} timestamp malformed")
             return
@@ -315,9 +324,11 @@ class RunnerDowns:
                 self._out.append((self._down, stamp, *self._how))
             elif self._started and self._last is not None and stamp > self._last:
                 self._out.append((self._last, stamp, None, None))
+                silent = True
             self._started = True
             self._down = None
         self._last = stamp
+        return silent
 
     def result(self) -> list:
         return self._out + ([(self._down, None, *self._how)] if self._down is not None else [])

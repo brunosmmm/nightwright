@@ -574,11 +574,12 @@ def test_own_map_loads_and_holds_the_named_parts():
     inner = ["Prompt builder", "Launcher", "Remote runs", "Sessions", "Run wrapper",
              "Private /tmp", "Run folder"]
     assert set(by_name) == {*main, *outside, *inner, "Dependency cache", "Work suggestions",
-                            "Post-merge checks", "Remote git"}
+                            "Post-merge checks", "Remote git", "System timeline"}
     assert by_name["Remote git"]["in"] == "Merging"
     assert by_name["Work suggestions"]["in"] == "Queue"
     assert by_name["Post-merge checks"]["in"] == "Queue"
     assert by_name["Dependency cache"]["in"] == "Tests"
+    assert by_name["System timeline"]["in"] == "History"
     for name in main:
         assert by_name[name]["kind"] == "part" and by_name[name]["in"] is None, name
     for name in outside:
@@ -912,8 +913,8 @@ def test_the_repositorys_own_list_of_records():
     assert found["problems"] == []
     data = found["records"]
     assert [r["name"] for r in data["records"]] == [
-        "Idea", "Spec", "Queue item", "Question", "Agent run", "Usage limit", "Step",
-        "Test result", "Main check", "Refused sign-in", "Phone subscription", "Phone channel", "Phone answer code",
+        "Idea", "Spec", "Queue item", "Question", "Agent run", "Usage limit", "System period",
+        "Step", "Test result", "Main check", "Refused sign-in", "Phone subscription", "Phone channel", "Phone answer code",
         "Event", "Skill load note", "Work suggestion"]
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
@@ -927,6 +928,8 @@ def test_the_repositorys_own_list_of_records():
                                                "cost"]),
         "Usage limit": ("usage limits file", ["backend and kind", "start and end", "reset time",
                                               "runs cut and when work resumed"]),
+        "System period": ("system timeline file", ["what and why", "start and end",
+                                                   "machine, backend or project"]),
         "Step": ("the item's ledger", ["what happened", "when, and by whom"]),
         "Test result": ("in the item's folder", ["command", "passed or failed"]),
         "Main check": ("project folder", ["commit that passed", "when"]),
@@ -945,6 +948,7 @@ def test_the_repositorys_own_list_of_records():
         ["Idea", "Spec", "becomes"], ["Spec", "Queue item", "is built by"],
         ["Queue item", "Question", "may ask many"], ["Queue item", "Agent run", "has many"],
         ["Queue item", "Step", "has many"], ["Usage limit", "Agent run", "cut"],
+        ["Usage limit", "System period", "is shown as"],
         ["Queue item", "Test result", "has many"],
         ["Queue item", "Main check", "may leave"],
         ["Step", "Event", "some become"], ["Idea", "Work suggestion", "may be offered as"],
@@ -953,7 +957,8 @@ def test_the_repositorys_own_list_of_records():
                             ["Question", "Agent run", "Step", "Test result"],
                             ["Main check", "Refused sign-in", "Usage limit", "Event"],
                             ["Skill load note", "Phone subscription", "Phone channel",
-                             "Phone answer code"]]
+                             "Phone answer code"],
+                            ["", "", "System period"]]
 
 
 def test_the_schema_describes_the_list_of_records():

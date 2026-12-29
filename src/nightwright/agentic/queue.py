@@ -7295,6 +7295,8 @@ class TickReport:
     admission_paused: str | None = None             # SPEC-0253: why this tick admitted nothing
     blocked: dict | None = None                     # SPEC-0268: ready items waiting on full slots
     restart_deferred: list = field(default_factory=list)  # SPEC-0678: held by the drain
+    occupied: int | None = None                     # SPEC-0880: campaign slots in use
+    slots: int | None = None                        # SPEC-0880: and their limit
 
     def payload(self) -> dict:
         out = {"schema": "nw.queue.tick.v1", "steps": self.steps, "admitted": self.admitted,
@@ -9417,6 +9419,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     waiting_ready = sorted(s["id"] for s in queued if s["id"] not in admitted_ids
                            and s["id"] not in flying | held and ready[s["id"]][0]
                            and s["id"] not in capped and not s.get("park_requested"))
+    report.occupied, report.slots = n_busy(), slots         # SPEC-0880
     for st in busy:                  # SPEC-0772: still without the grant it needs
         if _wants_slot(st) and st["id"] not in agent:
             _match_wait(found, st, "campaign_slot")
@@ -11294,6 +11297,16 @@ def _conductor_checks(cfg) -> None:
         journal(cfg, "conductor_checks_failed", error=f"{type(e).__name__}: {e}"[:500])
 
 
+def _system_timeline(cfg, report: TickReport) -> None:
+    """SPEC-0880: the timeline's update and sample after a tick. A failure is journalled and
+    tried again next tick."""
+    from . import system_timeline as ST
+    try:
+        ST.sync(cfg, sample={"occupied": report.occupied, "slots": report.slots})
+    except (Exception, SystemExit) as e:          # noqa: BLE001 — never fails the loop
+        journal(cfg, "system_timeline_failed", error=f"{type(e).__name__}: {e}"[:500])
+
+
 def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=False,
         on_tick=None, runner=None, argv=None, reexec=False, code_root=None,
         config_loader=None) -> int:
@@ -11445,6 +11458,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                             ticks=ticks)
                 emit(report)
                 _conductor_checks(cfg)                    # SPEC-0874: outside the tick
+                _system_timeline(cfg, report)             # SPEC-0880: also while draining
                 if report.blocked and not report.admitted:
                     holders = report.blocked["holders"]
                     key = (frozenset(report.blocked["ready"]),

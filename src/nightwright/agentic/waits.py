@@ -802,6 +802,30 @@ def project_report(cfg, project, *, since=None, until=None, now=None) -> dict:
             "campaigns": rows, "gaps": gaps}
 
 
+def window_segments(cfg, *, since=None, until=None, now=None) -> tuple:
+    """`(rows, gaps)`: every campaign of every project with time in the period, as
+    `{campaign, project, segments}` clipped to it (SPEC-0880). The reading of `campaign_report`."""
+    now = H._aware(now or dt.datetime.now().astimezone())
+    states = store.list_campaigns(cfg, include_terminal=True)
+    evidence = load_evidence(cfg, states, live=until is None)
+    rows, gaps = [], list(evidence.gaps)
+    for st in states:
+        closed = st.get("state") in store.TERMINAL_STATES and H._parse_ts(st.get("updated_at"))
+        if closed and since and closed < since:
+            continue
+        try:
+            state, ledger, runs, own = _read(cfg, st["id"], now)
+            segs = list(_clip(segments(state, ledger, runs, evidence, now), since, until))
+        except Exception as e:                              # noqa: BLE001 - one campaign
+            gaps.append(f"{st['id']}: {type(e).__name__}: {e}")
+            continue
+        gaps += [f"{st['id']}: {g}" for g in own]
+        if segs:
+            rows.append({"campaign": st["id"], "segments": segs,
+                         "project": state.get("project") or store.INTERNAL_PROJECT})
+    return rows, gaps
+
+
 # ---- dashboard rows -------------------------------------------------------------------------
 
 _ROWS: dict = {}      # campaign dir -> (signature, (state, ledger, runs))

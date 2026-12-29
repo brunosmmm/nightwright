@@ -2,7 +2,7 @@
 id: SPEC-0880
 title: "A timeline of the system's state, apart from the work items"
 short_title: "Timeline of the system's state"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -212,26 +212,26 @@ error.
 
 ## Acceptance criteria
 
-- [ ] A runner journal with start, drain, stop, crash and a silent restart yields `up`, `draining` and
+- [x] A runner journal with start, drain, stop, crash and a silent restart yields `up`, `draining` and
   `stopped` periods with start, end and why.
-- [ ] A usage limit record yields one `backend limited` period that follows later changes of the record (a
+- [x] A usage limit record yields one `backend limited` period that follows later changes of the record (a
   record whose start moves earlier still yields one period); a red-main episode yields one `main failing` period with `held`; config rows yield `settings` changes.
-- [ ] Samples yield machine `up`, `down`, `draining`, `updating` and `off`, slot records with `in_use` and
+- [x] Samples yield machine `up`, `down`, `draining`, `updating` and `off`, slot records with `in_use` and
   `limit`, and low disk and memory periods with hysteresis; an unchanged sample appends nothing, two samples
   within 30 seconds count once, a stale worker `info` opens no low period and ends an open one, and a sample
   starts no subprocess.
-- [ ] A runner stop ends the open sampled periods, and a dead runner shows as `stopped` when read.
-- [ ] The first update fills in the past, a second appends nothing, a re-read from the start adds no
+- [x] A runner stop ends the open sampled periods, and a dead runner shows as `stopped` when read.
+- [x] The first update fills in the past, a second appends nothing, a re-read from the start adds no
   duplicate, and a later update parses only the new journal lines. The filled past includes a past
   `updating` period ended by `worker_updated`.
-- [ ] An oversized log is compacted under the stated limits and keeps every open period.
-- [ ] The report gives each period `waiting_h` and `cost_h` by the table, and the causes of the window.
-- [ ] `nw system timeline` takes `--since`, `--until`, `--project`, `--all-projects` and `--json`. Every
+- [x] An oversized log is compacted under the stated limits and keeps every open period.
+- [x] The report gives each period `waiting_h` and `cost_h` by the table, and the causes of the window.
+- [x] `nw system timeline` takes `--since`, `--until`, `--project`, `--all-projects` and `--json`. Every
   session gets all periods. `items` follows `cli_scope.resolve`: a project checkout gets its own project's
   items, `--all-projects` gives a conductor or non-agent caller all of them, a refused option is an error, and
   with no resolvable scope and neither option `items` is empty with a note.
-- [ ] The runner updates the timeline after each tick, and a failing update does not fail the tick.
-- [ ] The map holds the new part and record.
+- [x] The runner updates the timeline after each tick, and a failing update does not fail the tick.
+- [x] The map holds the new part and record.
 
 ## Test plan
 
@@ -247,6 +247,51 @@ error.
 - **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and
   `python3 tools/spec_lint.py` exit 0.
 
+### Test record (2026-12-29)
+
+`uv run pytest -q -n 4 tests/test_system_timeline.py`: 62 passed. With `tests/test_system_map.py`,
+`tests/test_data_usage.py`, `tests/test_docs_product_reference.py`, `tests/test_waits.py`,
+`tests/test_usage_limit_waits.py`, `tests/test_completion.py` and `tests/test_test_waits.py`: 337 passed.
+`tools/test_tiers.py --check`, `tools/system_map.py` and `tools/spec_lint.py` exit 0. The affected tests
+were left to gating.
+
+Also run once on a copy of this machine's journals (about 117 MB): the first update took 9 s, the next 0.04 s,
+with no gaps and a 600 KB log.
+
+Tests per criterion, all in `tests/test_system_timeline.py` unless a file is named:
+
+- AC1: `test_runner_periods_with_start_end_and_why`, `test_runner_rows_out_of_the_usual_order`
+- AC2: `test_limit_period_follows_the_record`, `test_red_main_episode_is_one_period_with_held`,
+  `test_config_rows_are_settings_changes`
+- AC3: `test_machine_states`, `test_slot_records`, `test_low_disk_and_memory_hysteresis`,
+  `test_unchanged_sample_appends_nothing_and_30_second_limit`,
+  `test_stale_worker_info_opens_nothing_and_ends_an_open_period`, `test_a_sample_starts_no_subprocess`
+- AC4: `test_runner_stop_ends_sampled_periods`, `test_silent_restart_ends_sampled_periods`,
+  `test_dead_runner_shows_as_stopped_when_read`
+- AC5: `test_second_update_and_reread_add_nothing`, `test_later_update_parses_only_new_journal_lines`,
+  `test_past_updating_periods`
+- AC6: `test_compaction`, `test_sync_compacts_an_oversized_log`,
+  `test_records_below_the_floor_are_not_filled_in_again`
+- AC7: `test_report_joins_waiting_and_cost`
+- AC8: `test_command_json_and_project_scope`, `test_command_agent_scope_and_refusals`
+- AC9: `test_runner_updates_after_each_tick`, `test_failing_update_does_not_fail_the_tick`
+- AC10: `tests/test_system_map.py::test_own_map_loads_and_holds_the_named_parts` and the pinned list of records
+
+### As shipped (2026-12-29)
+
+Where this differs from the Design, mostly from minor review findings the text did not take up:
+
+- A stop for new code, or by `nw queue restart` (read from `restart.json`), ends no sampled period. The first
+  sample of the new process keeps or ends it. Every other stop, a crash and a silent restart end them.
+- For a dead runner the reader ends every open sampled period, not only the `up` or `draining` one, at the last
+  journal row or sample, whichever is later.
+- `resource low_disk` on `local` explains `other` with `temp_pressure` in `cost_h`.
+- `held` is null for a red-main episode already over at the first update.
+- A `settings invalid` record keeps only the error's type as `why`: its text can quote a line of the file.
+- A worker removed from the registry has its open periods ended. Slots are sampled only for enabled workers.
+- Records dropped by compaction are not filled in again: the state file keeps the latest end dropped.
+- `history.RunnerDowns` can save and restore its state, so a silent restart is seen across two updates.
+
 ## Rollout / migration
 
 No data moves. After the merge the runner reloads and its first tick fills in the past from the journals.
@@ -259,11 +304,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

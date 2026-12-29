@@ -33,6 +33,8 @@ SOURCES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("events", ("events.jsonl", "events.lock", "events.projector.json", "cursors/**"), "files"),
     ("runner-logs", ("runner.jsonl", "runner.log"), "files"),
     ("decisions", ("conductor/**",), "files"),
+    ("system-timeline", ("system-timeline.jsonl", "system-timeline.state.json",
+                         "system-timeline.lock"), "files"),
     ("mailbox", ("mailbox/**",), "inbox files"),
     ("other", ("*",), "files"),
 )
@@ -44,6 +46,8 @@ _FIRST_PART = {
     "spec-reviews.jsonl": "spec-reviews", "events.jsonl": "events", "events.lock": "events",
     "events.projector.json": "events", "cursors": "events", "runner.jsonl": "runner-logs",
     "runner.log": "runner-logs", "conductor": "decisions", "mailbox": "mailbox",
+    "system-timeline.jsonl": "system-timeline", "system-timeline.state.json": "system-timeline",
+    "system-timeline.lock": "system-timeline",
 }
 
 
@@ -143,6 +147,8 @@ def _retention(sid: str, cfg) -> dict:
                  "ones kept")
     if sid == "runner-jobs":
         return r("age", None, f"finished or cancelled jobs removed after {_num(RJ.KEEP_S / 86400)} d")
+    if sid == "system-timeline":
+        return r("size", None, "compacted above 20 MB; periods ended over 90 d ago go")
     return r("forever", None, "kept forever (no sweep)")
 
 

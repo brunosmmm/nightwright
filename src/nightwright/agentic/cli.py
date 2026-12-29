@@ -68,5 +68,7 @@ def register(cli, projects_group):
     cli.add_command(dashboard_group)
     from .cli_data import data_group                    # SPEC-0580
     cli.add_command(data_group)
+    from .cli_system import system_group                # SPEC-0880
+    cli.add_command(system_group)
     from .cli_orders import order_group                 # SPEC-0701
     cli.add_command(order_group)

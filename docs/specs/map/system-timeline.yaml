@@ -1,0 +1,5 @@
+name: System timeline
+does: "Keeps what state the system was in, and what waited then"
+in: History
+owns:
+  - src/nightwright/agentic/system_timeline.py

@@ -1,0 +1,101 @@
+"""SPEC-0880: `nw system timeline`, the state of the system around the work items."""
+from __future__ import annotations
+
+import datetime as dt
+
+import click
+
+from .. import completion as C
+from ..console import console
+from ..report import _dump_json
+from . import cli_scope as CS
+from . import system_timeline as ST
+from . import waits as WT
+
+
+@click.group("system")
+def system_group():
+    """The system around the work items (SPEC-0880)."""
+
+
+def _clock(stamp) -> str:
+    return dt.datetime.fromisoformat(stamp).astimezone().strftime("%m-%d %H:%M") \
+        if stamp else "open"
+
+
+def _line(text: str) -> None:
+    console.print(text, markup=False, highlight=False, soft_wrap=True)
+
+
+def _print(doc: dict) -> None:
+    _line(f"system timeline {_clock(doc['since'])} to {_clock(doc['until'])}")
+    for p in doc["periods"]:
+        if (p["kind"], p["what"]) in (("slots", "free"), ("runner", "up")):
+            continue
+        subject = " ".join(str(x) for x in (p["pool"], p["machine"], p["backend"],
+                                             p["project"]) if x)
+        if p["scope"] == "user":
+            subject = "user"
+        parts = [f"{_clock(p['start'])} to {_clock(p['end'])}", f"{p['kind']} {p['what']}",
+                 subject]
+        if p["in_use"] is not None:
+            parts.append(f"{p['in_use']}/{p['limit']}")
+        if p["why"]:
+            parts.append(p["why"])
+        if p["cost_h"] is not None:
+            parts.append(f"cost {p['cost_h']:.2f} h")
+        _line("  ".join(x for x in parts if x))
+    _line("waiting by cause:")
+    for cause, hours in doc["causes"].items():
+        _line(f"  {WT.CAUSES.get(cause, cause)}  {hours:.2f} h")
+    _line("items:")
+    for i in doc["items"]:
+        detail = f" ({i['detail']})" if i["detail"] else ""
+        _line(f"  {i['campaign']}  {i['project']}  "
+              f"{WT.CAUSES.get(i['cause'], i['cause'])}{detail}  {i['hours']:.2f} h")
+    if doc["note"]:
+        _line(doc["note"])
+    for gap in doc["gaps"]:
+        _line(f"gap: {gap}")
+
+
+@system_group.command("timeline")
+@click.option("--since", default=None,
+              help="start of the window: a date, a timestamp or an age such as 24h (default)")
+@click.option("--until", default=None, help="end of the window (default now)")
+@click.option("--project", default=None, shell_complete=C.complete_project,
+              help="only this project's items (default: the session's)")
+@click.option("--all-projects", is_flag=True,
+              help="every project's items (the conductor, or a caller that is not an agent)")
+@click.option("--json", "as_json", is_flag=True, help="emit nw.system.timeline.v1 JSON")
+@click.pass_obj
+def timeline(cfg, since, until, project, all_projects, as_json):
+    """Periods of system state with the waiting inside each, then the window's waiting by cause
+    and by item. Every session sees every period; the items follow its project."""
+    if project is not None and all_projects:
+        raise click.UsageError("--project and --all-projects are exclusive")
+    now = dt.datetime.now().astimezone()
+    try:
+        since, until = WT.parse_when(since, now), WT.parse_when(until, now)
+    except ValueError as e:
+        raise click.BadParameter(str(e))
+    scope, why = None, None
+    try:
+        scope = CS.resolve(cfg, project=project, all_projects=all_projects)
+    except ValueError as e:
+        if project is not None or all_projects:
+            raise click.ClickException(str(e))
+        why = str(e)
+    try:
+        failed = None
+        ST.sync(cfg)
+    except Exception as e:                      # noqa: BLE001 — what is logged is still shown
+        failed = f"update failed: {type(e).__name__}: {e}"
+    doc = ST.report(cfg, since=since, until=until, scope=scope)
+    doc["note"] = why or doc["note"]
+    if failed:
+        doc["gaps"].append(failed)
+    if as_json:
+        _dump_json(doc)
+        return
+    _print(doc)
