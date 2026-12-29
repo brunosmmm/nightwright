@@ -15086,14 +15086,17 @@ def classify_advisory_park(state: dict, profile: dict, spec_review=None) -> dict
         if tri["outcome"] != "fix" and not _conformance_waive_resume_allowed(state):
             return refuse("not an advisory-only review park")
         blocking = tri["blocking"]
+        # SPEC-0966: what only advisory reviewers reported never blocks (security blocks do)
+        kept = {f["id"] for f in _counted(tri["advisory"], profile)}
+        unscored = {f["id"] for f in tri["advisory"]} - kept
         # a must_fix never waits as advisory: a mark stored before SPEC-0596 could demote one
         majors = [f for f in blocking if f["severity"] in ("major", "must_fix")] + [
-            f for f in tri["advisory"] if f["severity"] == "must_fix"]
+            f for f in tri["advisory"] if f["severity"] == "must_fix" and f["id"] in kept]
         if majors:
             return refuse("unresolved major or must_fix findings", majors)
         # demoted findings never scored, so there is nothing to waive: an adversarial major
         # (SPEC-0468) and a finding outside the review delta (SPEC-0554) stay advisory
-        demoted = set(tri.get("basis_demoted") or ())
+        demoted = set(tri.get("basis_demoted") or ()) | unscored
         demoted |= {f["id"] for f in tri["advisory"] if f["severity"] == "major"}
         # SPEC-0688: a finding sorted `later` stays `later`; the close files it
         demoted |= {f["id"] for f in tri["later"]}

@@ -205,20 +205,27 @@ def test_advisory_findings_do_not_count_for_divergence_but_security_ones_do():
 
 
 @pytest.mark.parametrize("earlier,late", [(None, True), (True, False), (False, True)])
-def test_a_reviewer_without_an_earlier_verdict_reads_the_whole_diff(monkeypatch, earlier, late):
-    events = [] if earlier is None else [
-        {"type": "run.start", "persona": BOARD, "run_id": "1", "loop": 0},
-        {"type": "run.end", "persona": BOARD, "run_id": "1", "verdict_ok": earlier}]
+@pytest.mark.parametrize("loops", [1, 2])
+def test_a_reviewer_without_an_earlier_verdict_reads_the_whole_diff(monkeypatch, earlier, late,
+                                                                    loops):
+    def run(run_id, ok, **loop):              # `loop` as the ledger records it: counters + 1
+        return [{"type": "run.start", "persona": BOARD, "run_id": run_id, **loop},
+                {"type": "run.end", "persona": BOARD, "run_id": run_id, "verdict_ok": ok}]
+
+    # this review's own run and one that records no loop are never "earlier"
+    events = run("2", True, loop=loops + 1) + run("3", True)
+    if earlier is not None:
+        events += run("1", earlier, loop=loops)
     monkeypatch.setattr(S, "read_ledger", lambda *a, **kw: events)
     monkeypatch.setattr(S, "campaign_dir", lambda *a: None)
     monkeypatch.setattr(PK, "current_ok", lambda state: True)
     monkeypatch.setattr(PK, "path_of", lambda cfg, state: "p")
     monkeypatch.setattr(PK, "view", lambda doc: "")
-    monkeypatch.setattr(PK, "load", lambda cfg, state: {"mode": "delta", "loop": 1})
-    state = _state(1, review_set=_set([BOARD], [BOARD], loop=1))
+    monkeypatch.setattr(PK, "load", lambda cfg, state: {"mode": "delta", "loop": loops + 1})
+    state = _state(loops, review_set=_set([BOARD], [BOARD], loop=loops))
     assert RS.joined_late({}, state, BOARD) is late
     assert PK.review_values({}, state, BOARD)["review_mode"] == ("full" if late else "delta")
-    assert RS.joined_late({}, _state(1), BOARD) is False    # no declared reviewers: unchanged
+    assert RS.joined_late({}, _state(loops), BOARD) is False    # no declared reviewers
     assert RS.joined_late({}, _state(review_set=state["review_set"]), BOARD) is False
 
 

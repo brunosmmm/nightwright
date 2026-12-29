@@ -2008,16 +2008,36 @@ def test_a_park_with_a_triager_sort_waives_only_what_blocks():                  
     assert json.dumps(st, sort_keys=True) == before
 
 
-def test_waiving_does_not_count_an_advisory_reviewers_major(waiver_world):
+@pytest.mark.parametrize("severity", ["major", "must_fix"])
+def test_waiving_does_not_count_an_advisory_reviewers_major(waiver_world, severity):
     cfg, cid, worktree, spec_rel, _cap = waiver_world
     st = S.read_state(cfg, cid)
     declare(Path(st["repo"]["root"]), name="board_check", extra="required: false\n",
             reviewers=(CONF, TEST, ADV, "board_check"), commit=False)
-    st["last_review"]["verdicts"]["board_check"] = _rv("pass", _f("major", "advice"))
+    st["last_review"]["verdicts"]["board_check"] = _rv(
+        "pass", _f(severity, "advice"), _f("minor", "small advice"))
     S.write_state(cfg, cid, st)
     _reviewed(cfg, cid)
     res = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
     assert res.exit_code == 0, res.output
     outcome = S.read_ledger(cfg, cid, types=["review_outcome"])[-1]
     assert (outcome["major"], outcome["must_fix"]) == (0, 0)
-    assert [f["title"] for f in S.read_state(cfg, cid)["last_review"]["advisory"]] == ["advice"]
+    lr = S.read_state(cfg, cid)["last_review"]
+    assert sorted(f["title"] for f in lr["advisory"]) == ["advice", "small advice"]
+    assert lr["must_fix"] == 0
+    assert not {"advice", "small advice"} & {w["title"] for w in lr["waived"]}
+
+
+@pytest.mark.parametrize("reporters,category", [(("board_check",), "security"),
+                                                (("board_check", TEST), None)])
+def test_classify_still_refuses_a_must_fix_that_is_not_advisory_only(reporters, category):
+    """A security block, or a required co-reporter of a delta-demoted finding (SPEC-0596)."""
+    found = dict(_f("must_fix", "real"), category=category)
+    verdicts = dict(_score_only_fix_verdicts(), board_check=_rv("pass", found))
+    if TEST in reporters:
+        verdicts[TEST]["findings"].append(dict(found, demoted=True))
+    profile = {**PROFILE, "reviewers": [CONF, TEST, ADV, "board_check"],
+               "declared_reviewers": {"board_check": {"required": False, "settings": {}}}}
+    out = Q.classify_advisory_park(_parked_with(verdicts), profile)
+    assert out["kind"] == "refuse"
+    assert "real" in [f["title"] for f in out["findings"]]

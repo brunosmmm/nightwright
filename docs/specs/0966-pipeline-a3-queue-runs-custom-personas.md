@@ -251,7 +251,9 @@ Below, `S` is `test_agentic_review_set.py`, `Q` is
   S::test_export_and_legacy_review_history_count_a_recorded_reviewer,
   Q::test_loop_max_and_the_merge_preview_read_the_project_profile,
   Q::test_a_partial_profile_override_reserves_the_merged_budget
-- AC4: Q::test_a_finding_of_a_required_reviewer_routes_and_counts,
+- AC4: S::test_a_reviewer_without_an_earlier_verdict_reads_the_whole_diff,
+  Q::test_later_reviews_stay_delta_except_for_a_reviewer_without_an_earlier_verdict,
+  Q::test_a_finding_of_a_required_reviewer_routes_and_counts,
   Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them
 - AC5: Q::test_a_restart_adopts_the_open_declared_reviewer_run
 - AC6: Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them,
@@ -277,7 +279,9 @@ Below, `S` is `test_agentic_review_set.py`, `Q` is
   Q::test_a_pending_collation_runs_after_the_drop,
   Q::test_a_restart_adopts_the_open_declared_reviewer_run,
   Q::test_advisory_findings_are_not_major_or_must_fix_in_the_score_history,
-  `test_advisory_waiver.py::test_waiving_does_not_count_an_advisory_reviewers_major`,
+  `test_advisory_waiver.py::test_waiving_does_not_count_an_advisory_reviewers_major`
+  (major and must_fix),
+  `test_advisory_waiver.py::test_classify_still_refuses_a_must_fix_that_is_not_advisory_only`,
   Q::test_an_advisory_unmet_ac_does_not_reach_the_collator,
   Q::test_escalations_leave_out_advisory_unmet_acs_even_once_broken,
   S::test_a_required_must_fix_raises_an_advisory_security_major,
@@ -311,6 +315,7 @@ As designed, with these details:
   lookups (`slots_for` and the config check) still do not; they read no reviewers.
 - The `major` and `must_fix` counts of `review_outcome` and `last_review` leave out findings that
   only advisory reviewers reported, security blocks excepted. The findings stay listed.
+  `waive-advisory` neither refuses for such a finding nor waives it: it stays advisory.
 - An advisory reviewer's unmet ACs reach neither the collator nor an escalation. `review_set`
   also stores the set's advisory names, so this holds when the declaration no longer resolves.
   Divergence reads the advisory names of the `review.set` event in force at each finding.

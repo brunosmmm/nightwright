@@ -182,9 +182,10 @@ def drop(state, profile, failed, counters, retry_max) -> list:
 def joined_late(cfg, state, persona) -> bool:
     """A reviewer of a declared-reviewer campaign with no verdict from an earlier loop, in a loop
     after the first: it reviews the whole diff, not the delta."""
-    loop = _loop(state)
-    if not state.get("review_set") or loop == 0:
+    from .packet import loop_of
+    if not state.get("review_set") or _loop(state) == 0:
         return False
+    loop = loop_of(state)                     # what `run.start` records: `counters.loops + 1`
     events = store.read_ledger(cfg, state["id"], types=["run.start", "run.end"])
     ok = {e.get("run_id") for e in events
           if e.get("type") == "run.end" and e.get("persona") == persona and e.get("verdict_ok")}

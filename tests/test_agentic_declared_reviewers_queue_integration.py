@@ -17,6 +17,7 @@ from nightwright.agentic import divergence as DV
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import flow as FL
 from nightwright.agentic import history as H
+from nightwright.agentic import packet as PK
 from nightwright.agentic import personas as PS
 from nightwright.agentic import profiles as PR
 from nightwright.agentic import queue as Q
@@ -554,3 +555,53 @@ def test_the_cost_reserves_line_names_the_builtins_and_declared_reviewers(
     line = res.output.split("reserves:")[1].split("reviews:")[0]
     assert re.findall(r"([a-z_]+)\s+\$", line) == [                                        # AC10
         "implementer", CONF, "adversarial_reviewer", *([BOARD] if declared else [])]
+
+
+def test_later_reviews_stay_delta_except_for_a_reviewer_without_an_earlier_verdict(
+        tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    declare(repo, extra="when:\n  paths: [late.txt]\n")       # selected from the second review
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    cfg["agentic"]["lean"] = {"packet": True}
+    cid = added(cfg, monkeypatch)
+    seen, values = {}, PK.review_values
+
+    def spy(cfg_, state, persona):
+        out = values(cfg_, state, persona)
+        seen[(persona, state["counters"]["loops"])] = out["review_mode"]
+        return out
+
+    monkeypatch.setattr(PK, "review_values", spy)
+
+    def fix(title):
+        finding = {"severity": "must_fix", "title": title, "detail": "d", "suggested_fix": "f",
+                   "files": ["feature.txt"], "ac": "feature.txt exists"}
+        return review("fix", findings=[finding], fix_brief="b")
+
+    second = impl_done(content="wider\n")
+    second["edits"].append({"path": "late.txt", "write": "x\n"})
+    marshal = {"persona": "review_marshal", "verdict": {"ac_map": []}, "cost_usd": 0.01}
+    runner = Recording({"implementer": [impl_done(), second, impl_done(content="widest\n")],
+                        CONF: [fix("thin"), fix("short"), review()],
+                        BOARD: [board(), board()], "review_marshal": [marshal] * 3})
+    scripted = runner._next_entry
+
+    def next_entry(req):          # a delta review must say its earlier findings are fixed
+        entry = scripted(req)
+        loop = PK.loop_of(S.read_state(cfg, cid))
+        if req.persona == CONF and loop > 1:
+            doc = json.loads((S.campaign_dir(cfg, cid) / PK.name(loop)).read_text())
+            entry = json.loads(json.dumps(entry))
+            entry["verdict"]["prior_status"] = [
+                {"id": f["id"], "status": "fixed", "evidence": "e"}
+                for f in PK.own_open(doc, CONF)]
+        return entry
+
+    runner._next_entry = next_entry
+    drive(cfg, runner, ticks=40)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "MERGED", st
+    starts = [e for e in ledger(cfg, cid, "run.start") if e["persona"] == CONF]
+    assert [e["loop"] for e in starts] == [1, 2, 3]
+    assert seen == {(CONF, 0): "full", (CONF, 1): "delta", (CONF, 2): "delta",
+                    (BOARD, 1): "full", (BOARD, 2): "delta"}
