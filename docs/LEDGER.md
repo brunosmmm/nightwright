@@ -475,8 +475,8 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0860](./specs/0860-main-status-says-checking-now-when-nothing-is.md) Main status says 'checking now' only while a check really runs, and the strip counts it — done
   - [x] [SPEC-0861](./specs/0861-hide-nw-s-own-work-and-code-notices-unless-the.md) Hide nw's own work and code notices unless the user develops nw — done (pending post-merge: AC13)
   - [x] [SPEC-0862](./specs/0862-machines-are-shown-by-name-never-as-laptop-or.md) Machines are shown by name, never as laptop or local — done
-- **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (0/1 done · 4 breakdown open)
-  - [ ] [SPEC-0867](./specs/0867-held-up-time-names-usage-limits-as-a-cause-of.md) Held-up time names usage limits as a cause of their own — proposed
+- **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (0/1 done · 4 breakdown open · 1 remainders open)
+  - [ ] [SPEC-0867](./specs/0867-held-up-time-names-usage-limits-as-a-cause-of.md) nw keeps a record of every usage limit — proposed
 
 ## Active & planned
 
@@ -511,7 +511,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0867](./specs/0867-held-up-time-names-usage-limits-as-a-cause-of.md) | Held-up time names usage limits as a cause of their own | feature | proposed | M9: agentic workflow | 2026-12-28 |
+| [SPEC-0867](./specs/0867-held-up-time-names-usage-limits-as-a-cause-of.md) | nw keeps a record of every usage limit | feature | proposed | M9: agentic workflow | 2026-12-28 |
 
 ## Done
 
