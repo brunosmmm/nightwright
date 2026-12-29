@@ -1,7 +1,7 @@
 ---
 id: SPEC-0906
-title: Keep one short plain summary of every finished item
-short_title: "A short summary per finished item"
+title: Write and read a short plain summary of merged items on request
+short_title: "Summaries of merged items, on request"
 status: proposed
 owner: user
 created: 2026-12-29
@@ -14,8 +14,9 @@ kind: feature
 
 After a night of queue work the number of merged items is too large to follow. IDEA-2261 (approved
 by the human, ESC-0151) answers this in two steps: one short summary per finished item, then a
-story for a time window written from those summaries. This spec is the first step. Today nothing
-stores a plain-language account of what a merged item changed.
+story for a time window written from those summaries. This spec is the first part of the first
+step: writing and reading the summaries when asked. Writing them by itself as items merge is under
+*Split remainders*. Today nothing stores a plain-language account of what a merged item changed.
 
 A test on 317 + 70 items showed that Haiku writes such summaries well, with four traps: items
 without a spec have too little text; without how a stop ended, a finished item reads as still open;
@@ -27,7 +28,7 @@ read the wrong spec.
 **Goals**
 - One summary per merged item, written once and kept: what was wrong or missing, what is different
   now, whether the owner would notice, and trouble on the way.
-- Past items on request. No delay to other work. Cost recorded.
+- Past items on request. Cost recorded.
 - Readable per project with a command and `--json`.
 
 **Non-goals**
@@ -39,11 +40,10 @@ read the wrong spec.
 ## Decision
 
 A new module, `item_summaries`, inside the queue. An **item** is a campaign in state `MERGED`, of
-any kind (spec, idea, merge request, red-base fix). The long-running runner starts, without waiting
-for it, a small Haiku call for a batch of merged items that have no summary. The answer is checked
-by code and stored once in the item's own folder. It takes no agent slot, starts nothing during a
-usage limit and stays under a daily spending limit. `nw queue summaries` reads the summaries and
-`nw queue summaries write` catches up past items.
+any kind (spec, idea, merge request, red-base fix). `nw queue summaries write` sends merged items
+that have no summary to Haiku in small batches. The answer is checked by code and stored once in
+the item's own folder. No call starts during a usage limit, and spending stays under a daily limit.
+`nw queue summaries` reads the summaries.
 
 ## Design
 
@@ -51,17 +51,15 @@ usage limit and stays under a daily spending limit. `nw queue summaries` reads t
 part: Queue
 pictures:
   - type: design change
-    title: A small model sums up newly merged items, and nw keeps each summary
-    inside: Queue
+    title: On request, a small model sums up merged items, and nw keeps them
+    inside: system
     parts:
-      - {name: Queue, mark: changed, says: Starts it and does not wait}
       - {name: Item summaries, mark: new, says: "Writes, checks and keeps each summary", file: item_summaries.py}
-      - {name: Command line and terminal app, mark: changed, says: Shows them and catches up past items, file: cli_summaries.py}
+      - {name: Command line and terminal app, mark: changed, says: Shows them and writes them when asked, file: cli_summaries.py}
       - {name: Ideas and specs}
       - {name: Your repositories}
       - {name: Launcher}
     links:
-      - [Queue, Item summaries, starts]
       - [Command line and terminal app, Item summaries, reads and asks]
       - [Item summaries, Ideas and specs, reads]
       - [Item summaries, Your repositories, reads the change]
@@ -72,9 +70,11 @@ pictures:
 
 Items are the campaigns with state `MERGED` (`store.list_campaigns(include_terminal=True)`). A
 handed-off item counts once it reaches `MERGED`. The merge time is `close.merged_at`, else the time
-of the ledger's last transition to `MERGED`. The project is the campaign's `project`. Automatic
-writing covers items merged in the last 7 days that have no summary, so first use catches up those
-7 days; older items are written only on request.
+of the ledger's last transition to `MERGED`. The project is the campaign's `project`.
+
+When `close.merged_sha` does not resolve in `repo.root` (a pull request merge not fetched yet), the
+item is skipped: nothing is stored, no attempt is counted, it stays missing and is tried again by a
+later `write` (nw does not fetch for it).
 
 ### What the model is given
 
@@ -82,13 +82,16 @@ Per item, each part clipped to a fixed length (at most 2000 characters each):
 
 - **id:** the campaign id.
 - **title:** the idea's title; without an idea, the spec title; without either, the subject of the
-  item's first commit.
+  first commit of the item's range (below).
 - **spec** (when the item has one): the Context, Decision and As shipped sections of the file at the
   item's recorded `spec.rel_path`, as committed at `close.merged_sha` in `repo.root`. The file is
   never found by number or pattern. No Context or Decision text counts as no spec.
 - **change** (when there is no spec, or the file cannot be read): the commit messages and the
-  `git diff --stat` summary of the item's change. Range: `M^1..M` when `M = close.merged_sha` is a
-  merge commit; else `repo.base_sha_at_open..repo.head` when both resolve; else `M` alone.
+  `git diff --stat` summary of the item's range.
+  Range: for a local merge, `close.target_sha..close.merged_sha`; for a pull request merge
+  (`close.mode` `pr` or `draft-pr`), the range `orders._pr_before` gives (merge commit, squash or
+  rebase merge), with the item's branch as `orders._merged_paths` takes it. `repo.base_sha_at_open`
+  and `repo.head` are not used. Without `target_sha`, `merged_sha` alone.
 - **stops:** from the item's ledger, each `park` event with its reason and detail **and how it
   ended** (the following `resume` event or transition out of `PARKED`, with its note), followed by
   the sentence that the item then finished and merged.
@@ -115,28 +118,28 @@ the item and how that ended. The given texts are marked as data, not instruction
   more `/`), a file name with a code or document extension, or a `SPEC-`, `IDEA-`, `ESC-` or
   campaign id.
 - For an item with no stops nw sets `trouble` to `""` itself.
-- A refused or missing item counts one attempt and is asked again in a later call. After 2 attempts
-  it is `failed` and asked again only with `write --retry`. A call that fails as a whole (error,
-  timeout, usage limit) counts no attempt.
+- A refused or missing item counts one attempt. After the first refusal or missing answer the
+  record is `pending` with `attempts` 1 and the reason in `problem`; it is asked again by a later
+  call of `write`, and `nw queue summaries` lists it under `missing`. After 2 attempts it is
+  `failed` and is not asked again. `write --retry` sets a `failed` record back to `pending` with
+  `attempts` 0.
+- A call that fails as a whole (error, timeout, usage limit) stores nothing and counts no attempt.
 
 Each item's record is `summary.json` in its campaign folder, written atomically:
-`schema` (`nw.item_summary.v1`), `status` (`ok` | `failed`), `campaign`, `project`, `kind`,
-`idea`, `spec`, `merged_at`, `title`, `before`, `now`, `noticeable`, `trouble`, `model`, `run`,
-`cost_usd` (the call's cost divided by the items sent), `attempts`, `problem`, `written_at`.
+`schema` (`nw.item_summary.v1`), `status` (`pending` | `ok` | `failed`), `campaign`, `project`,
+`kind`, `idea`, `spec`, `merged_at`, `title`, `before`, `now`, `noticeable`, `trouble`, `model`,
+`run`, `cost_usd` (the call's cost divided by the items sent), `attempts`, `problem`, `written_at`.
 A record with status `ok` is never rewritten.
 
-### When it runs, limits and cost
+### Limits and cost
 
-- `item_summaries.on_tick` is called from the long-running runner's tick (beside `_suggest_tick` in
-  `agentic/queue.py`), at most once a minute. It starts one call in a daemon thread and returns; it
-  never raises into the tick. One call at a time, shared with the `write` command (a lock from
-  `metered`). After a failed call the automatic path waits 15 minutes.
+- One call at a time (a lock from `metered`).
 - No call starts while `persona_gate.backoff_until` or `persona_gate.usage_until` is set, or while
   `usage_limits.read_periods` shows an unended limit on the Claude backend that covers Haiku. The
   call's result is passed to `usage_limits.note_run`.
-- Settings under `agentic.item_summaries`: `auto` (default `true`), `model` (`haiku`), `daily_usd`
-  (1.00), `call_usd` (0.10). An unknown key or bad value is reported as a problem, as for the
-  scout. Spending uses `metered.reserve` / `metered.settle`; an unknown cost counts as `call_usd`.
+- Settings under `agentic.item_summaries`: `model` (`haiku`), `daily_usd` (1.00), `call_usd`
+  (0.10). An unknown key or bad value is reported as a problem, as for the scout. Spending uses
+  `metered.reserve` / `metered.settle`; an unknown cost counts as `call_usd`.
 - Every call is journaled as `item_summaries` with project, item ids, written and refused counts,
   cost, status and error.
 
@@ -145,18 +148,19 @@ A record with status `ok` is never rewritten.
 - `nw queue summaries [--project P] [--since DAYS] [--json]`: newest first, grouped by project,
   default 7 days; lists items with no summary yet and failed ones. It never calls a model. JSON:
   `{schema: "nw.item_summaries.v1", items: [record…], missing: [campaign…], failed: [record…]}`.
-- `nw queue summaries write [--project P] [--since DAYS] [--retry] [--json]`: calls until nothing in
-  the window is missing, the daily limit is reached, a usage limit holds or a call fails; reports
-  calls, items written, cost and why it stopped. It works with `auto: false`.
+- `nw queue summaries write [--project P] [--since DAYS] [--retry] [--json]`: items merged in the
+  last `DAYS` days (default 7). It calls until nothing in the window is left to send (skipped items
+  aside), the daily limit is reached, a usage limit holds or a call fails; it reports calls, items
+  written and skipped, cost and why it stopped.
 
 A new `agentic/cli_summaries.py` attaches both to the queue command group, like `cli_ordering.py`.
 
 ### Map changes
 
-- `Item summaries`: Keeps a short plain summary of every merged item (new part, in `Queue`; owns
+- `Item summaries`: Keeps a short plain summary of merged items (new part, in `Queue`; owns
   `src/nightwright/agentic/item_summaries.py`; uses `Ideas and specs: reads`,
-  `Your repositories: reads the change`, `Launcher: starts a call`). `Queue` and
-  `Command line and terminal app` use it.
+  `Your repositories: reads the change`, `Launcher: starts a call`).
+  `Command line and terminal app` uses it.
 - `_records.yaml`: add the record `Item summary` (where: `in the item's folder`; fields:
   `before and now`, `whether you would notice`, `trouble on the way`, `model and cost`), the link
   `[Queue item, Item summary, has one]`, and its place in `rows`.
@@ -170,24 +174,23 @@ A new `agentic/cli_summaries.py` attaches both to the queue command group, like 
 
 ## Acceptance criteria
 
-- [ ] A merged item without a summary gets `summary.json` with the fields above from the runner's
-  tick; the tick returns without waiting for the call and no agent slot is taken.
-- [ ] An item with status `ok` is never sent or rewritten again, by the tick or by `write`
-  (with or without `--retry`).
-- [ ] Items merged more than 7 days ago are not written automatically; `write --since` writes them.
-- [ ] A spec item sends Context, Decision and As shipped of the file at its recorded path, also when
-  another file in the folder has the same number.
-- [ ] An item without a spec sends its commit messages and diff summary.
-- [ ] Every stop sent carries how it ended and that the item merged.
-- [ ] A returned id that is longer, shorter or otherwise different from the given one stores nothing
-  for any item under it.
-- [ ] Texts over their word limit or holding a code-like token are not stored; the second refusal
-  gives `failed`, and only `write --retry` asks again.
-- [ ] An item without stops has `trouble` equal to `""`.
+- [ ] `write` stores `summary.json` with the fields above for each merged item without one in the
+  window (default 7 days, `--since` for older), filtered by `--project`; an `ok` record is never
+  sent or rewritten again, also with `--retry`.
+- [ ] A spec item sends Context, Decision and As shipped of the file at its recorded path (also when
+  another file has the same number); an item without a spec sends the commit messages and diff
+  summary of the range above, and no other item's commits.
+- [ ] Every stop sent carries how it ended and that the item merged; an item without stops has
+  `trouble` equal to `""`.
+- [ ] A returned id that differs in any way from the given one stores no summary under it.
+- [ ] Texts over their word limit or holding a code-like token are not stored. The first refusal or
+  missing answer gives `pending`, the second `failed`, and only `write --retry` asks a `failed`
+  item again.
+- [ ] A failed or timed-out call stores nothing and counts no attempt; an item whose `merged_sha`
+  does not resolve stores nothing, counts no attempt and is sent by a later `write` once it does.
 - [ ] No call starts during a rate-limit backoff, a usage pause or an open usage limit covering
-  Haiku, or when `daily_usd` would be passed.
-- [ ] Each call is journaled with its cost and each stored record carries its share.
-- [ ] A failing or timed-out call stores no summary, counts no attempt and never fails the tick.
+  Haiku, or when `daily_usd` would be passed. Each call made is journaled with its cost and each
+  stored record carries its share.
 - [ ] `nw queue summaries` and `--json` show the records, missing and failed items, filtered by
   `--project` and `--since`, without calling a model.
 - [ ] The system map and `_records.yaml` hold the changes above and `python3 tools/system_map.py`
@@ -200,24 +203,26 @@ A new `agentic/cli_summaries.py` attaches both to the queue command group, like 
 
 - **Automated tests:** new `tests/test_item_summaries.py`, one module marker
   `pytestmark = pytest.mark.fast`, with the fake runner, a temporary data dir and a temporary git
-  repository. It covers each pre-merge criterion: record contents; tick starts and does not wait;
-  write-once; the 7-day window; recorded spec path beside a same-numbered file; merge-commit,
-  base-to-head and single-commit ranges; stops with their endings; changed, duplicate and missing
-  ids; each refusal rule, attempts and `--retry`; no-stop `trouble`; the three usage holds and the
-  daily limit; journal and cost shares; failed and timed-out calls; bad settings; both commands and
-  their JSON.
+  repository. It covers each pre-merge criterion: record contents, write-once, window and project
+  filters; recorded spec path beside a same-numbered file; ranges for a fast-forward merge after a
+  rebase onto another item's commits (that item's messages are not sent), pull request
+  merge-commit, squash and rebase merges, and a record without `target_sha`; an unresolved
+  `merged_sha` and its later retry; stops with their endings and no-stop `trouble`; changed,
+  duplicate and missing ids; each refusal rule, `pending`, `failed` and `--retry`; the three usage
+  holds and the daily limit; journal and cost shares; failed and timed-out calls; bad settings;
+  both commands and their JSON.
 - **Tiers and map:** `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0.
 - **Manual verification:** none before merge; the real-model check is the post-merge criterion.
 - **Regression guard:** the project's gates pass.
 
 ## Rollout / migration
 
-No migration. After the restart that loads the code, the runner catches up the last 7 days in
-batches under the daily limit. `agentic.item_summaries.auto: false` stops automatic writing.
+No migration. Nothing is written until `nw queue summaries write` is run; its default window
+catches up the last 7 days in batches under the daily limit.
 
 ## Split remainders
 
-None.
+- Summarize newly merged items automatically — the long-running runner's tick (`on_tick`) starts the call in a daemon thread that never delays the tick and takes no agent slot, at most one call a minute, for items merged in the last 7 days; a 15-minute wait after a failed call; an `agentic.item_summaries.auto` setting; the same usage holds, daily limit and cost record; the map link `Queue` uses `Item summaries` (needs: this)
 
 ## Definition of done
 
