@@ -523,7 +523,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0968](./specs/0968-a-failed-merge-notice-starts-with-the-failed-tests.md) A failed merge's notice starts with the tests that failed — done
   - [x] [SPEC-0969](./specs/0969-restart-sampling-on-a-worker-box-without-cron.md) Restart sampling on a worker box without cron — done
   - [x] [SPEC-0972](./specs/0972-restart-sampling-on-a-box-with-neither-cron-nor.md) Restart sampling on a box with neither cron nor lingering — done
-  - [ ] [SPEC-0974](./specs/0974-recommend-slot-counts-and-other-settings-from.md) Recommend slot counts and other settings from measured use — proposed
+  - [ ] [SPEC-0974](./specs/0974-recommend-slot-counts-and-other-settings-from.md) Recommend slot counts and other settings from measured use — accepted
   - [x] [SPEC-0976](./specs/0976-story-page-small-differences-from-the-approved.md) Story page: small differences from the approved mockup — done
 
 ## Active & planned
@@ -556,7 +556,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0974](./specs/0974-recommend-slot-counts-and-other-settings-from.md) | Recommend slot counts and other settings from measured use | feature | proposed | M9: agentic workflow | 2026-12-29 |
+| [SPEC-0974](./specs/0974-recommend-slot-counts-and-other-settings-from.md) | Recommend slot counts and other settings from measured use | feature | accepted | M9: agentic workflow | 2026-12-29 |
 
 ## Done
 

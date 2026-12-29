@@ -2,9 +2,10 @@
 id: SPEC-0974
 title: "Recommend slot counts and other settings from measured use"
 short_title: "Setting advice"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2154
 parent: SPEC-0865
 kind: feature
