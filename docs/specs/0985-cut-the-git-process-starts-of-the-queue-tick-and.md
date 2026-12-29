@@ -2,9 +2,10 @@
 id: SPEC-0985
 title: Cut the git rev-parse process starts of the queue tick and the merge path
 short_title: "Fewer git starts in the queue"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 source_idea: IDEA-2402
 parent: none
