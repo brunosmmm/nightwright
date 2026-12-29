@@ -78,8 +78,8 @@ It lives in `agentic/worker_samples.py` and runs as `python -m nightwright.agent
   `run-job` does not start one: under Slurm it may be on a compute node.
 - **Sampling.** Every 120 seconds it calls `machine_history.box_sample` with `counts(...)`, taking the
   executor from the configuration and the slot limit from the lock file. The state file and `flock` of
-  SPEC-0890 keep one row per interval between it and any job's sampler, so a row taken while nothing runs has
-  `agents` 0 and `tests` 0, a `span_s` near 120 and the usual `cost_ms`.
+  SPEC-0890 keep one row per interval between it and any job's sampler. A row taken while nothing runs has
+  `agents` 0 and `tests` 0, a `span_s` near 120, the usual `cost_ms` and `idle: true` (below).
 - **Stop.** It exits when the data directory is gone, or when the lock file's modification time (the last job)
   is more than 14 days old. When the installed `worker_samples.py` or `machine_history.py` changes (a worker
   update), it replaces itself with a new process of the installed code; if that fails it exits and the next
@@ -92,6 +92,22 @@ It lives in `agentic/worker_samples.py` and runs as `python -m nightwright.agent
 A worker's user need not linger: the process is in no unit of the user manager, and it survives the SSH
 session as job processes already do. Where the box kills a session's processes at logout, it is killed and the
 box has job-time rows only.
+
+### Which rows are idle
+
+`agents` and `tests` are read at the instant of the sample, while the shares cover the whole time since the
+previous row, and a `gate-job` in checkout or waiting for a slot is in neither count. So a row carries its own
+mark:
+
+- Each job's sampler sets the modification time of `machine-job-<host>` under the data directory to the current
+  time when it starts (before its first sample), on every wake and when it stops.
+- `box_sample` puts `idle: true` on a row only when there is a previous row (the state file's `machine_at`),
+  that file is absent or older than it, `agents` and `tests` are 0, and no job process of `proc.json` on this
+  host is alive (`counts` says so).
+- `machine_history._merge` keeps `idle` only when every merged row has it.
+
+The first row after a job ends is therefore not idle, and neither is one whose interval held a job shorter
+than the interval.
 
 ### Getting the rows back
 
@@ -116,8 +132,8 @@ afterwards, at the times they were taken.
 ### In the timeline
 
 Each entry of the report's `workers` gains `idle`: `{rows, machine}`, the same summary over the rows with
-`agents` 0 and `tests` 0, or `null` when there are none. A merged row that covers any job time is not idle.
-`rows`, `machine` and `monitor` stay over all rows. `nw system timeline` adds the idle cpu busy share and
+`idle: true`, or `null` when there are none. A row without the key (a job's time, or an older worker) is not
+idle. `rows`, `machine` and `monitor` stay over all rows. `nw system timeline` adds the idle cpu busy share and
 lowest available memory to each worker's line, and `--json` carries `idle`.
 
 ## Alternatives considered
@@ -137,6 +153,9 @@ lowest available memory to each worker's line, and `--json` carries `idle`.
 - [ ] While no job runs it appends a row about every 120 seconds with memory, cpu, the three pressures,
   `agents` 0, `tests` 0 and a `span_s` above 0 from the second row on; with a job running there is still one
   row per interval.
+- [ ] A row carries `idle: true` only when its whole interval had no nw job on that host: not one taken while a
+  `gate-job` is in checkout or waits for a slot, not the first after a job ends, not one whose interval held a
+  job between two samples; a merged row carries it only when all its rows do.
 - [ ] It exits after 14 days without a job and when its data directory is gone, and after its installed code
   changes it goes on as a new process of that code.
 - [ ] `NW_IDLE_SAMPLES=0` starts none, and a sampler that cannot start or sample leaves the job's outcome as
@@ -146,31 +165,33 @@ lowest available memory to each worker's line, and `--json` carries `idle`.
 - [ ] Under Slurm, a job whose work runs on another host also returns the rows of the host that was reached.
 - [ ] A header without a usable `machine_after` gives the frame SPEC-0890 gives, and two headers that differ
   only in `machine_after` are the same job.
-- [ ] `nw system timeline` shows each worker's idle summary, also in `--json`, computed only over rows with no
-  agent and no test.
+- [ ] `nw system timeline` shows each worker's idle summary, also in `--json`, computed only over rows whose
+  whole interval had no nw job on that host.
 - [ ] A sample of the idle sampler starts no subprocess and lists no process, and on the real kernel it takes
   under 0.1 percent of one cpu.
 - [ ] (post-merge) After the workers are updated, a later job brings back idle samples of a worker box, with
   the monitor within budget. Check: `nw system timeline --since <update time> --json` has
-  `workers.<name>.idle.rows` above 0 and `workers.<name>.monitor.share` under 0.001. No data until an updated
-  worker has run two jobs at least five minutes apart.
+  `workers.<name>.idle.rows` of at least 3 and `workers.<name>.monitor.share` under 0.001. Read it after a
+  second job that started at least ten minutes after the first one ended; until then there is no data.
 
 ## Test plan
 
 - **Automated tests:**
   - `tests/test_remote_worker_metering.py` (extended), over the loopback worker: one sampler after a submitted
     job and after a `gate-job`, none added by a second job; it outlives the job and has no inherited
-    descriptor; `NW_IDLE_SAMPLES=0` and a failing start leave the job's outcome as before; idle rows in the
+    descriptor; rows taken while a `gate-job` is in checkout are not idle; `NW_IDLE_SAMPLES=0` and a failing start leave the job's outcome as before; idle rows in the
     next job's frame and in the coordinator's file once; an undelivered frame made up; the rows of a second
     sampled host under the Slurm executor; a header without or with a malformed `machine_after`; the equal
     digest. Each test ends the samplers it started, and waits with `tests/waits.py`.
   - `tests/test_resource_meter.py` (extended): the idle loop with a given clock and wake interval gives rows
-    with `span_s` and zero counts and shares the interval with a job's sampler; the slot limit from the lock
+    with `span_s`, zero counts and `idle`, and shares the interval with a job's sampler; no `idle` on a row
+    while a job holds no slot, on the first row after it, on the row after a job that started and ended between
+    two samples, or on a merge with one row that lacks it; the slot limit from the lock
     file; the three stops and the replacement on changed code; `held` per host; no subprocess and no listing
     of `/proc`; the real-kernel budget, measured with `time.thread_time` over 100 due samples against the
     120-second interval.
   - `tests/test_system_timeline.py` (extended): `idle` in the report and the command, `null` without idle
-    rows, a merged row with job time left out, the other summaries unchanged.
+    rows, rows without `idle` (those with zero counts included) left out, the other summaries unchanged.
   - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** run `tests/test_resource_meter.py` and `tests/test_remote_worker_metering.py` on a
   Linux machine so that the real-kernel tests are not skipped, and record the measured share under
