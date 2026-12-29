@@ -1166,3 +1166,22 @@ def test_usage_record_without_a_reset_time_ends_when_another_window_takes_its_pl
     old_, new = sorted(_usage(cfg), key=lambda r: r["start"])
     assert (old_["end"], old_["level"]) == (ST._iso(at(100)), 10)
     assert (new["end"], new["level"]) == (None, 2)
+
+
+def test_periods_ends_what_a_stopped_runner_left_open_and_writes_nothing(cfg, monkeypatch):
+    """SPEC-0903: the reader's records on their own."""
+    journal(cfg, jrow(0, "start"))
+    sample(cfg, 1, occupied=2, slots=2)
+    before = ST.log_path(cfg).read_text(), ST.state_path(cfg).read_text()
+    held, gaps = ST.periods(cfg, now=at(30))
+    assert [r["end"] for r in held if r["kind"] == "runner"] == [None] and gaps == []
+    monkeypatch.setattr(L, "is_held", lambda cfg: False)
+    found, _ = ST.periods(cfg, now=at(30))
+    assert {(r["what"], r["end"]) for r in found if r["kind"] in ("runner", "slots")} >= {
+        ("up", ts(1)), ("full", ts(1)), ("stopped", None)}
+    assert (ST.log_path(cfg).read_text(), ST.state_path(cfg).read_text()) == before
+    doc = ST.report(cfg, since=at(0), until=at(30), now=at(30))
+    assert [p["id"] for p in doc["periods"]] == [
+        r["id"] for r in sorted(found, key=lambda r: r["start"])]
+    assert all(set(p) - set(r) == {"waiting_h", "cost_h"} for p, r in zip(
+        doc["periods"], sorted(found, key=lambda r: r["start"])))

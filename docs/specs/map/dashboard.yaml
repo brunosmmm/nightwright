@@ -12,6 +12,7 @@ uses:
   Private /tmp: reads the pause note
   Usage levels: reads
   Dry project watch: reads notices
+  System timeline: reads
 owns:
   - src/nightwright/agentic/dashboard/**
   - src/nightwright/agentic/roadmap_map.py

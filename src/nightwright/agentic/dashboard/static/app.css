@@ -63,6 +63,16 @@ body {
   .status .navlink, .status .theme { order: 2; }
   .status .theme { margin-left: auto; }
   .status .push-btn { order: 2; }
+  /* SPEC-0903: four links, the picker and the notifications button still take one row */
+  .status { column-gap: 0.375rem; }
+  .status .navlink { font-size: 0.875rem; }
+  .status #theme { padding: 0 0.125rem; }
+}
+@media (max-width: 22.5rem) {
+  .status { column-gap: 0.25rem; }
+  .status .navlink { font-size: 0.8125rem; }
+  .status #theme { padding: 0; }
+  .status .push-btn { margin-left: -0.5rem; }        /* its 44 px box is mostly empty */
 }
 
 .dot { flex: none; width: 1rem; height: 1rem; border-radius: 50%; background: var(--grey);
@@ -1309,7 +1319,8 @@ body.is-run .it-part.is-ok { background: var(--c-ok); color: var(--card); border
   body.is-run #drill button.run-round { padding: 3px 9px; font-size: 14px; }
   body.is-run #drill .card { padding: 0 0 8px; margin: 0 0 10px; }      /* the heads pad themselves */
   body.is-run .status { flex-wrap: nowrap; column-gap: 9px; }
-  body.is-run .status::after, body.is-run .status .navlink[href="#/roadmap"] { display: none; }
+  body.is-run .status::after, body.is-run .status .navlink[href="#/roadmap"],
+  body.is-run .status .navlink[href="#/system"] { display: none; }
 }
 /* SPEC-0672: the mockup's dark time colour, for bars, carried lines and box tracks */
 body.is-run .tc-bar:not(.is-parked):not(.is-bad) .tc-fill, body.is-run .run-time { fill: light-dark(#8fb8f1, #2f5f9e); }
@@ -1408,6 +1419,87 @@ body.home.phone button.wtext { flex: 1 1 100%; min-height: 44px; }
 body.home.phone .wrow .tx > span { white-space: normal; overflow-wrap: anywhere; }
 body.home.phone .wdo { flex: 1 1 100%; }
 body.home.phone .wdo button, body.home.phone .wnote button { min-height: 44px; }
+
+/* ---- SPEC-0903: the System page (#/system) ---- */
+
+:root {
+  --s-limit: light-dark(#257de0, #338ced); --s-slot: light-dark(#f47230, #e76624);
+  --s-merge: light-dark(#00b894, #00a888); --s-restart: light-dark(#f2a600, #d28e05);
+  --s-temp: light-dark(#8a5fd6, #9a74e0); --s-parked: light-dark(#ee7fac, #e24d8b);
+  --s-after: light-dark(#008a17, #0aac23); --s-other: light-dark(#8a919c, #6d7581);
+}
+.s-limit, .lane-limit { --s: var(--s-limit); }
+.s-slot { --s: var(--s-slot); }
+.s-merge { --s: var(--s-merge); }
+.s-restart, .lane-restart { --s: var(--s-restart); }
+.s-temp { --s: var(--s-temp); }
+.s-parked { --s: var(--s-parked); }
+.s-after { --s: var(--s-after); }
+.s-other { --s: var(--s-other); }
+.lane-main { --s: var(--c-fail); }
+.lane-mach { --s: var(--c-queue); }
+.lane-set { --s: var(--fg); }
+body.system #legend { display: none; }
+#system { display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); max-width: 100%; padding: 0.75rem; }
+#system.hidden { display: none; }
+.sys-head { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between; }
+.sys-say { font-size: 1.15rem; margin: 0; font-weight: 600; flex: 1 1 16rem; line-height: 1.35; }
+.sys-status { margin: 0; overflow-wrap: anywhere; }
+.sys-seg { display: flex; border: 1px solid var(--line); border-radius: 0.5rem; overflow: hidden; background: var(--card); }
+.sys-seg button { all: unset; box-sizing: border-box; min-height: 44px; padding: 0 0.9rem; display: flex;
+  align-items: center; cursor: pointer; color: var(--muted); }
+.sys-seg button + button { border-left: 1px solid var(--line); }
+.sys-seg button[aria-pressed="true"] { background: var(--fg); color: var(--card); font-weight: 600; }
+.sys-seg button:focus-visible, button.sys-row:focus-visible, .sys-back:focus-visible { outline: 3px solid var(--c-ok); outline-offset: -3px; }
+.sys-box { background: var(--card); border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.75rem; min-width: 0; }
+.sys-box h2 { font-size: 0.95rem; margin: 0 0 0.5rem; font-weight: 600; }
+.sys-lane { margin-top: 0.55rem; }
+.sys-nm { font-size: 0.8rem; color: var(--muted); display: flex; justify-content: space-between; }
+#system svg { display: block; width: 100%; overflow: visible; }
+#system svg text { fill: var(--muted); font: 12px system-ui, sans-serif; }
+#system .grid { stroke: var(--line); }
+#system .tick { stroke: var(--muted); }
+#system .chosen { fill: light-dark(#0000000f, #ffffff17); }
+#system .track { fill: light-dark(#eef0f3, #22262e); }
+#system .bar { cursor: pointer; }
+#system .bar .bg, #system .per .hit { fill: transparent; }
+#system .bar:hover .bg { fill: light-dark(#0001, #fff1); }
+#system .part { fill: var(--s); }
+#system .part.dim { opacity: 0.2; }
+#system .per { cursor: pointer; }
+#system .per .v { fill: var(--s); rx: 3px; }
+#system .per:hover .v, #system .per.on .v, #system .per:focus-visible .v { stroke: var(--fg); stroke-width: 2; }
+.sys-row { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 0.6rem; align-items: center; width: 100%; min-height: 44px; border-top: 1px solid var(--line); }
+button.sys-row { cursor: pointer; }
+.sys-sw { width: 12px; height: 12px; border-radius: 3px; background: var(--s); }
+.sys-sw.off { border: 2px solid var(--s); background: none; }
+.sys-mid { min-width: 0; }
+button.sys-row .sys-id { font-weight: 400; }
+.sys-id { white-space: nowrap; }
+.sys-time { font-variant-numeric: tabular-nums; }
+.sys-row small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sys-facts { margin: 0 0 0.5rem; color: var(--muted); overflow-wrap: anywhere; }
+.sys-big { font-size: 1.05rem; font-weight: 600; margin: 0 0 0.15rem; overflow-wrap: anywhere; }
+.sys-back { all: unset; cursor: pointer; min-height: 44px; display: inline-flex; align-items: center; text-decoration: underline; }
+.sys-tip { position: fixed; z-index: 50; pointer-events: none; background: var(--fg); color: var(--card);
+  padding: 0.4rem 0.6rem; border-radius: 0.4rem; font-size: 0.85rem; max-width: 18rem; display: none; }
+.sys-tip.on { display: block; }
+.sys-k { display: flex; gap: 0.4rem; align-items: center; }
+.sys-k .sys-sw { width: 9px; height: 9px; border-radius: 2px; }
+#system-link[aria-current] { text-decoration-thickness: 3px; }
+@media (min-width: 60rem) {
+  body.system { height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+  body.system #system { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) 23rem;
+    grid-template-rows: auto auto minmax(0, 1fr); }
+  body.system .sys-head, body.system .sys-status { grid-column: 1 / -1; }
+  body.system .sys-chart { grid-row: 3; grid-column: 1; overflow: hidden; }
+  body.system .sys-panel { grid-row: 3; grid-column: 2; overflow: auto; }
+}
+@media (max-width: 59.99rem) {
+  body.system .sys-panel.sel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    border-radius: 1rem 1rem 0 0; max-height: 65vh; overflow: auto; box-shadow: 0 0 0 100vh #0007; }
+}
 
 /* SPEC-0780: the ideas page, from docs/design/ideas-page; every rule is under #ideas, body.ideas
    or the header's link */

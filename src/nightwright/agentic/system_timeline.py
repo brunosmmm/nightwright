@@ -649,14 +649,10 @@ def _hours(seconds: float) -> float:
     return round(seconds / 3600, 3)
 
 
-def report(cfg, *, since=None, until=None, now=None, scope=None) -> dict:
-    """The periods of the window (the last 24 hours by default) with the waiting inside each, the
-    window's waiting by cause, and the items of `scope` (a `cli_scope.Scope`; None: none)."""
+def periods(cfg, *, now) -> tuple[list, list]:
+    """`(records, gaps)` as the log holds them, with what a stopped runner left open ended
+    (SPEC-0903). It syncs nothing: neither the log nor its state changes."""
     from . import lease as L
-    from . import waits as WT
-    now = H._aware(now or dt.datetime.now().astimezone())
-    end = until or now
-    since = since or end - dt.timedelta(hours=24)
     with _lock(cfg):
         found, gaps = _records(cfg, persist=True)
         state = readcache.load(state_path(cfg))
@@ -664,6 +660,17 @@ def report(cfg, *, since=None, until=None, now=None, scope=None) -> dict:
     gaps += _gaps(state)
     if not L.is_held(cfg):
         records = _dead_runner(records, state, now)
+    return records, gaps
+
+
+def report(cfg, *, since=None, until=None, now=None, scope=None) -> dict:
+    """The periods of the window (the last 24 hours by default) with the waiting inside each, the
+    window's waiting by cause, and the items of `scope` (a `cli_scope.Scope`; None: none)."""
+    from . import waits as WT
+    now = H._aware(now or dt.datetime.now().astimezone())
+    end = until or now
+    since = since or end - dt.timedelta(hours=24)
+    records, gaps = periods(cfg, now=now)
 
     rows, wait_gaps = WT.window_segments(cfg, since=since, until=until, now=now)
     waits = [(s["start"], min(s["end"], end), s["cause"], s["detail"], row["project"],
@@ -673,7 +680,7 @@ def report(cfg, *, since=None, until=None, now=None, scope=None) -> dict:
     waits.sort(key=lambda w: w[0])
     starts = [w[0] for w in waits]
     reach = list(itertools.accumulate((w[1] for w in waits), max))     # latest end so far
-    periods = []
+    found = []
     for rec in sorted(records, key=lambda r: H._parse_ts(r["start"])):
         start = H._parse_ts(rec["start"])
         stop = H._parse_ts(rec.get("end")) or now
@@ -689,7 +696,7 @@ def report(cfg, *, since=None, until=None, now=None, scope=None) -> dict:
                 waiting += took
                 if explains and explains(cause, detail, project):
                     cost += took
-        periods.append({**rec, "waiting_h": _hours(waiting),
+        found.append({**rec, "waiting_h": _hours(waiting),
                         "cost_h": _hours(cost) if explains else None})
 
     causes: dict = {}
@@ -701,7 +708,7 @@ def report(cfg, *, since=None, until=None, now=None, scope=None) -> dict:
             key = (campaign, project, cause, detail)
             items[key] = items.get(key, 0.0) + took
     machine, monitor = MH.summary(cfg, since=since, until=end)          # SPEC-0884
-    return {"schema": REPORT_SCHEMA, "since": _iso(since), "until": _iso(end), "periods": periods,
+    return {"schema": REPORT_SCHEMA, "since": _iso(since), "until": _iso(end), "periods": found,
             "machine": machine, "monitor": monitor,
             "workers": MH.workers(cfg, since=since, until=end),         # SPEC-0890
             "causes": {c: _hours(s) for c, s in sorted(causes.items(), key=lambda x: -x[1])},

@@ -24,6 +24,7 @@ FILES = {"index.html": "text/html; charset=utf-8", "app.js": "application/javasc
          "theme.js": "application/javascript; charset=utf-8",
          "worknames.js": "application/javascript; charset=utf-8",
          "ideas.js": "application/javascript; charset=utf-8",
+         "system.js": "application/javascript; charset=utf-8",
          "ideas_reader.js": "application/javascript; charset=utf-8",
          "pictures.js": "application/javascript; charset=utf-8",
          "map_view.js": "application/javascript; charset=utf-8",
@@ -41,6 +42,7 @@ def test_read_asset_allow_table():
     for path, name in (("/", "index.html"), ("/app.js", "app.js"), ("/app.css", "app.css"),
                        ("/flow.js", "flow.js"), ("/lanes.js", "lanes.js"), ("/runpage.js", "runpage.js"), ("/runpanels.js", "runpanels.js"),
                        ("/runitems.js", "runitems.js"), ("/ideas.js", "ideas.js"),
+                       ("/system.js", "system.js"),
                        ("/ideas_reader.js", "ideas_reader.js"),
                        ("/pictures.js", "pictures.js"), ("/map_view.js", "map_view.js"),
                        ("/theme.js", "theme.js"), ("/worknames.js", "worknames.js"),
@@ -50,7 +52,7 @@ def test_read_asset_allow_table():
         assert data == shipped(name).encode("utf-8") and data
         assert ctype == FILES[name]
     assert set(assets.ROUTES) == {"/", "/app.js", "/home.js", "/app.css", "/flow.js", "/lanes.js", "/runpage.js", "/runpanels.js", "/runitems.js",
-                                  "/theme.js", "/worknames.js", "/ideas.js", "/ideas_reader.js", "/pictures.js", "/map_view.js",
+                                  "/theme.js", "/worknames.js", "/ideas.js", "/system.js", "/ideas_reader.js", "/pictures.js", "/map_view.js",
                                   "/push.js", "/sw.js", "/manifest.webmanifest",
                                   "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"}
     for icon in ("icon-192.png", "icon-512.png", "apple-touch-icon.png"):
@@ -73,7 +75,7 @@ FORBIDDEN_JS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"
                 'setAttribute("style"', "setAttribute('style'"]
 
 
-@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "theme.js", "worknames.js", "ideas.js", "ideas_reader.js", "pictures.js", "map_view.js"])
+@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "theme.js", "worknames.js", "ideas.js", "ideas_reader.js", "pictures.js", "map_view.js", "system.js"])
 def test_app_js_forbidden_tokens(name):
     js = shipped(name)
     assert [t for t in FORBIDDEN_JS if t in js] == []
@@ -83,7 +85,7 @@ def test_app_js_forbidden_tokens(name):
 def test_no_external_urls_in_any_file():
     for name in FILES:
         text = shipped(name)
-        if name in ("flow.js", "app.js", "runpage.js", "runpanels.js", "pictures.js"):    # the SVG namespace, no request
+        if name in ("flow.js", "app.js", "runpage.js", "runpanels.js", "pictures.js", "system.js"):    # the SVG namespace, no request
             text = text.replace(f'"{SVG_NS}"', '""')
         assert "http://" not in text and "https://" not in text, name
         assert not re.search(r"""(?:["'(=]\s*)//[A-Za-z0-9]""", text), name       # protocol-relative

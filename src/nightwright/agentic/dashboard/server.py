@@ -12,6 +12,7 @@
 - SPEC-0434: the CSRF / plan-token secret persists under `agentic/dashboard/secret`, so a page
   outlives a restart; a successful answer expires the snapshot cache's watermark check.
 - SPEC-0635: `GET /api/roadmap` from the roadmap cache beside the snapshot cache.
+- SPEC-0903: `GET /api/system` (`system_doc`), cached the same way, built off the request.
 - SPEC-0715: `GET /api/ideas`, `/api/ideas/<IDEA-N>` and `/api/ideas/search` from the ideas cache.
 - SPEC-0637: `POST /api/roadmap/<SPEC-NNNN>/plan|apply` (`roadmap_actions`), audited.
 - SPEC-0712: `POST /api/ideas/<IDEA-n>/plan|apply` (`idea_actions`), audited.
@@ -58,6 +59,7 @@ from . import lifecycle as LC
 from . import ntfy_buttons as NB
 from . import push_store as PS
 from . import roadmap as ROAD
+from . import system_doc as SYS
 from . import work_suggestions as WS
 from . import stream as ST
 from . import livecfg
@@ -98,6 +100,7 @@ class DashboardServer(http.server.ThreadingHTTPServer):
         self.cfg, self.cache = cfg, cache
         self.roadmap = ROAD.beside(cfg, cache)      # SPEC-0635
         self.ideas = IDEAS.beside(cfg, cache)       # SPEC-0715
+        self.system = SYS.beside(cfg, cache)        # SPEC-0903
         self.records = ID.Records()                 # SPEC-0755
         self.mode = mode or A.bind_mode(addr[0])
         if self.mode not in ("local", "whois"):
@@ -408,7 +411,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/snapshot":
             return self._snapshot()
         if path == "/api/roadmap":
-            return self._roadmap()
+            return self._cached_doc(self.server.roadmap)
+        if path == "/api/system":
+            return self._cached_doc(self.server.system)
         if path == "/api/ideas" or path.startswith("/api/ideas/"):
             return self._ideas(path, parse_qs(parts.query))
         if path == "/api/flow/aggregate":
@@ -444,9 +449,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._send(304, headers=[etag])
         self._send(200, raw=data, headers=[etag])
 
-    def _roadmap(self):
+    def _cached_doc(self, cache):
+        """A document of a cache beside the snapshot's: the roadmap's, the system page's."""
         try:
-            doc = self.server.roadmap.peek()
+            doc = cache.peek()
         except Loading as e:
             return self._loading(e)
         except Exception as e:                  # noqa: BLE001 - keep serving

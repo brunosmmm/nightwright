@@ -23,7 +23,7 @@ from waits import WAIT_S
 pytestmark = pytest.mark.fast
 
 STATIC = Path(__file__).resolve().parent.parent / "src/nightwright/agentic/dashboard/static"
-SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "pictures.js", "map_view.js", "ideas_reader.js", "ideas.js", "app.js")
+SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "pictures.js", "map_view.js", "ideas_reader.js", "ideas.js", "system.js", "app.js")
 MEASURE = """
 setTimeout(function () {
   var box = function (e) {

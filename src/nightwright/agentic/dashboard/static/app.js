@@ -276,6 +276,8 @@ function createApp(env) {
   var lanesLib = env.lanes || (typeof window !== "undefined" ? window.nwLanes : require("./lanes.js"));
   var homeLib = env.home || (typeof window !== "undefined" ? window.nwHome : require("./home.js"));
   var namesLib = env.names || (typeof window !== "undefined" ? window.nwNames : require("./worknames.js"));
+  /* SPEC-0903: the System page */
+  var systemLib = env.system || (typeof window !== "undefined" ? window.nwSystem : require("./system.js"));
   /* SPEC-0780: the ideas page */
   var ideasLib = env.ideas || (typeof window !== "undefined" ? window.nwIdeas : require("./ideas.js"));
   if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) { hideTip(); renderRun(); renderChart(); renderPane(); } });
@@ -309,6 +311,13 @@ function createApp(env) {
     queueControl: function (id, onApplied) { return ideaQueueControl(id, onApplied); },
     careControl: function (id, onApplied) { return ideaCareControl(id, onApplied); },   /* SPEC-0894 */
     firstStep: function () { return st.snap && st.snap.first_step; },           /* SPEC-0869 */
+    request: function (path, headers) {
+      return bounded(path, { cache: "no-store", credentials: "same-origin", headers: headers }, READ_MS, readJson);
+    }
+  });
+
+  var system = systemLib.createSystem({
+    doc: doc, env: env,
     request: function (path, headers) {
       return bounded(path, { cache: "no-store", credentials: "same-origin", headers: headers }, READ_MS, readJson);
     }
@@ -3178,14 +3187,16 @@ function createApp(env) {
     home.open(key, true, true);
   }
 
-  function showViews(cid, onIdeas) {
-    var here = !cid && !rd.open && ag.filters === null && !onIdeas;
+  function showViews(cid, onIdeas, onSystem) {
+    var here = !cid && !rd.open && ag.filters === null && !onIdeas && !onSystem;
     if (doc.body) doc.body.classList.toggle("home", here);
     if (!here) home.close(false);
     var main = $("main"), drill = $("drill"), road = $("road"), agg = $("agg");
-    if (main) main.classList.toggle("hidden", !!cid || rd.open || ag.filters !== null || onIdeas);
+    if (main) main.classList.toggle("hidden", !!cid || rd.open || ag.filters !== null || onIdeas || onSystem);
     var link = $("ideas-link");                                   /* SPEC-0780 */
     if (link) { if (onIdeas) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current"); }
+    var sys = $("system-link");                                   /* SPEC-0903 */
+    if (sys) { if (onSystem) sys.setAttribute("aria-current", "page"); else sys.removeAttribute("aria-current"); }
     if (agg) agg.classList.toggle("hidden", ag.filters === null);
     if (drill) drill.classList.toggle("hidden", !cid);
     if (road) road.classList.toggle("hidden", !rd.open);
@@ -3196,8 +3207,9 @@ function createApp(env) {
     routeAgg();
     var cid = routeCid();
     var onIdeas = ideas.route(env.location.hash);      /* SPEC-0780: before the run page's title */
-    showViews(cid, onIdeas);
-    if (cid !== dv.cid) turnDrill(cid, onIdeas);
+    var onSystem = system.route(env.location.hash);    /* after `ideas`: it keeps its own title */
+    showViews(cid, onIdeas, onSystem);
+    if (cid !== dv.cid) turnDrill(cid, onIdeas || onSystem);
     routeQuestion();                                  /* once the home page is the one shown */
   }
 
@@ -4770,6 +4782,7 @@ function createApp(env) {
 
   function onVisibility() {
     ideas.visibility(hidden());
+    system.visibility(hidden());
     if (hidden()) {
       clearPoll();
       clearTick();
@@ -4810,7 +4823,7 @@ function createApp(env) {
     if (env.listen) {
       env.listen("hashchange", route);
       env.listen("online", onOnline);
-      env.listen("resize", function () { home.redraw(); });
+      env.listen("resize", function () { home.redraw(); system.redraw(); });
     }
     route();
     chrome();

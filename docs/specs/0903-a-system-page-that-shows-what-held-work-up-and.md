@@ -2,7 +2,7 @@
 id: SPEC-0903
 title: "A System page that shows what held work up, and when"
 short_title: "System page"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -172,27 +172,27 @@ loading answer shows a line saying so and keeps what was drawn. `gaps` are shown
 
 ## Acceptance criteria
 
-- [ ] `GET /api/system` returns `nw.dashboard.system.v1` with the waits, item names, lane marks and machine
+- [x] `GET /api/system` returns `nw.dashboard.system.v1` with the waits, item names, lane marks and machine
       rows of the last 48 hours of a seeded store, and leaves the system timeline's log and state and the
       campaigns' files unchanged.
-- [ ] The route answers `503` with `loading` before the first build, sends an `ETag`, and answers `304` to
+- [x] The route answers `503` with `loading` before the first build, sends an `ETag`, and answers `304` to
       a matching `If-None-Match`.
-- [ ] For a mark made from one record with a timeline rule, the sum of `held` seconds, in hours, equals
+- [x] For a mark made from one record with a timeline rule, the sum of `held` seconds, in hours, equals
       (to `report`'s rounding) the `cost_h` that `report` gives for that record and window.
-- [ ] `nw system timeline --json` output is unchanged by the `periods` refactor.
-- [ ] The header has a "System" link to `#/system`, and `system.js` is served and packaged.
-- [ ] The page shows the headline, the three periods (24 hours by default), the stacked chart, the five
+- [x] `nw system timeline --json` output is unchanged by the `periods` refactor.
+- [x] The header has a "System" link to `#/system`, and `system.js` is served and packaged.
+- [x] The page shows the headline, the three periods (24 hours by default), the stacked chart, the five
       lanes with totals and the reason list, with waiting for another item off in the chart until chosen.
-- [ ] Choosing a reason, a bar or a mark lists the matching items; "Back to all reasons" and Escape return.
-- [ ] `temp_space` shows as its own row only when present, and a cause the page does not know counts in
+- [x] Choosing a reason, a bar or a mark lists the matching items; "Back to all reasons" and Escape return.
+- [x] `temp_space` shows as its own row only when present, and a cause the page does not know counts in
       "Between steps, or not recorded".
-- [ ] A selected time bar, or a mark whose `machine` is `local` or null, shows the machine line; none is
+- [x] A selected time bar, or a mark whose `machine` is `local` or null, shows the machine line; none is
       shown without samples or for a worker's mark.
-- [ ] `usage` records make no mark; a memory kill is a `mach` mark with `list` `none`.
-- [ ] A refresh keeps the period and the selection.
-- [ ] `app.css` gives the reason colors in light and dark, the phone sheet under 60rem and the
+- [x] `usage` records make no mark; a memory kill is a `mach` mark with `list` `none`.
+- [x] A refresh keeps the period and the selection.
+- [x] `app.css` gives the reason colors in light and dark, the phone sheet under 60rem and the
       non-scrolling two-column page from 60rem, for this page only.
-- [ ] The page sets no `style` attribute in markup and puts document text in as text.
+- [x] The page sets no `style` attribute in markup and puts document text in as text.
 
 ## Test plan
 
@@ -215,6 +215,46 @@ loading answer shows a line saying so and keeps what was drawn. `gaps` are shown
   `tests/test_dashboard_layout.py` and `tests/test_dashboard_page_logic.py` pass, with their file lists
   extended where they name the static files. `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-29)
+
+- AC1: `tests/test_dashboard_system_doc.py::test_document_holds_the_window_waits_items_and_colors`, `::test_each_lane_its_title_note_and_list`,
+  `::test_machine_rows_are_ten_minutes_each`, `::test_building_changes_neither_the_timeline_nor_a_campaign`
+- AC2: `tests/test_dashboard_system_doc.py::test_route_answers_loading_then_the_document_with_an_etag`
+- AC3: `tests/test_dashboard_system_doc.py::test_held_agrees_with_the_reports_cost`
+- AC4: `tests/test_system_timeline.py::test_periods_ends_what_a_stopped_runner_left_open_and_writes_nothing`,
+  `::test_report_joins_waiting_and_cost`
+- AC5: `tests/test_dashboard_system_page.py::test_system_js_is_served_and_the_header_links_to_the_page`,
+  `tests/test_dashboard_packaging.py`
+- AC6: `tests/js/system_page.test.js` "the headline", "three periods", "the chart stacks by reason", "the reasons"
+- AC7: `tests/js/system_page.test.js` "a reason lists its items", "a bar lists what was held", "a mark lists what it held up"
+- AC8: `tests/js/system_page.test.js` "temporary space has its own row"
+- AC9: `tests/js/system_page.test.js` "a mark lists what it held up", "no samples, no machine line"
+- AC10: `tests/test_dashboard_system_doc.py::test_each_lane_its_title_note_and_list`
+- AC11: `tests/js/system_page.test.js` "it asks again each minute"
+- AC12: `tests/test_dashboard_system_page.py::test_css_gives_the_reason_colors_in_light_and_dark`,
+  `::test_css_lays_the_page_out_for_a_desktop_and_a_phone_and_no_other`
+- AC13: `tests/js/system_page.test.js` "the document's text stays text"
+
+Passed: the new test files, `tests/test_system_timeline.py`, `test_dashboard_assets.py`,
+`test_dashboard_packaging.py`, `test_dashboard_server_assets.py`, `test_dashboard_page_logic.py`,
+`test_dashboard_layout.py` (on a worker), `tools/test_tiers.py --check`, `tools/system_map.py`.
+Two `test_an_app_js_edit_selects_the_node_driving_tests` cases hit the 60 s wait on this busy
+machine (the selection took 95 s) and passed with `NW_TEST_WAIT_S=500`. The page was also looked at
+in headless Firefox with sample data, desktop and narrow. The affected tests were left to gating.
+`test_dashboard_assets.py` gained `system.js` in its file lists, including the one of files that may
+name the SVG namespace.
+
+### As shipped
+
+Built to the Design, with these additions:
+
+- **Phone header.** The fourth link made the header take a third line with the notifications button
+  shown. Under 40rem the header links are smaller, with less space around them (smaller again under
+  22.5rem), on every page. On a narrow run page the "System" link is hidden, as "Roadmap" is.
+- **Waiting for another item** is a switch for the chart, as in the mockup: it lists no items.
+- A chosen reason dims the other reasons in the chart for every period.
+- The route's handler for the roadmap now serves both cached documents (`_cached_doc`).
+
 ## Rollout / migration
 
 No stored data changes. The page appears when the dashboard service runs the new code.
@@ -225,11 +265,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass and the project's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass and the project's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
