@@ -213,9 +213,13 @@ def _waiting(f: Slots, periods, full) -> tuple:
 
 def _bad_events(f: Slots, periods, samples) -> tuple:
     """`(memory kills as the machine ran out, runs stopped while it was under pressure)`.
-    SPEC-0979: under Slurm both need pressure on the run's own node during its job."""
+    SPEC-0979: under Slurm both need pressure on the run's own node during its job, and a job
+    counts once: its end marks every gate that never reported."""
     kills = stalls = 0
+    counted: set = set()            # Slurm jobs that already gave a kill or a stall
     for run in f.runs:
+        if f.slurm and run.job in counted:
+            continue
         if f.slurm and not (run.host and run.job_start and run.job_end):
             continue
         if not _within(run.job_start if f.slurm else run.start, periods):
@@ -233,6 +237,9 @@ def _bad_events(f: Slots, periods, samples) -> tuple:
             kills += 1
         elif late and any(pressured(s, peak=True) for s in during):
             stalls += 1
+        else:
+            continue
+        counted.add(run.job)
     return kills, stalls
 
 

@@ -185,18 +185,22 @@ Applying writes the worker's `slots` as for any worker.
 - AC4: `tests/test_tuning.py::test_slurm_one_more_slot_and_its_evidence`,
   `::test_slurm_queue_blocks_one_more_slot_at_the_share`, `::test_slurm_a_job_waited_only_over_a_minute`.
 - AC5: `tests/test_tuning.py::test_slurm_a_long_queue_never_means_fewer_slots`.
-- AC6: `tests/test_tuning.py::test_slurm_kills_and_timeouts_count_with_pressure_on_their_node`.
+- AC6: `tests/test_tuning.py::test_slurm_kills_and_timeouts_count_with_pressure_on_their_node`,
+  `::test_slurm_a_job_counts_once_whatever_it_had_left_to_run`,
+  `::test_slurm_a_result_that_does_not_count_leaves_the_jobs_next_one_to_count`.
 - AC7: `tests/test_tuning.py::test_slurm_pressure_is_read_over_the_jobs_own_time`,
+  `::test_slurm_the_queue_window_is_of_the_jobs_own_times`,
   `tests/test_tuning_store.py::test_an_ended_slurm_job_is_checked_against_the_rows_of_its_whole_time`.
 - AC8: `tests/test_tuning.py::test_slurm_one_more_slot_and_its_evidence`.
 - AC9: `tests/test_tuning_store.py::test_a_slurm_workers_recommendation_is_applied_checked_and_undone`,
   `tests/test_tuning.py::test_slurm_the_later_check_is_not_held_when_the_wait_moved_to_slurm`.
-- AC10: `tests/test_tuning.py::test_without_slurm_the_queue_and_the_node_are_not_read` and the existing
-  cases.
+- AC10: `tests/test_tuning.py::test_without_slurm_the_queue_and_the_node_are_not_read`,
+  `tests/test_tuning_store.py::test_facts_of_workers_persona_runs_holds_and_low_disk` (rows with no running
+  test are kept for the runner's machine and a worker without Slurm) and the existing cases.
 
 ### As shipped
 
-Differences from the Design, from the spec review:
+Differences from the Design, from the spec and code reviews:
 
 - The `started` frame's `host` is added in `agentic/worker.py`, which emits that frame, not in
   `worker_job.py`.
@@ -207,6 +211,8 @@ Differences from the Design, from the spec review:
   Slurm's queue is no gain.
 - A job nw gave up before its `started` frame has no queue time on record and is not judged.
 - A requeued job is placed and timed by its last attempt's `started` frame.
+- A Slurm job counts at most one kill or stall, not one per run: a job Slurm ends marks every gate that never
+  reported, so one job alone would otherwise advise one slot fewer.
 
 ## Rollout / migration
 

@@ -494,6 +494,62 @@ def test_slurm_kills_and_timeouts_count_with_pressure_on_their_node(bad, pressur
     assert (other["evidence"]["kills"], other["evidence"]["stalls"], other["to"]) == (0, 0, 3)
 
 
+def ended(n, infra, gates=3, **kw):
+    """The results of a job Slurm ended: every gate that never reported is marked."""
+    return [node_run(n, day=2, id=f"c{n}:g1.{g}", infra=infra, **kw) for g in range(gates)]
+
+
+@pytest.mark.parametrize("infra, pressure, kills, stalls", [
+    ("oom", {"mem_stall": 0.5}, 1, 0),
+    ("slurm_timeout", {"cpu_stall": 0.9}, 0, 1),
+])
+def test_slurm_a_job_counts_once_whatever_it_had_left_to_run(infra, pressure, kills, stalls):
+    rows = node_rows("n1", "n2") + [sample(2, 10, host="n1", **pressure)]
+    got = slurm(runs=ended(20, infra), samples=rows)
+    row = one(got)
+    assert (row["evidence"]["kills"], row["evidence"]["stalls"]) == (kills, stalls)
+    assert (row["kind"], row.get("to")) != ("recommend", 1)
+    # the later check of `bad_events` counts the same way: 1 job over 6 days
+    record = applied(quantity="bad_events", baseline=3.5, gain=3.5)
+    got.current, got.periods = 3, [(a, b, full, 3) for a, b, full, _ in got.periods]
+    assert T.check(record, got, at(10, 0), NOW)["measured"] == pytest.approx(7 / 6, abs=1e-3)
+    # three such jobs are three events
+    three = one(slurm(runs=[r for n in (20, 21, 22) for r in ended(n, infra)], samples=rows))
+    assert (three["evidence"]["kills"], three["evidence"]["stalls"]) == (3 * kills, 3 * stalls)
+    assert (three["kind"], three["to"]) == ("recommend", 1)
+
+
+def test_slurm_a_result_that_does_not_count_leaves_the_jobs_next_one_to_count():
+    rows = node_rows("n1") + [sample(2, 10, host="n1", cpu_stall=0.9)]
+    calm = node_run(20, day=2, id="c20:g1.0", oom_kills=1)             # no memory stall
+    late = node_run(20, day=2, id="c20:g1.1", timed_out=True)
+    got = one(slurm(runs=[calm, late], samples=rows))
+    assert (got["evidence"]["kills"], got["evidence"]["stalls"]) == (0, 1)
+
+
+@pytest.mark.parametrize("submit, began, ran, judged", [
+    # submitted outside the full period; the wait in the queue and the job overlap it
+    (8, 11, 12, True),
+    # submitted while the pool was full; Slurm started it, and it ran, after the period
+    (15, 20, 21, False),
+])
+def test_slurm_the_queue_window_is_of_the_jobs_own_times(submit, began, ran, judged):
+    # as a job Slurm ended: the run's start and end are both the time of submit
+    late = node_run(20, day=2, wait=3600, infra="slurm_timeout", start=at(2, submit),
+                    end=at(2, submit), job_start=at(2, began), job_end=at(2, ran))
+    got = one(slurm(jobs=10, runs=[late]))["evidence"]
+    assert (got["jobs"], got["queued_jobs"]) == ((11, 1) if judged else (10, 0))
+
+
+def test_slurm_pressure_on_one_node_counts_toward_the_pools_share():
+    rows = node_rows("n1", "n2")
+    for s in [s for s in rows if s["host"] == "n2"][:4]:     # 4 h of 36 h full: 11 percent
+        s["cpu_stall"] = 0.5
+    got = one(slurm(samples=rows))
+    assert got["evidence"]["pressure_share"] == pytest.approx(4 / 36, abs=1e-3)
+    assert (got["kind"], got["to"]) == ("recommend", 1)
+
+
 def test_slurm_a_kill_reads_the_highest_memory_stall_of_a_merged_row():
     row = {**peaked(2, 10, "mem_stall", 0.5), "host": "n1"}
     got = one(slurm(runs=[killed(20)], samples=node_rows("n1", "n2") + [row]))

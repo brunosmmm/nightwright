@@ -8,9 +8,12 @@ import pytest
 import yaml
 
 from nightwright.agentic import config_edit as CE
+from nightwright.agentic import gates as G
 from nightwright.agentic import local_memory as LM
 from nightwright.agentic import machine_history as MH
 from nightwright.agentic import queue as Q
+from nightwright.agentic import remote_gates as RG
+from nightwright.agentic import remote_jobs as RJ
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
 from nightwright.agentic import system_timeline as ST
@@ -286,6 +289,14 @@ def test_facts_of_workers_persona_runs_holds_and_low_disk(tmp_path):
         {"schema": MH.SCHEMA, "at": when(11).isoformat(), "host": "h", "tests": 1}) + "\n")
     again = {(f.setting, f.machine): f for f in TF.collect(cfg, {}, now)}
     assert not again[("test_slots", "slurm2")].measured
+    # only a Slurm worker's rows are dropped for having no test running
+    for file in (MH.path(cfg), MH.named_path(cfg, "box")):
+        with file.open("a") as f:
+            f.write(json.dumps({"schema": MH.SCHEMA, "at": when(12).isoformat(), "host": "idle",
+                                "mem_available_mb": 100, "tests": 0, "agents": 1}) + "\n")
+    idle = {(f.setting, f.machine): f for f in TF.collect(cfg, {}, now)}
+    for key in (("test_slots", "local"), ("agent_slots", "local"), ("test_slots", "box")):
+        assert [s["tests"] for s in idle[key].samples if s.get("host") == "idle"] == [0], key
     gate, = box.runs
     assert (gate.queue_s, gate.host, gate.job_start, gate.job_end) == (None,) * 4   # an old event
     assert gate.peak_mb == 900 and T.kill_kind(gate) == "own"     # a worker gate: max_rss_mb
@@ -594,3 +605,32 @@ def test_a_slurm_workers_recommendation_is_applied_checked_and_undone(tmp_path):
     assert check["status"] == "not held" and check["measured"] is not None
     TS.undo(cfg, rid, "me")
     assert WK.read_strict(cfg)[0]["slots"] == 2
+
+
+def test_a_requeued_slurm_job_is_judged_on_the_node_of_its_last_attempt(tmp_path):
+    cfg, now = slurm_setup(tmp_path, jobs=0)
+    job = RG._Job(cfg, {"name": "box"},
+                  {"job_id": "c1-gate-009-a1", "campaign": "c1", "gates": ["a"],
+                   "lease": None}, {"gates": []}, 9, gates_dir=tmp_path)
+    frame = lambda type_, **kw: {"type": type_, "job_id": job.job_id, **kw}
+    at = lambda h: (now - dt.timedelta(days=1)).replace(
+        hour=h, minute=0, second=0, microsecond=0).isoformat()
+    RJ.create(cfg, job_id=job.job_id, campaign="c1", worker="box", attempt=1, seq=9,
+              submitted_at=now.timestamp(), deadline_at=now.timestamp() + 600)
+    job.feed(frame("started", n=1, slot_wait_s=1.0, host="n1", at=at(10)))
+    job.feed(frame("attempt", n=2, attempt=2))
+    job.feed(frame("started", n=3, slot_wait_s=2.0, host="n2", at=at(12)))
+    payload = G.job_payload(job.feed(frame(
+        "error", n=4, stage="slurm", slurm_state="TIMEOUT", infra=True, at=at(13))))
+    assert [payload[k] for k in ("worker_wait_s", "worker_host", "worker_started_at",
+                                 "worker_ended_at")] == [2.0, "n2", at(12), at(13)]
+
+
+def test_the_same_gate_number_of_two_campaigns_is_two_slurm_jobs(tmp_path):
+    cfg, now = slurm_setup(tmp_path, jobs=1)
+    one = json.loads((S.campaign_dir(cfg, "c1") / "ledger.jsonl").read_text().splitlines()[-1])
+    S.create_campaign(cfg, {"id": "c2", "state": "GATING", "priority": 3, "project": "P",
+                            "spec_id": "SPEC-0002", "created_at": now.isoformat(), "lean": {}})
+    with (S.campaign_dir(cfg, "c2") / "ledger.jsonl").open("a") as f:
+        f.write(json.dumps({**one, "campaign": "c2"}) + "\n")
+    assert {r.job for r in of_box(cfg, now).runs} == {"c1:g10", "c2:g10"}
