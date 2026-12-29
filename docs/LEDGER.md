@@ -415,7 +415,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0857](./specs/0857-mark-generated-ideas-checks-review-leftovers-when.md) Generated ideas get an :ORIGIN: field that nw's decisions read — done
   - [x] [SPEC-0858](./specs/0858-post-merge-checks-that-a-command-can-decide-run.md) Post-merge checks that a command can decide run without an agent — done
   - [x] [SPEC-0864](./specs/0864-listings-keep-generated-ideas-apart-and.md) Listings keep generated ideas apart, and RESEARCHED ideas are not Open — done
-  - [ ] [SPEC-0866](./specs/0866-a-long-close-of-one-project-holds-every-other.md) A runner restart does not wait for a close's gates on a server: the new runner adopts them — proposed
+  - [ ] [SPEC-0866](./specs/0866-a-long-close-of-one-project-holds-every-other.md) A runner restart does not wait for a close's gates on a server: the new runner adopts them — accepted
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -512,7 +512,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0866](./specs/0866-a-long-close-of-one-project-holds-every-other.md) | A runner restart does not wait for a close's gates on a server: the new runner adopts them | feature | proposed | — | 2026-12-28 |
+| [SPEC-0866](./specs/0866-a-long-close-of-one-project-holds-every-other.md) | A runner restart does not wait for a close's gates on a server: the new runner adopts them | feature | accepted | — | 2026-12-28 |
 
 ## Done
 

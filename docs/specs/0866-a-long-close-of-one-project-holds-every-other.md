@@ -2,9 +2,10 @@
 id: SPEC-0866
 title: "A runner restart does not wait for a close's gates on a server: the new runner adopts them"
 short_title: "Restarts do not wait for remote closes"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 kind: feature
 parent: SPEC-0651
 source_idea: IDEA-2156
