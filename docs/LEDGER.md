@@ -482,7 +482,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 - **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (2/3 done · 4 breakdown open)
   - [x] [SPEC-0867](./specs/0867-held-up-time-names-usage-limits-as-a-cause-of.md) nw keeps a record of every usage limit — done
   - [x] [SPEC-0872](./specs/0872-held-up-time-names-a-usage-limit-as-its-own-cause.md) Held-up time names a usage limit as its own cause — done
-  - [ ] [SPEC-0876](./specs/0876-small-faults-a-gpt-review-found-in-the-close-and.md) Small faults a GPT review found in the close and in queue events — proposed
+  - [ ] [SPEC-0876](./specs/0876-small-faults-a-gpt-review-found-in-the-close-and.md) Small faults a GPT review found in the close and in queue events — accepted
 
 ## Active & planned
 
@@ -517,7 +517,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0876](./specs/0876-small-faults-a-gpt-review-found-in-the-close-and.md) | Small faults a GPT review found in the close and in queue events | feature | proposed | — | 2026-12-28 |
+| [SPEC-0876](./specs/0876-small-faults-a-gpt-review-found-in-the-close-and.md) | Small faults a GPT review found in the close and in queue events | feature | accepted | — | 2026-12-28 |
 
 ## Done
 

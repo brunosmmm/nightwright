@@ -2,9 +2,10 @@
 id: SPEC-0876
 title: "Small faults a GPT review found in the close and in queue events"
 short_title: "Close and queue event fixes"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2195
 parent: SPEC-0865
 kind: feature
