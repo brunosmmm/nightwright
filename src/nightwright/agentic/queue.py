@@ -103,7 +103,8 @@ from .profiles import (SEVERITIES, security_blocks, cap_flag, persona_settings, 
 from .events import settings as events_settings
 from .events import temp_pressure as events_temp_pressure
 from . import runproc as RP
-from .runner import DETACHED, RunHooks, RunResult, rebuild_request, resolve_runner, select_runner
+from .runner import (DETACHED, RunHooks, RunResult, accepted_answer, rebuild_request, resolve_runner,
+                     select_runner)
 from .provenance import PRIORITY_DEFAULT
 
 STATES = ("QUEUED", "WAITING", "OPENING", "SPEC_WRITING", "SPEC_REVIEW", "IMPLEMENTING", "GATING", "TRIAGING",
@@ -10346,7 +10347,9 @@ def _prepare_marshal(ctx: _Ctx, pgate: PG.Gate, st: dict, step: Step, profile: d
 def _apply_marshal(ctx, state, counters, res, row, events, finish):
     """SPEC-0554: record the marshal run and write its AC map into the packet. A failed,
     malformed or over-budget run leaves `ac_map: null` + `ac_map_error`; the reviewers run
-    either way. Interrupted: state unchanged but the run, so the next tick runs it again."""
+    either way. SPEC-0981: an answer the CLI accepted before the budget ran out is still used
+    (`recovered`): the map is a hint and `clean_map` filters it. Interrupted: state unchanged
+    but the run, so the next tick runs it again."""
     cfg, cid = ctx.cfg, state["id"]
     r = res.reviews[0]
     events += r.events_before
@@ -10365,13 +10368,16 @@ def _apply_marshal(ctx, state, counters, res, row, events, finish):
             row["to"], row["reason"] = res.from_state, "interrupted"
             return row
     verdict = rr.verdict if rr is not None and rr.verdict_ok else None
-    why = None
+    why, extra = None, {}
+    if verdict is None and rr is not None and rr.is_error:
+        verdict = accepted_answer(store.runs_dir(cfg, cid) / r.run_id, PK.MARSHAL_SCHEMA)
+        extra = {"recovered": True} if verdict is not None else {}
     if not isinstance(verdict, dict):
         why = (f"marshal run not started: {r.error}" if rr is None else
                "marshal timed out" if rr.timed_out else
                "marshal run failed" if rr.is_error else "marshal returned a malformed verdict")
     events.append(("review_packet", {**PK.apply_marshal(cfg, state, verdict, error=why),
-                                     "run_id": r.run_id}))
+                                     "run_id": r.run_id, **extra}))
     return finish("REVIEWING", "review_packet")
 
 

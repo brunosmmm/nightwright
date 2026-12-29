@@ -13,7 +13,8 @@ and `## Design` sections).
 Computed by code. `acs` are the spec's acceptance criteria (ids `AC1..`); `changed_files` every
 file this campaign changed (diff against base); `unmet_acs` the ACs a reviewer assessed unmet;
 `findings` every finding of this loop, by id; `ac_map` the AC -> hunks/tests map (a hint; `null`
-when there is none).
+when there is none; an entry that names a file without line numbers or a test name stands for all
+of that file's hunks or tests).
 
 ```json
 {{collator_input}}

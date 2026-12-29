@@ -38,8 +38,10 @@ BASES = ("initial", "delta_regression", "missed_ac")
 STATUSES = ("open", "fixed", "waived")
 COVERAGE = ("covered", "partial", "none")
 _DIFF_PROMPT_MAX_LINES = 1500
-_HUNKS_MAX = 400
+_HUNKS_MAX = 400                 # candidate names listed for the marshal
 _TESTS_MAX = 200
+_FILE_HUNKS_MAX = 20             # SPEC-0981: a file with more is listed once, with its count
+_FILE_TESTS_MAX = 50
 _EVIDENCE_MAX = 400
 LATER_EVIDENCE = "triager: later, filed at close"                   # SPEC-0688
 _VIEW_MAX_CHARS = 40_000         # SPEC-0626: the packet as inlined into reviewer prompts
@@ -196,22 +198,58 @@ def numstat(worktree, rng: str) -> list:
     return out
 
 
-def _hunk_names(worktree, rng: str) -> list:
+def _hunk_names(worktree, rng: str) -> dict:
+    """`{path: (names, count)}` of the diff's hunks, in path order."""
     from .personas import _split_diff
     full = git.git(worktree, "-c", "core.quotepath=off", "diff", "--unified=0", rng).stdout
-    names = []
+    out = {}
     for path, ranges in sorted(_split_diff(full).items()):
-        for start, count in ranges:
-            names.append(f"{path}:{start}" if count <= 1 else f"{path}:{start}-{start + count - 1}")
-    return names
+        names = [f"{path}:{start}" if count <= 1 else f"{path}:{start}-{start + count - 1}"
+                 for start, count in ranges]
+        if names:
+            out[path] = (names, len(names))
+    return out
 
 
-def candidate_tests(worktree, base) -> list:
+def _test_names(worktree, base) -> dict:
+    """`{path: (names, count)}` of the tests the change added or touched. `tests_touched` cuts a
+    file's list and ends it with `… N more`; the count includes those."""
     from .personas import tests_touched
-    out = []
+    out = {}
     for e in tests_touched(worktree, base):
-        out += [f"{e['path']}::{n}" for n in e.get("changed") or [] if not n.startswith("…")]
-    return out[:_TESTS_MAX]
+        changed = e.get("changed") or []
+        names = [f"{e['path']}::{n}" for n in changed if not n.startswith("…")]
+        more = sum(int(m.group(1)) for n in changed if (m := re.match(r"… (\d+) more", n)))
+        if names:
+            out[e["path"]] = (names, len(names) + more)
+    return out
+
+
+def _listed(files: dict, unit: str, per_file: int, cap: int) -> tuple:
+    """SPEC-0981: `(names, cut)` listed for the marshal. A file with more than `per_file` names
+    is one name, `path (N <unit>)`. Over `cap` the files with the most names are collapsed the
+    same way, so no file pushes another one out; only more files than `cap` cut the list."""
+    whole = {p for p, (_n, count) in files.items() if count > per_file}
+    total = sum(1 if p in whole else len(n) for p, (n, _c) in files.items())
+    for p in sorted(files, key=lambda p: (-files[p][1], p)):
+        if total <= cap:
+            break
+        if p not in whole and len(files[p][0]) > 1:
+            whole.add(p)
+            total -= len(files[p][0]) - 1
+    names = []
+    for p, (n, count) in files.items():
+        names += [f"{p} ({count} {unit})"] if p in whole else n
+    return names[:cap], max(0, len(names) - cap)
+
+
+def candidates(worktree, rng: str, base) -> dict:
+    """The hunks and tests the marshal may name; `hunks_cut` / `tests_cut` only when the list
+    was cut."""
+    hunks, hcut = _listed(_hunk_names(worktree, rng), "hunks", _FILE_HUNKS_MAX, _HUNKS_MAX)
+    tests, tcut = _listed(_test_names(worktree, base), "tests", _FILE_TESTS_MAX, _TESTS_MAX)
+    return {"hunks": hunks, "tests": tests, **({"hunks_cut": hcut} if hcut else {}),
+            **({"tests_cut": tcut} if tcut else {})}
 
 
 def gates_of(cfg, state) -> dict:
@@ -361,8 +399,7 @@ def build(cfg, state) -> dict:
         "diff": {"stat": numstat(worktree, full_rng), "path": f"{stem}.diff"},
         "delta": delta,
         "ac_map": None, "ac_map_error": "marshal pending",
-        "candidates": {"hunks": _hunk_names(worktree, full_rng)[:_HUNKS_MAX],
-                       "tests": candidate_tests(worktree, base_sha)},
+        "candidates": candidates(worktree, full_rng, base_sha),
         "gates": gates,
         "findings": findings,
         "pointers": {"spec": rel, "diff": f"{stem}.diff",
@@ -482,18 +519,49 @@ def marshal_values(cfg, state) -> dict:
     """The marshal's prompt values: `marshal_input` (ACs + candidate hunks and tests, JSON) and
     `packet_path`."""
     doc = load(cfg, state) or {}
-    payload = {"acs": doc.get("acs") or [], "hunks": (doc.get("candidates") or {}).get("hunks")
-               or [], "tests": (doc.get("candidates") or {}).get("tests") or []}
+    cand = doc.get("candidates") or {}
+    payload = {"acs": doc.get("acs") or [], "hunks": cand.get("hunks") or [],
+               "tests": cand.get("tests") or [],
+               **{k: cand[k] for k in ("hunks_cut", "tests_cut") if cand.get(k)}}
     return {"marshal_input": json.dumps(payload, indent=2, ensure_ascii=False),
             "packet_path": str(path_of(cfg, state))}
 
 
+_WHOLE_RE = re.compile(r"^(.+) \(\d+ (?:hunks?|tests?)\)$")
+
+
+def _resolver(listed, item_re):
+    """SPEC-0981: a function from the marshal's names to the names kept, in order and once each.
+    A listed name is itself; a file named as a whole is its listed `path (N hunks)`, or the bare
+    path when its hunks are listed one by one; an item of a file listed as a whole is that file;
+    anything else is dropped. `item_re` splits the path (group 1) off a name of one item."""
+    exact, whole, files = set(listed or []), {}, set()
+    for name in listed or []:
+        if m := _WHOLE_RE.match(name):
+            whole[m.group(1)] = name
+        elif m := item_re.match(name):
+            files.add(m.group(1))
+
+    def one(name):
+        if name in exact:
+            return name
+        m = _WHOLE_RE.match(name)
+        path = m.group(1) if m else name
+        if path in whole or path in files:
+            return whole.get(path, path)
+        m = item_re.match(name)
+        return whole.get(m.group(1)) if m else None
+
+    return lambda names: list(dict.fromkeys(
+        k for n in names or [] if isinstance(n, str) and (k := one(n)) is not None))
+
+
 def clean_map(verdict, acs, candidates) -> list:
     """The marshal's `ac_map`, kept to the packet's ACs and candidates (a hunk or test the code
-    did not list is dropped), one entry per AC in order; an AC the marshal left out is listed
-    as `coverage: none`."""
-    hunks = set((candidates or {}).get("hunks") or [])
-    tests = set((candidates or {}).get("tests") or [])
+    did not list is dropped, a whole file is kept: `_resolver`), one entry per AC in order; an AC
+    the marshal left out is listed as `coverage: none`."""
+    hunks = _resolver((candidates or {}).get("hunks"), re.compile(r"^(.+):\d+(?:-\d+)?$"))
+    tests = _resolver((candidates or {}).get("tests"), re.compile(r"^(.+?)::.+$"))
     got = {}
     for e in (verdict or {}).get("ac_map") or []:
         if not isinstance(e, dict) or e.get("ac") in got:
@@ -502,8 +570,7 @@ def clean_map(verdict, acs, candidates) -> list:
     out = []
     for ac in acs or []:
         e = got.get(ac["id"]) or {}
-        h = [x for x in e.get("hunks") or [] if x in hunks]
-        t = [x for x in e.get("tests") or [] if x in tests]
+        h, t = hunks(e.get("hunks")), tests(e.get("tests"))
         cov = e.get("coverage") if e.get("coverage") in COVERAGE else "none"
         out.append({"ac": ac["id"], "hunks": h, "tests": t,
                     "coverage": "none" if not (h or t) else cov})
@@ -567,8 +634,9 @@ FULL_NOTE = """\
 This loop's review packet (review mode: `{{review_mode}}`) is included below; there is no packet
 file to open. Read it before anything else: it holds the spec's acceptance criteria verbatim
 (`acs`, ids `AC1..`), the diff stat (`diff_stat`), the gate results, an AC -> hunks/tests map
-(`ac_map`; `coverage: none` means no code or test was found for that AC; the map is a hint, so
-check it) and the findings so far. You may open any file in the worktree.
+(`ac_map`; `coverage: none` means no code or test was found for that AC; an entry that names a
+file without line numbers or a test name stands for all hunks or tests of that file; the map is a
+hint, so check it) and the findings so far. You may open any file in the worktree.
 
 ```json
 {{packet_view}}
@@ -601,7 +669,7 @@ This is loop {{packet_loop}}. Do not re-review the whole change:
    an acceptance criterion you missed in loop 1 (`basis: "missed_ac"`, and its `ac` must be a
    packet AC id such as `AC3`). Any other new finding is recorded as advisory and never blocks.
 4. An AC you assessed met in an earlier loop stays met unless the delta touches its mapped
-   hunks.
+   hunks. A map entry that names a file without line numbers stands for every hunk of that file.
 
 ### Your open findings from earlier loops
 

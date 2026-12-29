@@ -232,6 +232,33 @@ def test_marshal_failure_leaves_null_map_and_reviews_run(tmp_path, monkeypatch):
     assert '"ac_map_error"' in prompt and "packet-loop-" not in prompt
 
 
+def test_answer_accepted_before_the_budget_error_is_kept(tmp_path, monkeypatch):
+    """SPEC-0981: the run stays failed, with its cost; its accepted map reaches the reviewers."""
+    entry = marshal()
+    lines = [
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "t1", "name": "StructuredOutput",
+             "input": entry["verdict"]}]}},
+        {"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}},
+        {"type": "result", "subtype": "error_max_budget_usd", "is_error": True}]
+    entry.update(verdict=None, exit_code=1, cost_usd=0.27,
+                 transcript="".join(json.dumps(x) + "\n" for x in lines))
+    repo, cfg = _setup(tmp_path)
+    cid = added(cfg, monkeypatch)
+    runner = _Recording({"implementer": [impl_done()], MARSHAL: [entry],
+                         CONF: [review()], ADV: [adv()]})
+    st = _drive(cfg, cid, runner)
+    assert st["state"] == "MERGED", st.get("park")
+    doc = json.loads((S.campaign_dir(cfg, cid) / "packet-loop-1.json").read_text())
+    assert doc["ac_map"][0]["hunks"] == ["feature.txt:1"] and "ac_map_error" not in doc
+    ev = S.read_ledger(cfg, cid, types=["review_packet"])[-1]
+    assert ev["ac_map"] is True and ev["recovered"] is True
+    end = next(e for e in S.read_ledger(cfg, cid, types=["run.end"])
+               if e.get("run_id") == ev["run_id"])
+    assert end["cost_usd"] == 0.27 and end["verdict_ok"] is False
+
+
 def test_packet_build_failure_falls_back_to_todays_prompt(tmp_path, monkeypatch):
     repo, cfg = _setup(tmp_path)
     cid = added(cfg, monkeypatch)

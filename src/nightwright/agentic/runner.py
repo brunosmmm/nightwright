@@ -497,6 +497,32 @@ def parse_result(stdout: str, schema: dict, *, exit_code: int) -> dict:
     }
 
 
+def accepted_answer(run_dir, schema: dict) -> dict | None:
+    """SPEC-0981: the answer of a claude run that hit its budget after the CLI had accepted it:
+    the input of the last `StructuredOutput` call in `stream.jsonl` with a tool result that is not
+    an error. None for any other end, and for an input that does not fit `schema`."""
+    try:
+        text = (Path(run_dir) / "stream.jsonl").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if (_last_result_event(text) or {}).get("subtype") != "error_max_budget_usd":
+        return None
+    calls, answer = {}, None
+    for line in RP.physical_lines(text):
+        ev = _loads_lenient(line)
+        msg = ev.get("message") if isinstance(ev, dict) else None
+        content = msg.get("content") if isinstance(msg, dict) else None
+        for b in content if isinstance(content, list) else ():
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use" and b.get("name") == "StructuredOutput":
+                calls[b.get("id")] = b.get("input")
+            elif (b.get("type") == "tool_result" and b.get("tool_use_id") in calls
+                    and not b.get("is_error")):
+                answer = calls[b["tool_use_id"]]
+    return answer if isinstance(answer, dict) and _conforms(answer, schema) else None
+
+
 def _save_inputs(req: RunRequest, text: str | None = None) -> None:
     req.run_dir.mkdir(parents=True, exist_ok=True)
     (req.run_dir / "prompt.md").write_text(text if text is not None else req.prompt,

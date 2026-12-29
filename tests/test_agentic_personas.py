@@ -1434,6 +1434,7 @@ def test_reviewer_prompt_inlines_the_packet(tmp_path, persona, mode):
     assert got["gates"]["results"] == [{"name": "lint", "ok": True}]
     assert got["findings"] == [finding]
     note = req.prompt.split("## Review packet (read it first)", 1)[1]
+    assert "names a file without line numbers" in " ".join(note.split())       # SPEC-0981
     for bad in (str(S.campaign_dir(cfg, st["id"])), "packet-loop-", "d.diff", "gates/001"):
         assert bad not in note
     assert req.add_dirs == (Path(st["repo"]["worktree"]),)
@@ -1509,7 +1510,12 @@ def test_marshal_request_is_read_only_marshal_tier(tmp_path):
     assert req.read_only and req.tier == "marshal" and req.model == "claude-haiku-5-5"
     assert '"a.py:1"' in req.prompt and '"tests/t.py::test_a"' in req.prompt
     assert req.json_schema["required"] == ["ac_map"]
-    assert req.max_budget_usd == PK.MARSHAL_SETTINGS["max_budget_usd"]
+    assert req.max_budget_usd == PK.MARSHAL_SETTINGS["max_budget_usd"] == 0.25
+    # SPEC-0981: one answer, by the tool where there is one and as JSON text elsewhere (cursor, pi)
+    assert "Finish with ONE JSON object" not in req.prompt
+    assert "If you have a `StructuredOutput` tool" in req.prompt
+    assert "Without that tool, reply with the one JSON object and nothing else" in req.prompt
+    assert "a whole file is one string" in req.prompt
 
 
 @pytest.mark.parametrize("persona,carries", [

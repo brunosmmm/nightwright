@@ -538,3 +538,34 @@ def test_cli_tail_default_newest_run_and_errors(tmp_path, monkeypatch):
     assert r.exit_code != 0 and "no run '009'" in r.output
     r = run_cli(cfg, monkeypatch, ["campaign", "tail", "NOPE"])
     assert r.exit_code != 0 and "no campaign" in r.output
+
+
+# ---- SPEC-0981: an answer the CLI accepted before the budget ran out -------------------------
+
+def _answer_stream(tmp_path, *, subtype="error_max_budget_usd", calls=()):
+    """`calls`: `(input, tool result is an error | None for no result)` in order."""
+    evs = [{"type": "system", "subtype": "init"}]
+    for i, (value, bad) in enumerate(calls):
+        evs.append({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "x"},
+            {"type": "tool_use", "id": f"t{i}", "name": "StructuredOutput", "input": value}]}})
+        if bad is not None:
+            evs.append({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"t{i}", "content": "r",
+                 **({"is_error": True} if bad else {})}]}})
+    evs.append({"type": "result", "subtype": subtype, "is_error": subtype != "success"})
+    (tmp_path / "stream.jsonl").write_text("".join(json.dumps(e) + "\n" for e in evs))
+    return R.accepted_answer(tmp_path, SCHEMA)
+
+
+def test_accepted_answer_only_after_a_budget_error(tmp_path):
+    good, other = {"status": "done", "summary": "a"}, {"status": "partial", "summary": "b"}
+    assert R.accepted_answer(tmp_path, SCHEMA) is None                      # no stream
+    assert _answer_stream(tmp_path, calls=[(good, False)]) == good
+    assert _answer_stream(tmp_path, calls=[(good, False), (other, True)]) == good
+    assert _answer_stream(tmp_path, calls=[(good, True)]) is None           # rejected
+    assert _answer_stream(tmp_path, calls=[(good, None)]) is None           # never answered
+    assert _answer_stream(tmp_path, calls=[({"status": "done"}, False)]) is None
+    assert _answer_stream(tmp_path, calls=[]) is None
+    assert _answer_stream(tmp_path, subtype="error_during_execution",
+                          calls=[(good, False)]) is None

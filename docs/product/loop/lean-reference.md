@@ -170,7 +170,10 @@ delta since the previous loop's reviewed head with the full text in `packet-loop
 `.delta.diff`, condensed gate results, every earlier finding with status `open` / `fixed` /
 `waived` and evidence, pointers), then the `review_marshal` persona (tier `marshal`,
 read-only, $0.25 default budget) adds only the AC -> hunks/tests map (`ac_map`, with
-`coverage: none` entries). Reviewers read the packet first. From loop 2 they run in `delta`
+`coverage: none` entries). A file with more than 20 hunks (or 50 tests) is listed for the marshal
+once, as `path (384 hunks)`, and the map may name a whole file that way or by its bare path; over
+400 hunk names (200 tests) the largest files are collapsed the same way, so one file never hides
+another (SPEC-0981). Reviewers read the packet first. From loop 2 they run in `delta`
 mode: their diff is the delta, they see only their own open findings and return a
 `prior_status` for each; a new finding needs `basis: delta_regression` (a file in the delta)
 or `missed_ac` (a packet AC id), otherwise a `minor` / `nit` / `info` finding is demoted to
@@ -178,7 +181,8 @@ advisory (recorded and filed, never blocking; counted as `demoted` on `review_ou
 `major` or `must_fix` with an invalid basis is never demoted (SPEC-0596): it is scored like any
 finding and marked `basis_outside_delta` (listed under that key in the triage result, counted
 as `outside_delta` on `review_outcome`). A failed marshal leaves
-`ac_map: null` and `ac_map_error`; a packet that cannot be built leaves today's prompt. Neither
+`ac_map: null` and `ac_map_error`, unless the claude CLI had accepted its answer before the
+budget ran out: that map is used and the `review_packet` event says `recovered`. A packet that cannot be built leaves today's prompt. Neither
 parks. Runs export `loop` and `packet`; campaigns export `demoted_findings` and
 `outside_delta_findings`.
 

@@ -173,6 +173,84 @@ def test_marshal_map_cleaned_and_failure(world):
     assert PK.validate(doc) == []
 
 
+def _spaced(n):
+    """`n` separate one-line hunks when added to a file of blank-separated lines."""
+    return "".join(f"new {i}\nkeep {i}\n" for i in range(n))
+
+
+def test_large_file_is_listed_once_and_hides_nothing(world):
+    """SPEC-0981: a generated file with hundreds of hunks sorts first and takes one line."""
+    cfg, st, repo = world
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "a/board.gen", "".join(f"keep {i}\n" for i in range(450)), "board")
+    _git(repo, "checkout", "-q", "nw/x")
+    _git(repo, "merge", "-q", "main", "-m", "m")
+    _commit(repo, "a/board.gen", _spaced(450), "regenerate")
+    _commit(repo, "tests/test_many.py",
+            "".join(f"def test_{i}():\n    pass\n\n\n" for i in range(230)), "many tests")
+    st["packet"] = PK.build(cfg, st)
+    doc = PK.load(cfg, st)
+    assert doc["candidates"] == {
+        "hunks": ["a/board.gen (450 hunks)", "feature.txt:1", "tests/test_feature.py:1-2",
+                  "tests/test_many.py:1-920"],
+        "tests": ["tests/test_feature.py::test_exists", "tests/test_many.py (230 tests)"]}
+    payload = json.loads(PK.marshal_values(cfg, st)["marshal_input"])
+    assert set(payload) == {"acs", "hunks", "tests"}
+    assert payload["hunks"] == doc["candidates"]["hunks"]
+    PK.apply_marshal(cfg, st, {"ac_map": [
+        {"ac": "AC1", "hunks": ["a/board.gen (450 hunks)"], "coverage": "covered",
+         "tests": ["tests/test_many.py (230 tests)"]}]})
+    doc = PK.load(cfg, st)
+    assert PK.validate(doc) == []
+    assert doc["ac_map"][0] == {"ac": "AC1", "hunks": ["a/board.gen (450 hunks)"],
+                                "tests": ["tests/test_many.py (230 tests)"],
+                                "coverage": "covered"}
+
+
+def _files(**counts):
+    return {p: ([f"{p}:{i}" for i in range(n)], n) for p, n in counts.items()}
+
+
+def test_listed_collapses_the_largest_files_before_it_cuts():
+    # under the cap: only a file over the per-file limit is collapsed
+    assert PK._listed(_files(a=3, b=2), "hunks", 2, 10) == (["a (3 hunks)", "b:0", "b:1"], 0)
+    # over the cap: the largest first, and no further than needed
+    assert PK._listed(_files(a=2, b=4, c=3), "hunks", 9, 6) == (
+        ["a:0", "a:1", "b (4 hunks)", "c:0", "c:1", "c:2"], 0)
+    # more files than the cap: only then is something left out, and counted
+    names, cut = PK._listed(_files(a=2, b=1, c=1), "hunks", 9, 2)
+    assert (names, cut) == (["a (2 hunks)", "b:0"], 1)
+
+
+def test_a_cut_list_is_said_in_the_marshals_input(world, monkeypatch):
+    cfg, st, _repo = world
+    monkeypatch.setattr(PK, "_HUNKS_MAX", 1)
+    st["packet"] = PK.build(cfg, st)
+    payload = json.loads(PK.marshal_values(cfg, st)["marshal_input"])
+    assert payload["hunks"] == ["feature.txt:1"] and payload["hunks_cut"] == 1
+    assert "tests_cut" not in payload
+
+
+def test_clean_map_accepts_every_whole_file_form():
+    cand = {"hunks": ["big.gen (384 hunks)", "s.py:1", "s.py:5-9"],
+            "tests": ["tests/a.py (57 tests)", "tests/b.py::T::test_x"]}
+
+    def kept(hunks=(), tests=()):
+        e = PK.clean_map({"ac_map": [{"ac": "AC1", "hunks": list(hunks), "tests": list(tests),
+                                      "coverage": "partial"}]}, [{"id": "AC1"}], cand)[0]
+        return e["hunks"], e["tests"]
+    whole = ["big.gen (384 hunks)"]
+    for form in ("big.gen (384 hunks)", "big.gen", "big.gen (3 hunks)", "big.gen:7-8"):
+        assert kept([form]) == (whole, [])
+    assert kept(["big.gen", "s.py:5-9", "big.gen:1", "big.gen:2"]) == (whole + ["s.py:5-9"], [])
+    assert kept(["s.py"]) == (["s.py"], []) and kept(["s.py (2 hunks)"]) == (["s.py"], [])
+    assert kept(["s.py:2", "other.py", "other.py:1", "other.py (4 hunks)"]) == ([], [])
+    assert kept(tests=["tests/a.py", "tests/a.py::test_q"]) == ([], ["tests/a.py (57 tests)"])
+    assert kept(tests=["tests/b.py::T::test_x", "tests/b.py"]) == (
+        [], ["tests/b.py::T::test_x", "tests/b.py"])
+    assert kept(tests=["tests/b.py::test_no", "tests/c.py"]) == ([], [])
+
+
 def test_builder_failure_raises(world):
     cfg, st, _repo = world
     st["repo"] = {"worktree": "/nonexistent", "base": "main"}

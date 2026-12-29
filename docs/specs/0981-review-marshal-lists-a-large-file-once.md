@@ -2,7 +2,7 @@
 id: SPEC-0981
 title: The review marshal lists a file with many hunks once and gives its answer once
 short_title: "Marshal: large files listed once"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 source_idea: IDEA-2388
@@ -108,19 +108,19 @@ stopped in the middle of its work.
 
 ## Acceptance criteria
 
-- [ ] A file with more than 20 hunks (or 50 tests) is one entry with its count in the packet's
+- [x] A file with more than 20 hunks (or 50 tests) is one entry with its count in the packet's
       candidates and in the marshal's prompt.
-- [ ] A file with any number of hunks or tests does not remove another file from the list, unless
+- [x] A file with any number of hunks or tests does not remove another file from the list, unless
       the number of files itself is over the cap; then the packet and the prompt say how many names were
       left out.
-- [ ] The map keeps a whole-file entry in each form listed in Design, once, and still drops names
+- [x] The map keeps a whole-file entry in each form listed in Design, once, and still drops names
       of files that are not listed.
-- [ ] The packet with a whole-file entry validates, and the prompts of the reviewers (full and
+- [x] The packet with a whole-file entry validates, and the prompts of the reviewers (full and
       delta) and of the collator explain the form.
-- [ ] The marshal's template asks for the answer once and serves claude, cursor and pi.
-- [ ] A marshal run that ends with `error_max_budget_usd` after an accepted `StructuredOutput` call
+- [x] The marshal's template asks for the answer once and serves claude, cursor and pi.
+- [x] A marshal run that ends with `error_max_budget_usd` after an accepted `StructuredOutput` call
       gives the packet its map; a run whose call was rejected, or with another error, does not.
-- [ ] No setting is added and the marshal's budget is unchanged.
+- [x] No setting is added and the marshal's budget is unchanged.
 
 ## Test plan
 
@@ -137,6 +137,21 @@ stopped in the middle of its work.
 - **Regression guard:** the affected tests on the worker box; the existing packet tests keep their
   expected names for small files.
 
+**Checks performed (2026-12-29)**
+
+- Candidate list from the trial's saved diff (the trial's worktree is gone, so the hunks were rebuilt
+  from the diff; the first 400 names equal the trial's 400): 850 hunks in all. Before: 400 names,
+  19,098 characters. After: 22 names, 1,021 characters, nothing cut. The generated file is one line
+  (`829 hunks`), and `IsoIO.zen`, `Relays.zen` and three small files that were cut are listed.
+- `accepted_answer` on the trial's run directory returns its map of 10 criteria. Cleaned against the
+  new list, AC2 to AC7 have one entry each instead of 384.
+- One real claude call (haiku, medium, the trial's arguments and 0.25 USD limit) with the new template
+  and list: success in 14 s, 0.0058 USD, 3,921 output tokens, one `StructuredOutput` call, no text, all
+  10 criteria mapped. The persona could read only the files the diff creates. Cursor and Pi were not
+  called; their schema footer and the template's text were checked by reading.
+- Affected tests with guards on the worker box (GATEJOB-5794, the `integration`, `tui`, `remote` and
+  `perf` tiers left out): 13,158 passed, 16 skipped.
+
 ## Rollout / migration
 
 None. A packet written before this change has only hunk names, which `clean_map` still accepts.
@@ -147,11 +162,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

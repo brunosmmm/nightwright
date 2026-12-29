@@ -289,6 +289,7 @@ def test_in_scope_reaches_implementer_out_of_scope_becomes_followup(tmp_path, mo
     assert coll.read_only and coll.model == "haiku" and coll.effort == "medium"
     assert f"{ADV}#1" in coll.prompt and "pyproject name is odd" in coll.prompt
     assert "packet-loop-" not in coll.prompt and '"ac_map": [' in coll.prompt     # SPEC-0626
+    assert "names a file without line numbers" in " ".join(coll.prompt.split())     # SPEC-0981
     # filed once: the close found its key on the ledger and did not file it again
     [group] = _ideas(cfg)
     assert "(1 finding)" in group.heading
