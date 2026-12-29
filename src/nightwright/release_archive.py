@@ -5,10 +5,10 @@ import datetime as dt
 import os
 import subprocess
 import tarfile
-import tempfile
 from pathlib import Path
 
 from .idea_export import export_idea_subtrees
+from .agentic.tmp_space import made_folder
 
 
 def _git_root(cwd: str | None = None) -> Path:
@@ -42,7 +42,7 @@ def build_release_archive(cfg, output: str | None = None, *, project: str = "Met
         output = str(root.parent / f"work-tracking-{day}-{sha}.tar.gz")
     output = os.path.expanduser(output)
 
-    with tempfile.TemporaryDirectory(prefix="nw-release-") as tmp:
+    with made_folder("release") as tmp:
         stage = Path(tmp) / prefix
         stage.mkdir()
         # Extract tracked tree only

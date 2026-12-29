@@ -14,13 +14,13 @@ import os
 import re
 import shlex
 import subprocess
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import buildid
 from . import workers as WK
 from .store import now_iso
+from .tmp_space import made_folder
 
 STEPS = ("admin", "install", "verify", "key", "register")
 DEFAULT_KEY = "~/.ssh/nw_worker_ed25519.pub"
@@ -329,7 +329,7 @@ def step_install(plan: Plan) -> tuple[str, str]:
         why = f"version {info.get('version')} -> {plan.version}"
     else:
         why = f"build {str(have)[:12]} -> {want[:12]}"
-    with tempfile.TemporaryDirectory(prefix="nw-wheel-") as out:
+    with made_folder("wheel") as out:
         wheel = build_wheel(out)
         plan.build_id = buildid.compute_wheel(wheel)
         if plan.build_id != want:

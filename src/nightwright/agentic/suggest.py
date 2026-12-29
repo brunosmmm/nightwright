@@ -37,7 +37,7 @@ from . import store
 from . import suggest_check as C
 from . import suggest_cleanup as CL
 from . import usage_limits as UL
-from .events import temp_pressure
+from .events import temp_pressure, temp_why
 
 SCHEMA = "nw.queue.suggest.v1"
 STORE_SCHEMA = "nw.queue.suggest_store.v1"
@@ -186,8 +186,12 @@ def busy_why(cfg) -> str | None:
         return "no campaign slot is free"
     if any(st.get("state") == "WAITING" for st in listed):
         return "a campaign is waiting for a slot"
-    if PG.usage_until(cfg) is not None or temp_pressure(cfg):
-        return "the queue is paused"
+    pressure = temp_pressure(cfg)                   # SPEC-0887: it wins over a usage limit
+    if pressure:
+        return (f"the queue is paused: temporary space is low ({temp_why(pressure)} in "
+                f"{pressure['path']})")
+    if PG.usage_until(cfg) is not None:
+        return "the queue is paused: a usage limit holds it"
     by_id = {st["id"]: st for st in listed}
     for row in Q.backlog_view(cfg, campaigns=listed):
         st = by_id.get(row["campaign"])

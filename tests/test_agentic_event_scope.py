@@ -223,7 +223,7 @@ def test_a_vanished_directory_is_no_project(world, monkeypatch):
 
 @pytest.mark.parametrize("etype", [
     "runner_dead", "lease_stale", "runner_journal_silent", "runner_draining",
-    "runner_config_invalid", "temp_pressure", "private_tmp_off", "worker_drained",
+    "runner_config_invalid", "temp_pressure", "temp_removed", "private_tmp_off", "worker_drained",
     "worker_updated", "worker_update_failed", "host_unreachable", "host_reachable",
     "host_cursor_reset", "code_changed", "code_reloaded", "usage_limit_started",
     "usage_limit_ended"])
@@ -664,7 +664,7 @@ def test_the_never_shown_sets():
     assert CS.NEVER_IN_PROJECT == {
         "conductor_ping", "conductor_unresponsive", "orders_unconfirmed", "host_mail_rejected"}
     assert CS.NEVER_IN_CAMPAIGN - CS.NEVER_IN_PROJECT == set("""runner_dead lease_stale
-        runner_journal_silent runner_draining runner_config_invalid temp_pressure private_tmp_off
+        runner_journal_silent runner_draining runner_config_invalid temp_pressure temp_removed private_tmp_off
         usage_limit_started usage_limit_ended worker_drained worker_updated worker_update_failed
         host_unreachable host_reachable host_cursor_reset launch_stale sentinel cadence gate_job
         red_main red_main_cleared red_main_fix_opened order_live""".split())

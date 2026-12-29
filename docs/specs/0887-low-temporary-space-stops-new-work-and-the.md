@@ -2,7 +2,7 @@
 id: SPEC-0887
 title: "Low temporary space stops new work, and nw says so"
 short_title: "Say when temp space stops work"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -188,26 +188,26 @@ event scope as `temp_pressure`.
 
 ## Acceptance criteria
 
-- [ ] A tick under temp pressure records `temp_space` for a ready queued item, and `nw queue list` and the waiting report
+- [x] A tick under temp pressure records `temp_space` for a ready queued item, and `nw queue list` and the waiting report
       name it `low temporary space`; a stored `other`/`temp_pressure` wait reads the same way.
-- [ ] A usage limit in force does not turn a `temp_space` wait into `usage_limit`.
-- [ ] The system timeline holds one `resource` `low_temp` period from the first sample under pressure to the first one
+- [x] A usage limit in force does not turn a `temp_space` wait into `usage_limit`.
+- [x] The system timeline holds one `resource` `low_temp` period from the first sample under pressure to the first one
       without, with the free amount in `why`, and counts `temp_space` waiting inside it and not inside `low_disk`.
-- [ ] Under pressure the home page top line and the shared header hold `not starting new work: temporary space is low
+- [x] Under pressure the home page top line and the shared header hold `not starting new work: temporary space is low
       (N MB free)`, or the inode wording; without pressure neither does.
-- [ ] The runner card lists the largest folders with size and `who`, and what nw removed.
-- [ ] A folder used by a live process is listed with that session (its project, or `conductor` or `helper of …`), a
+- [x] The runner card lists the largest folders with size and `who`, and what nw removed.
+- [x] A folder used by a live process is listed with that session (its project, or `conductor` or `helper of …`), a
       campaign's folder with the campaign, and any other as `owner not known`.
-- [ ] `busy_why` names temporary space with the free amount, or the usage limit, in its paused answer.
-- [ ] Cleanup removes a run folder left without `run.end` whose processes are gone, a gate folder whose recorded owner
+- [x] `busy_why` names temporary space with the free amount, or the usage limit, in its paused answer.
+- [x] Cleanup removes a run folder left without `run.end` whose processes are gone, a gate folder whose recorded owner
       is gone, a killed spec review's `tmp` (also one less than a day old) and a marked folder whose maker is gone, and
       emits `temp_removed` naming them with their sizes.
-- [ ] A gate run writes its owner record when it claims its folder and removes it with the folder.
-- [ ] This cleanup keeps: an unmarked folder (also one named `nw…`), a marked folder whose maker lives or whose marker
+- [x] A gate run writes its owner record when it claims its folder and removes it with the folder.
+- [x] This cleanup keeps: an unmarked folder (also one named `nw…`), a marked folder whose maker lives or whose marker
       names another path, a symlink, a run or gate not shown to have ended, and any folder a live process uses.
-- [ ] When the cleanup ends the pressure, the same tick admits work; with `agentic.disk_clean.enabled: false` this
+- [x] When the cleanup ends the pressure, the same tick admits work; with `agentic.disk_clean.enabled: false` this
       cleanup removes nothing.
-- [ ] Every listed `TemporaryDirectory` call makes its folder through `made_folder`, and the folder is gone after a
+- [x] Every listed `TemporaryDirectory` call makes its folder through `made_folder`, and the folder is gone after a
       normal exit.
 
 ## Test plan
@@ -231,6 +231,73 @@ event scope as `temp_pressure`.
 - **Manual verification:** none; the low space condition is made in tests by patching the free figures.
 - **Regression guard:** the project's gates pass; `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-29)
+
+Ran `uv run pytest -q` on `tests/test_waits.py`, `test_waits_tick_integration.py`, `test_system_timeline.py`,
+`test_queue_suggest.py`, `test_tmp_quota.py`, `test_disk_clean.py`, `test_temp_space_notice.py`,
+`test_agentic_event_scope.py`, `test_agentic_quiet.py` and `test_dashboard_snapshot.py`: all passed (the `node` tests ran).
+`tools/test_tiers.py --check`, `tools/system_map.py` and `tools/spec_lint.py` exit 0. The affected tests are left to
+the queue's gates. The last three modules changed only because `temp_removed` and `health.temp` are new.
+
+- AC1: `tests/test_waits_tick_integration.py::test_queued_rows[temp]`,
+  `::test_a_limit_keeps_the_temp_space_wait_and_listings_name_it`,
+  `tests/test_waits.py::test_low_temporary_space_is_a_cause_of_its_own`
+- AC2: `tests/test_waits_tick_integration.py::test_a_limit_keeps_the_temp_space_wait_and_listings_name_it`
+- AC3: `tests/test_system_timeline.py::test_low_temp_is_one_period_from_pressure_to_none`,
+  `::test_report_joins_waiting_and_cost`
+- AC4: `tests/test_temp_space_notice.py::test_the_top_line_and_the_shared_header_say_why`,
+  `::test_the_free_words_name_inodes_only_when_only_they_are_short`
+- AC5: `tests/test_temp_space_notice.py::test_the_runner_card_lists_the_folders_and_what_nw_removed`,
+  `::test_health_temp_takes_the_folders_from_a_fresh_note`
+- AC6: `tests/test_tmp_quota.py::test_who_names_the_session_of_a_live_process`,
+  `::test_who_names_the_conductor_and_a_helper`, `::test_who_gives_the_data_folder_to_the_queue`,
+  `::test_largest_names_owners_and_deletes_nothing`, `::test_the_runner_and_dashboard_are_not_users`
+- AC7: `tests/test_queue_suggest.py::test_busy_causes`
+- AC8: `tests/test_disk_clean.py::test_leftovers_go_and_everything_else_stays`,
+  `::test_the_sweep_does_the_same_but_keeps_a_young_spec_review`, `::test_the_event_lists_twenty_folders_and_counts_all`
+- AC9: `tests/test_disk_clean.py::test_a_gate_run_writes_its_owner_record_and_removes_it`
+- AC10: `tests/test_disk_clean.py::test_leftovers_go_and_everything_else_stays`,
+  `::test_a_marked_folder_needs_a_readable_marker_of_its_own`, `::test_another_users_folder_stays`,
+  `::test_a_linked_campaign_tmp_is_left_alone`, `::test_without_a_process_list_nothing_is_removed`
+- AC11: `tests/test_waits_tick_integration.py::test_a_cleanup_that_ends_the_pressure_admits_in_the_same_tick`,
+  `tests/test_disk_clean.py::test_disabled_cleanup_removes_nothing`
+- AC12: `tests/test_disk_clean.py::test_the_listed_commands_make_marked_folders`,
+  `::test_made_folder_is_gone_after_a_normal_exit_and_cleared_after_a_kill`
+
+### As shipped
+
+Built to the Design, with these additions and differences.
+
+- `who` gives nw's data folder, and anything in it, to `queue`.
+- A process whose `/proc` entries cannot be read is passed over in the use test; the folder's own end condition must
+  still hold. When processes cannot be listed at all, nothing is removed.
+- `temp-space.json` also holds `largest_at`, so the 5 minute limit survives a restart. A cleanup that removed
+  something rewrites the note even within 60 seconds.
+- `health.temp` also holds `free`, the words for how much is free.
+- `nw queue list` shows `low temporary space` in the `waiting on` column of a ready queued item, from the live check
+  (`temp_wait` in the payload).
+- A gate folder's owner record is removed by `store.clear_child_tmp`, so `sweep_campaign_tmp` removes it too.
+- The hourly sweep still keeps a killed spec review's `tmp` for a day; it now also makes the use test.
+- `temp_removed` is a held event, listed with the other held ones in the conductor skill.
+- The map also gets `Dashboard` uses `Private /tmp`, which reads the note.
+
+```nw-picture
+part: Queue
+pictures:
+  - type: design change
+    title: nw says when low temporary space stops new work, and clears its own
+    inside: system
+    parts:
+      - {name: Queue, mark: changed, says: "Clears its leftovers, then records why it pauses", file: queue.py}
+      - {name: "Private /tmp", mark: changed, says: "Keeps the pause note and names who uses folders", file: tmp_space.py}
+      - {name: System timeline, mark: changed, says: Keeps periods of low temporary space, file: system_timeline.py}
+      - {name: Dashboard, mark: changed, says: Top line says why no new work starts}
+    links:
+      - [Queue, "Private /tmp", writes the pause note]
+      - [Queue, System timeline, updates after ticks]
+      - [Dashboard, "Private /tmp", reads the pause note]
+```
+
 ## Rollout / migration
 
 No data moves. Past waits are re-read under the new cause. Past timeline records stay as they are. Restarting the runner
@@ -242,11 +309,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass and the queue's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass and the queue's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

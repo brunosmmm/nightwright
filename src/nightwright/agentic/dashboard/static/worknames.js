@@ -141,6 +141,7 @@ var WAIT_WORDS = {
   usage_limit: "usage limit",
   between_steps: "between steps",
   not_recorded: "with no record of why",
+  temp_space: "for temporary space",
   other: "for another reason"
 };
 /* `[words, seconds]` of the causes from 30 seconds on, the longest first. SPEC-0872: with

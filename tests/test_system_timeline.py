@@ -8,6 +8,7 @@ import threading
 import pytest
 from test_agentic_e2e import make_cfg, run_cli
 
+from nightwright.agentic import events as EV
 from nightwright.agentic import cli_scope as CS
 from nightwright.agentic import data_usage as DU
 from nightwright.agentic import gate_slots as GS
@@ -43,6 +44,7 @@ def cfg(tmp_path, monkeypatch):
     # this host's disk, memory and lease are the test's
     monkeypatch.setattr(ST, "_disk", lambda path: (100 * GIB, 200 * GIB))
     monkeypatch.setattr(ST, "_memory", lambda: (50, 100))
+    monkeypatch.setattr(EV, "temp_pressure", lambda cfg: None)
     monkeypatch.setattr(L, "is_held", lambda cfg: True)
     return {"data_dir": str(data), "cache_dir": str(tmp_path / "cache"), "agentic": {}}
 
@@ -722,6 +724,7 @@ def test_report_joins_waiting_and_cost(cfg, monkeypatch):
         mk("slots", "full", ts(0), source="sample", pool="gate", machine="local", end=ts(60),
            subject=("gate",)),
         mk("machine", "down", ts(0), source="sample", machine="w1", end=ts(60)),
+        mk("resource", "low_temp", ts(0), source="sample", machine="local", end=ts(60)),
         mk("resource", "low_disk", ts(0), source="sample", machine="local", end=ts(60)),
         mk("resource", "low_disk", ts(1), source="sample", machine="w1", end=ts(60)),
         mk("settings", "changed", ts(5), source="journal", end=ts(5), scope="user"),
@@ -746,7 +749,10 @@ def test_report_joins_waiting_and_cost(cfg, monkeypatch):
     assert cost("slots", "full", "campaign") == ten
     assert cost("slots", "full", "gate") == ten
     assert cost("machine", "down", "w1") == ten
-    assert got[("resource", "low_disk", "local")]["cost_h"] == ten
+    low = {p["what"]: p["cost_h"] for p in doc["periods"]
+           if p["kind"] == "resource" and p["machine"] == "local"}
+    assert low == {"low_temp": ten, "low_disk": None}       # SPEC-0887: temp waits join low_temp
+    assert doc["causes"]["temp_space"] == ten
     assert got[("resource", "low_disk", "w1")]["cost_h"] is None
     change = got[("settings", "changed", None)]
     assert (change["waiting_h"], change["cost_h"]) == (0.0, None)
@@ -979,3 +985,31 @@ def test_the_run_loop_gives_the_sample_its_pool(tmp_path, monkeypatch, code_repo
     monkeypatch.setattr(Q.StepPool, "agent_runs", lambda self: 7)
     Q.run(make_cfg(tmp_path, code_repo.root, tmp_path / "script.json"), once=True)
     assert [s["agents"] for s in asked if s is not None] == [7]
+
+
+def test_low_temp_is_one_period_from_pressure_to_none(cfg, monkeypatch):
+    """SPEC-0887: no margin to close; `why` names the space, or the inodes when only they are
+    short."""
+    limits = {"tmp_min_free_mb": 512, "tmp_min_free_inodes_pct": 10}
+    state = [None]
+    monkeypatch.setattr(EV, "temp_pressure", lambda cfg: state[0] and {
+        "path": "/tmp", "free_mb": state[0][0], "free_inodes_pct": state[0][1],
+        "thresholds": limits})
+    sample(cfg, 0)
+    assert of(cfg, "resource", what="low_temp") == []
+    for m, now in [(1, (502, 90.0)), (2, (400, 90.0)), (3, None), (4, (900, 9.0)), (5, None)]:
+        state[0] = now
+        sample(cfg, m)
+    state[0] = (502, 90.0)
+    sample(cfg, 6)
+
+    def unreadable(cfg):
+        raise OSError("gone")
+
+    monkeypatch.setattr(EV, "temp_pressure", unreadable)    # it opens and closes nothing
+    sample(cfg, 7)
+    got = of(cfg, "resource", what="low_temp")
+    assert got.pop()["end"] is None
+    assert [(r["machine"], r["start"], r["end"], r["why"]) for r in got] == [
+        ("local", ts(1), ts(3), "502 MB free in /tmp"),
+        ("local", ts(4), ts(5), "9% of inodes free in /tmp")]

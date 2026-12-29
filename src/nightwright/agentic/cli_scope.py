@@ -18,7 +18,8 @@ AGENT_VARS = ("CLAUDECODE", "CURSOR_AGENT", "CLAUDE_CODE_SESSION_ID", "CURSOR_CO
 # runner, watchdog and usage limit health: in every project's view, whatever their project
 HEALTH_TYPES = frozenset((
     "runner_dead", "lease_stale", "runner_journal_silent", "runner_draining",
-    "runner_config_invalid", "temp_pressure", "private_tmp_off", "worker_drained",
+    "runner_config_invalid", "temp_pressure", "temp_removed", "private_tmp_off",
+    "worker_drained",
     "worker_updated", "worker_update_failed", "host_unreachable", "host_reachable",
     "host_cursor_reset", "code_changed", "code_reloaded", "usage_limit_started",
     "usage_limit_ended"))
@@ -30,7 +31,8 @@ NEVER_IN_PROJECT = frozenset((
     "conductor_ping", "conductor_unresponsive", "orders_unconfirmed", "host_mail_rejected"))
 NEVER_IN_CAMPAIGN = NEVER_IN_PROJECT | frozenset((
     "runner_dead", "lease_stale", "runner_journal_silent", "runner_draining",
-    "runner_config_invalid", "temp_pressure", "private_tmp_off", "usage_limit_started",
+    "runner_config_invalid", "temp_pressure", "temp_removed", "private_tmp_off",
+    "usage_limit_started",
     "usage_limit_ended", "worker_drained", "worker_updated", "worker_update_failed",
     "host_unreachable", "host_reachable", "host_cursor_reset", "launch_stale", "sentinel",
     "cadence", "gate_job", "red_main", "red_main_cleared", "red_main_fix_opened", "order_live"))

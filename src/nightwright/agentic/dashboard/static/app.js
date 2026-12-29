@@ -239,8 +239,9 @@ function assess(snap, conn) {
              reason: (notStarted ? ["runner not started yet"] : []).concat(words, updating ? lib.UPDATING : []).join(", ") };
   }
   var settings = lib.configWords(snap);                        /* SPEC-0871 */
-  if (red.length) return said("red", red.concat(settings));
-  var amber = [];
+  var temp = lib.tempWords(snap);                              /* SPEC-0887 */
+  if (red.length) return said("red", red.concat(temp, settings));
+  var amber = temp.slice();
   if (runner.lease && runner.lease.stale) amber.push(lib.WORDS.stale);
   if (runner.draining && !updating) amber.push(lib.drainWords(runner.draining));
   if (lib.develops(snap) && runner.runner_code && runner.runner_code.stale) amber.push("stale code");

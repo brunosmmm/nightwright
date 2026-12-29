@@ -1073,6 +1073,8 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
     else:                                       # the dead runner's claim may still be there
         owner = f"gate-{seq:03d}"
         store.child_tmp(cfg, cid, owner, create=True)
+    store.mark_tmp_owner(cfg, cid, owner, pid=os.getpid(),      # SPEC-0887
+                         started=runproc.start_ticks(os.getpid()))
     retry = dict(project_cfg=project_cfg, campaign_state=campaign_state, cfg=cfg, cid=cid,
                  worktree=worktree, seq=seq, stop=stop, tier=tier, announce=announce,
                  may_run_local=may_run_local)

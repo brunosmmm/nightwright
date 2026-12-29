@@ -13,7 +13,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -24,6 +23,7 @@ from . import gate_jobs as J
 from . import otel as OT
 from . import project as P
 from .journey import INFRA_LABELS
+from .tmp_space import made_folder
 
 PERSONAS = ("implementer", "conflict_resolver")
 ALLOWED_TOOL = "Bash(nw gate test*)"
@@ -91,7 +91,7 @@ def snapshot(top) -> str:
     non-ignored and conflicted files), child of HEAD, cut through a copy of the index. The
     index, HEAD, refs, stash list and files stay as they are."""
     index = Path(top) / _git(top, "rev-parse", "--git-path", "index")
-    with tempfile.TemporaryDirectory(prefix="nw-snapshot-") as d:
+    with made_folder("snapshot") as d:
         copy = Path(d) / "index"
         if index.exists():
             shutil.copy2(index, copy)       # keeps the mtime git's racy-file check reads

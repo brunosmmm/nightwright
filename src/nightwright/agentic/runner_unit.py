@@ -35,6 +35,7 @@ from pathlib import Path
 
 from . import store
 from .dashboard import lifecycle as LC
+from .tmp_space import made_folder
 
 UNIT_NAME = "nw-runner"
 FAILED_UNIT_NAME = "nw-runner-failed"
@@ -359,8 +360,7 @@ def _ctl(args, run) -> None:
 def _verify(texts: dict, run) -> None:
     """`systemd-analyze --user verify` on the new texts in a temp dir; skipped without the binary."""
     import subprocess
-    import tempfile
-    with tempfile.TemporaryDirectory(prefix="nw-unit-") as d:
+    with made_folder("unit") as d:
         files = []
         for name, text in texts.items():
             f = Path(d) / service(name)

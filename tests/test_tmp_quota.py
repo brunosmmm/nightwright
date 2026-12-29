@@ -1,11 +1,15 @@
 """SPEC-0713: the low-space check sees the user's quota, and names the largest temp entries."""
+import contextlib
 import json
 import os
+import signal
 import subprocess
 from types import SimpleNamespace
 
 import pytest
+from waits import until
 
+from nightwright.agentic import conductor_cost as CC
 from nightwright.agentic import events as E
 from nightwright.agentic import store as S
 from nightwright.agentic import tmp_space as TS
@@ -123,12 +127,92 @@ def test_largest_names_owners_and_deletes_nothing(tmp_path, shared):
     _stream(cfg, cid, "002-implementer", f"ls {shared}/s0521/f")
     before = sorted(map(str, shared.rglob("*")))
     assert _LARGEST(cfg, shared) == {"largest": [
-        {"path": str(shared / "s0521"), "mb": 6, "owner": "queue", "run": f"{cid}/002-implementer"},
-        {"path": str(claude / "-home-u-proj"), "mb": 5, "owner": "session"},
-        {"path": str(claude / f"-home-u-wt-{cid}"), "mb": 4, "owner": "queue"},
-        {"path": str(claude / "s" / "123"), "mb": 3, "owner": "session"},
-        {"path": str(shared / "s05"), "mb": 2, "owner": "unknown"}]}
+        {"path": str(shared / "s0521"), "mb": 6, "owner": "queue", "run": f"{cid}/002-implementer",
+         "who": f"queue: {cid}/002-implementer"},
+        {"path": str(claude / "-home-u-proj"), "mb": 5, "owner": "session",
+         "who": "owner not known"},
+        {"path": str(claude / f"-home-u-wt-{cid}"), "mb": 4, "owner": "queue",
+         "who": f"queue: {cid}"},
+        {"path": str(claude / "s" / "123"), "mb": 3, "owner": "session",
+         "who": "owner not known"},
+        {"path": str(shared / "s05"), "mb": 2, "owner": "unknown", "who": "owner not known"}]}
     assert sorted(map(str, shared.rglob("*"))) == before
+
+
+@contextlib.contextmanager
+def _process(argv, **kw):
+    p = subprocess.Popen(argv, start_new_session=True, **kw)
+    try:
+        yield p
+    finally:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+
+
+def _wait_held(folder):
+    until(lambda: TS.folder_users([str(folder)], skip={os.getpid()})[0][str(folder)])
+
+
+def _who(cfg, root):
+    return {os.path.basename(r["path"]): r["who"] for r in _LARGEST(cfg, root)["largest"]}
+
+
+def test_who_names_the_session_of_a_live_process(tmp_path, shared):
+    """SPEC-0887: by `TMPDIR` or `CLAUDE_CODE_TMPDIR`, by working directory and by an open
+    file."""
+    work = tmp_path / "elsewhere"
+    for d in (work, shared / "byenv" / "in", shared / "bycwd", shared / "unused",
+              shared / "byfile", shared / "byclaude"):
+        d.mkdir(parents=True)
+    env = {**os.environ, "TMPDIR": str(shared / "byenv" / "in")}
+    claude = {**os.environ, "CLAUDE_CODE_TMPDIR": str(shared / "byclaude")}
+    with _process(["sleep", "60"], cwd=work, env=env), \
+            _process(["sleep", "60"], cwd=work, env=claude), \
+            open(shared / "byfile" / "log", "w") as log, \
+            _process(["sleep", "60"], cwd=work, stdout=log), \
+            _process(["sleep", "60"], cwd=shared / "bycwd"):
+        for name in ("byenv", "byclaude", "byfile", "bycwd"):
+            _wait_held(shared / name)
+        assert _who(_cfg(tmp_path), shared) == {
+            "byenv": "session in elsewhere", "bycwd": "session in bycwd",
+            "byclaude": "session in elsewhere", "byfile": "session in elsewhere",
+            "unused": "owner not known"}
+
+
+@pytest.mark.parametrize("reader,words", [("conductor", "conductor"),
+                                          ("steward:Meta-Tools", "helper of Meta-Tools")])
+def test_who_names_the_conductor_and_a_helper(tmp_path, shared, reader, words):
+    """The holder is a sibling of the follower: both are children of the session process."""
+    cfg = _cfg(tmp_path)
+    held = shared / "held"
+    held.mkdir()
+    script = f"sleep 60 & cd {shared}/held && sleep 60 & wait"
+    with _process(["sh", "-c", script], cwd=tmp_path) as session:
+        _wait_held(held)
+        CC.record_session(cfg, reader, env={"CLAUDE_PID": str(session.pid)}, session_id="s1",
+                          extra={"claude_start_ticks": CC._start_ticks(session.pid)})
+        assert _who(cfg, shared) == {"held": words}
+    assert _who(cfg, shared) == {"held": "owner not known"}     # the session is gone
+
+
+@pytest.mark.parametrize("argv,service", [
+    (["/usr/bin/nw", "queue", "run"], True), (["python", "/v/bin/nw", "queue", "dashboard"], True),
+    (["python", "-m", "nightwright", "queue", "run"], True), (["nw", "queue", "list"], False),
+    (["vim", "dashboard"], False), ([], False)])
+def test_the_runner_and_dashboard_are_not_users(tmp_path, monkeypatch, argv, service):
+    (tmp_path / "7").mkdir()
+    (tmp_path / "7" / "cmdline").write_bytes("\0".join(argv).encode())
+    (tmp_path / "7" / "cwd").symlink_to(tmp_path / "held")
+    monkeypatch.setattr(TS, "PROC", str(tmp_path))
+    held = str(tmp_path / "held")
+    assert bool(TS.folder_users([held])[0][held]) is not service
+    assert TS.folder_users([held], skip={7})[0][held] == []
+
+
+def test_who_gives_the_data_folder_to_the_queue(tmp_path):
+    cfg = _cfg(tmp_path)
+    (S.agentic_dir(cfg) / "spec-reviews").mkdir(parents=True)
+    assert _who(cfg, S.agentic_dir(cfg)) == {"spec-reviews": "queue"}
 
 
 def test_largest_follows_no_links(tmp_path, shared):

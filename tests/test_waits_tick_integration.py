@@ -10,6 +10,7 @@ from nightwright.agentic import events as E
 from nightwright.agentic import persona_gate as PG
 from nightwright.agentic import queue as Q
 from nightwright.agentic import store as S
+from nightwright.agentic import tmp_space as TS
 from nightwright.agentic import usage_limits as UL
 from nightwright.agentic import waits as WT
 
@@ -68,7 +69,7 @@ def test_queued_rows(opened, monkeypatch, row):
     S.write_state(cfg, cid, queued)
     expected = {"dependency": ("dependency", "SPEC-0002,SPEC-0009"),
                 "full": ("campaign_slot", None), "held": ("parked", "human"),
-                "temp": ("other", "temp_pressure")}[row]
+                "temp": ("temp_space", None)}[row]
     if row == "dependency":
         monkeypatch.setattr(Q, "backlog_readiness",
                             lambda *a: (False, ["SPEC-0009", "SPEC-0002"]))
@@ -306,3 +307,69 @@ def test_a_kept_row_beats_a_usage_pause_hold_on_the_same_item(opened, monkeypatc
     assert ("usage_limit", "another") not in waits(cfg, cid)
     monkeypatch.setattr(Q, "plan_step", lambda *a, **k: Q.Step("none"))
     twice(cfg, cid, ("usage_limit", "another"))      # the hold alone: the drain has no step left
+
+
+LOW = {"path": "/tmp", "free_mb": 502, "free_inodes": 9, "free_inodes_pct": 90.0,
+       "thresholds": {"tmp_min_free_mb": 512, "tmp_min_free_inodes_pct": 10}}
+
+
+def test_a_limit_keeps_the_temp_space_wait_and_listings_name_it(opened, monkeypatch):
+    """SPEC-0887: a usage limit in force does not turn it into `usage_limit`."""
+    cfg, cid, queued = opened
+    S.write_state(cfg, cid, queued)
+    monkeypatch.setattr(Q, "events_temp_pressure", lambda cfg: LOW)
+    limit(cfg, "claude")
+    twice(cfg, cid, ("temp_space", None))
+    out = run_cli(cfg, monkeypatch, ["queue", "list"]).output
+    assert "⧗ low temporary space" in out
+    monkeypatch.setattr(Q, "events_temp_pressure", lambda cfg: None)
+    assert "low temporary space" not in run_cli(cfg, monkeypatch, ["queue", "list"]).output
+
+
+def test_a_cleanup_that_ends_the_pressure_admits_in_the_same_tick(opened, monkeypatch):
+    cfg, cid, queued = opened
+    S.write_state(cfg, cid, queued)
+    calls = []
+    monkeypatch.setattr(Q, "events_temp_pressure", lambda cfg: LOW)
+    monkeypatch.setattr(Q.disk_clean, "low_space", lambda cfg: None)
+    tick(cfg)
+    note = TS.read_note(cfg)
+    assert S.read_state(cfg, cid)["state"] == "QUEUED"
+    assert (note["path"], note["free_mb"], note["removed"]) == ("/tmp", 502, None)
+    monkeypatch.setattr(Q.disk_clean, "low_space",
+                        lambda cfg: calls.append(1) or {"count": 1, "mb": 3})
+    monkeypatch.setattr(Q, "events_temp_pressure", lambda cfg: None if calls else LOW)
+    tick(cfg)
+    assert calls and S.read_state(cfg, cid)["state"] == "IMPLEMENTING"
+    assert TS.read_note(cfg) is None                    # deleted: no pressure any more
+
+
+def test_the_pause_note_is_rewritten_and_measured_no_more_often_than_said(tmp_path,
+                                                                          monkeypatch):
+    cfg, seen = {"data_dir": str(tmp_path)}, []
+    monkeypatch.setattr(TS, "largest",
+                        lambda cfg, path: seen.append(path) or {"largest": [{"mb": 1}]})
+    t0 = dt.datetime.now().astimezone()
+
+    def write(s, free=502, removed=None):
+        TS.write_note(cfg, {**LOW, "free_mb": free}, removed, now=t0 + dt.timedelta(seconds=s))
+        return TS.read_note(cfg)
+
+    assert write(0)["largest"] == [{"mb": 1}] and len(seen) == 1
+    assert write(30, free=400)["free_mb"] == 502
+    assert write(61, free=400)["free_mb"] == 400 and len(seen) == 1
+    got = write(70, removed={"count": 2, "mb": 5})
+    assert (got["removed"]["count"], got["removed"]["mb"]) == (2, 5)
+    assert write(302)["removed"]["count"] == 2 and len(seen) == 2
+    monkeypatch.setattr(TS, "_atomic_write", lambda *a: (_ for _ in ()).throw(OSError("full")))
+    write(600)                                          # a failure never fails the tick
+
+
+@pytest.mark.parametrize("pressure,kept", [(LOW, True), (None, False)])
+def test_a_draining_tick_keeps_the_note_only_under_pressure(opened, monkeypatch, pressure,
+                                                            kept):
+    cfg, _, _ = opened
+    TS.write_note(cfg, LOW)
+    monkeypatch.setattr(Q, "events_temp_pressure", lambda cfg: pressure)
+    tick(cfg, draining=True)
+    assert (TS.read_note(cfg) is not None) is kept

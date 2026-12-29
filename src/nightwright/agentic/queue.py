@@ -87,6 +87,7 @@ from . import spec_review as SR
 from . import spec_write as SW
 from . import schemas as SC
 from . import disk_clean
+from . import tmp_space as TS
 from . import store
 from . import tiers as TR
 from . import workers
@@ -8760,7 +8761,7 @@ def _relay_hosts(cfg) -> None:
 # ---- red episodes (SPEC-0420) -------------------------------------------------------------
 
 # SPEC-0664: the rows of the tick's `wait` table, in order; the first that matches a campaign wins
-_WAIT_ORDER = (("runner_restart", "draining"), ("dependency", None), ("other", "temp_pressure"),
+_WAIT_ORDER = (("runner_restart", "draining"), ("dependency", None), ("temp_space", None),
                ("other", "merge_pile"), ("campaign_slot", None), ("parked", None), ("merge_held", "red_base"),
                ("merge_held", "close_train"), ("gate_slot", "exclusive"),
                ("other", "rate_limited"), ("other", "persona_cap"),
@@ -8779,6 +8780,21 @@ def _wait_rank(cause, detail) -> int:
 def _match_wait(found: dict, st: dict, cause: str, detail=None) -> None:
     """Note that a row of the table holds for `st` this tick (`found`: id -> matches)."""
     found.setdefault(st["id"], []).append((st.get("state"), cause, detail))
+
+
+def _temp_paused(cfg) -> bool:
+    """SPEC-0253: whether low temporary space stops admission. SPEC-0887: nw first removes its
+    own leftovers and looks again, and keeps the pause note."""
+    pressure, removed = events_temp_pressure(cfg), None
+    if pressure:
+        removed = disk_clean.low_space(cfg)
+        if removed:
+            pressure = events_temp_pressure(cfg)
+    if pressure:
+        TS.write_note(cfg, pressure, removed)
+    else:
+        TS.clear_note(cfg)
+    return bool(pressure)
 
 
 def _record_forecasts(cfg, pool: StepPool) -> None:
@@ -9434,9 +9450,12 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     #    work (SPEC-0200); an item admitted now waits for the next tick
     admitted_ids = set()
     admit_new = admit and not ctx.stop.is_set()
-    if admit_new and events_temp_pressure(cfg):
+    if admit_new and _temp_paused(cfg):
         report.admission_paused = "temp_pressure"     # in-flight campaigns carry on (SPEC-0253)
         admit_new = False                             # WAITING campaigns still continue
+    elif (not admit or ctx.stop.is_set()) and TS.note_path(cfg).exists() \
+            and not events_temp_pressure(cfg):
+        TS.clear_note(cfg)                            # SPEC-0887: a draining tick ends it too
     candidates = []
     if admit_new:           # every ready item, park requests left out: the walk counts the slots
         backlog = [s for s in queued if s["id"] not in flying | held]
@@ -9512,7 +9531,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         for st in queued:
             if st["id"] in waiting_ready:
                 if report.admission_paused:
-                    _match_wait(found, st, "other", "temp_pressure")
+                    _match_wait(found, st, "temp_space")
                 else:
                     _match_wait(found, st, "campaign_slot")
     if admit and not report.admission_paused and waiting_ready \
@@ -11790,6 +11809,7 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
             if (not project or (r.get("project") or INTERNAL_PROJECT) == project)
             and (not state or r.get("state") == state)]
     backlog = {b["campaign"]: b for b in backlog_view(cfg, campaigns=listed)}
+    low_temp = bool(events_temp_pressure(cfg))                          # SPEC-0887
     held = L.is_held(cfg)
     holds = PG.read_holds(cfg, now)                  # SPEC-0345
     periods = WT.load_periods(cfg)                   # SPEC-0872
@@ -11857,6 +11877,8 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
         b = backlog.get(r.get("id"))
         if b and r.get("state") == "QUEUED":
             items[-1]["backlog"] = {k: b[k] for k in ("position", "priority", "ready", "blocked_by")}
+            if b["ready"] and low_temp:                                 # SPEC-0887
+                items[-1]["temp_wait"] = WT.CAUSES["temp_space"]
             if b.get("project_cap"):                                    # SPEC-0772
                 items[-1]["backlog"]["project_cap"] = True
         rv = row_view(cfg, r, b, remote=r.get("state") == "GATING", now=now)   # SPEC-0356

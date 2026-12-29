@@ -28,6 +28,7 @@ CAUSES = {
     "usage_limit": "usage limit",           # SPEC-0872: the detail is the backend
     "between_steps": "between steps",
     "not_recorded": "not recorded",
+    "temp_space": "low temporary space",    # SPEC-0887
     "other": "other",
 }
 
@@ -58,6 +59,8 @@ _STATE_PERSONAS = {"SPEC_WRITING": "spec_writer", "SPEC_REVIEW": "spec_reviewer"
 
 def normalize(cause, detail) -> tuple:
     """Old `other` details that are causes of their own now."""
+    if (cause, detail) == ("other", "temp_pressure"):       # SPEC-0887
+        return "temp_space", None
     if cause == "other" and detail in ("between_steps", "not_recorded"):
         return detail, None
     return cause, detail

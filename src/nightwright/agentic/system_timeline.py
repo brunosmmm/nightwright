@@ -456,6 +456,22 @@ def _sample_worker(sample: _Sample, rec: dict, live: dict) -> None:
     sample.low("low_memory", name, [reading], _memory_level)
 
 
+def _sample_temp(cfg, sample: _Sample) -> None:
+    """SPEC-0887: open exactly while `temp_pressure` stops new work: no margin to close."""
+    from . import events as EV
+    key = ("resource", "low_temp", LOCAL)
+    try:
+        pressure = EV.temp_pressure(cfg)
+    except OSError:
+        return
+    if not pressure:
+        sample.close(key)
+    elif key not in sample.open:
+        sample.sync.put(_record(
+            "resource", "low_temp", sample.ts, subject=(LOCAL,), source="sample",
+            machine=LOCAL, why=f"{EV.temp_why(pressure)} in {pressure['path']}"))
+
+
 def _take_sample(cfg, sync: _Sync, given: dict, now: dt.datetime) -> None:
     """One sample. A source that cannot be read opens and closes nothing."""
     from . import gate_slots, workers as WK
@@ -470,6 +486,7 @@ def _take_sample(cfg, sync: _Sync, given: dict, now: dt.datetime) -> None:
     sample.low("low_disk", LOCAL,
                [_disk(cfg["data_dir"]), _disk(os.environ.get("TMPDIR") or "/tmp")], _disk_level)
     sample.low("low_memory", LOCAL, [_memory()], _memory_level)
+    _sample_temp(cfg, sample)
     try:
         records = [WK.normalize(cfg, r) for r in WK.read_strict(cfg)]
         live = WK.draining_jobs(cfg)                    # {worker: its live job records}
@@ -584,8 +601,8 @@ def _explains(rec: dict):
         return lambda c, d, p: c == cause
     if kind == "machine" and what != "up":
         return lambda c, d, p: c == "gate_slot"
-    if kind == "resource" and what == "low_disk" and rec.get("machine") == LOCAL:
-        return lambda c, d, p: (c, d) == ("other", "temp_pressure")
+    if kind == "resource" and what == "low_temp" and rec.get("machine") == LOCAL:
+        return lambda c, d, p: c == "temp_space"
     return None
 
 

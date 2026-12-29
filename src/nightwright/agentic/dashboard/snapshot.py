@@ -20,6 +20,7 @@ from .. import events as E
 from .. import gate_slots as GS
 from .. import lease as L
 from .. import store
+from .. import tmp_space as TS
 from .. import usage_limits as UL
 from . import livecfg
 from . import inbox as IB
@@ -503,7 +504,8 @@ def _build(cfg, now) -> dict:
                    "runner": _dp_section(dp, runner),
                    "conductor": _safe(_conductor, cfg, rows, now),
                    "stewards": _safe(_stewards, cfg, rows, now),
-                   "herdr_watch": _safe(_herdr_watch, cfg)},
+                   "herdr_watch": _safe(_herdr_watch, cfg),
+                   "temp": _safe(_temp, cfg, now)},          # SPEC-0887
         "totals": _dp_section(dp, lambda d: d["totals"]),
         "slots": _dp_section(dp, lambda d: d["slots"]),
         "gate_pools": _dp_section(dp, lambda d: d["gate_pools"]),
@@ -529,6 +531,20 @@ def _build(cfg, now) -> dict:
     doc = ID.annotate(cfg, doc)                     # SPEC-0692
     doc["rev"] = compute_rev(doc)
     return doc
+
+
+def _temp(cfg, now=None) -> dict | None:
+    """SPEC-0887: None without temp pressure, else the live `temp_pressure` result, `free` in
+    words, and `largest` and `removed` from a pause note under 10 minutes old. The folders are
+    never measured here."""
+    pressure = E.temp_pressure(cfg)
+    if not pressure:
+        return None
+    note = TS.read_note(cfg) or {}
+    if TS.note_age_s(note.get("at"), now) >= 600 or note.get("path") != pressure["path"]:
+        note = {}
+    return {**pressure, "free": E.temp_why(pressure), "largest": note.get("largest") or [],
+            "removed": note.get("removed")}
 
 
 # ---- cache -------------------------------------------------------------------------------

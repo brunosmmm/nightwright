@@ -22,7 +22,7 @@ import shutil
 import stat
 import threading
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from .. import jsonl_tail
@@ -85,6 +85,16 @@ def _tmp_owner(owner) -> str:
     return owner
 
 
+def mark_tmp_owner(cfg, campaign_id, owner: str, *, pid: int, started) -> None:
+    """SPEC-0887: the process marker `tmp/<owner>.json` of a gate run, beside its folder. A
+    marker that cannot be written leaves the folder to the older removals."""
+    try:
+        _atomic_write(campaign_tmp(cfg, campaign_id) / f"{_tmp_owner(owner)}.json",
+                      json.dumps({"pid": pid, "started": started}) + "\n")
+    except OSError:
+        pass
+
+
 def clear_child_tmp(cfg, campaign_id, owner: str) -> bool:
     """Remove one child's tmp dir; refuses (ValueError) any target that is not strictly under
     `<campaign_dir>/tmp` — the campaign dir also holds `state.json` and `ledger.jsonl`."""
@@ -92,6 +102,8 @@ def clear_child_tmp(cfg, campaign_id, owner: str) -> bool:
     if root.is_symlink():                   # a link here would move the guard's root outside
         raise ValueError(f"refusing to remove under {root}: it is a symlink")
     target = root / _tmp_owner(owner)
+    with suppress(OSError):
+        (root / f"{target.name}.json").unlink()
     if target.is_symlink():
         target.unlink()
         return True

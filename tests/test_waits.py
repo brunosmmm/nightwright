@@ -59,7 +59,7 @@ def brief(out):
 def test_causes_and_journey_kinds():
     assert list(WT.CAUSES) == ["dependency", "campaign_slot", "gate_slot", "runner_restart",
                                "merge_held", "parked", "usage_limit", "between_steps",
-                               "not_recorded", "other"]
+                               "not_recorded", "temp_space", "other"]
     assert set(WT.KIND_CAUSE) == {"dependency", "campaign_slot", "gate_slot", "close_train",
                                    "red_base"}
     assert set(WT.KIND_CAUSE.values()) <= set(WT.CAUSES)
@@ -454,7 +454,8 @@ def test_today_counts_the_current_day_by_project_and_cause(tmp_path, monkeypatch
     rows = {r["project"]: r for r in doc["projects"]}
     assert [r["project"] for r in doc["projects"]] == ["P", "R", "S"]   # Q is parked time only
     none = dict.fromkeys(("campaign_slot", "gate_slot", "runner_restart", "merge_held",
-                          "usage_limit", "between_steps", "not_recorded", "other"), 0)
+                          "usage_limit", "between_steps", "not_recorded", "temp_space",
+                          "other"), 0)
     # from midnight, not from 23:00 yesterday
     assert rows["P"] == {"project": "P", "work_s": 3600, "held_s": 11 * 3600, "turn_s": 0,
                          "causes": {**none, "campaign_slot": 11 * 3600}, "limits": {}}
@@ -517,3 +518,12 @@ def test_work_since_is_the_open_work_stretch(tmp_path):
     assert WT.row_fields(cfg, "done", evidence, noon())["work_since"] is None
     assert WT.row_fields(cfg, "nope", evidence, noon()) == {
         "wait_now": None, "wait_totals": None, "work_since": None}
+
+
+def test_low_temporary_space_is_a_cause_of_its_own():
+    """SPEC-0887: also for what was stored as `other`/`temp_pressure`."""
+    assert WT.CAUSES["temp_space"] == "low temporary space"
+    assert WT.normalize("other", "temp_pressure") == ("temp_space", None)
+    assert WT.normalize("temp_space", None) == ("temp_space", None)
+    assert WT.normalize("other", "merge_pile") == ("other", "merge_pile")
+    assert not WT.replaced("temp_space", None)          # a usage limit does not replace it

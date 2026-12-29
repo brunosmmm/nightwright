@@ -140,6 +140,8 @@ def _blocked_cell(it: dict, stacked: bool = False) -> Text:
         wait = it["restart_wait"]
         return Text("⧗ " + wait, style="red")
     blocked = it.get("blocked_by") or []
+    if it.get("temp_wait"):                             # SPEC-0887: ready, and nothing starts
+        return Text("⧗ " + it["temp_wait"], style="yellow")
     if not blocked:
         return Text("✓ ready", style="green") if (it.get("backlog") or {}).get("ready") else Text()
     parts = []

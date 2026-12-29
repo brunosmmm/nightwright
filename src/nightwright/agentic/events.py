@@ -107,6 +107,8 @@ EVENT_TYPES = {
     "escalation_timeout": ("escalation_id", "recommendation", "topic"),
     # SPEC-0253
     "temp_pressure": ("path", "free_mb", "free_inodes", "free_inodes_pct", "thresholds"),
+    # SPEC-0887: nw removed folders that its killed processes left
+    "temp_removed": ("reason", "count", "mb", "folders"),
     # SPEC-0713: persona runs cannot get a private /tmp on this host
     "private_tmp_off": ("why", "run"),
     # SPEC-0217: the spec phase of an idea campaign
@@ -270,6 +272,16 @@ def temp_pressure(cfg) -> dict | None:
                     "thresholds": {"tmp_min_free_mb": sett["tmp_min_free_mb"],
                                    "tmp_min_free_inodes_pct": sett["tmp_min_free_inodes_pct"]}}
     return None
+
+
+def temp_why(pressure: dict) -> str:
+    """SPEC-0887: how much is free in a `temp_pressure` result, in words: the space, or the
+    inodes when only they are short."""
+    limits, pct = pressure.get("thresholds") or {}, pressure.get("free_inodes_pct")
+    if pct is not None and pct < limits.get("tmp_min_free_inodes_pct", 0) \
+            and pressure["free_mb"] >= limits.get("tmp_min_free_mb", 0):
+        return f"{int(pct)}% of inodes free"
+    return f"{pressure['free_mb']} MB free"
 
 
 # ---- paths ------------------------------------------------------------------------------

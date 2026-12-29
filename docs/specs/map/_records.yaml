@@ -61,6 +61,9 @@ records:
   - name: Idea care note
     where: data folder
     fields: [marks and flags, offers, last base seen]
+  - name: Temp space note
+    where: data folder
+    fields: [how much is free, largest folders and who uses them, what nw removed]
 links:
   - [Idea care note, Idea, is about]
   - [Idea, Spec, becomes]
@@ -80,4 +83,4 @@ rows:
   - [Question, Agent run, Step, Test result]
   - [Main check, Refused sign-in, Usage limit, Event]
   - [Skill load note, Phone subscription, Phone channel, Phone answer code]
-  - [~, ~, System period, Machine sample]
+  - [Temp space note, ~, System period, Machine sample]

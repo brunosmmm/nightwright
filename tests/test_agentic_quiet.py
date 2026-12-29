@@ -21,7 +21,8 @@ pytestmark = pytest.mark.fast
 
 HOLD = ["admitted", "resumed", "waiting", "abandoned", "cost_warning", "escalation",
         "escalation_withdrawn", "rebase_resolved", "run_failed", "merged", "handed_off",
-        "cadence"]   # SPEC-0493
+        "cadence",   # SPEC-0493
+        "temp_removed"]   # SPEC-0887: wakes nobody
 WAKE = ["parked", "park_undecided", "runner_dead", "lease_stale", "run_overdue", "message",
         "escalation_answered", "ready_not_admitted", "waiting_not_admitted",
         "runner_journal_silent", "temp_pressure", "private_tmp_off", "runner_config_invalid",

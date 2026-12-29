@@ -27,7 +27,6 @@ import json
 import os
 import queue as _queue
 import subprocess
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -39,6 +38,7 @@ from . import runproc as RP
 from . import store
 from . import workers as WK
 from . import worker as W
+from .tmp_space import made_folder
 
 KIND = "persona"
 PROGRESS_ENV = "NW_WORKER_PROGRESS_S"
@@ -607,7 +607,7 @@ def _fresh(rr: R.RemoteRunner, req, hooks):
     run_id = Path(req.run_dir).name
     job_id = job_id_for(cid, run_id)
     R._save_inputs(req)
-    with tempfile.TemporaryDirectory(prefix="nw-persona-") as tmp:
+    with made_folder("persona") as tmp:
         bundle = Path(tmp) / "job.bundle"
         try:
             WK.ensure_record_ssh_dir(cfg, w)
@@ -1000,7 +1000,7 @@ def write_back(cfg, worktree, job_id: str, base_head: str, bundle: dict) -> tupl
                 or (wip is not None and (not isinstance(wip, str) or not W.SHA_RE.match(wip))):
             return fail("corrupt bundle: bad head/wip")
         if b64:
-            with tempfile.TemporaryDirectory(prefix="nw-wb-") as tmp:
+            with made_folder("wb") as tmp:
                 path = Path(tmp) / "result.bundle"
                 try:
                     path.write_bytes(base64.b64decode(b64, validate=True))

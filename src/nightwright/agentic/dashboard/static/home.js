@@ -96,7 +96,8 @@ function configWords(snap) {
 /* SPEC-0875: what stopped, in plain words, for the headers, the strip and the runner card */
 var WORDS = { conductor: "parked items not handled", steward: "project helper stopped",
   stale: "runner not responding", restarting: "runner restarting, no new work yet",
-  stopping: "runner stopping, no new work" };
+  stopping: "runner stopping, no new work",
+  temp: "not starting new work: temporary space is low" };
 function drainWords(draining) { return draining.reason === "code_changed" ? WORDS.restarting : WORDS.stopping; }
 /* the runner card's fixed last words; `auth.py` is what makes them true */
 var PHONE = "Phone access needs Tailscale. The dashboard has no password: away from where it runs, it " +
@@ -106,9 +107,31 @@ function stoppedStewards(health) {
   return list(health.stewards).filter(function (s) { return !s.pid && String(s.address).indexOf("steward") === 0; });
 }
 
+/* SPEC-0887: `health.temp` while low temporary space stops new work, else null */
+function tempOf(snap) {
+  var t = snap && snap.health && snap.health.temp;
+  return t && !isErr(t) ? t : null;
+}
+function tempWords(snap) {
+  var t = tempOf(snap);
+  return t ? [WORDS.temp + " (" + t.free + ")"] : [];
+}
+
+/* the runner card's lines about it: the folder, what is largest and who uses it, what nw removed */
+function tempLines(snap) {
+  var t = tempOf(snap);
+  if (!t) return [];
+  function size(mb) { return mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : mb + " MB"; }
+  var removed = t.removed;
+  return ["Temporary space is low in " + t.path].concat(list(t.largest).slice(0, 5).map(function (r) {
+    var folder = r.path.indexOf(t.path + "/") === 0 ? r.path.slice(t.path.length + 1) : r.path;
+    return folder + " \u2014 " + size(r.mb) + " \u2014 " + r.who;
+  }), removed ? ["nw removed " + removed.count + " of its own folders (" + size(removed.mb) + ")"] : []);
+}
+
 function errorList(snap) {
   var h = snap.health || {}, inbox = snap.inbox || {};
-  return [h.runner, h.conductor, h.stewards, develops(snap) ? h.herdr_watch : null, snap.totals, snap.slots, snap.gate_pools,
+  return [h.runner, h.conductor, h.stewards, h.temp, develops(snap) ? h.herdr_watch : null, snap.totals, snap.slots, snap.gate_pools,
     snap.gate_slots, snap.spec_reviews, snap.main, snap.waits_today, snap.active, snap.needs_you, snap.conductor_handling,
     snap.waiting, snap.backlog, snap.delivered, snap.ordering, inbox.escalations, inbox.parks].filter(isErr);
 }
@@ -178,6 +201,7 @@ function troubleModel(snap, conn, needs) {
   if (parks) warn.push(parks + " parked");
   var updating = nwUpdating(snap);
   if (runner && runner.draining && !updating) warn.push(drainWords(runner.draining));
+  warn = warn.concat(tempWords(snap));                                     /* SPEC-0887 */
   if (develops(snap) && runner && runner.runner_code && runner.runner_code.stale) warn.push("stale code");
   if (errors) warn.push(counted(errors, "section") + " in error");
   warn = warn.concat(configWords(snap));
@@ -1579,7 +1603,8 @@ function createHome(h) {
             say(helper + " stopped. Start it: nw queue steward-launch " + project);
         }), draining && !updating && say(draining.reason === "code_changed" ?
           "The runner is restarting on new nw code and takes no new work until then. Nothing to do." :
-          "It finishes the running work and stops. Start it again after that."));
+          "It finishes the running work and stops. Start it again after that."))
+        .concat(tempLines(view.snap).map(say));
       function card(nodes) { return nodes.concat(notes, foot(), say(PHONE)).filter(Boolean); }
       if (t.dead || t.notStarted) {
         /* SPEC-0869: the server names the command that works on this install */
@@ -2204,7 +2229,7 @@ function createHome(h) {
 }
 
 var api = { homeView: homeView, gridLayout: gridLayout, dockLayout: dockLayout, cardModel: cardModel,
-  queueWaits: queueWaits, foldCalm: foldCalm, troubleModel: troubleModel, configWords: configWords, previewModel: previewModel,
+  queueWaits: queueWaits, foldCalm: foldCalm, troubleModel: troubleModel, configWords: configWords, tempWords: tempWords, previewModel: previewModel,
   createHome: createHome, dur: dur, rowsBelow: rowsBelow, shortId: shortId,
   UPDATING: UPDATING, develops: develops, nwUpdating: nwUpdating, absenceWords: absenceWords,
   WORDS: WORDS, drainWords: drainWords };

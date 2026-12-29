@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from .. import buildid
 from . import workers as WK
 from . import workers_bootstrap as WB
+from .tmp_space import made_folder
 
 SCHEMA = "nw.worker.update.v1"
 RESULT_SCHEMA = "nw.worker.update.result.v1"
@@ -95,7 +95,7 @@ def send(cfg, rec: dict, force: bool, dry_run: bool = False):
     except OSError as e:
         raise UpdateError(f"ssh socket directory unusable: {e}")
     try:
-        with tempfile.TemporaryDirectory(prefix="nw-wheel-") as out:
+        with made_folder("wheel") as out:
             wheel = WB.build_wheel(out)
             data = wheel.read_bytes()
             header, sha, bid = header_for(wheel, data)

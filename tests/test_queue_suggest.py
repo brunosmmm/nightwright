@@ -74,8 +74,11 @@ def test_idle_clock():
 
 @pytest.mark.parametrize("case,why", [
     ("free", None), ("full", "no campaign slot is free"),
-    ("waiting", "a campaign is waiting for a slot"), ("usage", "the queue is paused"),
-    ("temp", "the queue is paused"), ("ready", "c1 can be admitted"), ("unmet", None),
+    ("waiting", "a campaign is waiting for a slot"),
+    ("usage", "the queue is paused: a usage limit holds it"),
+    ("temp", "the queue is paused: temporary space is low (502 MB free in /tmp)"),
+    ("inodes", "the queue is paused: temporary space is low (9% of inodes free in /tmp)"),
+    ("both", "the queue is paused: temporary space is low (502 MB free in /tmp)"), ("ready", "c1 can be admitted"), ("unmet", None),
     ("held", None), ("capped", None)])
 def test_busy_causes(monkeypatch, case, why):
     st = {"id": "c1", "state": "WAITING" if case == "waiting" else "QUEUED"}
@@ -83,8 +86,13 @@ def test_busy_causes(monkeypatch, case, why):
         st["park_requested"] = {"by": "human"}
     monkeypatch.setattr(S.store, "list_campaigns", lambda cfg, **kw: [st])
     monkeypatch.setattr(Q, "slot_counts", lambda cfg, rows: {"free": 0 if case == "full" else 1})
-    monkeypatch.setattr(S.PG, "usage_until", lambda cfg: 1.0 if case == "usage" else None)
-    monkeypatch.setattr(S, "temp_pressure", lambda cfg: case == "temp")
+    monkeypatch.setattr(S.PG, "usage_until",
+                        lambda cfg: 1.0 if case in ("usage", "both") else None)
+    low = {"path": "/tmp", "free_mb": 900 if case == "inodes" else 502,
+           "free_inodes_pct": 9.0 if case == "inodes" else 90.0,
+           "thresholds": {"tmp_min_free_mb": 512, "tmp_min_free_inodes_pct": 10}}
+    monkeypatch.setattr(S, "temp_pressure",
+                        lambda cfg: low if case in ("temp", "inodes", "both") else None)
     monkeypatch.setattr(Q, "backlog_view", lambda cfg, campaigns: [
         {"campaign": "c1", "ready": case in ("ready", "held", "capped")}])
     monkeypatch.setattr(Q, "held_by_project_cap", lambda cfg, st, rows: case == "capped")

@@ -1,5 +1,5 @@
 name: "Private /tmp"
-does: Own scratch folder for each run
+does: Scratch folders of runs and of nw, and who fills temp space
 in: Agent runs
 owns:
   - src/nightwright/agentic/private_tmp.py

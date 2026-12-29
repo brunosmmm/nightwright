@@ -8,6 +8,7 @@ uses:
   Ideas and specs: reads and closes
   Work suggestions: reads and hides
   Merging: reads main status
+  Private /tmp: reads the pause note
 owns:
   - src/nightwright/agentic/dashboard/**
   - src/nightwright/agentic/roadmap_map.py
