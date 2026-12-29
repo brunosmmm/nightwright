@@ -1,0 +1,214 @@
+---
+id: SPEC-0891
+title: "nw is ready to run agents on a ChatGPT plan through Pi"
+short_title: "Agents on a ChatGPT plan"
+status: proposed
+owner: user
+created: 2026-12-29
+source_idea: IDEA-2196
+parent: SPEC-0865
+kind: feature
+depends_on: [SPEC-0884]
+---
+
+## Context
+
+The test under ESC-0146 (IDEA-2183) ran reviews with a GPT model through nw's Pi backend on a ChatGPT plan. It worked, and
+showed gaps that stop a trial from being safe:
+
+- The `gpt` model set (`agentic/model_set_defs/gpt.yaml`, SPEC-0466) names `gpt-5.6-sol`, which the plan refuses
+  (`model_not_in_accessible_catalog`). On 2026-12-28 `gpt-5.6-luna`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6.2-sol` and the
+  astra models answered.
+- Pinning an item to Pi maps it to Claude models (`agentic/pi_map.yaml`). Anthropic's terms do not allow that with a
+  subscription.
+- `pi auth check` says ready with an expired sign-in. nw's preflight (`agentic/backend_preflight.py`) only looks for a
+  non-empty row in Pi's `auth.json`.
+- Nothing asks whether a project's code may go to another provider.
+- A model set is one host setting (`agentic.model_set`), so a trial changes the user's settings.
+- A run records its backend (SPEC-0867), not how it was billed or how much of the plan is used.
+
+## Goals / Non-goals
+
+**Goals**
+- A project's code goes to a new provider only after a permission for that project. The permission is off by default.
+- A refused model, a dead sign-in and a disallowed sign-in are faults that hold the step and spend no retry.
+- One item can be tried on a model set without changing the user's settings.
+- Each Pi run says which provider and billing it used, and the plan's usage when the sign-in sends it.
+
+**Non-goals**
+- Turning the permission on for any project. That is the human's setting. The idea's trial is for nw's own project only.
+- Moving work to another provider when a limit nears, or reading a ChatGPT limit as its own cause (IDEA-2182, IDEA-2183).
+- A permission for the Claude or Cursor backends, whose behavior stays as it is.
+- A dashboard page or column for plan usage.
+
+## Decision
+
+Keep Pi as it is and put checks in front of it. A host-only, per-project permission decides whether a Pi provider may be
+used at all; without it the run stays on Claude. Before a Pi run starts, nw resolves the sign-in (refreshing it) and asks
+the account whether the set's models answer. Pi never uses the `anthropic` provider with an account sign-in. A model set can
+be pinned on one item. Each Pi run records provider, billing, plan and usage.
+
+## Design
+
+```nw-picture
+part: Agent runs
+picture: none
+```
+
+### Model set
+
+`agentic/model_set_defs/gpt.yaml`: the three reviewers that name `openai/gpt-5.6-sol` (`spec_reviewer`,
+`conformance_reviewer`, `adversarial_reviewer`) name `openai/gpt-6.2-sol`, the model of the same-work review test. The
+others stay. This amends the model list of SPEC-0466.
+
+A run bound to Pi by a model set keeps the set's providers. A tier row (`agentic/tiers.py` `tier_model`, also used by the
+park judge) whose provider the set does not name is ignored, and the persona's set model is used.
+
+### Permission
+
+New host setting, default empty:
+
+```yaml
+agentic:
+  pi_consent:
+    Meta-Tools: [openai]
+```
+
+It is read from the merged host config only, never from a project's `.nw/` files, which an agent can edit in its worktree. A
+bad shape is a config error like the other `agentic` checks.
+
+One routing function decides the backend of a run, used by `personas.build_request` and `backend_preflight.spawn_backend`.
+When the result is Pi with a provider other than `anthropic`, and `pi_consent[<project>]` does not list that provider, the
+run is built for `claude` instead: the profile's alias, or the Claude tier row where tiers are on. A run with no project is
+treated the same. The item's ledger gets one `pi_not_permitted` step per item and provider, naming the setting to add. The
+run is an ordinary Claude run, not a fault.
+
+As a backstop, the coordinator refuses to launch a `PiRunner` request, locally or on a worker, whose provider is not
+`anthropic` and not permitted for its project.
+
+### Sign-in
+
+`pi_exec.mjs` resolves the credential with the SDK's `getAuth`, which refreshes an expired sign-in, instead of relying on
+`checkAuth`. A failed resolution, and an authentication refusal from the provider during a run, end with the fault text
+`sign in to <provider> again`. `--probe` uses the same resolution.
+
+`anthropic` through Pi is allowed only with an API credential. It is refused with `anthropic in Pi needs an API key` when
+the resolved sign-in is an account (`oauth`), comes from `ANTHROPIC_OAUTH_TOKEN`, or is a token starting `sk-ant-oat`
+(from any variable). An API key and workload identity federation pass. `pi_exec.mjs` enforces this, so it also holds on a
+worker; the coordinator's preflight reports it before the launch. The text of the fault's question offers a permitted model
+set or the `claude` backend.
+
+### Model check
+
+New `pi_exec.mjs --ask <provider/id>...`: for each model one minimal request with no tools, no project files and nothing
+from the item. It prints one JSON object with a result per model: `answered`, `refused` (the account does not offer it),
+`signin`, or `unknown` (network, rate limit, timeout).
+
+The preflight of a Pi spawn asks for every distinct model of the resolved set whose provider passed the permission and
+sign-in checks (without a set, the spawn's own model). The call is limited to 30 s. The runner keeps the answers in memory,
+keyed by provider, model and the modification time of Pi's `auth.json`: `answered` for 24 h, `refused` and `signin` for
+1 h, `unknown` not at all (the run goes ahead). `refused` holds the step with `model <provider/id> refused by the account`.
+The same text is produced when a run itself fails with `model_not_in_accessible_catalog`.
+
+### Faults
+
+The three texts join `backend_preflight`'s environment fault patterns and `fault_kind` (kind `pi`). They follow SPEC-0484:
+the step is held, no triage or review retry is spent, one escalation names the fix.
+
+### A model set per item
+
+`nw queue add --model-set NAME` stores `model_set` in the item's state. `nw queue backend <campaign> --model-set NAME`
+sets it on a live item, and `--model-set default` clears it. Both refuse an unknown or invalid set, and `--model-set`
+together with a runner. Setting a runner pin clears the item's set, and the reverse. Both print a warning when the set
+names a provider the project has no permission for.
+
+`resolve_model_set` takes the item's state: the item's set wins over `agentic.model_set`. Every reader of the set uses it
+(`build_request`, `spawn_backend`, `pi_map.probe_providers`, `runner.pi_needed`, `runner.cursor_needed`).
+`NW_AGENTIC_RUNNER` behaves as before.
+
+### Record
+
+The `result` line of `pi_exec.mjs`, and then the run record (`agentic/runner.py`), gain for Pi runs:
+
+| key | value |
+|---|---|
+| `provider` | the Pi provider |
+| `billing` | `account` or `api_key` |
+| `plan` | the plan's name when the sign-in or a response states it, else null |
+| `plan_usage` | `{primary_pct, primary_reset, secondary_pct, secondary_reset}` from the last response that sent them, else null |
+
+`pi_exec.mjs` reads the response headers through the SDK's `after_provider_response` event (the `x-codex-primary-*` and
+`x-codex-secondary-*` headers of the `openai-codex` sign-in; the implementer checks the names against the installed SDK). A
+sign-in or transport that sends none leaves null. No token or other credential value is written. Backend, model and token
+usage are recorded as today. A run on another backend has none of the four keys.
+
+### Map changes
+
+- `_records.yaml`, record `Agent run`: add the field `provider, billing and plan use`.
+
+## Alternatives considered
+
+- **Refuse the item without permission** — the idea says it stays on Claude, and a refusal would stop work.
+- **Permission in the project's `.nw/project.yaml`** — an agent in a campaign worktree could grant it to itself.
+- **A fixed list of allowed models** — it goes stale; only the account knows what it answers.
+- **Rely on the first failing run** — a refused reviewer model would show only after the implementer had spent its run.
+
+## Acceptance criteria
+
+- [ ] The `gpt` set loads and names no `gpt-5.6-sol`; its three strong reviewers name `openai/gpt-6.2-sol`.
+- [ ] With tiers on, a deep-tier or park-judge run under the `gpt` set uses an `openai` model.
+- [ ] With `pi_consent` empty, an item on the `gpt` set builds `claude` requests only and its ledger has one
+      `pi_not_permitted` step; with `openai` listed for its project the same item builds `pi` requests.
+- [ ] A `pi_consent` in a project's `.nw/` files grants nothing.
+- [ ] A Pi request for a provider that is neither `anthropic` nor permitted is not launched.
+- [ ] An `anthropic` run in Pi with an account sign-in, `ANTHROPIC_OAUTH_TOKEN` or an `sk-ant-oat` token is refused before
+      any model request; with an API key it runs.
+- [ ] A sign-in whose refresh is refused holds the step with `sign in to <provider> again`, at preflight, in `--probe` and in
+      a run.
+- [ ] A model the account refuses holds the step with a text naming the model, from the model check and from a run; no retry
+      is spent and the item is not failed.
+- [ ] An `unknown` model check result holds nothing, and a cached `answered` result causes no second request within 24 h.
+- [ ] `nw queue add --model-set gpt` and `nw queue backend <campaign> --model-set gpt` pin the set on that item only, leave
+      `config.yaml` unchanged, and refuse an unknown name or a runner given with it.
+- [ ] A Pi run record holds `provider`, `billing`, `plan` and `plan_usage`, with percentages when the response sends them and
+      null when it does not; it holds no credential value.
+
+## Test plan
+
+- **Automated tests:**
+  - `tests/test_model_sets.py`: the new `gpt` models; the item's set over the host set; tier rows of another provider ignored.
+  - `tests/test_pi_providers.py` (new, `pytestmark = pytest.mark.fast`): permission routing with and without consent, a
+    project-file consent ignored, the launch backstop, the ledger step written once, `--model-set` on `add` and `backend`,
+    the model check's cache and each result, with a fake `--ask`.
+  - `tests/test_backend_preflight_extend.py`: the three fault texts are environment faults of kind `pi`; the `anthropic`
+    credential cases; no retry spent.
+  - `tests/test_pi_exec_js.py`: with a fake SDK, `getAuth` failure, the `anthropic` refusals with no model request, `--ask`
+    results including `model_not_in_accessible_catalog`, usage headers present and absent, no credential in the output.
+  - `tests/test_pi_runner.py`: the four keys reach the run record.
+- **Manual verification:** if Pi has a working `openai` sign-in, run
+  `node src/nightwright/agentic/pi_exec.mjs --ask openai/gpt-5.6-luna openai/gpt-6.1-terra openai/gpt-6.2-sol` (it sends no
+  project content) and record the answers under `### Test record`. Without one, record that the real call was not made.
+- **Regression guard:** the existing tests of the files above pass. `python3 tools/test_tiers.py --check` exits 0 when
+  `tools/test_tiers.py` exists. The project's gates pass.
+
+## Rollout / migration
+
+Nothing changes until the human adds `agentic.pi_consent` and chooses a set. A host that already uses the `gpt` set, or
+another Pi provider than `anthropic`, stays on Claude until it lists the provider. A host that used Pi with an `anthropic`
+account sign-in is now held with the fault.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass; manual step performed or recorded as not made.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
