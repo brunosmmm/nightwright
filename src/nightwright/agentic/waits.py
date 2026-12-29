@@ -3,7 +3,8 @@
 `CAUSES` is the only list of causes. `segments` is pure and cuts a campaign's lifetime into
 contiguous work and wait pieces; the tick's `wait` ledger events (`record`) say why, and for time
 without one the cause is derived from the ledger, the runner journal and the queue events
-(`load_evidence`). The CLI and the dashboard snapshot both read this computation."""
+(`load_evidence`). A usage limit's periods (SPEC-0872) turn the causes a limit explains into
+`usage_limit`; the tick and the derived reading use the same helpers for that. The CLI and the dashboard snapshot both read this computation."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import os
 import re
 import threading
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from . import gate_slots, readcache, store
 from . import history as H
@@ -23,6 +25,9 @@ CAUSES = {
     "runner_restart": "runner restart",
     "merge_held": "merge held",
     "parked": "parked",
+    "usage_limit": "usage limit",           # SPEC-0872: the detail is the backend
+    "between_steps": "between steps",
+    "not_recorded": "not recorded",
     "other": "other",
 }
 
@@ -41,6 +46,130 @@ _DEDUPE_TYPES = ("wait", "transition", "run.start", "gate", "gate_waiting")
 def blockers_detail(blocked_by) -> str | None:
     """The `detail` of a `dependency` wait: the blocking ids, sorted, comma-joined."""
     return ",".join(sorted(str(b) for b in blocked_by or [])) or None
+
+
+# ---- usage limits (SPEC-0872) ---------------------------------------------------------------
+
+# the personas of a state whose step is an agent run; REVIEWING and OPENING are chosen below
+_STATE_PERSONAS = {"SPEC_WRITING": "spec_writer", "SPEC_REVIEW": "spec_reviewer",
+                   "IMPLEMENTING": "implementer", "TRIAGING": "gate_triager",
+                   "DIVERGENCE_TRIAGE": "divergence_triager", "CLOSING": "conflict_resolver"}
+
+
+def normalize(cause, detail) -> tuple:
+    """Old `other` details that are causes of their own now."""
+    if cause == "other" and detail in ("between_steps", "not_recorded"):
+        return detail, None
+    return cause, detail
+
+
+def replaced(cause, detail) -> bool:
+    """Whether a usage limit explains this wait; every other cause is kept."""
+    return cause in ("campaign_slot", "between_steps", "not_recorded") \
+        or (cause == "other" and detail in ("rate_limited", "persona_cap"))
+
+
+class Period(NamedTuple):
+    start: dt.datetime
+    end: dt.datetime                  # `until` while the period has no `end`
+    backend: str
+    reset_at: dt.datetime | None
+
+
+def limit_periods(records) -> tuple:
+    """The `Period`s of `usage_limits.read_periods` records; a limit of one model is none."""
+    out = []
+    for rec in records:
+        start = H._parse_ts(rec.get("start"))
+        end = H._parse_ts(rec.get("end") or rec.get("until"))
+        if rec.get("kind") != "model" and rec.get("backend") and start and end:
+            out.append(Period(start, end, str(rec["backend"]), H._parse_ts(rec.get("reset_at"))))
+    return tuple(out)
+
+
+_PERIODS: dict = {}     # path -> ((size, mtime_ns, inode), periods)
+
+
+def load_periods(cfg) -> tuple:
+    """The limit periods, read again only when the file changes; the same object while equal."""
+    from . import usage_limits as UL
+    path = UL.periods_path(cfg)
+    with _PARSED_LOCK:
+        try:
+            st = path.stat()
+        except OSError:
+            return ()
+        key = (st.st_size, st.st_mtime_ns, st.st_ino)
+        hit = _PERIODS.get(str(path))
+        if not hit or hit[0] != key:
+            value = limit_periods(UL.read_periods(cfg))
+            hit = _PERIODS[str(path)] = (key, hit[1] if hit and hit[1] == value else value)
+        return hit[1]
+
+
+def holding_period(periods, at, backends=None) -> Period | None:
+    """Of the periods holding at `at` (of `backends`; None: any), the one that ends last."""
+    return max((p for p in periods if p.start <= at < p.end
+                and (backends is None or p.backend in backends)),
+               key=lambda p: p.end, default=None)
+
+
+def step_state(state: dict) -> str | None:
+    """The state whose step is next: what a WAITING campaign resumes to, OPENING when queued."""
+    name = state.get("state")
+    if name == "WAITING":
+        return (state.get("waiting") or {}).get("resume_to") or "IMPLEMENTING"
+    return "OPENING" if name == "QUEUED" else name
+
+
+def step_personas(state: dict, profile) -> tuple:
+    """The personas of the next step of `state`; () when it is no agent run. Pure."""
+    from .profiles import reviewers_of
+    from .queue import has_no_spec, needs_claude
+    name = step_state(state)
+    if not needs_claude({**state, "state": name}):
+        return ()
+    if name == "REVIEWING":
+        return tuple(reviewers_of(profile))
+    if name == "OPENING":
+        return ("spec_writer" if has_no_spec(state) else "implementer",)
+    persona = _STATE_PERSONAS.get(name)
+    return (persona,) if persona else ()
+
+
+def next_backends(cfg, state: dict) -> set:
+    """The backends of the next step's personas as configured now. A persona `spawn_backend`
+    raises for counts as not limited. Never raises."""
+    from . import backend_preflight, profiles
+    out: set = set()
+    try:
+        profile = profiles.resolve_profile(
+            cfg, state.get("profile"), project_root=(state.get("repo") or {}).get("root"))
+        personas = step_personas(state, profile)
+    except Exception:                                       # noqa: BLE001
+        return out
+    for persona in personas:
+        try:
+            out.add(backend_preflight.spawn_backend(cfg, state, persona)[0])
+        except Exception:                                   # noqa: BLE001
+            pass
+    return out
+
+
+def limit_label(backend, periods, now) -> str:
+    """The one wording of a usage limit, with the reset time while it holds and is ahead."""
+    now = H._aware(now)
+    text = f"usage limit ({backend})"
+    period = holding_period(periods, now, {backend})
+    if period and period.reset_at and period.reset_at > now:
+        at = period.reset_at.astimezone()
+        day = "" if at.date() == now.astimezone().date() else f"{at:%a} "
+        text += f", until {day}{at.hour % 12 or 12}:{at.minute:02d} {'pm' if at.hour >= 12 else 'am'}"
+    return text
+
+
+def limit_labels(backends, periods, now) -> dict:
+    return {b: limit_label(b, periods, now) for b in sorted(backends)}
 
 
 # ---- recording ------------------------------------------------------------------------------
@@ -144,17 +273,19 @@ class Evidence:
     red: dict = field(default_factory=dict)         # project -> [(start, end or None, episode)]
     holding: dict = field(default_factory=dict)     # campaign id -> live gate hold
     gaps: list = field(default_factory=list)
+    periods: tuple = ()          # SPEC-0872: the usage limit `Period`s
+    backends: object = None      # state -> the backends of its next step as configured now
 
 
 _PARSED: dict = {}      # path -> ((size, mtime_ns, inode), parsed)
 _PARSED_LOCK = threading.Lock()                 # the dashboard builds on several threads
-_EVIDENCE_VERSION = 2   # SPEC-0697: bump when an extract below changes
+_EVIDENCE_VERSION = 3   # SPEC-0697: bump when an extract below changes
 _JOURNAL_KINDS = ("draining", "start", "stop", "crash", "restart", "admission_blocked")
 _JOURNAL_FIELDS = ("ts", "kind", "pid", "reason", "phase", "old_pid", "ready")
 _EVENT_KEYS = ("ts", "type", "from", "to", "reason", "waited_s", "slot_wait_s", "cause", "detail", "episode",
                "duration_s", "started_at", "run_id", "persona", "model", "effort", "cost_usd",
                "max_budget_usd", "verdict", "exit_code", "timed_out", "interrupted", "is_error")
-_RUN_KEYS = ("persona", "started_at", "duration_s", "status")     # what `work_spans` reads
+_RUN_KEYS = ("persona", "started_at", "duration_s", "status", "backend")   # what `segments` reads
 _RUN_EVENTS = ("run.start", "run.end", "transition")             # what run rows are made from
 
 
@@ -293,6 +424,18 @@ def load_evidence(cfg, campaigns=None, *, live=True) -> Evidence:
         _parse_journal, ([], [], []), out.gaps)
     out.red = _cached(cfg, root / "events.jsonl", "events.jsonl", _new_events, _event_row,
                       _parse_events, {}, out.gaps)
+    known: dict = {}
+
+    def backends(state):
+        key = (state.get("id"), step_state(state))
+        if key not in known:
+            known[key] = next_backends(cfg, state)
+        return known[key]
+
+    try:
+        out.periods, out.backends = load_periods(cfg), backends
+    except Exception as e:                                  # noqa: BLE001
+        out.gaps.append(f"usage limits: {type(e).__name__}: {e}")
     if live:
         try:
             for st in campaigns if campaigns is not None else store.list_campaigns(cfg):
@@ -311,7 +454,7 @@ def load_evidence(cfg, campaigns=None, *, live=True) -> Evidence:
 def segments(state, ledger, runs, evidence, now) -> list:
     """`[{start, end, kind, cause, detail, state}]`, contiguous from the campaign's creation to
     its close, else to `now`. Pure; `start`/`end` are aware datetimes."""
-    from .queue import ACTIVE_STATES
+    from .queue import ACTIVE_STATES, needs_claude
     now = H._aware(now)
     cid, final = state.get("id"), state.get("state")
     terminal = final in store.TERMINAL_STATES
@@ -379,7 +522,7 @@ def segments(state, ledger, runs, evidence, now) -> list:
 
     cuts = {start, end}
     for group in ([(v.start, v.end) for v in visits], covered, slot_waits, covers, waits, red,
-                  drains, stops):
+                  drains, stops, evidence.periods):
         for item in group:
             cuts.update((item[0], item[1]))
     cuts.update(t for t in admitted.values() if t)
@@ -417,6 +560,38 @@ def segments(state, ledger, runs, evidence, now) -> list:
             return "other", "not_recorded"
         return "other", "runner_not_running" if inside(stops, at) else "between_steps"
 
+    began = [(t, run.get("backend")) for run in runs
+             if (t := H._parse_ts(run.get("started_at")))]
+
+    def runs_in(n, since):
+        v = visits[n]
+        return [backend for t, backend in began if max(since, v.start) <= t < v.end]
+
+    def limited(at, n):
+        """The backend whose limit holds the step after the moment `at` of visit `n`."""
+        if n < 0 or not holding_period(evidence.periods, at):
+            return None
+        v = visits[n]
+        step = {**state, "state": v.state}
+        if v.state == "WAITING" and n + 1 < len(visits):
+            step["waiting"] = {"resume_to": visits[n + 1].state}
+        if v.state in ("WAITING", "QUEUED"):
+            found = next((r for m in range(n + 1, len(visits)) if (r := runs_in(m, at))), [])
+        else:
+            found = runs_in(n, at)
+        if v.state == "CLOSING":        # a past one counts only with a run later in it
+            current = n == len(visits) - 1 and final == "CLOSING"
+            if not found and not (current and (state.get("closing") or {}).get("resolve")):
+                return None
+            step["closing"] = {"resolve": True}
+        elif not needs_claude({**step, "state": step_state(step)}):
+            return None
+        backends = {backend for backend in found if backend}
+        if not backends and evidence.backends:
+            backends = evidence.backends(step)
+        period = holding_period(evidence.periods, at, backends)
+        return period.backend if period else None
+
     out: list = []
     for a, b in zip(cuts, cuts[1:]):
         n = next((i for i, v in enumerate(visits) if v.start <= a < v.end), len(visits) - 1)
@@ -424,7 +599,9 @@ def segments(state, ledger, runs, evidence, now) -> list:
         if inside(covered, a):
             kind, cause, detail = "work", None, None
         else:
-            kind, (cause, detail) = "wait", cause_of(a, n, st)
+            kind, (cause, detail) = "wait", normalize(*cause_of(a, n, st))
+            if replaced(cause, detail) and (backend := limited(a, n)):
+                cause, detail = "usage_limit", backend
         last = out[-1] if out else None
         if last and (last["kind"], last["cause"], last["detail"]) == (kind, cause, detail):
             last["end"], last["state"] = b, st
@@ -446,21 +623,28 @@ def _clip(segs, since=None, until=None):
 
 def _sum(rows) -> dict:
     causes = {c: round(sum(r["causes"][c] for r in rows), 3) for c in CAUSES}
+    limits: dict = {}            # SPEC-0872: `causes.usage_limit` split by backend
+    for r in rows:
+        for backend, s in r["limits"].items():
+            limits[backend] = limits.get(backend, 0.0) + s
     return {"work_s": round(sum(r["work_s"] for r in rows), 3),
             "wait_s": round(sum(causes.values()), 3), "parked_s": causes["parked"],
-            "causes": causes}
+            "causes": causes, "limits": {b: round(s, 3) for b, s in sorted(limits.items())}}
 
 
 def totals(segs, since=None, until=None) -> dict:
-    """`{work_s, wait_s, parked_s, causes}` of `segs` clipped to the period."""
-    causes, work = dict.fromkeys(CAUSES, 0.0), 0.0
+    """`{work_s, wait_s, parked_s, causes, limits}` of `segs` clipped to the period."""
+    causes, work, limits = dict.fromkeys(CAUSES, 0.0), 0.0, {}
     for s in _clip(segs, since, until):
         took = (s["end"] - s["start"]).total_seconds()
         if s["kind"] == "work":
             work += took
         else:
             causes[s["cause"]] += took
-    return _sum([{"work_s": work, "causes": causes}])
+            if s["cause"] == "usage_limit":
+                backend = str(s["detail"])
+                limits[backend] = limits.get(backend, 0.0) + took
+    return _sum([{"work_s": work, "causes": causes, "limits": limits}])
 
 
 def _iso(t) -> str | None:
@@ -574,9 +758,14 @@ def campaign_report(cfg, cid, *, since=None, until=None, now=None, evidence=None
     if evidence is None:
         evidence = load_evidence(cfg, [state], live=until is None)
     segs = segments(state, ledger, runs, evidence, now)
+    total, current = totals(segs, since, until), _current(state, segs)
+    named = set(total["limits"])
+    if current and current["cause"] == "usage_limit":
+        named.add(current["detail"])
+        current["label"] = limit_label(current["detail"], evidence.periods, now)
     return {"schema": "nw.waits.v1", "campaign": cid, "project": state.get("project"),
-            "since": _iso(since), "until": _iso(until), "totals": totals(segs, since, until),
-            "current": _current(state, segs),
+            "since": _iso(since), "until": _iso(until), "totals": total,
+            "current": current, "limit_labels": limit_labels(named, evidence.periods, now),
             "segments": [{**s, "start": _iso(s["start"]), "end": _iso(s["end"])}
                          for s in _clip(segs, since, until)],
             "gaps": list(dict.fromkeys([*gaps, *evidence.gaps]))}
@@ -606,15 +795,17 @@ def project_report(cfg, project, *, since=None, until=None, now=None) -> dict:
         rows.append({"campaign": st["id"], "spec_id": st.get("spec_id"),
                      "state": st.get("state"), "totals": doc["totals"],
                      "current": doc["current"]})
+    total = _sum([r["totals"] for r in rows])
     return {"schema": "nw.waits.project.v1", "project": project, "since": _iso(since),
-            "until": _iso(until), "totals": _sum([r["totals"] for r in rows]),
+            "until": _iso(until), "totals": total,
+            "limit_labels": limit_labels(total["limits"], evidence.periods, now),
             "campaigns": rows, "gaps": gaps}
 
 
 # ---- dashboard rows -------------------------------------------------------------------------
 
 _ROWS: dict = {}      # campaign dir -> (signature, (state, ledger, runs))
-# campaign dir -> (signature, (drains, stops, admissions, red), (state, segments)): closed
+# campaign dir -> (signature, (drains, stops, admissions, red, periods), (state, segments)): closed
 # campaigns only, whose segments move with those alone (SPEC-0705)
 _CLOSED: dict = {}
 
@@ -624,7 +815,8 @@ def _campaign_segments(cfg, cid, evidence, now) -> tuple:
     key = str(store.campaign_dir(cfg, cid))
     sig = H.campaign_signature(cfg, cid)
     # `_cached` keeps an equal value as the same object
-    source = (evidence.drains, evidence.stops, evidence.admissions, evidence.red)
+    source = (evidence.drains, evidence.stops, evidence.admissions, evidence.red,
+              evidence.periods)
     done = _CLOSED.get(key)
     if done and done[0] == sig and all(a is b for a, b in zip(done[1], source)):
         return done[2]
@@ -649,7 +841,9 @@ def row_fields(cfg, cid, evidence, now) -> dict:
         state, segs = _campaign_segments(cfg, cid, evidence, now)
         current, wait_now, work_since = _current(state, segs), None, None
         if current and current["kind"] == "wait":
-            wait_now = {"cause": current["cause"], "label": CAUSES[current["cause"]],
+            label = limit_label(current["detail"], evidence.periods, now) \
+                if current["cause"] == "usage_limit" else CAUSES[current["cause"]]
+            wait_now = {"cause": current["cause"], "label": label,
                         "detail": current["detail"], "since": current["since"],
                         "waited_s": int((segs[-1]["end"] - segs[-1]["start"]).total_seconds())}
         elif current:
@@ -684,7 +878,11 @@ def today(cfg, evidence, now) -> dict:
         causes = {c: v for c, v in total["causes"].items() if c not in ("parked", "dependency")}
         row = {"project": project, "work_s": total["work_s"],
                "held_s": round(sum(causes.values()), 3),
-               "turn_s": total["causes"]["dependency"], "causes": causes}
+               "turn_s": total["causes"]["dependency"], "causes": causes,
+               "limits": total["limits"]}
         if row["work_s"] or row["held_s"] or row["turn_s"]:
             projects.append(row)
-    return {"day_start": _iso(day), "until": _iso(until), "projects": projects}
+    named = {b for row in projects for b in row["limits"]}
+    named |= {p.backend for p in evidence.periods if p.start <= now < p.end}
+    return {"day_start": _iso(day), "until": _iso(until), "projects": projects,
+            "limit_labels": limit_labels(named, evidence.periods, now)}

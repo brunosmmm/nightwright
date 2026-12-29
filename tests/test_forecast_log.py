@@ -295,7 +295,7 @@ def test_accuracy_comes_from_the_cache(cfg, monkeypatch):
     path.write_text(json.dumps({"schema": "nw.forecast.samples.v1", "campaigns": {"a": None}}))
     assert len(FL.accuracy(cfg, now=at(0))["campaigns"]) == 2       # v1 rebuilt
     cache = json.loads(path.read_text())
-    assert cache["schema"] == "nw.forecast.samples.v2"
+    assert cache["schema"] == "nw.forecast.samples.v3"
     assert cache["campaigns"]["red"] is None and cache["accuracy"]["red"]["recorded_at"]
     monkeypatch.setattr(WT, "_read", lambda *a: pytest.fail("a ledger was read"))
     read = S.read_ledger

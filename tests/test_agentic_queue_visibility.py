@@ -19,6 +19,8 @@ from nightwright.agentic import cli_queue as CQ
 from nightwright.agentic import listview as LV
 from nightwright.agentic import queue as Q
 from nightwright.agentic import store as S
+from nightwright.agentic import usage_limits as UL
+from nightwright.agentic import waits as WT
 
 pytestmark = pytest.mark.fast
 
@@ -957,3 +959,36 @@ def test_narrow_title_chunks_by_cell_width():
     pieces = LV._cell_chunks(Text("ab队c"), 3)
     assert [p.plain for p in pieces] == ["ab", "队c"]
     assert [p.plain for p in LV._cell_chunks(Text(""), 4)] == [""]
+
+
+def test_queue_list_names_the_usage_limit_in_place_of_the_pause(snap):
+    """SPEC-0872: `limit_label` while the wait in force is `usage_limit` and its period holds."""
+    cfg, _ = snap
+    now = dt.datetime.now().astimezone()
+    stamp = lambda s: (now + dt.timedelta(seconds=s)).isoformat(timespec="seconds")
+    for key in ("impl", "wait", "queued"):
+        S.append_event(cfg, IDS[key], "wait", {"cause": "usage_limit", "detail": "claude"})
+
+    def labels():
+        return {it["campaign"]: it.get("limit_label") for it in Q.queue_payload(cfg)["items"]}
+
+    assert set(labels().values()) == {None}                          # no period
+    path = UL.periods_path(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rec = {"id": "p", "backend": "claude", "kind": "weekly", "start": stamp(-600),
+           "until": stamp(7200), "end": None, "reset_at": stamp(7200)}
+    path.write_text(json.dumps(rec) + "\n")
+    label = WT.limit_label("claude", WT.load_periods(cfg), now)
+    got = labels()
+    assert {c for c, v in got.items() if v} == {IDS["impl"], IDS["wait"], IDS["queued"]}
+    assert set(got.values()) == {label, None} and ", until " in label
+
+    payload = _frozen(Q.queue_payload(cfg))
+    for item in payload["items"]:
+        if item["campaign"] == IDS["impl"]:
+            item["held_by"] = "usage_pause"
+    text = _render(CQ._queue_table(payload, 250), 250)
+    assert text.count(f"[{label}]") == 3 and "held: usage_pause" not in text
+
+    path.write_text(json.dumps({**rec, "end": stamp(-1)}) + "\n")    # the period is over
+    assert set(labels().values()) == {None}

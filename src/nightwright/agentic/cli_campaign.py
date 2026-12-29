@@ -513,20 +513,34 @@ def print_waits(doc) -> None:
     def cause(c, detail=None):
         return WT.CAUSES[c] + (f" ({detail})" if detail else "")
 
+    def limit(backend):                  # SPEC-0872: with the reset time while the limit holds
+        return (doc.get("limit_labels") or {}).get(backend) or f"usage limit ({backend})"
+
     def ranked(totals):
-        return sorted((kv for kv in totals["causes"].items() if kv[1]), key=lambda kv: -kv[1])
+        """`[(words, seconds)]`, the longest first; one row per limited backend."""
+        rows = [(cause(c), s) for c, s in totals["causes"].items() if s and c != "usage_limit"]
+        rows += [(limit(b), s) for b, s in (totals.get("limits") or {}).items() if s]
+        return sorted(rows, key=lambda kv: -kv[1])
 
     total = doc["totals"]
     say(f"{doc.get('campaign') or doc['project']}: working {took(total['work_s'])}, "
         f"waiting {took(total['wait_s'])}")
-    for c, s in ranked(total):
-        say(f"  {cause(c)}: {took(s)}")
-    for seg in doc.get("segments") or []:
-        if seg["kind"] == "wait":
-            say(f"{seg['start']}  {seg['end']}  {cause(seg['cause'], seg['detail'])}")
+    for words, s in ranked(total):
+        say(f"  {words}: {took(s)}")
+    segs, current = doc.get("segments") or [], doc.get("current") or {}
+    for n, seg in enumerate(segs):
+        if seg["kind"] != "wait":
+            continue
+        if seg["cause"] != "usage_limit":
+            words = cause(seg["cause"], seg["detail"])
+        elif n == len(segs) - 1 and current.get("label"):
+            words = current["label"]
+        else:
+            words = f"usage limit ({seg['detail']})"
+        say(f"{seg['start']}  {seg['end']}  {words}")
     for row in doc.get("campaigns") or []:
         top = ranked(row["totals"])
-        largest = f", mostly {cause(top[0][0])} {took(top[0][1])}" if top else ""
+        largest = f", mostly {top[0][0]} {took(top[0][1])}" if top else ""
         say(f"{row['campaign']}  {row['state']}  working {took(row['totals']['work_s'])}, "
             f"waiting {took(row['totals']['wait_s'])}{largest}")
     for gap in doc["gaps"]:

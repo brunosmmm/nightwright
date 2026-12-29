@@ -58,7 +58,8 @@ def brief(out):
 
 def test_causes_and_journey_kinds():
     assert list(WT.CAUSES) == ["dependency", "campaign_slot", "gate_slot", "runner_restart",
-                               "merge_held", "parked", "other"]
+                               "merge_held", "parked", "usage_limit", "between_steps",
+                               "not_recorded", "other"]
     assert set(WT.KIND_CAUSE) == {"dependency", "campaign_slot", "gate_slot", "close_train",
                                    "red_base"}
     assert set(WT.KIND_CAUSE.values()) <= set(WT.CAUSES)
@@ -73,9 +74,9 @@ def test_derived_parked_waiting_and_between_steps():
     ledger = [move(10, "QUEUED", "WAITING"), move(20, "WAITING", "PARKED", "cost_cap"),
               move(30, "PARKED", "IMPLEMENTING")]
     assert brief(segs(state("IMPLEMENTING"), ledger, stops=[(at(40), at(50))])) == [
-        (0, "wait", "other", "not_recorded"), (10, "wait", "campaign_slot", None),
-        (20, "wait", "parked", "cost_cap"), (30, "wait", "other", "between_steps"),
-        (40, "wait", "other", "runner_not_running"), (50, "wait", "other", "between_steps")]
+        (0, "wait", "not_recorded", None), (10, "wait", "campaign_slot", None),
+        (20, "wait", "parked", "cost_cap"), (30, "wait", "between_steps", None),
+        (40, "wait", "other", "runner_not_running"), (50, "wait", "between_steps", None)]
 
 
 def test_derived_queued():
@@ -83,7 +84,7 @@ def test_derived_queued():
     assert brief(segs(st, [])) == [(0, "wait", "dependency", "SPEC-1,SPEC-2")]
     got = segs(state("QUEUED"), [], admissions=[(at(5), frozenset({"c1"})),
                                                 (at(9), frozenset({"c1"}))])
-    assert brief(got) == [(0, "wait", "other", "not_recorded"),
+    assert brief(got) == [(0, "wait", "not_recorded", None),
                           (5, "wait", "campaign_slot", None)]
 
 
@@ -91,8 +92,8 @@ def test_derived_merge_held_and_close_train():
     ledger = [move(0, "QUEUED", "CLOSING"), ev(20, "close_held", episode=7)]
     red = {"P": [(at(5), at(30), 7), (at(40), None, 8)]}
     assert brief(segs(state("CLOSING"), ledger, red=red)) == [
-        (0, "wait", "other", "between_steps"), (5, "wait", "merge_held", "red_base"),
-        (30, "wait", "other", "between_steps")]
+        (0, "wait", "between_steps", None), (5, "wait", "merge_held", "red_base"),
+        (30, "wait", "between_steps", None)]
     st = state("CLOSING", closing={"queued_behind": "c2"})
     assert brief(segs(st, [move(0, "QUEUED", "CLOSING")])) == [
         (0, "wait", "merge_held", "close_train")]
@@ -102,7 +103,7 @@ def test_derived_gate_wait_then_live_hold_and_merge_of_pieces():
     ledger = [move(0, "QUEUED", "GATING"), ev(11, "gate_waiting", slots=1, waited_s=600),
               ev(20, "wait", cause="nonsense", detail=None)]
     got = segs(state("GATING"), ledger, holding={"c1": {"since": ts(30)}})
-    assert brief(got) == [(0, "wait", "other", "between_steps"), (1, "wait", "gate_slot", None),
+    assert brief(got) == [(0, "wait", "between_steps", None), (1, "wait", "gate_slot", None),
                           (30, "work", None, None)]
 
 
@@ -116,7 +117,7 @@ def test_a_gate_records_its_own_slot_wait():
     ledger = [move(0, "QUEUED", "CLOSING"), ev(2, "close_held", episode=7),
               ev(5, "wait", cause="merge_held", detail="red_base"), gate(20, 25, 600)]
     want = [(0, "wait", "merge_held", "red_base"), (10, "wait", "gate_slot", None),
-            (20, "work", None, None), (25, "wait", "other", "between_steps")]
+            (20, "work", None, None), (25, "wait", "between_steps", None)]
     # neither a drain nor a red base explains the time a gate was already waiting to start
     got = segs(state("CLOSING"), ledger, drains=[(at(8), at(19), "draining")],
                red={"P": [(at(0), at(22), 7)]})
@@ -171,8 +172,8 @@ def test_journal_downtime_shapes(tmp_path, rows, gap):
     evidence = WT.load_evidence(cfg, [])
     got = WT.segments(state("IMPLEMENTING"), [move(0, "QUEUED", "IMPLEMENTING")], [], evidence,
                       at(30))
-    assert brief(got) == [(0, "wait", "other", "between_steps"), (10, "wait", *gap),
-                          (20, "wait", "other", "between_steps")]
+    assert brief(got) == [(0, "wait", "between_steps", None), (10, "wait", *gap),
+                          (20, "wait", "between_steps", None)]
 
 
 def test_recorded_wins_over_derived_and_parked_over_both():
@@ -181,7 +182,7 @@ def test_recorded_wins_over_derived_and_parked_over_both():
               move(20, "IMPLEMENTING", "PARKED", "human"),
               ev(25, "wait", cause="other", detail="persona_cap")]
     got = brief(segs(state("PARKED"), ledger, drains=[(at(10), None, "draining")]))
-    assert got == [(0, "wait", "other", "between_steps"), (5, "wait", "other", "rate_limited"),
+    assert got == [(0, "wait", "between_steps", None), (5, "wait", "other", "rate_limited"),
                    (20, "wait", "parked", "human")]
 
 
@@ -238,7 +239,7 @@ def test_totals_clip_and_sum():
     assert (all_["work_s"], all_["wait_s"]) == (180, 3420)
     assert all_["wait_s"] == sum(all_["causes"].values()) and set(all_["causes"]) == set(WT.CAUSES)
     part = WT.totals(got, at(3), at(20))
-    assert (part["work_s"], part["causes"]["campaign_slot"], part["causes"]["other"]) == (
+    assert (part["work_s"], part["causes"]["campaign_slot"], part["causes"]["not_recorded"]) == (
         120, 600, 300)
 
 
@@ -452,13 +453,14 @@ def test_today_counts_the_current_day_by_project_and_cause(tmp_path, monkeypatch
     assert doc["day_start"] == stamp(0) and doc["until"] == stamp(12)
     rows = {r["project"]: r for r in doc["projects"]}
     assert [r["project"] for r in doc["projects"]] == ["P", "R", "S"]   # Q is parked time only
-    none = dict.fromkeys(("campaign_slot", "gate_slot", "runner_restart", "merge_held", "other"), 0)
+    none = dict.fromkeys(("campaign_slot", "gate_slot", "runner_restart", "merge_held",
+                          "usage_limit", "between_steps", "not_recorded", "other"), 0)
     # from midnight, not from 23:00 yesterday
     assert rows["P"] == {"project": "P", "work_s": 3600, "held_s": 11 * 3600, "turn_s": 0,
-                         "causes": {**none, "campaign_slot": 11 * 3600}}
-    assert rows["R"] == {"project": "R", "work_s": 0, "held_s": 0, "turn_s": 3600, "causes": none}
+                         "causes": {**none, "campaign_slot": 11 * 3600}, "limits": {}}
+    assert rows["R"] == {"project": "R", "work_s": 0, "held_s": 0, "turn_s": 3600, "causes": none, "limits": {}}
     assert rows["S"] == {"project": "S", "work_s": 1800, "held_s": 1800, "turn_s": 0,
-                         "causes": {**none, "other": 1800}}
+                         "causes": {**none, "between_steps": 1800}, "limits": {}}
 
 
 def test_today_is_cut_to_the_minute_and_leaves_out_what_it_cannot_compute(tmp_path, monkeypatch):

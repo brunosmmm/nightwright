@@ -478,9 +478,9 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0862](./specs/0862-machines-are-shown-by-name-never-as-laptop-or.md) Machines are shown by name, never as laptop or local — done
   - [x] [SPEC-0869](./specs/0869-the-first-dashboard-says-not-started-yet-and.md) The first dashboard says not started yet and shows the next step — done
   - [x] [SPEC-0871](./specs/0871-the-dashboard-keeps-old-settings-until-it-restarts.md) The dashboard rereads config.yaml when it changes — done
-- **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (1/2 done · 4 breakdown open · 1 remainders open)
+- **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (2/2 done · 4 breakdown open)
   - [x] [SPEC-0867](./specs/0867-held-up-time-names-usage-limits-as-a-cause-of.md) nw keeps a record of every usage limit — done
-  - [ ] [SPEC-0872](./specs/0872-held-up-time-names-a-usage-limit-as-its-own-cause.md) Held-up time names a usage limit as its own cause — accepted
+  - [x] [SPEC-0872](./specs/0872-held-up-time-names-a-usage-limit-as-its-own-cause.md) Held-up time names a usage limit as its own cause — done
 
 ## Active & planned
 
@@ -515,7 +515,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0872](./specs/0872-held-up-time-names-a-usage-limit-as-its-own-cause.md) | Held-up time names a usage limit as its own cause | feature | accepted | M9: agentic workflow | 2026-12-28 |
 
 ## Done
 
@@ -1304,6 +1303,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0868](./specs/0868-dashboard-tests-fail-with-304-when-a-refresh.md) | Dashboard server tests wait for a due refresh, so a slow build no longer fails them with 304 | feature | done | — | 2026-12-28 |
 | [SPEC-0869](./specs/0869-the-first-dashboard-says-not-started-yet-and.md) | The first dashboard says not started yet and shows the next step | feature | done | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0871](./specs/0871-the-dashboard-keeps-old-settings-until-it-restarts.md) | The dashboard rereads config.yaml when it changes | feature | done | — | 2026-12-28 |
+| [SPEC-0872](./specs/0872-held-up-time-names-a-usage-limit-as-its-own-cause.md) | Held-up time names a usage limit as its own cause | feature | done | M9: agentic workflow | 2026-12-28 |
 
 ## Superseded / rejected
 

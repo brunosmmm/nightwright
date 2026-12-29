@@ -157,12 +157,19 @@ function troubleModel(snap, conn, needs) {
 function timeSoFar(row, genMs) {
   var t = row.wait_totals;
   if (!t) return null;
-  var work = num(t.work_s) || 0, causes = {}, open = row.wait_now;
+  var work = num(t.work_s) || 0, causes = {}, limits = {}, labels = {}, open = row.wait_now;
   Object.keys(t.causes || {}).forEach(function (k) { causes[k] = num(t.causes[k]) || 0; });
-  if (open) causes[open.cause] = (causes[open.cause] || 0) + (since(open.since, genMs) || 0);
-  else if (row.work_since) work += since(row.work_since, genMs) || 0;
+  Object.keys(t.limits || {}).forEach(function (b) { limits[b] = num(t.limits[b]) || 0; });
+  if (open) {
+    var took = since(open.since, genMs) || 0;
+    causes[open.cause] = (causes[open.cause] || 0) + took;
+    if (open.cause === "usage_limit") {        /* SPEC-0872: under its backend, with its label */
+      limits[open.detail] = (limits[open.detail] || 0) + took;
+      labels[open.detail] = open.label;
+    }
+  } else if (row.work_since) work += since(row.work_since, genMs) || 0;
   var wait = Object.keys(causes).reduce(function (n, k) { return k === "parked" ? n : n + causes[k]; }, 0);
-  return { work: work, wait: wait, causes: causes };
+  return { work: work, wait: wait, causes: causes, limits: limits, labels: labels };
 }
 
 /* the percent of today's work and held-up time that was held up */
@@ -857,17 +864,20 @@ function createHome(h) {
             changed ? el("div", "sm mu", changed) : null, past ? el("div", "sm mu", past) : null];
   }
   /* SPEC-0794: the Working and Waiting bars, then one indented bar per cause */
-  function timeBars(work, wait, causes) {
+  function timeBars(work, wait, causes, limits, labels) {
     var top = Math.max(work, wait, 1);
     return kv([[el("span", "", "Working"), gauge(work / top * 100, "t wide"), el("b", "sm", N.waitDur(work))],
                [el("span", "", "Waiting"), gauge(wait / top * 100, "wide held"), el("b", "sm", N.waitDur(wait))]]
-      .concat(N.waitCauses(causes).map(function (c) {
+      .concat(N.waitCauses(causes, limits, labels).map(function (c) {
         return [el("span", "sm mu cause", c[0]), gauge(c[1] / top * 100, "wide held"),
                 el("span", "sm mu", N.waitDur(c[1]))];
       })));
   }
   function timeNodes(time) {
-    return time ? [h4("Time so far"), timeBars(time.work, time.wait, time.causes)] : [];
+    if (!time) return [];
+    var today = (view.snap.waits_today || {}).limit_labels || {};
+    return [h4("Time so far"), timeBars(time.work, time.wait, time.causes, time.limits,
+                                        Object.assign({}, today, time.labels))];
   }
   function costRow(c) {
     return el("div", "r", [el("b", "", usd(c.cost)), el("span", "g", costGauge(c, "wide")),
@@ -1270,7 +1280,8 @@ function createHome(h) {
       var w = view.snap.waits_today, out = [h3("Where the time went today")];
       if (isErr(w)) return out.concat(el("div", "mu", "unavailable"), foot());
       list(w.projects).forEach(function (p) {
-        out.push(el("div", "r hd proj", tag(p.project)), timeBars(p.work_s, p.held_s, p.causes));
+        out.push(el("div", "r hd proj", tag(p.project)),
+                 timeBars(p.work_s, p.held_s, p.causes, p.limits, w.limit_labels));
         if (p.turn_s >= 60) {
           out.push(el("div", "sm mu", N.waitDur(p.turn_s) + " waiting their turn behind other work, not counted"));
         }

@@ -14,6 +14,8 @@ from nightwright.agentic import queue as Q
 from nightwright.agentic import redmain as RM
 from nightwright.agentic import spec_review as SR
 from nightwright.agentic import store as S
+from nightwright.agentic import usage_limits as UL
+from nightwright.agentic import waits as WT
 from nightwright.agentic.dashboard import snapshot as SN
 
 pytestmark = pytest.mark.fast
@@ -201,3 +203,27 @@ def test_moves_add_no_ledger_read_to_an_in_flight_row(cfg, monkeypatch):
     doc = FC.decorate(cfg, payload)
     assert doc["active"][0]["moves"] and doc["active"][0]["progress"]
     assert reads.count(cid) == 1, reads                # flow, progress and moves share one read
+
+
+def test_waits_today_and_rows_name_a_usage_limit(cfg):
+    """SPEC-0872: `limits` per project row, `limit_labels` for the section."""
+    now = dt.datetime.now().astimezone()
+    stamp = lambda s: (now + dt.timedelta(seconds=s)).isoformat(timespec="seconds")
+    cid = _cid(1)
+    d = S.campaign_dir(cfg, cid)
+    d.mkdir(parents=True, exist_ok=True)
+    S.write_state(cfg, cid, {"id": cid, "state": "IMPLEMENTING", "project": "P",
+                             "created_at": stamp(-600), "updated_at": stamp(0)})
+    (d / "ledger.jsonl").write_text("".join(json.dumps(e) + "\n" for e in [
+        {"ts": stamp(-600), "type": "transition", "from": "QUEUED", "to": "IMPLEMENTING"},
+        {"ts": stamp(-600), "type": "wait", "cause": "usage_limit", "detail": "claude"}]))
+    path = UL.periods_path(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"id": "p", "backend": "claude", "kind": "weekly",
+                                "start": stamp(-900), "until": stamp(7200), "end": None,
+                                "reset_at": stamp(7200)}) + "\n")
+    waits = SN.build(cfg, now=now)["waits_today"]
+    label = WT.limit_label("claude", WT.load_periods(cfg), now)
+    assert ", until " in label and waits["limit_labels"] == {"claude": label}
+    (row,) = [p for p in waits["projects"] if p["project"] == "P"]
+    assert row["causes"]["usage_limit"] == row["limits"]["claude"]

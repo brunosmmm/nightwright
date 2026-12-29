@@ -127,6 +127,12 @@ def current_run(cfg, cid) -> tuple[str | None, bool]:
     return (sorted(dirs)[-1] if dirs else None), False
 
 
+def _waits(cfg, cid) -> dict:
+    """The `waits` section: the totals, with the usage limits' wording (SPEC-0872)."""
+    doc = WT.campaign_report(cfg, cid)
+    return {**doc["totals"], "limit_labels": doc["limit_labels"]}
+
+
 def build(cfg, cid, reader=None, records=None) -> dict | None:
     """The drilldown document, or None for an invalid or unknown campaign. `reader`
     (`flowread.AggregateReader`) adds `flow_medians`; `records` is the server's
@@ -182,7 +188,7 @@ def build(cfg, cid, reader=None, records=None) -> dict | None:
                     ("runs", lambda: runs()[:RUNS_N]), ("older_runs", lambda: runs()[RUNS_N:]),
                     ("flow_definition", FL.full_definition), ("flow", overlay),
                     ("artifacts", artifacts), ("facts", facts),
-                    ("waits", lambda: WT.campaign_report(cfg, cid)["totals"]),
+                    ("waits", lambda: _waits(cfg, cid)),
                     *([("flow_medians", medians)] if reader is not None else [])):
         try:
             doc[key] = fn()

@@ -14,6 +14,7 @@ checked pessimistically (`total + persona budget > cap` ⇒ PARKED). Humans act 
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import errno
 import hashlib
 import json
@@ -8542,7 +8543,10 @@ _WAIT_ORDER = (("runner_restart", "draining"), ("dependency", None), ("other", "
                ("other", "merge_pile"), ("campaign_slot", None), ("parked", None), ("merge_held", "red_base"),
                ("merge_held", "close_train"), ("gate_slot", "exclusive"),
                ("other", "rate_limited"), ("other", "persona_cap"),
-               ("other", "backend_unavailable"))
+               ("other", "backend_unavailable"),
+               # SPEC-0872: last, so every kept row beats it; on a limited backend the rows a
+               # limit explains count as this one
+               ("usage_limit", None))
 _HOLD_WAITS = {"usage_pause": "rate_limited", "rate_limit": "rate_limited",
                "persona_cap": "persona_cap", "backend_unavailable": "backend_unavailable"}
 
@@ -8552,10 +8556,8 @@ def _wait_rank(cause, detail) -> int:
 
 
 def _match_wait(found: dict, st: dict, cause: str, detail=None) -> None:
-    """Note that a row of the table holds for `st` this tick (`found`: id -> match)."""
-    old = found.get(st["id"])
-    if old is None or _wait_rank(cause, detail) < _wait_rank(old[1], old[2]):
-        found[st["id"]] = (st.get("state"), cause, detail)
+    """Note that a row of the table holds for `st` this tick (`found`: id -> matches)."""
+    found.setdefault(st["id"], []).append((st.get("state"), cause, detail))
 
 
 def _record_forecasts(cfg, pool: StepPool) -> None:
@@ -8573,8 +8575,11 @@ def _record_forecasts(cfg, pool: StepPool) -> None:
 
 def _record_waits(cfg, pool: StepPool, report: TickReport, found: dict) -> None:
     """SPEC-0664, at the end of a tick: write the matched rows' `wait` events, and `between_steps`
-    for a campaign whose recorded cause stopped applying with nothing in flight."""
+    for a campaign whose recorded cause stopped applying with nothing in flight. SPEC-0872: while
+    a limit holds the next step, the rows it explains are `usage_limit`."""
     try:
+        now = dt.datetime.now().astimezone()
+        periods = WT.load_periods(cfg)
         flying = pool.ids()
         held = {r.get("campaign") for r in report.steps if r.get("reason") == "close_held"}
         for st in store.list_campaigns(cfg):
@@ -8583,12 +8588,23 @@ def _record_waits(cfg, pool: StepPool, report: TickReport, found: dict) -> None:
                 continue
             if cid in held:       # again here for a new runner (`runner_since`); may be resubmitted
                 _match_wait(found, st, "merge_held", "red_base")
-            match = found.get(cid)
+            matches = found.get(cid) or []
+            # a usage pause hold names the limit itself, whatever the step's backend is
+            limit = next((d for _, c, d in matches if c == "usage_limit"), None)
+            if limit is None and WT.holding_period(periods, now):
+                period = WT.holding_period(periods, now, WT.next_backends(cfg, st))
+                limit = period.backend if period else None
+            if limit:
+                matches = [(s, "usage_limit", limit) if WT.replaced(c, d) else (s, c, d)
+                           for s, c, d in matches]
+            match = min(matches, key=lambda m: _wait_rank(m[1], m[2]), default=None)
             if match:
                 if match[0] == st.get("state"):
                     WT.record(cfg, cid, match[1], match[2], runner_since=pool.runner_since)
+            elif limit:
+                WT.record(cfg, cid, "usage_limit", limit, runner_since=pool.runner_since)
             elif WT.in_force(store.read_ledger(cfg, cid)):
-                WT.record(cfg, cid, "other", "between_steps", runner_since=pool.runner_since)
+                WT.record(cfg, cid, "between_steps", runner_since=pool.runner_since)
     except Exception as e:                           # noqa: BLE001 - observing never costs the tick
         journal(cfg, "wait_record_failed", error=f"{type(e).__name__}: {e}")
 
@@ -9458,7 +9474,13 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     for st in busy:                 # SPEC-0664: held by the dispatch gate with no run
         hold = pgate.holds.get(st["id"])
         if hold and st["id"] not in submitted and hold.get("held_by") in _HOLD_WAITS:
-            _match_wait(found, st, "other", _HOLD_WAITS[hold["held_by"]])
+            period = None
+            if hold["held_by"] == "usage_pause":        # SPEC-0872
+                period = WT.holding_period(WT.load_periods(cfg), dt.datetime.now().astimezone())
+            if period:
+                _match_wait(found, st, "usage_limit", period.backend)
+            else:
+                _match_wait(found, st, "other", _HOLD_WAITS[hold["held_by"]])
 
     try:
         pgate.flush()
@@ -11515,6 +11537,8 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
     backlog = {b["campaign"]: b for b in backlog_view(cfg, campaigns=listed)}
     held = L.is_held(cfg)
     holds = PG.read_holds(cfg, now)                  # SPEC-0345
+    periods = WT.load_periods(cfg)                   # SPEC-0872
+    limited = WT.holding_period(periods, now.astimezone())
     items = []
     steward_parks = None                             # SPEC-0718: read once, only for a park
     for r in rows:
@@ -11586,6 +11610,11 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
         if hb and EV._open_run(cfg, r["id"]):         # a run in flight is not held
             hb = None
         items[-1]["held_by"] = hb                     # SPEC-0345
+        if limited and r.get("state") not in TERMINAL_STATES:          # SPEC-0872
+            wait = WT.in_force(store.read_ledger(cfg, r["id"], types=WT._DEDUPE_TYPES)) or {}
+            if wait.get("cause") == "usage_limit" \
+                    and WT.holding_period(periods, now.astimezone(), {wait.get("detail")}):
+                items[-1]["limit_label"] = WT.limit_label(wait["detail"], periods, now)
         if hold_line(r):                              # SPEC-0631: who asked to hold it
             items[-1]["hold"] = hold_line(r)
     rl = PG.read_rate_limit(cfg)

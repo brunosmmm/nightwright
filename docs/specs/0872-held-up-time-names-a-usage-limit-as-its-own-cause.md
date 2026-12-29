@@ -2,7 +2,7 @@
 id: SPEC-0872
 title: "Held-up time names a usage limit as its own cause"
 short_title: "Usage limit as a waiting cause"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -176,26 +176,26 @@ a priority. A limit produces no ordering suggestion.
 
 ## Acceptance criteria
 
-- [ ] AC1: `CAUSES` has `usage_limit`, `between_steps` and `not_recorded`; old `other` / `between_steps` and
+- [x] AC1: `CAUSES` has `usage_limit`, `between_steps` and `not_recorded`; old `other` / `between_steps` and
   `other` / `not_recorded` events count under the new causes.
-- [ ] AC2: Inside a holding period, an item whose next step is an agent run on that backend has each of the
+- [x] AC2: Inside a holding period, an item whose next step is an agent run on that backend has each of the
   five replaced causes as `usage_limit` with that backend, also when paused items hold the slots.
-- [ ] AC3: Each kept cause stays inside a period; outside a period, on another backend, on a step that is no
+- [x] AC3: Each kept cause stays inside a period; outside a period, on another backend, on a step that is no
   agent run, and for a model's limit no cause changes, except for an item the usage pause holds.
-- [ ] AC4: The tick and the derived reading give the same cause for the same situation; the tick records
+- [x] AC4: The tick and the derived reading give the same cause for the same situation; the tick records
   `usage_limit` for a usage pause hold and `other` / `rate_limited` for a short backoff outside a period. Both
   take the personas from `step_personas`, and a step with several is limited when any of their backends is.
-- [ ] AC5: A wait that spans a period's start or end is split there, and a closed campaign's cached segments
+- [x] AC5: A wait that spans a period's start or end is split there, and a closed campaign's cached segments
   are computed again when the periods change.
-- [ ] AC6: The held up hover, the run page, `nw campaign waits` and `nw queue list` show
+- [x] AC6: The held up hover, the run page, `nw campaign waits` and `nw queue list` show
   `usage limit (claude), until 4:20 pm` for a holding limit with a known reset, and no "until" without one.
-- [ ] AC7: `order_late` reports `usage_limit` in the stated place, also in place of `past_forecast` for a
+- [x] AC7: `order_late` reports `usage_limit` in the stated place, also in place of `past_forecast` for a
   limited part that still counts as progressing; an item waiting for a gate slot stays `no_slot` (gate); a
   limit yields no ordering suggestion.
-- [ ] AC8: Stage times contain no limit time; `build` lets no agent step of a limited backend start before
+- [x] AC8: Stage times contain no limit time; `build` lets no agent step of a limited backend start before
   the reset; ordering facts are the same with and without that hold.
-- [ ] AC9: On a fixture day with a usage limit, `other` is under 5 percent of held-up time.
-- [ ] AC10: The conductor skill names what to do about a `usage_limit` lateness.
+- [x] AC9: On a fixture day with a usage limit, `other` is under 5 percent of held-up time.
+- [x] AC10: The conductor skill names what to do about a `usage_limit` lateness.
 
 ## Test plan
 
@@ -219,6 +219,54 @@ a priority. A limit produces no ordering suggestion.
 - **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and
   `python3 tools/spec_lint.py` exit 0.
 
+### Test record (2026-12-28)
+
+Run here and passing: `tests/test_usage_limit_waits.py` (new), `tests/test_waits.py`,
+`tests/test_waits_tick_integration.py`, `tests/test_order_late.py`, `tests/test_forecast.py`,
+`tests/test_forecast_log.py`, `tests/test_dashboard_home_data.py`, `tests/test_dashboard_campaign.py`,
+`tests/test_dashboard_page_logic.py` (with `tests/js/page_logic.test.js`),
+`tests/test_agentic_queue_visibility.py` and `tests/test_skills.py`. `python3 tools/test_tiers.py
+--check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py` exit 0. The affected tests
+were left to gating.
+
+- AC1: `tests/test_usage_limit_waits.py::test_causes_and_old_details`
+- AC2: `tests/test_usage_limit_waits.py::test_each_replaced_cause_is_the_limit_inside_the_period`,
+  `tests/test_waits_tick_integration.py::test_a_slot_held_by_paused_items_is_the_limit`
+- AC3: `tests/test_usage_limit_waits.py::test_each_kept_cause_stays`, `::test_no_change_outside_the_limit`,
+  `::test_a_step_that_is_no_agent_run_is_not_limited`,
+  `tests/test_waits_tick_integration.py::test_kept_rows_beat_the_limit`
+- AC4: `tests/test_waits_tick_integration.py::test_an_idle_limited_item_records_the_limit_and_the_reading_agrees`,
+  `::test_a_usage_pause_hold_is_the_limit_whatever_the_backend`,
+  `::test_a_short_backoff_is_the_limit_only_inside_a_period_of_its_backend`,
+  `tests/test_usage_limit_waits.py::test_step_personas`, `::test_any_of_several_backends_and_a_spawn_that_raises`
+- AC5: `tests/test_usage_limit_waits.py::test_a_wait_is_split_at_the_period_bounds`,
+  `::test_a_closed_campaigns_cached_segments_follow_the_periods`
+- AC6: `tests/test_usage_limit_waits.py::test_limit_label_with_and_without_a_reset`,
+  `::test_report_rows_and_forecast_name_the_limit`, `::test_print_waits_ranks_one_line_per_limited_backend`,
+  `tests/test_agentic_queue_visibility.py::test_queue_list_names_the_usage_limit_in_place_of_the_pause`,
+  `tests/js/page_logic.test.js` (the `SPEC-0872` tests)
+- AC7: `tests/test_order_late.py` (the tests under "usage limits (SPEC-0872)")
+- AC8: `tests/test_forecast.py::test_stage_times_leave_limit_time_out`,
+  `::test_no_agent_step_of_a_limited_backend_starts_before_the_reset`,
+  `::test_a_step_that_is_no_agent_run_ends_after_the_reset_and_the_stages_ahead`,
+  `::test_only_build_holds_jobs_for_a_limit`
+- AC9: `tests/test_usage_limit_waits.py::test_other_is_under_five_percent_of_held_up_time_on_a_day_with_a_limit`
+  (recorded `rate_limited`, `between_steps`, `not_recorded` and `persona_cap` waits inside a limit;
+  held-up time is all waiting except `parked` and `dependency`)
+- AC10: `tests/test_skills.py::test_conduct_skill_has_a_usage_limit_lateness_row_spec_0872`
+
+### As shipped (2026-12-28)
+
+- The tick keeps every row that matched a campaign (`queue._match_wait`) and picks the winner at the end
+  of the tick, after turning the replaced rows of a limited campaign into `usage_limit`.
+  `("usage_limit", None)` is last in `_WAIT_ORDER`.
+- Past `tests` or `close` the only agent stage that can lie ahead is the review, so the forecast's hold of
+  a step that is no agent run uses the reviewers' backends and the review's sample time.
+- `limit_labels` (`{backend: label}`) is in the `nw.waits.v1` and project documents too, and the current
+  wait of the campaign document has a `label`; `print_waits` and the forecast text read them.
+- `nw queue list` shows the label in brackets after the state.
+- The kept campaign evidence has a new version, so old run rows are read again with their backend.
+
 ## Rollout / migration
 
 No data moves. Ledgers are read with the new rule, so past days change their split between causes. Forecast
@@ -230,11 +278,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

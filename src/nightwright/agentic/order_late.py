@@ -54,6 +54,8 @@ ACTIONS = {
     "unneeded_wait": "`nw queue after <campaign> --remove <ref> --by conductor`",
     "no_slot": "record what holds the slots; never raise a cap, slot count or a person's priority",
     "parked": "decide the park",
+    "usage_limit": "wait for the reset; never switch backends or raise a cap, a slot count or a "
+                   "priority",
     "past_forecast": "check the campaign is progressing and record what remains",
     "stalled": "a sub-agent checks the campaign and unblocks it",
 }
@@ -156,6 +158,7 @@ class _Run:
         self.closing = {s["id"] for s in self.rows if s.get("state") == "CLOSING"}
         self._ledgers: dict = {}
         self._forecasts = None
+        self.periods = WT.load_periods(cfg)                  # SPEC-0872
 
     def ledger(self, cid) -> list:
         if cid not in self._ledgers:
@@ -434,6 +437,14 @@ class _Order:
         cause = (WT.in_force(self.run.ledger(st["id"])) or {}).get("cause") if st else None
         return cause if cause in WT.CAUSES else "other"
 
+    def _limit(self, st) -> str | None:
+        """SPEC-0872: the backend of the `usage_limit` wait in force while its period holds."""
+        wait = (WT.in_force(self.run.ledger(st["id"])) or {}) if st else {}
+        if wait.get("cause") != "usage_limit":
+            return None
+        backend = wait.get("detail")
+        return backend if WT.holding_period(self.run.periods, self.run.now, {backend}) else None
+
     def reasons(self, v: dict, past: bool) -> list[tuple[str, str, str]]:
         """`(reason, subject, cause)` of a late part that does not progress: the first match."""
         run, unit = self.run, v["unit"]
@@ -479,6 +490,8 @@ class _Order:
             return [("unneeded_wait", v["unneeded"][0], "dependency")]
         if st and gate_slots.waiting(cfg, cid, run.now):
             return [("no_slot", "gate", "gate_slot")]
+        if backend := self._limit(st):
+            return [("usage_limit", backend, "usage_limit")]
         if state == "WAITING" or Q._wants_slot(st or {}) or (
                 state == "QUEUED" and E._occupied(run.rows, run.lease) >= Q.slots_for(cfg)
                 and Q.backlog_readiness(cfg, st)[0]):
@@ -513,6 +526,8 @@ class _Order:
             _forget(rec, lambda k: k[0] == "past_forecast")
             rec["owns_used"] = []
             rows = [("past_forecast", unit["key"], self._wait_cause(unit["st"]))] if past else []
+            if past and (backend := self._limit(unit["st"])):          # SPEC-0872
+                rows = [("usage_limit", backend, "usage_limit")]
         else:
             rows = self.reasons(v, past) if v["late"] or past else []
         fired = rec.setdefault("fired", [])

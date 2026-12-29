@@ -352,7 +352,12 @@ def test_the_waits_section_is_the_campaigns_totals_and_fails_alone(world, monkey
     status, body = get(world["port"], f"/api/campaigns/{ACTIVE}")
     assert status == 200
     doc = json.loads(body)["waits"]
-    assert set(doc) == {"work_s", "wait_s", "parked_s", "causes"}
+    assert set(doc) == {"work_s", "wait_s", "parked_s", "causes", "limits", "limit_labels"}
+    assert doc["limits"] == {} and doc["limit_labels"] == {}
+    CP.WT.record(cfg, ACTIVE, "usage_limit", "claude")               # SPEC-0872
+    limited = CP.build(cfg, ACTIVE)["waits"]
+    assert limited["limit_labels"] == {"claude": "usage limit (claude)"}
+    assert set(limited["limits"]) <= {"claude"}
     now = dt.datetime.now().astimezone()
     whole = CP.WT.campaign_report(cfg, ACTIVE, now=now)
     created = dt.datetime.fromisoformat(S.read_state(cfg, ACTIVE)["created_at"])

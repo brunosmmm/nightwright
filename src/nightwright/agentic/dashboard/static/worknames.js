@@ -138,15 +138,22 @@ var WAIT_WORDS = {
   gate_slot: "for a test slot",
   runner_restart: "for a runner restart",
   merge_held: "for main to be green",
-  other: "between steps"
+  usage_limit: "usage limit",
+  between_steps: "between steps",
+  not_recorded: "with no record of why",
+  other: "for another reason"
 };
-/* `[words, seconds]` of the causes from 30 seconds on, the longest first */
-function waitCauses(causes) {
-  var all = causes || {};
-  return Object.keys(all).filter(function (k) {
-    return Object.prototype.hasOwnProperty.call(WAIT_WORDS, k) && all[k] >= 30;
-  }).sort(function (a, b) { return all[b] - all[a]; })
-    .map(function (k) { return [WAIT_WORDS[k], all[k]]; });
+/* `[words, seconds]` of the causes from 30 seconds on, the longest first. SPEC-0872: with
+   `limits` (`{backend: seconds}`) there is one entry per limited backend, worded by `labels`. */
+function waitCauses(causes, limits, labels) {
+  var all = causes || {}, backends = Object.keys(limits || {});
+  var rows = Object.keys(all).filter(function (k) {
+    return Object.prototype.hasOwnProperty.call(WAIT_WORDS, k) && !(k === "usage_limit" && backends.length);
+  }).map(function (k) { return [WAIT_WORDS[k], all[k]]; });
+  backends.forEach(function (b) {
+    rows.push([(labels || {})[b] || "usage limit (" + b + ")", limits[b]]);
+  });
+  return rows.filter(function (r) { return r[1] >= 30; }).sort(function (a, b) { return b[1] - a[1]; });
 }
 /* `under 1m`, `16m` or `1h 5m` */
 function waitDur(s) {

@@ -66,7 +66,7 @@
   function waitingOf(waits, wall) {
     if (!good(waits) || wall === null) return null;
     var total = Math.max(0, Math.min((num(waits.wait_s) || 0) - (num(waits.parked_s) || 0), wall));
-    return { text: N.waitDur(total), causes: N.waitCauses(waits.causes).map(function (c) {
+    return { text: N.waitDur(total), causes: N.waitCauses(waits.causes, waits.limits, waits.limit_labels).map(function (c) {
       return [capital(c[0]), N.waitDur(Math.min(c[1], total))];
     }) };
   }

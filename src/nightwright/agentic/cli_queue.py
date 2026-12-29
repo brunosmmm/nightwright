@@ -210,7 +210,9 @@ def _queue_table(payload: dict, width: int | None = None) -> Group:
             state = f"{state} ({it['run']})"           # SPEC-0229: run: detached (pid N)
         if not park.get("reason") and it.get("park_requested"):
             state = f"{state}:park?"
-        if it.get("held_by"):
+        if it.get("limit_label"):
+            state = f"{state} [{it['limit_label']}]"     # SPEC-0872: in place of the held note
+        elif it.get("held_by"):
             state = f"{state} [held: {it['held_by']}]"   # SPEC-0345
         color = {"PARKED": "yellow", "MERGED": "green", "HANDED_OFF": "green",
                  "ABANDONED": "dim"}.get(it["state"])
@@ -260,6 +262,13 @@ def _queue_table(payload: dict, width: int | None = None) -> Group:
     return Group(*parts, _backlog_table(backlog, width))
 
 
+def _with_limit(cell: Text, it: dict) -> Text:
+    """SPEC-0872: the row's state text, then the usage limit that holds it."""
+    if it.get("limit_label"):
+        cell.append(f" [{it['limit_label']}]")
+    return cell
+
+
 def _detail_cell(it: dict) -> Text:
     """A parked table's detail; a hold (SPEC-0631) goes first, so a narrow cut keeps it."""
     detail = str((it.get("park") or {}).get("detail") or "")
@@ -291,8 +300,8 @@ def _waiting_table(items: list, width: int | None = None) -> Table:
     for it in items:
         w = it.get("waiting") or {}
         rows.append({"campaign": _campaign_cell(it, stacked=stacked),
-                     "state": Text(str(w.get("resume_to") or "?"),
-                                   style=R.state_style(w.get("resume_to"))),
+                     "state": _with_limit(Text(str(w.get("resume_to") or "?"),
+                                               style=R.state_style(w.get("resume_to"))), it),
                      "title": _list_title(it), "pri": str(it.get("priority")),
                      "loops": str(it["loops"]),
                      "size": _size_tone(it), "age": _age_txt(it.get("updated_age_s"))})
@@ -313,7 +322,7 @@ def _backlog_table(items: list, width: int | None = None) -> Table:
         b = it.get("backlog") or {}
         rows.append({"#": str(b.get("position", "-")),
                      "campaign": _campaign_cell(it, stacked=stacked),
-                     "state": "QUEUED", "title": _list_title(it),
+                     "state": _with_limit(Text("QUEUED"), it), "title": _list_title(it),
                      "blocked_by": _blocked_cell({**it, "blocked_by": b.get("blocked_by")}, stacked),
                      "pri": str(b.get("priority", it.get("priority"))),
                      "size": _size_tone(it), "age": _age_txt(it.get("age_s"))})

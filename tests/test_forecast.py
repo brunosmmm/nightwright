@@ -15,6 +15,7 @@ from nightwright.agentic import queue as Q
 from nightwright.agentic import redmain as RM
 from nightwright.agentic import roadmap_view as RV
 from nightwright.agentic import store as S
+from nightwright.agentic import usage_limits as UL
 from nightwright.agentic import waits as WT
 
 pytestmark = pytest.mark.fast
@@ -735,3 +736,75 @@ def test_roadmap_nested_rows_get_a_range():
     none = {"no_time": {"reason": "no_slot", "text": "why"}}
     lines = RV.text_lines(doc, {"c1": none, "c2": none})
     assert sum("no estimate (why)" in line for line in lines) == 2
+
+
+# ---- usage limits (SPEC-0872) ----------------------------------------------------------------
+
+def limit(cfg, monkeypatch, *, reset=90, backend="claude"):
+    """A holding period of `backend` from minute 0, with every persona on claude."""
+    path = UL.periods_path(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"id": "p", "backend": backend, "kind": "weekly", "start": ts(0),
+                                "until": ts(240), "end": None, "reset_at": ts(reset)}) + "\n")
+    monkeypatch.setattr(WT, "next_backends", lambda cfg, st: {"claude"})
+
+
+def lands(cfg, cid):
+    got = build(cfg)[cid]
+    return mins(got["low"]), mins(got["high"])
+
+
+def test_stage_times_leave_limit_time_out():
+    st = {"id": "c", "state": "MERGED", "created_at": ts(0)}
+    ledger = [move(0, "QUEUED", "IMPLEMENTING"),
+              {"ts": ts(0), "type": "wait", "cause": "usage_limit", "detail": "claude"},
+              {"ts": ts(20), "type": "wait", "cause": "between_steps", "detail": None},
+              move(60, "IMPLEMENTING", "MERGED")]
+    stages, _ = FC.campaign_stages(st, ledger, [], WT.Evidence(), at(100))
+    assert [(v["stage"], v["s"]) for v in stages] == [("build", 40 * 60)]
+
+
+def test_no_agent_step_of_a_limited_backend_starts_before_the_reset(cfg, runner, monkeypatch):
+    history(cfg)
+    running(cfg, "run")
+    queued(cfg, "wait")
+    before = lands(cfg, "run"), lands(cfg, "wait")
+    assert before[0] == (90, 90)
+    limit(cfg, monkeypatch)
+    assert lands(cfg, "run") == (180, 180)           # the reset, then the remaining 90
+    assert lands(cfg, "wait")[0] >= 180              # it takes the slot as before
+    limit(cfg, monkeypatch, backend="cursor")        # a limit of another backend holds nothing
+    assert (lands(cfg, "run"), lands(cfg, "wait")) == before
+
+
+def test_a_step_that_is_no_agent_run_ends_after_the_reset_and_the_stages_ahead(
+        cfg, runner, monkeypatch):
+    history(cfg)
+    running(cfg, "run", "GATING", since=-5)
+    assert lands(cfg, "run") == (35, 35)
+    limit(cfg, monkeypatch)
+    assert lands(cfg, "run") == (110, 110)           # 90 to the reset, 20 of review
+    limit(cfg, monkeypatch, reset=5)                 # its own time is later than that
+    assert lands(cfg, "run") == (35, 35)
+
+
+def test_a_step_with_no_agent_stage_ahead_is_not_held(cfg, runner, monkeypatch):
+    history(cfg)
+    running(cfg, "run", "CLOSING", since=-5)
+    limit(cfg, monkeypatch)
+    assert lands(cfg, "run") == (5, 5)
+
+
+def test_only_build_holds_jobs_for_a_limit(cfg, runner, monkeypatch):
+    """Ordering facts read `jobs` without `limits`."""
+    history(cfg)
+    running(cfg, "run")
+
+    def inputs(**kw):
+        return [(j["st"]["id"], j.get("hold"), j["took"], j["floor"])
+                for j in FC.jobs(cfg, at(0), **kw)]
+
+    before = inputs()
+    limit(cfg, monkeypatch)
+    assert inputs() == before
+    assert [hold for _, hold, *_ in inputs(limits=True)] == [90 * 60]

@@ -479,6 +479,7 @@ def _run_rows(cfg, cid, events, visits, gaps):
             "phase": visit.phase if visit else None, "loop": visit.loop if visit else 0,
             "model": record.get("model", start.get("model")),
             "effort": record.get("effort", start.get("effort")),
+            "backend": record.get("backend", start.get("backend")),
             "started_at": _iso(started_at),
             "duration_s": duration,
             "cost_usd": cost, "budget_frac": (

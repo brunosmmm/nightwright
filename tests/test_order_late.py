@@ -22,6 +22,7 @@ from nightwright.agentic import quiet
 from nightwright.agentic import redmain as RM
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
+from nightwright.agentic import usage_limits as UL
 from nightwright.cli import cli
 
 from test_agentic_e2e import _write, make_cfg, make_repo, script
@@ -935,3 +936,69 @@ def test_a_part_two_waits_lead_to_is_needed_if_either_is(env, direct_first):
     env.work("SPEC-0002", "QUEUED", after=after[::-1] if direct_first else after)
     assert env.raised(0) == []
     assert env.raised(20) == [("SPEC-0002", "not_queued", part)]
+
+
+# ---- usage limits (SPEC-0872) ----------------------------------------------------------------
+
+def _limit(env, minutes=180, backend="claude"):
+    """A holding period of `backend` from T0."""
+    path = UL.periods_path(env.cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "id": "p", "backend": backend, "kind": "weekly", "start": T0.isoformat(),
+        "until": (T0 + dt.timedelta(minutes=minutes)).isoformat(), "end": None}) + "\n")
+
+
+def _limited(env, state="IMPLEMENTING", **kw):
+    cid = env.work(state=state)
+    _limit(env, **kw)
+    env.log(cid, "wait", cause="usage_limit", detail="claude")
+    return cid
+
+
+def test_a_usage_limit_is_the_reason_in_place_of_stalled(env):
+    _limited(env)
+    env.at(20)
+    events = [e for e in O.raise_due(env.cfg)]
+    late = [e["data"] for e in events if e["type"] == "order_late"]
+    assert [(d["reason"], d["subject"], d["cause"]) for d in late] == [
+        ("usage_limit", "claude", "usage_limit")]
+    action = late[0]["action"]
+    assert "wait for the reset" in action and "never switch backends or raise a cap" in action
+    assert not [e for e in events if "suggest" in e["type"]]
+
+
+def test_a_usage_limit_goes_before_a_campaign_slot(env):
+    _limited(env, state="WAITING")
+    assert env.raised(20) == [("SPEC-0001", "usage_limit", "claude")]
+
+
+def test_a_limited_item_waiting_for_a_gate_slot_stays_no_slot(env):
+    cid = _limited(env)
+    env.waiting[cid] = {"campaign": cid}
+    assert env.raised(20) == [("SPEC-0001", "no_slot", "gate")]
+
+
+def test_a_usage_limit_goes_after_the_runner(env):
+    _limited(env)
+    env.lease["draining"] = {"since": T0.isoformat()}
+    assert env.raised(20) == [("SPEC-0001", "runner_restart", "draining")]
+
+
+def test_a_limited_item_past_its_forecast_not_yet_stalled_reports_the_limit(env):
+    cid = env.work()
+    env.forecasts = {cid: forecast(1)}
+    _limit(env)
+    env.log(cid, "wait", cause="usage_limit", detail="claude")
+    assert env.raised(5) == [("SPEC-0001", "usage_limit", "claude")]
+    part = O.status(env.cfg, "SPEC-0001")["orders"][0]["parts"][0]
+    assert part["late"]["reason"] == "usage_limit" and part["late"]["cause"] == "usage_limit"
+
+
+def test_an_ended_limit_is_not_the_reason(env):
+    cid = env.work()
+    env.forecasts = {cid: forecast(1)}
+    _limit(env, minutes=2)
+    env.log(cid, "wait", cause="usage_limit", detail="claude")
+    assert env.reasons(5) == ["past_forecast"]
+    assert env.reasons(20) == []                                # the same past_forecast key

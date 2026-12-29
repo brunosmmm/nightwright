@@ -6405,9 +6405,29 @@ test("SPEC-0794 words: causes from 30 seconds on, the longest first, never parke
   assert.deepEqual(NAMES.waitCauses({ other: 29, gate_slot: 30, dependency: 90, parked: 9999, campaign_slot: 60,
     runner_restart: 40, merge_held: 50 }).map((c) => c[0]),
     ["for other work", "for a free slot", "for main to be green", "for a runner restart", "for a test slot"]);
-  assert.deepEqual(NAMES.waitCauses({ other: 31 }), [["between steps", 31]]);
+  assert.deepEqual(NAMES.waitCauses({ other: 31 }), [["for another reason", 31]]);
   assert.deepEqual(NAMES.waitCauses(undefined), []);
   assert.deepEqual([0, 29, 960, 3600, 3900].map(NAMES.waitDur), ["under 1m", "under 1m", "16m", "1h 0m", "1h 5m"]);
+});
+
+test("SPEC-0872 words: the new causes and one entry per limited backend with its label", () => {
+  assert.deepEqual(NAMES.waitCauses({ between_steps: 90, not_recorded: 60 }),
+    [["between steps", 90], ["with no record of why", 60]]);
+  const label = "usage limit (claude), until 4:20 pm";
+  assert.deepEqual(NAMES.waitCauses({ usage_limit: 730, gate_slot: 100 }, { claude: 700, cursor: 20 },
+    { claude: label }), [[label, 700], ["for a test slot", 100]]);
+  assert.deepEqual(NAMES.waitCauses({ usage_limit: 700 }, { cursor: 700 }), [["usage limit (cursor)", 700]]);
+  assert.deepEqual(NAMES.waitCauses({ usage_limit: 700 }), [["usage limit", 700]]);
+});
+
+test("SPEC-0872 held up hover: a limited project row carries the label", async () => {
+  const label = "usage limit (claude), until 4:20 pm";
+  const row = dayRow("P", 3600, 1200);
+  row.causes = { usage_limit: 1200 };
+  row.limits = { claude: 1200 };
+  const waits_today = Object.assign(day([row]), { limit_labels: { claude: label } });
+  const pv = await hover(hsnap({ waits_today }), "waits:", "h-strip");
+  assert.ok(pv.includes(label), pv);
 });
 
 test("SPEC-0794 status line: held up N% before today's spend; unavailable; nothing without the section", async () => {
@@ -6463,6 +6483,15 @@ test("SPEC-0794 Time so far: a queued row with an open wait, before its place in
   assert.ok(waiting.includes("Time so farWorking10mWaiting3mfor a free slot3mCost"), waiting);
 });
 
+test("SPEC-0872 Time so far: an open limit wait counts under its backend, with its label", async () => {
+  const label = "usage limit (claude), until 4:20 pm";
+  const totals = spent({ usage_limit: 60 });
+  totals.limits = { claude: 60 };
+  const pv = await hover(hsnap({ active: [item("A", { wait_totals: totals, work_since: null,
+    wait_now: { cause: "usage_limit", detail: "claude", label, since: at(240) } })] }), "item:A");
+  assert.ok(pv.includes("Waiting5m" + label + "5m"), pv);
+});
+
 test("SPEC-0794 Time so far: none without totals, and none in the hover of a park or an escalation", async () => {
   for (const over of [{ wait_totals: null, wait_now: null, work_since: null }, {}]) {
     assert.ok(!(await hover(hsnap({ active: [item("A", over)] }), "item:A")).includes("Time so far"));
@@ -6476,6 +6505,16 @@ test("SPEC-0794 Time so far: none without totals, and none in the hover of a par
     t.trigger(key).click();
     assert.ok(t.text("h-pv").length && !t.text("h-pv").includes("Time so far"), key + ": " + t.text("h-pv"));
   }
+});
+
+test("SPEC-0872 run page: the waiting causes name a usage limit per backend", DRILL_SKIP, async () => {
+  const label = "usage limit (claude), until 4:20 pm";
+  const d = drillDoc();
+  d.flow.time = { ...d.flow.time, wall_s: 7200 };
+  d.waits = { ...spent({ usage_limit: 600 }), limits: { claude: 600 }, limit_labels: { claude: label } };
+  const t = await openDrill(d);
+  identOf(t, "ident-time").click();
+  assert.ok(paneText(t).includes("Waiting 10mUsage limit (claude), until 4:20 pm10m"), paneText(t));
 });
 
 test("SPEC-0794 run page: the waiting time beside the total and its causes in the panel", DRILL_SKIP, async () => {

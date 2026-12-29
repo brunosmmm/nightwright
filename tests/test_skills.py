@@ -1029,3 +1029,10 @@ def test_explore_skill_passes_a_sketch_through_a_quoted_heredoc(tmp_path):   # S
     out = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True,
                          check=True).stdout
     assert out == summary and list(tmp_path.iterdir()) == []
+
+
+def test_conduct_skill_has_a_usage_limit_lateness_row_spec_0872():
+    """SPEC-0872: the reason table says to wait for the reset."""
+    text = (REPO_SKILLS_DIR / "nw-conduct" / "SKILL.md").read_text(encoding="utf-8")
+    (row,) = [ln for ln in text.splitlines() if ln.startswith("| `usage_limit` |")]
+    assert "wait for the reset" in row and "never switch backends" in row

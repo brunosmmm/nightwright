@@ -294,6 +294,7 @@ a second `order_late` (`data.again`).
 | `runner_restart` | draining: `--queue-owns`; stopped or a second event: act as for the runner rows |
 | `unneeded_wait` | `nw queue after <cid> --remove <ref> --by conductor`; SPEC-0739 raises this only for an agent's wait |
 | `no_slot` | record what holds the slots; never raise a cap, a slot count or a priority a person set |
+| `usage_limit` | wait for the reset; never switch backends or raise a cap, a slot count or a priority |
 | `parked` | decide the park by the `parked` rows |
 | `past_forecast` | check the campaign is progressing and record what remains |
 | `stalled` | a sub-agent checks the campaign as for `campaign_silent` and unblocks it |

@@ -22,7 +22,7 @@ from . import store
 from . import waits as WT
 
 SCHEMA = "nw.forecast.v1"
-SAMPLES_SCHEMA = "nw.forecast.samples.v2"
+SAMPLES_SCHEMA = "nw.forecast.samples.v3"
 
 STAGE_STATES = {
     "spec": ("OPENING", "SPEC_WRITING", "SPEC_REVIEW"),
@@ -60,7 +60,7 @@ def quantile(values, q) -> float:
 def _excluded(seg: dict) -> bool:
     """A wait no stage time includes: parks are not predicted, the simulation adds the rest."""
     return seg["kind"] == "wait" and (
-        seg["cause"] in ("parked", "dependency", "campaign_slot")
+        seg["cause"] in ("parked", "dependency", "campaign_slot", "usage_limit")
         or (seg["cause"] == "merge_held" and seg["detail"] == "red_base"))
 
 
@@ -263,13 +263,18 @@ def remaining(sample, pos) -> tuple[float, float] | None:
         if stage == "close":
             close = total
     for later in _later(stage):
-        took, visits = _stage_time(sample, later, pos["spec"])
-        if stage and later in pos["visited"]:
-            took = took / visits if visits else 0.0
+        took = _later_time(sample, later, pos)
         total += took
         if later == "close":
             close = took
     return total, close
+
+
+def _later_time(sample, later, pos) -> float:
+    took, visits = _stage_time(sample, later, pos["spec"])
+    if pos["stage"] and later in pos["visited"]:
+        return took / visits if visits else 0.0
+    return took
 
 
 def estimate(samples, project, pos) -> tuple[tuple | None, str | None, int]:
@@ -304,11 +309,13 @@ def simulate(jobs, slots, side) -> dict:
     that never ends. A job is `{st, after, take, took, floor}`: `take` is `running` (holds a slot
     when `queue.needs_claude`), `waiting` or `queued` (take one in `queue.slot_order`) or None
     (neither); `after` the campaigns it waits for; `took` the `(low, high)` durations (None: no
-    end); `floor` the `(low, high)` earliest ends; `side` picks low (0) or high (1)."""
+    end); `floor` the `(low, high)` earliest ends; `hold` the seconds before which the duration
+    does not start (SPEC-0872); `side` picks low (0) or high (1)."""
     def end_of(job, at):
         if job["took"] is None:
             return math.inf
-        return max(at + job["took"][side], (job.get("floor") or (0.0, 0.0))[side])
+        return max(max(at, job.get("hold") or 0.0) + job["took"][side],
+                   (job.get("floor") or (0.0, 0.0))[side])
 
     by_id = {j["st"]["id"]: j for j in jobs}
     ends, running, free = {}, {}, int(slots)        # running: id -> holds a slot
@@ -434,6 +441,7 @@ def _job(cfg, st, live, samples, evidence, now) -> dict:
         job["after"], unknown = blockers(cfg, st, live)
         if unknown:
             job["take"] = None
+    job["pos"] = pos
     values, reason, job["samples"] = estimate(samples, _project(st), pos)
     why = None
     if kind not in SPEC_KINDS and kind not in RM.RED_KINDS:
@@ -458,17 +466,50 @@ def _job(cfg, st, live, samples, evidence, now) -> dict:
     return job
 
 
+def _hold_for_limit(job, samples, evidence, now) -> None:
+    """SPEC-0872: no agent step of a limited backend starts before the reset. A next step that is
+    an agent run sets `hold`, the earliest start of the remaining time; any other raises `floor`
+    by the reset plus the sample time of the agent stage ahead."""
+    st, pos = job["st"], job.get("pos")
+    if pos is None or not evidence.backends or not WT.holding_period(evidence.periods, now):
+        return
+
+    def until_reset(backends):
+        period = WT.holding_period(evidence.periods, now, backends)
+        return max(0.0, ((period.reset_at or period.end) - now).total_seconds()) if period else None
+
+    if Q.needs_claude({**st, "state": WT.step_state(st)}):
+        job["hold"] = until_reset(evidence.backends(st)) or 0.0
+        return
+    # past `tests` and `close`, the only agent stage that can lie ahead is the review
+    if "review" not in _later(pos["stage"]) or st.get("kind") in Q.NO_CLAUDE_KINDS:
+        return
+    wait = until_reset(evidence.backends({**st, "state": "REVIEWING"}))
+    if wait is None:
+        return
+    for project in (_project(st), None):
+        rows = [s for s in select(samples, project, pos["writes"]) if remaining(s, pos)]
+        if len(rows) >= MIN_CONDITIONAL:
+            break
+    ahead = [_later_time(s, "review", pos) for s in rows]
+    floor = job["floor"] or (0.0, 0.0)
+    job["floor"] = tuple(max(f, wait + (quantile(ahead, q) if ahead else 0.0))
+                         for f, q in zip(floor, QUANTILES))
+
+
 def _rounded(now, offset, up) -> str:
     at = (now.timestamp() + offset) / ROUND_S
     at = (math.ceil(at) if up else math.floor(at)) * ROUND_S
     return WT._iso(dt.datetime.fromtimestamp(at, dt.timezone.utc))
 
 
-def jobs(cfg, now=None, keep_samples=True, *, states=None, progress=None) -> list[dict]:
+def jobs(cfg, now=None, keep_samples=True, *, states=None, progress=None,
+         limits=False) -> list[dict]:
     """The simulation jobs (see `simulate`) of all live campaigns, with their `no_time`, `samples`
     and `main_red`. Without `keep_samples` the sample cache is read and not written (SPEC-0749).
     `states`: all campaigns, when the caller has read them. `progress` is called after each
-    campaign (SPEC-0313)."""
+    campaign (SPEC-0313). Only `limits` holds the agent steps of a limited backend until the
+    reset (SPEC-0872)."""
     now = H._aware(now or dt.datetime.now().astimezone())
     if states is None:
         states = store.list_campaigns(cfg, include_terminal=True)
@@ -495,6 +536,9 @@ def jobs(cfg, now=None, keep_samples=True, *, states=None, progress=None) -> lis
                 "main_red_beyond_history", "main is red longer than past episodes")
         elif job["close"] is not None:
             job["floor"] = tuple(w + c for w, c in zip(wait, job["close"]))
+    if limits:
+        for job in out:
+            _hold_for_limit(job, samples, evidence, now)
     return out
 
 
@@ -504,7 +548,7 @@ def build(cfg, now=None, facts=False) -> dict:
     now = H._aware(now or dt.datetime.now().astimezone())
     states = store.list_campaigns(cfg, include_terminal=True)
     WT.prune(cfg, [s["id"] for s in states if s.get("id")])
-    built = jobs(cfg, now, states=states)
+    built = jobs(cfg, now, states=states, limits=True)
 
     lease = L.lease_status(cfg)
     if not lease["held"] or lease["stale"]:
@@ -617,7 +661,7 @@ def text_lines(doc: dict) -> list[str]:
                 range_text(row["forecast"])]
         current = row["current"]
         if current and current["kind"] == "wait":
-            bits.append(f"waiting: {WT.CAUSES[current['cause']]}")
+            bits.append(f"waiting: {current.get('label') or WT.CAUSES[current['cause']]}")
         if row["forecast"]["main_red"]:
             bits.append("main branch red")
         if row.get("changed"):

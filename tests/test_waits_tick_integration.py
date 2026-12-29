@@ -1,5 +1,6 @@
 """SPEC-0664: the tick records why a campaign is not running."""
 import datetime as dt
+import json
 import threading
 
 import pytest
@@ -9,6 +10,7 @@ from nightwright.agentic import events as E
 from nightwright.agentic import persona_gate as PG
 from nightwright.agentic import queue as Q
 from nightwright.agentic import store as S
+from nightwright.agentic import usage_limits as UL
 from nightwright.agentic import waits as WT
 
 pytestmark = pytest.mark.integration
@@ -57,7 +59,7 @@ def test_drain_restart_and_a_cause_that_clears(opened, monkeypatch):
     tick(cfg, new, draining=True)
     assert waits(cfg, cid) == [held, held]
     monkeypatch.setattr(Q, "plan_step", lambda *a, **k: Q.Step("none"))
-    twice(cfg, cid, ("other", "between_steps"))
+    twice(cfg, cid, ("between_steps", None))
 
 
 @pytest.mark.parametrize("row", ["dependency", "full", "held", "temp"])
@@ -105,7 +107,7 @@ def test_table_order_wins_when_rows_match_together(opened, monkeypatch):
             found = {}
             for row in order:
                 Q._match_wait(found, {"id": "c", "state": "s"}, *row)
-            assert found["c"][1:] == first
+            assert min(found["c"], key=lambda m: Q._wait_rank(m[1], m[2]))[1:] == first
 
 
 @pytest.mark.parametrize("why", ["in_flight", "stopping"])
@@ -121,7 +123,7 @@ def test_no_between_steps_while_busy_or_stopping(opened, monkeypatch, why):
     Q.tick(cfg, pool=pool, stop=stop)
     assert waits(cfg, cid) == [("other", "rate_limited")]
     tick(cfg)                                            # idle again: replaced
-    assert waits(cfg, cid)[-1] == ("other", "between_steps")
+    assert waits(cfg, cid)[-1] == ("between_steps", None)
 
 
 def test_a_new_runner_process_records_again(opened, monkeypatch):
@@ -193,3 +195,95 @@ def test_failing_write_and_no_activity(opened, monkeypatch):
     real(cfg, cid, "wait", {"cause": "other", "detail": "between_steps"})
     assert E.sync(cfg) == []
     assert E.watchdog_checks(cfg, later) == before
+
+
+# ---- usage limits (SPEC-0872) ----------------------------------------------------------------
+
+def stamp(**delta):
+    return (dt.datetime.now().astimezone() + dt.timedelta(**delta)).isoformat(timespec="seconds")
+
+
+def backend_of(cfg, cid):
+    got, = WT.next_backends(cfg, {**S.read_state(cfg, cid), "state": "IMPLEMENTING"})
+    return got
+
+
+def limit(cfg, backend, **ended):
+    path = UL.periods_path(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"id": "p", "backend": backend, "kind": "weekly",
+                                "start": stamp(hours=-1), "until": stamp(hours=1), "end": None,
+                                **ended}) + "\n")
+
+
+def hold_file(path, **kw):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"until": stamp(hours=1), **kw}))
+
+
+def derived(cfg, cid):
+    """The current wait as read without the tick's `wait` events."""
+    ledger = [e for e in S.read_ledger(cfg, cid) if e["type"] != "wait"]
+    state = S.read_state(cfg, cid)
+    runs = WT._read(cfg, cid, dt.datetime.now().astimezone())[2]
+    last = WT.segments(state, ledger, runs, WT.load_evidence(cfg, [state]),
+                       dt.datetime.now().astimezone() + dt.timedelta(minutes=1))[-1]
+    return last["cause"], last["detail"]
+
+
+def test_a_usage_pause_hold_is_the_limit_whatever_the_backend(opened):
+    cfg, cid, _ = opened
+    limit(cfg, "another")
+    hold_file(PG.usage_path(cfg))
+    twice(cfg, cid, ("usage_limit", "another"))
+
+
+def test_a_usage_pause_with_no_period_stays_rate_limited(opened):
+    cfg, cid, _ = opened
+    hold_file(PG.usage_path(cfg))
+    twice(cfg, cid, ("other", "rate_limited"))
+
+
+def test_a_short_backoff_is_the_limit_only_inside_a_period_of_its_backend(opened):
+    cfg, cid, _ = opened
+    hold_file(PG.rate_limit_path(cfg), backoff_s=60)
+    limit(cfg, "another")
+    twice(cfg, cid, ("other", "rate_limited"))
+    limit(cfg, backend_of(cfg, cid))
+    twice(cfg, cid, ("usage_limit", backend_of(cfg, cid)))
+
+
+def test_an_idle_limited_item_records_the_limit_and_the_reading_agrees(opened, monkeypatch):
+    cfg, cid, _ = opened
+    monkeypatch.setattr(Q, "plan_step", lambda *a, **k: Q.Step("none"))
+    backend = backend_of(cfg, cid)
+    limit(cfg, backend)
+    twice(cfg, cid, ("usage_limit", backend))        # no row of the table matched
+    assert derived(cfg, cid) == ("usage_limit", backend)
+    limit(cfg, backend, end=stamp(minutes=-1))       # over: between steps again
+    twice(cfg, cid, ("between_steps", None))
+    assert derived(cfg, cid) == ("between_steps", None)
+
+
+def test_a_slot_held_by_paused_items_is_the_limit(opened, monkeypatch):
+    cfg, cid, queued = opened
+    other = cid + "-b"
+    S.campaign_dir(cfg, other).mkdir(parents=True)
+    S.write_state(cfg, other, {**queued, "id": other})
+    monkeypatch.setattr(Q, "backlog_readiness", lambda *a: (True, []))
+    monkeypatch.setattr(Q, "slots_for", lambda *a, **k: 1)
+    backend = backend_of(cfg, cid)
+    hold_file(PG.usage_path(cfg))
+    tick(cfg)
+    assert waits(cfg, other) == [("campaign_slot", None)]
+    limit(cfg, backend)
+    tick(cfg)
+    assert waits(cfg, other)[-1] == ("usage_limit", backend)
+    assert derived(cfg, other) == ("usage_limit", backend)
+
+
+def test_kept_rows_beat_the_limit(opened):
+    cfg, cid, _ = opened
+    put(cfg, cid, "SPEC_WRITING")
+    limit(cfg, next(iter(WT.next_backends(cfg, S.read_state(cfg, cid)))))
+    twice(cfg, cid, ("runner_restart", "draining"), draining=True)
