@@ -296,6 +296,8 @@ writes, or read `app.css`.
   No assertion changed for it.
 - The page's styles for the rows stand before the ideas-page block of `app.css`, which must stay
   the file's ideas-only tail.
+- The first step of [SPEC-0869](./0869-the-first-dashboard-says-not-started-yet-and.md) shows under
+  "Nothing is queued.", so only while no work is suggested.
 
 ## Rollout / migration
 
