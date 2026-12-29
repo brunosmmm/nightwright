@@ -3257,6 +3257,23 @@ def test_a_refused_visit_is_sent_once_more_with_a_fresh_value(header_snapshot, t
         assert [r[0] for r in got] == [VISIT, VISIT, GET] and got[1][2] == "fresh" != got[0][2], got
 
 
+def test_a_visit_on_its_way_or_failed_counts_toward_the_minute(header_snapshot, tmp_path):
+    """SPEC-0975 AC2: the time is taken when the visit is sent."""
+    with browser(header_snapshot, tmp_path, [stories({}, {})], visit={"wait": 2000, "fail": True}) as b:
+        count(b, VISIT, 1)
+        b.click(2, 890)
+        b.key()
+        b.wheel(2, 890)
+        assert not sent(b, GET), requests(b)             # still on its way
+        count(b, VISIT, 1)
+        count(b, GET, 1)                                 # it has failed
+        b.click(2, 890)
+        b.key()
+        b.wheel(2, 890)
+        settle(b)
+        count(b, VISIT, 1)
+
+
 def test_after_a_later_visit_the_story_page_reads_and_asks_again(header_snapshot, tmp_path):
     """SPEC-0975 AC4."""
     ready = stories({"Meta-Tools": told(ITEMS)}, {})
@@ -3347,6 +3364,7 @@ def test_the_line_has_a_row_and_a_sentence_per_project(header_snapshot, tmp_path
                     """out.shown = shown("#h-away");
                        out.order = $("#h-away").compareDocumentPosition($("#h-strip")) & 4;
                        out.head = texts("#h-away .aw-hd > *"); out.early = says();
+                       out.one = texts("#h-away .aw-c")[3];
                        out.classes = all("#h-away .aw-pj").map(function (n) { return n.className; });
                        out.color = getComputedStyle($("#h-away .aw-pj")).backgroundColor;
                        out.hide = texts("#h-away .aw-hide");
@@ -3355,6 +3373,7 @@ def test_the_line_has_a_row_and_a_sentence_per_project(header_snapshot, tmp_path
                     delay=2000)
     assert got["shown"] and got["order"] == 4, got
     assert got["head"] == ["While you were away", "11 pm to 7:50 am"], got
+    assert got["one"] == "1 item", got
     opening, being = "Two things got better.", "The story is being written…"
     assert got["early"] == [opening, being, "", "Title 4"], got          # nothing before the read
     assert got["after"] == [opening, being, "now 3", "Title 4"] and got["title"] == opening, got
@@ -3488,3 +3507,20 @@ def test_the_line_is_not_polled_while_another_page_is_on_show(header_snapshot, t
                     """await go("#/ideas"); var n = reads().length; await sleep(20000); out.away = reads().length - n;
                        await go("#/"); await sleep(6000); out.back = reads().length - n; out.writes = writes().length;""")
     assert got == {"away": 0, "back": 1, "writes": 1}, got
+
+
+@pytest.mark.parametrize("read_fails,status", [(True, 200), (False, 500)], ids=["read-fails", "write-refused"])
+def test_the_line_reads_until_a_read_after_its_write_succeeds(header_snapshot, tmp_path, monkeypatch,
+                                                              read_fails, status):
+    """SPEC-0975 AC6, AC7: a failed read after the write is tried again in 5 s; a refused write is
+    read all the same."""
+    none = lined({"Plain": bare([ITEMS[3], ITEMS[1]])})
+    got = line_page(header_snapshot, tmp_path, monkeypatch, [none, None, none] if read_fails else [none],
+                    """await sleep(1500); out.before = says(); await sleep(20000); out.after = says();
+                       out.reads = reads(); out.writes = writes();""", status=status)
+    reads_ = got["reads"]
+    assert got["after"] == ["now 3"] and got["writes"] == ["Plain:away"], got
+    if read_fails:
+        assert got["before"] == [""] and len(reads_) == 3 and 5000 <= reads_[2] - reads_[1] < 5600, got
+    else:
+        assert got["before"] == ["now 3"] and len(reads_) == 2, got

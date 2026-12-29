@@ -222,12 +222,17 @@ Chromium tests **ran** (none skipped for a missing browser).
   `h-away` out too. Then every `tests/test_dashboard_*.py` except the layout file (run on the
   worker above; no product code changed since): 1614 passed, 5 skipped. `node --test` of
   `tests/js/flow_aggregate.test.js`, `ideas.test.js` and `system_page.test.js`: no failure.
+- After the test review: two tests added (a failed read after the line's write, with a refused
+  write beside it; a visit on its way or failed counting toward the minute), and "1 item" asserted.
+  Each fails when its behavior is removed. The whole layout file then passed on a worker
+  (GATEJOB-5743).
 - The affected tests are left to gating.
 
 Criteria:
 
 - AC1: `tests/test_dashboard_layout.py::test_a_visit_is_sent_at_load_and_for_trusted_input_once_a_minute`
-- AC2: the same test, and `tests/test_dashboard_layout.py::test_no_visit_under_webdriver_and_the_data_is_read_at_once`
+- AC2: the same test, `tests/test_dashboard_layout.py::test_no_visit_under_webdriver_and_the_data_is_read_at_once`,
+  `::test_a_visit_on_its_way_or_failed_counts_toward_the_minute`
 - AC3: `tests/test_dashboard_layout.py::test_the_load_reads_once_after_the_visit_ends`,
   `::test_a_refused_visit_is_sent_once_more_with_a_fresh_value`,
   `::test_a_hidden_load_reads_at_once_and_visits_when_it_shows`
@@ -239,7 +244,8 @@ Criteria:
   `::test_there_is_no_line_when_there_is_nothing_to_say`
 - AC6, AC8: `tests/test_dashboard_layout.py::test_the_line_has_a_row_and_a_sentence_per_project`
 - AC7: the same test, `::test_after_a_later_visit_the_line_asks_again_for_its_rows`,
-  `::test_the_line_is_not_polled_while_another_page_is_on_show`
+  `::test_the_line_is_not_polled_while_another_page_is_on_show`,
+  `::test_the_line_reads_until_a_read_after_its_write_succeeds`
 - AC9: `tests/test_dashboard_layout.py::test_read_opens_the_story_of_that_project_since_you_left`,
   `::test_hide_takes_the_line_away_and_a_read_in_flight_does_not_bring_it_back`,
   `::test_there_is_no_line_when_there_is_nothing_to_say`
