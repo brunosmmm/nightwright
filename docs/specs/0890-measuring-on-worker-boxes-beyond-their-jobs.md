@@ -276,10 +276,9 @@ follows the Map changes above (where it is kept, and the added "which machine" f
 - A SIGKILLed gate in a worker's scope also reads the journal, as a persona run does: under
   `OOMPolicy=continue` the unit's result does not show the kill.
 - A replayed row already inside a merged row (same host and time bucket) is not added again.
-- In the map's `Agent runs` view, `System timeline` is placed above `Prompt builder` (`_map.yaml`
-  `rows`), so that its new link crosses no box.
-- `Usage levels` (SPEC-0893), which landed meanwhile, shares that top row: `System timeline`,
-  `Usage levels`, `Queue`. `Work suggestions` stays in the row under the others, where the target placed it.
+- In the map's `Agent runs` view, `System timeline` stands in the row under the others, beside
+  `Work suggestions` (`_map.yaml` `rows`), so that its links cross no box and no label leaves the
+  drawing. The top row stays `Usage levels`, `Queue`, as SPEC-0893, which landed meanwhile, placed it.
 
 ## Rollout / migration
 
