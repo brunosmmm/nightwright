@@ -2,7 +2,7 @@
 id: SPEC-0961
 title: Summarize newly merged items automatically
 short_title: "Summaries of merged items, by itself"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -223,6 +223,10 @@ items of the last 7 days, at most 10 a minute, within `daily_usd` (1.00). To tur
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-2302-20261229-b71a — look in `nw queue events` for an `item_summaries` event with `auto` true and at least one item written; with no such event and no item merged since, there is no data.
 
 ## Definition of done
 
