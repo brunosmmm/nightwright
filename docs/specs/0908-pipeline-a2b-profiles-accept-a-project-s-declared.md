@@ -44,11 +44,14 @@ picture: none
 - G2. An unknown or non-reviewer name is refused with a message that names the profile, the
   persona and what is wrong.
 - G3. Every other project and profile resolves and runs as before.
-- G4. Until A3, the queue ignores declared reviewers and never waits for or fails on one.
+- G4. Until A3, the queue never requests or waits for a declared reviewer. A listed declaration
+  that is broken or removed still makes the profile fail to resolve, as any broken profile does
+  today.
 
 **Non-goals**
 - Running declared reviewers in the queue (review set, `when` / `required`, triage, adoption,
-  watch chips, the `config_invalid` park): Pipeline A3, IDEA-717.
+  watch chips, a `config_invalid` park of its own for declarations): Pipeline A3, IDEA-717. Here
+  a listed broken declaration parks only through the existing broken-profile path.
 - Pipeline definitions and selection (B1 to B4).
 - Reviewers declared in the user config dir (`<config dir>/personas/`): refused in profiles as
   today. The idea asks for the reviewers the project declares.
@@ -109,7 +112,9 @@ A non-builtin name under `personas:` that is not a valid declared reviewer is re
 declared persona of another role.
 
 A listed declaration that is later broken or removed makes the profile fail to resolve, which
-the queue treats like any other broken profile.
+the queue treats like any other broken profile. For a live campaign between two runs,
+`queue.tick` parks it `config_invalid` with `profile: <message>` as the detail and starts no
+run, and resumes it once the profile resolves again. This is today's code in `queue.py`.
 
 **Queue filter.**
 
@@ -164,7 +169,9 @@ and the queue does not run them until A3.
 - [ ] AC6. Driven by `queue.tick` with a `FakeRunner`, a campaign whose profile lists
       `[conformance_reviewer, board_reviewer]`, and one listing `[board_reviewer]` alone, run
       only `conformance_reviewer`, leave `REVIEWING` without parking, and never request
-      `board_reviewer`.
+      `board_reviewer`. When the listed declaration is broken or removed while the campaign is
+      live (between two runs), `queue.tick` parks it `config_invalid` with the profile message in
+      the detail and starts no run; once the declaration is valid again the campaign resumes.
 - [ ] AC7. `nw profiles check` (human and `--json`) reports the declared reviewers that are not
       run; output for profiles without them is unchanged.
 - [ ] AC8. `docs/product/loop/persona-runs.md` states that a `.nw/profiles` profile may list
@@ -179,6 +186,9 @@ and the queue does not run them until A3.
   - one case per refusal and per refused layer (AC3, AC4);
   - `reviewers_of` (AC5);
   - two real `queue.tick` campaigns with a `FakeRunner` (AC6);
+  - a `queue.tick` case that breaks, then removes, the listed declaration of a live campaign:
+    each time it parks `config_invalid` with the profile message and starts no run, and it
+    resumes after the declaration is restored (AC6);
   - `nw profiles check` through the CLI runner (AC7).
 - `python3 tools/test_tiers.py --check` exits 0.
 - **Regression guard:** `tests/test_agentic_profiles.py`, `tests/test_agentic_profiles_cli.py`,
