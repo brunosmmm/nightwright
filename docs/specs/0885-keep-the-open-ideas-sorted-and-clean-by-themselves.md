@@ -474,8 +474,8 @@ anything is closed.
 
 ## Split remainders
 
-- Ideas page shows what nw did — a note at the top of an idea ("Closed by nw on <date>: already built by SPEC-n", or the last check), these events in "What changed lately", a closed-list filter for what nw closed, Undo, and the ideas nw asks about with close and keep actions (project: Meta-Tools) (needs: this)
-- Propose project, epic and duplicates for ideas that lack them — the check proposes a missing project, epic or duplicate-of, a person accepts or rejects it, and the accepted change is recorded on the idea with who decided and who carried it out; includes ideas with no project, which are not checked here (project: Meta-Tools) (needs: this)
+- IDEA-2242 — Ideas page shows what nw did — a note at the top of an idea ("Closed by nw on <date>: already built by SPEC-n", or the last check), these events in "What changed lately", a closed-list filter for what nw closed, Undo, and the ideas nw asks about with close and keep actions (project: Meta-Tools) (needs: this)
+- IDEA-2243 — Propose project, epic and duplicates for ideas that lack them — the check proposes a missing project, epic or duplicate-of, a person accepts or rejects it, and the accepted change is recorded on the idea with who decided and who carried it out; includes ideas with no project, which are not checked here (project: Meta-Tools) (needs: this)
 
 ## Definition of done
 
