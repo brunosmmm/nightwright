@@ -526,6 +526,26 @@ def test_merge_request_dirty_worktree_parks_without_a_commit(world):
     assert _git(world["nw"], "log", "--format=%H") == before
 
 
+@pytest.mark.parametrize("names,line", [
+    (["t.py::a"], "failed: t.py::a"),
+    ([f"t.py::{c}" for c in "abcdefg"],
+     "failed: t.py::a, t.py::b, t.py::c, t.py::d, t.py::e and 2 more"),
+])
+def test_the_red_regate_detail_names_the_failed_tests_before_the_tail(names, line):
+    """SPEC-0968: the tail may start with the warnings of a test that passed."""
+    def result(name, **kw):
+        return GT.GateResult(name, True, False, 1, False, 1.0, "x.log",
+                             "t.py::fine\n  DeprecationWarning: fork\nFAILED t.py::a - x", **kw)
+    run = GT.GateRun(1, False, (result("pytest", summary={"failing": names}),), "", 1.0)
+    assert CL._gate_failure_detail(run, "main", "a" * 40).splitlines()[:4] == [
+        "gates failed: pytest", line, "--- pytest", "t.py::fine"]
+    run = GT.GateRun(1, False, (result("web", failure_lines=("a.test.ts",)), result("lint")), "", 1.0)
+    assert CL._gate_failure_detail(run, "main", "a" * 40).splitlines()[:3] == [
+        "gates failed: web, lint", "failed: a.test.ts", "--- web"]
+    run = GT.GateRun(1, False, (result("lint"),), "", 1.0)
+    assert CL._gate_failure_detail(run, "main", "a" * 40).splitlines()[1] == "--- lint"
+
+
 def test_merge_request_red_regate_is_triaging_with_the_branch_left_rebased(world):
     st = _merge_world(world)
     pcfg = _pcfg(world, gates=("echo boom >&2; false",))

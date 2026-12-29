@@ -133,6 +133,19 @@ def test_closed_idea_message(env):
     assert f"{iid} is DROPPED" in str(e.value)
 
 
+def test_plans_from_a_linked_worktree_use_the_main_checkout(env, monkeypatch, tmp_path):
+    """SPEC-0967"""
+    cfg, _ = env
+    iid = capture(cfg)
+    plans = [Q.plan_add(cfg, "SPEC-0001"), Q.plan_add_idea(cfg, iid)]
+    here = tmp_path / "here"
+    Q.git.git(plans[0]["repo_root"], "worktree", "add", "-q", "-b", "elsewhere", str(here))
+    real = Q.P.project_config
+    monkeypatch.setattr(Q.P, "project_config", lambda c, p: {**real(c, p), "_root": str(here)})
+    again = [Q.plan_add(cfg, "SPEC-0001"), Q.plan_add_idea(cfg, iid)]
+    assert [p["repo_root"] for p in again] == [p["repo_root"] for p in plans]
+
+
 # ---- AC3: concurrency ----------------------------------------------------------------------
 
 def test_concurrent_apply_add_idea_creates_one_campaign(env):

@@ -215,6 +215,17 @@ def worktree_list(repo) -> list[dict]:
     return out
 
 
+def main_checkout(path) -> Path:
+    """The main checkout of the repository `path` is in; `path` itself when that cannot be told or
+    the repository is bare. An `nw` run from a linked worktree finds its own project there
+    (SPEC-0967)."""
+    try:
+        first = worktree_list(path)[0]
+    except (GitError, OSError, IndexError):
+        return Path(path)
+    return Path(path) if first["bare"] else first["path"]
+
+
 def hidden_changes(worktree) -> list[str]:
     """Tracked files flagged skip-worktree or assume-unchanged whose file on disk differs from
     the index: local edits `git status` (and `git worktree remove`) do not see (SPEC-0275)."""

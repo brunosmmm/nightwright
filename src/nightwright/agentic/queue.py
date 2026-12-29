@@ -13468,7 +13468,7 @@ def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False
     else:
         project = project or "Meta-Tools"
     pcfg = P.project_config(cfg, project)
-    root = Path(pcfg["_root"])
+    root = git.main_checkout(pcfg["_root"])        # SPEC-0967
     _refuse_missing_remote(project, root, pcfg)
     if outbound:
         target = fm.get("target_spec_path")
@@ -13771,7 +13771,7 @@ def plan_merge(cfg, branch, *, project=None, worktree=None, profile=None,
                              f"(nw queue sentinel status --project {project})")
         priority = 1
     pcfg = P.project_config(cfg, project)
-    root = Path(pcfg["_root"])
+    root = git.main_checkout(pcfg["_root"])        # SPEC-0967
     policy = (pcfg.get("merge") or {}).get("policy")
     if policy != "merge":
         raise ValueError(f"{project} merges with policy {policy!r}; `nw queue merge` needs "
@@ -13927,7 +13927,7 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
         raise ValueError(f"{agreed.req_id} already cites {agreed.spec}")
     project, source = work_project(cfg, task, project, option="`--project`")    # SPEC-0849
     pcfg = P.project_config(cfg, project)
-    root = Path(pcfg["_root"])
+    root = git.main_checkout(pcfg["_root"])        # SPEC-0967
     _refuse_missing_remote(project, root, pcfg)
     from .. import identity as ID
     write_epic, link_warnings = check_idea_links(                      # SPEC-0726

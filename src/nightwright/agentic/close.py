@@ -100,10 +100,16 @@ def _commits_since_request(root, state: dict, tip: str) -> int | None:
 
 
 def _gate_failure_detail(gate_run, target: str, target_sha: str) -> str:
-    """The park detail of a red merge-request re-gate: the failing gates, their tails and the
-    fact that the requester's branch now sits rebased onto the base."""
+    """The park detail of a red merge-request re-gate: the failing gates, the names of what failed
+    in them (SPEC-0968: before the tails, which may start with warnings of passing tests), their
+    tails and the fact that the requester's branch now sits rebased onto the base."""
     failing = [r for r in gate_run.results if not r.ok]
     lines = ["gates failed: " + ", ".join(r.name for r in failing)]
+    names = list(dict.fromkeys(n for r in failing
+                               for n in (r.summary or {}).get("failing") or r.failure_lines))
+    if names:
+        more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+        lines.append("failed: " + ", ".join(names[:5]) + more)
     for r in failing:
         lines.append(f"--- {r.name}")
         lines.extend((r.tail or "").splitlines()[-20:])

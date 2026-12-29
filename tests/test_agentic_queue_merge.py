@@ -11,6 +11,7 @@ from test_agentic_e2e import (ENV, _git, _write, added, impl_done, make_cfg, mak
                               run_cli, script, write_review)
 from nightwright.agentic import close as CL
 from nightwright.agentic import followups as FU
+from nightwright.agentic import gitops as G
 from nightwright.agentic import queue as Q
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
@@ -63,6 +64,32 @@ def test_plan_adopts_the_branch_worktree(world):
     assert p["priority"] == Q.MERGE_PRIORITY_DEFAULT == 2 and p["base"] == "main"
     assert p["head_at_request"] == _git(repo, "rev-parse", "fix/typo")
     assert p["campaign"].startswith("MERGE-") and p["merge_policy"] == "merge"
+
+
+def test_plan_from_a_linked_worktree_uses_the_main_checkout(world, monkeypatch):
+    """SPEC-0967: an nw run from a worktree finds its own project there."""
+    repo, cfg, tmp = world
+    branch_wt(tmp, repo, adopt=False)
+    before = plan(cfg)
+    here = tmp / "wts" / "here"
+    _git(repo, "worktree", "add", "-q", "-b", "elsewhere", str(here), "main")
+    real = Q.P.project_config
+    monkeypatch.setattr(Q.P, "project_config",
+                        lambda c, p: {**real(c, p), "_root": str(here)})
+    p = plan(cfg)
+    assert Path(p["repo_root"]) == Path(before["repo_root"]) == repo.resolve()
+    assert Path(p["worktree"]).parent == Path(before["worktree"]).parent
+
+
+def test_the_main_checkout_of_a_path(world):
+    repo, _, tmp = world
+    wt = branch_wt(tmp, repo)
+    assert G.main_checkout(repo) == G.main_checkout(wt) == repo.resolve()
+    assert G.main_checkout(tmp) == tmp                              # no repository
+    bare = tmp / "bare.git"
+    _git(repo, "clone", "-q", "--bare", str(repo), str(bare))
+    _git(bare, "worktree", "add", "-q", str(tmp / "from-bare"), "main")
+    assert G.main_checkout(tmp / "from-bare") == tmp / "from-bare"
 
 
 def test_plan_creates_a_worktree_when_the_branch_has_none(world):
