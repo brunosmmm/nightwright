@@ -2,9 +2,10 @@
 id: SPEC-0966
 title: "Pipeline A3: the queue runs a project's declared reviewers"
 short_title: Queue runs project reviewers
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 parent: SPEC-0348
 source_idea: IDEA-717
