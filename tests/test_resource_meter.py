@@ -632,12 +632,21 @@ def real(on):
         pytest.skip("no systemd user manager with cgroup v2")
 
 
-BUSY = ("import time\nb = bytearray(b'x') * (60 << 20)\nt = time.monotonic()\n"
-        "while time.monotonic() - t < 1.5:\n    pass\n")
+# holds 60 MB, takes 0.8 s of cpu however long a loaded machine needs for it, then waits to be read
+BUSY = ("import time\nb = bytearray(b'x') * (60 << 20)\n"
+        "while time.process_time() < 0.8:\n    pass\ntime.sleep(1.0)\n")
+
+
+@pytest.fixture
+def often(monkeypatch):
+    """Readings every 0.2 s, under pressure too; the intervals themselves are tested above."""
+    monkeypatch.setattr(RSM, "FIRST_READS", (0.2,))
+    monkeypatch.setattr(RSM, "READ_S", 0.2)
+    monkeypatch.setattr(RSM, "READ_PRESSED_S", 0.2)
 
 
 @pytest.mark.parametrize("limit", [{"ram_mb": 300, "swap_mb": 64}, None])
-def test_real_run_is_read_from_its_own_scope(real, tmp_path, limit):
+def test_real_run_is_read_from_its_own_scope(real, often, tmp_path, limit):
     _, ex = wrapper_run(tmp_path, {"measure": True,
                                    **({"memory_limit": limit} if limit else {})}, BUSY)
     used = ex["resources"]["used"]
@@ -652,7 +661,8 @@ def failed_units() -> str:
                           ).stdout.strip()
 
 
-def test_real_gate_without_a_limit_is_measured_and_a_kill_leaves_no_failed_unit(real, tmp_path):
+def test_real_gate_without_a_limit_is_measured_and_a_kill_leaves_no_failed_unit(
+        real, often, tmp_path):
     result = gate(tmp_path, f"{sys.executable} -c \"{BUSY}\"")
     assert result.ok and result.resources["used"]["scope_peak_mb"] >= 60
     killed = gate(tmp_path, "kill -9 $$")
@@ -668,8 +678,12 @@ def test_real_sigkilled_run_without_a_limit(real, tmp_path):
     assert failed_units() == ""
 
 
-def test_real_monitor_stays_within_its_budget(real, cfg, capsys):
+def test_real_monitor_stays_within_its_budget(real, cfg, capsys, monkeypatch):
     """Four scopes and the sampler at their normal intervals: under 0.1 percent of one cpu."""
+    # the pressure files are still read, at their cost, but a loaded machine does not slow the
+    # sampler: the normal interval is the dearer one and the one budgeted
+    pressed = RSM.pressed
+    monkeypatch.setattr(RSM, "pressed", lambda proc=None: pressed(proc) and False)
     scopes = []
     try:
         for _ in range(4):

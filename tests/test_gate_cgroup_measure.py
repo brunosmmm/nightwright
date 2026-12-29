@@ -91,6 +91,8 @@ def test_meter_refused_reset_reports_cumulative_scope(tmp_path, monkeypatch):
         def seek(self, n): self.f.seek(n)
         def read(self): return self.f.read()
         def close(self): self.f.close()
+        def __enter__(self): return self
+        def __exit__(self, *exc): self.f.close()
 
     monkeypatch.setattr("builtins.open", lambda p, mode="r", *a, **k:
                         _RO(real_open(p)) if str(p).endswith("memory.peak") else real_open(p, mode, *a, **k))

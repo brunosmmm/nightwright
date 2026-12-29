@@ -259,8 +259,9 @@ manager and cgroup v2 present, not skipped). `python3 tools/test_tiers.py --chec
 `python3 tools/system_map.py` and `python3 tools/spec_lint.py` exit 0. The affected tests were left
 to gating.
 
-Measured monitor share with four scopes and the sampler at their normal intervals: 0.060 to 0.065
-percent of one cpu (about 3 ms per four readings, 0.9 ms per machine sample).
+Measured monitor share with four scopes and the sampler at their normal intervals: 0.038 to 0.068
+percent of one cpu (about 2 to 3 ms per four readings, under 1 ms per machine sample). The budget test
+reads the pressure files but keeps the normal sampling interval, so it also runs on a loaded machine.
 
 - AC1: `test_resource_meter.py::test_a_run_ends_with_its_usage_in_run_json_run_end_and_campaign_runs`,
   `::test_a_missing_file_leaves_only_its_key_out`
