@@ -488,7 +488,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0876](./specs/0876-small-faults-a-gpt-review-found-in-the-close-and.md) Small faults a GPT review found in the close and in queue events — done
   - [x] [SPEC-0878](./specs/0878-an-old-cursor-usage-limit-is-recorded-as-a-claude.md) An old Cursor usage limit is no longer recorded as a Claude one — done (pending post-merge: AC7)
   - [x] [SPEC-0880](./specs/0880-a-timeline-of-the-system-s-state-apart-from-the.md) A timeline of the system's state, apart from the work items — done
-  - [ ] [SPEC-0881](./specs/0881-the-conductor-s-watch-survives-a-usage-limit-and.md) The conductor's watch survives a usage limit and an nw restart — proposed
+  - [ ] [SPEC-0881](./specs/0881-the-conductor-s-watch-survives-a-usage-limit-and.md) The conductor's watch survives a usage limit and an nw restart — accepted
   - [x] [SPEC-0882](./specs/0882-a-weekly-limit-s-reset-date-is-not-understood.md) A weekly limit's reset date is understood — done (pending post-merge: AC9)
 
 ## Active & planned
@@ -524,7 +524,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0881](./specs/0881-the-conductor-s-watch-survives-a-usage-limit-and.md) | The conductor's watch survives a usage limit and an nw restart | feature | proposed | M9: agentic workflow | 2026-12-29 |
+| [SPEC-0881](./specs/0881-the-conductor-s-watch-survives-a-usage-limit-and.md) | The conductor's watch survives a usage limit and an nw restart | feature | accepted | M9: agentic workflow | 2026-12-29 |
 
 ## Done
 

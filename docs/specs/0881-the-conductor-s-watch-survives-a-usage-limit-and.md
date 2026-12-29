@@ -2,9 +2,10 @@
 id: SPEC-0881
 title: "The conductor's watch survives a usage limit and an nw restart"
 short_title: "Watch survives limits"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2187
 parent: SPEC-0865
 kind: feature
