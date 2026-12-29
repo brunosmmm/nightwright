@@ -150,7 +150,8 @@ def attach(queue_group):
                   help="only this project's events and health events (default: the session's)")
     @click.option("--all-projects", is_flag=True,
                   help="every project (the conductor, or a caller that is not an agent)")
-    @click.option("--tail", type=int, default=None, help="last N events (history mode)")
+    @click.option("--tail", type=click.IntRange(min=0), default=None,
+                  help="last N events (history mode); 0 prints none")
     @click.option("--text", "as_text", is_flag=True, help="one-line summaries instead of JSON")
     @click.option("--from-start", is_flag=True,
                   help="a new --follow reader replays history instead of starting at now")
@@ -178,6 +179,8 @@ def attach(queue_group):
         nw queue events --follow --for conductor        stays up across wakes (SPEC-0481)
         nw queue events --ack ID --for conductor        commit while that follower is running
         """
+        if campaign is not None and reader is not None:
+            raise click.UsageError("--campaign does not apply with --for READER")
         if ack is not None and not do_follow:
             if not reader:
                 raise click.UsageError("--ack needs --for READER")
@@ -211,8 +214,6 @@ def attach(queue_group):
                 pass
             return
         if do_follow:
-            if campaign:
-                raise click.UsageError("--campaign does not apply to --follow --for READER")
             accept, scope = _follow_scope(cfg, reader, project, all_projects)
             _note(scope)
             sup = _herdr_supervisor(cfg) if reader == "conductor" else None
@@ -239,8 +240,8 @@ def attach(queue_group):
             E.sync(cfg)
         except E.EventsLocked as e:                 # SPEC-0695
             raise click.ClickException(str(e))
-        evs = E.read_since(cfg, since or 0, types=list(types) or None,
-                           last=None if keep else tail)
+        evs = [] if tail == 0 else E.read_since(cfg, since or 0, types=list(types) or None,
+                                                last=None if keep else tail)
         if keep:                                    # filtered before --tail
             evs = [e for e in evs if keep(e)]
         _note(scope)

@@ -18,7 +18,9 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -1036,23 +1038,57 @@ def _drop_close_job(cfg, cid, rec: dict, why: str) -> tuple:
     return ("note", {"text": f"cancelled remote job {rec['job_id']}: {why}", "author": "queue"})
 
 
-def _restore_writes(worktree, gate_defs: list) -> None:
+def _keep_copy(worktree: Path, path: str, folder: Path) -> None:
+    """SPEC-0876: copy to `folder` what a restore of `path` would overwrite or delete."""
+    parts = Path(path).parts
+    for i in range(1, len(parts) + 1):
+        rel = Path(*parts[:i])          # a file or symlink where a folder of `path` belongs
+        src = worktree / rel            # is what the restore replaces
+        if src.is_symlink() or not src.is_dir():
+            break
+    dst = folder / rel
+    if not os.path.lexists(src) or dst.is_symlink() or dst.is_file():
+        return                          # nothing there, or copied for another path under it
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_dir() and not src.is_symlink():       # a folder where the file belongs
+        shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
+    else:
+        shutil.copy2(src, dst, follow_symlinks=False)
+
+
+def _restore_writes(worktree, gate_defs: list, keep: Path, *,
+                    job_id: str) -> tuple[Path, list[str]] | None:
     """SPEC-0866: what the interrupted run left in the gates' `writes:` paths goes back to HEAD
-    (a new file there is removed), so it is never committed into the branch."""
+    (a new file there is removed), so it is never committed into the branch. SPEC-0876: someone
+    else may have written it, so copies go to a new folder under `keep` first. Returns that
+    folder and the paths, or None when there is nothing to restore."""
     globs = [pat for g in gate_defs or [] for pat in g.get("writes") or []]
     if not globs:
-        return
+        return None
     out = git.git(worktree, "status", "--porcelain", "-z", "--untracked-files=all",
                   "--no-renames").stdout
-    for entry in filter(None, out.split("\0")):
-        path = entry[3:]
-        if not P.path_matches(globs, path):
-            continue
+    found = [(e[:2], e[3:]) for e in filter(None, out.split("\0"))
+             if P.path_matches(globs, e[3:])]
+    if not found:
+        return None
+    worktree, keep = Path(worktree), Path(keep).resolve()
+    keep.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix=f"{job_id}-", dir=keep))
+    for (staged, unstaged), path in found:          # every copy before the first change
+        _keep_copy(worktree, path, folder / "worktree")
+        if staged in "MAT" and unstaged in "MDT":   # the index differs from HEAD and the file
+            git.git(worktree, "checkout-index", f"--prefix={folder}/staged/", "--", path)
+    for _, path in found:
         if git.git(worktree, "cat-file", "-e", f"HEAD:{path}", check=False).returncode == 0:
-            git.git(worktree, "checkout", "HEAD", "--", path)
-        else:
-            git.git(worktree, "rm", "--cached", "-q", "--ignore-unmatch", "--", path)
-            (Path(worktree) / path).unlink(missing_ok=True)
+            git.git(worktree, "--literal-pathspecs", "checkout", "HEAD", "--", path)
+        else:           # -f: git refuses a staged file that was edited again; it is copied
+            git.git(worktree, "--literal-pathspecs", "rm", "--cached", "-f", "-q",
+                    "--ignore-unmatch", "--", path)
+            # through a symlinked folder this would delete a file that is not in the worktree
+            if all((d := worktree / p).is_dir() and not d.is_symlink()
+                   for p in list(Path(path).parents)[:-1]):
+                (worktree / path).unlink(missing_ok=True)
+    return folder, [path for _, path in found]
 
 
 def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
@@ -1119,7 +1155,15 @@ def _prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None, stop=N
                              "CLOSING", events))
     _abort_leftover_rebase(worktree)
     if adoption and (not merge_request or (state.get("merge") or {}).get("own_worktree")):
-        _restore_writes(worktree, adoption["rec"].get("gate_defs"))
+        job_id = adoption["rec"]["job_id"]
+        restored = _restore_writes(
+            worktree, adoption["rec"].get("gate_defs"),
+            store.campaign_dir(cfg, state.get("id")) / "restored-writes", job_id=job_id)
+        if restored:        # SPEC-0876: now, so it survives a discarded worktree phase
+            folder, paths = restored
+            store.append_event(cfg, state.get("id"), "note", {
+                "text": f"close clean-up restored files that job {job_id} may have left: "
+                        f"{', '.join(paths)}; copies are in {folder}", "author": "queue"})
 
     if merge_request:
         # SPEC-0233 G3: the requester may have switched their checkout while we waited; never

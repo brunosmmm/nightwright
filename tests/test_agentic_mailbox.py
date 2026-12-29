@@ -186,6 +186,13 @@ def test_unanswered_and_thread(tmp_path):
         M.thread(cfg, "nope:1")
 
 
+@pytest.mark.parametrize("sep,shown", [("\n", " "), ("\r\n", "\\r "), ("\u2028", "\\u2028")])
+def test_summary_line_is_one_line(sep, shown):
+    line = M.summary_line({"id": "M-1", "kind": "note", "from": "a", "text": f"one{sep}two"})
+    assert len(line.splitlines()) == 1
+    assert line == f"M-1 note from=a: one{shown}two"
+
+
 def _invoke(cfg, args, env=None):
     root = click.Group("root")
     root.add_command(mailbox_group)

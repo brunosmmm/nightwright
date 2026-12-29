@@ -2,7 +2,7 @@
 id: SPEC-0876
 title: "Small faults a GPT review found in the close and in queue events"
 short_title: "Close and queue event fixes"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -124,21 +124,21 @@ A helper `one_line(text)` in `nightwright/worknames.py` replaces every character
 
 ## Acceptance criteria
 
-- [ ] With tracked files `a[b].txt` and `ab.txt` both edited and `writes: ["a[b].txt"]`, the
+- [x] With tracked files `a[b].txt` and `ab.txt` both edited and `writes: ["a[b].txt"]`, the
       clean-up restores `a[b].txt` and keeps the edit in `ab.txt`.
-- [ ] With new staged files `n[x].gen` and `nx.gen` and `writes: ["n[x].gen"]`, the clean-up removes
+- [x] With new staged files `n[x].gen` and `nx.gen` and `writes: ["n[x].gen"]`, the clean-up removes
       `n[x].gen` and leaves `nx.gen` in the worktree and the index.
-- [ ] Every file the clean-up overwrites or deletes has its earlier content under the campaign's
+- [x] Every file the clean-up overwrites or deletes has its earlier content under the campaign's
       `restored-writes` folder, including a staged version that differs from the worktree file, and
       a second clean-up keeps the first copies.
-- [ ] When an adoption restores a file, the campaign's ledger has a note that names the folder and
+- [x] When an adoption restores a file, the campaign's ledger has a note that names the folder and
       the file.
-- [ ] When a copy cannot be written, the file is left as it was.
-- [ ] `nw queue events --tail 0` prints no event, with and without `--text`; `--tail -1` is a usage
+- [x] When a copy cannot be written, the file is left as it was.
+- [x] `nw queue events --tail 0` prints no event, with and without `--text`; `--tail -1` is a usage
       error; `--tail 2` prints the last two events.
-- [ ] `nw queue events` with `--campaign` and `--for` is a usage error with and without `--follow`
+- [x] `nw queue events` with `--campaign` and `--for` is a usage error with and without `--follow`
       and with `--ack`, and the reader's cursor does not move.
-- [ ] `events.summary_line`, `render.queue_event` and `mailbox.summary_line` return one line
+- [x] `events.summary_line`, `render.queue_event` and `mailbox.summary_line` return one line
       (`splitlines()` has length 1) for text that holds `\n`, `\r\n` or `\u2028`.
 
 ## Test plan
@@ -156,6 +156,41 @@ A helper `one_line(text)` in `nightwright/worknames.py` replaces every character
 - **Regression guard:** the named test files pass, including their existing tests, and the
   project's gates pass.
 
+### Test record (2026-12-28)
+
+`uv run pytest -q -n 4 tests/test_remote_close_adopt.py tests/test_agentic_events.py
+tests/test_agentic_mailbox.py` passed (136 tests); the clean-up tests (`-k restore`) passed again
+after the last change to the clean-up. With `--literal-pathspecs` taken out, the two bracket-name
+tests failed. The affected tests were left to gating.
+
+- AC1: `tests/test_remote_close_adopt.py::test_restore_writes_reads_a_tracked_name_literally`
+- AC2: `tests/test_remote_close_adopt.py::test_restore_writes_reads_a_new_name_literally`
+- AC3: `tests/test_remote_close_adopt.py::test_restore_writes_keeps_a_copy_of_all_it_changes`,
+  `::test_restore_writes_copies_what_stands_in_the_way`,
+  `::test_restore_writes_never_reaches_through_a_symlinked_folder`,
+  `::test_restore_writes_twice_keeps_the_first_copies`
+- AC4: `tests/test_remote_close_adopt.py::test_adoption_that_restores_leaves_a_note`
+- AC5: `tests/test_remote_close_adopt.py::test_restore_writes_changes_nothing_when_a_copy_fails`
+- AC6: `tests/test_agentic_events.py::test_cli_events_tail`,
+  `::test_cli_events_tail_zero_with_one_campaign_and_without_a_cursor`
+- AC7: `tests/test_agentic_events.py::test_cli_events_refuses_campaign_with_for`
+- AC8: `tests/test_agentic_events.py::test_one_event_is_one_text_line`,
+  `::test_text_lines_keep_other_text_and_trim_the_end`,
+  `tests/test_agentic_mailbox.py::test_summary_line_is_one_line`
+
+### As shipped (2026-12-28)
+
+Built to the Design, with these additions:
+
+- `_restore_writes` also takes `job_id` (keyword), for the name of the copy folder.
+- All copies are written before the first path is changed, so a failed copy changes no file.
+- A folder standing where a restored file belongs, or a file or symlink standing where its folder
+  belongs, is copied too, because the restore replaces it.
+- A new file behind such a symlink or file is not unlinked, so nothing outside the worktree is
+  deleted.
+- `git rm --cached` runs with `-f`: without it git refuses a new file that was staged and then
+  edited. Its copies are taken first.
+
 ## Rollout / migration
 
 No data moves. The `restored-writes` folder appears only when a clean-up restores something.
@@ -166,11 +201,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named test files pass.
-- [ ] No regressions: the project's gates pass.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named test files pass.
+- [x] No regressions: the project's gates pass.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

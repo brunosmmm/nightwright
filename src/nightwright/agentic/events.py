@@ -2039,6 +2039,10 @@ def followers(cfg, now=None, *, last_id=None, lag_from_last_id=False) -> list[di
 def summary_line(ev: dict, names=None) -> str:
     """One-line human form (still one line per event, Monitor-friendly). `names` (SPEC-0693) is
     the campaign's names dict, or a function of a campaign id that returns it."""
+    return WN.one_line(_summary_text(ev, names))        # SPEC-0876: event text may have breaks
+
+
+def _summary_text(ev: dict, names) -> str:
     bits = " ".join(f"{k}={v}" for k, v in (ev.get("data") or {}).items()
                     if v not in (None, "", []))
     who = ev.get("campaign") or "-"

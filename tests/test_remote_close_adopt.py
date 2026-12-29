@@ -1,6 +1,7 @@
 """SPEC-0866: a restart does not wait for a close's gates on a server; the next runner adopts
 the job (real git repository, loopback worker). "A new runner" is a fresh `StepPool`."""
-import subprocess
+import os
+import shutil
 import threading
 from types import SimpleNamespace
 
@@ -335,20 +336,188 @@ def test_merge_request_keeps_commits_since_request(box, monkeypatch):
     assert seen[0].commits_since_request == want and submits(box) == 1
 
 
+def repo(path, *tracked):
+    path.mkdir(exist_ok=True)
+    _git(path, "init", "-q")
+    _git(path, "config", "user.email", "t@example.com")
+    _git(path, "config", "user.name", "t")
+    for name in tracked:
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        CI._commit(path, name, "a\n", name)
+    return path
+
+
+def restore(wt, *writes):
+    return CL._restore_writes(wt, [{"writes": list(writes)}, {}], wt.parent / "kept",
+                              job_id="JOB-1")
+
+
+def stage(wt, name, text):
+    (wt / name).write_text(text)
+    _git(wt, "--literal-pathspecs", "add", "--", name)
+
+
+def status(wt):
+    return _git(wt, "status", "--porcelain", "--untracked-files=all")
+
+
 def test_restore_writes_keeps_other_paths(tmp_path):
-    _git(tmp_path, "init", "-q")
-    _git(tmp_path, "config", "user.email", "t@example.com")
-    _git(tmp_path, "config", "user.name", "t")
-    CI._commit(tmp_path, "gen.txt", "a\n", "a")
-    (tmp_path / "gen.txt").write_text("changed\n")
-    (tmp_path / "new.gen").write_text("new\n")
-    (tmp_path / "staged.gen").write_text("staged\n")
-    (tmp_path / "mine.txt").write_text("mine\n")
-    subprocess.run(["git", "add", "staged.gen"], cwd=tmp_path, check=True)
-    CL._restore_writes(tmp_path, [{"writes": ["gen.txt", "*.gen"]}, {}])
-    assert (tmp_path / "gen.txt").read_text() == "a\n"
-    assert not (tmp_path / "new.gen").exists() and not (tmp_path / "staged.gen").exists()
-    assert (tmp_path / "mine.txt").read_text() == "mine\n"
+    wt = repo(tmp_path / "wt", "gen.txt")
+    (wt / "gen.txt").write_text("changed\n")
+    (wt / "new.gen").write_text("new\n")
+    stage(wt, "staged.gen", "staged\n")
+    (wt / "mine.txt").write_text("mine\n")
+    restore(wt, "gen.txt", "*.gen")
+    assert (wt / "gen.txt").read_text() == "a\n"
+    assert not (wt / "new.gen").exists() and not (wt / "staged.gen").exists()
+    assert (wt / "mine.txt").read_text() == "mine\n"
+
+
+def test_restore_writes_reads_a_tracked_name_literally(tmp_path):
+    wt = repo(tmp_path / "wt", "a[b].txt", "ab.txt")
+    (wt / "a[b].txt").write_text("changed\n")
+    (wt / "ab.txt").write_text("their edit\n")
+    _, paths = restore(wt, "a[b].txt")
+    assert paths == ["a[b].txt"]
+    assert (wt / "a[b].txt").read_text() == "a\n"
+    assert (wt / "ab.txt").read_text() == "their edit\n"
+
+
+def test_restore_writes_reads_a_new_name_literally(tmp_path):
+    wt = repo(tmp_path / "wt", "base.txt")
+    stage(wt, "n[x].gen", "one\n")
+    stage(wt, "nx.gen", "two\n")
+    restore(wt, "n[x].gen")
+    assert not (wt / "n[x].gen").exists()
+    assert (wt / "nx.gen").read_text() == "two\n"
+    assert _git(wt, "ls-files").split() == ["base.txt", "nx.gen"]
+
+
+def test_restore_writes_keeps_a_copy_of_all_it_changes(tmp_path):
+    wt = repo(tmp_path / "wt", "mod.gen", "gone.gen", "edited.gen", "back.gen")
+    (wt / "mod.gen").write_bytes(b"\x00modified\r\n")
+    (wt / "gone.gen").unlink()
+    (wt / "new.gen").write_text("new\n")
+    for name in ("edited.gen", "back.gen", "both.gen"):
+        stage(wt, name, "staged\n")
+    (wt / "edited.gen").write_text("later\n")
+    (wt / "back.gen").write_text("a\n")           # the file is HEAD's again, the index is not
+    (wt / "both.gen").write_text("later new\n")   # new, staged, edited again
+    (wt / "link.gen").symlink_to("nowhere")
+    folder, paths = restore(wt, "*.gen")
+    assert sorted(paths) == ["back.gen", "both.gen", "edited.gen", "gone.gen", "link.gen",
+                             "mod.gen", "new.gen"]
+    assert folder.parent == tmp_path / "kept" and folder.name.startswith("JOB-1-")
+    now, staged = folder / "worktree", folder / "staged"
+    assert (now / "mod.gen").read_bytes() == b"\x00modified\r\n"
+    assert (now / "new.gen").read_text() == "new\n"
+    assert (now / "edited.gen").read_text() == "later\n"
+    assert (now / "back.gen").read_text() == "a\n"
+    assert (now / "both.gen").read_text() == "later new\n"
+    assert (now / "link.gen").is_symlink() and os.readlink(now / "link.gen") == "nowhere"
+    assert not (now / "gone.gen").exists()
+    assert sorted(f.name for f in staged.iterdir()) == ["back.gen", "both.gen", "edited.gen"]
+    assert all(f.read_text() == "staged\n" for f in staged.iterdir())
+    assert status(wt) == ""
+
+
+def test_restore_writes_copies_what_stands_in_the_way(tmp_path):
+    wt = repo(tmp_path / "wt", "gen", "d/a.out")
+    (wt / "gen").unlink()                        # a folder where the file belongs
+    (wt / "gen").mkdir()
+    (wt / "gen" / "other").write_text("in the folder\n")
+    (wt / "d" / "a.out").unlink()                # a file where the folder belongs
+    (wt / "d").rmdir()
+    (wt / "d").write_text("in the way\n")
+    folder, _ = restore(wt, "gen", "d/a.out")
+    assert (wt / "gen").read_text() == "a\n" and (wt / "d" / "a.out").read_text() == "a\n"
+    assert (folder / "worktree" / "gen" / "other").read_text() == "in the folder\n"
+    assert (folder / "worktree" / "d").read_text() == "in the way\n"
+
+
+def test_restore_writes_never_reaches_through_a_symlinked_folder(tmp_path):
+    wt = repo(tmp_path / "wt", "d/a.out", "d/b.out")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (wt / "d" / "new.out").write_text("staged\n")
+    _git(wt, "add", "d/new.out")
+    for f in (wt / "d").iterdir():
+        f.unlink()
+    (wt / "d").rmdir()
+    (wt / "d").symlink_to(outside)
+    (outside / "new.out").write_text("not ours\n")
+    folder, paths = restore(wt, "d/**")
+    assert paths == ["d/a.out", "d/b.out", "d/new.out"]
+    assert (outside / "new.out").read_text() == "not ours\n"
+    assert os.readlink(folder / "worktree" / "d") == str(outside)
+    assert (wt / "d" / "a.out").read_text() == "a\n" and (wt / "d" / "b.out").is_file()
+
+
+def test_restore_writes_twice_keeps_the_first_copies(tmp_path):
+    wt = repo(tmp_path / "wt", "gen.txt")
+    (wt / "gen.txt").write_text("first\n")
+    one, _ = restore(wt, "gen.txt")
+    (wt / "gen.txt").write_text("second\n")
+    two, _ = restore(wt, "gen.txt")
+    assert one != two
+    assert (one / "worktree" / "gen.txt").read_text() == "first\n"
+    assert (two / "worktree" / "gen.txt").read_text() == "second\n"
+
+
+@pytest.mark.parametrize("writes", [[], ["other.txt"]])
+def test_restore_writes_with_nothing_to_restore(tmp_path, writes):
+    wt = repo(tmp_path / "wt", "gen.txt")
+    (wt / "gen.txt").write_text("changed\n")
+    assert restore(wt, *writes) is None
+    assert not (tmp_path / "kept").exists() and (wt / "gen.txt").read_text() == "changed\n"
+
+
+@pytest.mark.parametrize("fails", ["worktree", "staged"])
+def test_restore_writes_changes_nothing_when_a_copy_fails(tmp_path, monkeypatch, fails):
+    wt = repo(tmp_path / "wt", "a.gen", "b.gen")
+    (wt / "a.gen").write_text("one\n")
+    stage(wt, "b.gen", "staged\n")
+    (wt / "b.gen").write_text("two\n")
+    before = status(wt)
+    if fails == "worktree":
+        real = shutil.copy2
+
+        def full(src, dst, **kw):
+            if src.name == "b.gen":              # the second file: the first is not restored
+                raise OSError("disk full")
+            return real(src, dst, **kw)
+        monkeypatch.setattr(CL.shutil, "copy2", full)
+    else:
+        real_git = CL.git.git
+
+        def refused(repo_, *args, **kw):
+            if args[0] == "checkout-index":
+                raise CL.GitError(["git", *args], 128, "cannot write")
+            return real_git(repo_, *args, **kw)
+        monkeypatch.setattr(CL.git, "git", refused)
+    with pytest.raises((OSError, CL.GitError)):
+        restore(wt, "*.gen")
+    monkeypatch.undo()
+    assert status(wt) == before
+    assert (wt / "a.gen").read_text() == "one\n" and (wt / "b.gen").read_text() == "two\n"
+
+
+def test_adoption_that_restores_leaves_a_note(box):
+    attach(box)
+    job_id = add_writes(box, "gen.txt")
+    restart(box)
+    wt = CI.Path(box.env.st(box.cid)["repo"]["worktree"])
+    (wt / "gen.txt").write_text("left by the old run\n")
+    attach(box)
+    (folder,) = (S.campaign_dir(box.env.cfg, box.cid) / "restored-writes").iterdir()
+    assert folder.name.startswith(f"{job_id}-")
+    assert (folder / "worktree" / "gen.txt").read_text() == "left by the old run\n"
+    (note,) = [e for e in S.read_ledger(box.env.cfg, box.cid, types={"note"})
+               if "close clean-up" in e.get("text", "")]
+    assert job_id in note["text"] and "gen.txt" in note["text"] and str(folder) in note["text"]
+    assert note["author"] == "queue"
+    finish(box)
+    assert box.env.state(box.cid) == "MERGED", notes(box)
 
 
 def test_adopted_close_heads_its_train(box, monkeypatch):

@@ -152,13 +152,14 @@ def queue_event(ev: dict, names=None) -> Text:
     t.append(etype, style=style)
     t.append(" ")
     t.append(ev.get("campaign") or "-", style="bold")
-    from .worknames import plain_name, resolve
+    from .worknames import one_line, plain_name, resolve
     if found := resolve(names, ev.get("campaign")):
-        t.append(f" ({plain_name(found)})")
+        t.append(one_line(f" ({plain_name(found)})"))
     bits = [(k, v) for k, v in (ev.get("data") or {}).items() if v not in (None, "", [])]
-    for k, v in bits:
-        t.append(" ")
-        _kv(t, k, v)
+    for i, (k, v) in enumerate(bits, 1):
+        t.append(" ")                   # SPEC-0876: a break in a value is shown, not followed;
+        value = str(v) if i < len(bits) else str(v).rstrip()    # the line's own end is trimmed
+        _kv(t, k, one_line(value))
     t.rstrip()
     return t
 

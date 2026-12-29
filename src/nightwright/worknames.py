@@ -20,6 +20,13 @@ SLOT_COLORS = ("#96dee5", "#8296dc", "#efc0a6", "#e7f7aa", "#71c0fb", "#d5a1c8",
 _SEED = {"Meta-Tools": 1, "boardwright": 2, "comfort-assistant": 3, "RatosBar": 4}
 _COLORS_SCHEMA = "nw.projectcolors.v1"
 _NO_VALUE = (None, "", "—", "?", I.NONE, I.UNKNOWN, I.CONFLICT)
+_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"       # what `str.splitlines` breaks on
+_ESCAPES = str.maketrans({c: c.encode("unicode_escape").decode("ascii") for c in _BREAKS})
+
+
+def one_line(text: str) -> str:
+    """SPEC-0876: `text` with every line break written as its backslash escape."""
+    return text.translate(_ESCAPES)
 
 
 def work_name(names: dict, *, stacked: bool = False, fallback: str = "") -> str:

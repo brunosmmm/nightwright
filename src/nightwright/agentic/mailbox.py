@@ -253,7 +253,8 @@ def summary_line(m: dict, names=None) -> str:
     if found := WN.resolve(names, m.get("campaign")):
         camp += f" ({WN.plain_name(found)})"
     re = f" re={m['re']}" if m.get("re") else ""
-    return f"{m['id']} {m['kind']} from={m['from']}{camp}{re}: {m['text']}".replace("\n", " ")
+    line = f"{m['id']} {m['kind']} from={m['from']}{camp}{re}: {m['text']}".replace("\n", " ")
+    return WN.one_line(line)                            # SPEC-0876: the other break characters
 
 
 class Restart(int):

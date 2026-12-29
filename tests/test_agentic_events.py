@@ -15,6 +15,7 @@ from nightwright.agentic import lease as L
 from nightwright.agentic import store
 from nightwright.cli import cli
 from nightwright.agentic import schemas as SC
+from nightwright import render as R
 
 pytestmark = pytest.mark.fast
 
@@ -615,6 +616,90 @@ def test_cli_events_history_and_conduct_status(tmp_path, monkeypatch):
     # SPEC-0863: without --for, --follow is the helper watch, which has no cursor to ack
     r = CliRunner().invoke(cli, ["queue", "events", "--follow", "--ack", "1"])
     assert r.exit_code != 0 and "--for" in r.output
+
+
+@pytest.mark.parametrize("text", [[], ["--text"]])
+def test_cli_events_tail(tmp_path, monkeypatch, text):
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    for cid in ("c-one", "c-two", "c-three"):
+        E.append(cfg, "admitted", campaign=cid)
+
+    def run(*args):
+        r = CliRunner().invoke(cli, ["queue", "events", "--all-projects", *args, *text])
+        assert r.exit_code == 0, r.output
+        if text:
+            return [ln.split()[2] for ln in r.output.splitlines()]
+        payload = json.loads(r.output)
+        assert payload["schema"] == "nw.events.v1"
+        return [e["campaign"] for e in payload["events"]]
+
+    assert run() == ["c-one", "c-two", "c-three"]
+    assert run("--tail", "2") == ["c-two", "c-three"]
+    assert run("--tail", "0") == []
+    r = CliRunner().invoke(cli, ["queue", "events", "--tail", "-1", *text])
+    assert r.exit_code == 2 and "--tail" in r.output
+
+
+def test_cli_events_tail_zero_with_one_campaign_and_without_a_cursor(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    E.append(cfg, "admitted", campaign="c-one")
+    r = CliRunner().invoke(cli, ["queue", "events", "--campaign", "c-one", "--tail", "0"])
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.output) == {"schema": "nw.events.v1", "events": []}
+    r = CliRunner().invoke(cli, ["queue", "events", "--follow", "--tail", "0"])
+    assert r.exit_code == 2 and "--tail and --ack do not apply" in r.output
+
+
+@pytest.mark.parametrize("mode", [[], ["--text"], ["--follow"], ["--ack", "1"],
+                                  ["--follow", "--ack", "1"]])
+def test_cli_events_refuses_campaign_with_for(tmp_path, monkeypatch, mode):
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    ev = E.append(cfg, "admitted", campaign="a")
+    E.cursor_set(cfg, "conductor", 0)
+    E.cursor_note_pending(cfg, "conductor", ev["id"])
+    monkeypatch.setattr(E, "follow", lambda *a, **k: pytest.fail("followed"))
+    r = CliRunner().invoke(cli, ["queue", "events", "--campaign", "a", "--for", "conductor",
+                                 *mode])
+    assert r.exit_code == 2 and "--campaign does not apply with --for" in r.output, r.output
+    assert "nw.events" not in r.output
+    assert E.cursor_get(cfg, "conductor") == 0
+    assert E.cursor_pending(cfg, "conductor") == ev["id"]
+
+
+@pytest.mark.parametrize("sep,shown", [("\n", "\\n"), ("\r\n", "\\r\\n"), ("\u2028", "\\u2028"),
+                                       ("\x0b", "\\x0b"), ("\x0c", "\\x0c"),
+                                       ("\x1c", "\\x1c"), ("\x1d", "\\x1d"),
+                                       ("\x1e", "\\x1e"), ("\x85", "\\x85"),
+                                       ("\r", "\\r"), ("\u2029", "\\u2029")])
+def test_one_event_is_one_text_line(sep, shown):
+    two = f"first{sep}second"
+    names = {"project": f"Meta{sep}Tools", "idea_id": "IDEA-1", "spec_id": "SPEC-1"}
+    base = {"id": 7, "type": "mail", "campaign": "c1"}
+    events = [
+        {**base, "data": {"text": two, "from": "steward:x"}},
+        {**base, "type": "code_changed",
+         "data": {"from_sha": "a", "to_sha": "b", "skills_changed": [two]}},
+        {**base, "type": "conductor_digest",
+         "data": {"first_id": 1, "last_id": 2, "merged": [{"label": two}]}},
+    ]
+    for ev in events:
+        line = E.summary_line(ev, names)
+        assert len(line.splitlines()) == 1 and f"first{shown}second" in line, line
+        assert len(R.queue_event(ev, names).plain.splitlines()) == 1
+    shaped = R.queue_event(events[0], names).plain
+    assert shaped == E.summary_line(events[0], names)
+    assert f"text=first{shown}second" in shaped and f"Meta{shown}Tools" in shaped
+
+
+def test_text_lines_keep_other_text_and_trim_the_end(tmp_path):
+    ev = {"id": 1, "type": "mail", "campaign": None,
+          "data": {"text": "tab\there \\n é\n"}}
+    want = "#1 mail - text=tab\there \\n é"
+    assert E.summary_line(ev) == want
+    assert R.queue_event(ev).plain.expandtabs() == want.expandtabs()
 
 
 def test_lease_not_stale_while_gates_run(tmp_path):
