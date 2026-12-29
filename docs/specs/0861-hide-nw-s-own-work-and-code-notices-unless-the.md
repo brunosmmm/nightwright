@@ -2,7 +2,7 @@
 id: SPEC-0861
 title: "Hide nw's own work and code notices unless the user develops nw"
 short_title: "Hide nw's own work"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -267,6 +267,10 @@ After the fourth gate run: the new `_unlist` helper had been placed between `ide
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC13 — pending — IDEA-2064-20261228-4813 — `nw projects --json` on the owner's main machine lists `Meta-Tools`.
 
 ## Definition of done
 
