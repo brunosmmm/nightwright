@@ -509,7 +509,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) Show how close Claude's usage limits are and when they will be reached — done (pending post-merge: AC9)
   - [x] [SPEC-0899](./specs/0899-read-the-usage-level-cursor-and-pi-report.md) Read the usage level Cursor and Pi report — done
   - [x] [SPEC-0900](./specs/0900-hold-campaign-runs-that-are-not-expected-to-fit.md) Hold campaign runs that are not expected to fit under the limit — done
-  - [ ] [SPEC-0902](./specs/0902-alerts-caused-by-a-usage-limit-are-held-and.md) Alerts caused by a usage limit are held, and routine conductor steps need no model — proposed
+  - [ ] [SPEC-0902](./specs/0902-alerts-caused-by-a-usage-limit-are-held-and.md) Alerts caused by a usage limit are held, and routine conductor steps need no model — accepted
   - [x] [SPEC-0903](./specs/0903-a-system-page-that-shows-what-held-work-up-and.md) A System page that shows what held work up, and when — done
   - [x] [SPEC-0905](./specs/0905-the-start-check-asks-only-for-providers-in-use.md) The start check asks only for the Pi providers in use — done
   - [x] [SPEC-0907](./specs/0907-samples-of-an-idle-worker-box.md) Samples of an idle worker box — done (pending post-merge: AC11)
@@ -550,7 +550,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0902](./specs/0902-alerts-caused-by-a-usage-limit-are-held-and.md) | Alerts caused by a usage limit are held, and routine conductor steps need no model | feature | proposed | — | 2026-12-29 |
+| [SPEC-0902](./specs/0902-alerts-caused-by-a-usage-limit-are-held-and.md) | Alerts caused by a usage limit are held, and routine conductor steps need no model | feature | accepted | — | 2026-12-29 |
 
 ## Done
 

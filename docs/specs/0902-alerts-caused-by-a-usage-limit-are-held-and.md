@@ -2,9 +2,10 @@
 id: SPEC-0902
 title: "Alerts caused by a usage limit are held, and routine conductor steps need no model"
 short_title: "Fewer conductor steps during limits"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2188
 parent: SPEC-0865
 kind: feature
