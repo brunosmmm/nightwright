@@ -2,7 +2,7 @@
 id: SPEC-0980
 title: "The integration job spreads tests evenly and the affected-test selector runs faster"
 short_title: "Faster integration test job"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -218,6 +218,10 @@ remove the option.
 ## Split remainders
 
 - Cut the CPU cost of the integration tests toward 120 s on 24 cpus — measure again after this change and lower the per-test cost of the agentic queue and spec tests (repository and fixture setup, subprocess starts) and the collection time, without dropping or weakening tests (needs: this)
+
+## Post-merge checks
+
+- AC5 — pending — IDEA-2115-20261229-a397 — in `~/.local/share/nightwright/agentic/campaigns/*/gates/*-pytest-integration.json`, take the first three green runs with `resources.request.cpus` 20 whose `cmd` contains `--maxschedchunk=1`, and compare the median `duration_s` with 270. For a run with more than 2,900 passed tests, first multiply its `duration_s` by 2,700 and divide by its passed count. Fewer than three such runs means not happened yet.
 
 ## Definition of done
 
