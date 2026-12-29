@@ -2,10 +2,11 @@
 id: SPEC-0883
 title: "A project session is told when a usage limit starts or ends"
 short_title: "Usage limits reach a project's watch"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2220
 parent: SPEC-0865
 tags: [queue, observability]
