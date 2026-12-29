@@ -281,6 +281,9 @@ No new area is added and nothing moves. The text goes away when the period ends.
 - `uv run pytest -q tests/test_dashboard_assets.py`: 59 passed.
 - `tests/test_dashboard_layout.py` on a worker (GATEJOB-5576): passed.
 - `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py`, `python3 tools/spec_lint.py`: exit 0.
+- After the gate's finding on the conductor-role guard: `uv run pytest -q tests/test_conductor_role.py
+  tests/test_dry_projects.py tests/test_machine_names.py tests/test_speed_caches.py
+  tests/test_queue_suggest_integration.py`: 217 passed.
 - The affected tests and the full suites were left to gating.
 
 All tests named below are in `tests/test_dry_projects.py`.
@@ -296,7 +299,8 @@ All tests named below are in `tests/test_dry_projects.py`.
 - AC9: `test_a_second_dry_period_sends_again`
 - AC10: `test_with_a_listening_steward_the_human_hears_after_the_wait`
 - AC11: `test_after_min_zero_sends_nothing_and_drops_the_periods`, `test_after_min_zero_from_the_start_writes_no_store`
-- AC12: `test_quiet_sets_lists_and_removes_the_mark`, `test_quiet_refusals`, `test_quiet_does_not_change_admission`
+- AC12: `test_quiet_sets_lists_and_removes_the_mark`, `test_quiet_refusals`, `test_quiet_does_not_change_admission`;
+  the conductor-role check: `tests/test_conductor_role.py::test_queue_quiet_is_checked_only_when_it_changes_a_mark`
 - AC13: `test_the_section_holds_only_told_open_periods`, `test_the_queued_panel_head_names_the_idle_projects`
 - AC14: `test_no_model_call_and_nothing_queued`
 - AC15: `test_the_steward_skill_says_what_to_do`
@@ -304,6 +308,9 @@ All tests named below are in `tests/test_dry_projects.py`.
 
 ### As shipped
 
+- `nw queue quiet P` and `--off` are queue writes under the conductor-role guard (SPEC-0888's
+  `GUARDED` list): an agent session that lost the role, or acts as `conductor` without holding it,
+  is refused; a steward is not. The bare listing is not checked.
 - "The runner's log" is the runner journal: kind `dry_failed`, once per process and problem.
 - `nw queue quiet` knows the registered projects and those a campaign or the store already names,
   so a project without a steward address can be marked too. `--off` on an unmarked project says so

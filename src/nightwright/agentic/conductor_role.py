@@ -252,7 +252,7 @@ GUARDED = _paths("""
     order: add file act drop
     projects: add init rename
     queue: abandon add after amend apply-judgement backend conductor-launch decision disk-clean
-    queue: escalate events gates gc install main-dirty-apply merge park prioritize restart
+    queue: escalate events gates gc install main-dirty-apply merge park prioritize quiet restart
     queue: resume run steward-launch stop sweep-prs tick undo-judgement uninstall waive-advisory
     queue conductor-session: add
     queue jobs: bump cancel class hold release requeue top
@@ -350,6 +350,8 @@ def _acting_as(path: str, params: dict, env) -> str | None:
         if (to or "").strip() == "conductor" and _restarted_follower(env, "mailbox:conductor"):
             return None
         return to
+    if path == "queue quiet" and params.get("project") is None:     # SPEC-0901: it only lists
+        return None
     if path == "queue run":
         from .lease import HANDOVER_ENV
         if env.get(HANDOVER_ENV):           # the running runner re-executing itself

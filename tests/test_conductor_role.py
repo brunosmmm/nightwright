@@ -16,6 +16,7 @@ from nightwright.agentic import cli_conduct as CCD
 from nightwright.agentic import cli_mailbox as CM
 from nightwright.agentic import conductor_cost as CC
 from nightwright.agentic import conductor_role as CR
+from nightwright.agentic import dry_projects as DP
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import lease as L
@@ -319,6 +320,28 @@ def test_free_role_behaves_as_before(cfg, session):
     assert run("queue", "prioritize", CID, "1", "--by", "conductor", "--yes").exit_code == 0
     assert run("queue", "events", "--ack", str(ids[-1]), "--for", "conductor").exit_code == 0
     assert not CR.role_path(cfg).exists() and CR.status(cfg, env_of(C)) is None
+
+
+def test_queue_quiet_is_checked_only_when_it_changes_a_mark(cfg, session):
+    """SPEC-0901: the bare listing writes nothing; setting and `--off` are queue writes."""
+    take(cfg, A)
+    take(cfg, B)
+    for sid, extra in ((A, {}), (C, {"NW_MAILBOX_ADDR": "conductor"})):
+        session(sid, **extra)
+        res = run("queue", "quiet")
+        assert res.exit_code == 0, res.output
+        assert refused(run("queue", "quiet", "Demo"))
+        assert not DP.store_path(cfg).exists()
+    session(A, NW_MAILBOX_ADDR="steward:Demo")
+    res = run("queue", "quiet", "Demo")
+    assert res.exit_code == 0, res.output
+    assert DP.load(cfg)["quiet"]["Demo"]["by"] == "steward:Demo"
+    session(A, NW_MAILBOX_ADDR="conductor")
+    assert refused(run("queue", "quiet", "Demo", "--off"))
+    assert set(DP.load(cfg)["quiet"]) == {"Demo"}
+    session(A, NW_MAILBOX_ADDR="steward:Demo")
+    assert run("queue", "quiet", "Demo", "--off").exit_code == 0
+    assert DP.load(cfg)["quiet"] == {}
 
 
 def test_every_command_is_guarded_or_open():
