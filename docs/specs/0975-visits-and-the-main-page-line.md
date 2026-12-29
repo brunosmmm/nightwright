@@ -218,6 +218,10 @@ Chromium tests **ran** (none skipped for a missing browser).
   passed. `tools/test_tiers.py --check` and `tools/spec_lint.py` exit 0.
 - Mutation checks: without the line's height taken from the home layout, or without the redraw
   when the line's height changes, the layout tests fail.
+- After the first gate run: the Node harness inside `tests/test_dashboard_ntfy_page.py` leaves
+  `h-away` out too. Then every `tests/test_dashboard_*.py` except the layout file (run on the
+  worker above; no product code changed since): 1614 passed, 5 skipped. `node --test` of
+  `tests/js/flow_aggregate.test.js`, `ideas.test.js` and `system_page.test.js`: no failure.
 - The affected tests are left to gating.
 
 Criteria:

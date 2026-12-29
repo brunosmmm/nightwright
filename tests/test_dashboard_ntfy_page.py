@@ -19,7 +19,8 @@ const [staticDir, fakedom, opts] = process.argv.slice(2);
 const o = JSON.parse(opts);
 const { Document, Clock } = require(fakedom);
 const APP = require(path.join(staticDir, "app.js"));
-const IDS = [...fs.readFileSync(path.join(staticDir, "index.html"), "utf8").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+const IDS = [...fs.readFileSync(path.join(staticDir, "index.html"), "utf8").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1])
+  .filter((id) => id !== "h-away"); /* SPEC-0975: without it the load reads no story data */
 const settle = () => new Promise((r) => setImmediate(r));
 const doc = new Document(IDS);
 doc.hidden = false;
