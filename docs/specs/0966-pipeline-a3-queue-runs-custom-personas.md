@@ -93,7 +93,8 @@ to the `owns` list of `docs/specs/map/queue.yaml`.
 calls it for a campaign in REVIEWING before planning or adopting, when `state.review_set` is
 missing, is of another loop, or was built from another `reviewers` list. It writes
 
-- `state.review_set = {loop, listed, personas, left_out, note}`,
+- `state.review_set = {loop, listed, personas, left_out, dropped, note}` (`dropped` starts
+  empty, see *Advisory reviewers*),
 - `state.reviewer_names`: every declared reviewer ever selected (accumulated),
 - a ledger event `review.set {loop, personas, left_out, advisory, note}`.
 
@@ -101,14 +102,15 @@ Selection, in the profile's order: a builtin is always in; a declared reviewer w
 in; with `when.paths` it is in if a file of `gitops.changed_files(root, base, head=branch)`
 matches (the matcher of a gate's `paths`); with `when.labels` if a label is among the `tags` of
 the campaign's spec; with both, both must match. If `changed_files` fails, a `when.paths`
-reviewer is selected (its `labels` still apply) and `note` says why. An empty set becomes
-`conformance_reviewer`. A set is kept on re-entry in the same loop, so stored verdicts still
-match it.
+reviewer is selected (its `labels` still apply) and `note` says why. A selected set that holds
+no required reviewer (empty, or advisory only) gets `conformance_reviewer` added as a required
+member, so every review has at least one reviewer that can block; `note` says so. A set is kept
+on re-entry in the same loop, so stored verdicts still match it.
 
-`profiles.reviewers_of(profile, state=None)` returns the current loop's `personas` when `state`
-has a matching set, else the whole listed set. Every caller that has a campaign passes `state`
+`profiles.reviewers_of(profile, state=None)` returns the current loop's `personas` without the
+`dropped` names when `state` has a matching set, else the whole listed set. Every caller that has a campaign passes `state`
 (planning, pending and valid verdicts, cost checks, retries, adoption, chips, waits,
-escalations, the TUI and dashboard rows).
+escalations, the TUI and dashboard rows). Chips still list a dropped reviewer.
 
 `review_set.names(state_or_events)` returns the builtin reviewers plus `state.reviewer_names`
 (or the names in `review.set` events). It replaces the fixed sets and suffix tests listed in
@@ -131,7 +133,10 @@ is left out of the brief, and a finding reported only by advisory reviewers is n
 not blocking; it is listed under `advisory` with its severity and follows the follow-up rules.
 Such findings do not count for divergence. One exception, keeping SPEC-0597: a security
 `major` / `must_fix` blocks whoever reports it. An advisory reviewer that returns no usable
-verdict after its retries is left out of that review with a ledger `note`; it does not park.
+verdict after its retries is added to `state.review_set.dropped` (current loop) with a ledger
+`note`; it does not park. `reviewers_of(profile, state)` leaves dropped names out, so planning,
+collation, triage, retries and adoption no longer wait for it. This applies to the full pass and
+to the held fan-out path (SPEC-0345). A usage-limit cut still uses no retry.
 
 ### Broken declaration
 
@@ -141,6 +146,14 @@ a declared reviewer's run fails because its definition or template cannot be loa
 `build_request` raises a `ValueError` subclass whose message starts `profile: reviewer
 '<name>'`; `_prepare_reviews` marks it a config error for one or several reviewers, so the
 campaign parks `config_invalid` instead of using up review retries.
+
+Reviewers of the same fan-out that were already prepared still run, and their valid verdicts are
+stored before the park, so a resume does not repeat them. Today `_apply_reviews` parks before
+`_store_verdicts`; the order changes for this error. That also holds when the profile no longer
+resolves at the time the siblings are harvested: their runs are recorded, their valid verdicts
+stored, and the park carries the profile error. The park detail is the error itself
+(`profile: reviewer '<name>' …`, without the `project config:` prefix), and like other `profile:`
+errors it is never held as `config_stale`.
 
 ### Cleanup of SPEC-0908's filter
 
@@ -174,14 +187,17 @@ queue runs listed reviewers, and what `required` and `when` do.
       reviewer, also for a declared name not ending in `_reviewer`, and still after its
       declaration is removed.
 - [ ] AC7. `when.paths` and `when.labels` select as designed, both together as AND; a failing
-      `changed_files` selects the `when.paths` reviewer and notes it; an empty set runs
-      `conformance_reviewer`; each review of such a profile writes `review.set`.
+      `changed_files` selects the `when.paths` reviewer and notes it; an empty or advisory-only
+      set also runs `conformance_reviewer`; each review of such a profile writes `review.set`.
 - [ ] AC8. A `required: false` reviewer's `must_fix` (not security) and `fix` verdict do not
       cause a fix loop and are listed as advisory; its security `major` does; two unusable
-      verdicts from it do not park.
+      verdicts from it do not park, in a full pass and in a held fan-out; after it is left out, a
+      pending triage or collation of that review still runs and the reviewer is not started again
+      in that loop.
 - [ ] AC9. Breaking the declaration between runs parks `config_invalid` with a `profile:`
-      detail and starts no run; restoring it resumes. A load failure while preparing the run
-      does the same and counts no review retry.
+      detail and starts no run; restoring it resumes. A load failure while preparing that
+      reviewer's run starts no run for it, keeps the sibling verdicts, parks `config_invalid` with
+      a `profile:` detail and counts no review retry.
 - [ ] AC10. A campaign whose profile lists no declared reviewer writes no `review_set`,
       `reviewer_names` or `review.set`, and runs, triages and shows as before.
 - [ ] AC11. `nw profiles check` no longer says declared reviewers are not run.
@@ -190,14 +206,17 @@ queue runs listed reviewers, and what `required` and `when` do.
 
 - **Automated tests:**
   - `tests/test_agentic_review_set.py` (new, `pytestmark = pytest.mark.fast`): selection and
-    reuse of a set (AC7), `reviewers_of` with and without a set, `persona_settings` for a
+    reuse of a set, empty and advisory-only selections (AC7), `reviewers_of` with and without a
+    set and with a dropped name, `persona_settings` for a
     declared reviewer (AC3), advisory triage and the security exception (AC8), equality of
     triage results between `board_reviewer` and `test_reviewer` (AC2), `names` from state and
     from events including a name not ending in `_reviewer` (AC6).
   - `tests/test_agentic_declared_reviewers_queue_integration.py` (new,
     `pytestmark = pytest.mark.integration`): fake-runner campaigns in a temp repo for AC1 to
     AC5, AC7 to AC10, asserting state, ledger, run requests and queue rows; AC6 on the chip,
-    waits, timeline, flow and TUI-row functions over the resulting ledger.
+    waits, timeline, flow and TUI-row functions over the resulting ledger. AC8 includes a held
+    fan-out and a pending collation after the drop; AC9 uses two reviewers, one of which fails to
+    load while the other runs, once with the profile still resolving at harvest and once not.
   - `tests/test_agentic_declared_reviewers_integration.py` (changed): drop the assertions that
     the queue leaves declared reviewers out; assert AC11.
   - `python3 tools/test_tiers.py --check` exits 0.
