@@ -971,3 +971,11 @@ def test_the_runner_passes_the_persona_runs_in_flight(cfg, monkeypatch):
     report = Q.TickReport()
     Q._system_timeline(cfg, report, pool)
     assert asked[0]["agents"] == 3
+
+
+def test_the_run_loop_gives_the_sample_its_pool(tmp_path, monkeypatch, code_repo):
+    asked = []
+    monkeypatch.setattr(ST, "sync", lambda cfg, sample=None, **kw: asked.append(sample))
+    monkeypatch.setattr(Q.StepPool, "agent_runs", lambda self: 7)
+    Q.run(make_cfg(tmp_path, code_repo.root, tmp_path / "script.json"), once=True)
+    assert [s["agents"] for s in asked if s is not None] == [7]

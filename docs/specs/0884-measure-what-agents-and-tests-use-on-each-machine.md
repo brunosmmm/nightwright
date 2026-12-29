@@ -278,7 +278,8 @@ reads the pressure files but keeps the normal sampling interval, so it also runs
 - AC5: `::test_the_machine_sample_and_its_shares`,
   `::test_under_pressure_the_sample_comes_every_120_seconds`,
   `::test_the_reading_intervals_and_pressure_thresholds`,
-  `test_system_timeline.py::test_the_runner_passes_the_persona_runs_in_flight`
+  `test_system_timeline.py::test_the_runner_passes_the_persona_runs_in_flight`,
+  `test_system_timeline.py::test_the_run_loop_gives_the_sample_its_pool`
 - AC6: `::test_no_subprocess_and_no_listing_of_proc`, `::test_real_monitor_stays_within_its_budget`
 - AC7: `::test_samples_merge_by_age_and_the_old_go`, `::test_the_file_is_capped_oldest_first`,
   `::test_sampling_merges_and_expires_rows_once_an_hour`

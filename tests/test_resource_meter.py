@@ -408,6 +408,7 @@ def test_a_local_gate_records_the_scope_beside_wait4(tmp_path, monkeypatch, proc
     assert used["rss_scope"] == "max_process"
     assert used["max_rss_mb"] < 9000 and used["cpu_s"] < 900
     assert "limit" not in result.resources
+    assert asked[0] == (None, "kill", True)        # no limit, still a scope to read
     row = {"project": "P", "gate": "g", "request": GR.gate_request({}), "slurm_state": None,
            **{k: used[k] for k in ("wall_s", "cpu_s", "max_rss_mb", "rss_scope")}}
     got = GS.summarize([row] * 8)[0]                # what the size suggestions read
@@ -673,13 +674,14 @@ def test_the_kill_row_of_a_run_and_a_gate(cfg, monkeypatch):
     oom_notes.note(cfg, "c", "gate", {"results": [
         {"name": "ok", "log": "gates/001-ok.log", "resources": {"used": {}}},
         {"name": "t", "log": "gates/002-t.log", "infra": "oom", "tail": "x\nout of memory: y"},
-        {"name": "u", "log": "gates/003-u.log", "resources": {"used": {"oom_kills": 3}}}]})
+        {"name": "u", "log": "gates/003-u.log", "worker": "w1",
+         "resources": {"used": {"oom_kills": 3}}}]})
     got = [(r["campaign"], r["project"], r["machine"], r["what"], r["run_id"], r["count"],
             r["message"]) for r in kills(cfg)]
     assert got == [
         ("c", "P", "local", "persona implementer", "001-implementer", 1, "out of memory: self"),
         ("c", "P", "local", "gate t", "002-t.json", 1, "out of memory: y"),
-        ("c", "P", "local", "gate u", "003-u.json", 3, None)]
+        ("c", "P", "w1", "gate u", "003-u.json", 3, None)]
 
 
 def test_a_persona_kill_in_the_ledger_is_journalled(cfg, monkeypatch):
