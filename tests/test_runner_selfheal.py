@@ -56,7 +56,8 @@ def test_apply_error_parks_only_that_campaign_and_closes_its_run(tmp_path, monke
     assert Q._open_runs(cfg, cid) == []          # nothing for a restart to re-adopt
     ends = S.read_ledger(cfg, cid, types=["run.end"])
     assert [e["run_id"] for e in ends] == rec["run_ids"]
-    parked = [e for e in E.sync(cfg) if e["type"] == "parked" and e.get("campaign") == cid]
+    parked = [e for e in E.read_since(cfg, 0, types=["parked"])    # the runner projected it
+              if e.get("campaign") == cid]
     assert parked and parked[-1]["data"]["reason"] == "apply_error"
     # a later runner leaves it parked and does not crash
     def events():    # SPEC-0740: a runner may record a forecast of a parked campaign

@@ -221,6 +221,10 @@ Existing tests changed for the new shape: the liveness cases reset `conductor_ep
 unfollowed timer) instead of the removed `conductor_unresponsive_ping`; the snapshot's conductor
 dict has `absence`; the top-line cases read `stewardText` instead of `stewardDown`.
 
+After the first gate: `tests/test_runner_selfheal.py` read the `parked` event from `E.sync`'s
+return value after `queue run`; the runner now projects it itself, so the test reads the stream
+(`E.read_since`), with the same assertion. The file passes (7 tests).
+
 - AC1: `tests/test_conductor_presence.py::test_the_loop_runs_the_checks_with_no_follower`,
   `::test_the_loop_checks_after_the_tick_also_while_draining`
 - AC2: `::test_the_loop_never_sweeps_pull_requests`,
