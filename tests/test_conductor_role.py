@@ -133,7 +133,8 @@ def test_take_numbers_upward_also_after_the_file_is_removed(cfg, session):
 
     CR.role_path(cfg).unlink()
     assert take(cfg, A)[0]["term"] == 3
-    assert [r["session_id"] for r in CC.sessions(cfg)] == [A, B]
+    assert [(r["session_id"], r["source"]) for r in CC.sessions(cfg)] == [(A, "take"),
+                                                                         (B, "take")]
 
 
 def test_take_locks_the_events_before_the_cursor(cfg, monkeypatch):
@@ -177,6 +178,16 @@ def test_an_unreadable_record_refuses_conductors_until_taken_again(cfg, session,
     assert "cannot be read" in CR.status_line(CR.status(cfg, env_of(A)))
     assert take(cfg, C)[0]["term"] == 2
     CR.check(cfg, env_of(C), "conductor")
+
+
+def test_only_a_followers_claim_survives_a_failed_session_record(cfg, monkeypatch):
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(CC, "record_session", boom)
+    assert CR.take(cfg, env_of(A), only_if_free=True)[1] is True
+    with pytest.raises(OSError, match="disk full"):
+        CR.take(cfg, env_of(B))
 
 
 def test_a_first_claim_never_takes_a_held_role(cfg):
@@ -309,6 +320,16 @@ def test_a_first_follower_claims_the_free_role_once_it_has_the_lock(cfg, session
     assert follow(cfg) == []
     assert CR.read(cfg)["session_id"] == A
     assert events_of(cfg)[-1]["data"]["reason"] == "first follower"
+    assert [(r["session_id"], r["source"]) for r in CC.sessions(cfg)] == [(A, "follower")]
+
+
+def test_a_cursor_session_that_claimed_by_following_was_conductor(cfg, session):
+    session(None, CURSOR_CONVERSATION_ID="cur-1")
+    follow(cfg)
+    assert CR.read(cfg)["runner"] == "cursor"
+    take(cfg, B)
+    with pytest.raises(CR.Refused):
+        CR.check(cfg, {"CURSOR_CONVERSATION_ID": "cur-1"}, "human")
 
 
 @pytest.mark.parametrize("sid", [None, "no-id"])

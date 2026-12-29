@@ -136,7 +136,12 @@ def take(cfg, env, *, reason=None, only_if_free=False) -> tuple[dict, bool]:
             E._append_locked(cfg, EVENT, by="conductor",
                              data={**{k: rec[k] for k in ("term", "session_id", "runner", "host")},
                                    "previous": previous, "reason": reason})
-        CC.record_session(cfg, "conductor", env, source="take", session_id=sid)
+        try:    # here too: the follower's own record knows Claude Code sessions only
+            CC.record_session(cfg, "conductor", env, session_id=sid,
+                              source="follower" if only_if_free else "take")
+        except Exception:
+            if not only_if_free:            # a session record never breaks a follower
+                raise
     return rec, True
 
 

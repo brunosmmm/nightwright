@@ -251,12 +251,19 @@ Built as designed, with these details:
 
 ### Test record (2026-12-29)
 
-Ran `tests/test_conductor_role.py` (36 passed), `tests/test_system_map.py`,
+Ran `tests/test_conductor_role.py` (38 passed), `tests/test_system_map.py`,
 `tests/test_conductor_liveness.py`, `tests/test_conductor_presence.py`,
 `tests/test_conductor_wake.py`, `tests/test_events_follow_reload_e2e.py`,
 `tests/test_agentic_event_scope.py`, `tests/test_agentic_events.py` and the skill, quiet, mailbox,
 restart and runner test files around the change: all passed. `python3 tools/test_tiers.py --check`
 and `python3 tools/spec_lint.py` exit 0. The affected tests were left to gating.
+
+After the first gate, fixed: `conductor-take` printed with `click.echo`; a follower's first claim
+recorded its session as `take`, and failed when the record could not be written. Then ran
+`tests/test_rich_output_guard.py`, `tests/test_agentic_conductor_cost.py`,
+`tests/test_cli_startup.py`, `tests/test_agentic_detach.py`,
+`tests/test_agentic_queue_restart.py`, `tests/test_agentic_reexec.py`, `tests/test_herdr.py` and
+`tests/test_runner_jobs.py` with the files above: all passed.
 
 Names below are in `tests/test_conductor_role.py` unless another file is given.
 

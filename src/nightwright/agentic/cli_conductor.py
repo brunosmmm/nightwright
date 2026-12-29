@@ -374,12 +374,15 @@ def attach(queue_group):
         except (ValueError, E.EventsLocked) as e:
             raise click.ClickException(str(e))
         if not changed:
-            click.echo(f"this session already holds the conductor role (number {rec['term']})")
+            console.print(f"this session already holds the conductor role (number {rec['term']})",
+                          markup=False, highlight=False, soft_wrap=True)
             return
-        click.echo(f"conductor role taken: number {rec['term']}")
+        console.print(f"conductor role taken: number {rec['term']}",
+                      markup=False, highlight=False, soft_wrap=True)
         pid = CR.wait_for_follower(cfg)
         if pid is not None:
-            click.echo(f"the old follower still holds the reader lock: stop pid {pid}")
+            console.print(f"the old follower still holds the reader lock: stop pid {pid}",
+                          markup=False, highlight=False, soft_wrap=True)
 
     @queue_group.command("conductor-brief")
     @click.option("--json", "as_json", is_flag=True, help="emit nw.conductor.brief.v1 JSON")
