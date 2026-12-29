@@ -17,7 +17,6 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from .tmp_space import made_folder
 
 _DEFAULT_TIMEOUT = 300
 _NETWORK_TIMEOUT = 1800
@@ -587,6 +586,7 @@ def _commit_patch(worktree, commit) -> bytes:
 
 
 def _apply_check(worktree, tree, diff, reverse) -> bool:
+    from .tmp_space import made_folder      # lazy: spec_lint loads gitops without orgparse
     with made_folder("git") as tmp:
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
         git(worktree, "read-tree", tree, env=env)

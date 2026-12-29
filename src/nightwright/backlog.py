@@ -15,7 +15,6 @@ from pathlib import Path
 
 import click
 import yaml
-from .agentic.tmp_space import made_folder
 
 REF = "refs/heads/nw-backlog"
 ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -537,6 +536,7 @@ def _write_commit(repo, tip: str | None, path: str, blob: bytes, message: str,
     ``commit-tree`` are the single line with no terminator, so ``%B`` is exactly
     ``backlog: <verb> <id>\\n`` and there is no blank body line.
     """
+    from .agentic.tmp_space import made_folder     # lazy: keeps this module light
     with made_folder("backlog") as td:
         index = Path(td) / "index"
         if tip is None:

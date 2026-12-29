@@ -239,6 +239,10 @@ Ran `uv run pytest -q` on `tests/test_waits.py`, `test_waits_tick_integration.py
 `tools/test_tiers.py --check`, `tools/system_map.py` and `tools/spec_lint.py` exit 0. The affected tests are left to
 the queue's gates. The last three modules changed only because `temp_removed` and `health.temp` are new.
 
+After the first gate run, `gitops.py` and `backlog.py` import `made_folder` inside the function that uses it, so that
+both still load without `orgparse` (the bare `python3` of the spec-lint gate reaches `gitops`). Ran
+`tests/test_spec_lint_epic_children.py` and `tests/test_disk_clean.py`: 70 passed.
+
 - AC1: `tests/test_waits_tick_integration.py::test_queued_rows[temp]`,
   `::test_a_limit_keeps_the_temp_space_wait_and_listings_name_it`,
   `tests/test_waits.py::test_low_temporary_space_is_a_cause_of_its_own`
