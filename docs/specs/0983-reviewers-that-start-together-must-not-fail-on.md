@@ -1,7 +1,7 @@
 ---
 id: SPEC-0983
 title: "Reviewers that start together must not fail on the git index lock"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 source_idea: IDEA-2397
@@ -12,7 +12,8 @@ parent: SPEC-0651
 
 IDEA-2397. The reviewers of a campaign run at the same time and share one worktree. Before a reviewer
 goes to a worker, `remote_personas._header` calls `remote_gates.cut`, which calls `commit_under_test`.
-That runs `git stash create`, and git takes the worktree's `index.lock` for it.
+That runs `git stash create`. Git takes the worktree's `index.lock` for it when a file changed or its
+recorded file times are stale. A clean tree needs no lock.
 
 When two reviewers start within milliseconds, one git call finds the lock held and stops with
 `Unable to create '…/index.lock': File exists`. Nothing tries again. The call raises
@@ -77,18 +78,18 @@ reviewer or of a person, or `nw gate run` in its own process.
 
 ## Acceptance criteria
 
-- [ ] Two snapshots of one worktree that start together never run `git stash create` at the same time,
+- [x] Two snapshots of one worktree that start together never run `git stash create` at the same time,
       and both return the right commit. Snapshots of two worktrees do not wait for each other.
-- [ ] A snapshot that finds `index.lock` held returns the right commit once the lock is released.
-- [ ] A lock that stays gives `RemoteFailure` with stage `bundle` and no cooldown after the bound, and
+- [x] A snapshot that finds `index.lock` held returns the right commit once the lock is released.
+- [x] A lock that stays gives `RemoteFailure` with stage `bundle` and no cooldown after the bound, and
       the lock file is still there.
-- [ ] Any other git error fails at once, without a second try.
-- [ ] The test named in Context is unchanged and passes 24 of 24 single runs on the worker.
+- [x] Any other git error fails at once, without a second try.
+- [x] The test named in Context is unchanged and passes 24 of 24 single runs on the worker.
 
 ## Test plan
 
 - **Automated tests**, in `tests/test_remote_gates.py`. The first three use real git in a linked
-  worktree that is clean, changed, or has only stale file times. They are also run against the code
+  worktree that has a changed file, or only stale file times. They are also run against the code
   without the fix, and must fail there.
   - `test_snapshot_waits_for_a_lock_that_is_released`
   - `test_snapshot_fails_when_the_lock_stays_and_keeps_it`
@@ -99,6 +100,14 @@ reviewer or of a person, or `nw gate run` in its own process.
   after the fix.
 - **Regression guard:** the project selection (`tools/affected_tests.py --guards`) and the remote test
   files that cover `remote_gates.py`, both on the worker.
+
+### Results (2026-12-29)
+
+- 24 single runs on the worker: 8 failed before the fix (GATEJOB-5814), 0 after it (GATEJOB-5820).
+- Project selection: passed (GATEJOB-5821). Eleven remote test files: passed (GATEJOB-5822).
+- Without the retry, the released-lock and staying-lock tests fail. Without the lock in the process,
+  the take-turns test fails. The last two tests pass with and without the fix: they guard what must
+  not change.
 
 ## Clock Log
 
@@ -114,11 +123,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

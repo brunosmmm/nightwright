@@ -22,7 +22,7 @@ from nightwright.agentic import workers as WK
 from remote_support import (INFO, CID, DISK_GUARD_OFF, Remote, World, _DATES, _IDENTITY,  # noqa: F401
                             _cfg, _commit, _gate, _git, _script, no_disk_guard)
 from remote_support import _short_runtime_dir  # noqa: F401  (autouse fixture)
-from waits import join, until
+from waits import WAIT_S, join, until
 
 pytestmark = pytest.mark.remote
 
@@ -304,6 +304,119 @@ def test_commit_under_test_leaves_index_alone(world):
     assert _git(world.repo, "ls-files", "-s") == entries
     assert _git(world.repo, "diff", "--quiet", "HEAD", "--") == ""
     assert _git(world.repo, "stash", "list") == stashes == ""
+
+
+# ---- SPEC-0983: snapshots of one worktree that meet on its index.lock -------------------------
+
+@pytest.fixture(params=["content-dirty", "stat-dirty"])
+def shared_wt(world, request):
+    """A linked worktree, as a campaign has, in each state whose snapshot takes the index lock
+    (for a clean tree `git stash create` stops before it needs the lock)."""
+    wt = world.tmp / "shared-wt"
+    _git(world.repo, "worktree", "add", "-q", "-b", "shared", str(wt))
+    if request.param == "content-dirty":
+        (wt / "a.txt").write_text("changed\n")
+    else:
+        _stat_dirty(wt)
+    return wt
+
+
+def _spy_stash(monkeypatch, after=lambda proc: None):
+    """Real git, with each `stash create` result recorded and passed to `after`."""
+    real, results = subprocess.run, []
+
+    def run(argv, **kw):
+        p = real(argv, **kw)
+        if argv[3:5] == ["stash", "create"]:
+            results.append(p)
+            after(p)
+        return p
+    monkeypatch.setattr(RG.subprocess, "run", run)
+    return results
+
+
+def _hold_index_lock(wt):
+    from nightwright.agentic import gitops
+    lock = gitops.index_lock_path(wt)
+    lock.write_text("another git")
+    return lock
+
+
+def _is_snapshot(world, wt, sha):
+    changed = _git(wt, "show", f"{sha}:a.txt") == "changed"
+    return changed if (wt / "a.txt").read_text() == "changed\n" else sha == world.head
+
+
+def test_snapshot_waits_for_a_lock_that_is_released(world, shared_wt, monkeypatch):
+    lock = _hold_index_lock(shared_wt)
+    # the other git finishes right after the first attempt met its lock
+    results = _spy_stash(monkeypatch, after=lambda p: lock.unlink(missing_ok=True))
+    sha = RG.commit_under_test(shared_wt)
+    assert results[0].returncode != 0 and len(results) == 2, results
+    assert _is_snapshot(world, shared_wt, sha)
+
+
+def test_snapshot_fails_when_the_lock_stays_and_keeps_it(shared_wt, monkeypatch):
+    monkeypatch.setattr(RG, "INDEX_LOCK_WAIT_S", 0.3)
+    lock = _hold_index_lock(shared_wt)
+    results = _spy_stash(monkeypatch)
+    with pytest.raises(RG.RemoteFailure) as e:
+        RG.commit_under_test(shared_wt)
+    assert e.value.stage == "bundle" and e.value.cooldown is False
+    assert "index.lock" in e.value.error
+    assert len(results) > 1                                         # it did try again
+    assert lock.read_text() == "another git"                        # SPEC-0244 owns removal
+
+
+def _two_snapshots(monkeypatch, first, second, meet_s):
+    """Snapshot both worktrees at once: `(shas, overlapped)`. Each `stash create` waits up to
+    `meet_s` for the other one to be inside git too."""
+    real, met, meet = subprocess.run, [], threading.Barrier(2)
+
+    def run(argv, **kw):
+        if argv[3:5] == ["stash", "create"]:
+            try:
+                meet.wait(meet_s)
+                met.append(True)
+            except threading.BrokenBarrierError:
+                pass
+        return real(argv, **kw)
+    monkeypatch.setattr(RG.subprocess, "run", run)
+    shas = {}
+    threads = [threading.Thread(target=lambda i=i, wt=wt: shas.update(
+        {i: RG.commit_under_test(wt)})) for i, wt in enumerate((first, second))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        join(t)
+    return shas, bool(met)
+
+
+def test_two_snapshots_of_one_worktree_take_turns(world, shared_wt, monkeypatch):
+    link = world.tmp / "same-wt"                       # another spelling of the same worktree
+    link.symlink_to(shared_wt)
+    shas, overlapped = _two_snapshots(monkeypatch, shared_wt, link, meet_s=0.5)
+    assert not overlapped
+    assert sorted(shas) == [0, 1]
+    assert all(_is_snapshot(world, shared_wt, sha) for sha in shas.values())
+
+
+def test_snapshots_of_two_worktrees_do_not_wait_for_each_other(world, monkeypatch):
+    other = world.tmp / "other-wt"
+    _git(world.repo, "worktree", "add", "-q", "-b", "other", str(other))
+    shas, overlapped = _two_snapshots(monkeypatch, world.repo, other, meet_s=WAIT_S)
+    assert overlapped and shas == {0: world.head, 1: world.head}
+
+
+@pytest.mark.parametrize("err", [
+    "fatal: Unable to create '/r/.git/index.lock': Permission denied",
+    "fatal: Unable to create '/r/.git/refs/heads/x.lock': File exists", "error: boom"])
+def test_snapshot_does_not_retry_other_errors(monkeypatch, tmp_path, err):
+    calls = _stub_git(monkeypatch, {"stash create": _Proc(128, "", err)})
+    with pytest.raises(RG.RemoteFailure) as e:
+        RG.commit_under_test(tmp_path)
+    assert e.value.stage == "bundle" and err in e.value.error
+    assert len(calls) == 1
 
 
 def test_stat_dirty_tree_runs_remotely(world, remote, spy):

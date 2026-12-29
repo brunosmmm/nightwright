@@ -361,7 +361,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (66/68 done · 6 breakdown open · 1 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (67/68 done · 6 breakdown open · 1 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -429,7 +429,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0897](./specs/0897-a-shared-file-wait-ends-at-the-merge.md) A wait for shared files ends when the other item merges — done
   - [x] [SPEC-0898](./specs/0898-accept-or-reject-proposals-on-the-ideas-page.md) Accept or reject proposals on the Ideas page — done
   - [x] [SPEC-0901](./specs/0901-nobody-is-told-when-one-project-s-queue-runs-dry.md) Tell the steward, then the human, when one project's queue runs dry — done
-  - [ ] [SPEC-0983](./specs/0983-reviewers-that-start-together-must-not-fail-on.md) Reviewers that start together must not fail on the git index lock — accepted
+  - [x] [SPEC-0983](./specs/0983-reviewers-that-start-together-must-not-fail-on.md) Reviewers that start together must not fail on the git index lock — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -559,7 +559,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0983](./specs/0983-reviewers-that-start-together-must-not-fail-on.md) | Reviewers that start together must not fail on the git index lock | feature | accepted | — | 2026-12-29 |
 
 ## Done
 
@@ -1412,6 +1411,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0980](./specs/0980-post-merge-check-ac9-of-spec-0703-failed.md) | The integration job spreads tests evenly and the affected-test selector runs faster | feature | done (pending post-merge: AC5) | — | 2026-12-29 |
 | [SPEC-0981](./specs/0981-review-marshal-lists-a-large-file-once.md) | The review marshal lists a file with many hunks once and gives its answer once | feature | done | — | 2026-12-29 |
 | [SPEC-0982](./specs/0982-memory-kill-with-ordinary-exit-code.md) | A gate memory kill counts whatever the gate's exit code | feature | done | M9: agentic workflow | 2026-12-29 |
+| [SPEC-0983](./specs/0983-reviewers-that-start-together-must-not-fail-on.md) | Reviewers that start together must not fail on the git index lock | feature | done | — | 2026-12-29 |
 
 ## Superseded / rejected
 

@@ -49,6 +49,9 @@ MAX_FILE_BYTES = W.MAX_LOG_BYTES + (1 << 20)   # a gate file's decompressed size
 FINDING_GATE = "remote-eligibility"
 REJECTED_GATE = "worker-rejected"
 _POLL_S = 0.2
+INDEX_LOCK_WAIT_S = 5.0             # SPEC-0983: a snapshot retries a held `index.lock` this long
+INDEX_LOCK_POLL_S = 0.1
+_INDEX_LOCK_HELD = re.compile(r"index\.lock'.*File exists")
 _GATE_FIELDS = tuple(f.name for f in fields(G.GateResult))
 # gate keys the worker never sees (SPEC-0376): a tier-filtered list keeps `reuse_from` on a close
 # gate but not the loop gate it names, which `validate_header` (here and on the worker) refuses
@@ -264,15 +267,45 @@ def _git(cwd, *args, check=True) -> str:
     return p.stdout.strip() if p.returncode == 0 else ""
 
 
+_SNAPSHOT_LOCKS: dict[str, threading.Lock] = {}
+_SNAPSHOT_LOCKS_GUARD = threading.Lock()
+
+
+def _snapshot_lock(worktree) -> threading.Lock:
+    """SPEC-0983: this process's lock for snapshots of `worktree`, one per real path."""
+    with _SNAPSHOT_LOCKS_GUARD:
+        return _SNAPSHOT_LOCKS.setdefault(os.path.realpath(worktree), threading.Lock())
+
+
+def _stash_create(wt: str) -> subprocess.CompletedProcess:
+    """`git stash create`, run again for up to `INDEX_LOCK_WAIT_S` while another git process
+    holds the index lock (SPEC-0983). Returns the last run, failed or not. It never removes the
+    lock: a stale one is `gitops.clear_stale_index_lock`'s. `LC_ALL=C` keeps git's message in
+    English for `_INDEX_LOCK_HELD`."""
+    deadline = time.monotonic() + INDEX_LOCK_WAIT_S
+    while True:
+        p = subprocess.run(["git", "-C", wt, "stash", "create"], capture_output=True, text=True,
+                           env={**os.environ, "LC_ALL": "C"})
+        if (p.returncode == 0 or not _INDEX_LOCK_HELD.search(p.stderr or "")
+                or time.monotonic() >= deadline):
+            return p
+        time.sleep(INDEX_LOCK_POLL_S)
+
+
 def commit_under_test(worktree) -> str:
     """SPEC-0368: the commit the gates run: `git stash create` of a dirty tree, else HEAD.
-    `stash create` exits 1 with no output when stat information is stale but no content
+    SPEC-0983: one snapshot of a worktree at a time, since each takes its `index.lock`."""
+    with _snapshot_lock(worktree):
+        return _snapshot(str(worktree))
+
+
+def _snapshot(wt: str) -> str:
+    """`stash create` exits 1 with no output when stat information is stale but no content
     differs (a touched file, a rebase that rewrote mtimes); that is HEAD only when
     `git diff --quiet HEAD --` agrees (`GIT_OPTIONAL_LOCKS=0`: it never writes the index).
     Anything else is a `bundle`-stage failure without cooldown. The stash stack stays untouched."""
-    wt = str(worktree)
     try:
-        p = subprocess.run(["git", "-C", wt, "stash", "create"], capture_output=True, text=True)
+        p = _stash_create(wt)
     except OSError as e:
         raise RemoteFailure("bundle", f"git stash failed to start: {e}", cooldown=False)
     out, err = (p.stdout or "").strip(), (p.stderr or "").strip()
