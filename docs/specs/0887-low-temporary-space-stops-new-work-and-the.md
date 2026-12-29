@@ -2,9 +2,10 @@
 id: SPEC-0887
 title: "Low temporary space stops new work, and nw says so"
 short_title: "Say when temp space stops work"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2209
 parent: SPEC-0865
 kind: feature
