@@ -206,6 +206,10 @@ After the first gate, a test helper was renamed because its name tripped the pri
 guard. `tests/test_drain_short_close.py` with `tests/test_test_waits.py`: 43 passed. The files with
 `tree_guard` tests, run with `-m tree_guard`: 486 passed.
 
+After the review, tests were added for the side of the `close` step (free slot and exclusive yield)
+and for two holding closes. `tests/test_drain_short_close.py` with `tests/test_test_waits.py`: 51
+passed.
+
 Tests below are in `tests/test_drain_short_close.py`.
 
 - AC1: `::test_a_started_close_merges_before_the_restart` (the loop's gate event has no `tier`).
@@ -222,13 +226,16 @@ Tests below are in `tests/test_drain_short_close.py`.
   `::test_one_free_slot_starts_one_close`.
 - AC6: `::test_a_close_that_may_make_the_restart_later_does_not_start` (one case per reason),
   `::test_a_close_of_the_holders_repository_keeps_its_train_wait`,
-  `::test_a_live_record_of_an_unreadable_campaign_blocks_no_repository`.
+  `::test_a_live_record_of_an_unreadable_campaign_blocks_no_repository`,
+  `::test_the_free_slot_is_looked_for_on_the_side_of_the_close_step`,
+  `::test_the_exclusive_yield_is_that_of_the_side_of_the_close_step`.
 - AC7: `::test_a_docs_only_merge_needs_neither_an_end_nor_a_slot`,
   `::test_a_docs_only_merge_waits_for_a_live_close_record_of_its_repository`,
   `::test_a_docs_only_merge_behind_a_running_close_of_its_repository_waits`.
 - AC8: `::test_started_closes_do_not_move_the_hold_end_and_nothing_starts_after_the_holder`,
   `::test_the_runner_names_the_end_and_execs_after_the_started_close`,
-  `::test_a_started_close_attached_to_a_remote_job_is_detached_for_the_exec`.
+  `::test_a_started_close_attached_to_a_remote_job_is_detached_for_the_exec`,
+  `::test_the_hold_end_is_the_latest_known_end_of_the_holding_closes`.
 - AC9: `::test_no_close_starts_without_a_holding_close_or_a_detachable_runner`.
 
 ## Rollout / migration

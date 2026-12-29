@@ -281,6 +281,67 @@ def test_a_close_that_may_make_the_restart_later_does_not_start(short, monkeypat
     assert short.started_in_drain() == []
 
 
+def _sides(short, monkeypatch, close, gate):
+    """Predict `close` for a close step and `gate` for a gate step, as `close_on_worker` off does."""
+    monkeypatch.setattr(Q, "_gate_side", lambda ctx, st, kind, pcfg=None:
+                        {"close": close, "gate": gate}[kind])
+
+
+@pytest.mark.parametrize("close,gate,full,starts", [
+    ("local", "remote", "local", False),
+    ("remote", "local", "remote", False),
+    ("local", "remote", "remote", True),
+    ("remote", "local", "local", True),
+])
+def test_the_free_slot_is_looked_for_on_the_side_of_the_close_step(short, monkeypatch, close,
+                                                                   gate, full, starts):
+    _sides(short, monkeypatch, close, gate)
+    box = 1 if full == "remote" else 4
+    monkeypatch.setattr(Q.workers, "gate_pools",
+                        lambda cfg, now=None: [(Q.workers.LOCAL, 4), ("box", box)])
+    short.cfg["agentic"]["gates"]["slots"] = 1 if full == "local" else 4
+    real = gate_slots.occupancy
+    rows = [{"campaign": "other"}] if full == "remote" else []
+    monkeypatch.setattr(gate_slots, "occupancy", lambda cfg: {
+        **real(cfg), "workers": {"box": {"slots": box, "held": rows}}})
+    short.hold(1000)
+    short.close_of("C-short", "short", 10)
+    local = gate_slots.acquire(short.cfg, "other") if full == "local" \
+        else contextlib.nullcontext()
+    with local:
+        assert short.tick() == (["C-short"] if starts else [])
+    assert short.report.restart_deferred == ([] if starts else ["C-short"])
+    assert short.waited("C-short") == ([] if starts else [("runner_restart", "draining")])
+    assert len(short.started_in_drain()) == int(starts)
+
+
+@pytest.mark.parametrize("close,gate,starts", [("local", "remote", False),
+                                               ("remote", "local", True)])
+def test_the_exclusive_yield_is_that_of_the_side_of_the_close_step(short, monkeypatch, close,
+                                                                   gate, starts):
+    _sides(short, monkeypatch, close, gate)
+    monkeypatch.setattr(Q.workers, "gate_pools",
+                        lambda cfg, now=None: [(Q.workers.LOCAL, 4), ("box", 4)])
+    short.hold(1000)
+    monkeypatch.setattr(Q, "_exclusive_held", lambda ctx, pool, busy, side="local":
+                        ["C-x"] if side == "local" else [])     # after the holder started
+    short.close_of("C-short", "short", 10)
+    assert short.tick() == (["C-short"] if starts else [])
+    assert len(short.started_in_drain()) == int(starts)
+
+
+@pytest.mark.parametrize("other", [2000, None])
+def test_the_hold_end_is_the_latest_known_end_of_the_holding_closes(short, other):
+    short.close_of("C-hold", "holder", 1000)
+    short.close_of("C-hold2", "holder2", other)
+    assert short.tick(draining=False) == ["C-hold", "C-hold2"]
+    short.pool.mark_restart_set()
+    short.close_of("C-short", "short", 1500 if other else 10)    # 1500: after the earlier end
+    assert short.tick() == ["C-short"]
+    latest = "C-hold2" if other else "C-hold"
+    assert short.started_in_drain()[0]["hold_until"] == _row_end(short, latest)
+
+
 def test_a_close_of_the_holders_repository_keeps_its_train_wait(short):
     short.hold(1000)
     short.close_of("C-same", "short", 10)
