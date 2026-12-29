@@ -2,6 +2,7 @@
 
 import json
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -787,3 +788,19 @@ def test_an_outdated_idea_counts_as_unclear(tmp_path):
     doc = S.view(cfg)
     assert doc["counts"]["unclear"] == 1 and IC.load(cfg)["offers"][iid]["verdict"] == "outdated"
     assert ", outdated; not changed" in log(cfg, iid)
+
+
+def test_undo_completes_closed_ideas_and_keep_open_ones(tmp_path):
+    repo, cfg = env(tmp_path)
+    spec(repo, "0003", status="done")
+    closed, still_open = idea(cfg, "built"), idea(cfg, "not yet")
+    checked(cfg, repo, closed)
+
+    def offered(name, typed=""):
+        command = care_group.commands[name]
+        ctx = click.Context(command, obj=cfg)
+        return [item.value for item in command.params[0].shell_complete(ctx, typed)]
+
+    assert offered("undo") == [closed]
+    assert offered("undo", "IDEA-999") == []
+    assert offered("keep") == [still_open]

@@ -391,7 +391,8 @@ No shown text calls a machine by a device type or "local"
 
 `uv run pytest -q` on `tests/test_idea_care.py` and the existing test files named above: all pass.
 `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests
-and the other tiers were left to gating. All names below are in `tests/test_idea_care.py`.
+and the other tiers were left to gating. `tests/test_completion.py` passes: the new command's
+parameters complete in the shell. All names below are in `tests/test_idea_care.py`.
 
 - AC1: `test_marks_from_a_newly_done_spec`
 - AC2: `test_generated_ideas_closed_by_rule`, `test_no_line_leaves_a_check_idea_and_the_tick_is_throttled`
@@ -409,7 +410,8 @@ and the other tiers were left to gating. All names below are in `tests/test_idea
   `test_only_the_queues_own_abandon_records`, `test_one_of_two_ideas_with_the_same_id_is_recorded`
 - AC8: `test_marks_from_a_newly_done_spec`, `test_clear_proof_closes`, `test_list_undo_keep`,
   `test_unchanged_check_and_text_changed_during_a_check`
-- AC9: `test_list_undo_keep`, `test_the_command_is_registered`
+- AC9: `test_list_undo_keep`, `test_the_command_is_registered`,
+  `test_undo_completes_closed_ideas_and_keep_open_ones`
 - AC10: `test_list_undo_keep`, `test_reopened_by_another_route_is_never_closed_again`,
   `test_other_reopen_routes_keep_the_idea`
 - AC11: `test_close_records_who_decided`
@@ -430,6 +432,8 @@ Built to Design, with these choices and differences:
 - `postmerge-settled` closes as `RESEARCHED` (like `postmerge-passed`), `leftovers-settled` as
   `DROPPED`.
 - A `deferred: IDEA-N` split remainder line names an idea too (§6.5).
+- In the shell, `care undo` completes the ideas on nw's closed list and `care keep` the open
+  ideas; `--decided-by` is free text.
 - `explore.append_log` also takes the entry itself (`task`), for ideas that share an `:ID:`;
   `explore.close_idea` also takes `trailer`, the two lines of a close at a person's word.
 - Existing tests changed: the close reason now starts `Closed by nw on <date>:`

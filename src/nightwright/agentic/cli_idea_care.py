@@ -6,9 +6,12 @@ import json
 
 import click
 
+from .. import completion as C
+
 
 @click.group("care", invoke_without_command=True)
-@click.option("--project", "-p", default=None, help="only this project's ideas")
+@click.option("--project", "-p", default=None, shell_complete=C.complete_project,
+              help="only this project's ideas")
 @click.option("--json", "as_json", is_flag=True, help="machine-readable output")
 @click.pass_context
 def care_group(ctx, project, as_json):
@@ -38,7 +41,7 @@ def care_group(ctx, project, as_json):
 
 
 @care_group.command("undo")
-@click.argument("idea_id")
+@click.argument("idea_id", shell_complete=C.complete_nw_closed_id)
 @click.option("--decided-by", default=None, help="who decided, when someone else carries it out")
 @click.pass_obj
 def undo_cmd(cfg, idea_id, decided_by):
@@ -52,7 +55,7 @@ def undo_cmd(cfg, idea_id, decided_by):
 
 
 @care_group.command("keep")
-@click.argument("idea_id")
+@click.argument("idea_id", shell_complete=C.complete_idea_id)
 @click.option("--decided-by", default=None, help="who decided, when someone else carries it out")
 @click.pass_obj
 def keep_cmd(cfg, idea_id, decided_by):
