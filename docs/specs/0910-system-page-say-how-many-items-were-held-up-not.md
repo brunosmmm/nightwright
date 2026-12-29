@@ -95,7 +95,10 @@ every reason except "Waiting for another item", inside the window.
 ### Main page (`static/home.js`)
 
 "held up N%" on the status line is a ratio with no hours and stays. In "Where the time went today" the
-period is `until - day_start` of `waits_today`, at least 60 seconds. For each project:
+period runs from `waits_today.day_start` to the later of `waits_today.until` and the page's server clock
+(`serverNow` in `app.js`, handed to `home.js`), cut to the whole minute, at least 60 seconds, and is
+worked out when the panel is drawn. `until` alone is not used: an unchanged document answers 304, so the
+browser's `until` can be hours old. For each project:
 
 - **Working** and **Waiting** read `itemsWords(…)`, or `none` when zero.
 - Each cause row reads its share of the project's waiting, with `shares` over the rows `waitCauses`
@@ -118,11 +121,11 @@ Bar widths, rows and colors stay. "Time so far" on a card is one item's time: it
 
 ## Acceptance criteria
 
-- [ ] With 101 hours of held-up time in 24 hours, 36 hours of it for a free slot and no other reason
-      larger, the headline reads "About 4 items were held up at any time in the last 24 hours. Main
-      reason: no free slot (36%)".
-- [ ] Below an average of one the headline starts "Less than one item was held up at any time in", and
-      at an average that rounds to one it reads "About 1 item was held up"; the 6 hour and 2 day periods
+- [ ] With 101 hours of held-up time in 24 hours, split as 36 h for a free slot, 35 h 21 min for the
+      Claude usage limit and 29 h 39 min for another merge, the headline reads "About 4 items were held
+      up at any time in the last 24 hours. Main reason: no free slot (36%)".
+- [ ] Below an average of one (0.7 included) the headline starts "Less than one item was held up at any
+      time in"; from 1 up to below 1.5 it reads "About 1 item was held up"; the 6 hour and 2 day periods
       divide by their own length.
 - [ ] The reason list has no line "Time added up over all items", shows percents that add up to 100
       (three equal reasons read 34%, 33%, 33%), `under 1%` for a share below one and `none` for a reason
@@ -132,20 +135,22 @@ Bar widths, rows and colors stay. "Time so far" on a card is one item's time: it
 - [ ] The heading of an opened reason, bar or mark list counts items and shows no summed time; each row
       keeps its item's time.
 - [ ] "Where the time went today" shows Working, Waiting and the turn line as average numbers of items
-      over the time since the start of the day, and the causes as percents adding up to 100, with no
-      duration in the panel.
+      over the time since the start of the day (up to the server clock, also when the document's `until`
+      is hours old), and the causes as percents adding up to 100, with no duration in the panel.
 - [ ] "held up N%", "Time so far", the chart and its tooltips and the lanes read as before.
 
 ## Test plan
 
 - **Automated tests:**
   - `tests/js/system_page.test.js`, run by `tests/test_dashboard_system_page.py`: update the headline,
-    period and list assertions; add cases for the 101 hour example, under one, exactly one, each
+    period and list assertions; add cases for the 101 hour example, under one (0.7), exactly one, each
     period's divisor, shares adding to 100 (equal thirds, a share under 1%), the dependency row in both
     toggle states and with no dependency, and the headings of the three opened lists.
   - `tests/js/page_logic.test.js`, run by `tests/test_dashboard_page_logic.py`: update the SPEC-0794
-    hover test; assert the average numbers from `day_start` and `until`, cause shares adding to 100, the
-    turn line, `none` for zero, the SPEC-0872 limit label still shown and "Time so far" unchanged.
+    hover test; assert the average numbers over the time from `day_start`, cause shares adding to 100,
+    the turn line, `none` for zero, the SPEC-0872 limit label still shown and "Time so far" unchanged;
+    add the case that a document whose `until` is hours behind the server clock divides by the time up
+    to the server clock.
   - Both Python files already carry their tier marker; no new test file.
 - **Manual verification:** None.
 - **Regression guard:** the two files above; the project's gates pass.
