@@ -54,11 +54,13 @@ pictures:
       - {name: Queue, mark: changed, says: Has the advice recomputed at most hourly}
       - {name: Setting advice, mark: new, says: Compares waiting with what was left, file: tuning.py}
       - {name: History, says: "Holds waits, full slots, limits and use"}
+      - {name: Tests, says: "Holds the workers and their test slots"}
       - {name: Dashboard, mark: changed, says: "Shows advice by the slots; a tap applies it"}
       - {name: Command line and terminal app, mark: changed, says: "Shows, applies and undoes advice"}
     links:
       - [Queue, Setting advice, recomputes]
       - [Setting advice, History, reads]
+      - [Setting advice, Tests, reads and sets slots]
       - [Dashboard, Setting advice, reads and applies]
       - [Command line and terminal app, Setting advice, reads and applies]
 ```
@@ -80,6 +82,10 @@ pictures:
 recorded at the current value counts: `slots` periods of the timeline whose `limit` equals it (with the machine
 samples inside them), and runs whose `resources.limit.ram_mb` equals the current memory limit.
 
+For `agent_slots` and `test_slots`, slot waiting, time held by a usage limit or usage hold, bad events, kills,
+low-disk and low-temporary-space periods and pressure samples are all counted only inside `slots` periods of
+that pool whose `limit` equals the current value.
+
 | setting | minimum before any advice |
 |---|---|
 | `agent_slots` | machine samples on 5 different days, and 20 hours with at least one agent running |
@@ -95,6 +101,11 @@ cost, outcome), gate facts from the item's gate results (`resources`, outcome). 
 `resources.used.scope_peak_mb` for a local gate and `max_rss_mb` otherwise; an agent slot is sized by persona
 runs and a test slot by gate runs on that machine. Each is read once; the few numbers needed are kept in the
 store by run id and dropped after 30 days.
+
+A run has a memory kill when `resources.oom` is set or `resources.used.oom_kills` is above 0 (for a gate also
+`infra: oom`). It is a kill at the run's own limit when the message says `killed at the local memory limit`,
+or, when the message names no cause, the run has `resources.limit.ram_mb` and its peak is at least 95 percent
+of it. Every other memory kill is machine-ran-out.
 
 ### Rules
 
@@ -130,10 +141,15 @@ Rules are tried in this order; the first that holds wins for a setting.
 Otherwise the setting reads `no change` with the reason.
 
 A recommendation carries `id`, `setting`, `machine`, `from`, `to`, `evidence` (window, items that waited,
-hours, lowest free memory, cpu, pressure, kill and stall counts), `gain` and `baseline`. The gain is stated per
-week: for one more slot, the slot waiting (with one more slot, one waiting item fewer during that time); for
-fewer slots and both memory changes, the number of bad events or limit kills. Text says how many items were
-held up and for how long, never hours added up over items (SPEC-0910).
+hours, lowest free memory, cpu, pressure, kill and stall counts), `baseline` and `gain` (the promised
+reduction). The baseline is the measured quantity per week: its total over the counted days, divided by those
+days, times 7. A counted day is a day of the window with data at the current value (a machine sample inside a
+counted `slots` period; for `run_memory`, a measured run). For one more slot the quantity is slot waiting, and
+the promised reduction is the part of the baseline in which exactly one item waited (with one more slot it
+would not have waited). For fewer slots and both memory changes the quantity is the number of bad events or
+limit kills, and the promised reduction is the whole baseline. A promised reduction of 0 is stated as such in
+the recommendation. Text says how many items were held up and for how long, never hours added up over items
+(SPEC-0910).
 
 ### Store, apply, undo
 
@@ -144,14 +160,17 @@ days are dropped. `data_usage.py` counts the file.
 
 `agentic/tuning_store.py`:
 - **apply** refuses unless the record is `open` and the setting still has `from`. It writes `to`, and records
-  `by`, `at` and the previous stored value (or that the key was absent).
+  `by`, `at`, the previous stored value (or that the key was absent) and the parent mappings it created.
 - **undo** refuses unless the record is `applied` and the setting still has `to`. It restores the previous
-  value, or removes the key.
+  value, or removes the key and the created parents that are then empty.
 - A worker's slots are written through the same function `nw workers set` uses.
 
 `agentic/config_edit.py` changes one key of `config.yaml` and keeps every other byte, comments included. It
-parses the result and writes it (atomically, through a symlink to its target, keeping the mode) only if the
-document differs from the old one in that key alone. Otherwise it refuses and prints the line to edit by hand.
+may add the key together with any missing parent mappings (`agentic.profiles` is usually absent). It writes
+only if the parsed document differs from the old one in that leaf and the parents created for it, and the
+record keeps which parents were created. Undo removes the leaf and those parents when they are then empty.
+The write is atomic, goes through a symlink to its target and keeps the mode. Otherwise it refuses and prints
+the line to edit by hand.
 The config reload (SPEC-0226, SPEC-0871) picks the change up; no restart is needed.
 
 No runner step, tick or agent prompt calls apply.
@@ -159,10 +178,11 @@ No runner step, tick or agent prompt calls apply.
 ### Later check
 
 From 7 days after an apply, once the minimum above is met at the new value, the recompute measures the same
-quantity as the gain over the days since the apply, per week. The result is `held` (at least half the promised
-reduction), `not held` (less), or `void` (the setting changed again first). Without the minimum it reads
-`not enough data`, and after 28 days that becomes final. The record keeps the promised and measured numbers.
-`not held` is shown with the undo action.
+quantity as the baseline, per week, over the counted days since the apply. `held` means the measured value fell
+below the baseline by at least half the promised reduction (`baseline - measured >= gain / 2`); `not held`
+means it did not; `void` means the setting changed again first. Without the minimum, or when the promised
+reduction is 0, it reads `not enough data`, and after 28 days that becomes final. The record keeps `baseline`,
+`gain` and `measured`. `not held` is shown with the undo action.
 
 ### Commands and dashboard
 
@@ -181,7 +201,8 @@ reduction), `not held` (less), or `void` (the setting changed again first). With
 ### Map changes
 
 - `Setting advice`: Advises on slot and memory settings from measured use (new part, in `Queue`, owns
-  `src/nightwright/agentic/tuning*.py` and `src/nightwright/agentic/config_edit.py`; uses `History`: reads).
+  `src/nightwright/agentic/tuning*.py` and `src/nightwright/agentic/config_edit.py`; uses `History`: reads;
+  uses `Tests`: reads and sets slots).
   `Queue`, `Dashboard` and `Command line and terminal app` gain a `uses` of it.
 - `_records.yaml` is at its limit of 24 records, so `Work suggestion` is renamed `Suggestion` (its links too)
   and covers both: fields `verdict and evidence`, `setting advised and its promised gain`,
@@ -206,14 +227,16 @@ reduction), `not held` (less), or `void` (the setting changed again first). With
 - [ ] AC4: Repeated machine-ran-out kills or stalls under pressure give one fewer slot, never below 1.
 - [ ] AC5: Test slots are judged per machine, local and worker, and an unmeasured machine says so.
 - [ ] AC6: Runs killed at their own limit give a higher memory limit within the cap; a machine that ran out
-      with room below the limit gives a lower one.
+      with room below the limit gives a lower one. Every recorded kill shape, with or without a message, is
+      classified as one or the other.
 - [ ] AC7: Every recommendation names its evidence and its expected gain per week, with items and hours and no
       hours added up over items.
 - [ ] AC8: Computing, the runner and reading the dashboard never write a setting. Apply writes exactly the one
-      value and keeps every other byte of `config.yaml`; undo restores the previous value or removes the key;
-      both refuse when the value changed meanwhile.
-- [ ] AC9: The later check reports `held`, `not held`, `void` or `not enough data` with promised and measured
-      numbers.
+      value, adding any missing parent mappings, and keeps every other byte of `config.yaml`; undo restores
+      the previous value, or removes the key and the parents apply created; both refuse when the value changed
+      meanwhile.
+- [ ] AC9: The later check reports `held`, `not held`, `void` or `not enough data` with the baseline, promised
+      reduction and measured numbers, by the formula in Design.
 - [ ] AC10: `nw system suggest` and the home page's slot area show the same records, and the dashboard's Apply,
       Dismiss and Undo do what the commands do and reject an unauthenticated request.
 - [ ] AC11: A dismissed recommendation does not return for 14 days; a failing recompute does not fail the tick.
@@ -222,10 +245,14 @@ reduction), `not held` (less), or `void` (the setting changed again first). With
 
 - **Automated tests:**
   - `tests/test_tuning.py` (`pytestmark = pytest.mark.fast`): the rules on built facts, for AC1 to AC7,
-    including a day held up mainly by a usage limit; the later check (AC9); the dismissal quiet (AC11).
+    including a day held up mainly by a usage limit; waits, limit holds and stalls recorded at another slot
+    value not counting (AC1); every memory kill shape of Data and minimum, including an agent run with
+    `oom_kills` and no message (AC4, AC6); the baseline and promised reduction (AC7); the later check (AC9);
+    the dismissal quiet (AC11).
   - `tests/test_tuning_store.py` (`pytestmark = pytest.mark.fast`): facts collected from a fixture timeline,
     sample files and run records; apply, undo and refusals on a commented, symlinked `config.yaml` and on
-    `workers.json`; an unchanged config after computing (AC8); a recompute that raises leaves the tick running.
+    `workers.json`; apply and undo on a config with no `profiles` section and on one with no `agentic` section;
+    an unchanged config after computing (AC8); a recompute that raises leaves the tick running.
   - `tests/test_tuning_cli.py` (`pytestmark = pytest.mark.fast`): `nw system suggest` text and `--json`,
     `apply`, `undo`, `dismiss` (AC8, AC10).
   - `tests/test_dashboard_tuning.py` (`pytestmark = pytest.mark.fast`): the snapshot's `tuning` section, the
