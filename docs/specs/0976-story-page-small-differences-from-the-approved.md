@@ -153,6 +153,9 @@ state after a second refusal are unchanged.
   With only the `z-index` of `.st-ph` removed, `test_close_item_rows_and_the_sticky_headline` failed at both
   sizes (GATEJOB-5734); the line was restored.
 - `python3 tools/test_tiers.py --check`: exit 0. The affected tests were left to gating.
+- After the first gate run, `tests/test_system_map.py`'s copy of the record list got the new `System period`
+  field. `uv run pytest -q tests/test_system_map.py tests/test_stories.py tests/test_story_facts.py
+  tests/test_system_timeline.py`: 387 passed; `python3 tools/system_map.py`: OK.
 - By criterion (`layout` = `tests/test_dashboard_layout.py`, `stories` = `tests/test_stories.py`,
   `facts` = `tests/test_story_facts.py`, `timeline` = `tests/test_system_timeline.py`):
   - AC1: layout::test_close_item_rows_and_the_sticky_headline
