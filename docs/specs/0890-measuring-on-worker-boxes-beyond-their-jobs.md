@@ -2,7 +2,7 @@
 id: SPEC-0890
 title: "Measure worker boxes and the runs on a worker without Slurm"
 short_title: "Measure worker boxes"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -288,6 +288,11 @@ enables lingering, which `nw workers check` points out.
 ## Split remainders
 
 - Samples of an idle worker box — machine samples of a worker box while no nw job runs on it, such as load from other users of the box; this spec samples a worker only during its jobs. (needs: this)
+
+## Post-merge checks
+
+- AC12 — pending — IDEA-2235-20261229-7133 — `nw system timeline --since <update time> --json` has `workers.<name>.rows` above 0 and `workers.<name>.monitor.share` under 0.001. No data until a job of at least a minute has run on an updated worker.
+- AC13 — pending — IDEA-2235-20261229-7133 — a gate record of `nw campaign export --stdout` run on a worker whose `nw worker info --json` says `metering: scope` has `resources.used.scope_peak_mb`. No data until such a worker has run a gate.
 
 ## Definition of done
 
