@@ -317,14 +317,14 @@ def seed_artifacts(tmp_path: Path, now=None) -> dict:
 
 # ---- SPEC-0403: the decisions inbox fixture ----------------------------------------------
 
-I_DEC = "SPEC-0911-20261103-aaaa"        # PARKED human_decision, ESC-0001 with a review
-I_PEND = "SPEC-0912-20261103-bbbb"       # park requested only, ESC-0002
-I_RUN = "SPEC-0913-20261103-cccc"        # IMPLEMENTING, ESC-0003
-I_BAD = "SPEC-0915-20261103-eeee"        # corrupt state.json, ESC-0005
-I_DIRTY = "SPEC-0916-20261103-ffff"      # main_dirty, repo.root set
-I_OFF = "SPEC-0917-20261103-a1a1"        # main_not_on_base, no repo.root
-I_ANS = "SPEC-0918-20261103-b2b2"        # human_decision, latest escalation answered
-I_WD = "SPEC-0919-20261103-c3c3"         # human_decision, latest escalation withdrawn
+I_DEC = "SPEC-9911-20261103-aaaa"        # PARKED human_decision, ESC-0001 with a review
+I_PEND = "SPEC-9912-20261103-bbbb"       # park requested only, ESC-0002
+I_RUN = "SPEC-9913-20261103-cccc"        # IMPLEMENTING, ESC-0003
+I_BAD = "SPEC-9915-20261103-eeee"        # corrupt state.json, ESC-0005
+I_DIRTY = "SPEC-9916-20261103-ffff"      # main_dirty, repo.root set
+I_OFF = "SPEC-9917-20261103-a1a1"        # main_not_on_base, no repo.root
+I_ANS = "SPEC-9918-20261103-b2b2"        # human_decision, latest escalation answered
+I_WD = "SPEC-9919-20261103-c3c3"         # human_decision, latest escalation withdrawn
 DIRTY_ROOT = "/srv/repos/meta-tools"
 DEC_QUESTION = "Waive the review?\nThe loop is exhausted.\nTwo findings remain."
 

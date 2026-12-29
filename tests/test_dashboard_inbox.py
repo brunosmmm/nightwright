@@ -50,7 +50,7 @@ def test_entries_are_the_open_records_in_created_order_with_every_field(fx, inbo
     assert e["options"] == [{"n": 1, "label": "Waive and resume"}, {"n": 2, "label": "Abandon"}]
     assert e["recommendation"] == 1 and e["facts"] == ["loops: 3", "cost: $4.10"]
     assert (e["campaign"], e["spec_id"], e["project"], e["by"]) == (
-        I_DEC, "SPEC-0911", "Meta-Tools", "conductor")
+        I_DEC, "SPEC-9911", "Meta-Tools", "conductor")
     assert e["park"] == {"reason": "human_decision", "escalated_from": "loop_exhausted",
                          "resume_to": "IMPLEMENTING",
                          "parked_at": S.read_state(fx["cfg"], I_DEC)["park"]["since"],

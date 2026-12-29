@@ -42,6 +42,10 @@ report on. One odd report costs little: the next one that names the limit brings
 - `records` skips such a record; the view, the queue list and the hold all read through it.
 - `agentic/system_timeline.py`: the open usage record ends at `gone_at`.
 
+The inbox fixture of the dashboard tests used campaign ids SPEC-0911 to SPEC-0919. This spec is the first real one of
+them, which put its idea and links into one side of `test_inbox_fixture_text_and_json_forms`. The fixture now uses
+SPEC-9911 to SPEC-9919.
+
 ## Alternatives considered
 
 - **Delete the record** - a run from before the reset that is read later would bring 97 percent back.

@@ -157,11 +157,11 @@ def test_inbox_fixture_text_and_json_forms(tmp_path):
     r = run_nw(fx)
     assert r.returncode == 0, r.stderr                 # with ESC-0005's corrupt state present
     lines = r.stdout.splitlines()
-    assert "ESC-0001 SPEC-0911-20261103-aaaa Waive the review? [choose/text/override]" in lines
-    assert "ESC-0002 SPEC-0912-20261103-bbbb Pending one? (not parked yet)" in lines
-    assert "ESC-0003 SPEC-0913-20261103-cccc Running one? (campaign is IMPLEMENTING)" in lines
+    assert "ESC-0001 SPEC-9911-20261103-aaaa Waive the review? [choose/text/override]" in lines
+    assert "ESC-0002 SPEC-9912-20261103-bbbb Pending one? (not parked yet)" in lines
+    assert "ESC-0003 SPEC-9913-20261103-cccc Running one? (campaign is IMPLEMENTING)" in lines
     assert "ESC-0004 - Campaign-less one? [text]" in lines
-    assert any(ln.startswith("ESC-0005 SPEC-0915-20261103-eeee Corrupt one? (error: "
+    assert any(ln.startswith("ESC-0005 SPEC-9915-20261103-eeee Corrupt one? (error: "
                              "JSONDecodeError: ") for ln in lines)
     assert not any(ln.startswith(f"{I_DIRTY} ") for ln in lines)   # SPEC-0547: conductor-owned
     assert not any(ln.startswith(f"{I_ANS} human_decision") for ln in lines)   # SPEC-0704
