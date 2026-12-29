@@ -2,7 +2,7 @@
 id: SPEC-0882
 title: "A weekly limit's reset date is understood"
 short_title: "Weekly limit reset date"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -178,6 +178,10 @@ of a still-running limit extends it to the named reset. Until the merge a weekly
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC9 — pending — IDEA-2219-20261229-d77f — after the runner has ticked on the merged code, read `usage-limits.jsonl` in the agentic data directory; it starts with `{"rebuild": 2}`, and the `claude:weekly` period starting 2026-11-05 has `reset_at` and `end` of 2026-11-09T00:00:00-05:00. While the first line is not `{"rebuild": 2}` there is nothing to judge.
 
 ## Definition of done
 
