@@ -2,9 +2,10 @@
 id: SPEC-0880
 title: "A timeline of the system's state, apart from the work items"
 short_title: "Timeline of the system's state"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2152
 parent: SPEC-0865
 kind: feature

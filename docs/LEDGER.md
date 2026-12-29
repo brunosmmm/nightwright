@@ -487,7 +487,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0874](./specs/0874-the-runner-checks-that-the-conductor-is-alive-not.md) The runner checks that the conductor is alive — done
   - [x] [SPEC-0876](./specs/0876-small-faults-a-gpt-review-found-in-the-close-and.md) Small faults a GPT review found in the close and in queue events — done
   - [x] [SPEC-0878](./specs/0878-an-old-cursor-usage-limit-is-recorded-as-a-claude.md) An old Cursor usage limit is no longer recorded as a Claude one — done (pending post-merge: AC7)
-  - [ ] [SPEC-0880](./specs/0880-a-timeline-of-the-system-s-state-apart-from-the.md) A timeline of the system's state, apart from the work items — proposed
+  - [ ] [SPEC-0880](./specs/0880-a-timeline-of-the-system-s-state-apart-from-the.md) A timeline of the system's state, apart from the work items — accepted
 
 ## Active & planned
 
@@ -522,7 +522,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0880](./specs/0880-a-timeline-of-the-system-s-state-apart-from-the.md) | A timeline of the system's state, apart from the work items | feature | proposed | M9: agentic workflow | 2026-12-29 |
+| [SPEC-0880](./specs/0880-a-timeline-of-the-system-s-state-apart-from-the.md) | A timeline of the system's state, apart from the work items | feature | accepted | M9: agentic workflow | 2026-12-29 |
 
 ## Done
 
