@@ -82,7 +82,7 @@ log's lock as `report` does): the log is what the runner wrote.
 | `since`, `until` | the window |
 | `waits` | `[item, start, end, cause]` of every wait of every project, clipped to the window |
 | `items` | per campaign id named in `waits`: `name`, `title`, `project`, `color` |
-| `periods` | the lane marks: `id`, `lane`, `title`, `note`, `start`, `end` (null while open), `list`, `held` |
+| `periods` | the lane marks: `id`, `lane`, `title`, `note`, `start`, `end` (null while open), `list`, `held`, `machine` (the record's `machine`, null when it has none) and `backend` (the record's `backend`, null when it has none) |
 | `machine` | `[time, lowest free memory MB, highest busy share of the processor, most agents, most test runs]`, one per 10 minutes that has samples |
 | `gaps` | what could not be read, as text |
 
@@ -91,14 +91,15 @@ log's lock as `report` does): the log is what the runner wrote.
   `project_colors.slots(..., save=False)`.
 - `items` and `waits` come from one `waits.window_segments` call.
 
-**Lanes.** `slots` records and `machine` records with `what: up` are not shown.
+**Lanes.** `slots` records, `usage` records and `machine` records with `what: up` are not shown. A
+`runner` `up` record makes no mark of its own: it only ends a restart mark.
 
 | `lane` | records | `title`; `note` |
 |---|---|---|
 | `limit` | `backend` | "<Backend> usage limit: <the record's `why`>"; "reset <time>", or "still in force" while open |
 | `restart` | `runner` `draining` and `stopped`, joined into one mark that ends at the next `up` | "nw restarted"; the stop reason, "to load its new version" for a code change |
 | `main` | `main` | "<project>: main was failing"; "merges were held" or "other merges went on" |
-| `mach` | `machine` not `up`, and `resource` | "<machine>: <state>" (`low disk`, `low memory`, `low temporary space`); the record's `why` |
+| `mach` | `machine` not `up`, and `resource` (`oom_kill` as below) | "<machine>: <state>" (`low disk`, `low memory`, `low temporary space`); the record's `why` |
 | `set` | `settings` | "Settings changed", with "for <project>" when scoped, or "Settings could not be loaded"; the record's `why` |
 
 **What a mark held up.** `held` is `[item, seconds, cause]` (the item's total and its largest cause), most
@@ -109,7 +110,10 @@ the page shows:
 - `held`: the record has such a rule; the heading is "Held up N items for X in all", or "Held nothing up".
 - `during`: low disk and low memory have no rule. `held` then has the waits for a free slot or another
   merge in that time, under the heading "Waiting for a slot or a merge in this time".
-- `none`: settings marks and a limit on one model (`why` starting "model limit") have no list.
+- `none`: settings marks, memory kills and a limit on one model (`why` starting "model limit") have no list.
+
+A memory kill (`resource` `oom_kill`) is a point mark titled "<machine>: memory kill" ("Memory kill" when
+the record names no machine), with the record's `why` as note and `list` `none`.
 
 ### The route
 
@@ -142,16 +146,17 @@ As in the mockup:
   side by side, the page itself does not scroll, the panel scrolls within itself. This applies to
   `#/system` only.
 
-Reasons, by cause: "Claude usage limit" (`usage_limit`; "Usage limit" when a limit in the window is of
-another backend, and the lane is then "Usage limits"), "No free slot" (`campaign_slot`, `gate_slot`),
+Reasons, by cause: "Claude usage limit" (`usage_limit`; "Usage limit" when a limit mark in the window has a
+`backend` other than `claude`, and the lane is then "Usage limits"), "No free slot" (`campaign_slot`, `gate_slot`),
 "Another merge was going first" (`merge_held`), "nw was restarting" (`runner_restart`), "Stopped, needed a
 decision" (`parked`), "Waiting for another item" (`dependency`), "Between steps, or not recorded"
 (`between_steps`, `not_recorded`, `other` and any cause not listed here). `temp_space` gets one more row,
 "Low temporary space", with its own color, shown only when the window has such time.
 
-**Machine samples.** When a bar or a mark of this machine is chosen, the panel adds one line under the
-time: "This machine then: at least X GB of memory free, processor up to P% busy, at most N agents and M
-test runs". It is left out when the window has no sample or the mark names a worker.
+**Machine samples.** When a time bar, or a mark whose `machine` is this machine (`local`) or null, is
+chosen, the panel adds one line under the time: "This machine then: at least X GB of memory free,
+processor up to P% busy, at most N agents and M test runs". It is left out when the window has no sample
+or the mark's `machine` is a worker.
 
 While the page is open and visible it asks again every 60 seconds and keeps the period, the choice about
 waiting for another item and the selection; a selected mark that is gone clears the selection. A failed or
@@ -180,7 +185,9 @@ loading answer shows a line saying so and keeps what was drawn. `gaps` are shown
 - [ ] Choosing a reason, a bar or a mark lists the matching items; "Back to all reasons" and Escape return.
 - [ ] `temp_space` shows as its own row only when present, and a cause the page does not know counts in
       "Between steps, or not recorded".
-- [ ] A selected bar or mark of this machine shows the machine line, and none is shown without samples.
+- [ ] A selected time bar, or a mark whose `machine` is `local` or null, shows the machine line; none is
+      shown without samples or for a worker's mark.
+- [ ] `usage` records make no mark; a memory kill is a `mach` mark with `list` `none`.
 - [ ] A refresh keeps the period and the selection.
 - [ ] `app.css` gives the reason colors in light and dark, the phone sheet under 60rem and the
       non-scrolling two-column page from 60rem, for this page only.
@@ -190,15 +197,16 @@ loading answer shows a line saying so and keeps what was drawn. `gaps` are shown
 
 - **Automated tests:**
   - `tests/test_dashboard_system_doc.py` (new, `pytestmark = pytest.mark.fast`): a seeded store, timeline
-    log and machine samples; the document's keys and values; each lane, including restart marks joined to
-    the next `up`, a model limit and low memory; `held` against `report`'s `cost_h`; the log, state and campaign files unchanged; the
-    route's `503`, `200`, `ETag` and `304`.
+    log and machine samples; the document's keys and values (a mark's `machine` and `backend` included);
+    each lane, including restart marks joined to the next `up`, a model limit, low memory, memory kills
+    (`oom_kill`, with and without a machine) and `usage` records making no mark; `held` against `report`'s
+    `cost_h`; the log, state and campaign files unchanged; the route's `503`, `200`, `ETag` and `304`.
   - `tests/test_dashboard_system_page.py` (new, `pytestmark = pytest.mark.fast`): imports `assets`, names
     `system.js`, `app.js`, `app.css`, `fakedom.js` and `system_page.test.js`, checks the CSS rules, the
     header link and the route list, and runs `node --test tests/js/system_page.test.js`.
   - `tests/js/system_page.test.js` (new): on `fakedom.js` with a fixed document: headline (also empty and
     "other" only), periods, reason rows, selection and return, temporary space and unknown causes, the
-    machine line, refresh, markup in a title staying text, and no `style` attribute in what is drawn.
+    "Usage limit" wording for another backend, the machine line (absent for a worker's mark), refresh, markup in a title staying text, and no `style` attribute in what is drawn.
   - `tests/test_system_timeline.py` (extended): `periods` ends what a stopped runner left open and
     changes neither the log nor its state; `report` is unchanged.
 - **Manual verification:** none required; the human approved the look.
