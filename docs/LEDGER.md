@@ -492,7 +492,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0869](./specs/0869-the-first-dashboard-says-not-started-yet-and.md) The first dashboard says not started yet and shows the next step — done
   - [x] [SPEC-0871](./specs/0871-the-dashboard-keeps-old-settings-until-it-restarts.md) The dashboard rereads config.yaml when it changes — done
   - [x] [SPEC-0875](./specs/0875-plain-words-and-neutral-defaults-instead-of-the.md) Plain words and neutral defaults instead of the owner's setup — done
-- **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (30/30 done · 4 breakdown open)
+- **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (30/31 done · 4 breakdown open)
   - [x] [SPEC-0867](./specs/0867-held-up-time-names-usage-limits-as-a-cause-of.md) nw keeps a record of every usage limit — done
   - [x] [SPEC-0872](./specs/0872-held-up-time-names-a-usage-limit-as-its-own-cause.md) Held-up time names a usage limit as its own cause — done
   - [x] [SPEC-0874](./specs/0874-the-runner-checks-that-the-conductor-is-alive-not.md) The runner checks that the conductor is alive — done
@@ -523,6 +523,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0968](./specs/0968-a-failed-merge-notice-starts-with-the-failed-tests.md) A failed merge's notice starts with the tests that failed — done
   - [x] [SPEC-0969](./specs/0969-restart-sampling-on-a-worker-box-without-cron.md) Restart sampling on a worker box without cron — done
   - [x] [SPEC-0972](./specs/0972-restart-sampling-on-a-box-with-neither-cron-nor.md) Restart sampling on a box with neither cron nor lingering — done
+  - [ ] [SPEC-0976](./specs/0976-story-page-small-differences-from-the-approved.md) Story page: small differences from the approved mockup — proposed
 
 ## Active & planned
 
@@ -554,6 +555,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
+| [SPEC-0976](./specs/0976-story-page-small-differences-from-the-approved.md) | Story page: small differences from the approved mockup | feature | proposed | — | 2026-12-29 |
 
 ## Done
 
