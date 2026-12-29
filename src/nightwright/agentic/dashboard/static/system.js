@@ -16,7 +16,7 @@
   var LANES = [["limit", "Claude usage limit"], ["restart", "nw restarts"], ["main", "Main failing"],
                ["mach", "Test machines and disk"], ["set", "Settings changed"]];
   var PERIODS = [[6, "6 hours"], [24, "24 hours"], [48, "2 days"]];
-  var REFRESH_MS = 60000, SHOWN = 12, BUCKET_S = 600, AXIS = 26, WIDE_PX = 960;
+  var REFRESH_MS = 60000, HELD_MS = 5000, SHOWN = 12, BUCKET_S = 600, AXIS = 26, WIDE_PX = 960;
   var SVG_NS = "http://www.w3.org/2000/svg";
   var GROUP = {};
   REASONS.forEach(function (r) { r[2].forEach(function (c) { GROUP[c] = r[0]; }); });
@@ -422,6 +422,14 @@
 
     function clear() { if (timer !== null) { env.clearTimeout(timer); timer = null; } }
 
+    /* the line for a copy the server marked as old (`held`), "" for a current one */
+    function oldCopy() {
+      if (!data || !data.held) return "";
+      var at = data.saved_at, now = new Date(env.now ? env.now() : Date.now());
+      var day = new Date(at * 1000).toDateString() === now.toDateString() ? "" : weekday(at) + " ";
+      return "What is shown is from " + day + clock(at) + "; a newer one is being built.";
+    }
+
     async function load() {
       if (!open || busy || env.visibility() === "hidden") return;
       clear();
@@ -437,11 +445,14 @@
       if (res.status === 200 && body && Array.isArray(body.waits)) {
         etag = res.headers ? res.headers.get("ETag") : null;
         data = body;
-        problem = "";
+        problem = oldCopy();
         changed = true;
+        if (problem) wait = HELD_MS;
       } else if (res.status === 304) {
-        changed = problem !== "";
-        problem = "";
+        var line = oldCopy();                       /* the copy shown may be an old one */
+        changed = line !== problem;
+        problem = line;
+        if (problem) wait = HELD_MS;
       } else {
         var after = res.status === 503 && res.headers ? Number(res.headers.get("Retry-After")) : 0;
         if (after > 0) wait = after * 1000;

@@ -12,6 +12,7 @@ from fixtures.dashboard_data import seed
 from nightwright.agentic import machine_history as MH
 from nightwright.agentic import store as S
 from nightwright.agentic import system_timeline as ST
+from nightwright.agentic.dashboard import roadmap as ROAD
 from nightwright.agentic.dashboard import snapshot as SN
 from nightwright.agentic.dashboard import system_doc as SYS
 
@@ -224,6 +225,32 @@ def test_route_answers_a_failed_first_build_with_its_error_and_tries_again(tmp_p
         assert len(calls) == 2
     finally:
         s.close()
+
+
+def test_an_old_document_is_served_marked_held_while_the_next_is_built(tmp_path, monkeypatch):
+    clock, calls, release = [0.0], [], threading.Event()
+
+    def build(cfg):
+        calls.append(1)
+        if len(calls) > 1:
+            assert release.wait(waits.WAIT_S)
+        return ROAD.Roadmap({"schema": SYS.SCHEMA}, b"{}", "r1")
+
+    monkeypatch.setattr(SYS, "_cached_build", build)
+    cache = SN.SnapshotCache(seed(tmp_path)["cfg"], clock=lambda: clock[0])
+    system = SYS.beside(cache.cfg, cache)
+    try:
+        with pytest.raises(SN.Loading):
+            system.peek()
+        waits.join(system._refresh.thread, waits.WAIT_S)
+        assert system.peek(0).rev == "r1"
+        clock[0] += system._hold_limit() + 1
+        old = system.peek(0)
+        body = json.loads(old.body)
+        assert body["held"] is True and body["saved_at"] > 0 and old.rev != "r1"
+    finally:
+        release.set()
+        waits.join(system._refresh.thread, waits.WAIT_S)
 
 
 def test_expiring_the_snapshot_cache_expires_the_system_cache(tmp_path):

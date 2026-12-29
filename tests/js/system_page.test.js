@@ -312,6 +312,25 @@ test("a failed or loading answer says so and keeps what was drawn", async () => 
   assert.ok(p.one("sys-status").classList.contains("hidden"));
 });
 
+test("a copy the server holds as old says when it is from, until a current one comes", async () => {
+  const same = { res: { status: 304 }, val: null };
+  const held = ok(fixture({ held: true, saved_at: T - 2 * H }), '"held-1"');
+  const p = await page([held, same, ok(fixture(), '"2"'), same], { now: () => T * 1000 });
+  const line = /^What is shown is from \d{1,2}:\d{2} [ap]m; a newer one is being built\.$/;
+  assert.match(p.text("sys-status"), line);
+  assert.ok(p.reason("slot"), "the old copy is drawn");
+  await p.clock.advance(5000, flush);             // asked again after seconds, not a minute
+  assert.equal(p.asked.length, 2);
+  assert.match(p.text("sys-status"), line);       // unchanged on the server: still the old one
+  await p.clock.advance(5000, flush);
+  assert.equal(p.asked.length, 3);
+  assert.ok(p.one("sys-status").classList.contains("hidden"));
+  await p.clock.advance(5000, flush);
+  assert.equal(p.asked.length, 3);                // a current one is asked again after a minute
+  const yesterday = await page(fixture({ held: true, saved_at: T - 30 * H }), { now: () => T * 1000 });
+  assert.match(yesterday.text("sys-status"), /^What is shown is from [A-Z][a-z]{2} \d{1,2}:\d{2} [ap]m;/);
+});
+
 test("what could not be read is one line in the panel", async () => {
   const p = await page(fixture({ gaps: ["runner.jsonl: missing", "c9: OSError"] }));
   assert.equal(p.text("sys-gaps"), "Not all could be read: runner.jsonl: missing; c9: OSError");

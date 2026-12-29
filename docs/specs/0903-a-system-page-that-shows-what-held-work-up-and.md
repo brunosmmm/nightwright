@@ -250,6 +250,9 @@ block, and `test_dashboard_tokens.py` lists the main-failing lane as a user of `
 `tests/test_dashboard_*.py`, `test_system_timeline.py` and `test_temp_space_notice.py` passed on a
 worker (GATEJOB-5596), and `tools/dashboard_contrast.py` passes.
 
+After review: an old copy is covered by `tests/js/system_page.test.js` "a copy the server holds as
+old" and `test_dashboard_system_doc.py::test_an_old_document_is_served_marked_held_while_the_next_is_built`.
+
 ### As shipped
 
 Built to the Design, with these additions:
@@ -260,6 +263,8 @@ Built to the Design, with these additions:
 - **Waiting for another item** is a switch for the chart, as in the mockup: it lists no items.
 - A chosen reason dims the other reasons in the chart for every period.
 - The route's handler for the roadmap now serves both cached documents (`_cached_doc`).
+- A copy the server marks as old (`held`, as the roadmap's) is drawn with a line saying when it is
+  from, and is asked for again after 5 seconds.
 
 ## Rollout / migration
 
