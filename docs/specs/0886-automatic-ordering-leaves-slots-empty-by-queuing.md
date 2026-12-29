@@ -26,7 +26,26 @@ status only, so nobody sees what the waits cost.
 
 ```nw-picture
 part: Queue
-picture: none
+pictures:
+  - type: design change
+    title: With a slot empty, past conflicts decide if shared files wait
+    inside: Queue
+    parts:
+      - {name: Command line and terminal app, mark: changed, says: Prints what ordering waits cost, file: cli_ordering.py}
+      - {name: Order record, mark: changed, says: Measures waited and empty-slot time, file: ordering_store.py}
+      - {name: Fact gathering, mark: changed, says: Adds past conflicts to the facts, file: ordering_facts.py}
+      - {name: Order rules, mark: changed, says: Skips waits on held items and cheap shared files, file: ordering.py}
+      - {name: Past conflicts, mark: new, says: Counts how often a shared file conflicted, file: ordering_history.py}
+      - {name: History}
+      - {name: Your repositories}
+    links:
+      - [Command line and terminal app, Order record, asks for stats]
+      - [Order record, Fact gathering, gathers]
+      - [Order record, Order rules, computes]
+      - [Fact gathering, Past conflicts, reads]
+      - [Order record, Past conflicts, reads for stats]
+      - [Past conflicts, History, reads]
+      - [Past conflicts, Your repositories, reads git log]
 ```
 
 ## Goals / Non-goals
@@ -88,8 +107,11 @@ For each `MERGED` campaign of a project, read once and cached in
 - **files:** the paths changed by its non-merge commits on the base whose subject starts with
   `nw(<campaign id>)`, without generated files. One `git log` per repo and refresh.
 - **start** and **merged:** its first transition to `IMPLEMENTING` and its transition to `MERGED`.
-- **conflicts:** `(ts, files)` of `rebase_resolved` events and of `finding` events with gate
-  `rebase` and files.
+- **conflicts:** `(ts, files)` of `rebase_resolved` events, of `finding` events with gate `rebase`
+  whose title reports a conflict (`rebase conflict; resolver dispatched`; not, for example,
+  regenerated files), and of the conflicts of every `rebase_conflict` park, with or without a
+  resolver run. The `park` ledger event does not carry the list today: it gets a `conflicts` list
+  for such a park, and for older events the files are read from the `conflicts:` list in `detail`.
 - **repairs:** `(ts, seconds)` of `conflict_resolver` run ends, and of the time spent parked on
   `rebase_conflict`.
 
@@ -114,36 +136,65 @@ While x has an open slot and the pair is cheap:
   `x and y run together: runner.py conflicted 1 of 14 times`;
 - an own wait of x on y is removed.
 
-With no open slot nothing changes: a wait then keeps no slot empty. When a slot opens, the own wait
-is weighed and removed.
+A full queue changes only that an existing or new wait is not weighed: with no open slot an existing
+own wait stays and a new one is added as today, since neither keeps a slot empty. When a slot opens,
+the own wait is weighed.
+
+A wait removed as cheap is added again only when the pair is no longer cheap; full slots alone do
+not add it again. `ordering_facts.gather` puts the pairs of the `why: "cheap"` change records (below)
+in `facts["released"]`, and `_add_wait` yields the notice, with or without an open slot, for such a
+pair (in either direction) while it is cheap.
 
 ### Removing and adding again
 
 A held or cheap own wait is removed by a `drop_wait` result marked `own_lapsed`, like
 `_lapsed` (SPEC-0837), so it is applied in `suggest` and `auto` mode. It applies to `QUEUED`
-targets. As in `_drop_wait`, the same edit adds waits for released nodes that are still needed and
-not held. The wait stays when another campaign would lose, through this removal, a node it needs for
-a reason other than shared files.
+targets. An `after` entry that stands for several nodes is removed only when x's pair with every
+one of them is shared-only and its node is held, or cheap with an open slot.
+
+The dropped node is never counted as needed. For every other node x loses through the removal:
+
+- If some rule gives x a reason other than shared files to wait for it (those listed under
+  *Shared-only pair*), the same edit adds a wait on it, held or not. If that wait cannot be added
+  (it would close a cycle, a person removed it, or it is a follow-up), the old wait stays.
+- If x only shares files with it, a wait is added unless the node is held or the pair is cheap with
+  an open slot.
+- A node that shares no file with x, and that no such rule names, is not added, also when its
+  footprint or `needs` verdict is unknown.
+
+`_drop_wait`'s own test (`_free`) is not used here, since a held or cheap pair shares files by
+definition. The wait also stays when another campaign would lose, through this removal, a node it
+needs for a reason other than shared files.
 
 The change record gets `why: "held"` or `why: "cheap"`. Such a record does not count in the
-reversal check (check 4 of SPEC-0809): the rules above never re-add the wait while its ground holds.
+reversal check (check 4 of SPEC-0809): the rules above never re-add the wait while its ground
+(the node held, or the pair cheap) holds.
 When ordering adds that wait again, the result id includes the time of the removal, so check 2
 does not block it. An undone or dismissed edit stays blocked (check 3).
 
 ### Measuring (`agentic/ordering_store.py`)
 
 `on_tick` measures before its "nothing changed" return, under the same non-blocking lock.
-`ordering.json` gets `measure`; a record without it reads as empty. It holds the last tick time, the
-own waits now in force on `QUEUED` campaigns (`campaign`, `ref`, `project`, shared files, rate) and
-totals per project and day. Each tick adds the time since the last one, at most 300 seconds:
+`ordering.json` gets `measure`; a record without it reads as empty. It holds the last tick time,
+totals per project and day, and what accounting needs, stored by each refresh from its gathered
+facts: the own waits in force on `QUEUED` campaigns (`campaign`, `ref`, `project`, shared files,
+rate) with `only_own` (no other wait holds the campaign) and `shared_only`, the number of
+`slot_item` campaigns, and `free_slots`.
 
-- `waited_s`: once per campaign held by at least one own wait, and by no other wait;
+A tick with nothing changed adds time from these stored values and does not call `gather`. So that
+they stay true, `change_key` also hashes the slot limit (`Q.slots_for`) and, per live campaign,
+`Q.needs_claude`: a changed slot setting or a slot freed without a state change causes a refresh
+(and a new weighing). A usage limit is not stored: every tick reads it (`waits.load_periods`,
+`waits.holding_period`), and nothing is added while it holds, since the queue then admits nothing.
+
+Each tick adds the time since the last one, at most 300 seconds:
+
+- `waited_s`: once per campaign with an own wait and `only_own`;
 - `empty_s`: the same, while a slot is empty (`free_slots` above the number of `slot_item`
   campaigns); counted campaigns are at most the empty slots;
 - `empty_clock_s`: once per tick with a non-zero `empty_s`.
 
-Nothing is added while the queue admits nothing (paused or usage limit). When an own shared-only
-wait ends because the waited campaign merged, `avoided` grows by the highest conflict rate of its
+When an own `shared_only` wait ends because the waited campaign merged, `avoided` grows by the highest conflict rate of its
 files, and `unrated` by 1 instead when no file has 10 samples.
 
 Each pair let run together because it is cheap is recorded once under `measure.together`, with its
@@ -173,28 +224,38 @@ the history cache. `--json` puts them under `measured`. With no data they are 0.
       when it became held earlier in the same computation.
 - [ ] An own shared-only wait on a held item is removed by the tick in `suggest` and `auto` mode,
       and the replayed case of four items behind a blocked one leaves a startable item with no wait.
-- [ ] After a held or cheap removal, ordering adds the wait again once its ground is gone.
+- [ ] After a held removal ordering adds the wait again once the node is no longer held, and after
+      a cheap removal only once the pair is no longer cheap.
+- [ ] Filling and freeing a slot twice gives one cheap removal and no re-add.
+- [ ] A removal adds a wait on every released node x needs for a reason other than shared files,
+      held or not, and leaves the old wait when that cannot be added.
 - [ ] A wait set by a person, steward, conductor or agent, and a wait with another reason, is
       unchanged by both rules.
 - [ ] A removal or addition that was undone or dismissed is not made again.
 - [ ] The history counts samples, conflicts and repair time as defined, from a temporary repo and
-      ledgers.
+      ledgers, including a conflict with no resolver run.
 - [ ] With an open slot a cheap pair gets a notice and no wait, and its own wait is removed; with
-      no open slot, too few samples, a rate above 0.2 or too costly repairs, the wait stands.
+      no open slot (for a pair never removed as cheap), too few samples, a rate above 0.2 or too costly
+  repairs, the wait stands.
 - [ ] `nw queue order stats` prints the waited, empty-slot and empty-clock hours, the expected
       conflicts avoided and the run-together counts, per project and `--days`, also as JSON.
+- [ ] A tick with nothing changed adds measured time without calling `gather`, and adds none under
+      a usage limit.
 - [ ] A failure in history or measurement leaves ordering and the tick working.
 
 ## Test plan
 
 - **Automated tests**, each new file with `pytestmark = pytest.mark.fast`:
   - `tests/test_order_held.py`: held states, same-computation chains, removal in both modes,
-    re-adding, undone and locked waits, other reasons, and the 03:21 case (four items behind one
-    that needs an unbuilt item).
+    re-adding, undone and locked waits, other reasons, the 03:21 case (four items behind one
+    that needs an unbuilt item), a held node that x needs (its wait is added in the same edit, or
+    the old wait stays when it cannot be), and a slot filled and freed twice after a cheap removal
+    (one removal, no re-add).
   - `tests/test_order_history.py`: history from a temporary repo and ledgers, the cache, the
-    60-day window, the cheap rule at each limit, open slot and full slots.
-  - `tests/test_order_measure.py`: tick accounting with a fake clock, the 300-second cap, paused
-    queue, avoided and unrated counts, `stats` text and JSON, damaged cache.
+    60-day window, a conflict parked and resolved by hand (with and without the event's `conflicts`
+    list), the cheap rule at each limit, open slot and full slots.
+  - `tests/test_order_measure.py`: tick accounting with a fake clock, an unchanged tick that does
+    not call `gather`, a changed slot setting, the 300-second cap, a usage limit, avoided and unrated counts, `stats` text and JSON, damaged cache.
   - `python3 tools/test_tiers.py --check` exits 0.
 - **Regression guard:** `tests/test_order_suggestions.py`, `tests/test_order_auto.py`,
   `tests/test_order_drop_wait.py`, `tests/test_order_drop_wait_integration.py`,
