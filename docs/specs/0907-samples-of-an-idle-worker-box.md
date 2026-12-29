@@ -2,9 +2,10 @@
 id: SPEC-0907
 title: "Samples of an idle worker box"
 short_title: "Sample idle worker boxes"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2253
 parent: SPEC-0865
 kind: feature
