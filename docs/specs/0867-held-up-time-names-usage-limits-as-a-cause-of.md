@@ -206,7 +206,7 @@ The first tick after the update backfills `usage-limits.jsonl`. Ledgers and even
 
 ## Split remainders
 
-- Held-up time names a usage limit as its own cause — (needs: this) The rest of IDEA-2151, built on this
+- IDEA-2177 — Held-up time names a usage limit as its own cause — (needs: this) The rest of IDEA-2151, built on this
   record. Causes: `usage_limit` (per backend, apart from the short backoff, which stays `other` /
   `rate_limited`), and `between_steps` and `not_recorded` as causes of their own, for old events too. Tick and
   derived reading use one rule: inside a backend's period, an item whose next step is an agent run on it (or
