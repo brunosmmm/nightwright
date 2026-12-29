@@ -2,9 +2,10 @@
 id: SPEC-0899
 title: "Read the usage level Cursor and Pi report"
 short_title: "Cursor and Pi usage levels"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2251
 parent: SPEC-0865
 kind: feature

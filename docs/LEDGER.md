@@ -505,7 +505,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0890](./specs/0890-measuring-on-worker-boxes-beyond-their-jobs.md) Measure worker boxes and the runs on a worker without Slurm — done (pending post-merge: AC12, AC13)
   - [x] [SPEC-0891](./specs/0891-nw-is-ready-to-run-agents-on-a-chatgpt-plan.md) nw is ready to run agents on a ChatGPT plan through Pi — done
   - [x] [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) Show how close Claude's usage limits are and when they will be reached — done (pending post-merge: AC9)
-  - [ ] [SPEC-0899](./specs/0899-read-the-usage-level-cursor-and-pi-report.md) Read the usage level Cursor and Pi report — proposed
+  - [ ] [SPEC-0899](./specs/0899-read-the-usage-level-cursor-and-pi-report.md) Read the usage level Cursor and Pi report — accepted
   - [x] [SPEC-0905](./specs/0905-the-start-check-asks-only-for-providers-in-use.md) The start check asks only for the Pi providers in use — done
 
 ## Active & planned
@@ -541,7 +541,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0899](./specs/0899-read-the-usage-level-cursor-and-pi-report.md) | Read the usage level Cursor and Pi report | feature | proposed | M9: agentic workflow | 2026-12-29 |
+| [SPEC-0899](./specs/0899-read-the-usage-level-cursor-and-pi-report.md) | Read the usage level Cursor and Pi report | feature | accepted | M9: agentic workflow | 2026-12-29 |
 
 ## Done
 
