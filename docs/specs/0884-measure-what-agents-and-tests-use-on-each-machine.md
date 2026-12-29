@@ -2,7 +2,7 @@
 id: SPEC-0884
 title: "Measure what agents and tests use on each machine, without slowing it"
 short_title: "Measure what agents and tests use"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -344,6 +344,10 @@ updated (`nw workers update`); an older one sends none. Older run records have n
 ## Split remainders
 
 - Measuring on worker boxes beyond their jobs — machine samples of each worker box, and usage of gates and persona runs on a worker that runs without Slurm; this spec samples only the runner's machine and measures server work only through its Slurm job. (needs: this)
+
+## Post-merge checks
+
+- AC12 — pending — IDEA-2153-20261228-b915 — add `monitor.share` of `nw system timeline --since <start> --json` to `resources.used.monitor_cpu_ms` / 1000 / `duration_s` of each of the four runs (`nw campaign show`, `nw campaign export --stdout`); the sum is under 0.001. No data until four agents have run at once.
 
 ## Definition of done
 
