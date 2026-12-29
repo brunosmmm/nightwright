@@ -44,8 +44,9 @@ Six differences were found. The causes in the code:
 ## Decision
 
 Fix all six in place. For the sixth, planned restarts (for new code, or by `nw queue restart`) are left out
-of "What went wrong". Stops that nw did not plan are counted as before. The opening sentence is asked for
-with at most 20 words and refused with more than 25.
+of "What went wrong" when they finish within 10 minutes. A planned stop that lasts longer, and stops that nw
+did not plan, are counted as before. The opening sentence is asked for with at most 20 words and refused with
+more than 25.
 
 ## Design
 
@@ -82,12 +83,17 @@ state after a second refusal are unchanged.
 **6. Planned restarts** (`story_facts.py`, `system_timeline.py`):
 
 - A `runner` record is planned when its `why` is `code changed` or `code_changed`, or when it carries
-  `planned: true`. `_sentence` returns None for a planned record, so it adds neither a count nor a time span.
-  Records already stored for code restarts are left out at once.
+  `planned: true`.
+- A planned `stopped` record is left out only while it is at most 10 minutes long, measured to its end, or to
+  now while it is open. A longer one is counted as any other stop: the restart did not finish. A planned
+  `draining` record is left out however long it lasts, because the runner keeps admitting work while it drains.
+- The length is that of the record's own `start` and `end`, not of its part inside the period, so `_sentence`
+  also gets `now`. It returns None for a record that is left out, which then adds neither a count nor a time
+  span. Records already stored for code restarts are judged the same way at once.
 - `system_timeline._journal_row` sets `planned: true` on the `stopped` record it opens for a `stop` row for
   which `_is_restart` is true (this covers `nw queue restart`, whose stop row does not say so). `what` and
   `why` are unchanged, so the System page reads the same. The key must reach the callers of `TL.periods`.
-- A silent restart, a crash and any other stop are not planned. The sentence stays
+- A silent restart, a crash of a running runner and any other stop are not planned. The sentence stays
   "nw was not starting new work <times>." and counts only those; with none it is absent.
 - A `nw queue restart` recorded before this change, or read only after a later restart replaced the restart
   plan, is counted as before.
@@ -113,8 +119,11 @@ state after a second refusal are unchanged.
       names exactly one idea is named `IDEA-<n> / no spec`; other items are named as before.
 - [ ] The model is asked for an opening of at most 20 words; an opening of 25 words is kept and one of 26 is
       refused.
-- [ ] Restarts for new code and by `nw queue restart` add nothing to "What went wrong"; a crash, a silent
-      restart and another stop are counted in the "not starting new work" sentence.
+- [ ] Restarts for new code and by `nw queue restart` that finish within 10 minutes add nothing to "What
+      went wrong"; a crash of a running runner, a silent restart and another stop are counted in the "not
+      starting new work" sentence.
+- [ ] A planned stop that no runner start ends within 10 minutes is counted in the "not starting new work"
+      sentence.
 - [ ] The System timeline's runner records keep their `what` and `why`.
 
 ## Test plan
@@ -126,9 +135,10 @@ state after a second refusal are unchanged.
     scroll, that the element at the middle of "Close" is the button.
   - `tests/test_stories.py`: item names for a merge request with no id, with one id in the branch, in the
     note, and with two ids; the instruction text; openings of 25 and 26 words.
-  - `tests/test_story_facts.py`: records with `why` `code changed` and `code_changed` and with
-    `planned: true` give no sentence; `silent restart`, a crash and `signal` are counted; a planned span
-    does not join or lengthen an unplanned one.
+  - `tests/test_story_facts.py`: a planned `stopped` record of 10 minutes or less (`why` `code_changed`, or
+    `planned: true`) gives no sentence; a longer one, closed or still open, is counted; a `draining` record
+    with `why` `code changed` gives none however long; `silent restart`, a crash and `signal` are counted; a
+    span that is left out does not join or lengthen a counted one.
   - `tests/test_system_timeline.py`: a stop named by the restart plan yields `planned: true` with the same
     `what` and `why`, also through `periods`; a stop without a plan does not.
 - **Manual verification:** none before merge.
