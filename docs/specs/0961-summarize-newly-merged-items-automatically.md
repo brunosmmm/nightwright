@@ -2,9 +2,10 @@
 id: SPEC-0961
 title: Summarize newly merged items automatically
 short_title: "Summaries of merged items, by itself"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2302
 parent: none
 kind: feature
