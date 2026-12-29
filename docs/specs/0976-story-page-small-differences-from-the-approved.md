@@ -2,9 +2,10 @@
 id: SPEC-0976
 title: "Story page: small differences from the approved mockup"
 short_title: "Story page fixes"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2364
 parent: SPEC-0865
 kind: feature
