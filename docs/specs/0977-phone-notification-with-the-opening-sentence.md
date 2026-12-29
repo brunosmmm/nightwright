@@ -2,10 +2,11 @@
 id: SPEC-0977
 title: "Phone notification with the opening sentence of the away story"
 short_title: "Away story opening on your phone"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2342
 parent: none
 depends_on: [SPEC-0848, SPEC-0965, SPEC-0970, SPEC-0975]
