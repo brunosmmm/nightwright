@@ -228,7 +228,9 @@ an `ok` record in plain English (cost $0.0012). It used no real merged item, so 
 criterion stays open.
 
 - AC1: tests/test_item_summaries.py::test_write_stores_every_field_and_never_asks_an_ok_item_again,
-  ::test_window_project_and_state_choose_the_items
+  ::test_window_project_and_state_choose_the_items,
+  ::test_without_merged_at_the_ledger_transition_dates_the_merge,
+  ::test_write_command_passes_retry_project_and_since_on
 - AC2: tests/test_item_summaries.py::test_a_spec_item_sends_the_sections_of_the_recorded_file_as_merged,
   ::test_a_spec_without_context_or_decision_sends_the_change,
   ::test_a_fast_forward_after_a_rebase_sends_no_other_items_commits,
@@ -239,7 +241,8 @@ criterion stays open.
   ::test_many_long_stops_are_cut_by_whole_stops, ::test_one_long_stop_has_its_detail_and_note_cut
 - AC4: tests/test_item_summaries.py::test_an_id_that_differs_in_any_way_stores_no_summary, ::test_a_duplicate_id_is_discarded
 - AC5: tests/test_item_summaries.py::test_word_limits, ::test_code_like_tokens_are_refused,
-  ::test_refused_texts_are_not_stored_then_failed_and_only_retry_asks_again
+  ::test_refused_texts_are_not_stored_then_failed_and_only_retry_asks_again,
+  ::test_write_command_passes_retry_project_and_since_on
 - AC6: tests/test_item_summaries.py::test_a_failed_call_stores_nothing_and_counts_no_attempt,
   ::test_an_unfetched_merge_commit_is_skipped_and_sent_once_it_resolves
 - AC7: tests/test_item_summaries.py::test_no_call_starts_while_a_limit_holds, ::test_the_daily_limit_stops_the_calls,

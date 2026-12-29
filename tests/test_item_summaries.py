@@ -191,13 +191,19 @@ def test_window_project_and_state_choose_the_items(env):
     assert len(env.requests) == 4
 
 
-def test_without_merged_at_the_ledger_transition_dates_the_merge(env):
-    one = env.add(1, days=30, events=[moved("CLOSING", "MERGED", "closed")])
+def test_without_merged_at_the_ledger_transition_dates_the_merge(env, monkeypatch):
+    one = env.add(1)
+    for days, to in ((20, "MERGED"), (3, "MERGED"), (2, "PARKED")):     # the last MERGED counts
+        with monkeypatch.context() as m:
+            m.setattr(store, "now_iso", lambda now=None, at=ago(days): at)
+            store.append_event(env.cfg, one, *moved("CLOSING", to, "closed"))
     st = store.read_state(env.cfg, one)
     del st["close"]["merged_at"]
-    store.write_state(env.cfg, one, st)
-    item, = S.items(env.cfg)                            # the transition was written just now
-    assert item.merged_at == store.read_ledger(env.cfg, one)[-1]["ts"]
+    store.write_state(env.cfg, one, st)                                 # written today
+    merged = store.read_ledger(env.cfg, one)[-2]["ts"]
+    item, = S.items(env.cfg)
+    assert item.merged_at == merged != store.read_state(env.cfg, one)["updated_at"]
+    assert S.items(env.cfg, since=2) == []
 
 
 def test_at_most_ten_items_a_call_per_project_each_once_a_write(env):
@@ -332,6 +338,15 @@ def test_a_spec_with_broken_frontmatter_only_loses_its_title(env):
     S.write(env.cfg)
     assert "still sent" in env.requests[0].prompt
     assert env.record(one)["title"] == "commit message of item 1"
+
+
+def test_the_idea_title_wins_over_the_spec_title(env):
+    one = spec_item(env, 1, SPEC_B, idea={"id": "IDEA-7", "heading": "The idea title"})
+    env.answer(said(one))
+    S.write(env.cfg)
+    assert "title: The idea title" in env.requests[0].prompt
+    assert "The recorded spec" not in env.requests[0].prompt
+    assert env.record(one)["title"] == "The idea title"
 
 
 def test_each_part_is_clipped(env):
@@ -796,6 +811,22 @@ def test_write_command_reports_calls_counts_cost_and_why_it_stopped(env):
     env.answer(said(three))
     assert invoke(env, "write", "--project", "Q", "--since", "3", "--retry").exit_code == 0
     assert env.record(three)["status"] == "ok"
+
+
+def test_write_command_passes_retry_project_and_since_on(env):
+    failed = env.add(1)
+    for _ in range(2):
+        env.answer()
+        S.write(env.cfg)
+    other = env.add(2, project="Q")                     # only --project leaves it alone
+    old = env.add(3, days=8)                            # only --since reaches it
+    env.answer(said(failed), said(old))
+    result = invoke(env, "write", "--json", "--project", "P", "--since", "9", "--retry")
+    assert result.exit_code == 0
+    call, = json.loads(result.output)["calls"]
+    assert call["items"] == [failed, old]               # `failed` only with --retry
+    assert env.record(failed)["status"] == env.record(old)["status"] == "ok"
+    assert env.record(other) is None
 
 
 @pytest.mark.parametrize("args", [
