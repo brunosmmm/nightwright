@@ -223,7 +223,7 @@ cron starts, has the line but no sampler until its next job.
 
 ## Split remainders
 
-- Restart sampling on a worker box without cron — samples after a restart of a box that has no `crontab` command, refuses it or runs no cron daemon; such a box is sampled again from its next job. (needs: this)
+- IDEA-2335 — Restart sampling on a worker box without cron — samples after a restart of a box that has no `crontab` command, refuses it or runs no cron daemon; such a box is sampled again from its next job. (needs: this)
 
 ## Post-merge checks
 
