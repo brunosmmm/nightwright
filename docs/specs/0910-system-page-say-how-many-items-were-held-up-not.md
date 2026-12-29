@@ -2,9 +2,10 @@
 id: SPEC-0910
 title: "System page: say how many items were held up, not hours added up over items"
 short_title: "Held-up items, not added-up hours"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2309
 parent: SPEC-0865
 kind: feature
