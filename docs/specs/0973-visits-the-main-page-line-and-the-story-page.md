@@ -204,6 +204,9 @@ inside themselves. On a phone there is no horizontal scroll.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`. The affected tests were left
   to gating.
 - Screenshots of the page at 1440×900 and 390×844 were compared with the mockup.
+- After the first gate: the tab colors are per-slot rules (each token is declared once), and
+  `tests/test_dashboard_tokens.py` allows `--c-wait` on the "needs you" mark and entry. That module,
+  with the assets, packaging and page-logic modules, and the layout module on a worker: passed.
 
 Tests by criterion (`layout` is `tests/test_dashboard_layout.py`, `assets` is
 `tests/test_dashboard_assets.py`):

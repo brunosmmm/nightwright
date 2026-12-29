@@ -2790,6 +2790,8 @@ def test_the_page_opens_by_address_with_tabs_and_periods(header_snapshot, tmp_pa
                         var tab = function () { return $("#story [aria-current=page]").textContent; };
                         out.main = [shown("#main"), shown("#story"), all(".navlink").length];
                         out.tabs = texts("#story .st-tab"); out.cls = $("#story .st-tab").className;
+                        out.paint = all("#story .st-tab").map(function (n) { var c = getComputedStyle(n);
+                          return [c.backgroundColor, c.borderTopColor]; });
                         out.seg = seg(); out.tab = tab();
                         await go("#/story/Week-Only"); out.kept = [tab(), seg()[0][1]];
                         await go("#/"); out.home = [shown("#main"), shown("#story"), document.body.classList.contains("is-story")];
@@ -2800,6 +2802,8 @@ def test_the_page_opens_by_address_with_tabs_and_periods(header_snapshot, tmp_pa
                         out.clicked = [location.hash, tab()];""")
     assert got["main"] == [False, True, 4], got
     assert got["tabs"] == ["Meta-Tools4needs you", "Other1needs you"] and "pj-s1" in got["cls"], got
+    # each tab in its project's color (slots 1 and 2): filled when current, else on the card
+    assert got["paint"] == [["rgb(20, 90, 94)", "rgb(20, 90, 94)"], ["rgb(255, 255, 255)", "rgb(57, 65, 131)"]], got
     assert got["seg"] == [["Since you left", "true", False], ["Last 7 days", "false", False]], got
     assert got["tab"].startswith("Meta-Tools") and got["kept"] == ["Week-Only2", "false"], got      # by address: its own default
     assert got["home"] == [True, False, False], got

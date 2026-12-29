@@ -1522,11 +1522,24 @@ body.home.is-story #h-pv { font-size: 14px; line-height: 1.35; }
 #story h2 ~ h2 { margin-top: 0.9rem; }
 #story .st-msg { color: var(--muted); }
 #story .st-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
-#story .pj-s1 { --k: var(--pj-1); } #story .pj-s2 { --k: var(--pj-2); } #story .pj-s3 { --k: var(--pj-3); }
-#story .pj-s4 { --k: var(--pj-4); } #story .pj-s5 { --k: var(--pj-5); } #story .pj-s6 { --k: var(--pj-6); }
-#story .pj-s7 { --k: var(--pj-7); } #story .pj-s8 { --k: var(--pj-8); }
-#story .st-tab { min-height: 44px; padding: 0 0.8rem; display: inline-flex; gap: 0.5rem; align-items: center; border: 1px solid var(--k, var(--line)); border-radius: 0.5rem; background: var(--card); }
-#story .st-tab[aria-current] { background: var(--k, var(--fg)); color: var(--card); font-weight: 600; }
+#story .st-tab { min-height: 44px; padding: 0 0.8rem; display: inline-flex; gap: 0.5rem; align-items: center; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--card); }
+#story .st-tab[aria-current] { background: var(--fg); color: var(--card); font-weight: 600; }
+#story .st-tab.pj-s1 { border-color: var(--pj-1); }
+#story .st-tab.pj-s1[aria-current] { background: var(--pj-1); }
+#story .st-tab.pj-s2 { border-color: var(--pj-2); }
+#story .st-tab.pj-s2[aria-current] { background: var(--pj-2); }
+#story .st-tab.pj-s3 { border-color: var(--pj-3); }
+#story .st-tab.pj-s3[aria-current] { background: var(--pj-3); }
+#story .st-tab.pj-s4 { border-color: var(--pj-4); }
+#story .st-tab.pj-s4[aria-current] { background: var(--pj-4); }
+#story .st-tab.pj-s5 { border-color: var(--pj-5); }
+#story .st-tab.pj-s5[aria-current] { background: var(--pj-5); }
+#story .st-tab.pj-s6 { border-color: var(--pj-6); }
+#story .st-tab.pj-s6[aria-current] { background: var(--pj-6); }
+#story .st-tab.pj-s7 { border-color: var(--pj-7); }
+#story .st-tab.pj-s7[aria-current] { background: var(--pj-7); }
+#story .st-tab.pj-s8 { border-color: var(--pj-8); }
+#story .st-tab.pj-s8[aria-current] { background: var(--pj-8); }
 #story .st-q { background: var(--c-wait); color: var(--c-on-wait); border-radius: 1rem; padding: 0 0.5rem; font-size: 0.85rem; font-weight: 600; }
 #story .st-head { display: flex; flex-wrap: wrap; gap: 0.6rem 1.5rem; align-items: center; justify-content: space-between; }
 #story .st-title { flex: 1 1 24rem; min-width: 0; }

@@ -235,7 +235,8 @@ def test_wait_and_fail_are_used_only_where_stated():
         "body.is-run .item-body .it-step.is-there::before",
         "body.is-run .tc-mark:hover .tc-diamond",             # SPEC-0672: the mockup's hovered decision
         "#ideas .p-stop", "#ideas .p-wait", "#ideas .q",      # SPEC-0780: the mockup's waiting marks
-        "#ideas .qs li::before"}                             # SPEC-0790: an open question's "?"
+        "#ideas .qs li::before",                             # SPEC-0790: an open question's "?"
+        "#story .st-q", "#story .st-ask"}                    # SPEC-0973: what waits for the person
     assert {s for s in users_of("--c-fail") if not s.startswith("body.home")} == {".pane-sev.is-hi", ".tc-bar.is-bad .tc-fill",     # SPEC-0650
                                     ".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
                                     ".tone-bad", ".tl-kid.tone-bad",
