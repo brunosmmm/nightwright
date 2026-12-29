@@ -544,7 +544,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0906](./specs/0906-keep-one-short-plain-summary-of-every-finished.md) | Write and read a short plain summary of merged items on request | feature | in-progress | — | 2026-12-29 |
 
 ## Done
 
@@ -1366,6 +1365,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0901](./specs/0901-nobody-is-told-when-one-project-s-queue-runs-dry.md) | Tell the steward, then the human, when one project's queue runs dry | feature | done | — | 2026-12-29 |
 | [SPEC-0903](./specs/0903-a-system-page-that-shows-what-held-work-up-and.md) | A System page that shows what held work up, and when | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0905](./specs/0905-the-start-check-asks-only-for-providers-in-use.md) | The start check asks only for the Pi providers in use | feature | done | — | 2026-12-29 |
+| [SPEC-0906](./specs/0906-keep-one-short-plain-summary-of-every-finished.md) | Write and read a short plain summary of merged items on request | feature | done (pending post-merge: AC10) | — | 2026-12-29 |
 
 ## Superseded / rejected
 

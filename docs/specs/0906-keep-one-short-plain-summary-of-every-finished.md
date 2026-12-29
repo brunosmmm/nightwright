@@ -2,7 +2,7 @@
 id: SPEC-0906
 title: Write and read a short plain summary of merged items on request
 short_title: "Summaries of merged items, on request"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -276,6 +276,10 @@ catches up the last 7 days in batches under the daily limit.
 ## Split remainders
 
 - Summarize newly merged items automatically — the long-running runner's tick (`on_tick`) starts the call in a daemon thread that never delays the tick and takes no agent slot, at most one call a minute, for items merged in the last 7 days; a 15-minute wait after a failed call; an `agentic.item_summaries.auto` setting; the same usage holds, daily limit and cost record; the map link `Queue` uses `Item summaries` (needs: this)
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-2268-20261229-ef59 — run `nw queue summaries --project Meta-Tools --json` and compare three `ok` records with their specs or commits; with no `ok` record yet there is no data.
 
 ## Definition of done
 
