@@ -2,7 +2,7 @@
 id: SPEC-0878
 title: "An old Cursor usage limit is no longer recorded as a Claude one"
 short_title: "Old Cursor limit recorded as Claude"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -193,6 +193,10 @@ it; the new code would then rebuild it again.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC7 — pending — IDEA-2185-20261228-bf13 — after the runner has ticked on the merged code, read `usage-limits.jsonl` in the agentic data directory; it starts with the marker line, has a `cursor:weekly` period starting 2026-11-10 with a `reset_at` about 5 days later, and no `claude:weekly` period starting that day. With no marker line yet there is nothing to judge.
 
 ## Definition of done
 
