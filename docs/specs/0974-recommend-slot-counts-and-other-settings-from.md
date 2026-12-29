@@ -352,7 +352,7 @@ every setting reads `not enough data`.
 
 ## Split remainders
 
-- Test slot advice for Slurm workers — recommend test slots for a Slurm worker from its node samples and job
+- IDEA-2368 — Test slot advice for Slurm workers — recommend test slots for a Slurm worker from its node samples and job
   usage (needs: this)
 
 ## Definition of done
