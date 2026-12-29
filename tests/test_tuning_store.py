@@ -393,3 +393,35 @@ def test_agent_slots_and_a_workers_pool_from_recorded_data(tmp_path):
     memory = facts[("run_memory", "local")]
     assert memory.current == TF.memory_value(cfg)
     assert sorted(r.kind for r in memory.runs) == ["gate", "persona"]
+
+
+@pytest.mark.parametrize("broken, error", [("current", ValueError), ("_save", OSError)])
+def test_an_apply_that_fails_after_the_write_is_taken_back(tmp_path, monkeypatch, broken, error):
+    cfg, rid, real = advised(tmp_path)
+    working, calls = getattr(TS, broken), []
+
+    def fail(*a):
+        calls.append(a)
+        if broken == "current" and len(calls) == 1:     # the check before the write
+            return working(*a)
+        raise error("boom")
+    monkeypatch.setattr(TS, broken, fail)
+    with pytest.raises(error):
+        TS.apply(cfg, rid, "me")
+    assert real.read_text() == CONFIG and TS.load(cfg)["records"][rid]["status"] == "open"
+
+
+def test_a_worker_apply_that_cannot_be_recorded_is_taken_back(tmp_path, monkeypatch):
+    cfg = cfg_for(tmp_path)
+    WK.update(cfg, lambda records: records.append({"name": "box", "ssh": "h", "slots": 2}))
+    doc = TS.load(cfg)
+    doc["records"]["tn-0000000a"] = {"id": "tn-0000000a", "status": "open", "from": 2, "to": 3,
+                                     "setting": "test_slots", "machine": "box"}
+    TS._save(cfg, doc)
+
+    def fail(*a):
+        raise OSError("disk full")
+    monkeypatch.setattr(TS, "_save", fail)
+    with pytest.raises(OSError):
+        TS.apply(cfg, "tn-0000000a", "me")
+    assert WK.read_strict(cfg)[0]["slots"] == 2

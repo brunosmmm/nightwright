@@ -303,6 +303,14 @@ and `test_dashboard_tuning.py` pass. Added for the review:
 - AC10: tests/test_tuning_cli.py::test_suggest_apply_and_undo, ::test_dismiss; tests/test_dashboard_tuning.py::test_apply_and_undo_from_the_dashboard, ::test_an_unauthenticated_or_unconfirmed_request_changes_nothing, ::test_the_home_page_draws_the_lines_inside_the_slot_area
 - AC11: tests/test_tuning.py::test_a_dismissed_recommendation_stays_quiet_for_14_days_and_old_ones_go; tests/test_tuning_store.py::test_a_recompute_that_raises_leaves_the_queue_tick_running
 
+After the second review: `tests/test_completion.py`, `test_tuning.py`, `test_tuning_store.py`,
+`test_tuning_cli.py` and `test_dashboard_tuning.py` pass. Added for the review:
+- AC2 (merged rows): tests/test_tuning.py::test_a_run_shorter_than_a_merged_row_that_peaked_is_a_stall, ::test_there_is_no_room_when_merged_rows_peaked, ::test_a_sample_without_a_span_counts_at_its_instant
+- AC4 (share of full time): tests/test_tuning.py::test_only_the_full_part_of_a_pressured_row_counts, ::test_a_spike_in_a_merged_row_does_not_make_it_count_as_pressured
+- AC1 (hours): tests/test_tuning.py::test_only_the_time_at_the_current_value_counts_as_hours
+- AC8: tests/test_tuning_store.py::test_an_apply_that_fails_after_the_write_is_taken_back, ::test_a_worker_apply_that_cannot_be_recorded_is_taken_back
+- AC10: tests/test_tuning_cli.py::test_the_id_completes_with_what_the_command_may_act_on; tests/test_tuning.py::test_an_offered_record_older_than_90_days_is_kept
+
 ### As shipped
 
 - Facts are collected in `agentic/tuning_facts.py`; `tuning.py` stays pure. Persona facts come from the
@@ -310,6 +318,14 @@ and `test_dashboard_tuning.py` pass. Added for the review:
   numbers per run are kept in `tuning.json` under `cache`.
 - nw records no separate "stopped as stuck" mark on a run, so a stall is a run with `timed_out` and a
   pressured sample during it.
+- Old machine samples are merged into 5-minute and hourly rows, so a row counts for the whole time it
+  covers: it belongs to a run or a period when the two overlap, and only the overlap counts towards hours and
+  the pressure share. Stalls and the memory and io stall limits of the one-more-slot rule read a merged row's
+  highest values. The cpu limit and the pressure share read its means: one short spike in an hour would
+  otherwise block nearly every added slot, or count the whole hour as pressured.
+- An apply that fails after the value was written takes the write back.
+- A record that is offered now is kept however old it is.
+- The `ID` of apply, undo and dismiss completes with the records the command may act on.
 - An agent slot is sized by persona runs on the runner's machine; persona runs on a worker do not count.
 - `run_memory` `from` and `to` are in MB and apply writes `<N>M`; undo restores the stored text.
 - The recompute and apply read the settings from `config.yaml` again, so a process that has not reloaded

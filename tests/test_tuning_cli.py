@@ -1,8 +1,10 @@
 """SPEC-0974: `nw system suggest` and its apply, undo and dismiss."""
 import json
 
+import click
 import pytest
 
+from nightwright import completion as C
 from nightwright.agentic import conductor_role as CR
 from nightwright.agentic import tuning_store as TS
 from test_agentic_e2e import run_cli
@@ -72,3 +74,19 @@ def test_a_former_conductor_cannot_change_a_setting(cfg, tmp_path, monkeypatch, 
     out = nw(cfg, monkeypatch, verb, rid, "--by", "me")
     assert out.exit_code == 1 and "refused: the conductor role" in out.output, out.output
     assert ((tmp_path / "dotfiles.yaml").read_text(), TS.path(cfg).read_bytes()) == before
+
+
+def completed(cfg, verb, typed=""):
+    ctx = click.Context(click.Command(verb), info_name=verb, obj=cfg)
+    return [c.value for c in C.complete_tuning_id(ctx, None, typed)]
+
+
+def test_the_id_completes_with_what_the_command_may_act_on(cfg, monkeypatch):
+    monkeypatch.setattr(C, "_cfg_from_ctx", lambda ctx: cfg)
+    assert completed(cfg, "apply") == []                     # nothing computed yet
+    nw(cfg, monkeypatch)
+    rid, = TS.load(cfg)["records"]
+    assert completed(cfg, "apply") == completed(cfg, "dismiss") == [rid]
+    assert completed(cfg, "undo") == [] and completed(cfg, "apply", "zz") == []
+    TS.apply(cfg, rid, "me")
+    assert completed(cfg, "undo") == [rid] and completed(cfg, "apply") == []

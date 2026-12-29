@@ -118,7 +118,7 @@ def reconcile(doc: dict, facts: list, now) -> None:
                           H._parse_ts(rec["applied_at"]), now)
             if got:
                 rec["check"] = got
-        if now - _newest(rec) > KEEP:
+        if rid not in offered and now - _newest(rec) > KEEP:
             del records[rid]
     doc["findings"], doc["computed_at"] = findings, now.isoformat()
 
@@ -231,15 +231,21 @@ def apply(cfg, rid: str, by: str, now=None) -> dict:
                 text = f"{rec['to']}M" if rec["setting"] == "run_memory" else str(rec["to"])
                 got = config_edit.set_key(_config_path(cfg), keys, text)
                 done = {"keys": list(keys), **got}
-                if current(cfg, rec) != rec["to"]:
-                    _restore(cfg, keys, got["previous"], got["created"])
-                    raise Refused(f"writing {'.'.join(keys)} does not change {T.label(rec)}: "
-                                  "another setting overrides it")
         except config_edit.Refused as e:
             raise Refused(str(e))
-        doc = load(cfg)
-        doc["records"][rid].update(done, status="applied", applied_at=now.isoformat(), by=by)
-        _save(cfg, doc)
+        try:
+            if done and current(cfg, rec) != rec["to"]:
+                raise Refused(f"writing {'.'.join(done['keys'])} does not change {T.label(rec)}: "
+                              "another setting overrides it")
+            doc = load(cfg)
+            doc["records"][rid].update(done, status="applied", applied_at=now.isoformat(), by=by)
+            _save(cfg, doc)
+        except BaseException:           # the change is not recorded, so undo could not take it back
+            if done:
+                _restore(cfg, tuple(done["keys"]), done["previous"], done["created"])
+            else:
+                _set_worker(cfg, rec["machine"], rec["to"], rec["from"])
+            raise
         return doc["records"][rid]
 
 

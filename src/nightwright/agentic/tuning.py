@@ -114,6 +114,20 @@ def _within(at, spans) -> bool:
     return any(a <= at < b for a, b in spans)
 
 
+def _covers(sample: dict) -> tuple:
+    """The time a sample row speaks for. A row merged by age (`machine_history.thin`, `n` over 1)
+    starts at `at`; a single sample ends there, its shares being over the `span_s` before."""
+    at, span = sample["at"], dt.timedelta(seconds=sample.get("span_s") or 0)
+    return (at, at + span) if (sample.get("n") or 1) > 1 else (at - span, at)
+
+
+def _touches(sample: dict, spans) -> bool:
+    a, b = _covers(sample)
+    if a == b:
+        return _within(a, spans)
+    return any(a < d and c < b for c, d in spans)
+
+
 def _percentile(values, p) -> float | None:
     """Nearest rank; None without values."""
     have = sorted(v for v in values if v is not None)
@@ -135,9 +149,15 @@ def kill_kind(run: Run) -> str | None:
     return "machine"
 
 
-def pressured(sample: dict) -> bool:
-    """SPEC-0884's pressure thresholds, on the stall shares of one sample."""
-    return any((sample.get(key) or 0.0) >= PRESSED[name] / 100 for key, name in _STALLS)
+def _share(sample: dict, key: str, peak: bool):
+    """A share of a row; with `peak`, the highest one of the samples merged into it."""
+    top = (sample.get("peak") or {}).get(key) if peak else None
+    return sample.get(key) if top is None else top
+
+
+def pressured(sample: dict, peak: bool = False) -> bool:
+    """SPEC-0884's pressure thresholds, on the stall shares of one row."""
+    return any((_share(sample, key, peak) or 0.0) >= PRESSED[name] / 100 for key, name in _STALLS)
 
 
 # ---- slots ------------------------------------------------------------------------------------
@@ -148,7 +168,7 @@ def _counted(f: Slots, since, now) -> tuple:
                 if limit == f.current]
     periods = union((a, b) for a, b, _ in at_value)
     full = union((a, b) for a, b, full in at_value if full)
-    samples = [s for s in f.samples if _within(s["at"], periods)]
+    samples = [s for s in f.samples if _touches(s, periods)]
     return periods, full, samples
 
 
@@ -156,10 +176,10 @@ def _running(f: Slots) -> str:
     return "agents" if f.setting == "agent_slots" else "tests"
 
 
-def _had(f: Slots, samples) -> dict:
+def _had(f: Slots, periods, samples) -> dict:
     return {"days": len({s["at"].date() for s in samples}),
-            "hours": sum(s.get("span_s") or 0 for s in samples
-                         if (s.get(_running(f)) or 0) > 0) / 3600}
+            "hours": seconds(intersect([_covers(s) for s in samples
+                                        if (s.get(_running(f)) or 0) > 0], periods)) / 3600}
 
 
 def _waiting(f: Slots, periods, full) -> tuple:
@@ -190,7 +210,7 @@ def _bad_events(f: Slots, periods, samples) -> tuple:
             continue
         if kill_kind(run) == "machine":
             kills += 1
-        elif run.timed_out and any(run.start <= s["at"] <= run.end and pressured(s)
+        elif run.timed_out and any(pressured(s, peak=True) and _touches(s, [(run.start, run.end)])
                                    for s in samples):
             stalls += 1
     return kills, stalls
@@ -218,15 +238,16 @@ def slots_finding(f: Slots, now, since=None) -> dict:
         return {**base, "kind": "not_measured", "reason": "not measured on this machine"}
     since = since or now - WINDOW
     periods, full, samples = _counted(f, since, now)
-    had = _had(f, samples)
+    had = _had(f, periods, samples)
     if had["days"] < MIN_DAYS or had["hours"] < MIN_HOURS:
         return {**base, "kind": "not_enough_data",
                 "reason": f"{had['days']} of {MIN_DAYS} days, "
                           f"{int(had['hours'])} of {MIN_HOURS} hours"}
     wait_s, one_s, items = _waiting(f, periods, full)
     kills, stalls = _bad_events(f, periods, samples)
-    full_samples = [s for s in samples if _within(s["at"], full)]
-    pressed_s = sum(s.get("span_s") or 0 for s in full_samples if pressured(s))
+    full_samples = [s for s in samples if _touches(s, full)]
+    # on the means: one short spike must not make a whole merged hour count as pressured
+    pressed_s = seconds(intersect([_covers(s) for s in full_samples if pressured(s)], full))
     share = pressed_s / seconds(full) if full else 0.0
     free = [s.get("mem_available_mb") for s in full_samples]
     evidence = {
@@ -275,8 +296,8 @@ def slots_finding(f: Slots, now, since=None) -> dict:
                 "reason": "no peak memory is known for this kind of run" if peak is None
                           else "no machine sample while the pool was full"}
     room = _percentile(free, 0.05)
-    mem = _percentile([s.get("mem_stall") for s in full_samples], 0.95)
-    io = _percentile([s.get("io_stall") for s in full_samples], 0.95)
+    mem = _percentile([_share(s, "mem_stall", True) for s in full_samples], 0.95)
+    io = _percentile([_share(s, "io_stall", True) for s in full_samples], 0.95)
     cpu = evidence["cpu_busy_p90"]
     short = [name for name, ok in (
         ("free memory", room is not None and room >= ROOM * peak),
@@ -350,7 +371,7 @@ def _measure(f, quantity: str, since, now) -> float | None:
         want = "own" if quantity == "own_kills" else "machine"
         return [kill_kind(r) for r in at_value].count(want) * 7 / days
     periods, full, samples = _counted(f, since, now)
-    had = _had(f, samples)
+    had = _had(f, periods, samples)
     if had["days"] < MIN_DAYS or had["hours"] < MIN_HOURS:
         return None
     total = _waiting(f, periods, full)[0] / 3600 if quantity == "waiting_hours" \

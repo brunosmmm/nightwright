@@ -19,7 +19,7 @@ def at(day, hour):
 
 
 def sample(day, hour, **kw):
-    return {"at": at(day, hour), "span_s": 3600, "agents": 1, "tests": 1,
+    return {"at": at(day, hour), "span_s": 3600, "n": 120, "agents": 1, "tests": 1,
             "mem_available_mb": 8000, "cpu_busy": 0.5, "cpu_stall": 0.0, "mem_stall": 0.0,
             "io_stall": 0.0, **kw}
 
@@ -318,3 +318,66 @@ def test_a_run_at_its_time_limit_without_pressure_is_not_a_stall():
         row = one(facts(runs=runs, samples=samples))
         assert row["evidence"]["stalls"] == 0
         assert (row["kind"], row["to"]) == ("recommend", 3)
+
+
+# ---- rows merged by age (`machine_history.thin`) ----------------------------------------------
+
+def peaked(day, hour, key, top):
+    """An hourly row whose mean is calm and whose highest sample is `top`."""
+    return sample(day, hour, peak={key: top}, **{key: 0.01})
+
+
+@pytest.mark.parametrize("key", ["cpu_stall", "mem_stall", "io_stall"])
+def test_a_run_shorter_than_a_merged_row_that_peaked_is_a_stall(key):
+    short = run(1, timed_out=True, start=at(2, 10) + H / 3, end=at(2, 10) + 0.8 * H)
+    row = one(facts(runs=[run(), short], samples=samples_with() + [peaked(2, 10, key, 0.5)]))
+    assert row["evidence"]["stalls"] == 1 and row["kind"] == "no_change"
+    calm = one(facts(runs=[run(), short], samples=samples_with() + [peaked(2, 10, key, 0.02)]))
+    assert calm["evidence"]["stalls"] == 0 and calm["to"] == 3
+
+
+@pytest.mark.parametrize("key, top, word", [("mem_stall", 0.05, "memory (stalls)"),
+                                            ("io_stall", 0.20, "io")])
+def test_there_is_no_room_when_merged_rows_peaked(key, top, word):
+    row = one(facts(samples=[peaked(d, h, key, top) for d in range(1, 7) for h in range(10, 16)]))
+    assert row["kind"] == "no_room" and word in row["reason"]
+
+
+def test_a_spike_in_a_merged_row_does_not_make_it_count_as_pressured():
+    row = one(facts(samples=[peaked(d, h, "cpu_stall", 0.9)
+                             for d in range(1, 7) for h in range(10, 16)]))
+    assert row["evidence"]["pressure_share"] == 0 and row["to"] == 3
+
+
+def test_only_the_full_part_of_a_pressured_row_counts():
+    half = [(at(d, 10), at(d, 16), False, 2) for d in range(1, 7)]
+    half += [(at(1, 10) + H / 4, at(1, 10) + 3 * H / 4, True, 2)]          # full for 30 minutes
+    row = one(facts(periods=half, samples=samples_with(cpu_stall=0.5)))
+    assert row["evidence"]["pressure_share"] == 1.0
+    # one sample ends at `at`: the 5 minutes before it, of which 1 was while the pool was full
+    single = {**sample(1, 10, cpu_stall=0.5), "at": at(1, 10) + H / 4 + H / 60,
+              "span_s": 300, "n": 1}
+    row = one(facts(periods=half, samples=samples_with() + [single]))
+    assert row["evidence"]["pressure_share"] == pytest.approx(60 / 1800, abs=1e-3)
+
+
+def test_only_the_time_at_the_current_value_counts_as_hours():
+    brief = [(at(d, 10), at(d, 10) + H / 10, True, 2) for d in range(1, 7)]
+    assert one(facts(periods=brief))["reason"] == "6 of 5 days, 0 of 20 hours"
+
+
+def test_a_sample_without_a_span_counts_at_its_instant():
+    point = {**sample(2, 10, mem_stall=0.5), "span_s": 0, "n": 1}
+    runs = [run(), run(1, timed_out=True)]
+    assert one(facts(runs=runs, samples=samples_with() + [point]))["evidence"]["stalls"] == 1
+    later = {**point, "at": at(2, 12)}
+    assert one(facts(runs=runs, samples=samples_with() + [later]))["evidence"]["stalls"] == 0
+
+
+def test_an_offered_record_older_than_90_days_is_kept():
+    doc = {}
+    TS.reconcile(doc, [facts()], NOW)
+    (rid, rec), = doc["records"].items()
+    rec["created_at"] = (NOW - dt.timedelta(days=91)).isoformat()
+    TS.reconcile(doc, [facts()], NOW)
+    assert list(doc["records"]) == [rid] and doc["findings"][0]["id"] == rid

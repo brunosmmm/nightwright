@@ -433,6 +433,16 @@ def complete_hidden_suggestion(ctx, param, incomplete):
 
 
 @_soft
+def complete_tuning_id(ctx, param, incomplete):
+    """Ids of the setting advice `system suggest` may act on (SPEC-0974): applied ones for
+    `undo`, open ones otherwise."""
+    from .agentic.tuning_store import load
+    want = "applied" if ctx.info_name == "undo" else "open"
+    records = load(_cfg_from_ctx(ctx))["records"]
+    return _items(sorted(i for i, r in records.items() if r.get("status") == want), incomplete)
+
+
+@_soft
 def complete_actor(ctx, param, incomplete):
     """Who a queue command acts as: `conductor`, `human` or `steward:<Project>`."""
     from .agentic.mailbox import known_addresses

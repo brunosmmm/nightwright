@@ -71,7 +71,7 @@ def _act(cfg, verb: str, rid: str, by: str) -> None:
 
 def _action(verb: str, text: str):
     @system_suggest.command(verb, help=text)
-    @click.argument("rid", metavar="ID")
+    @click.argument("rid", metavar="ID", shell_complete=C.complete_tuning_id)
     @click.option("--by", required=True, help="who is doing this", shell_complete=C.complete_actor)
     @click.pass_obj
     def command(cfg, rid, by):

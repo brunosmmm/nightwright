@@ -40,7 +40,7 @@ def record_use(cfg, now=None, slots=2):
             source="sample", pool="gate", machine="local", in_use=slots, limit=slots,
             subject=("gate", "local")))
         samples += [{"schema": MH.SCHEMA, "at": (start + dt.timedelta(hours=h)).isoformat(),
-                     "span_s": 3600, "n": 1, "mem_available_mb": 9000, "cpu_busy": 0.4,
+                     "span_s": 3600, "n": 120, "mem_available_mb": 9000, "cpu_busy": 0.4,
                      "mem_stall": 0.0, "io_stall": 0.0, "agents": 1, "tests": 1}
                     for h in range(6)]
     ST._append(cfg, records)
