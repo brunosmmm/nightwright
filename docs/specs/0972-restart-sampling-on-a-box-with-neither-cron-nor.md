@@ -2,9 +2,10 @@
 id: SPEC-0972
 title: "Restart sampling on a box with neither cron nor lingering"
 short_title: "Restart sampling from the runner"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2347
 parent: SPEC-0865
 kind: feature
