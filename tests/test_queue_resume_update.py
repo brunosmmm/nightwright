@@ -244,7 +244,7 @@ def test_a_verified_resolution_continues_to_the_step(tmp_path, monkeypatch, setu
     st = w.st()
     assert st["state"] == "IMPLEMENTING" and st["base_update"]["resolve"]["pre_head"] == w.pre
     assert not st.get("closing") and setups == []
-    assert _planned(w.cfg, w.cid).kind == "resolve" and not R._parks({**st, "state": "GATING"})
+    assert _planned(w.cfg, w.cid).kind == "resolve" and not R._parks(w.cfg, {**st, "state": "GATING"})
     w.tick()
     st = w.st()
     assert st["state"] == "IMPLEMENTING" and st["base_update"]["resolve_attempts"] == 1

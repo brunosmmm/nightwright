@@ -215,6 +215,12 @@ and `tests/test_remote_close_adopt.py::test_park_of_a_followed_close_keeps_the_j
 the code it covers is removed. The test helper now asserts that the close attached; before, a wait
 that ran out went unnoticed. No production code changed.
 
+### Test record (2026-12-28, gate fix)
+
+The integration gate found one caller of `restart._parks` still passing one argument, in
+`tests/test_queue_resume_update.py`; the call now passes the config, with the assertion unchanged.
+`tests/test_queue_resume_update.py` passed (45).
+
 ### As shipped
 
 - The facts the close record keeps go from `prepare_close` to the record as `close_facts`.
