@@ -115,7 +115,9 @@ def test_docs_list_the_test_reviewer():
 def test_reviewers_of_falls_back_to_conformance():
     assert P.reviewers_of({}) == ["conformance_reviewer"]
     assert P.reviewers_of({"reviewers": []}) == ["conformance_reviewer"]
-    assert P.reviewers_of({"reviewers": ["x"]}) == ["x"]
+    # SPEC-0908: only builtin reviewers are run; other names are left out
+    assert P.reviewers_of({"reviewers": ["x"]}) == ["conformance_reviewer"]
+    assert P.reviewers_of({"reviewers": ["x", "test_reviewer"]}) == ["test_reviewer"]
 
 
 @pytest.mark.parametrize("reviewers,needle", [

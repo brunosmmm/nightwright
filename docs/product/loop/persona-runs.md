@@ -111,7 +111,12 @@ sha256; `nw personas validate [--project P]` reports every problem of every decl
 run and exits 1 on any. Definitions are read only from the project's main checkout, never from a
 campaign worktree.
 
-**Declared personas are validated and listed, but the queue does not run them yet.** Profiles
-cannot name them in `reviewers:` and no campaign reaches them until Pipeline A2b (profiles
-referencing declared personas) and A3 (the review set, `when` filtering, required vs advisory)
-ship.
+**A profile may list a declared reviewer, but the queue does not run it yet.** A profile in the
+project's `.nw/profiles/` may name that project's declared reviewers in `reviewers:`, next to or
+in place of the builtin ones, and may override their run settings under `personas.<name>`. Names
+are checked against the main checkout's `.nw/personas/` when the profile is resolved, so a listed
+declaration that is broken or removed makes the profile fail to resolve. Builtin, user and
+`config.yaml` profiles cannot name them, nor can a profile list a reviewer declared in the user
+config dir. Until Pipeline A3 (the review set, `when` filtering, required vs advisory) the queue
+runs only the builtin reviewers of the list, or `conformance_reviewer` when it lists none;
+`nw profiles check` names the ones left out.

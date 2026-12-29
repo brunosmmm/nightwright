@@ -56,14 +56,14 @@ def _scope_of(layers, name) -> str:
     return next((layer.scope for layer in reversed(layers) if name in layer.defs), "-")
 
 
-def _entry(cfg, layers, name, default) -> dict:
+def _entry(cfg, layers, name, default, root) -> dict:
     top = next((layer.defs[name] for layer in reversed(layers) if name in layer.defs), None)
     out = {"name": name, "scope": _scope_of(layers, name), "default": name == default,
            "extends": (top.doc.get("extends") if top else None), "sources": [], "ok": True,
            "error": None, "slots": None, "loop_max": None, "campaign_cap_usd": None,
            "implementer": None, "reviewers": None, "description": ""}
     try:
-        prof = PR._resolve(layers, name)
+        prof = PR._resolve(layers, name, cfg, root)
     except ValueError as e:
         return {**out, "ok": False, "error": str(e)}
     impl = (prof.get("personas") or {}).get("implementer") or {}
@@ -107,7 +107,7 @@ def profiles_list(cfg, project, as_json):
     project, root = _project(cfg, project)
     layers = PR.load_layers(cfg, project_root=root)
     default = _default(cfg)
-    entries = [_entry(cfg, layers, n, default) for n in PR._known(layers)]
+    entries = [_entry(cfg, layers, n, default, root) for n in PR._known(layers)]
     if as_json:
         _dump_json({"schema": "nw.profiles.v1", "project": project, "default": default,
                     "profiles": [{k: e[k] for k in ("name", "scope", "sources", "ok", "error",
@@ -184,6 +184,12 @@ def profiles_check(ctx, project, as_json):
         for r in results:
             if r["ok"]:
                 console.print(f"[green]✓[/] {r['name']}", highlight=False)
+                if r.get("not_run"):
+                    ran = PR.reviewers_of(PR.resolve_profile(cfg, r["name"], project_root=root))
+                    console.print(Text(
+                        "  declared reviewers not run yet (Pipeline A3): "
+                        f"{', '.join(r['not_run'])}; the queue runs {', '.join(ran)}"),
+                        soft_wrap=True, highlight=False)
             else:
                 console.print(Text(f"✗ {r['name']}: {r['error']}", style="red"), highlight=False)
     if not ok:

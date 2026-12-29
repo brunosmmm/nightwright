@@ -2,7 +2,7 @@
 id: SPEC-0908
 title: "Pipeline A2b: profiles accept a project's declared reviewers"
 short_title: Profiles accept declared reviewers
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -151,31 +151,31 @@ and the queue does not run them until A3.
 
 ## Acceptance criteria
 
-- [ ] AC1. A `.nw/profiles` profile resolved for its project accepts
+- [x] AC1. A `.nw/profiles` profile resolved for its project accepts
       `reviewers: [conformance_reviewer, board_reviewer]` and `[board_reviewer]`, where
       `board_reviewer` is a declared reviewer, with and without a `personas.board_reviewer`
       entry; `profile["reviewers"]` is the list as written and no entry is added under
       `personas`.
-- [ ] AC2. A `personas.board_reviewer` entry in that profile reaches
+- [x] AC2. A `personas.board_reviewer` entry in that profile reaches
       `personas.declared_settings` and overrides the definition's value; a bad setting key or
       value in it is refused.
-- [ ] AC3. Each row of the message table is refused with that message, including a declared
+- [x] AC3. Each row of the message table is refused with that message, including a declared
       implementer, a broken declaration, a user-declared reviewer and another project's
       reviewer; a non-reviewer or unknown name under `personas:` is refused.
-- [ ] AC4. A user-layer or `config.yaml` profile naming a declared reviewer, and any resolution
+- [x] AC4. A user-layer or `config.yaml` profile naming a declared reviewer, and any resolution
       without a `project_root`, is refused as before; a `.nw/personas/` copy in a campaign
       worktree has no effect.
-- [ ] AC5. `reviewers_of` returns only the builtin reviewers of the list, and
+- [x] AC5. `reviewers_of` returns only the builtin reviewers of the list, and
       `["conformance_reviewer"]` when the list holds only declared ones.
-- [ ] AC6. Driven by `queue.tick` with a `FakeRunner`, a campaign whose profile lists
+- [x] AC6. Driven by `queue.tick` with a `FakeRunner`, a campaign whose profile lists
       `[conformance_reviewer, board_reviewer]`, and one listing `[board_reviewer]` alone, run
       only `conformance_reviewer`, leave `REVIEWING` without parking, and never request
       `board_reviewer`. When the listed declaration is broken or removed while the campaign is
       live (between two runs), `queue.tick` parks it `config_invalid` with the profile message in
       the detail and starts no run; once the declaration is valid again the campaign resumes.
-- [ ] AC7. `nw profiles check` (human and `--json`) reports the declared reviewers that are not
+- [x] AC7. `nw profiles check` (human and `--json`) reports the declared reviewers that are not
       run; output for profiles without them is unchanged.
-- [ ] AC8. `docs/product/loop/persona-runs.md` states that a `.nw/profiles` profile may list
+- [x] AC8. `docs/product/loop/persona-runs.md` states that a `.nw/profiles` profile may list
       declared reviewers and that the queue does not run them yet.
 
 ## Test plan
@@ -197,6 +197,57 @@ and the queue does not run them until A3.
   `tests/test_agentic_persona_run_settings.py` pass unchanged; the project's gates pass.
 - **Manual verification:** read the changed docs paragraph against AC8.
 
+### Test record (2026-12-29)
+
+`uv run pytest -q -n 4` over the new file, `tests/test_agentic_profiles.py`,
+`tests/test_agentic_profiles_cli.py`, `tests/test_agentic_persona_registry.py`,
+`tests/test_agentic_persona_defs.py` and `tests/test_agentic_persona_run_settings.py`: 397
+passed. `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0. The
+affected tests and the suites are left to the queue's gates.
+
+Manual: read the *Declared personas* paragraph of `docs/product/loop/persona-runs.md` against
+AC8; it states both points.
+
+- AC1: `tests/test_agentic_declared_reviewers_integration.py::test_project_profile_accepts_a_declared_reviewer`
+- AC2: `tests/test_agentic_declared_reviewers_integration.py::test_profile_entry_overrides_the_definition`,
+  `::test_bad_setting_of_a_declared_reviewer_is_refused`
+- AC3: `::test_unknown_user_declared_and_other_project_reviewers`,
+  `::test_non_reviewer_in_reviewers`, `::test_broken_declaration_in_reviewers`,
+  `::test_a_name_also_declared_by_the_user_is_broken`, `::test_listed_twice_and_read_only_false`,
+  `::test_list_set_outside_the_project_layer`, `::test_bad_name_under_personas`,
+  `::test_bad_name_under_personas_names_the_extended_file`
+- AC4: `::test_list_set_outside_the_project_layer`,
+  `::test_personas_entry_outside_the_project_layer_is_refused`,
+  `::test_no_project_root_refuses_a_declared_name`,
+  `::test_broken_or_removed_listed_declaration_parks_and_resumes` (the worktree's valid copy
+  does not stand in for the main checkout's)
+- AC5: `::test_reviewers_of_leaves_declared_reviewers_out`
+- AC6: `::test_campaign_runs_only_the_builtin_reviewers`,
+  `::test_broken_or_removed_listed_declaration_parks_and_resumes`
+- AC7: `::test_check_reports_the_reviewers_not_run`,
+  `::test_check_output_without_declared_reviewers_is_unchanged`
+- AC8: `::test_docs_say_a_project_profile_may_list_declared_reviewers`
+
+### As shipped (2026-12-29)
+
+Built to the Design, with these points settled:
+
+- **One existing assertion changed.** The regression guard expects
+  `tests/test_agentic_profiles.py` to pass unchanged, but it asserted
+  `reviewers_of({"reviewers": ["x"]}) == ["x"]`, which AC5 and the queue filter rule out. It
+  now expects `["conformance_reviewer"]`, and a second line checks that a builtin next to the
+  unknown name is kept. The other four guard files are unchanged.
+- **Order of checks** for a `reviewers` entry, first match wins: listed twice; unknown name;
+  broken declaration; not a reviewer role; list set outside `.nw/profiles/`;
+  `read_only: false`.
+- **`personas:` refusals** all start `profile '<p>': <origin>: personas.<n>:`, and a declared
+  persona with problems is reported as `broken declaration: <first problem> (see nw personas
+  validate)`, not as unknown.
+- **AC4 messages:** a user or `config.yaml` list gets the "only a profile in its .nw/profiles
+  may list it" message; without a `project_root` a declared name is an unknown reviewer persona.
+- **No cache for the declaration scan.** It runs once per resolve of a profile that names a
+  non-builtin persona; that cost on `nw queue watch` is accepted until A3.
+
 ## Rollout / migration
 
 No data migration: no profile can name a declared reviewer today. A3 (IDEA-717) then removes the
@@ -208,11 +259,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

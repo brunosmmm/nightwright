@@ -101,9 +101,11 @@ def _is_num(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def validate_profile_doc(doc, *, origin, in_file) -> list:
+def validate_profile_doc(doc, *, origin, in_file, allow_unknown_personas=False) -> list:
     """Messages `"<origin>: <key.path>: <problem>"` for a profile document (a file or a
-    `config.yaml` delta); empty when it is valid. `schema` is required in files only."""
+    `config.yaml` delta); empty when it is valid. `schema` is required in files only.
+    `allow_unknown_personas` lets an unknown name under `personas:` through (SPEC-0908: a
+    project file may name its declared reviewers; `_resolve` checks those)."""
     from . import personas as PS      # personas imports this module
     out = []
 
@@ -149,7 +151,7 @@ def validate_profile_doc(doc, *, origin, in_file) -> list:
             personas = {}
         for pname, settings in personas.items():
             path = f"personas.{pname}"
-            if pname not in PS.PERSONAS:
+            if pname not in PS.PERSONAS and not allow_unknown_personas:
                 bad(path, f"unknown persona; known: {', '.join(sorted(PS.PERSONAS))}")
             if not isinstance(settings, dict):
                 bad(path, f"must be a mapping, got {type(settings).__name__}")
@@ -188,7 +190,7 @@ def validate_profile_doc(doc, *, origin, in_file) -> list:
 _DIR_CACHE: dict = {}           # SPEC-0372: (dir, origin_of key) -> (signature, defs)
 
 
-def _read_dir(directory, origin_of) -> dict:
+def _read_dir(directory, origin_of, *, allow_unknown_personas=False) -> dict:
     """Cached by the directory's file signature (name, mtime_ns, size): `nw queue watch` resolves
     a profile per campaign per refresh, and re-parsing the YAML each time burned a core. A
     changed, added or removed file invalidates. Callers get a private deep copy."""
@@ -198,18 +200,19 @@ def _read_dir(directory, origin_of) -> dict:
                     for p in sorted(directory.iterdir())) if directory.is_dir() else None
     except OSError:
         sig = None
-    key = (str(directory), origin_of("") if origin_of is str else "builtin")
+    key = (str(directory), origin_of("") if origin_of is str else "builtin",
+           allow_unknown_personas)
     if sig is not None:
         hit = _DIR_CACHE.get(key)
         if hit and hit[0] == sig:
             return pickle.loads(hit[1])
-    defs = _read_dir_uncached(directory, origin_of)
+    defs = _read_dir_uncached(directory, origin_of, allow_unknown_personas)
     if sig is not None:
         _DIR_CACHE[key] = (sig, pickle.dumps(defs, pickle.HIGHEST_PROTOCOL))
     return defs
 
 
-def _read_dir_uncached(directory, origin_of) -> dict:
+def _read_dir_uncached(directory, origin_of, allow_unknown_personas=False) -> dict:
     """`{name: Def}` for the `*.yaml` files of `directory` (missing directory: none). A `*.yml`
     file (or a `.yml` next to a `.yaml` of the same stem) or a file whose stem is not a valid
     name defines a broken profile; other files are ignored. An unreadable directory raises
@@ -239,7 +242,8 @@ def _read_dir_uncached(directory, origin_of) -> dict:
         except (yaml.YAMLError, OSError, UnicodeDecodeError) as e:
             defs[name] = Def(origin, {}, [f"{origin}: {' '.join(str(e).split())}"])
             continue
-        errors = validate_profile_doc(doc, origin=origin, in_file=True)
+        errors = validate_profile_doc(doc, origin=origin, in_file=True,
+                                      allow_unknown_personas=allow_unknown_personas)
         defs[name] = Def(origin, doc if isinstance(doc, dict) else {}, errors)
     return defs
 
@@ -261,7 +265,8 @@ def load_layers(cfg, *, project_root=None) -> list:
         deltas[name] = Def(origin, doc if isinstance(doc, dict) else {},
                            validate_profile_doc(doc, origin=origin, in_file=False))
     layers.append(Layer("config", deltas))
-    project = (_read_dir(Path(project_root) / ".nw" / "profiles", str) if project_root else {})
+    project = (_read_dir(Path(project_root) / ".nw" / "profiles", str,
+                         allow_unknown_personas=True) if project_root else {})
     layers.append(Layer("project", project))
     return layers
 
@@ -380,7 +385,7 @@ def _persona_names() -> tuple:
     return tuple(PS.PERSONAS)
 
 
-def _resolve(layers, name) -> dict:
+def _resolve(layers, name, cfg=None, project_root=None) -> dict:
     chain = _chain_of(layers, name)
     profile = {}
     for _, delta in chain:
@@ -398,7 +403,12 @@ def _resolve(layers, name) -> dict:
     for key in REQUIRED_KEYS:
         if key not in profile:
             missing(key)
-    _check_reviewers(profile)
+    declared = _project_declarations(cfg, project_root, profile)
+    listed = next((origin for origin, delta in reversed(chain) if "reviewers" in delta), None)
+    by_project = any(d.origin == listed for layer in layers if layer.scope == "project"
+                     for d in layer.defs.values())
+    _check_reviewers(profile, declared, by_project=by_project)
+    _check_persona_names(profile, declared, chain)
     _check_review(profile)
     for persona in _persona_names():
         # SPEC-0554 / SPEC-0555: the marshal and the collator have default settings
@@ -588,7 +598,7 @@ def resolve_profile(cfg, name=None, *, project_root=None):
     new name merges over `balanced`. Unknown names raise ValueError listing the known profiles.
     `project_root` is the project's main checkout, for its `.nw/profiles` layer."""
     name = name or _agentic(cfg).get("default_profile") or "balanced"
-    return _resolve(load_layers(cfg, project_root=project_root), name)
+    return _resolve(load_layers(cfg, project_root=project_root), name, cfg, project_root)
 
 
 def profile_sha256(profile: dict) -> str:
@@ -602,7 +612,9 @@ def profile_sha256(profile: dict) -> str:
 def check_all(cfg, *, project_root=None) -> list:
     """`[{name, ok, error}]` for every profile visible from `project_root` plus
     `agentic.default_profile` (appended when no layer defines it), each resolved in turn.
+    An ok profile that lists declared reviewers also has `not_run`, their names (SPEC-0908).
     `nw profiles check` and `nw doctor` (SPEC-0349) both report these."""
+    from . import personas as PS      # personas imports this module
     try:
         layers = load_layers(cfg, project_root=project_root)
     except ValueError as e:     # an unreadable profiles dir: report it, do not crash
@@ -614,8 +626,12 @@ def check_all(cfg, *, project_root=None) -> list:
     results = []
     for name in names:
         try:
-            _resolve(layers, name)
-            results.append({"name": name, "ok": True, "error": None})
+            profile = _resolve(layers, name, cfg, project_root)
+            row = {"name": name, "ok": True, "error": None}
+            not_run = [r for r in profile["reviewers"] if r not in PS.REVIEWER_PERSONAS]
+            if not_run:
+                row["not_run"] = not_run
+            results.append(row)
         except ValueError as e:
             results.append({"name": name, "ok": False, "error": str(e)})
     return results
@@ -630,30 +646,98 @@ def builtin_profiles() -> dict:
 
 
 def reviewers_of(profile):
-    """The effective reviewer personas for REVIEWING (SPEC-0201): `profile["reviewers"]`, or
-    `["conformance_reviewer"]` when the key is absent or empty (SPEC-0187 behavior)."""
-    return list(profile.get("reviewers") or []) or ["conformance_reviewer"]
+    """The effective reviewer personas for REVIEWING (SPEC-0201): the builtin reviewers of
+    `profile["reviewers"]`, or `["conformance_reviewer"]` when none is left (SPEC-0187
+    behavior). The project's declared reviewers are left out until the queue runs them
+    (SPEC-0908; Pipeline A3 replaces this filter)."""
+    from . import personas as PS      # personas imports this module
+    return [r for r in profile.get("reviewers") or [] if r in PS.REVIEWER_PERSONAS] \
+        or ["conformance_reviewer"]
 
 
-def _check_reviewers(profile):
+def _project_declarations(cfg, project_root, profile) -> dict:
+    """`{name: persona_defs.Declared}` of the project's main checkout, valid or not
+    (SPEC-0908). The declarations are read (uncached) only when the profile names a non-builtin
+    persona; there are none without a `project_root`."""
+    from . import persona_defs as PD
+    from . import personas as PS
+    named = [*(profile.get("reviewers") or []), *(profile.get("personas") or {})]
+    if project_root is None or all(n in PS.PERSONAS for n in named):
+        return {}
+    return {d.name: d for d in PD.scan(project_root, user_dir=PD.user_personas_dir(cfg))
+            if d.layer == "project"}
+
+
+def _declared_reviewers(declared) -> list:
+    return sorted(n for n, d in declared.items() if d.ok and d.role == "reviewer")
+
+
+def _broken(d) -> str:
+    return f"broken declaration: {d.problems[0]} (see nw personas validate)"
+
+
+def _check_reviewers(profile, declared=None, *, by_project=False):
     """ValueError naming the persona and the profile for a `reviewers` entry that is unknown,
-    duplicated, not a registered reviewer, not read-only, or has no settings in the profile."""
+    duplicated, not a reviewer or not read-only; for a builtin with no settings in the profile;
+    and for a declared reviewer (SPEC-0908, `declared` from `_project_declarations`) whose
+    declaration is broken or whose list was not set by a `.nw/profiles` file (`by_project`).
+    The first matching check wins."""
     from . import personas as PS      # personas imports this module
     name = profile.get("name")
+    declared = declared or {}
+
+    def bad(problem):
+        raise ValueError(f"profile {name!r}: {problem}")
+
     seen = set()
     for r in profile.get("reviewers") or []:
         if r in seen:
-            raise ValueError(f"profile {name!r}: reviewer {r!r} is listed twice")
+            bad(f"reviewer {r!r} is listed twice")
         seen.add(r)
-        if r not in PS.PERSONAS:
-            raise ValueError(f"profile {name!r}: unknown reviewer persona {r!r}")
-        if r not in PS.REVIEWER_PERSONAS:
-            raise ValueError(f"profile {name!r}: persona {r!r} is not a reviewer persona")
         settings = (profile.get("personas") or {}).get(r)
-        if settings is None:
-            raise ValueError(f"profile {name!r}: reviewer {r!r} has no persona settings")
-        if not PS.PERSONAS[r].read_only or not settings.get("read_only", True):
-            raise ValueError(f"profile {name!r}: reviewer {r!r} must be read_only")
+        if r in PS.PERSONAS:
+            if r not in PS.REVIEWER_PERSONAS:
+                bad(f"persona {r!r} is not a reviewer persona")
+            if settings is None:
+                bad(f"reviewer {r!r} has no persona settings")
+            read_only = PS.PERSONAS[r].read_only
+        else:
+            d = declared.get(r)
+            if d is None:
+                known = [*PS.REVIEWER_PERSONAS, *_declared_reviewers(declared)]
+                bad(f"unknown reviewer persona {r!r}; known reviewers: {', '.join(known)}")
+            if not d.ok:
+                bad(f"reviewer {r!r} has a {_broken(d)}")
+            if d.role != "reviewer":
+                bad(f"persona {r!r} is not a reviewer persona")
+            if not by_project:
+                bad(f"reviewer {r!r} is declared by the project; only a profile in its "
+                    ".nw/profiles may list it")
+            read_only = d.persona.read_only
+        if not read_only or not (settings or {}).get("read_only", True):
+            bad(f"reviewer {r!r} must be read_only")
+
+
+def _check_persona_names(profile, declared, chain):
+    """ValueError for a `personas:` entry that is neither builtin nor a valid declared reviewer
+    of the project (SPEC-0908): only a `.nw/profiles` file gets such a name past
+    `validate_profile_doc`."""
+    from . import personas as PS      # personas imports this module
+    for pname in profile["personas"]:
+        if pname in PS.PERSONAS:
+            continue
+        d = declared.get(pname)
+        if d is None:
+            known = sorted([*PS.PERSONAS, *_declared_reviewers(declared)])
+            problem = f"unknown persona; known: {', '.join(known)}"
+        elif not d.ok:
+            problem = _broken(d)
+        elif d.role != "reviewer":
+            problem = "not a reviewer persona"
+        else:
+            continue
+        origin = next(o for o, delta in reversed(chain) if pname in (delta.get("personas") or {}))
+        raise ValueError(f"profile {profile['name']!r}: {origin}: personas.{pname}: {problem}")
 
 
 def _is_int(value) -> bool:
