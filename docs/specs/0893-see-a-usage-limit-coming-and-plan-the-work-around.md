@@ -2,7 +2,7 @@
 id: SPEC-0893
 title: "Show how close Claude's usage limits are and when they will be reached"
 short_title: "Usage limit level"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -276,6 +276,10 @@ No data moves. Levels start with the first run the new code reads; until then no
   and 48 others. (needs: this)
 - Read the usage level Cursor and Pi report — Find out whether Cursor and Pi runs carry a level or reset time of
   their limits and, where they do, record, show and use it as for Claude; only what they report.
+
+## Post-merge checks
+
+- AC9 — pending — IDEA-2182-20261228-5a55 — command `nw queue list --json` expects value `usage.0.backend` equals `claude`.
 
 ## Definition of done
 

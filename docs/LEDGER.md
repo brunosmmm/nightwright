@@ -487,7 +487,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0869](./specs/0869-the-first-dashboard-says-not-started-yet-and.md) The first dashboard says not started yet and shows the next step — done
   - [x] [SPEC-0871](./specs/0871-the-dashboard-keeps-old-settings-until-it-restarts.md) The dashboard rereads config.yaml when it changes — done
   - [x] [SPEC-0875](./specs/0875-plain-words-and-neutral-defaults-instead-of-the.md) Plain words and neutral defaults instead of the owner's setup — done
-- **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (12/13 done · 4 breakdown open · 3 remainders open)
+- **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (13/13 done · 4 breakdown open · 3 remainders open)
   - [x] [SPEC-0867](./specs/0867-held-up-time-names-usage-limits-as-a-cause-of.md) nw keeps a record of every usage limit — done
   - [x] [SPEC-0872](./specs/0872-held-up-time-names-a-usage-limit-as-its-own-cause.md) Held-up time names a usage limit as its own cause — done
   - [x] [SPEC-0874](./specs/0874-the-runner-checks-that-the-conductor-is-alive-not.md) The runner checks that the conductor is alive — done
@@ -500,7 +500,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0884](./specs/0884-measure-what-agents-and-tests-use-on-each-machine.md) Measure what agents and tests use on each machine, without slowing it — done (pending post-merge: AC12)
   - [x] [SPEC-0887](./specs/0887-low-temporary-space-stops-new-work-and-the.md) Low temporary space stops new work, and nw says so — done
   - [x] [SPEC-0888](./specs/0888-only-one-session-can-act-as-conductor-at-a-time.md) Only one session can act as conductor at a time — done
-  - [ ] [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) Show how close Claude's usage limits are and when they will be reached — in-progress
+  - [x] [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) Show how close Claude's usage limits are and when they will be reached — done (pending post-merge: AC9)
 
 ## Active & planned
 
@@ -535,7 +535,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) | Show how close Claude's usage limits are and when they will be reached | feature | in-progress | M9: agentic workflow | 2026-12-29 |
 
 ## Done
 
@@ -1344,6 +1343,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0888](./specs/0888-only-one-session-can-act-as-conductor-at-a-time.md) | Only one session can act as conductor at a time | feature | done | — | 2026-12-29 |
 | [SPEC-0889](./specs/0889-test-fails-across-campaigns-tests-test-order.md) | The order scout's call lock is free as soon as it is released, so its tests stop failing on a held lock | feature | done | — | 2026-12-29 |
 | [SPEC-0892](./specs/0892-a-change-to-a-queued-item-is-not-overwritten.md) | A change to a queued item is not overwritten by the runner | feature | done | — | 2026-12-29 |
+| [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) | Show how close Claude's usage limits are and when they will be reached | feature | done (pending post-merge: AC9) | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0894](./specs/0894-ideas-page-shows-what-nw-did.md) | Ideas page shows what nw did | feature | done | — | 2026-12-29 |
 | [SPEC-0895](./specs/0895-idea-care-flags-ideas-as-done-because-of-a-spec.md) | Idea care does not take another idea's spec for an idea's own because the number was reused | feature | done (pending post-merge: AC11) | — | 2026-12-29 |
 | [SPEC-0896](./specs/0896-propose-project-epic-and-duplicates-for-ideas.md) | Propose project, epic and duplicates for ideas that lack them | feature | done | — | 2026-12-29 |
