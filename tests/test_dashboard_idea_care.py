@@ -1,5 +1,5 @@
 """SPEC-0894: what nw did to an idea, in the ideas document and as the Ideas page's Undo, Close and
-Keep open."""
+Keep open. SPEC-0898: its proposals there, with Accept and Reject."""
 
 import datetime as dt
 import json
@@ -11,13 +11,15 @@ from nightwright import idea_origin as IO
 from nightwright import org as ORG
 from nightwright import org_write as OW
 from nightwright.agentic import idea_care as IC
+from nightwright.agentic import idea_sort as IS
 from nightwright.agentic.dashboard import answers as ANS
 from nightwright.agentic.dashboard import ideas as IDS
 from nightwright.agentic.dashboard import ideas_build as BUILD
 
-from suggest_support import idea, spec
+from suggest_support import PROJECT, idea, spec
 from test_dashboard_answers import Srv, tree
-from test_idea_care import checked, env, is_open, live_campaign, log, prop, task
+from test_idea_care import age, checked, env, is_open, live_campaign, log, prop, task
+from test_idea_sort import epic, seed
 
 pytestmark = pytest.mark.fast
 
@@ -99,7 +101,7 @@ def test_rows_and_details_say_what_nw_did(tmp_path):
     ask = got[ids["asked"]]["ask"]
     assert (ask["date"], ask["class"], ask["evidence"]) == (today(), "partly built", "seen")
     assert got[ids["asked"]]["closed"] is None
-    assert got[ids["checked"]] == {"closed": None, "ask": None,
+    assert got[ids["checked"]] == {"closed": None, "ask": None, "proposals": [],
                                    "checked": {"date": today(), "class": "still wanted"}}
     for iid, care in got.items():
         assert doc["details"][iid]["care"] == care
@@ -394,3 +396,212 @@ def test_an_expired_confirmation_is_refused(world, monkeypatch):
     st, out = confirm(world, iid, "close", preview(world, iid, "close"))
     assert (st, out["status"]) == (409, "plan_expired"), out
     assert is_open(world["cfg"], iid)
+
+
+# ---- SPEC-0898: proposals ---------------------------------------------------------------------
+
+def proposed(tmp_path):
+    """An idea with no project (project and duplicate proposals), one that lacks an epic (epic
+    and duplicate), and the idea both repeat. Stored in another order than they are listed."""
+    repo, cfg = env(tmp_path)
+    epic(repo, "0005")
+    ids = {"keep": idea(cfg, "the first one"), "lost": idea(cfg, "lost", project=None),
+           "part": idea(cfg, "part of it")}
+    age(cfg, ids["keep"], "CREATED")
+    seed(cfg, ids["lost"], "duplicate", ids["keep"])
+    seed(cfg, ids["lost"], "project", PROJECT)
+    seed(cfg, ids["part"], "duplicate", ids["keep"])
+    seed(cfg, ids["part"], "epic", "SPEC-0005", epic_in=PROJECT)
+    return repo, cfg, ids
+
+
+@pytest.fixture
+def asks(tmp_path):
+    repo, cfg, ids = proposed(tmp_path)
+    srv = Srv(cfg)
+    yield {"repo": repo, "cfg": cfg, "srv": srv, **ids}
+    srv.close()
+
+
+def offered(cfg, iid):
+    care = cares(document(cfg))[iid]
+    return [] if care == "none" else [(p["kind"], p["value"]) for p in care["proposals"]]
+
+
+def redate(cfg, iid, kind, date):
+    with IC._edit(cfg) as doc:
+        if date is None:
+            del doc["proposals"][iid][kind]["date"]
+        else:
+            doc["proposals"][iid][kind]["date"] = date
+
+
+def test_rows_and_details_carry_the_proposals(tmp_path):
+    _repo, cfg, ids = proposed(tmp_path)
+    title = IS._View(cfg).index.specs[(PROJECT, "SPEC-0005")].fm["title"]
+    doc = document(cfg)
+    got = cares(doc)
+    project = {"kind": "project", "value": PROJECT, "title": "", "why": "why", "date": today()}
+    dup = {"kind": "duplicate", "value": ids["keep"], "title": "the first one", "why": "why",
+           "date": today()}
+    assert got[ids["lost"]] == {"closed": None, "ask": None, "checked": None,
+                                "proposals": [project, dup]}
+    assert got[ids["part"]]["proposals"] == [
+        {"kind": "epic", "value": "SPEC-0005", "title": title, "why": "why", "date": today()}, dup]
+    assert got[ids["keep"]] == "none"                   # not shown on the target
+    assert title and all(doc["details"][i]["care"] == got[i] for i in got)
+
+
+def test_a_proposal_that_no_longer_stands_is_nowhere_and_one_may_lack_a_date(tmp_path):
+    _repo, cfg, ids = proposed(tmp_path)
+    EX.set_summary(cfg, ids["lost"], "now about something else")
+    redate(cfg, ids["part"], "epic", None)
+    doc = document(cfg)
+    assert cares(doc)[ids["lost"]] == "none"
+    assert [p["date"] for p in cares(doc)[ids["part"]]["proposals"]] == ["none", today()]
+    assert [a["id"] for a in doc["list"]["activity"] if a["kind"] == "nw-asks"] == [ids["part"]]
+
+
+def test_the_feed_has_one_line_per_idea_and_counts_no_proposed_one():
+    def row(iid, *dates, ask=None, seen=None):
+        out = _row(iid, ask=ask, seen=seen)
+        out["care"]["proposals"] = [{"kind": "epic", "value": "v", "date": d} for d in dates]
+        return out
+    rows = [row("A", "2026-03-01", "2026-03-04"), row("B", "2026-03-05", ask="2026-03-02"),
+            row("C", "2026-03-01", ask="2026-03-06"), row("D", "none"),
+            row("E", "2026-03-03", ask="none"), row("F", "none", seen="2026-03-03"),
+            row("G", seen="2026-03-03")]
+    out = BUILD._care_activity([], rows, {})
+    assert sorted((a["id"], a["when"]) for a in out if a["kind"] == "nw-asks") == [
+        ("A", "2026-03-04"), ("B", "2026-03-05"), ("C", "2026-03-06"), ("E", "2026-03-03")]
+    assert [a["count"] for a in out if a["kind"] == "nw-checked"] == [1]        # only G
+
+
+def test_a_checked_idea_with_a_proposal_is_not_counted(tmp_path):
+    repo, cfg = env(tmp_path)
+    keep, dup = idea(cfg, "the first one"), idea(cfg, "still wanted")
+    checked(cfg, repo, dup, "still_wanted")
+    seed(cfg, dup, "duplicate", keep)
+    feed = document(cfg)["list"]["activity"]
+    assert [a["id"] for a in feed if a["kind"].startswith("nw-")] == [dup]
+
+
+WRITTEN = [
+    ("lost", "accept-project", "The idea's project is set to Meta-Tools."),
+    ("part", "accept-epic", "The idea's epic is set to SPEC-0005; the epic's spec is not changed."),
+    ("part", "accept-duplicate", "Undo on this page reopens it."),
+    ("lost", "reject-project", "nw does not propose this value again."),
+    ("part", "reject-epic", "nw does not propose this value again."),
+    ("part", "reject-duplicate", "nw does not propose this pair again."),
+]
+
+
+@pytest.mark.parametrize("who,form,effect", WRITTEN)
+def test_each_answer_is_previewed_applied_and_audited(asks, monkeypatch, who, form, effect):
+    cfg, iid, keep = asks["cfg"], asks[who], asks["keep"]
+    verb, kind = form.split("-")
+    value = {"project": PROJECT, "epic": "SPEC-0005", "duplicate": keep}[kind]
+    before = tree(cfg), log(cfg, iid), IC.load(cfg)["proposals"]
+    spec_file = next((asks["repo"] / "docs/specs").glob("0005-*.md"))
+    spec_text = spec_file.read_text()
+    monkeypatch.setenv("CLAUDECODE", "1")                   # however the server was started
+    monkeypatch.setenv("NW_PERSONA", "implementer")
+    plan = preview(asks, iid, form)
+    assert plan["summary"].startswith(f"{verb.title()} the {kind} {value} for {iid}: ")
+    assert len(plan["effects"]) == 1 and plan["effects"][0].endswith(effect), plan
+    if kind == "duplicate" and verb == "accept":
+        assert f"a duplicate of {keep} (the first one)" in plan["effects"][0]
+    assert (tree(cfg), log(cfg, iid), IC.load(cfg)["proposals"]) == before
+    st, out = confirm(asks, iid, form, plan)
+    assert st == 200, out
+    assert DECIDED in log(cfg, iid) and spec_file.read_text() == spec_text
+    if verb == "reject":
+        assert out["summary"] == f"{iid}: rejected {kind} {value}"
+        assert prop(cfg, iid, "NW_REJECTED") == f"{kind}={value}" and is_open(cfg, iid)
+        assert prop(cfg, iid, "EPIC") is None and prop(cfg, iid, "FOLDED_INTO") is None
+        assert prop(cfg, iid, "PROJECT") == (None if who == "lost" else PROJECT)
+    elif kind == "duplicate":
+        assert out["summary"] == f"{iid}: closed as duplicate of {keep}"
+        assert task(cfg, iid).state == "DROPPED" and prop(cfg, iid, "FOLDED_INTO") == keep
+    else:
+        assert out["summary"] == f"{iid}: {kind} set to {value}"
+        assert prop(cfg, iid, kind.upper()) == value and is_open(cfg, iid)
+    assert (kind, value) not in offered(cfg, iid)
+    if verb == "accept" and kind != "duplicate":            # the page shows what was set
+        row = next(r for r in document(cfg)["list"]["ideas"] if r["id"] == iid)
+        assert row[kind] == value
+    line = asks["srv"].audit()[-1]
+    assert (line["action"], line["idea_id"], line["form"], line["result"], line["summary"]) == (
+        "apply", iid, form, "ok", out["summary"])
+    refused(asks, iid, form, f"no standing {kind} proposal")
+
+
+def test_an_accepted_duplicate_shows_as_closed_and_undo_reopens_it(asks):
+    cfg, iid = asks["cfg"], asks["part"]
+    assert confirm(asks, iid, "accept-duplicate", preview(asks, iid, "accept-duplicate"))[0] == 200
+    care = cares(document(cfg))[iid]
+    assert care["closed"]["text"] == f"Closed by nw on {today()}: duplicate of {asks['keep']}"
+    assert care["proposals"] == []
+    st, out = confirm(asks, iid, "undo", preview(asks, iid, "undo"))
+    assert st == 200, out
+    assert is_open(cfg, iid) and prop(cfg, iid, "FOLDED_INTO") is None
+
+
+def test_a_bad_csrf_value_or_plan_token_writes_nothing(asks):
+    cfg, iid = asks["cfg"], asks["lost"]
+    plan = preview(asks, iid, "accept-project")
+    before = tree(cfg)
+    for step in ("plan", "apply"):
+        assert post(asks, step, iid, {"form": "accept-project"}, csrf=False)[0] == 403
+    for form, token in (("accept-project", "1.x"), ("reject-project", plan["plan_token"])):
+        st, out = post(asks, "apply", iid, {"form": form, "plan_token": token})
+        assert (st, out["status"]) == (409, "changed"), out
+    assert tree(cfg) == before and prop(cfg, iid, "PROJECT") is None
+    refused(asks, asks["keep"], "accept-duplicate", "no standing duplicate proposal")
+    refused(asks, "IDEA-9999", "reject-epic", "no standing epic proposal")
+
+
+@pytest.mark.parametrize("change", ["title", "summary", "why", "gone", "rejected", "target"])
+def test_a_proposal_changed_since_the_preview_is_not_answered(asks, change):
+    cfg, iid = asks["cfg"], asks["part"]
+    plan = preview(asks, iid, "accept-duplicate")
+    if change == "title":
+        path = task(cfg, iid).file
+        text = open(path).read().replace("part of it", "part of that")
+        open(path, "w").write(text)
+    elif change == "summary":
+        EX.set_summary(cfg, iid, "something else")
+    elif change == "target":
+        EX.close_idea(cfg, asks["keep"], "drop")
+    else:
+        with IC._edit(cfg) as doc:
+            if change == "why":
+                doc["proposals"][iid]["duplicate"]["why"] = "another reason"
+            else:
+                del doc["proposals"][iid]["duplicate"]
+        if change == "rejected":
+            OW.set_property(cfg, task(cfg, iid), "NW_REJECTED", f"duplicate={asks['keep']}")
+    before = tree(cfg)
+    st, out = confirm(asks, iid, "accept-duplicate", plan)
+    assert st == 409, out
+    assert tree(cfg) == before and is_open(cfg, iid)
+
+
+@pytest.mark.parametrize("form", ["accept-project", "reject-project"])
+def test_a_refusal_of_accept_or_reject_is_relayed(asks, monkeypatch, form):
+    iid = asks["lost"]
+    plan = preview(asks, iid, form)
+
+    def no(*a, **k):
+        raise ValueError("not today")
+    monkeypatch.setattr(IS, form.split("-")[0], no)
+    st, out = confirm(asks, iid, form, plan)
+    assert (st, out["error"]) == (409, "not today"), out
+
+
+def test_an_answer_for_an_id_two_ideas_carry_is_refused(asks):
+    cfg, iid = asks["cfg"], asks["lost"]
+    other = idea(cfg, "a twin")
+    EX.close_idea(cfg, other, "drop")
+    OW.set_property(cfg, task(cfg, other), "ID", iid)
+    refused(asks, iid, "accept-project", "no single idea")

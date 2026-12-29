@@ -2774,7 +2774,10 @@ function createApp(env) {
     return c;
   }
   /* ---- SPEC-0894: Undo, Close and Keep open of one idea ---- */
-  var CARE_ACTS = { undo: "Undo", close: "Close", keep: "Keep open" };
+  var CARE_ACTS = { undo: "Undo", close: "Close", keep: "Keep open",
+    "accept-project": "Accept project", "reject-project": "Reject project",     /* SPEC-0898 */
+    "accept-epic": "Accept epic", "reject-epic": "Reject epic",
+    "accept-duplicate": "Accept duplicate", "reject-duplicate": "Reject duplicate" };
   var careControls = new Map();
   function ideaCareControl(ideaId, onApplied) {
     var c = careControls.get(ideaId);

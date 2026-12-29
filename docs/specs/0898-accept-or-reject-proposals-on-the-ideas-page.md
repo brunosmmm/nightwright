@@ -2,7 +2,7 @@
 id: SPEC-0898
 title: "Accept or reject proposals on the Ideas page"
 short_title: "Proposals on the Ideas page"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -141,26 +141,26 @@ it as closed by `nw`, with Undo.
 
 ## Acceptance criteria
 
-- [ ] An open idea with a standing project, epic or duplicate proposal shows one line per proposal
+- [x] An open idea with a standing project, epic or duplicate proposal shows one line per proposal
       under its title, with the value, its title where it has one and why, also an idea with no
       project; a proposal that no longer stands shows nowhere.
-- [ ] `nw asks N` counts and lists each idea with a question or a proposal once, newest first, and
+- [x] `nw asks N` counts and lists each idea with a question or a proposal once, newest first, and
       follows the chosen project.
-- [ ] "What changed lately" holds one `nw asks` line per idea with a dated question or proposal, and
+- [x] "What changed lately" holds one `nw asks` line per idea with a dated question or proposal, and
       no counted check line includes an idea with a proposal.
-- [ ] A new proposal is stored with its date, a repeated rule pass keeps that date, and a proposal
+- [x] A new proposal is stored with its date, a repeated rule pass keeps that date, and a proposal
       stored without one is still listed and can be answered.
-- [ ] Accept sets the project or epic, or closes the duplicate with `:FOLDED_INTO:`, as `nw idea
+- [x] Accept sets the project or epic, or closes the duplicate with `:FOLDED_INTO:`, as `nw idea
       care accept` does; the Log entry says a person decided and carried it out, also when the
       server's environment is that of an agent session.
-- [ ] Reject records the value in `:NW_REJECTED:` as `nw idea care reject` does, and the proposal
+- [x] Reject records the value in `:NW_REJECTED:` as `nw idea care reject` does, and the proposal
       leaves the page.
-- [ ] Each of the six actions is previewed first and audited, and shows on the page after the apply.
-- [ ] A plan or apply for a proposal that is missing, no longer stands or changed since the preview,
+- [x] Each of the six actions is previewed first and audited, and shows on the page after the apply.
+- [x] A plan or apply for a proposal that is missing, no longer stands or changed since the preview,
       or with a wrong CSRF or plan token, is refused and writes nothing.
-- [ ] An accepted duplicate shows as closed by `nw`, and its Undo reopens it.
-- [ ] A saved build without `care.proposals` draws as before.
-- [ ] The system map gives the use of `Idea care` by `Dashboard` the label `reads and answers`.
+- [x] An accepted duplicate shows as closed by `nw`, and its Undo reopens it.
+- [x] A saved build without `care.proposals` draws as before.
+- [x] The system map gives the use of `Idea care` by `Dashboard` the label `reads and answers`.
 
 ## Test plan
 
@@ -183,6 +183,50 @@ it as closed by `nw`, with Undo.
 - **Regression guard:** `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit
   0, and the project's gates pass.
 
+### Test record (2026-12-29)
+
+Run on this computer, all passing:
+
+- `node --test tests/js/ideas.test.js` (55) and `node --test tests/js/ideas_reader.test.js` (42).
+- `uv run pytest -q tests/test_dashboard_idea_care.py tests/test_idea_sort.py tests/test_system_map.py`
+  (275), then `tests/test_dashboard_idea_care.py` again after one more assertion (46).
+- `uv run pytest -q tests/test_dashboard_page_logic.py tests/test_idea_care.py
+  tests/test_dashboard_idea_actions.py tests/test_dashboard_assets.py` (207) and
+  `tests/test_dashboard_ideas_integration.py` (71).
+- `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and
+  `python3 tools/spec_lint.py` exit 0.
+
+The affected tests were left to gating.
+
+Tests per criterion (`care` = `tests/test_dashboard_idea_care.py`, `sort` =
+`tests/test_idea_sort.py`, `js` = `tests/js/ideas.test.js`):
+
+- AC1: care::test_rows_and_details_carry_the_proposals,
+  care::test_a_proposal_that_no_longer_stands_is_nowhere_and_one_may_lack_a_date,
+  js::"one line per proposal under the title, after the question's, as text with ids as links"
+- AC2: js::"`nw asks` holds each idea with a question or a proposal once, newest first"
+- AC3: care::test_the_feed_has_one_line_per_idea_and_counts_no_proposed_one,
+  care::test_a_checked_idea_with_a_proposal_is_not_counted
+- AC4: sort::test_a_proposal_keeps_its_date_and_an_older_one_has_none
+- AC5: care::test_each_answer_is_previewed_applied_and_audited (the three `accept-` cases),
+  sort::test_the_env_given_says_who_answers
+- AC6: care::test_each_answer_is_previewed_applied_and_audited (the three `reject-` cases)
+- AC7: care::test_each_answer_is_previewed_applied_and_audited,
+  js::"Accept and Reject are offered per proposal, previewed, then confirmed across a redraw"
+- AC8: care::test_a_bad_csrf_value_or_plan_token_writes_nothing,
+  care::test_a_proposal_changed_since_the_preview_is_not_answered,
+  care::test_a_refusal_of_accept_or_reject_is_relayed,
+  care::test_an_answer_for_an_id_two_ideas_carry_is_refused
+- AC9: care::test_an_accepted_duplicate_shows_as_closed_and_undo_reopens_it
+- AC10: js::"a row without `care.proposals` shows no proposal line or button"
+- AC11: `tests/test_system_map.py` (the `Dashboard` uses `Idea care` assertion)
+
+### As shipped
+
+Built to the Design. Two existing assertions changed with it: a checked idea's `care` in
+`tests/test_dashboard_idea_care.py` now has `proposals: []` (§2), and the map label asserted in
+`tests/test_system_map.py` is `reads and answers` (Map changes).
+
 ## Rollout / migration
 
 No data moves. Proposals already stored have no date: they show on their idea and in the filter,
@@ -194,11 +238,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

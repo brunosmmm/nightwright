@@ -359,7 +359,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (64/66 done · 6 breakdown open · 2 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (65/66 done · 6 breakdown open · 1 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -425,7 +425,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0895](./specs/0895-idea-care-flags-ideas-as-done-because-of-a-spec.md) Idea care does not take another idea's spec for an idea's own because the number was reused — done (pending post-merge: AC11)
   - [x] [SPEC-0896](./specs/0896-propose-project-epic-and-duplicates-for-ideas.md) Propose project, epic and duplicates for ideas that lack them — done
   - [x] [SPEC-0897](./specs/0897-a-shared-file-wait-ends-at-the-merge.md) A wait for shared files ends when the other item merges — done
-  - [ ] [SPEC-0898](./specs/0898-accept-or-reject-proposals-on-the-ideas-page.md) Accept or reject proposals on the Ideas page — accepted
+  - [x] [SPEC-0898](./specs/0898-accept-or-reject-proposals-on-the-ideas-page.md) Accept or reject proposals on the Ideas page — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -538,7 +538,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0898](./specs/0898-accept-or-reject-proposals-on-the-ideas-page.md) | Accept or reject proposals on the Ideas page | feature | accepted | — | 2026-12-29 |
 
 ## Done
 
@@ -1353,6 +1352,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0895](./specs/0895-idea-care-flags-ideas-as-done-because-of-a-spec.md) | Idea care does not take another idea's spec for an idea's own because the number was reused | feature | done (pending post-merge: AC11) | — | 2026-12-29 |
 | [SPEC-0896](./specs/0896-propose-project-epic-and-duplicates-for-ideas.md) | Propose project, epic and duplicates for ideas that lack them | feature | done | — | 2026-12-29 |
 | [SPEC-0897](./specs/0897-a-shared-file-wait-ends-at-the-merge.md) | A wait for shared files ends when the other item merges | feature | done | — | 2026-12-29 |
+| [SPEC-0898](./specs/0898-accept-or-reject-proposals-on-the-ideas-page.md) | Accept or reject proposals on the Ideas page | feature | done | — | 2026-12-29 |
 
 ## Superseded / rejected
 

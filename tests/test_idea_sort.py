@@ -594,6 +594,39 @@ def test_other_refusals_and_a_newer_proposal(tmp_path):
     assert S.load(cfg)["spend"]["usd"] == 0             # no call was made
 
 
+def test_a_proposal_keeps_its_date_and_an_older_one_has_none(tmp_path, monkeypatch):
+    _repo, cfg = env(tmp_path)                          # SPEC-0898
+    keep, dup = idea(cfg, "pair"), idea(cfg, "pair")
+    age(cfg, keep, "CREATED")
+    monkeypatch.setattr(IC, "_today", lambda: "2026-01-02")
+    IS.rule_step(cfg)
+    monkeypatch.setattr(IC, "_today", lambda: "2026-01-05")
+    IS.rule_step(cfg)
+    [row] = IC.view(cfg)["proposals"]
+    assert row["date"] == "2026-01-02"
+    assert json.loads(care(cfg, "--json").output)["proposals"][0]["date"] == "2026-01-02"
+    with IC._edit(cfg) as doc:
+        del doc["proposals"][dup]["duplicate"]["date"]
+    IS.rule_step(cfg)                                   # the older entry is kept as it is
+    [row] = IC.view(cfg)["proposals"]
+    assert (row["value"], row["date"]) == (keep, "none")
+    assert IS.accept(cfg, dup, "duplicate") == f"closed as duplicate of {keep}"
+
+
+@pytest.mark.parametrize("answer", [IS.accept, IS.reject])
+def test_the_env_given_says_who_answers(tmp_path, monkeypatch, answer):
+    _repo, cfg = env(tmp_path)                          # SPEC-0898
+    iid = nowhere(cfg, "lost")
+    seed(cfg, iid, "project", PROJECT)
+    with pytest.raises(ValueError, match="--decided-by"):
+        answer(cfg, iid, "project", env={"CLAUDECODE": "1"})
+    monkeypatch.setenv("CLAUDECODE", "1")
+    with pytest.raises(ValueError, match="--decided-by"):
+        answer(cfg, iid, "project")                     # the process's, without one
+    answer(cfg, iid, "project", env={})
+    assert "Carried out by: a person" in log(cfg, iid) and proposals(cfg) == {}
+
+
 @pytest.mark.parametrize("key", ["proposals", "sorted"])
 def test_a_malformed_store_key_is_refused(tmp_path, key):
     _repo, cfg = env(tmp_path)

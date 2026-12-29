@@ -105,9 +105,22 @@
 
   /* SPEC-0894: what nw did to the row's idea; {} for "none" and for a saved build without it */
   function careOf(row) { return row.care && typeof row.care === "object" ? row.care : {}; }
+  /* SPEC-0898: none for a saved build without them */
+  function proposalsOf(row) { return careOf(row).proposals || []; }
   function careForms(row) {
     var care = careOf(row);
-    return care.closed ? ["undo"] : care.ask ? ["close", "keep"] : [];
+    var forms = care.closed ? ["undo"] : care.ask ? ["close", "keep"] : [];
+    proposalsOf(row).forEach(function (p) { forms.push("accept-" + p.kind, "reject-" + p.kind); });
+    return forms;
+  }
+  /* what the filter `key` orders the row by: its newest date, "" without one; null when the row
+     is not in it. A proposal is something nw asks. */
+  function careDate(row, key) {
+    var own = careOf(row)[key];
+    var found = (own ? [own] : []).concat(key === "ask" ? proposalsOf(row) : []);
+    if (!found.length) return null;
+    return found.map(function (x) { return String(x.date); })
+      .filter(function (d) { return /^\d/.test(d); }).sort().pop() || "";
   }
 
   function included(i, view) { return !i.cls || !!own(view.inc, i.cls); }
@@ -148,7 +161,7 @@
     var cared = {};
     CARE.forEach(function (c) {
       cared[c[0]] = m.items.filter(function (i) {
-        return (view.p === null || i.project === view.p) && !!careOf(i.row)[c[0]] && matches(i, view);
+        return (view.p === null || i.project === view.p) && careDate(i.row, c[0]) !== null && matches(i, view);
       });
     });
     /* the last idea leaving the list leaves the filter; not while a search is still out */
@@ -179,11 +192,8 @@
     var filters = CARE.map(function (c) { return { key: c[0], name: c[1], count: cared[c[0]].length }; })
       .filter(function (x) { return x.count; });
     if (care) {                        /* whatever their tab, newest first; no box or pill applies */
-      var when = function (i) { return String(careOf(i.row)[care].date); };
       shown = cared[care].slice().sort(function (a, b) {
-        var x = when(a), y = when(b);
-        x = /^\d/.test(x) ? x : "";
-        y = /^\d/.test(y) ? y : "";
+        var x = careDate(a.row, care), y = careDate(b.row, care);
         return x < y ? 1 : x > y ? -1 : 0;
       });
       boxes = [];
@@ -221,7 +231,8 @@
   /* opts: doc, env (location, now, setTimeout, clearTimeout, visibility; for the reader also
      innerWidth, innerHeight, copy), request(path, headers) -> Promise<{res, val}>,
      queueControl(ideaId, onApplied) -> the page's `Add to queue` for an idea,
-     careControl(ideaId, onApplied) -> its Undo, Close and Keep open (SPEC-0894) */
+     careControl(ideaId, onApplied) -> its Undo, Close and Keep open (SPEC-0894), and Accept and
+     Reject of each proposal (SPEC-0898) */
   function createIdeas(opts) {
     var doc = opts.doc, env = opts.env;
     var view = { p: null, b: "open", q: "", inc: {}, g: null, n: PAGE, ids: null, care: null };

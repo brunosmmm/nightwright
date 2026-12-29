@@ -212,6 +212,17 @@
       ? "Last check by nw on " + care.checked.date + ": " + care.checked["class"] + "." : "";
   }
 
+  /* SPEC-0898: one line per proposal under the title */
+  function proposalNotes(d) {
+    var care = d.care && typeof d.care === "object" ? d.care : {};
+    return (care.proposals || []).map(function (p) {
+      var named = p.value + " (" + p.title + "). ";
+      return (p.kind === "project" ? "nw proposes the project " + p.value + ". "
+        : p.kind === "epic" ? "nw proposes the epic " + named
+        : "nw proposes: this repeats " + named + "Accepting closes this idea. ") + p.why;
+    });
+  }
+
   /* [name, value]; `sections` says which of Epic, Parts and Waits for the side column has */
   function details(d, sections, now) {
     var s = linked(d), research = d.research, ext = d.extensions;
@@ -751,7 +762,10 @@
       var main = add(el("div", "text"), drawn && drawn.node, summary(d, followup));
       var talk = add(el("div", "talk"), questions(d), log(d));
       var acts = actions(now), note = careNote(now);
-      if (note) out.before.splice(item ? 2 : 0, 0, line("p", note, "care"));
+      var under = note ? [line("p", note, "care")] : [];
+      /* another's words: only ids are read in them */
+      proposalNotes(now).forEach(function (t) { under.push(parts(el("p", "care"), mentions(t))); });
+      out.before.splice.apply(out.before, [item ? 2 : 0, 0].concat(under));
       if (pic) out.before.push(partLine(pic.part, project, map));
       out.before.push(path(now));
       out.why = acts.why;

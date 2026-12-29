@@ -205,7 +205,7 @@ class _View:
 
 
 def _proposal(view: _View, iid: str, value: str, why: str, by: str, epic_in=None) -> dict:
-    prop = {"value": value, "why": why, "by": by, "text": view.text(iid)}
+    prop = {"value": value, "why": why, "by": by, "text": view.text(iid), "date": IC._today()}
     if epic_in:
         prop["in"] = epic_in                    # which project's epic the id was shown for
     return prop
@@ -457,13 +457,14 @@ def listing(cfg, proposals: dict, ids: set) -> list:
             command = f"nw idea care {{}} {iid} {kind}"
             out.append({"idea": iid, "title": view.ideas[iid].heading, "kind": kind,
                         "value": value, "value_title": title, "why": prop["why"],
-                        "by": prop["by"], "accept": command.format("accept"),
+                        "by": prop["by"], "date": prop.get("date") or "none",  # SPEC-0898
+                        "accept": command.format("accept"),
                         "reject": command.format("reject")})
     return out
 
 
-def _decider(cfg, decided_by: str | None) -> str:
-    agent, lines = IC.who(cfg, decided_by)
+def _decider(cfg, decided_by: str | None, env=None) -> str:
+    agent, lines = IC.who(cfg, decided_by, env)
     if agent and not decided_by:
         raise ValueError("an agent carries out only what a person decided; "
                          "name who decided with --decided-by")
@@ -485,10 +486,10 @@ def _standing(cfg, iid: str, kind: str) -> tuple[_View, dict]:
     return view, prop
 
 
-def accept(cfg, iid: str, kind: str, *, decided_by: str | None = None) -> str:
+def accept(cfg, iid: str, kind: str, *, decided_by: str | None = None, env=None) -> str:
     """Apply a proposal a person accepted; returns what was done."""
     iid = iid.strip().upper()
-    lines = _decider(cfg, decided_by)
+    lines = _decider(cfg, decided_by, env)
     with OW.org_write_lock(cfg):                # the check holds until the change is made
         view, prop = _standing(cfg, iid, kind)
         value, task = prop["value"], view.ideas[iid]
@@ -508,10 +509,10 @@ def accept(cfg, iid: str, kind: str, *, decided_by: str | None = None) -> str:
     return action
 
 
-def reject(cfg, iid: str, kind: str, *, decided_by: str | None = None) -> str:
+def reject(cfg, iid: str, kind: str, *, decided_by: str | None = None, env=None) -> str:
     """Record on the idea that a proposal is not to be made again; returns what was rejected."""
     iid = iid.strip().upper()
-    lines = _decider(cfg, decided_by)
+    lines = _decider(cfg, decided_by, env)
     with OW.org_write_lock(cfg):
         view, prop = _standing(cfg, iid, kind)
         task, value = view.ideas[iid], prop["value"]

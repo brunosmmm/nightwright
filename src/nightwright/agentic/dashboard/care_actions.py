@@ -1,9 +1,9 @@
-"""Undo, Close and Keep open from the Ideas page (SPEC-0894):
-`POST /api/care/<IDEA-n>/plan|apply`.
+"""Undo, Close and Keep open from the Ideas page (SPEC-0894), and Accept and Reject of a
+proposal (SPEC-0898): `POST /api/care/<IDEA-n>/plan|apply`.
 
-Undo and Keep open are `idea_care`'s own (`nw idea care undo|keep`), Close the idea close, as a
-person's: confirmed with a plan token, as `idea_actions` is. Not imported by any queue-side
-module."""
+Undo and Keep open are `idea_care`'s own (`nw idea care undo|keep`), Accept and Reject
+`idea_sort`'s (`nw idea care accept|reject`), Close the idea close, as a person's: confirmed with a
+plan token, as `idea_actions` is. Not imported by any queue-side module."""
 from __future__ import annotations
 
 import hashlib
@@ -13,11 +13,13 @@ import time
 from ... import explore as EX
 from ... import org_write as OW
 from .. import idea_care as IC
+from .. import idea_sort as IS
 from .. import store
 from . import answers as ANS
 from . import idea_actions as IA
 
-FORMS = ("undo", "close", "keep")
+PROPOSAL_FORMS = tuple(f"{verb}-{kind}" for verb in ("accept", "reject") for kind in IS.KINDS)
+FORMS = ("undo", "close", "keep", *PROPOSAL_FORMS)
 DECIDED_BY = "a person on the Ideas page"
 
 
@@ -41,14 +43,33 @@ def _reason(entry) -> str:
             f"{entry['evidence']}")
 
 
+def _proposal_effect(verb, kind, entry) -> str:
+    value = entry["value"]
+    if verb == "reject":
+        what = "pair" if kind == "duplicate" else "value"
+        return f"The idea is not changed otherwise; nw does not propose this {what} again."
+    if kind == "project":
+        return f"The idea's project is set to {value}."
+    if kind == "epic":
+        return f"The idea's epic is set to {value}; the epic's spec is not changed."
+    return (f"The idea is dropped as a duplicate of {value} ({entry['value_title']}); "
+            "Undo on this page reopens it.")
+
+
 def _plan(cfg, iid, form) -> tuple[dict, dict, str, list[str]]:
-    """`(closed or asked entry, what the token is bound to, summary, effects)`, or a 409.
-    Writes nothing."""
+    """`(closed, asked or proposal entry, what the token is bound to, summary, effects)`, or a
+    409. Writes nothing."""
+    verb, _, kind = form.partition("-")          # `kind` only for a proposal
     try:
-        listed = IC.view(cfg, proposals=False)["closed" if form == "undo" else "asks"]
-        entry = next((e for e in listed if e["idea"] == iid), None)
+        if kind:
+            entry = next((p for p in IC.view(cfg)["proposals"]
+                          if (p["idea"], p["kind"]) == (iid, kind)), None)
+        else:
+            listed = IC.view(cfg, proposals=False)["closed" if form == "undo" else "asks"]
+            entry = next((e for e in listed if e["idea"] == iid), None)
         if entry is None:
-            raise IA._refused(f"{iid} is not on the list of ideas nw closed" if form == "undo"
+            raise IA._refused(f"{iid} has no standing {kind} proposal" if kind
+                              else f"{iid} is not on the list of ideas nw closed" if form == "undo"
                               else f"nw asks nothing about {iid}")
         task = IC._find(cfg, iid)               # a write goes by id
         if task is None:
@@ -57,7 +78,10 @@ def _plan(cfg, iid, form) -> tuple[dict, dict, str, list[str]]:
     except (ValueError, OSError, SystemExit) as e:
         raise IA._refused(str(e))
     spec = (task.properties.get("SPEC") or "").strip()
-    if form == "undo":
+    if kind:
+        head = f"{verb.title()} the {kind} {entry['value']} for {iid}: {task.heading}"
+        effects = [_proposal_effect(verb, kind, entry)]
+    elif form == "undo":
         previous = entry["previous_state"]
         if previous not in IC._active(cfg):
             previous = "EXPORTED" if previous == "EXPORTED" else "IDEA"
@@ -105,6 +129,11 @@ def apply(cfg, idea_id, body, identity, csrf, now: float | None = None) -> dict:
                                              "preview it again", "status": "changed",
                                     "reason": "bad_plan_token"}, result="bad_plan_token")
         try:
+            verb, _, kind = form.partition("-")
+            if kind:
+                act = IS.accept if verb == "accept" else IS.reject
+                done = act(cfg, idea_id, kind, decided_by=DECIDED_BY, env={})
+                return {"summary": f"{idea_id}: {'' if verb == 'accept' else 'rejected '}{done}"}
             if form == "undo":
                 state = IC.undo(cfg, idea_id, decided_by=DECIDED_BY, env={})
                 return {"summary": f"{idea_id} is reopened as {state}"}

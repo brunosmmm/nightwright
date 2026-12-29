@@ -137,19 +137,27 @@ _DAY = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 
 
 def _care_lists(cfg) -> dict | None:
-    """SPEC-0894: what `nw idea care` lists as closed and asked, by idea id; None when it cannot
-    be read. Reads afresh, so it is called before the board is loaded."""
+    """SPEC-0894: what `nw idea care` lists as closed, asked and (SPEC-0898) proposed, by idea id;
+    None when it cannot be read. Reads afresh, so it is called before the board is loaded."""
     from .. import idea_care as IC
+    from .. import idea_sort as IS
     try:
-        found = IC.view(cfg, proposals=False)
-        return {key: {e["idea"]: e for e in found[key]} for key in ("closed", "asks")}
+        found = IC.view(cfg)
+        lists = {key: {e["idea"]: e for e in found[key]} for key in ("closed", "asks")}
+        proposed: dict = {}
+        for p in sorted(found["proposals"], key=lambda p: IS.KINDS.index(p["kind"])):
+            proposed.setdefault(p["idea"], []).append(
+                {"kind": p["kind"], "value": p["value"], "title": p["value_title"],
+                 "why": p["why"], "date": p["date"]})
+        return {**lists, "proposals": proposed}
     except (Exception, SystemExit) as e:        # noqa: BLE001 - the page still serves
         log.warning("dashboard idea care unavailable: %s: %s", type(e).__name__, e)
         return None
 
 
 def _care(cfg, task, lists) -> dict | str:
-    """SPEC-0894 §1: what nw closed, asks and last checked on one idea, else `"none"`."""
+    """SPEC-0894 §1: what nw closed, asks, last checked and (SPEC-0898) proposes on one idea,
+    else `"none"`."""
     from .. import idea_care as IC
     if lists is None:
         return NONE
@@ -170,9 +178,10 @@ def _care(cfg, task, lists) -> dict | str:
         date = checked["date"] if checked else marked[2] if len(marked) > 2 else ""
         ask = {"date": date if _DAY.match(date) else NONE,
                "class": IC.ask_class(entry["class"]), "evidence": entry["evidence"] or NONE}
-    if closed is ask is checked is None:
+    proposals = lists["proposals"].get(iid, [])
+    if closed is ask is checked is None and not proposals:
         return NONE
-    return {"closed": closed, "ask": ask, "checked": checked}
+    return {"closed": closed, "ask": ask, "checked": checked, "proposals": proposals}
 
 
 def _care_activity(activity, rows, built) -> list:
@@ -187,10 +196,12 @@ def _care_activity(activity, rows, built) -> list:
             replaced.add((row["id"], closed["date"]))
             added.append((2, {"when": closed["date"], "kind": "nw-closed", "id": row["id"],
                               "text": "closed by nw"}))
-        if ask and ask["date"] != NONE:
-            added.append((2, {"when": ask["date"], "kind": "nw-asks", "id": row["id"],
+        proposals = care.get("proposals") or []
+        asked = [a["date"] for a in [ask, *proposals] if a and a["date"] != NONE]
+        if asked:                                   # SPEC-0898: one line per idea
+            added.append((2, {"when": max(asked), "kind": "nw-asks", "id": row["id"],
                               "text": "nw asks"}))
-        if seen and not closed and not ask:
+        if seen and not closed and not ask and not proposals:
             key = (seen["date"], row["project"])
             checked[key] = checked.get(key, 0) + 1
     for (day, project), count in sorted(checked.items()):

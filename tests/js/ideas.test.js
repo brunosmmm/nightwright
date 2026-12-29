@@ -1251,3 +1251,88 @@ test("a refused preview says why, and a preview goes when the list stops asking"
   assert.ok(!t.button("Confirm") && !t.button("Close") && !t.button("Keep open"));
   assert.equal(t.posted.length, 2);                        // nothing was applied
 });
+
+// SPEC-0898: the proposals
+const prop = (kind, date = "2026-12-22", more) => ({ kind, value: "v-" + kind, title: "", why: "seen", date, ...more });
+const proposedCare = (...proposals) => ({ closed: null, ask: null, checked: null, proposals });
+
+test("`nw asks` holds each idea with a question or a proposal once, newest first", () => {
+  const rows = [
+    row(1, { care: { ...askCare("2026-12-20"), proposals: [prop("epic", "2026-12-25"), prop("duplicate", "none")] } }),
+    row(2, { care: proposedCare(prop("project", "2026-12-23")) }),
+    row(3, { care: proposedCare(prop("duplicate", "none")) }),
+    row(4, { project: "jerome", care: proposedCare(prop("project", "2026-12-21"), prop("duplicate", "2026-12-26")) }),
+    row(5, { care: { ...askCare("2026-12-24"), proposals: [] } }),
+    row(6, { care: proposedCare() }), row(7, { care: askCare("2026-12-22") })];
+  const m = IDEAS.model({ specs: SPECS, ideas: rows });
+  const list = (more) => IDEAS.listing(m, view(more));
+  assert.deepEqual(list().filters.map((f) => f.name + " " + f.count), ["nw asks 6"]);
+  assert.deepEqual(ids(list({ care: "ask" })),
+                   ["IDEA-004", "IDEA-001", "IDEA-005", "IDEA-002", "IDEA-007", "IDEA-003"]);
+  assert.deepEqual(list({ p: "jerome" }).filters.map((f) => f.count), [1]);
+  assert.deepEqual(ids(list({ care: "ask", p: "jerome" })), ["IDEA-004"]);
+});
+
+const all = [prop("project", "2026-12-22", { value: "Meta-Tools", why: "About the tools, see IDEA-001." }),
+             prop("epic", "2026-12-22", { value: "SPEC-0001", title: "an epic", why: "It is a part." }),
+             prop("duplicate", "2026-12-22", { value: "IDEA-002", title: "idea 2", why: "*Same* [[https://x.test][work]] <b>x</b>" })];
+
+test("one line per proposal under the title, after the question's, as text with ids as links", async () => {
+  const t = careApp({ ...askCare("2026-12-21", "settled"), proposals: all }, {});
+  await t.go();
+  assert.deepEqual(t.note(), [
+    "nw asks: close this idea? Half of it is there",
+    "nw proposes the project Meta-Tools. About the tools, see IDEA-001.",
+    "nw proposes the epic SPEC-0001 (an epic). It is a part.",
+    "nw proposes: this repeats IDEA-002 (idea 2). Accepting closes this idea. *Same* [[https://x.test][work]] <b>x</b>"]);
+  assert.match(t.host().textContent, /idea 1nw asks: close this idea\?/);        // right under the title
+  const notes = t.host().find((e) => e.tag === "p" && e.classList.contains("care"));
+  const inner = (tag) => notes.flatMap((p) => p.find((e) => e.tag === tag));
+  assert.deepEqual(inner("b").concat(inner("code")), []);
+  assert.ok(inner("a").every((a) => !/x\.test/.test(a.href)));
+  assert.ok(notes[1].find((e) => e.textContent === "IDEA-001" && e.classList.contains("ref")).length);
+  const alone = careApp(proposedCare(all[0]));
+  await alone.go();
+  assert.equal(alone.note().length, 1);
+});
+
+test("a row without `care.proposals` shows no proposal line or button", async () => {
+  for (const care of [askCare("2026-12-21"), checkedCare("2026-12-25"), "none", undefined]) {
+    const t = careApp(care);
+    await t.go();
+    assert.doesNotMatch(t.host().textContent, /nw proposes|Accept |Reject /);
+  }
+});
+
+test("Accept and Reject are offered per proposal, previewed, then confirmed across a redraw", async () => {
+  const t = careApp({ ...askCare("2026-12-21"), proposals: all });
+  await t.go();
+  const acts = () => t.host().find((e) => e.tag === "button" && e.classList.contains("care-go"))
+    .map((b) => b.textContent);
+  const every = ["Close", "Keep open", "Accept project", "Reject project", "Accept epic", "Reject epic",
+                 "Accept duplicate", "Reject duplicate"];
+  assert.deepEqual(acts(), every);
+  for (const [label, form] of [["Accept project", "accept-project"], ["Reject project", "reject-project"],
+                               ["Accept epic", "accept-epic"], ["Reject epic", "reject-epic"],
+                               ["Accept duplicate", "accept-duplicate"], ["Reject duplicate", "reject-duplicate"]]) {
+    await t.click(label);
+    assert.deepEqual(t.posted.at(-1), ["/api/care/IDEA-001/plan", { form }]);
+    await t.click("Cancel");
+  }
+  const sent = t.posted.length;
+  await t.click("Reject epic");
+  const confirm = t.button("Confirm");
+  confirm.focus();
+  await t.redraw();
+  assert.equal(t.button("Confirm"), confirm);
+  assert.equal(t.doc.activeElement, confirm);
+  const before = { lists: t.lists, details: t.details };
+  t.care = { ...askCare("2026-12-21"), proposals: [all[0], all[2]] };       // the list after the apply
+  t.rev += 1;
+  await t.click("Confirm");
+  assert.deepEqual(t.posted.slice(sent), [["/api/care/IDEA-001/plan", { form: "reject-epic" }],
+    ["/api/care/IDEA-001/apply", { form: "reject-epic", plan_token: "7.tok" }]]);
+  assert.ok(t.lists > before.lists && t.details > before.details);
+  assert.equal(t.note().length, 3);
+  assert.deepEqual(acts(), every.filter((a) => !a.endsWith(" epic")));
+});
