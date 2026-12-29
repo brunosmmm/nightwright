@@ -19,6 +19,7 @@ from .. import org_write as OW
 from .. import rules as R
 from .. import spec_scope as SS
 from .. import specmeta as SM
+from ..spec_links import raw_value
 from . import idea_care as IC
 from . import store
 from . import suggest_check as C
@@ -117,7 +118,7 @@ class _View:
         out = []
         if not SS.idea_project(task):
             out.append("project")
-        elif not (task.properties.get("EPIC") or "").strip() and not self.has_spec(iid):
+        elif not raw_value(task.properties, "EPIC") and not self.has_spec(iid):
             out.append("epic")
         if not (task.properties.get("FOLDED_INTO") or "").strip():
             out.append("duplicate")

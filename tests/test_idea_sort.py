@@ -271,6 +271,7 @@ def test_unlisted_values_make_no_proposal(tmp_path, entry):
 
 @pytest.mark.parametrize("entry", [
     said(PROJECT, timed_out=True),
+    said(PROJECT, exit_code=1),                                     # an error, not a usage limit
     {"persona": "backlog-checker", "cost_usd": 0.1, "verdict": {"project": PROJECT}},
 ])
 def test_a_failed_run_proposes_nothing_and_is_not_retried_that_day(tmp_path, entry):
@@ -585,3 +586,45 @@ def test_a_malformed_store_key_is_refused(tmp_path, key):
         IC.load(cfg)
     result = care(cfg, "accept", "IDEA-001", "project")
     assert result.exit_code != 0 and "unreadable" in result.output
+
+
+def test_the_other_ideas_are_capped_nearest_title_then_newest(tmp_path, monkeypatch):
+    _repo, cfg = env(tmp_path)
+    me = nowhere(cfg, "faster dashboard loading")
+    near = nowhere(cfg, "dashboard loading spinner")
+    old, new = nowhere(cfg, "unrelated one"), nowhere(cfg, "unrelated two")
+    age(cfg, near, "CREATED", "[2019-01-01 00:00]")
+    age(cfg, old, "CREATED", "[2020-01-01 00:00]")
+    monkeypatch.setattr(IS, "OTHER_IDEAS", 2)
+    assert IS._others(IS._View(cfg), me) == [near, new]
+
+
+def test_projects_offered_have_a_repository_and_show_their_newest_ideas(tmp_path, monkeypatch):
+    _repo, cfg = env(tmp_path)
+    cfg["outbox_targets"] = {OTHER: {}}                 # registered, without a repository
+    older = idea(cfg, "an earlier wording")
+    idea(cfg, "a later wording")
+    age(cfg, older, "CREATED")
+    iid = nowhere(cfg, "lost")
+    monkeypatch.setattr(IS, "NEWEST_IDEAS", 1)
+    _fields, shown, prompt = asked(cfg, iid)
+    assert shown["project"] == {PROJECT}
+    projects = prompt.split("<projects")[1].split("</projects>")[0]
+    assert "a later wording" in projects and "an earlier wording" not in projects
+
+
+def test_no_sort_run_without_a_usable_runner(tmp_path, monkeypatch):
+    _repo, cfg = env(tmp_path)
+    nowhere(cfg, "lost")
+    assert IC.next_candidate(cfg, [], {}, now())
+    monkeypatch.setattr(S, "_runner", lambda cfg, project: (None, "not claude"))
+    assert IC.next_candidate(cfg, [], {}, now()) is None
+
+
+def test_a_newer_proposal_is_not_dropped_with_the_one_it_replaced():
+    newer = {"value": "IDEA-002"}
+    doc = {"proposals": {"IDEA-001": {"duplicate": newer}}}
+    IS._drop(doc, "IDEA-001", "duplicate", {"value": "IDEA-003"})
+    assert doc["proposals"] == {"IDEA-001": {"duplicate": newer}}
+    IS._drop(doc, "IDEA-001", "duplicate", newer)
+    assert doc["proposals"] == {}

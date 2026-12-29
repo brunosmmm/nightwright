@@ -297,27 +297,40 @@ Built as designed. Points the Design leaves open or words differently:
 `tests/test_idea_sort.py`: 43 passed. `python3 tools/test_tiers.py --check` and
 `python3 tools/spec_lint.py` exit 0. The affected tests were left to gating.
 
-Tests in `tests/test_idea_sort.py`, by acceptance criterion:
+Tests by acceptance criterion:
 
-- AC1: `test_due_ideas_and_asked_fields`, `test_run_proposes_records_and_is_not_repeated`
-- AC2: `test_equal_titles_without_project_and_already_flagged`, `test_group_of_three_keeps_one_target`,
-  `test_the_duplicate_stands_on_the_idea_that_can_be_closed`, `test_breakdown_proposal`
-- AC3: `test_internal_epic_shadowed_by_the_projects_spec_is_left_out`, `test_a_stale_epic_proposal`
-- AC4: `test_order_limits_and_settings`, `test_run_proposes_records_and_is_not_repeated`,
-  `test_a_usage_limit_is_not_counted_or_stored`
-- AC5: `test_unlisted_values_make_no_proposal`,
-  `test_a_failed_run_proposes_nothing_and_is_not_retried_that_day`,
-  `test_an_idea_changed_during_the_run_stays_due`
-- AC6: `test_run_proposes_records_and_is_not_repeated`,
-  `test_equal_titles_without_project_and_already_flagged`
-- AC7: `test_listing_in_text_and_json`
-- AC8: `test_accept_project_then_due_for_an_epic_and_a_care_check`, `test_accept_epic`,
-  `test_accept_duplicate_and_undo`, `test_refusals_change_nothing`,
-  `test_a_stale_duplicate_changes_nothing`, `test_a_stale_project_proposal`
-- AC9: `test_a_rejected_value_is_not_proposed_again`
-- AC10: `test_accept_duplicate_and_undo`
-- AC11: `test_accept_project_then_due_for_an_epic_and_a_care_check`
-- AC12: `test_daily_sorts_zero_keeps_rules_and_disabled_stops_both`
+- AC1: `tests/test_idea_sort.py::test_due_ideas_and_asked_fields`, `tests/test_idea_sort.py::test_run_proposes_records_and_is_not_repeated`
+- AC2: `tests/test_idea_sort.py::test_equal_titles_without_project_and_already_flagged`, `tests/test_idea_sort.py::test_group_of_three_keeps_one_target`,
+  `tests/test_idea_sort.py::test_the_duplicate_stands_on_the_idea_that_can_be_closed`, `tests/test_idea_sort.py::test_breakdown_proposal`
+- AC3: `tests/test_idea_sort.py::test_internal_epic_shadowed_by_the_projects_spec_is_left_out`, `tests/test_idea_sort.py::test_a_stale_epic_proposal`
+- AC4: `tests/test_idea_sort.py::test_order_limits_and_settings`, `tests/test_idea_sort.py::test_run_proposes_records_and_is_not_repeated`,
+  `tests/test_idea_sort.py::test_a_usage_limit_is_not_counted_or_stored`
+- AC5: `tests/test_idea_sort.py::test_unlisted_values_make_no_proposal`,
+  `tests/test_idea_sort.py::test_a_failed_run_proposes_nothing_and_is_not_retried_that_day`,
+  `tests/test_idea_sort.py::test_an_idea_changed_during_the_run_stays_due`
+- AC6: `tests/test_idea_sort.py::test_run_proposes_records_and_is_not_repeated`,
+  `tests/test_idea_sort.py::test_equal_titles_without_project_and_already_flagged`
+- AC7: `tests/test_idea_sort.py::test_listing_in_text_and_json`
+- AC8: `tests/test_idea_sort.py::test_accept_project_then_due_for_an_epic_and_a_care_check`, `tests/test_idea_sort.py::test_accept_epic`,
+  `tests/test_idea_sort.py::test_accept_duplicate_and_undo`, `tests/test_idea_sort.py::test_refusals_change_nothing`,
+  `tests/test_idea_sort.py::test_a_stale_duplicate_changes_nothing`, `tests/test_idea_sort.py::test_a_stale_project_proposal`
+- AC9: `tests/test_idea_sort.py::test_a_rejected_value_is_not_proposed_again`
+- AC10: `tests/test_idea_sort.py::test_accept_duplicate_and_undo`
+- AC11: `tests/test_idea_sort.py::test_accept_project_then_due_for_an_epic_and_a_care_check`
+- AC12: `tests/test_idea_sort.py::test_daily_sorts_zero_keeps_rules_and_disabled_stops_both`
+
+Edges beyond the criteria, all in `tests/test_idea_sort.py`:
+`::test_the_other_ideas_are_capped_nearest_title_then_newest`,
+`::test_projects_offered_have_a_repository_and_show_their_newest_ideas`,
+`::test_no_sort_run_without_a_usable_runner`,
+`::test_a_newer_proposal_is_not_dropped_with_the_one_it_replaced`,
+`::test_other_refusals_and_a_newer_proposal`, `::test_a_malformed_store_key_is_refused`,
+`::test_a_store_from_before_loads_with_no_proposals`, `::test_check_ideas_are_never_duplicates`,
+`::test_a_duplicate_may_be_placed_on_the_target`.
+
+After the `pytest-affected` gate failed on the link-field source guard (`idea_sort` now reads
+`:EPIC:` through `spec_links.raw_value`) and the edge tests above were added:
+`uv run pytest -q -n 4 tests/test_idea_sort.py tests/test_identity.py`, 86 passed.
 
 ## Rollout / migration
 
