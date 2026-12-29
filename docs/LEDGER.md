@@ -415,7 +415,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0857](./specs/0857-mark-generated-ideas-checks-review-leftovers-when.md) Generated ideas get an :ORIGIN: field that nw's decisions read — done
   - [x] [SPEC-0858](./specs/0858-post-merge-checks-that-a-command-can-decide-run.md) Post-merge checks that a command can decide run without an agent — done
   - [x] [SPEC-0864](./specs/0864-listings-keep-generated-ideas-apart-and.md) Listings keep generated ideas apart, and RESEARCHED ideas are not Open — done
-  - [x] [SPEC-0866](./specs/0866-a-long-close-of-one-project-holds-every-other.md) A runner restart does not wait for a close's gates on a server: the new runner adopts them — done (pending post-merge: AC10)
+  - [x] [SPEC-0866](./specs/0866-a-long-close-of-one-project-holds-every-other.md) A runner restart does not wait for a close's gates on a server: the new runner adopts them — done
   - [x] [SPEC-0870](./specs/0870-home-page-suggested-next-work-when-the-queue-is.md) Home page: suggested next work when the queue is idle — done
   - [x] [SPEC-0873](./specs/0873-while-a-close-holds-a-restart-shorter-merges-may.md) While a close holds a restart, shorter merges may go and the wait names its expected end — done
   - [x] [SPEC-0885](./specs/0885-keep-the-open-ideas-sorted-and-clean-by-themselves.md) Keep the open ideas sorted and clean by themselves — done
@@ -1322,7 +1322,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0862](./specs/0862-machines-are-shown-by-name-never-as-laptop-or.md) | Machines are shown by name, never as laptop or local | feature | done | — | 2026-12-28 |
 | [SPEC-0863](./specs/0863-nw-queue-events-cannot-show-one-project-only.md) | nw queue events is scoped to the session's project | feature | done | — | 2026-12-28 |
 | [SPEC-0864](./specs/0864-listings-keep-generated-ideas-apart-and.md) | Listings keep generated ideas apart, and RESEARCHED ideas are not Open | feature | done | — | 2026-12-28 |
-| [SPEC-0866](./specs/0866-a-long-close-of-one-project-holds-every-other.md) | A runner restart does not wait for a close's gates on a server: the new runner adopts them | feature | done (pending post-merge: AC10) | — | 2026-12-28 |
+| [SPEC-0866](./specs/0866-a-long-close-of-one-project-holds-every-other.md) | A runner restart does not wait for a close's gates on a server: the new runner adopts them | feature | done | — | 2026-12-28 |
 | [SPEC-0867](./specs/0867-held-up-time-names-usage-limits-as-a-cause-of.md) | nw keeps a record of every usage limit | feature | done | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0868](./specs/0868-dashboard-tests-fail-with-304-when-a-refresh.md) | Dashboard server tests wait for a due refresh, so a slow build no longer fails them with 304 | feature | done | — | 2026-12-28 |
 | [SPEC-0869](./specs/0869-the-first-dashboard-says-not-started-yet-and.md) | The first dashboard says not started yet and shows the next step | feature | done | M9: agentic workflow | 2026-12-28 |

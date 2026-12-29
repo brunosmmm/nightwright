@@ -163,7 +163,7 @@ the result, under the checks of step 3. A park raised by the adopting phase has 
       `CLOSING` earlier.
 - [x] `nw queue stop` and `nw queue restart` leave a remote close job running and adoptable.
 - [x] A live close record of a campaign that is neither `CLOSING` nor `PARKED` is cancelled.
-- [ ] (post-merge) A live restart leaves a remote close running. Check: a `stop` record of
+- [x] (post-merge) A live restart leaves a remote close running. Check: a `stop` record of
       `runner.jsonl` with reason `code_changed` lists a close under `detached`, and that campaign then
       reaches `MERGED` with one close gate run.
 
@@ -249,11 +249,11 @@ such a close holds the last old runner as before.
 
 ## Post-merge checks
 
-- AC10 — pending — IDEA-2156-20261228-e91d — a `stop` record of `runner.jsonl` with reason `code_changed` lists a close under `detached`, and that campaign then reaches `MERGED` with one close gate run.
+- AC10 — passed 2026-12-29 — IDEA-2156-20261228-e91d — a `stop` record of `runner.jsonl` with reason `code_changed` lists a close under `detached`, and that campaign then reaches `MERGED` with one close gate run. — evidence: runner.jsonl line 31735: a `stop` record at 2026-12-29T02:48:40, pid 4150735, reason `code_changed`, has `detached` of [{campaign IDEA-2219-20261229-d77f, run_ids []}, ...]. The `draining` record at line 31731 labels that entry `{"campaign": "IDEA-2219-20261229-d77f", "kind": "close"}`. The same close shows as a `runner_draining` event (id 28196) waiting on `kind: close`. This stop is after the merge commit e09034d6 (2026-12-28 22:07). The new runner started at 02:48:41 with code_sha 8200ecb1. Its tick at 02:49:10 re-listed the close as started: `{campaign IDEA-2219..., action close, state CLOSING}`. At 02:53:46 (line 31741) the campaign moved CLOSING -> MERGED, reason `closed`. The campaign ledger shows one close-tier gate event, gate_seq 2 (gate_seq 1 is the earlier loop gate): placement remote, worker morais-server, started 02:47:58, ok true, job id `IDEA-2219-20261229-d77f-gate-002-a1`. Only one attempt was made. The ledger then has one `close` event (mode merge, gates_seq 2) and `
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
