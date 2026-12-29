@@ -229,6 +229,11 @@ keyword, and `test_a_raising_index_leaves_the_documents_as_they_were` expects `s
 index (see As shipped) and every other value unchanged. It, `tests/test_links_at_creation.py` and
 `tests/test_develops_nw_integration.py` passed: 74 tests.
 
+After the fourth gate run: the new `_unlist` helper had been placed between `ideas_build.build` and its
+`one_other_repos` decorator (SPEC-0819), so the ideas document loaded the other repositories twice. The decorator is on
+`build` again. `tests/test_workflow.py` (unchanged, and the test that caught it),
+`tests/test_develops_nw_integration.py` and `tests/test_dashboard_ideas_integration.py` passed: 138 tests.
+
 ### As shipped
 
 - A spec review suggested showing a failing `Meta-Tools` main while the project has a live campaign or an open

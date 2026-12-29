@@ -344,7 +344,6 @@ def _facts(cfg, task) -> dict:
     return idea_facts(cfg, task)
 
 
-@one_other_repos()                              # SPEC-0819: for every idea's next hint
 def _unlist(details: dict, listed: set) -> None:
     """SPEC-0861: no idea's page holds back an unlisted idea; a wait for one is marked
     `hidden`, so the reader links it instead of saying it was not found."""
@@ -357,6 +356,7 @@ def _unlist(details: dict, listed: set) -> None:
                 w["hidden"] = True
 
 
+@one_other_repos()                              # SPEC-0819: for every idea's next hint
 def build(cfg) -> dict:
     """The `nw.dashboard.ideas.build.v1` document: the list, the details and search texts by id."""
     if cfg.get("cache_dir"):
