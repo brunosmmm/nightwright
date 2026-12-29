@@ -1,0 +1,8 @@
+name: Stories
+does: Tells what finished in a period, from the item summaries
+in: Queue
+uses:
+  Item summaries: reads
+  Launcher: starts a call
+owns:
+  - src/nightwright/agentic/stories.py

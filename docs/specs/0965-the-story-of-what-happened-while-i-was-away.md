@@ -2,7 +2,7 @@
 id: SPEC-0965
 title: Write and keep a story of what finished in a period
 short_title: "Stories of what finished in a period"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-29
@@ -165,28 +165,28 @@ stays hidden until the next absence, on every device.
 
 ## Acceptance criteria
 
-- [ ] Only `POST /api/story/visit` and a successful phone button change `last_seen`; `GET
+- [x] Only `POST /api/story/visit` and a successful phone button change `last_seen`; `GET
   /api/story`, a page GET and the other story routes do not. The POSTs without a valid CSRF token
   are refused.
-- [ ] A visit at least `min_away_hours` after the last one sets the absence from the earlier time; a
+- [x] A visit at least `min_away_hours` after the last one sets the absence from the earlier time; a
   sooner one leaves it unchanged.
-- [ ] `line.show` is true only with an absence and at least `min_items` finished items, and after
+- [x] `line.show` is true only with an absence and at least `min_items` finished items, and after
   `hide` stays false until the next absence.
-- [ ] Items per project and period come from the merged campaigns; no story mixes projects; a
+- [x] Items per project and period come from the merged campaigns; no story mixes projects; a
   project with nothing finished is left out; a project with one item is marked `single` and makes no
   call.
-- [ ] The call gets only the summaries, numbered, with the period, and the instructions hold every
+- [x] The call gets only the summaries, numbered, with the period, and the instructions hold every
   rule listed under *The story*.
-- [ ] An answer that breaks a check is asked once more, and a second refusal stores `failed` until
+- [x] An answer that breaks a check is asked once more, and a second refusal stores `failed` until
   the item set changes. An answer with no smaller items and an empty smaller text is accepted. Every
   item of the period is in exactly one list of a served story.
-- [ ] A kept story is not asked again while nothing new finished or was summarized; items that left
+- [x] A kept story is not asked again while nothing new finished or was summarized; items that left
   the period are not listed.
-- [ ] No call is made by a GET, during a usage limit, past `daily_usd`, more than once in 10 minutes
+- [x] No call is made by a GET, during a usage limit, past `daily_usd`, more than once in 10 minutes
   per project and period, or with bad settings; each call is journaled with its cost.
-- [ ] `GET /api/story` says `writing` while a call runs, `ready` with a story and `none` otherwise,
+- [x] `GET /api/story` says `writing` while a call runs, `ready` with a story and `none` otherwise,
   with the items in each case.
-- [ ] The system map and `_records.yaml` hold the changes above and `python3 tools/system_map.py`
+- [x] The system map and `_records.yaml` hold the changes above and `python3 tools/system_map.py`
   exits 0.
 
 ## Test plan
@@ -206,6 +206,41 @@ stays hidden until the next absence, on every device.
 - **Tiers and map:** `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0.
 - **Manual verification:** none before merge.
 - **Regression guard:** the project's gates pass.
+
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_stories.py tests/test_dashboard_story.py tests/test_system_map.py
+  tests/test_item_summaries.py tests/test_dashboard_ntfy_buttons.py`: 453 passed.
+- On a worker: `uv run pytest -q tests/test_dashboard_layout.py -k 'repositorys_map or
+  stored_data'`: passed.
+- `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py`: exit 0.
+- The affected tests and the other suites were left to gating.
+
+Tests by criterion:
+
+- AC1: `tests/test_dashboard_story.py::test_reads_and_the_other_story_routes_record_no_visit_and_a_get_calls_no_model`,
+  `::test_only_a_successful_tap_records_a_visit`, `::test_a_post_without_the_csrf_value_is_refused`
+- AC2: `tests/test_stories.py::test_a_late_enough_visit_sets_the_absence_from_the_earlier_time`
+- AC3: `tests/test_dashboard_story.py::test_the_line_needs_an_absence_and_enough_items_over_all_projects`,
+  `::test_hide_lasts_until_the_next_absence`
+- AC4: `tests/test_stories.py::test_items_are_the_merged_campaigns_of_each_project_and_period`,
+  `::test_no_story_mixes_projects`, `::test_nothing_finished_is_no_project_and_no_call`,
+  `::test_a_single_item_makes_no_call`
+- AC5: `tests/test_stories.py::test_the_call_gets_only_the_numbered_summaries_and_the_period`,
+  `::test_a_short_absence_is_told_as_such`
+- AC6: `tests/test_stories.py::test_each_refusal_rule`, `::test_a_refused_answer_is_asked_once_more`,
+  `::test_a_second_refusal_stores_failed_until_the_item_set_changes`,
+  `::test_no_smaller_items_and_an_empty_smaller_text_is_accepted`,
+  `::test_items_without_a_summary_are_added_to_the_smaller_ones`
+- AC7: `tests/test_stories.py::test_a_kept_story_is_not_asked_again_while_nothing_is_new`,
+  `::test_items_that_left_the_period_are_not_listed_and_nothing_is_asked`
+- AC8: `tests/test_stories.py::test_no_call_starts_while_a_limit_holds`,
+  `::test_no_call_passes_the_daily_limit`,
+  `::test_a_new_item_is_among_the_smaller_until_ten_minutes_passed`,
+  `::test_bad_settings_are_a_problem_and_make_no_call`, `::test_a_refused_answer_is_asked_once_more`
+- AC9: `tests/test_dashboard_story.py::test_the_three_states_with_the_items`
+- AC10: `tests/test_system_map.py::test_own_map_loads_and_holds_the_named_parts`,
+  `::test_the_repositorys_own_list_of_records`
 
 ## Rollout / migration
 
@@ -256,11 +291,24 @@ visit only sets `last_seen`.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
+
+### As shipped
+
+- The second asking after a refused answer belongs to the same asking, so it does not wait the
+  10 minutes. Both calls reserve their own spend; when the second may not start, nothing is stored.
+- The time each story was last asked for is kept in `story/spend.json`, so a dashboard restart does
+  not forget it, and a failed call also waits 10 minutes.
+- A stale story is served with the unplaced items among the smaller ones until it is rewritten,
+  also after the 10 minutes. A story waiting for its turn at the lock is already `writing`.
+- `item_summaries` gained `code_like` (the token check of `refusal`), and `request` takes the
+  persona, system text and answer schema.
+- On the map, `Stories` has its own last row in the `Agent runs` and `Queue` views; in the other
+  places tried an arrow ran through a box or two labels overlapped.
 
 ## Open questions
 

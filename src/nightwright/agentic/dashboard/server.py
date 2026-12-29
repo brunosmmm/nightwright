@@ -19,6 +19,7 @@
 - SPEC-0799: `POST /api/order/<result id>/plan|apply` (`suggestion_actions`), audited.
 - SPEC-0802: `POST /api/queue-order/plan|apply` (`queue_order_actions`), audited.
 - SPEC-0894: `POST /api/care/<IDEA-n>/plan|apply` (`care_actions`), audited.
+- SPEC-0965: `GET /api/story` and `POST /api/story/visit|write|hide` (`..stories`).
 - SPEC-0614: `GET /api/flow/aggregate`, the flow across campaigns (`aggregate.py`, lazy).
 - SPEC-0430: `GET /api/campaigns/<cid>` and the live run tail `GET /api/campaigns/<cid>/tail`.
 - SPEC-0432: the default bind `auto[:PORT]`, one process with a loopback listener (mode `local`)
@@ -47,6 +48,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from .. import stories as STORY
 from . import answers as ANS
 from . import assets as AS
 from . import auth as A
@@ -78,6 +80,7 @@ _QUEUE_ORDER_ROUTE = re.compile(r"^/api/queue-order/(plan|apply)$")    # SPEC-08
 _SUGGEST_ROUTE = re.compile(r"^/api/suggest/([A-Za-z0-9._-]{1,80})/(plan|apply)$")  # SPEC-0870
 _IDEA_ROUTE = re.compile(r"^/api/ideas/(IDEA-\d+)/(plan|apply)$")     # SPEC-0712
 _CARE_ROUTE = re.compile(r"^/api/care/(IDEA-\d+)/(plan|apply)$")     # SPEC-0894
+_STORY_POSTS = ("/api/story/visit", "/api/story/write", "/api/story/hide")     # SPEC-0965
 _CAMPAIGN_ROUTE = re.compile(r"^/api/campaigns/([^/]+)(/tail)?$")
 
 
@@ -387,6 +390,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._post_push(path.rsplit("/", 1)[1], n, body)
         if path == NB.ROUTE:
             return self._post_ntfy(n, body)
+        if path in _STORY_POSTS:
+            if method != "POST":
+                return self._refuse(405, "method_not_allowed", "method not allowed",
+                                    headers=[("Allow", "POST")])
+            return self._post_story(path.rsplit("/", 1)[1], n, body)
         try:
             asset = AS.read_asset(path)
         except Exception as e:                  # noqa: BLE001 - a broken install must not kill us
@@ -406,6 +414,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._send(200, raw=data, ctype=ctype, headers=headers)
         if path == "/api/push/key":
             return self._push_key()
+        if path == "/api/story":
+            return self._story()
         if path == "/api/stream":
             return self._stream((parse_qs(parts.query).get("rev") or [None])[0])
         if path == "/api/snapshot":
@@ -554,6 +564,36 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         except (UnicodeDecodeError, ValueError):
             body = None
         return True, body
+
+    # ---- stories (SPEC-0965) -------------------------------------------------------------------
+
+    def _story(self):
+        nostore = [("Cache-Control", "no-store")]
+        try:
+            doc = STORY.document(self.server.cfg)
+        except Exception as e:                  # noqa: BLE001 - keep serving
+            return self._send(500, {"error": f"{type(e).__name__}: {e}"}, headers=nostore)
+        self._send(200, doc, headers=nostore)
+
+    def _post_story(self, action, n, raw):
+        ok, body = self._checked_body(n, raw, {})
+        if not ok:
+            return
+        cfg, nostore, out = self.server.cfg, [("Cache-Control", "no-store")], {"ok": True}
+        try:
+            if action == "visit":
+                STORY.visit(cfg)
+            elif action == "hide":
+                STORY.hide(cfg)
+            else:
+                body = body if isinstance(body, dict) else {}
+                project, period = body.get("project"), body.get("period")
+                if not isinstance(project, str) or not project or period not in STORY.PERIODS:
+                    return self._refuse(400, "bad_body", "the body must hold project and period")
+                out["writing"] = STORY.write(cfg, project, period)
+        except Exception as e:                  # noqa: BLE001 - an answer, never a dropped socket
+            return self._send(500, {"error": f"{type(e).__name__}: {e}"}, headers=nostore)
+        self._send(200, out, headers=nostore)
 
     # ---- phone push (SPEC-0836) ----------------------------------------------------------------
 

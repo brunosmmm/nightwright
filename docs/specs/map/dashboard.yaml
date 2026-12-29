@@ -13,6 +13,7 @@ uses:
   Usage levels: reads
   Dry project watch: reads notices
   System timeline: reads
+  Stories: reads and asks
 owns:
   - src/nightwright/agentic/dashboard/**
   - src/nightwright/agentic/roadmap_map.py

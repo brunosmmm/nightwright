@@ -360,15 +360,19 @@ def prompt_for(batch: list[tuple[Item, dict]]) -> str:
 
 # ---- checking and keeping ---------------------------------------------------------------------
 
+def code_like(text: str) -> str | None:
+    """What code-like token `text` holds, or None."""
+    return next((what for what, pattern in _CODE if pattern.search(text)), None)
+
+
 def refusal(field: str, text: str) -> str | None:
     """Why `text` cannot be stored as `field`, or None."""
     if not text:
         return f"{field}: empty"
     if len(text.split()) > WORDS[field]:
         return f"{field}: over {WORDS[field]} words"
-    for what, pattern in _CODE:
-        if pattern.search(text):
-            return f"{field}: holds {what}"
+    if what := code_like(text):
+        return f"{field}: holds {what}"
     return None
 
 
@@ -457,16 +461,17 @@ def held(cfg, model: str, now=None) -> str | None:
     return None
 
 
-def request(cfg, settings: dict, run_dir: Path, prompt: str) -> R.RunRequest:
+def request(cfg, settings: dict, run_dir: Path, prompt: str, *, persona: str = PERSONA,
+            system: str = SYSTEM, schema: dict = ANSWER) -> R.RunRequest:
     """A read-only run with every tool off, in an empty directory."""
     cwd, tmp = run_dir / "cwd", run_dir / "tmp"
     cwd.mkdir(parents=True, exist_ok=True)
     tmp.mkdir(exist_ok=True)
     return R.RunRequest(
-        persona=PERSONA, prompt=prompt, system_append=SYSTEM, cwd=cwd, model=settings["model"],
+        persona=persona, prompt=prompt, system_append=system, cwd=cwd, model=settings["model"],
         effort=None, max_budget_usd=float(settings["call_usd"]), timeout_s=TIMEOUT_S,
         permission_mode="dontAsk", read_only=True, allowed_tools=(), no_tools=True, add_dirs=(),
-        json_schema=ANSWER,
+        json_schema=schema,
         env={"NW_DATA_DIR": str(cfg.get("data_dir") or ""),
              "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), "NW_PERSONA_RUN": "1",
              **tmp_env(tmp)},

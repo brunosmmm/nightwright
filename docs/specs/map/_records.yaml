@@ -43,12 +43,9 @@ records:
   - name: Refused sign-in
     where: data folder
     fields: [repository and remote, reading or writing, what git said, when]
-  - name: Phone subscription
+  - name: Phone set-up
     where: dashboard folder
-    fields: [which device, where to send]
-  - name: Phone channel
-    where: dashboard folder
-    fields: [server address, locked key for sending]
+    fields: [which device, where to send, server address, locked key for sending]
   - name: Phone answer code
     where: dashboard folder
     fields: ["the question and option, as a hash", used or not]
@@ -73,7 +70,11 @@ records:
   - name: Dry project note
     where: data folder
     fields: [dry since and what was sent, "quiet mark, by whom and why"]
+  - name: Story
+    where: data folder
+    fields: [project and period, sentences and their items, model and cost, your last visit and time away, spend today]
 links:
+  - [Story, Queue item, tells about]
   - [Idea care note, Idea, is about]
   - [Idea, Spec, becomes]
   - [Spec, Queue item, is built by]
@@ -94,6 +95,6 @@ rows:
   - [Idea, Spec, Queue item, Work suggestion]
   - [Question, Agent run, Step, Test result]
   - [Main check, Refused sign-in, Usage limit, Event]
-  - [Skill load note, Phone subscription, Phone channel, Phone answer code]
+  - [Skill load note, Phone set-up, Phone answer code]
   - [Temp space note, Conductor role, System period, Machine sample]
-  - [Dry project note, ~, Usage level]
+  - [Dry project note, Story, Usage level]

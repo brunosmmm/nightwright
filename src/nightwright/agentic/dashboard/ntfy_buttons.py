@@ -17,6 +17,7 @@ import secrets
 import time
 
 from .. import escalations as ESC
+from .. import stories
 from . import answers as ANS
 from . import ntfy as NF
 from . import push_store as PS
@@ -250,6 +251,8 @@ def redeem(cfg, esc: str, option: int, code: str, identity, now: float | None = 
             with contextlib.suppress(OSError):  # answered: the record refuses the next tap
                 _save(cfg, codes, now)
     if why is None:
+        with contextlib.suppress(Exception):    # SPEC-0965: a tap is the human's visit
+            stories.visit(cfg, now)
         return status, None, f"Recorded: {esc}, {option}. {_label(cfg, esc, option)}"
     said = re.sub(rf"^{re.escape(esc)}:?\s+", "", why)
     return status, why, f"Not recorded: {esc} {said}"

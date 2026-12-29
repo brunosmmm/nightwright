@@ -576,7 +576,10 @@ def test_own_map_loads_and_holds_the_named_parts():
     assert set(by_name) == {*main, *outside, *inner, "Dependency cache", "Work suggestions",
                             "Post-merge checks", "Remote git", "System timeline",
                             "Resource meter", "Idea care", "Usage levels", "Dry project watch",
-                            "Item summaries"}
+                            "Item summaries", "Stories"}
+    assert by_name["Stories"]["in"] == "Queue"                                    # SPEC-0965
+    assert by_name["Stories"]["uses"] == {"Item summaries": "reads", "Launcher": "starts a call"}
+    assert by_name["Dashboard"]["uses"]["Stories"] == "reads and asks"
     assert by_name["Dry project watch"]["in"] == "Queue"                          # SPEC-0901
     assert by_name["Usage levels"]["in"] == "Queue"
     assert by_name["Remote git"]["in"] == "Merging"
@@ -927,9 +930,9 @@ def test_the_repositorys_own_list_of_records():
     assert [r["name"] for r in data["records"]] == [
         "Idea", "Spec", "Queue item", "Question", "Agent run", "Usage limit", "Usage level",
         "System period",
-        "Machine sample", "Step", "Test result", "Past conflicts", "Main check", "Refused sign-in", "Phone subscription", "Phone channel", "Phone answer code",
+        "Machine sample", "Step", "Test result", "Past conflicts", "Main check", "Refused sign-in", "Phone set-up", "Phone answer code",
         "Event", "Skill load note", "Work suggestion", "Idea care note", "Temp space note", "Conductor role",
-        "Dry project note"]
+        "Dry project note", "Story"]
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
     assert {r["name"]: (r["where"], r["fields"]) for r in data["records"]} == {
@@ -963,8 +966,8 @@ def test_the_repositorys_own_list_of_records():
         "Main check": ("project folder", ["commit that passed", "when"]),
         "Refused sign-in": ("data folder", ["repository and remote", "reading or writing",
                                             "what git said", "when"]),
-        "Phone subscription": ("dashboard folder", ["which device", "where to send"]),
-        "Phone channel": ("dashboard folder", ["server address", "locked key for sending"]),
+        "Phone set-up": ("dashboard folder", ["which device", "where to send", "server address",
+                                              "locked key for sending"]),
         "Phone answer code": ("dashboard folder", ["the question and option, as a hash",
                                                    "used or not"]),
         "Event": ("one stream for all items", ["what a person or agent should notice"]),
@@ -979,8 +982,12 @@ def test_the_repositorys_own_list_of_records():
                                             "what nw removed"]),
         "Conductor role": ("conductor folder", ["holding session", "its number", "since when"]),
         "Dry project note": ("data folder", ["dry since and what was sent",
-                                             "quiet mark, by whom and why"])}
+                                             "quiet mark, by whom and why"]),
+        "Story": ("data folder", ["project and period", "sentences and their items",
+                                  "model and cost", "your last visit and time away",
+                                  "spend today"])}
     assert data["links"] == [
+        ["Story", "Queue item", "tells about"],
         ["Idea care note", "Idea", "is about"],
         ["Idea", "Spec", "becomes"], ["Spec", "Queue item", "is built by"],
         ["Queue item", "Question", "may ask many"], ["Queue item", "Agent run", "has many"],
@@ -996,9 +1003,8 @@ def test_the_repositorys_own_list_of_records():
     assert data["rows"] == [["Idea", "Spec", "Queue item", "Work suggestion"],
                             ["Question", "Agent run", "Step", "Test result"],
                             ["Main check", "Refused sign-in", "Usage limit", "Event"],
-                            ["Skill load note", "Phone subscription", "Phone channel",
-                             "Phone answer code"],
-                            ["Temp space note", "Conductor role", "System period", "Machine sample"], ["Dry project note", "", "Usage level"]]
+                            ["Skill load note", "Phone set-up", "Phone answer code"],
+                            ["Temp space note", "Conductor role", "System period", "Machine sample"], ["Dry project note", "Story", "Usage level"]]
 
 
 def test_the_schema_describes_the_list_of_records():
