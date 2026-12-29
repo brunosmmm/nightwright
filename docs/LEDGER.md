@@ -359,7 +359,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (55/57 done · 6 breakdown open · 3 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (56/57 done · 6 breakdown open · 2 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -416,7 +416,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0858](./specs/0858-post-merge-checks-that-a-command-can-decide-run.md) Post-merge checks that a command can decide run without an agent — done
   - [x] [SPEC-0864](./specs/0864-listings-keep-generated-ideas-apart-and.md) Listings keep generated ideas apart, and RESEARCHED ideas are not Open — done
   - [x] [SPEC-0866](./specs/0866-a-long-close-of-one-project-holds-every-other.md) A runner restart does not wait for a close's gates on a server: the new runner adopts them — done (pending post-merge: AC10)
-  - [ ] [SPEC-0870](./specs/0870-home-page-suggested-next-work-when-the-queue-is.md) Home page: suggested next work when the queue is idle — accepted
+  - [x] [SPEC-0870](./specs/0870-home-page-suggested-next-work-when-the-queue-is.md) Home page: suggested next work when the queue is idle — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -516,7 +516,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0870](./specs/0870-home-page-suggested-next-work-when-the-queue-is.md) | Home page: suggested next work when the queue is idle | feature | accepted | M9: agentic workflow | 2026-12-28 |
 
 ## Done
 
@@ -1304,6 +1303,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0867](./specs/0867-held-up-time-names-usage-limits-as-a-cause-of.md) | nw keeps a record of every usage limit | feature | done | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0868](./specs/0868-dashboard-tests-fail-with-304-when-a-refresh.md) | Dashboard server tests wait for a due refresh, so a slow build no longer fails them with 304 | feature | done | — | 2026-12-28 |
 | [SPEC-0869](./specs/0869-the-first-dashboard-says-not-started-yet-and.md) | The first dashboard says not started yet and shows the next step | feature | done | M9: agentic workflow | 2026-12-28 |
+| [SPEC-0870](./specs/0870-home-page-suggested-next-work-when-the-queue-is.md) | Home page: suggested next work when the queue is idle | feature | done | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0871](./specs/0871-the-dashboard-keeps-old-settings-until-it-restarts.md) | The dashboard rereads config.yaml when it changes | feature | done | — | 2026-12-28 |
 | [SPEC-0872](./specs/0872-held-up-time-names-a-usage-limit-as-its-own-cause.md) | Held-up time names a usage limit as its own cause | feature | done | M9: agentic workflow | 2026-12-28 |
 

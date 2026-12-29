@@ -2,7 +2,7 @@
 id: SPEC-0870
 title: "Home page: suggested next work when the queue is idle"
 short_title: "Suggested next on the home page"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -187,31 +187,31 @@ pictures:
 
 ## Acceptance criteria
 
-- [ ] Each `nw.queue.suggest.v1` entry carries the fields of §1; `shown` drops a project before the
+- [x] Each `nw.queue.suggest.v1` entry carries the fields of §1; `shown` drops a project before the
       limits; `nw queue suggest cleanup` behaves as before.
-- [ ] The snapshot section `work` lists the entries with identity, leaves out nw's own project
+- [x] The snapshot section `work` lists the entries with identity, leaves out nw's own project
       unless `develops_nw` is set, never waits for `view()` and fails alone.
-- [ ] With an empty queue the Queued panel shows "Suggested next" with at most five rows, each with
+- [x] With an empty queue the Queued panel shows "Suggested next" with at most five rows, each with
       marker, ids, title, why now, size and the buttons of the table in §3; with no entry it says
       "Nothing is queued.".
-- [ ] A built entry says "Already built by REF" and offers Close idea, not Add to queue.
-- [ ] Hover or tap shows the check's evidence.
-- [ ] With queued rows no suggested row is in the panel; the head has `N work suggestions`, which
+- [x] A built entry says "Already built by REF" and offers Close idea, not Add to queue.
+- [x] Hover or tap shows the check's evidence.
+- [x] With queued rows no suggested row is in the panel; the head has `N work suggestions`, which
       opens the rows, and the order trigger reads `N order suggestions`.
-- [ ] Add to queue shows the existing preview for an idea and for a spec entry, internal or
+- [x] Add to queue shows the existing preview for an idea and for a spec entry, internal or
       outbound, and queues only on Confirm.
-- [ ] The snapshot built right after a successful write does not list the handled entry, also when a
+- [x] The snapshot built right after a successful write does not list the handled entry, also when a
       computation started before the write is still running.
-- [ ] A clean-up that fails after filing its idea shows an error naming that idea and the command
+- [x] A clean-up that fails after filing its idea shows an error naming that idea and the command
       that drops it; one that leaves members open shows "Filed IDEA-n" and each such member with its
       error and command.
-- [ ] Not now hides for 14 days, Never until the text changes, Undo restores; Close idea and File
+- [x] Not now hides for 14 days, Never until the text changes, Undo restores; Close idea and File
       clean-up write only after Confirm, and File clean-up queues nothing.
-- [ ] The write route refuses a request without CSRF or with a wrong token, and a stale entry, with
+- [x] The write route refuses a request without CSRF or with a wrong token, and a stale entry, with
       nothing written; its requests are audited.
-- [ ] At phone width the rows and buttons fit without sideways scrolling, buttons are at least 44px
+- [x] At phone width the rows and buttons fit without sideways scrolling, buttons are at least 44px
       high, and at desktop width the dock is no taller than with five queued rows.
-- [ ] Loading the page and building the snapshot change no queue, idea, spec or suggestion store.
+- [x] Loading the page and building the snapshot change no queue, idea, spec or suggestion store.
 
 ## Test plan
 
@@ -238,6 +238,53 @@ pictures:
 - **Regression guard:** the existing tests of the files above keep passing, changed only where they
   state the order trigger's words or the top-level snapshot keys.
 
+### Test record (2026-12-28)
+
+Run: `tests/test_dashboard_work_suggestions.py`, `tests/test_queue_suggest.py`, `tests/test_queue_suggest_integration.py`,
+`tests/test_queue_suggest_cleanup.py`, `tests/test_dashboard_page_logic.py`,
+`tests/test_dashboard_snapshot.py`, `tests/test_dashboard_audit.py`,
+`tests/test_dashboard_suggestion_actions.py`, `tests/test_system_map.py` (all pass),
+`tests/test_dashboard_layout.py` on a worker (pass), `python3 tools/test_tiers.py --check`. The
+affected tests are left to gating. No manual verification.
+
+- AC1: `tests/test_dashboard_work_suggestions.py::test_section_lists_fields_and_identity_and_writes_nothing`,
+  `::test_a_project_rejected_by_shown_is_dropped_before_ranking`,
+  `tests/test_queue_suggest_integration.py` (clean-up command).
+- AC2: `tests/test_dashboard_work_suggestions.py::test_section_lists_fields_and_identity_and_writes_nothing`,
+  `::test_own_project_is_left_out_unless_developed`,
+  `::test_build_never_waits_and_the_section_fails_alone`.
+- AC3: `tests/js/page_logic.test.js` "SPEC-0870 empty queue…", "…no entry says Nothing is queued…".
+- AC4: `tests/js/page_logic.test.js` "SPEC-0870 empty queue…"; `tests/test_dashboard_work_suggestions.py::test_close_a_built_entry_on_confirm`.
+- AC5: `tests/js/page_logic.test.js` "SPEC-0870 a tap on a row shows the check's evidence".
+- AC6: `tests/js/page_logic.test.js` "SPEC-0870 queued work…".
+- AC7: `tests/js/page_logic.test.js` "SPEC-0870 Add to queue…"; `tests/test_dashboard_work_suggestions.py::test_add_a_suggested_idea_by_the_idea_route`,
+  `::test_add_an_internal_spec_entry`, `::test_add_an_outbound_spec_entry`.
+- AC8: `tests/test_dashboard_work_suggestions.py::test_a_computation_started_before_a_write_is_discarded` and the `built()` assertion
+  after each write in the hide, add, close and clean-up tests.
+- AC9: `tests/test_dashboard_work_suggestions.py::test_cleanup_that_leaves_a_member_open`,
+  `::test_cleanup_whose_summary_fails_after_filing`; `tests/js/page_logic.test.js` "SPEC-0870 File clean-up…".
+- AC10: `tests/test_dashboard_work_suggestions.py::test_hide_and_undo`, `::test_close_a_built_entry_on_confirm`,
+  `::test_cleanup_files_on_confirm_and_queues_nothing`; `tests/js/page_logic.test.js` "…Undo restores…",
+  "…Close idea writes only after Confirm".
+- AC11: `tests/test_dashboard_work_suggestions.py::test_refusals_write_nothing`, `::test_a_stale_check_refuses_close`,
+  `::test_hide_and_undo` (audit).
+- AC12: `tests/test_dashboard_layout.py::test_suggested_work_rows_fit`.
+- AC13: `tests/test_dashboard_work_suggestions.py::test_section_lists_fields_and_identity_and_writes_nothing`.
+
+### As shipped
+
+- The moved filing function is `agentic/suggest_filing.py`; `cli_suggest` imports it.
+- `add` and `close` are checked again through `suggest.current_entry` (a candidate with a fresh,
+  listable check, not hidden).
+- A clean-up row has no `identity` (it names no idea or spec); the page takes its marker from
+  `project`.
+- The counter moves only when the computed list differs from the held one.
+  `test_watermark_on_an_empty_data_dir` states the watermark's added element; no computation
+  starts while the data dir is missing.
+- After the user config changes, a computation reads its `agentic` settings again.
+- A wrong or expired confirm token is a 409, as on the roadmap route.
+- The order trigger's words changed in the existing page-logic tests.
+
 ## Rollout / migration
 
 No migration. The rows appear after the dashboard restarts with the new code.
@@ -248,11 +295,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -6564,14 +6564,14 @@ const sugHead = (t) => t.find("h-body", (e) => e.attrs && e.attrs["aria-label"] 
 
 test("SPEC-0799 the Queued head: a count, nothing with none, unavailable on an error", async () => {
   const order = (t) => byClass(sugHead(t), "order");
-  for (const [list, words] of [[SUGS.slice(0, 1), "1 suggestion"], [SUGS, "3 suggestions"]]) {
+  for (const [list, words] of [[SUGS.slice(0, 1), "1 order suggestion"], [SUGS, "3 order suggestions"]]) {
     const t = await homePage(sugSnap(list));
     assert.equal(order(t)[0].textContent, words);
     assert.equal(order(t)[0].tag, "span", "a span, so that sayMore keeps it");
   }
   const rows = Array.from({ length: 200 }, (_, i) => ({ campaign: `Q${i}`, spec_id: `S-${i}`, spec_title: `T${i}`, project: "P", position: i + 1 }));
   const full = await homePage(sugSnap(SUGS, { backlog: { count: 200, rows } }));
-  assert.match(sugHead(full).textContent, /3 suggestions\d+ more$/, "before the more trigger");
+  assert.match(sugHead(full).textContent, /3 order suggestions\d+ more$/, "before the more trigger");
   const plain = await homePage(hsnap());
   const none = await homePage(sugSnap([]));
   assert.equal(sugHead(none).textContent, sugHead(plain).textContent);
@@ -6583,7 +6583,7 @@ test("SPEC-0799 the Queued head: a count, nothing with none, unavailable on an e
 
 test("SPEC-0799 the cards of the three edits, the saving line and a locked one", async () => {
   const t = await sugPage(SUGS);
-  assert.ok(t.pv().startsWith("3 suggestions"), t.pv());
+  assert.ok(t.pv().startsWith("3 order suggestions"), t.pv());
   const [add, drop, prio] = t.cards().map((c) => c.textContent);
   assert.match(add, /First thing.*should wait for.*Second thing.*Both change x\.py, so side by side they would collide\./);
   assert.match(add, /Let it waitNot this one$/);
@@ -6616,7 +6616,7 @@ test("SPEC-0799 one click posts plan then apply; the card leaves and the snapsho
     release(resp(200, { summary: "done" }));
     await settled(t);
     assert.ok(t.calls.length > reads, "the snapshot is fetched again");
-    assert.ok(t.pv().includes("Suggestions") && t.pv().includes("None left."), t.pv());
+    assert.ok(t.pv().includes("Order suggestions") && t.pv().includes("None left."), t.pv());
     assert.ok(!sugHead(t).textContent.includes("suggestion"));
   }
 });
@@ -6673,7 +6673,7 @@ test("SPEC-0799 an answered card that left the document shows again if it return
   t.reload([SUG("a")], "r3");
   await t.clock.advance(15000, settle);
   assert.equal(t.cards().length, 1);
-  assert.ok(sugHead(t).textContent.includes("1 suggestion"));
+  assert.ok(sugHead(t).textContent.includes("1 order suggestion"));
 });
 
 test("SPEC-0799 a section that turns into an error closes the open panel and is counted", async () => {
@@ -6737,7 +6737,7 @@ test("SPEC-0802 the head: the trigger only with a listed move, and the panel's w
   }
   const t = await qhPage(qhSnap([{ campaign: "Q1", from: 3 }, { campaign: "P1", from: 5, parked: true, title: "Held one" }],
     undefined, { ordering: { suggestions: [SUG("a")] } }));
-  assert.match(t.head().textContent, /You changed the order1 suggestion$/);
+  assert.match(t.head().textContent, /You changed the order1 order suggestion$/);
   t.trigger("mine:").click();
   for (const words of [/^You changed the order/, /Title 1from 3 to 1/, /Held onefrom 5, parked/,
     /nw does not change an order you set\./, /Undo the last moveUndo all/]) assert.match(t.pv(), words);
@@ -6907,7 +6907,7 @@ const CHG = (id, over = {}) => ({ id, project: "P", edit: "add_wait", reason: `w
 const chgSnap = (suggestions, changes) => hsnap({ ordering: { suggestions, changes } });
 
 test("SPEC-0809 the trigger names suggestions, changes, both or neither", async () => {
-  for (const [sugs, chgs, words] of [[[SUG("a")], [], "1 suggestion"], [[SUG("a")], [CHG("x"), CHG("y")], "1 suggestion · 2 changed by nw"],
+  for (const [sugs, chgs, words] of [[[SUG("a")], [], "1 order suggestion"], [[SUG("a")], [CHG("x"), CHG("y")], "1 order suggestion · 2 changed by nw"],
     [[], [CHG("x")], "1 changed by nw"], [[], [], null]]) {
     const t = await homePage(chgSnap(sugs, chgs));
     const order = byClass(sugHead(t), "order");
@@ -7326,4 +7326,194 @@ test("SPEC-0869 ideas page: the app hands it the snapshot's first step, also whe
   await settled(t);
   assert.ok(inId(t, "ideas").textContent.includes("No ideas here." + FS_STEP.text + FS_STEP.commands.join("")),
     inId(t, "ideas").textContent);
+});
+
+
+// ---- SPEC-0870: suggested work on the home page -----------------------------------------
+
+const WORK = (key, over = {}) => ({ key, project: "P", title: `Title ${key}`, action: "work", kind: "idea", idea_id: key, spec_id: null,
+  verdict: "still_wanted", reasons: ["bug", "size s"], size: "s", size_source: "spec", created: "2026-10-01", built_by: [],
+  evidence: `evidence ${key}`, command: null, note: null, ...over });
+const WSPEC = WORK("ACME-0001", { kind: "spec", idea_id: "IDEA-7", spec_id: "ACME-0001", verdict: "partly_built", reasons: ["unblocks 2", "size m"], size: "m", size_source: "estimate" });
+const WCLOSE = WORK("IDEA-2", { action: "close", verdict: "already_built", built_by: ["abc123", "SPEC-9"], reasons: [], size_source: null });
+const WBUILT = WORK("SPEC-0005", { action: "close", kind: "spec", idea_id: null, spec_id: "SPEC-0005", verdict: "already_built", built_by: ["abc123"], note: "set the status by hand", size_source: null });
+const WCLEAN = WORK("cleanup-ab", { action: "cleanup", kind: "cleanup", idea_id: null, reasons: [], size_source: null, evidence: "2 still_wanted, 1 already_built",
+  members: [{ id: "IDEA-31", verdict: "still_wanted", evidence: "member says", built_by: [] }] });
+const WQUIET = WORK("IDEA-9", { reasons: [], size_source: null });
+const QROW = { pos: 1, campaign: "C-q", spec_id: "SPEC-0001", project: "P", title: "Queued one" };
+const workSnap = (suggestions, over = {}) => hsnap({ work: { suggestions }, ...over });
+const workPage = async (suggestions, over, width) => {
+  const t = await homePage(workSnap(suggestions, over), width);
+  const rows = (id = "h-body") => t.cls(id, "wrow");
+  const button = (row, label) => row.find((e) => e.tag === "button" && e.textContent === label)[0];
+  const labels = (row) => byClass(row, "wdo")[0].children.map((b) => b.textContent);
+  const say = (status, body) => t.script.push(() => resp(status, body));
+  const posted = () => posts(t).map((p) => [p.url, JSON.parse(p.opts.body)]);
+  const head = () => t.find("h-body", (e) => e.attrs && e.attrs["aria-label"] === "Queued")[0].children[0];
+  const body = () => t.find("h-body", (e) => e.attrs && e.attrs["aria-label"] === "Queued")[0].textContent;
+  return { ...t, rows, button, labels, say, posted, head, body, pv: () => t.text("h-pv") };
+};
+
+test("SPEC-0870 empty queue: Suggested next, at most five rows with ids, why now, size and buttons", async () => {
+  const t = await workPage([WSPEC, WCLOSE, WBUILT, WCLEAN, WQUIET, WORK("IDEA-99")]);
+  assert.match(t.body(), /^Queued0.*Suggested next/);
+  const rows = t.rows();
+  assert.equal(rows.length, 5);
+  assert.match(rows[0].textContent, /^1.*IDEA-7 \/ ACME-0001Title ACME-0001partly built · unblocks 2 · size m \(estimate\)/);
+  assert.match(rows[1].textContent, /Already built by SPEC-9Close idea/);
+  assert.match(rows[2].textContent, /Already built by abc123.*set the status by hand/);
+  assert.match(rows[3].textContent, /Title cleanup-ab2 still_wanted, 1 already_built/);
+  assert.match(rows[4].textContent, /still wanted, filed 2026-10-01/);
+  assert.deepEqual(rows.map(t.labels), [["Add to queue", "Not now", "Never"], ["Close idea", "Not now", "Never"], ["Not now", "Never"],
+    ["File clean-up", "Not now", "Never"], ["Add to queue", "Not now", "Never"]]);
+  assert.ok(byClass(rows[0], "whead")[0].children.length === 3, "marker, ids, title");
+  const bare = await workPage([WORK("IDEA-9", { reasons: [], size_source: null, created: null })]);
+  assert.match(bare.rows()[0].textContent, /still wanted(?!,)/);
+});
+
+test("SPEC-0870 no entry says Nothing is queued, and says when the section failed", async () => {
+  const none = await workPage([]);
+  assert.match(none.body(), /^Queued0Nothing is queued\.$/);
+  const bad = await workPage([], { work: { error: "ValueError: no" } });
+  assert.match(bad.body(), /Nothing is queued\.work suggestions unavailable/);
+});
+
+test("SPEC-0870 queued work: no suggested row, a link that opens them, the order trigger's words", async () => {
+  const over = { backlog: { count: 1, rows: [QROW] }, ordering: { suggestions: [SUG("a")] } };
+  const t = await workPage([WSPEC, WQUIET], over);
+  assert.equal(t.rows().length, 0);
+  assert.match(t.head().textContent, /1 order suggestion2 work suggestions/);
+  t.trigger("list:work").click();
+  assert.match(t.pv(), /^Work suggestions/);
+  assert.equal(t.rows("h-pv").length, 2);
+  assert.deepEqual(t.labels(t.rows("h-pv")[0]), ["Add to queue", "Not now", "Never"]);
+  const one = await workPage([WQUIET], over);
+  assert.match(one.head().textContent, /1 work suggestion$/);
+  assert.ok(!(await workPage([], over)).head().textContent.includes("work suggestion"));
+});
+
+test("SPEC-0870 a tap on a row shows the check's evidence", async () => {
+  const t = await workPage([WCLEAN, WCLOSE]);
+  t.trigger("work:cleanup-ab").click();
+  assert.match(t.pv(), /Title cleanup-ab.*2 still_wanted.*IDEA-31 still wanted: member says/);
+  t.trigger("work:IDEA-2").click();
+  assert.match(t.pv(), /already built.*evidence IDEA-2.*Built by abc123, SPEC-9/);
+});
+
+test("SPEC-0870 Not now and Never post plan and apply in one click; Undo restores; errors stay on the row", async () => {
+  for (const [label, form] of [["Not now", "not_now"], ["Never", "never"]]) {
+    const t = await workPage([WQUIET, WSPEC]);
+    let release;
+    t.say(200, { plan_token: "tok" });
+    t.script.push(() => new Promise((r) => { release = r; }));
+    t.button(t.rows()[0], label).click();
+    await settled(t);
+    assert.ok(t.button(t.rows()[0], "Never").attrs.disabled !== undefined, "disabled while running");
+    t.script.push(ok({ ...workSnap([WSPEC]), rev: "r2" }, GEN + 6000));
+    release(resp(200, { summary: "Hidden" }));
+    await settled(t);
+    assert.deepEqual(t.posted(), [["/api/suggest/IDEA-9/plan", { form }], ["/api/suggest/IDEA-9/apply", { form, plan_token: "tok" }]]);
+    assert.equal(t.rows().length, 1);
+    assert.match(t.body(), /Hidden: Title IDEA-9 · Undo/);
+    t.say(200, { plan_token: "u" });
+    t.say(200, { summary: "Shown again" });
+    t.script.push(ok({ ...workSnap([WQUIET, WSPEC]), rev: "r3" }, GEN + 7000));
+    t.button(t.find("h-body", (e) => e.classList.contains("wnote"))[0], "Undo").click();
+    await settled(t);
+    assert.equal(t.posted()[2][1].form, "unhide");
+    assert.equal(t.rows().length, 2);
+    assert.ok(!t.body().includes("Hidden:"));
+  }
+  const bad = await workPage([WQUIET]);
+  bad.say(409, { error: "IDEA-9 is not a candidate" });
+  bad.button(bad.rows()[0], "Not now").click();
+  await settled(bad);
+  assert.match(bad.rows()[0].textContent, /IDEA-9 is not a candidate/);
+});
+
+test("SPEC-0870 Close idea writes only after Confirm", async () => {
+  const t = await workPage([WCLOSE]);
+  t.say(200, { plan_token: "tok", summary: "Close IDEA-2", effects: ["It is dropped."] });
+  t.button(t.rows()[0], "Close idea").click();
+  await settled(t);
+  assert.match(t.pv(), /Close IDEA-2It is dropped\.ConfirmCancel/);
+  assert.equal(t.posted().length, 1, "only the plan so far");
+  t.say(200, { summary: "Closed IDEA-2" });
+  t.script.push(ok({ ...workSnap([]), rev: "r2" }, GEN + 6000));
+  t.find("h-pv", (e) => e.tag === "button" && e.textContent === "Confirm")[0].click();
+  await settled(t);
+  assert.deepEqual(t.posted()[1], ["/api/suggest/IDEA-2/apply", { form: "close", plan_token: "tok" }]);
+  assert.equal(t.rows().length, 0);
+});
+
+test("SPEC-0870 File clean-up: Filed IDEA-n and each member left open, or the failure's error", async () => {
+  const t = await workPage([WCLEAN]);
+  t.say(200, { plan_token: "tok", summary: "File a clean-up", effects: [] });
+  t.button(t.rows()[0], "File clean-up").click();
+  await settled(t);
+  t.say(200, { idea_id: "IDEA-50", closed: [], left: [{ id: "IDEA-31", error: "locked", command: "nw idea close IDEA-31 --as drop" }] });
+  t.script.push(ok({ ...workSnap([]), rev: "r2" }, GEN + 6000));
+  t.find("h-pv", (e) => e.tag === "button" && e.textContent === "Confirm")[0].click();
+  await settled(t);
+  assert.match(t.body(), /Filed IDEA-50IDEA-31 was not closed: locked\. Finish with: nw idea close IDEA-31 --as drop/);
+  const bad = await workPage([WCLEAN]);
+  bad.say(200, { plan_token: "tok", summary: "s", effects: [] });
+  bad.button(bad.rows()[0], "File clean-up").click();
+  await settled(bad);
+  bad.say(409, { error: "filed IDEA-51 but could not write its summary. Drop it with: nw idea close IDEA-51 --as drop" });
+  bad.find("h-pv", (e) => e.tag === "button" && e.textContent === "Confirm")[0].click();
+  await settled(bad);
+  assert.match(bad.rows()[0].textContent, /filed IDEA-51 .*nw idea close IDEA-51 --as drop/);
+});
+
+test("SPEC-0870 Add to queue shows the existing preview and queues only on Confirm", async () => {
+  for (const [entry, path, sent] of [[WQUIET, "/api/ideas/IDEA-9", {}], [WSPEC, "/api/suggest/ACME-0001", { form: "add" }]]) {
+    const t = await workPage([entry]);
+    t.say(200, { plan_token: "tok", summary: "Add it", effects: ["A campaign is created."] });
+    t.button(t.rows()[0], "Add to queue").click();
+    await settled(t);
+    assert.deepEqual(t.posted(), [[`${path}/plan`, sent]]);
+    assert.match(t.pv(), /A campaign is created\./);
+    assert.ok(t.button(t.rows()[0], "Never").attrs.disabled === undefined, "enabled once the preview is there");
+    t.say(200, { summary: "ok", campaign: "C-new" });
+    t.script.push(ok({ ...workSnap([]), rev: "r2" }, GEN + 6000));
+    t.find("h-pv", (e) => e.tag === "button" && /^(Confirm|Add)/.test(e.textContent))[0].click();
+    await settled(t);
+    assert.deepEqual(t.posted()[1], [`${path}/apply`, { plan_token: "tok", ...sent }]);
+    assert.equal(t.rows().length, 0);
+    assert.match(t.pv(), /Added to queue as C-new/);
+  }
+});
+
+test("SPEC-0870 Cancel, a closed panel or a refused plan writes nothing and shows why", async () => {
+  const t = await workPage([WCLOSE, WQUIET]);
+  const plan = () => t.say(200, { plan_token: "tok", summary: "Close IDEA-2", effects: [] });
+  plan();
+  t.button(t.rows()[0], "Close idea").click();
+  await settled(t);
+  t.find("h-pv", (e) => e.tag === "button" && e.textContent === "Cancel")[0].click();
+  assert.ok(!t.pv().includes("Confirm"), t.pv());
+  assert.equal(t.posted().length, 1);
+  t.say(409, { error: "IDEA-2 has no fresh check" });
+  t.button(t.rows()[0], "Close idea").click();
+  await settled(t);
+  assert.match(t.rows()[0].textContent, /IDEA-2 has no fresh check/);
+  let release;
+  t.script.push(() => new Promise((r) => { release = r; }));
+  t.button(t.rows()[1], "Add to queue").click();
+  await settled(t);
+  assert.ok(t.button(t.rows()[1], "Never").attrs.disabled !== undefined, "disabled while the preview runs");
+  release(resp(409, { error: "IDEA-9 is already queued" }));
+  await settled(t);
+  assert.match(t.pv(), /IDEA-9 is already queued/);
+  assert.ok(t.posted().every((p) => p[0].endsWith("/plan")));
+});
+
+test("SPEC-0870 the first step stands only where no work is suggested", async () => {
+  const step = { stage: "queue", text: "Queue it", commands: ["nw queue add IDEA-1"] };
+  const some = await workPage([WQUIET], { first_step: step });
+  assert.equal(some.rows().length, 1);
+  assert.ok(!some.body().includes(step.text));
+  const failed = await workPage([], { first_step: step, work: { error: "ValueError: no" } });
+  assert.match(failed.body(), /Nothing is queued\.Queue itnw queue add IDEA-1work suggestions unavailable/);
 });

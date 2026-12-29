@@ -297,6 +297,8 @@ function createApp(env) {
     retry: function () { onOnline(); },
     suggest: function (id, form) { return answerSuggestion(id, form); },
     reorder: function (body) { return reorderQueue(body); },
+    suggestWork: function (key, step, form, token) { return workAction(key, step, form, token); },
+    addControl: function (entry, onApplied, onBusy) { return workControl(entry, onApplied, onBusy); },
     refetch: function () { refetch(); }
   });
 
@@ -2760,12 +2762,12 @@ function createApp(env) {
      Confirm is activated and handed back with the answer */
   function ideaQueueControl(ideaId, onApplied) {
     var c = ideaControls.get(ideaId);
-    if (!c) ideaControls.set(ideaId, c = ideaControl(ideaId));
+    if (!c) ideaControls.set(ideaId, c = ideaControl("/api/ideas/" + encodeURIComponent(ideaId), {}));
     c.applied = onApplied;
     return c;
   }
-  function ideaControl(ideaId) {
-    var path = "/api/ideas/" + encodeURIComponent(ideaId);
+  /* `fields`: what a plan posts, and an apply beside its token (SPEC-0870) */
+  function ideaControl(path, fields) {
     var offered = false, added = false, busy = false, preview = null, msg = null, sig = null;
     var c = { node: el("div", "road-act"), applied: null, painted: null };
     /* the page's repaint finds the same element again in here */
@@ -2790,14 +2792,15 @@ function createApp(env) {
       var key = to || held, hit = key && c.node.isConnected && findKey(c.node, key);
       if (hit && doc.activeElement !== hit) hit.focus({ preventScroll: true });
       if (c.painted) c.painted();                /* SPEC-0724: the roadmap's first line */
+      if (c.changed) c.changed(busy);            /* SPEC-0870: the home page's row */
     }
     async function plan() {
       if (busy || !offered || added) return;
       busy = true;
       msg = null;
       paint();
-      var r = await post(path + "/plan", {}, ROAD_READ_MS);
-      if (badCsrf(r) && await refreshCsrf()) r = await post(path + "/plan", {}, ROAD_READ_MS);
+      var r = await post(path + "/plan", fields, ROAD_READ_MS);
+      if (badCsrf(r) && await refreshCsrf()) r = await post(path + "/plan", fields, ROAD_READ_MS);
       busy = false;
       var to = null;
       if (offered) {                             /* else the answer is discarded */
@@ -2823,7 +2826,7 @@ function createApp(env) {
       busy = true;
       msg = null;
       paint();
-      var r = await post(path + "/apply", { plan_token: pre.res.plan_token }, ROAD_READ_MS);
+      var r = await post(path + "/apply", Object.assign({ plan_token: pre.res.plan_token }, fields), ROAD_READ_MS);
       if (badCsrf(r)) await refreshCsrf();
       busy = false;
       preview = null;
@@ -2839,7 +2842,46 @@ function createApp(env) {
     };
     c.shows = function () { return !!preview || busy || !!msg || (offered && !added); };
     c.preview = function () { return preview; };
+    c.start = function () {                       /* SPEC-0870: offered, and the preview begun */
+      offered = true;
+      added = false;
+      if (preview) return paint();
+      plan();
+    };
     return c;
+  }
+
+  /* ---- SPEC-0870: the writes of a suggested work row ---- */
+
+  var suggestControls = new Map();
+  function workControl(entry, onApplied, onBusy) {
+    if (entry.kind === "idea") {
+      var own = ideaQueueControl(entry.idea_id, onApplied);
+      own.changed = onBusy;
+      return own;
+    }
+    var c = suggestControls.get(entry.key);
+    if (!c) {
+      c = ideaControl("/api/suggest/" + encodeURIComponent(entry.key), { form: "add" });
+      suggestControls.set(entry.key, c);
+    }
+    c.applied = onApplied;
+    c.changed = onBusy;
+    return c;
+  }
+  /* `step` is "plan", "apply" (with the plan's token) or "both", one click */
+  async function workAction(key, step, form, token) {
+    var path = "/api/suggest/" + encodeURIComponent(key);
+    async function once() {
+      if (step === "apply") return post(path + "/apply", { form: form, plan_token: token }, ROAD_READ_MS);
+      var r = await post(path + "/plan", { form: form }, ROAD_READ_MS);
+      if (step === "plan" || r.status !== 200) return r;
+      return post(path + "/apply", { form: form, plan_token: r.body.plan_token }, ROAD_READ_MS);
+    }
+    var r = await once();
+    if (badCsrf(r) && await refreshCsrf()) r = await once();
+    return r.status === 200 ? { ok: true, body: r.body }
+      : { ok: false, error: r.body.error || refusalText(r) };
   }
   /* ---- the campaign drilldown (SPEC-0430) ---- */
 

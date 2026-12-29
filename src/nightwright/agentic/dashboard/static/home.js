@@ -489,6 +489,11 @@ function previewModel(key, view) {
     var d = view.delivered.filter(function (x) { return x.campaign === id; })[0];
     return d ? { kind: kind, d: d } : { gone: true };
   }
+  if (kind === "work") {                        /* SPEC-0870 */
+    var w = snap.work;
+    var entry = w && !isErr(w) ? list(w.suggestions).filter(function (e) { return e.key === id; })[0] : null;
+    return entry ? { kind: kind, entry: entry } : { gone: true };
+  }
   if (kind === "waits" && !snap.waits_today) return { gone: true };
   if (kind === "order" && (!snap.ordering || isErr(snap.ordering))) return { gone: true };
   if (kind === "mine" && !(snap.backlog && list(snap.backlog.moves).length)) return { gone: true };
@@ -508,6 +513,9 @@ function createHome(h) {
   /* SPEC-0799: per suggestion id: being answered, the refusal to show, answered and not yet gone
      from the document */
   var sug = { busy: {}, err: {}, done: {} };
+  /* SPEC-0870: per entry key: being written, its refusal, handled and not yet gone, a confirm
+     step, an add dialog; the last hidden row and the filed clean-ups */
+  var work = { busy: {}, err: {}, done: {}, ask: {}, adding: {}, hidden: null, filed: [] };
   /* SPEC-0802: a move or undo being sent, the last refusal, and whether a row is being dragged */
   var reorder = { busy: false, error: null, dragging: false };
 
@@ -704,6 +712,11 @@ function createHome(h) {
     if (pv.shown === null || pv.shown === undefined) return;
     var anchor = triggers[pv.key];
     mark(false);
+    if (String(pv.shown).indexOf("work:") === 0) {     /* an unconfirmed ask ends with its panel */
+      var left = pv.shown.slice(5);
+      if (work.ask[left] && !work.ask[left].busy) delete work.ask[left];
+      delete work.adding[left];
+    }
     pv.shown = pv.key = null;
     pv.pinned = false;
     pvTicks = [];
@@ -782,6 +795,9 @@ function createHome(h) {
       });
     }
     var model = previewModel(pv.shown, view);
+    /* SPEC-0870: a row just added leaves the list; its panel keeps saying so */
+    if (model.gone && pv.shown.indexOf("work:") === 0 && work.adding[pv.shown.slice(5)])
+      model = { kind: "work", entry: work.adding[pv.shown.slice(5)].entry };
     ticks = pvTicks = [];
     filling = true;
     var nodes = null;
@@ -995,7 +1011,7 @@ function createHome(h) {
   }
   function orderWords() {
     var n = suggestions().length, m = changes().length;
-    return [n ? counted(n, "suggestion") : null, m ? m + " changed by nw" : null]
+    return [n ? counted(n, "order suggestion") : null, m ? m + " changed by nw" : null]
       .filter(Boolean).join(" · ");
   }
   /* a span around the trigger: `sayMore` removes a bare last button of the head */
@@ -1017,6 +1033,168 @@ function createHome(h) {
       h.refetch();
     });
   }
+  /* ---- SPEC-0870: suggested work ---- */
+
+  function workEntries() {
+    var w = view.snap.work;
+    return w && !isErr(w) ? list(w.suggestions).filter(function (e) { return !work.done[e.key]; }) : [];
+  }
+  function builtRef(e) {
+    var built = list(e.built_by);
+    return built.filter(function (r) { return r.indexOf("-") >= 0; })[0] || built[0];
+  }
+  function workWhy(e) {
+    var why;
+    if (e.action === "close") why = ["Already built by " + builtRef(e)];
+    else {
+      why = list(e.reasons).filter(function (r) { return r.indexOf("size ") !== 0; });
+      if (e.verdict === "partly_built") why.unshift("partly built");
+      if (e.action === "cleanup" && e.evidence) why.push(e.evidence);
+      if (!why.length) why = ["still wanted" + (e.created ? ", filed " + e.created : "")];
+    }
+    if (e.size_source) why.push("size " + e.size + (e.size_source === "estimate" ? " (estimate)" : ""));
+    return why.join(" · ");
+  }
+  function workButtons(e) {
+    var forms = e.action === "cleanup" ? [["cleanup", "File clean-up"]]
+      : e.action === "work" ? [["add", "Add to queue"]]
+      : e.idea_id ? [["close", "Close idea"]] : [];
+    return forms.concat([["not_now", "Not now"], ["never", "Never"]]).map(function (f, i) {
+      var b = btn(i === 0 && forms.length ? "btn pri" : "btn", f[1], function () { workDo(e, f[0]); });
+      b.nwKey = "work:" + f[0] + ":" + e.key;
+      if (work.busy[e.key] || (work.ask[e.key] && work.ask[e.key].busy)) b.setAttribute("disabled", "");
+      return b;
+    });
+  }
+  function workRow(e, i) {
+    var ids = [e.idea_id, e.spec_id].filter(Boolean).join(" / ");
+    var text = trig("wtext", "work:" + e.key, [el("span", "n", i + 1), el("span", "tx", [
+      el("span", "whead", [tag((e.identity && e.identity.project) || e.project),
+                           ids ? el("b", "nw1", ids) : null, el("span", "wtitle", e.title)]),
+      el("span", "sm mu", workWhy(e))])]);
+    return el("div", "wrow", [text, el("div", "wdo", workButtons(e)),
+      e.action === "close" && !e.idea_id && e.note ? el("div", "sm mu wfull", e.note) : null,
+      work.err[e.key] ? el("p", "msg err wfull", work.err[e.key]) : null]);
+  }
+  /* what stands below the list until the page is reloaded */
+  function workNotes() {
+    var out = work.filed.map(function (f) {
+      return el("div", "wnote", [el("div", "", "Filed " + f.id)].concat(f.left.map(function (l) {
+        return el("p", "msg err", l.id + " was not closed: " + l.error + ". Finish with: " + l.command);
+      })));
+    });
+    if (work.hidden) {
+      var undo = btn("btn", "Undo", workUndo);
+      undo.nwKey = "work:undo";
+      if (work.hidden.busy) undo.setAttribute("disabled", "");
+      out.push(el("div", "wnote", [el("span", "", "Hidden: " + work.hidden.title + " · "), undo,
+        work.hidden.err ? el("p", "msg err", work.hidden.err) : null]));
+    }
+    return out;
+  }
+  function workHead() {
+    var n = view.queue.length ? workEntries().length : 0;
+    return n ? el("span", "order", trig("", "list:work", counted(n, "work suggestion"))) : null;
+  }
+  function workDo(e, form) {
+    var key = e.key;
+    if (work.busy[key]) return;
+    delete work.err[key];
+    if (form === "add") return workAdd(e);
+    if (form === "close" || form === "cleanup") return workAsk(e, form);
+    work.busy[key] = true;
+    draw();
+    h.suggestWork(key, "both", form).then(function (res) {
+      delete work.busy[key];
+      if (res.ok) {
+        work.done[key] = true;
+        work.hidden = { key: key, title: e.title };
+      } else work.err[key] = res.error;
+      draw();
+      h.refetch();
+    });
+  }
+  /* the existing add dialog, in the row's panel: nothing is queued before its Confirm */
+  function workAdd(e) {
+    var key = e.key;
+    var c = h.addControl(e, function (added) {
+      if (added) work.done[key] = true;
+      draw();
+      h.refetch();
+    }, function (busy) {                        /* the row's buttons wait with the dialog */
+      if (!!work.busy[key] === busy) return;
+      if (busy) work.busy[key] = true;
+      else delete work.busy[key];
+      draw();
+    });
+    work.adding[key] = { node: c.node, entry: e };
+    open("work:" + key, true);
+    c.start();
+  }
+  function workAsk(e, form) {
+    var key = e.key, ask = work.ask[key] = { form: form, busy: true };
+    open("work:" + key, true);
+    h.suggestWork(key, "plan", form).then(function (res) {
+      if (work.ask[key] !== ask) return;
+      ask.busy = false;
+      if (res.ok) ask.plan = res.body;
+      else {
+        delete work.ask[key];
+        work.err[key] = res.error;
+      }
+      draw();
+    });
+    draw();
+  }
+  function workConfirm(key) {
+    var ask = work.ask[key];
+    if (!ask || ask.busy || !ask.plan) return;
+    ask.busy = true;
+    draw();
+    h.suggestWork(key, "apply", ask.form, ask.plan.plan_token).then(function (res) {
+      delete work.ask[key];
+      if (res.ok) {
+        work.done[key] = true;
+        if (ask.form === "cleanup") work.filed.push({ id: res.body.idea_id, left: list(res.body.left) });
+        if (pv.shown === "work:" + key) {
+          if (ask.form === "cleanup" && view.queue.length) open("list:work", true);
+          else close(false);
+        }
+      } else work.err[key] = res.error;
+      draw();
+      h.refetch();
+    });
+  }
+  function workUndo() {
+    var gone = work.hidden;
+    if (!gone || gone.busy) return;
+    gone.busy = true;
+    delete gone.err;
+    draw();
+    h.suggestWork(gone.key, "both", "unhide").then(function (res) {
+      gone.busy = false;
+      if (res.ok) {
+        delete work.done[gone.key];
+        if (work.hidden === gone) work.hidden = null;
+      } else gone.err = res.error;
+      draw();
+      h.refetch();
+    });
+  }
+  function workConfirmBox(key) {
+    var ask = work.ask[key];
+    if (!ask) return null;
+    if (!ask.plan) return el("div", "mu", "Checking…");
+    var yes = btn("btn pri", "Confirm", function () { workConfirm(key); });
+    var no = btn("btn", "Cancel", function () { delete work.ask[key]; draw(); });
+    yes.nwKey = "work:confirm";
+    no.nwKey = "work:cancel";
+    if (ask.busy) [yes, no].forEach(function (b) { b.setAttribute("disabled", ""); });
+    return el("div", "wask", [el("b", "", ask.plan.summary)].concat(
+      list(ask.plan.effects).map(function (t) { return el("div", "sm", t); }),
+      el("div", "r wdo", [yes, no])));
+  }
+
   /* ---- SPEC-0802: the queue order set by hand ---- */
 
   function moves() {
@@ -1412,9 +1590,21 @@ function createHome(h) {
             aged("", since(e.answered_at, view.genMs), "", " ago"), ": " + (e.answer || "")])]);
       }), foot());
     },
+    work: function (m) {
+      var e = m.entry, built = list(e.built_by), adding = work.adding[e.key];
+      var words = function (v) { return String(v || "").replace(/_/g, " "); };
+      return [h3(e.title), el("div", "sm mu", words(e.verdict)), el("div", "sm", e.evidence),
+        built.length ? el("div", "sm mu", "Built by " + built.join(", ")) : null,
+        e.note ? el("div", "sm mu", e.note) : null,
+        list(e.members).length ? el("div", "sugs wrows", list(e.members).map(function (x) {
+          return el("div", "sm", x.id + " " + words(x.verdict) + ": " + x.evidence);
+        })) : null,
+        work.err[e.key] ? el("p", "msg err", work.err[e.key]) : null,
+        workConfirmBox(e.key), adding ? adding.node : null, foot()];
+    },
     order: function () {
       var open_ = suggestions(), made = changes();
-      if (!open_.length && !made.length) return [h3("Suggestions"), el("div", "mu", "None left."), foot()];
+      if (!open_.length && !made.length) return [h3("Order suggestions"), el("div", "mu", "None left."), foot()];
       return [h3(orderWords()), el("div", "sugs", open_.map(sugCard).concat(made.map(changeRow))), foot()];
     },
     mine: function () {
@@ -1437,6 +1627,12 @@ function createHome(h) {
     },
     list: function (m) {
       var title, rows;
+      if (m.arg === "work") {
+        var entries = workEntries(), notes = workNotes();
+        return [h3(view.queue.length ? "Work suggestions" : "Suggested next"),
+          el("div", "sugs wrows", entries.map(workRow))].concat(notes,
+          entries.length || notes.length ? [] : el("div", "mu", "None left."), foot());
+      }
       if (m.arg === "q") {
         title = "The whole queue";
         rows = view.queue.map(function (q) {
@@ -1677,19 +1873,27 @@ function createHome(h) {
     var L = dockLayout(H, width(), view.queue.length, view.delivered.length, ph);
     function panel(title, count, more, key, label, body) {
       var head = el("h2", "", [title, el("em", "", count)]
-        .concat(key === "list:q" ? mineHead().concat(orderHead()) : []));
+        .concat(key === "list:q" ? mineHead().concat(orderHead(), workHead()) : []));
       if (more) head.appendChild(trig("", key, more + " more"));
       var s = el("section", "panel", [head, body]);
       s.setAttribute("aria-label", label);
       return s;
     }
     function muted(text) { return el("span", "mu pad", text); }
-    var queue, done, first = null;
+    var queue, done, suggested = null, first = null;
     if (isErr(snap.backlog)) queue = muted("unavailable");
-    else if (!view.queue.length) {
-      /* SPEC-0869: a new user's empty queue names the next command */
-      first = N.firstStep(doc, snap.first_step);
-      queue = first ? el("div", "pad", [el("span", "mu", "Nothing is queued."), first]) : muted("Nothing is queued.");
+    else if (!view.queue.length) {                 /* SPEC-0870 */
+      var entries = workEntries().slice(0, 5), notes = workNotes(), top;
+      if (entries.length) {
+        suggested = el("div", "wrows", entries.map(workRow));
+        top = [el("div", "wlabel", "Suggested next"), suggested];
+      } else {
+        /* SPEC-0869: a new user's empty queue names the next command */
+        first = N.firstStep(doc, snap.first_step);
+        top = [first ? el("div", "pad", [el("span", "mu", "Nothing is queued."), first]) : muted("Nothing is queued.")]
+          .concat(isErr(snap.work) ? muted("work suggestions unavailable") : []);
+      }
+      queue = top.length === 1 && !notes.length ? top[0] : el("div", "wdock", top.concat(notes));
     } else {
       queue = el("div", "cols", view.queue.slice(0, L.queueShown).map(function (q) { return qRow(q, L.two); }));
       css(queue, "grid-template-rows", rowTracks(queue, L.rows, L.rowH, L.two));
@@ -1700,7 +1904,7 @@ function createHome(h) {
       done = el("div", "cols down", view.delivered.slice(0, L.doneShown).map(function (d) { return dRow(d, L.two); }));
       css(done, "grid-auto-rows", view.snap.project_slots ? "minmax(" + L.rowH + "px,max-content)" : L.rowH + "px");
     }
-    view.dock = { L: L, queue: queue, done: done };
+    view.dock = { L: L, queue: queue, done: done, suggested: suggested };
     view.dock.panels = [panel("Queued", view.queue.length, L.queueMore, "list:q", "Queued", queue),
                         panel("Delivered today", view.delivered.length, L.doneMore, "list:d", "Delivered today", done)];
     return el("div", first ? "dock first" : "dock", view.dock.panels);
@@ -1772,6 +1976,11 @@ function createHome(h) {
         css(queue, "grid-template-rows", rowTracks(queue, rows, two ? Math.max(40, d.L.rowH) : d.L.rowH, two));
       }
       sayMore(d.panels[0], "list:q", view.queue.length - shown);
+    }
+    var box = d.suggested;                                      /* SPEC-0870 */
+    if (box && box.clientHeight) {
+      while (box.children.length > 1 && tooTall(box)) dropLast(box);
+      sayMore(d.panels[0], "list:work", workEntries().slice(0, 5).length - box.children.length);
     }
     if (!isErr(view.snap.delivered) && done.clientHeight) {
       while (done.children.length > 1 && tooTall(done)) dropLast(done);
@@ -1910,6 +2119,14 @@ function createHome(h) {
         list(o.suggestions).concat(list(o.changes)).forEach(function (s) { open_[s.id] = true; });
         [sug.done, sug.err].forEach(function (kept) {
           Object.keys(kept).forEach(function (id) { if (!open_[id]) delete kept[id]; });
+        });
+      }
+      var s = snap && snap.work;
+      if (s && !isErr(s)) {             /* SPEC-0870: a handled row that left the document */
+        var there = {};
+        list(s.suggestions).forEach(function (e) { there[e.key] = true; });
+        [work.done, work.err].forEach(function (kept) {
+          Object.keys(kept).forEach(function (key) { if (!there[key]) delete kept[key]; });
         });
       }
       draw();

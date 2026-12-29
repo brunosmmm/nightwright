@@ -317,7 +317,7 @@ def test_state_replace_new_campaign_escalation_and_lease_move_watermark(fx):
 
 def test_watermark_on_an_empty_data_dir(tmp_path):
     cfg = {"data_dir": str(tmp_path / "nothing")}
-    assert SN.watermark(cfg) == (None, (), None, (), ((), (), (), None, ()), (), None, None, None, None, ())
+    assert SN.watermark(cfg) == (None, (), None, (), ((), (), (), None, ()), (), None, None, None, None, (), 0)
     assert not (tmp_path / "nothing").exists()
 
 

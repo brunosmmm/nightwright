@@ -922,6 +922,7 @@ button.pane-all { flex: none; border: 0; background: none; padding: 0 0.25rem; m
                    border-radius: 4px; padding: 0.1rem 0.35rem; }
 .road-bare > .first-step { flex: 1 0 100%; margin-top: 0; }
 body.home .dock.first { flex: 1 0 auto; }
+body.home .dock.first .wdock { flex: none; }
 body.home .none.unstarted { flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
 
 /* ---- SPEC-0661: the one-screen home page (docs/design/home-page-mockup.html) ---- */
@@ -1711,3 +1712,28 @@ body.ideas #legend { display: none; }
 @media (max-width: 47.5em) {         /* 760px */
   #ideas .mapv { padding: .75rem .9rem 3rem; }
 }
+
+/* SPEC-0870: suggested work rows, in the dock and in their panel */
+body.home .wdock { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+body.home .wlabel { flex: none; padding: 0 8px; font-weight: 600; font-size: 12px; color: var(--muted); }
+body.home .wrows { flex: 0 1 auto; min-height: 0; overflow: hidden; }
+body.home #h-pv .wrows { max-height: 56vh; overflow: auto; }
+body.home .wrow { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 2px 8px 2px 2px; min-width: 0; }
+body.home button.wtext { display: flex; align-items: center; gap: 8px; flex: 1 1 260px; min-width: 0; text-align: left; border-radius: 5px; }
+body.home button.wtext:hover, body.home button.wtext.on { background: var(--bg); }
+body.home .wrow .n { color: var(--muted); width: 18px; text-align: right; flex: none; }
+body.home .wrow .tx { display: grid; flex: 1; min-width: 0; line-height: 1.3; }
+body.home .wrow .tx > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.home .whead > * { margin-right: 6px; }
+body.home .wdo { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
+body.home .wdo button:disabled, body.home .wnote button:disabled { opacity: .5; }
+body.home .wfull { flex: 1 0 100%; margin: 0; overflow-wrap: anywhere; }
+body.home .wnote { flex: none; padding: 3px 8px; font-size: 13px; overflow-wrap: anywhere; }
+body.home .wask { margin: 8px 0; display: grid; gap: 6px; }
+body.home.phone .wdock { display: block; flex: none; overflow: visible; }
+body.home.phone .wrows { overflow: visible; }
+body.home.phone .wrow { padding: 6px 4px; }
+body.home.phone button.wtext { flex: 1 1 100%; min-height: 44px; }
+body.home.phone .wrow .tx > span { white-space: normal; overflow-wrap: anywhere; }
+body.home.phone .wdo { flex: 1 1 100%; }
+body.home.phone .wdo button, body.home.phone .wnote button { min-height: 44px; }

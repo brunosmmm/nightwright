@@ -2,7 +2,7 @@ name: Work suggestions
 does: Offers checked backlog work to a person when the queue is idle
 in: Queue
 uses:
-  Ideas and specs: reads
+  Ideas and specs: reads and files
   Launcher: starts a check
 owns:
   - src/nightwright/agentic/suggest*.py

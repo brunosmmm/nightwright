@@ -23,13 +23,14 @@ from .. import store
 from . import livecfg
 from . import inbox as IB
 from . import settings
+from . import work_suggestions as WS
 from .lastdoc import MAX_AGE_S
 
 SCHEMA = "nw.dashboard.v1"
 TOP_KEYS = ("schema", "generated_at", "rev", "health", "totals", "slots", "gate_pools",
             "active", "needs_you", "conductor_handling", "waiting", "backlog", "delivered",
             "recent_events", "inbox", "flow_definition", "gate_slots", "spec_reviews", "main", "project_slots",
-            "forecast", "waits_today", "ordering", "first_step")
+            "forecast", "waits_today", "ordering", "first_step", "work")
 RECENT_TYPES = ("merged", "handed_off", "abandoned", "run_failed", "parked", "resumed",
                 "escalation", "escalation_answered", "escalation_withdrawn", "runner_dead",
                 "lease_stale", "cost_warning", "worker_failed")
@@ -158,7 +159,7 @@ def watermark(cfg) -> tuple:
                   sorted((store.agentic_dir(cfg) / "projects").glob(f"*/{RM.FILE}"))),
             _stat(SR.journal_path(cfg)), _stat(FLOG.latest_path(cfg)),
             _stat(OS.record_path(cfg)), _stat(OH.moves_path(cfg)), MS.signature(cfg),
-            *livecfg.mark(cfg))
+            WS.signature(cfg), *livecfg.mark(cfg))
 
 
 # ---- rev ---------------------------------------------------------------------------------
@@ -515,6 +516,7 @@ def _build(cfg, now) -> dict:
         "waits_today": evidence if _failed(evidence) else _safe(WT.today, cfg, evidence, now),
         "ordering": _safe(_ordering, cfg),
         "first_step": _safe(first_step, cfg),       # SPEC-0869
+        "work": _safe(WS.section, cfg),                              # SPEC-0870
     }
     doc = ID.annotate(cfg, doc)                     # SPEC-0692
     doc["rev"] = compute_rev(doc)

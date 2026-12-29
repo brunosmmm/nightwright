@@ -2519,3 +2519,57 @@ def test_the_settings_notes_are_in_the_health_line_and_panel_on_a_phone(header_s
     if not notes:
         assert "Restart needed" not in got["panel"] and "does not load" not in got["panel"]
     assert got["left"] >= 0 and got["right"] <= got["view"] and got["scroll"] <= got["view"], got
+
+
+WORK_MEASURE = """
+setTimeout(function () {
+  var all = function (s) { return Array.from(document.querySelectorAll(s)); };
+  var panel = document.querySelector(".dock .panel"), p = panel.getBoundingClientRect();
+  var rows = all(".dock .wrow"), buttons = all(".dock .wrow .wdo button");
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ dock: document.querySelector(".dock").getBoundingClientRect().height,
+    rows: rows.length, more: panel.querySelector("h2").textContent,
+    wide: document.documentElement.scrollWidth - window.innerWidth,
+    small: buttons.filter(function (b) { return b.getBoundingClientRect().height < 43.5; }).length,
+    below: buttons.every(function (b) {
+      return b.getBoundingClientRect().top >= b.closest(".wrow").querySelector(".wtext").getBoundingClientRect().bottom - 1; }),
+    cut: rows.concat(buttons).filter(function (n) {
+      var r = n.getBoundingClientRect();
+      return r.right > p.right + 1 || r.bottom > p.bottom + 1; }).length });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+@pytest.mark.parametrize("width,height", [(390, 844), (1280, 680), (1920, 1080)])
+def test_suggested_work_rows_fit(header_snapshot, tmp_path, width, height):
+    """SPEC-0870: five long entries in an empty queue's panel, beside five queued rows."""
+    long = "A long suggested title " * 6
+    work = [{"key": f"IDEA-{i}", "idea_id": f"IDEA-{i}", "spec_id": "SPEC-0001", "project": "Meta-Tools",
+             "title": long, "action": "work", "kind": "spec", "verdict": "still_wanted",
+             "reasons": ["finishes epic SPEC-0651", "unblocks 3", "priority A"], "size": "m",
+             "size_source": "estimate", "created": "2026-10-01", "built_by": [], "evidence": long,
+             "command": None, "note": None} for i in range(5)]
+    got = {}
+    for name, queued in (("queued", 5), ("suggested", 0)):
+        snap = crowded(header_snapshot, 4, 0, queued)
+        snap["work"] = {"suggestions": [] if queued else work}
+        (tmp_path / f"{name}.html").write_text(page(snap, WORK_MEASURE), encoding="utf-8")
+        frame = tmp_path / f"{name}-frame.html"
+        frame.write_text(
+            '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+            'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+            'p.textContent = e.data; });</script>'
+            f'<iframe src="{name}.html" style="border:0;width:{width}px;height:{height}px"></iframe></body>',
+            encoding="utf-8")
+        got[name] = measure(frame, max(width, 800))
+    seen = got["suggested"]
+    assert seen["wide"] <= 0 and seen["cut"] == 0, seen
+    if width <= 820:
+        assert seen["rows"] == 5 and seen["small"] == 0 and seen["below"], seen
+    else:
+        assert seen["dock"] <= got["queued"]["dock"] + 0.5, got
+        assert seen["rows"] >= 1, seen
+        if seen["rows"] < 5:
+            assert f"{5 - seen['rows']} more" in seen["more"], seen

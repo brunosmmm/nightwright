@@ -174,6 +174,12 @@ def apply(cfg, spec_id, body, identity, csrf, now: float | None = None) -> dict:
         return {"summary": "Request sent to the conductor",
                 **({"mail_error": err} if err else {})}
     _, p = _confirm(cfg, spec_id, form, token, identity, csrf, now)
+    return add_apply(cfg, p, spec_id)
+
+
+def add_apply(cfg, p, spec_id) -> dict:
+    """The write of a confirmed add, with the conductor mail (also SPEC-0870's)."""
+    from .. import queue as Q
     try:
         state = Q.apply_add(cfg, p, by=PK.BY)
     except ValueError as e:                     # the guard under `add_lock`: a second campaign

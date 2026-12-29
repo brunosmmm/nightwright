@@ -20,6 +20,7 @@ import secrets
 import threading
 import time
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 from .. import explore as EX
@@ -437,7 +438,7 @@ def candidates(cfg, settings: dict, now: dt.datetime) -> list[dict]:
             "bug": 0 if kind in FAILING else 1 if is_bug else 2,
             "failing": kind if kind in FAILING else None,
             "unblocks": _unblocks(ids, specs, ideas, lines, live),
-            "epic": _finishes(epics, ids),
+            "epic": _finishes(epics, ids), "kind": "idea" if spec_id is None else "spec",
             "priority": task.priority if task is not None else None,
             "size": str(fm.get("size") or "").lower() or None,
             "created": created.group(0) if created else "9999"})
@@ -564,6 +565,9 @@ def shown(rows: list) -> list[dict]:
     return out
 
 
+_listed = shown                          # `view` has a `shown` of its own (SPEC-0870)
+
+
 def _checkable(cand: dict, doc: dict, bases: dict, today: str) -> bool:
     """Unchecked, with a repository, and not failed today."""
     return (not cand["check"] and cand["project"] in bases
@@ -593,10 +597,20 @@ def next_to_check(rows: list, doc: dict, bases: dict, today: str) -> dict | None
 
 # ---- the command's view -----------------------------------------------------------------------
 
+def _facts(cand: dict, kind: str) -> dict:
+    """The keys SPEC-0870 §1 added to every entry."""
+    size, source = _size(cand)
+    created = cand.get("created")
+    return {"kind": kind, "idea_id": cand.get("idea_id"), "spec_id": cand.get("spec_id"),
+            "size": size, "size_source": source,
+            "created": None if created == "9999" else created, "built_by": []}
+
+
 def _cleanup_entry(cand: dict) -> dict:
     check = cand["check"]
     counts = Counter(m["verdict"] for m in check["members"])
-    return {"key": cand["key"], "project": cand["project"], "title": cand["title"],
+    return {**_facts(cand, "cleanup"),
+            "key": cand["key"], "project": cand["project"], "title": cand["title"],
             "action": "cleanup", "verdict": check["verdict"], "reasons": reasons(cand),
             "evidence": ", ".join(f"{counts[v]} {v}" for v in C.VERDICTS if counts[v]),
             "command": f"nw queue suggest cleanup {cand['key']}", "note": None,
@@ -620,7 +634,8 @@ def _entry(cand: dict) -> dict:
             note = (f"set the status of {cand['spec_id']} by hand (done, superseded or rejected)"
                     + (": closing the idea does not change it" if command else
                        f"; already built: {ref}"))
-    return {"key": cand["key"], "project": cand["project"], "title": cand["title"],
+    return {**_facts(cand, cand["kind"]), "built_by": list(check["built_by"]) if close else [],
+            "key": cand["key"], "project": cand["project"], "title": cand["title"],
             "action": "close" if close else "work", "verdict": check["verdict"],
             "reasons": reasons(cand), "evidence": check["evidence"], "command": command,
             "note": note}
@@ -651,8 +666,25 @@ def cleanup_group(cfg, key: str, now=None) -> dict:
     return cand
 
 
-def view(cfg, project=None, now=None) -> dict:
-    """`nw.queue.suggest.v1`: no model call, no write."""
+def current_entry(cfg, key: str, now=None) -> dict:
+    """The entry of candidate `key` with its fresh, listable check, past the limits included, for a
+    write that must check it again (SPEC-0870). ValueError says why there is none."""
+    now = now or _now()
+    settings, _problems = settings_for(cfg)
+    with Q.read_once():
+        found = [c for c in candidates(cfg, settings, now) if c["key"].lower() == key.lower()]
+        if not found:
+            raise ValueError(f"{key} is not a candidate for a suggestion")
+        bases, _ = _bases(cfg, found)
+        cand = ranked(found, load(cfg), bases, now.date().isoformat())[0]
+    if cand["hidden"] or not _listable(cand):
+        raise ValueError(f"{key} is no longer suggested: it has no fresh check or is hidden")
+    return _entry(cand)
+
+
+def view(cfg, project=None, now=None, *, shown: Callable[[str], bool] | None = None) -> dict:
+    """`nw.queue.suggest.v1`: no model call, no write. A candidate whose project `shown` rejects
+    is dropped before ranking and the limits (SPEC-0870)."""
     now = now or _now()
     with Q.read_once():
         settings, problems = settings_for(cfg)
@@ -672,13 +704,15 @@ def view(cfg, project=None, now=None) -> dict:
                 problems.append(f"{project} is not suggested for: no queue work in the last "
                                 f"{RECENT_DAYS} days and not switched on")
             cands = [c for c in cands if c["project"] == project]
+        if shown is not None:
+            cands = [c for c in cands if shown(c["project"])]
         bases, found = _bases(cfg, cands)
         problems += found
         problems += [p for _kind, p in (_runner(cfg, name) for name in sorted(bases)) if p]
         rows = ranked(cands, doc, bases, now.date().isoformat())
     open_rows = [c for c in rows if not c["hidden"]]
     return {"schema": SCHEMA, "idle": idle,
-            "suggestions": [_entry(c) for c in shown(rows)],
+            "suggestions": [_entry(c) for c in _listed(rows)],
             "counts": {"unchecked": sum(not c["check"] for c in open_rows),
                        "unclear": sum(_verdict(c) == "unclear" for c in open_rows),
                        "too_few": sum(_verdict(c) == CL.TOO_FEW for c in open_rows),

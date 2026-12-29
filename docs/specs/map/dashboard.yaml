@@ -5,7 +5,8 @@ uses:
   History: reads
   Queue: reads
   Post-merge checks: reads state
-  Ideas and specs: reads
+  Ideas and specs: reads and closes
+  Work suggestions: reads and hides
   Merging: reads main status
 owns:
   - src/nightwright/agentic/dashboard/**

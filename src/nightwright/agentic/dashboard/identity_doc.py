@@ -101,6 +101,8 @@ def _named(cfg, doc: dict, links=None) -> tuple[dict, list]:
     for key in _ROWS:
         if key in out:
             out[key] = _each(out[key], b.row)
+    if "work" in out:                                   # SPEC-0870
+        out["work"] = _within(out["work"], ("suggestions",), b.row)
     if "backlog" in out:
         out["backlog"] = _within(out["backlog"], _BACKLOG, b.row)
     if "inbox" in out:
