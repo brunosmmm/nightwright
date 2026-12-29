@@ -300,6 +300,10 @@ affected tests were left to gating.
 - AC13: `tests/test_order_history.py::test_a_failing_git_log_is_a_problem_and_ordering_still_computes`,
   `tests/test_order_measure.py::test_a_failure_in_measurement_is_journaled_and_the_tick_still_refreshes`
 
+After the first gate run: `tests/test_system_map.py::test_the_repositorys_own_list_of_records`
+pins the stored records, so it now lists the new `Past conflicts` record; the whole file passed
+(173 passed). The affected tests were again left to gating.
+
 ### As shipped (2026-12-29)
 
 - The held and cheap checks for a new wait are in `compute`'s loop, not in `_add_wait`: a wait

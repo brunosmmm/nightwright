@@ -914,7 +914,7 @@ def test_the_repositorys_own_list_of_records():
     data = found["records"]
     assert [r["name"] for r in data["records"]] == [
         "Idea", "Spec", "Queue item", "Question", "Agent run", "Usage limit", "System period",
-        "Step", "Test result", "Main check", "Refused sign-in", "Phone subscription", "Phone channel", "Phone answer code",
+        "Step", "Test result", "Past conflicts", "Main check", "Refused sign-in", "Phone subscription", "Phone channel", "Phone answer code",
         "Event", "Skill load note", "Work suggestion"]
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
@@ -932,6 +932,8 @@ def test_the_repositorys_own_list_of_records():
                                                    "machine, backend or project"]),
         "Step": ("the item's ledger", ["what happened", "when, and by whom"]),
         "Test result": ("in the item's folder", ["command", "passed or failed"]),
+        "Past conflicts": ("data folder", ["files each merged item changed",
+                                           "conflicts and repair time"]),
         "Main check": ("project folder", ["commit that passed", "when"]),
         "Refused sign-in": ("data folder", ["repository and remote", "reading or writing",
                                             "what git said", "when"]),
