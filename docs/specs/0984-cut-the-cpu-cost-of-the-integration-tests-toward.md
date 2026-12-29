@@ -2,9 +2,10 @@
 id: SPEC-0984
 title: "The integration job collects fewer files and the spec tests stop repeating work"
 short_title: "Less CPU for integration tests"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2396
 parent: none
 kind: feature
