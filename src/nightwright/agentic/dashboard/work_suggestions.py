@@ -2,7 +2,8 @@
 
 `suggest.view()` reads specs, ideas and git, so a snapshot build never waits for it: the last
 result is held and recomputed on one background thread. `watermark()` includes `signature()`, a
-counter that moves with each new result."""
+counter that moves with each new result. A result computed under other settings than the caller's is
+not served, and is computed again at once (SPEC-0871)."""
 from __future__ import annotations
 
 import os
@@ -14,6 +15,7 @@ from ...config import load_config
 from ...rules import project_shown
 from .. import events as E
 from .. import suggest as S
+from . import livecfg
 
 HOLD_S = 300                    # a result this old is computed again
 GAP_S = 30                      # and not sooner than this after the last start
@@ -24,6 +26,7 @@ class _Held:
         self.lock = threading.Lock()
         self.entries: list = []
         self.error: str | None = None
+        self.stamp = None           # the settings the result was computed with (SPEC-0871)
         self.moves = 0
         self.writes = 0             # a computation started before a write is discarded
         self.due = False            # a write asked for a recompute, whatever the gap
@@ -74,18 +77,23 @@ def _compute(cfg, h: _Held) -> None:
         with h.lock:
             writes, h.due, h.started = h.writes, False, time.monotonic()
         entries, error = [], None
+        now = livecfg.view(cfg)
+        stamp = now.get(livecfg.STAMP)
         try:
-            if _stat(_config_file()) != h.config:       # the server's cfg is from its start
-                cfg = {**cfg, "agentic": load_config().get("agentic")}
-            entries = S.view(cfg, shown=lambda name: project_shown(cfg, name))["suggestions"]
+            # a cfg that nothing reloads is from the server's start
+            if stamp is None and _stat(_config_file()) != h.config:
+                now = {**now, "agentic": load_config().get("agentic")}
+            entries = S.view(now, shown=lambda name: project_shown(now, name))["suggestions"]
         except (Exception, SystemExit) as e:    # noqa: BLE001 - the section fails alone
             error = f"{type(e).__name__}: {e}"
         with h.lock:
             if writes != h.writes:
                 continue
-            if (entries, error) != (h.entries, h.error):    # the same list is no new result
+            # the same list under the same settings is no new result
+            if (entries, error, stamp) != (h.entries, h.error, h.stamp):
                 h.moves += 1
-            h.entries, h.error, h.finished = entries, error, time.monotonic()
+            h.entries, h.error, h.stamp = entries, error, stamp
+            h.finished = time.monotonic()
             h.thread = None
             return
 
@@ -101,8 +109,9 @@ def _poll(cfg) -> _Held:
         if h.started is None:
             h.config = _stat(_config_file())
         stale = (h.finished is None or inputs != h.inputs or now - h.finished >= HOLD_S)
-        if h.thread is None and (h.due or stale and (h.started is None
-                                                     or now - h.started >= GAP_S)):
+        other = h.finished is not None and h.stamp != cfg.get(livecfg.STAMP)
+        if h.thread is None and (h.due or other or stale and (h.started is None
+                                                              or now - h.started >= GAP_S)):
             h.inputs = inputs
             _start(cfg, h)
     return h
@@ -120,6 +129,8 @@ def section(cfg) -> dict:
     """`{"suggestions": [...]}`, empty before the first result."""
     h = _poll(cfg)
     with h.lock:
+        if h.stamp != cfg.get(livecfg.STAMP):
+            return {"suggestions": []}
         if h.error:
             return {"error": h.error}
         return {"suggestions": [dict(e) for e in h.entries]}

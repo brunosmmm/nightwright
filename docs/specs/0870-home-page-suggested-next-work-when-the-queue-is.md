@@ -298,6 +298,10 @@ writes, or read `app.css`.
   the file's ideas-only tail.
 - The first step of [SPEC-0869](./0869-the-first-dashboard-says-not-started-yet-and.md) shows under
   "Nothing is queued.", so only while no work is suggested.
+- The dashboard rereads `config.yaml` ([SPEC-0871](./0871-the-dashboard-keeps-old-settings-until-it-restarts.md)),
+  so the held list records the settings it was computed with. After a reload it is withheld (the
+  section is empty) and computed again without the 30-second wait. The section's own reread of the
+  `agentic` settings applies only to a `cfg` that nothing reloads.
 
 ## Rollout / migration
 

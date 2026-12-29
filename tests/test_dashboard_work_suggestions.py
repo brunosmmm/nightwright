@@ -11,6 +11,7 @@ from nightwright import org_write as OW
 from nightwright.agentic import queue as Q
 from nightwright.agentic import store
 from nightwright.agentic import suggest as S
+from nightwright.agentic.dashboard import livecfg
 from nightwright.agentic.dashboard import snapshot as SN
 from nightwright.agentic.dashboard import work_suggestions as WS
 
@@ -463,3 +464,26 @@ def test_a_changed_user_config_is_read_again(env, monkeypatch):
     (home / "config.yaml").write_text("agentic:\n  suggest:\n    projects: {Meta-Tools: 'off'}\n")
     settle(env.cfg)
     assert keys(env.cfg) == []
+
+
+def test_a_list_computed_under_other_settings_is_not_served(env, monkeypatch):
+    """SPEC-0871: after a reload the held list is withheld and computed again within the gap,
+    from the reloaded `cfg` and without a second read of `config.yaml`."""
+    old = {**env.cfg, livecfg.STAMP: "a"}
+    settle(old)
+    assert env.first in keys(old)
+    held, moves = WS.held(old), WS.signature(old)
+    new = {**old, livecfg.STAMP: "b"}
+    with monkeypatch.context() as m:
+        m.setattr(WS, "_start", lambda cfg, h: None)
+        assert keys(new) == []
+
+    def unread():
+        raise AssertionError("config.yaml read again")
+
+    monkeypatch.setattr(WS, "load_config", unread)
+    held.config = "changed"
+    WS.signature(new)
+    assert waits.until(lambda: held.thread is None and held.stamp == "b")
+    assert env.first in keys(new)
+    assert WS.signature(new) > moves
