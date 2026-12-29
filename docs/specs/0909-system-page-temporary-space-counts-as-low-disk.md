@@ -2,9 +2,10 @@
 id: SPEC-0909
 title: "System page: temporary space is not low disk, and a run in progress is no gap"
 short_title: "Low disk and gaps on the System page"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2308
 parent: SPEC-0865
 kind: feature

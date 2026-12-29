@@ -511,7 +511,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0903](./specs/0903-a-system-page-that-shows-what-held-work-up-and.md) A System page that shows what held work up, and when — done
   - [x] [SPEC-0905](./specs/0905-the-start-check-asks-only-for-providers-in-use.md) The start check asks only for the Pi providers in use — done
   - [x] [SPEC-0907](./specs/0907-samples-of-an-idle-worker-box.md) Samples of an idle worker box — done (pending post-merge: AC11)
-  - [ ] [SPEC-0909](./specs/0909-system-page-temporary-space-counts-as-low-disk.md) System page: temporary space is not low disk, and a run in progress is no gap — proposed
+  - [ ] [SPEC-0909](./specs/0909-system-page-temporary-space-counts-as-low-disk.md) System page: temporary space is not low disk, and a run in progress is no gap — accepted
   - [x] [SPEC-0910](./specs/0910-system-page-say-how-many-items-were-held-up-not.md) System page: say how many items were held up, not hours added up over items — done
 
 ## Active & planned
@@ -547,7 +547,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0909](./specs/0909-system-page-temporary-space-counts-as-low-disk.md) | System page: temporary space is not low disk, and a run in progress is no gap | feature | proposed | M9: agentic workflow | 2026-12-29 |
+| [SPEC-0909](./specs/0909-system-page-temporary-space-counts-as-low-disk.md) | System page: temporary space is not low disk, and a run in progress is no gap | feature | accepted | M9: agentic workflow | 2026-12-29 |
 
 ## Done
 
