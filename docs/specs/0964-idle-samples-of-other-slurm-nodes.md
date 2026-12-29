@@ -2,9 +2,10 @@
 id: SPEC-0964
 title: "Idle samples of other Slurm nodes"
 short_title: "Sample idle Slurm nodes"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2313
 parent: SPEC-0865
 kind: feature
