@@ -1,0 +1,173 @@
+---
+id: SPEC-0878
+title: "An old Cursor usage limit is no longer recorded as a Claude one"
+short_title: "Old Cursor limit recorded as Claude"
+status: proposed
+owner: user
+created: 2026-12-29
+source_idea: IDEA-2185
+parent: SPEC-0865
+kind: feature
+milestone: "M9: agentic workflow"
+tags: [queue, observability]
+depends_on: [SPEC-0872, SPEC-0867]
+---
+
+## Context
+
+[SPEC-0867](./0867-held-up-time-names-usage-limits-as-a-cause-of.md) keeps every usage limit as a period in
+`<agentic>/usage-limits.jsonl`, and built the past periods once from the `run_failed` events.
+[SPEC-0872](./0872-held-up-time-names-a-usage-limit-as-its-own-cause.md) counts waiting time from them.
+
+Seen 2026-12-28: the Cursor wall of 2026-11-10 ("Weekly usage limit reached. It resets in 5 days.") is kept
+as `claude:weekly` and ends the same evening. All its 164 cut runs recorded a `grok-4.7-*` or `composer-2.5`
+model. Two causes, both in `agentic/usage_limits.py` and `agentic/persona_gate.py`:
+
+- Old run records have no `backend`. `_backend_of_wording` then decides from the text, and `resets` reads as
+  Claude. The backfill (`_old_failures`) does not look at the run record at all.
+- `named_reset` does not read "resets in N days", so the period ends with the last `rate_limited` wait.
+
+The file exists now, so the backfill does not run again.
+
+## Goals / Non-goals
+
+**Goals**
+- The model a run recorded decides its backend when no backend is recorded.
+- "resets in N days" is the reset time of the limit.
+- The past record is rebuilt once, and no period recorded live is lost or changed.
+
+**Non-goals**
+- New runs that record their backend: their backend is taken as before.
+- What the usage pause holds and for how long, including which walls also pause spec reviews
+  (`persona_gate._is_claude_limit`).
+- A new way to find when work resumed after a past limit: a rebuilt period gets no resume from old
+  successful runs.
+- The waiting causes and their rule (SPEC-0872).
+
+## Decision
+
+A run's backend is its recorded `backend`, else what its recorded model says, else what the wording says. The
+backfill follows the same order. `named_reset` reads "resets in N days". A file built by the old backfill is
+rebuilt once: the backfilled periods are computed again, the live ones are copied unchanged, and the old file
+is kept beside it.
+
+```nw-picture
+part: Queue
+picture: none
+```
+
+## Design
+
+### Backend of a run (`agentic/usage_limits.py`)
+
+One function, `_backend_of_run(cfg, record, text)`, replaces the two direct uses of `_backend_of_wording`
+(in `note_wall` and `_old_failures`):
+
+1. `record["backend"]` when set.
+2. Else by `record["model"]`, lower-cased:
+   - `claude` for `opus`, `sonnet`, `haiku`, `fable` or an id starting `claude-`. This is checked first,
+     because `sdk_models.yaml` also lists Claude ids.
+   - `cursor` for an id that the cursor map's aliases name (`cursor_map.load_cursor_map`), or that is a
+     non-Claude key of `sdk_models.yaml` (`cursor_map.load_sdk_models`, `default` left out), alone or
+     followed by `-<suffix>` (`grok-4.7-xhigh`). A cursor map that fails to load leaves the catalog.
+3. Else, with no model or one that neither rule knows, `_backend_of_wording(text)` as today.
+
+`_old_failures` reads each failed run's `run.json` under `store.runs_dir(cfg, campaign)/<run>`; a missing or
+unreadable one counts as an empty record. A model limit stays `claude`.
+
+### "resets in N days" (`persona_gate.named_reset`)
+
+After the epoch and clock forms, `resets in N day(s)` (any case, N from 1) gives the given moment plus
+N × 86400 seconds. The day count is rounded by the provider, so the time is approximate. It is recorded as
+`reset_at`; the backfill then takes it as `until` (`_group_until`), as for any named reset.
+
+`persona_gate.reset_at` refuses a reset more than `MAX_RESET_WAIT_S` ahead, so the usage pause does not
+change. A live period records the `reset_at` too and keeps the pause's `until`. While it holds, the wait label
+and the forecast of SPEC-0872 use that reset.
+
+### The rebuild (once)
+
+A file written by the new code starts with the line `{"rebuild": 1}`. `read_periods` already skips a line with
+no `id`. `_backfill_locked` (under `_rate_lock`, from `tick` and `note_cut`) then does one of:
+
+- **No file:** the backfill, with the marker line first.
+- **File with the marker:** nothing.
+- **File without it:** the rebuild.
+
+The rebuild:
+
+1. Copies the file to `usage-limits.jsonl.before-rebuild`, unless that exists.
+2. Keeps every period whose `source` is `live`, field for field, with its `id`.
+3. Runs the backfill's computation over the `run_failed` events, leaving out each run that a live period lists
+   in `cut_runs`.
+4. Keeps a non-live old period as it was when neither step 2 nor step 3 lists any of its cut runs (its events
+   are gone).
+5. Carries `resumed_at` of an old non-live period to the rebuilt period of the same backend that lists its
+   last cut run, and sets `end` to the earlier of `until` and `resumed_at`.
+6. Writes the marker and the periods, ordered by `start`, atomically (`export._atomic_write`). Where a live
+   and a rebuilt period have the same `id`, the live one is written.
+
+It emits no events. A failure is journalled (`usage_limit_record_failed`, `where: rebuild`), leaves the file
+as it was and is tried again at the next call; a `note_cut` that triggered it still records its cut.
+
+For the 2026-11-10 wall this gives one `cursor:weekly` period from 2026-11-10 to about 2026-11-15.
+
+## Alternatives considered
+
+- **Edit the one wrong record** — other records built the same way would stay wrong, and it is not repeatable.
+- **Delete the file and let the backfill run** — loses the periods recorded live.
+- **Teach the wording rule that "resets in" is Cursor** — guesses from text when the run says its model.
+
+## Acceptance criteria
+
+- [ ] AC1: A cut run with no recorded backend and a `grok-*`, `composer-*` or cursor-map model is recorded as
+  `cursor`, also when its message says "resets"; one with `sonnet` or a `claude-*` model is `claude`, also
+  when its message has Cursor's wording. This holds live and in the backfill.
+- [ ] AC2: A recorded backend wins over the model, and with no model or an unknown one the wording decides as
+  before.
+- [ ] AC3: "It resets in 5 days" gives a `reset_at` 5 days after the cut, a backfilled period's `until` is that
+  time, and `persona_gate.reset_at` still returns None for it.
+- [ ] AC4: A file without the marker, holding the wrong `claude:weekly` period, ends up with a `cursor:weekly`
+  period and no `claude` one for those runs; its old content is in `usage-limits.jsonl.before-rebuild`.
+- [ ] AC5: The rebuild leaves every live period as it was, lists no run in two periods, keeps a backfilled
+  period whose events are gone, and keeps a `resumed_at` of an unchanged backend.
+- [ ] AC6: The rebuild runs once, emits no event, and a failed one leaves the file unchanged, is journalled,
+  lets the cut being noted be recorded and is tried again.
+- [ ] (post-merge) The real record holds the 2026-11-10 wall as `cursor:weekly`. Check: after the runner has
+  ticked on the merged code, read `usage-limits.jsonl` in the agentic data directory; it starts with the marker
+  line, has a `cursor:weekly` period starting 2026-11-10 with a `reset_at` about 5 days later, and no
+  `claude:weekly` period starting that day. With no marker line yet there is nothing to judge.
+
+## Test plan
+
+- **Automated tests:** extend `tests/test_usage_limits.py` (it keeps its one `pytestmark = pytest.mark.fast`):
+  - AC1, AC2: parametrized live cuts and backfill cases over recorded backend, model (`grok-4.7-xhigh`,
+    `composer-2.5`, a cursor-map override, `sonnet`, `claude-haiku-5-5`, unknown, none) and wording.
+  - AC3: `named_reset` and `reset_at` on "resets in 5 days" and "resets in 1 day", and the backfilled `until`.
+  - AC4, AC5: a fixture file without the marker, with a wrong backfilled period, a live period whose runs also
+    have `run_failed` events, a backfilled period without events and one with `resumed_at`.
+  - AC6: a second tick changes nothing; no event is appended; a patched write failure, then a success.
+- **Tier check:** `python3 tools/test_tiers.py --check` exits 0.
+- **Regression guard:** `tests/test_usage_limit_waits.py` and `tests/test_thrash_brakes.py` pass; the project's
+  gates pass.
+
+## Rollout / migration
+
+The first tick on the merged code rebuilds the file. To go back, copy `usage-limits.jsonl.before-rebuild` over
+it; the new code would then rebuild it again.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
