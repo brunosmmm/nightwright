@@ -2,9 +2,10 @@
 id: SPEC-0891
 title: "nw is ready to run agents on a ChatGPT plan through Pi"
 short_title: "Agents on a ChatGPT plan"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2196
 parent: SPEC-0865
 kind: feature

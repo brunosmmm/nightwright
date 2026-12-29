@@ -501,7 +501,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0884](./specs/0884-measure-what-agents-and-tests-use-on-each-machine.md) Measure what agents and tests use on each machine, without slowing it — done (pending post-merge: AC12)
   - [x] [SPEC-0887](./specs/0887-low-temporary-space-stops-new-work-and-the.md) Low temporary space stops new work, and nw says so — done
   - [x] [SPEC-0888](./specs/0888-only-one-session-can-act-as-conductor-at-a-time.md) Only one session can act as conductor at a time — done
-  - [ ] [SPEC-0891](./specs/0891-nw-is-ready-to-run-agents-on-a-chatgpt-plan.md) nw is ready to run agents on a ChatGPT plan through Pi — proposed
+  - [ ] [SPEC-0891](./specs/0891-nw-is-ready-to-run-agents-on-a-chatgpt-plan.md) nw is ready to run agents on a ChatGPT plan through Pi — accepted
   - [x] [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) Show how close Claude's usage limits are and when they will be reached — done (pending post-merge: AC9)
 
 ## Active & planned
@@ -537,7 +537,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0891](./specs/0891-nw-is-ready-to-run-agents-on-a-chatgpt-plan.md) | nw is ready to run agents on a ChatGPT plan through Pi | feature | proposed | — | 2026-12-29 |
+| [SPEC-0891](./specs/0891-nw-is-ready-to-run-agents-on-a-chatgpt-plan.md) | nw is ready to run agents on a ChatGPT plan through Pi | feature | accepted | — | 2026-12-29 |
 
 ## Done
 
