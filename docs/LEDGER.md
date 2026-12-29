@@ -421,7 +421,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0885](./specs/0885-keep-the-open-ideas-sorted-and-clean-by-themselves.md) Keep the open ideas sorted and clean by themselves — done
   - [x] [SPEC-0886](./specs/0886-automatic-ordering-leaves-slots-empty-by-queuing.md) Automatic ordering does not leave slots empty for shared files alone — done
   - [x] [SPEC-0892](./specs/0892-a-change-to-a-queued-item-is-not-overwritten.md) A change to a queued item is not overwritten by the runner — done
-  - [ ] [SPEC-0894](./specs/0894-ideas-page-shows-what-nw-did.md) Ideas page shows what nw did — proposed
+  - [ ] [SPEC-0894](./specs/0894-ideas-page-shows-what-nw-did.md) Ideas page shows what nw did — accepted
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -531,7 +531,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0894](./specs/0894-ideas-page-shows-what-nw-did.md) | Ideas page shows what nw did | feature | proposed | — | 2026-12-29 |
+| [SPEC-0894](./specs/0894-ideas-page-shows-what-nw-did.md) | Ideas page shows what nw did | feature | accepted | — | 2026-12-29 |
 
 ## Done
 

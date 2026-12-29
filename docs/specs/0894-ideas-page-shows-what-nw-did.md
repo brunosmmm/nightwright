@@ -2,9 +2,10 @@
 id: SPEC-0894
 title: "Ideas page shows what nw did"
 short_title: "Ideas page shows what nw did"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 parent: SPEC-0651
 source_idea: IDEA-2242
