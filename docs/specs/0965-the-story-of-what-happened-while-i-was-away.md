@@ -249,7 +249,7 @@ visit only sets `last_seen`.
 
 ## Split remainders
 
-- Show what happened while you were away: the main-page line and story page — build the approved
+- IDEA-2341 — Show what happened while you were away: the main-page line and story page — build the approved
   mockup (branch `story-mockup`, commit `fe6d9673`, `docs/design/story-page`) as shown, on the
   story routes (needs: this).
   Visits: the page sends the visit when it loads or becomes visible and on a trusted pointer, key,
@@ -285,7 +285,7 @@ visit only sets `last_seen`.
   up, and red-base fix items opened in the period (how often the main branch was failing).
   It carries a post-merge check that a real Sonnet story for nw's own project groups its items
   sensibly and does not tell fixed problems as having happened.
-- Phone notification with the opening sentence — when the away story is ready, send its opening
+- IDEA-2342 — Phone notification with the opening sentence — when the away story is ready, send its opening
   sentence as a phone notification; the human put it later, not in this part (needs: Show what
   happened while you were away: the main-page line and story page)
 
