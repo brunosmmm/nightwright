@@ -2,10 +2,11 @@
 id: SPEC-0864
 title: "Listings keep generated ideas apart, and RESEARCHED ideas are not Open"
 short_title: "Generated ideas kept apart in lists"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2148
 parent: SPEC-0651
 depends_on: [SPEC-0857]
