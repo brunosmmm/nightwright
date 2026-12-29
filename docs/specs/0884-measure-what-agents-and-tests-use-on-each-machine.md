@@ -343,7 +343,7 @@ updated (`nw workers update`); an older one sends none. Older run records have n
 
 ## Split remainders
 
-- Measuring on worker boxes beyond their jobs — machine samples of each worker box, and usage of gates and persona runs on a worker that runs without Slurm; this spec samples only the runner's machine and measures server work only through its Slurm job. (needs: this)
+- IDEA-2235 — Measuring on worker boxes beyond their jobs — machine samples of each worker box, and usage of gates and persona runs on a worker that runs without Slurm; this spec samples only the runner's machine and measures server work only through its Slurm job. (needs: this)
 
 ## Post-merge checks
 
