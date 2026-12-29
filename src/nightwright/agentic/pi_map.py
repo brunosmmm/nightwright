@@ -175,10 +175,14 @@ def probe_providers(cfg, *, campaigns=None) -> list[str]:
     from . import runner as R
     from . import store
 
-    from .model_sets import models_of, resolve_model_set, uses_pi
+    from .model_sets import models_of, resolve_model_set
     selected = resolve_model_set(cfg)
     providers: set[str] = {m.split("/", 1)[0] for m in models_of(selected)}
-    if not uses_pi(selected) or R.resolve_runner(cfg) == "pi":
+    # SPEC-0905: the host's own map (Anthropic by default) counts only where a run without a
+    # model set would use Pi. One item pinned to an OpenAI set does not need Anthropic.
+    by_project = ((cfg or {}).get("agentic") or {}).get("project_runners")
+    if R.resolve_runner(cfg) == "pi" or (
+            isinstance(by_project, dict) and "pi" in by_project.values()):
         providers.update(distinct_providers(cfg=cfg))
     if campaigns is None:
         try:
@@ -193,18 +197,20 @@ def probe_providers(cfg, *, campaigns=None) -> list[str]:
                     resolve_model_set(cfg, state=st)))
             except ValueError:
                 pass
+            continue                             # SPEC-0905: a set decides alone
         try:
             if R.resolve_runner(cfg, campaign=st, project=st.get("project")) != "pi":
                 continue
         except ValueError:
             continue
+        providers.update(distinct_providers(cfg=cfg))
         wt = (st.get("repo") or {}).get("worktree")
         if not wt:
             continue
         root = Path(wt)
         if root.is_dir():
             providers.update(distinct_providers(cfg=cfg, project_root=root))
-    return sorted(providers)
+    return sorted(providers or distinct_providers(cfg=cfg))     # nothing uses Pi: the host's map
 
 
 def _flatten(doc: dict) -> tuple[dict, dict]:

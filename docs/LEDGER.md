@@ -505,6 +505,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0890](./specs/0890-measuring-on-worker-boxes-beyond-their-jobs.md) Measure worker boxes and the runs on a worker without Slurm — done (pending post-merge: AC12, AC13)
   - [x] [SPEC-0891](./specs/0891-nw-is-ready-to-run-agents-on-a-chatgpt-plan.md) nw is ready to run agents on a ChatGPT plan through Pi — done
   - [x] [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) Show how close Claude's usage limits are and when they will be reached — done (pending post-merge: AC9)
+  - [x] [SPEC-0905](./specs/0905-the-start-check-asks-only-for-providers-in-use.md) The start check asks only for the Pi providers in use — done
 
 ## Active & planned
 
@@ -1355,6 +1356,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0896](./specs/0896-propose-project-epic-and-duplicates-for-ideas.md) | Propose project, epic and duplicates for ideas that lack them | feature | done | — | 2026-12-29 |
 | [SPEC-0897](./specs/0897-a-shared-file-wait-ends-at-the-merge.md) | A wait for shared files ends when the other item merges | feature | done | — | 2026-12-29 |
 | [SPEC-0898](./specs/0898-accept-or-reject-proposals-on-the-ideas-page.md) | Accept or reject proposals on the Ideas page | feature | done | — | 2026-12-29 |
+| [SPEC-0905](./specs/0905-the-start-check-asks-only-for-providers-in-use.md) | The start check asks only for the Pi providers in use | feature | done | — | 2026-12-29 |
 
 ## Superseded / rejected
 

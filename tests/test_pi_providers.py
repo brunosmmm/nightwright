@@ -556,6 +556,38 @@ def test_probe_providers_reads_an_items_set(tmp_path):
     assert "openai" not in probe_providers({"agentic": {}}, campaigns=[{"id": "c2"}])
 
 
+def test_one_gpt_item_does_not_make_the_host_need_anthropic():
+    """SPEC-0905: seen 2026-12-29: the host on Claude, one item on `gpt`, and the start check
+    asked the human for an Anthropic API key."""
+    from nightwright.agentic.pi_map import probe_providers
+    st = {"id": "c1", "model_set": "gpt", "project": "Meta-Tools"}
+    for host in ({}, {"model_set": "claude"}, {"runner": "claude"}):
+        assert probe_providers({"agentic": host}, campaigns=[st]) == ["openai"]
+
+
+def test_a_run_in_pi_without_a_set_still_needs_the_hosts_map():
+    from nightwright.agentic.pi_map import probe_providers
+    pinned = {"id": "c1", "runner": "pi"}
+    assert probe_providers({"agentic": {}}, campaigns=[pinned]) == ["anthropic"]
+    assert probe_providers({"agentic": {"runner": "pi"}}, campaigns=[]) == ["anthropic"]
+    by_project = {"agentic": {"project_runners": {"Meta-Tools": "pi"}}}
+    assert probe_providers(by_project, campaigns=[]) == ["anthropic"]
+
+
+def test_the_start_check_is_quiet_for_a_gpt_item(tmp_path, monkeypatch):
+    from nightwright.agentic import backend_preflight as BP
+    from nightwright.agentic import escalations as ESC
+    BP.reset_noted()
+    cfg = {"data_dir": str(tmp_path), "agentic": {"model_set": "claude"}}
+    monkeypatch.setattr(S, "list_campaigns", lambda cfg, **k: [
+        {"id": "c1", "state": "QUEUED", "model_set": "gpt", "project": "Meta-Tools"}])
+    asked = []
+    monkeypatch.setattr(BP, "check", lambda kind, environ=None, providers=None: (
+        asked.append(providers), BP.NEEDS_KEY if "anthropic" in (providers or ()) else None)[1])
+    assert BP.startup_check(cfg) is None
+    assert asked == [["openai"]] and ESC.list_all(cfg, "open") == []
+
+
 def test_review_project_of_an_outbox_spec_is_its_target(tmp_path, monkeypatch):
     spec = tmp_path / "outbox" / "Dir" / "X-0001.md"
     spec.parent.mkdir(parents=True)
