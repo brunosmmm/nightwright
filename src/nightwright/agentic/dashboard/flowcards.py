@@ -20,6 +20,12 @@ SECTIONS = ("needs_you", "active", "conductor_handling", "waiting", "delivered")
 _CACHE: dict = {}
 
 
+def forget() -> None:
+    """Drop the memo after a settings change (SPEC-0871): it holds profile limits."""
+    global _CACHE
+    _CACHE = {}
+
+
 def _stat(path):
     try:
         st = path.stat()

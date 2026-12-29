@@ -28,6 +28,7 @@ from ...org_markup import from_org_body
 from ...report import _idea_freshness_key
 from ...rules import project_shown
 from ...workflow import one_other_repos
+from . import livecfg
 from .ideas import BUILD_SCHEMA, DETAIL_SCHEMA, LIST_SCHEMA, MAP_SCHEMA, map_roots
 
 log = logging.getLogger(__name__)
@@ -403,8 +404,10 @@ def build(cfg) -> dict:
         "maps": {p: {"title": d["title"], "parts": [e["name"] for e in d["entries"]]}
                  for p, d in maps.items()},
     }
+    stamp = cfg.get(livecfg.STAMP)              # SPEC-0871: which settings built the file
     return {"schema": BUILD_SCHEMA, "built_at": built_at, "saved_at": time.time(),
-            "list": listing, "details": details, "search": search, "maps": maps}
+            "list": listing, "details": details, "search": search, "maps": maps,
+            **({} if stamp is None else {"stamp": stamp})}
 
 
 def write(cfg, path) -> None:

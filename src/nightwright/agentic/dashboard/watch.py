@@ -126,10 +126,20 @@ class Watcher:
     def __init__(self, cfg, *, log=None, clock=_now, poster=None, runner=None):
         self.cfg, self.clock, self.poster, self.runner = cfg, clock, poster, runner
         self.log = log or warn
-        self.interval_s = notify_settings(cfg)["interval_s"]
+        self._interval_s = None             # set by tests; else from `cfg` (SPEC-0871)
         self._stop = threading.Event()
         self._thread = None
         self._said: set[str] = set()
+
+    @property
+    def interval_s(self):
+        if self._interval_s is None:
+            return notify_settings(self.cfg)["interval_s"]
+        return self._interval_s
+
+    @interval_s.setter
+    def interval_s(self, value):
+        self._interval_s = value
 
     def _warn(self, line):
         """Each distinct problem once, not every `interval_s`."""

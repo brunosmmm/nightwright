@@ -75,6 +75,24 @@ function nwUpdating(snap) {
   return !develops(snap) && !!r && !isErr(r) && !!r.draining && r.draining.reason === "code_changed";
 }
 
+/* SPEC-0871: a `config.yaml` that does not load, and the settings that need a restart */
+function configOf(snap) {
+  var c = (snap && snap.health && snap.health.config) || {};
+  return { error: c.load_error || null, restart: list(c.restart_required) };
+}
+function configNotes(snap) {
+  var c = configOf(snap);
+  return (c.error ? ["config.yaml does not load: " + c.error.message +
+    ". The dashboard still uses the settings from before."] : [])
+    .concat(c.restart.map(function (r) { return "Restart needed: " + r.key + ": " + r.how; }));
+}
+
+/* what the header's health line says of them */
+function configWords(snap) {
+  var c = configOf(snap);
+  return (c.error ? ["settings not loaded"] : []).concat(c.restart.length ? ["restart needed"] : []);
+}
+
 function errorList(snap) {
   var h = snap.health || {}, inbox = snap.inbox || {};
   return [h.runner, h.conductor, h.stewards, develops(snap) ? h.herdr_watch : null, snap.totals, snap.slots, snap.gate_pools,
@@ -121,6 +139,7 @@ function troubleModel(snap, conn, needs) {
   if (runner && runner.draining && !updating) warn.push("draining");
   if (develops(snap) && runner && runner.runner_code && runner.runner_code.stale) warn.push("stale code");
   if (errors) warn.push(counted(errors, "section") + " in error");
+  warn = warn.concat(configWords(snap));
   var lost = conn === "stale" ? "stale" : conn === "error" ? "offline" : conn === "denied" ? "denied" : null;
   return { dot: lost ? "g" : bad.length ? "r" : warn.length ? "w" : notStarted ? "g" : "ok",
            msg: lost ? (lost === "denied" ? "no access" : lost)
@@ -863,6 +882,9 @@ function createHome(h) {
   }
   function kv(rows) { return el("div", "kv", [].concat.apply([], rows)); }
 
+  function configRows() {                                                     /* SPEC-0871 */
+    return configNotes(view.snap).map(function (text) { return el("div", "cfgnote", text); });
+  }
   function runnerInfo() {
     var health = view.snap.health || {}, r = health.runner || {};
     return { health: health, runner: r, lease: (r && r.lease) || {},
@@ -1325,8 +1347,8 @@ function createHome(h) {
            i.beat === null ? null : add(h3(null, "bd"), aged("", i.beat, t.staleLease ?
              "The runner has not answered for " : "The runner stopped ", t.staleLease ? "" : " ago", spelled)),
            el("div", "", "Running steps are frozen where they were. The queue starts nothing.")];
-        return said.concat(command ? [h4(t.notStarted ? "Start it" : "Start it again"), command, foot(copy)] :
-          [foot()]).filter(function (n) { return n && n.textContent; });
+        return said.concat(configRows(), command ? [h4(t.notStarted ? "Start it" : "Start it again"), command,
+          foot(copy)] : [foot()]).filter(function (n) { return n && n.textContent; });
       }
       var cond = i.health.conductor, sts = i.health.stewards, code = i.runner.runner_code;
       var hw = i.health.herdr_watch;
@@ -1343,7 +1365,7 @@ function createHome(h) {
         .filter(Boolean);
       return [h3(isErr(i.runner) ? "Runner: unavailable" : "Runner is alive"), kv(rows.map(function (r) {
         return [el("span", "mu", r[0]), el("span"), typeof r[1] === "string" ? el("b", "", r[1]) : r[1]];
-      })), updating ? el("div", "", UPDATING) : null, foot()].filter(Boolean);
+      }))].concat(configRows(), [updating ? el("div", "", UPDATING) : null, foot()]).filter(Boolean);
     },
     /* SPEC-0846: one row per project, in the order of the snapshot (worst first) */
     main: function () {
@@ -1890,7 +1912,7 @@ function createHome(h) {
 }
 
 var api = { homeView: homeView, gridLayout: gridLayout, dockLayout: dockLayout, cardModel: cardModel,
-  queueWaits: queueWaits, foldCalm: foldCalm, troubleModel: troubleModel, previewModel: previewModel,
+  queueWaits: queueWaits, foldCalm: foldCalm, troubleModel: troubleModel, configWords: configWords, previewModel: previewModel,
   createHome: createHome, dur: dur, rowsBelow: rowsBelow, shortId: shortId,
   UPDATING: UPDATING, develops: develops, nwUpdating: nwUpdating };
 if (typeof window !== "undefined") window.nwHome = api;

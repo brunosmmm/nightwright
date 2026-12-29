@@ -2459,3 +2459,63 @@ def test_the_notifications_button_does_not_grow_the_header(header_snapshot, tmp_
     assert shown["push"]["height"] > 0 and not hidden["push"]["height"]
     assert shown["top"]["height"] == hidden["top"]["height"], (shown, hidden)
     assert shown["scroll"] <= shown["view"]
+
+
+CONFIG_MEASURE = """
+setTimeout(function () {
+  var trigger = document.querySelector('[data-pv^="runner"]');
+  trigger.click();
+  setTimeout(function () {
+    var pv = document.getElementById("h-pv"), r = pv.getBoundingClientRect();
+    var notes = Array.from(pv.querySelectorAll(".cfgnote"), function (n) {
+      return { text: n.textContent, cut: n.scrollWidth > n.clientWidth + 1 };
+    });
+    var out = document.body.appendChild(document.createElement("pre"));
+    out.id = "layout";
+    out.textContent = JSON.stringify({ reason: document.getElementById("reason").textContent,
+      panel: pv.textContent, notes: notes, left: r.left, right: r.right,
+      view: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth });
+    if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+  }, 200);
+}, 500);
+"""
+
+CONFIG_ERROR = {"message": "ValueError: config.yaml is empty", "since": "2026-12-28T00:00:00Z"}
+CONFIG_RESTART = [{"key": "agentic.dashboard.push.https_port",
+                   "how": "restart the dashboard (systemctl --user restart nw-dashboard)"}]
+
+
+@pytest.mark.parametrize("error, restart, alive", [
+    (CONFIG_ERROR, [], True), (None, CONFIG_RESTART, True), (CONFIG_ERROR, CONFIG_RESTART, False),
+    (None, [], True)])
+def test_the_settings_notes_are_in_the_health_line_and_panel_on_a_phone(header_snapshot, tmp_path,
+                                                                        error, restart, alive):
+    """SPEC-0871, at 390 px."""
+    runner = {"lease": {"held": alive, "stale": False}}
+    doc = {**header_snapshot, "inbox": {},
+           "health": {"runner": runner, "conductor": {"pid": 1},
+                      "config": {"load_error": error, "restart_required": restart}}}
+    (tmp_path / "header.html").write_text(page(doc, CONFIG_MEASURE), encoding="utf-8")
+    frame = tmp_path / "frame.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        '<iframe src="header.html" style="border:0;width:390px;height:800px"></iframe></body>',
+        encoding="utf-8")
+    got = measure(frame, 800)
+    words = [] if alive else ["runner down"]
+    words += (["settings not loaded"] if error else []) + (["restart needed"] if restart else [])
+    assert got["reason"] == (", ".join(words) or "all good"), got
+    notes = []
+    if error:
+        notes.append("config.yaml does not load: ValueError: config.yaml is empty. "
+                     "The dashboard still uses the settings from before.")
+    if restart:
+        notes.append("Restart needed: agentic.dashboard.push.https_port: restart the dashboard "
+                     "(systemctl --user restart nw-dashboard)")
+    assert [n["text"] for n in got["notes"]] == notes, got
+    assert not any(n["cut"] for n in got["notes"]), got
+    if not notes:
+        assert "Restart needed" not in got["panel"] and "does not load" not in got["panel"]
+    assert got["left"] >= 0 and got["right"] <= got["view"] and got["scroll"] <= got["view"], got

@@ -20,6 +20,7 @@ from .. import events as E
 from .. import gate_slots as GS
 from .. import lease as L
 from .. import store
+from . import livecfg
 from . import inbox as IB
 from . import settings
 from .lastdoc import MAX_AGE_S
@@ -156,7 +157,8 @@ def watermark(cfg) -> tuple:
             tuple((p.parent.name, _stat(p)) for p in
                   sorted((store.agentic_dir(cfg) / "projects").glob(f"*/{RM.FILE}"))),
             _stat(SR.journal_path(cfg)), _stat(FLOG.latest_path(cfg)),
-            _stat(OS.record_path(cfg)), _stat(OH.moves_path(cfg)), MS.signature(cfg))
+            _stat(OS.record_path(cfg)), _stat(OH.moves_path(cfg)), MS.signature(cfg),
+            *livecfg.mark(cfg))
 
 
 # ---- rev ---------------------------------------------------------------------------------
@@ -488,6 +490,7 @@ def _build(cfg, now) -> dict:
         "schema": SCHEMA, "generated_at": now.astimezone(dt.timezone.utc).isoformat(
             timespec="seconds"), "rev": None,
         "health": {"develops_nw": develops_nw(cfg),                  # SPEC-0861
+                   "config": livecfg.state(cfg),                     # SPEC-0871
                    "runner": _dp_section(dp, runner),
                    "conductor": _safe(_conductor, cfg, rows),
                    "stewards": _safe(_stewards, rows),
@@ -544,23 +547,25 @@ class SnapshotCache:
     callers wait for that single build; later, callers that find a build running get the
     previous snapshot at once (SPEC-0656). Callers share the returned dict and must not mutate
     it. One over the hold limit is only handed out as a copy marked `held`, and one over
-    `MAX_AGE_S` not at all (SPEC-0716)."""
+    `MAX_AGE_S` not at all (SPEC-0716). One built under other settings than `cfg` now holds is
+    never handed out (SPEC-0871)."""
 
     def __init__(self, cfg, clock=time.monotonic, builder=build, *, refresh_s=None,
                  max_stale_s=None, watermark_fn=watermark, wall=time.time, last=None):
-        sett = settings(cfg)
         self.cfg = cfg
         self.clock = clock
         self.wall = wall
         self.builder = builder
         self.watermark_fn = watermark_fn
-        self.refresh_s = sett["refresh_s"] if refresh_s is None else refresh_s
-        self.max_stale_s = sett["max_stale_s"] if max_stale_s is None else max_stale_s
+        self._refresh_s = refresh_s         # None: read from `cfg` each time (SPEC-0871)
+        self._max_stale_s = max_stale_s
+        self.live = None                    # SPEC-0871: the server's `livecfg.LiveConfig`
+        self._restored_stamp = None
         self.builds = 0
         self.watermark_checks = 0
         self._lock = threading.Lock()
-        # `(document, clock(), wall())` at the end of its build: one value, so a reader never
-        # judges one build's document by another's time (SPEC-0716)
+        # `(document, clock(), wall(), settings stamp)` at the end of its build: one value, so a
+        # reader never judges one build's document by another's time (SPEC-0716)
         self._built = None
         self._marked = None                 # `(a _built, its marked copy)`
         self._wm = None
@@ -576,29 +581,58 @@ class SnapshotCache:
         self._restored = None               # its document, served until the first build ends
 
     @property
-    def _cached(self):
-        """The document of the last build, unmarked, or None."""
+    def refresh_s(self):
+        return settings(self.cfg)["refresh_s"] if self._refresh_s is None else self._refresh_s
+
+    @refresh_s.setter
+    def refresh_s(self, value):
+        self._refresh_s = value
+
+    @property
+    def max_stale_s(self):
+        if self._max_stale_s is None:
+            return settings(self.cfg)["max_stale_s"]
+        return self._max_stale_s
+
+    @max_stale_s.setter
+    def max_stale_s(self, value):
+        self._max_stale_s = value
+
+    def _stamp(self):
+        return self.cfg.get(livecfg.STAMP)
+
+    def _current(self):
+        """`_built`; None without one, or when other settings built it."""
         built = self._built
+        return None if built is None or built[3] != self._stamp() else built
+
+    @property
+    def _cached(self):
+        """The document of the last build under these settings, unmarked, or None."""
+        built = self._current()
         return None if built is None else built[0]
 
-    def _watermark(self):
+    def _watermark(self, view=None):
         """The watermark, or a fresh sentinel when it raises: an unreadable state counts as a
         move (rebuild at most once per `refresh_s`) and never fails `get()`."""
         try:
-            return self.watermark_fn(self.cfg)
+            return self.watermark_fn(self.cfg if view is None else view)
         except Exception:                           # noqa: BLE001 - keep serving the cache
             return object()
 
-    def _build(self, t, wm=None) -> None:
+    def _build(self, t, wm=None, view=None) -> None:
         # the watermark is taken before the build: a change during it is seen at the next
         # check. It is stored only with the snapshot it describes, so a builder that raises
         # leaves the old pair and the next check still sees the move.
-        wm = self._watermark() if wm is None else wm
-        doc = self.builder(self.cfg)
+        # one view for the watermark, the build and the stamp (SPEC-0871)
+        view = livecfg.view(self.cfg) if view is None else view
+        wm = self._watermark(view) if wm is None else wm
+        stamp = view.get(livecfg.STAMP)
+        doc = livecfg.stamped(self.builder(view), stamp)
         # age counts from the end of the build: a build slower than `max_stale_s` must not be
         # expired on arrival, or every waiting request rebuilds in turn and none is served
         end = self.clock()
-        self._wm, self._built = wm, (doc, end, self.wall())
+        self._wm, self._built = wm, (doc, end, self.wall(), stamp)
         self.builds += 1
         self._last_check = end
         self._restored = None
@@ -606,10 +640,12 @@ class SnapshotCache:
 
     def save_last(self, *, force: bool = True) -> None:
         """Keep the current document for the next server process (SPEC-0705)."""
-        value = self._cached
-        if self.last is not None and value is not None:
+        built = self._built
+        if self.last is not None and built is not None:
+            value, stamp = built[0], built[3]       # its own stamp, whatever `cfg` holds now
             doc = value if isinstance(value, dict) else value.doc
-            self.last.save(doc, doc["rev"] if isinstance(value, dict) else value.rev, force=force)
+            self.last.save(doc, doc["rev"] if isinstance(value, dict) else value.rev, force=force,
+                           stamp=stamp)
 
     def _restore(self, doc: dict):
         """What `peek()` returns for the saved document."""
@@ -641,14 +677,15 @@ class SnapshotCache:
             return None
         memo = self._marked
         if memo is None or memo[0] is not built:
-            memo = self._marked = (built, self._mark(built[0], built[2]))
+            memo = self._marked = (built, livecfg.stamped(self._mark(built[0], built[2]),
+                                                          built[3]))
         return memo[1]
 
     def held(self):
         """What an open stream is told before `get()` (SPEC-0716); never builds or waits. The
         marked copy of a document over the hold limit, None without one or within the limit;
         `Loading` when it is over `MAX_AGE_S` old."""
-        built = self._built
+        built = self._current()
         if built is None:
             return None
         doc = self._servable(built)
@@ -669,7 +706,7 @@ class SnapshotCache:
             self.ideas.expire()
 
     def get(self) -> dict:
-        built = self._built
+        built = self._current()
         if built is None:
             self._lock.acquire()
         elif not self._lock.acquire(blocking=False):
@@ -679,21 +716,26 @@ class SnapshotCache:
             self._lock.acquire()                        # over a day old: wait for that build
         try:
             t = self.clock()
-            if self._built is None:
+            built = self._current()
+            if built is None:
                 self._expired = False
                 self.watermark_checks += 1
                 self._build(t)
-            elif t - self._built[1] >= self.max_stale_s or self._over_limit(self._built):
+            elif t - built[1] >= self.max_stale_s or self._over_limit(built):
                 self._expired = False
                 self._build(t)
             elif self._expired or t - self._last_check >= self.refresh_s:
                 self._expired = False
                 self._last_check = t
                 self.watermark_checks += 1
-                wm = self._watermark()
+                view = livecfg.view(self.cfg)
+                wm = self._watermark(view)
                 if wm != self._wm:
-                    self._build(t, wm)
-            return self._cached
+                    self._build(t, wm, view)
+            built = self._current()
+            if built is None:
+                raise Loading("the settings changed during the build")
+            return built[0]
         finally:
             self._lock.release()
 
@@ -704,8 +746,11 @@ class SnapshotCache:
         caches = [c for c in (self, self.roadmap) if c is not None]
         for cache in caches:
             if cache.last is not None and cache._cached is None:
-                doc = cache.last.load()
-                cache._restored = None if doc is None else cache._restore(doc)
+                stamp = cache._stamp()
+                doc = cache.last.load(stamp)
+                cache._restored = None if doc is None \
+                    else livecfg.stamped(cache._restore(doc), stamp)
+                cache._restored_stamp = stamp
             cache._warming = True
 
         def report(e):
@@ -745,19 +790,22 @@ class SnapshotCache:
         that returns the last server's document, marked `restored` (SPEC-0705), or without one
         raises `Loading` at once (SPEC-0663). A snapshot over the hold limit is returned only
         marked `held`, and over `MAX_AGE_S` not at all (SPEC-0716): then `Loading` while it is
-        being refreshed. A refresh that keeps failing raises its error (SPEC-0673)."""
-        if self._cached is None:
+        being refreshed. A refresh that keeps failing raises its error (SPEC-0673). After a
+        settings change it waits `PEEK_WAIT_S` for the new build, then raises `Loading`
+        (SPEC-0871)."""
+        if self._current() is None:
             if self._warming:
                 restored = self._restored
-                if restored is not None:
+                if restored is not None and self._restored_stamp == self._stamp():
                     return restored
                 raise Loading("building the first document")
-            return self.get()
+            if self._built is None:
+                return self.get()
         with self._refresh_lock:
             job = self._refresh
             if job is None or not job.thread.is_alive():
-                built = self._built
-                if not (self._over_limit(built) or self._due()):
+                built = self._current()
+                if built is not None and not (self._over_limit(built) or self._due()):
                     return built[0]
                 # an error older than the last successful build, or than the hold limit, says
                 # nothing about now
@@ -769,12 +817,15 @@ class SnapshotCache:
                 job = self._refresh = _Refresh(self, prior)
                 job.wrote = wrote
             if wait_s is None:
-                wait_s = PEEK_WAIT_S if job.wrote or self._wrote \
-                    or self._over_limit(self._built) else PEEK_SOON_S
+                built = self._current()
+                wait_s = PEEK_WAIT_S if job.wrote or self._wrote or built is None \
+                    or self._over_limit(built) else PEEK_SOON_S
         job.thread.join(wait_s)
         if job.error is not None and not job.thread.is_alive():
             raise job.error
-        built = self._built
+        built = self._current()
+        if built is None:
+            raise Loading("the settings changed")
         if not self._over_limit(built):
             return built[0]
         if job.prior is not None:   # a builder that keeps failing must not pass as updating

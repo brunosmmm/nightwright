@@ -63,7 +63,7 @@ class HttpsSupervisor(DS.TailnetSupervisor):
         if self._gate:
             return self._gate()
         from . import settings
-        return A.Gate(allowed_logins=settings(self.cfg)["allowed_logins"])
+        return A.Gate(allowed_logins=lambda: settings(self.cfg)["allowed_logins"])
 
     def _fetch(self, magic):
         """Get or refresh the certificate and load it into the context new handshakes use."""

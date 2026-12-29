@@ -88,10 +88,14 @@ def peer_gone(sock: socket.socket) -> bool:
 class SlotPool:
     """The `max_clients` counter for every kind of open stream, under one lock."""
 
-    def __init__(self, max_clients: int):
-        self.max_clients = max_clients
+    def __init__(self, max_clients):
+        self._max_clients = max_clients     # an int, or a callable read each time (SPEC-0871)
         self._used = 0
         self._lock = threading.Lock()
+
+    @property
+    def max_clients(self) -> int:
+        return self._max_clients() if callable(self._max_clients) else self._max_clients
 
     def acquire(self) -> bool:
         with self._lock:
@@ -159,7 +163,7 @@ class Hub:
                  fail_after_s: float = FAIL_AFTER_S):
         self.cache, self.pool = cache, pool
         self.fail_after_s = fail_after_s
-        self.refresh_s = cache.refresh_s if refresh_s is None else refresh_s
+        self._refresh_s = refresh_s         # None: the cache's, read each tick (SPEC-0871)
         self.builds_published = 0
         self._subs: list[Subscriber] = []
         self._lock = threading.Lock()
@@ -167,6 +171,10 @@ class Hub:
         self._thread = None
         self._last_rev = None
         self._last_err = (None, 0.0)    # (message, when) of the last logged snapshotter error
+
+    @property
+    def refresh_s(self):
+        return self.cache.refresh_s if self._refresh_s is None else self._refresh_s
 
     def subscribe(self, known_rev=None):
         """A `Subscriber` whose mailbox already holds the current snapshot unless it is
@@ -209,6 +217,9 @@ class Hub:
         failing_since = None
         while not stop.wait(self.refresh_s):
             try:
+                live = getattr(self.cache, "live", None)
+                if live is not None:
+                    live.check()                                # SPEC-0871
                 self._offer_held(stop)
                 # SPEC-0434: this tick is the stream's refresh; without the expiry a cache whose
                 # own check clock runs a hair behind skips it, doubling the latency to 2 x refresh_s

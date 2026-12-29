@@ -465,12 +465,15 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
             DS.remove_server_json(cfg)
     if tls_cert or tls_key:
         raise click.UsageError("TLS is not supported with --dashboard")
+    # SPEC-0871: before the server and its saved documents, so both carry the settings stamp
+    from .dashboard.livecfg import LiveConfig
+    live = LiveConfig(cfg)
     try:
         if auto_port is not None:                   # SPEC-0432: one cache, hub and CSRF secret
             from .dashboard import stream as DST
             from .dashboard.snapshot import serving_cache
             cache = serving_cache(cfg)
-            hub = DST.Hub(cache, DST.SlotPool(DST.max_clients(cfg)))
+            hub = DST.Hub(cache, DST.SlotPool(lambda: DST.max_clients(cfg)))
             srv = DS.make_server(cfg, f"{host}:{port}", cache=cache, mode="local", hub=hub)
         else:
             hub = None
@@ -481,6 +484,7 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
         raise _TailnetMissingExit(str(e))
     except OSError as e:
         raise click.ClickException(str(e))
+    live.bind(srv.cache)
     srv.cache.warm(after=srv.ideas.warm)            # SPEC-0663, 0797: before the first request
     stop = threading.Event()
     signalled = []
@@ -512,7 +516,7 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
         listeners = None
         if auto_port is not None:
             sup = DS.TailnetSupervisor(cfg, srv.server_address[1], cache=srv.cache, hub=hub,
-                                       csrf=srv.csrf, recheck_s=DS.tailnet_recheck_s(cfg))
+                                       csrf=srv.csrf)
             listeners = [DS.listener_entry("local", srv, auth="local"), sup.listener()]
         # SPEC-0836: HTTPS for phones, only when push is on and the bind reaches the tailnet
         from .dashboard import push_settings
@@ -520,12 +524,13 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
         if push["enabled"] and (auto_port is not None or srv.mode == "whois"):
             from .dashboard.https import HttpsSupervisor
             secure = HttpsSupervisor(cfg, push["https_port"], cache=srv.cache, hub=hub,
-                                     csrf=srv.csrf, recheck_s=DS.tailnet_recheck_s(cfg))
+                                     csrf=srv.csrf)
             listeners = (listeners or [DS.listener_entry("tailnet", srv, auth="whois")]) \
                 + [secure.listener()]
         # the watcher's own baseline, so the record and the comparison cannot disagree
         # one write: a second one could overwrite a record another server wrote in between
-        rec = DS.write_server_json(cfg, srv, code_watch=watch is not None,
+        recorded = live.state()                     # SPEC-0871
+        rec = DS.write_server_json(cfg, srv, code_watch=watch is not None, config=recorded,
                                    code_sha=None if watch is None else watch.sha,
                                    bind=spec, listeners=listeners,
                                    # SPEC-0427: status compares against it
@@ -567,6 +572,9 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
             if time.monotonic() - last_tick >= 1.0:
                 last_tick = time.monotonic()
                 try:
+                    live.check()                    # SPEC-0871: also with no request coming
+                    if live.state() != recorded and refresher.update(config=live.state()):
+                        recorded = live.state()
                     refresher.tick()
                 except Exception as e:              # a failed refresh must not take the server down
                     if not warned:

@@ -393,20 +393,27 @@ def _dns_name(v) -> str | None:
     return n or None
 
 
+def _login_set(logins) -> frozenset:
+    if isinstance(logins, str):
+        logins = [logins]
+    return frozenset(n for n in map(_norm_login, logins or ()) if n)
+
+
 class Gate:
     """The identity gate's decision point (SPEC-0417): `check(peer_ip)` asks
     `tailscale whois --json <peer-ip>` who a tailnet peer is and returns a `Verdict`. Fails
     closed; never raises. `allowed_logins` empty means this host's own login only (from
     `tailscale status --json`). Verdicts are cached per peer (60 s allowed, 5 s denied). The only
     `tailscale` forms run are `status --json` and `whois --json <ip>`. Reads no config or
-    environment."""
+    environment. `allowed_logins` may be a callable (SPEC-0871): it is read at each check, and a
+    changed list drops every cached verdict."""
 
     def __init__(self, run=run_tailscale, allowed_logins=(), clock=time.monotonic):
         self._run = run
         self._clock = clock
-        if isinstance(allowed_logins, str):
-            allowed_logins = [allowed_logins]
-        self._explicit = frozenset(n for n in map(_norm_login, allowed_logins or ()) if n)
+        self._source = allowed_logins if callable(allowed_logins) else None
+        self._explicit = _login_set(allowed_logins() if self._source else allowed_logins)
+        self._epoch = 0                         # moves with the list; guards a running lookup
         self._lock = threading.Lock()           # guards _cache, _locks; never held over `run`
         self._cache: dict[str, tuple[float, Verdict]] = {}
         self._locks: dict[str, list] = {}       # per-peer [lock, waiters]: single-flight misses
@@ -455,6 +462,7 @@ class Gate:
             ip = _peer_ip(peer_ip)
             if ip is None or not is_tailnet_ip(ip):
                 return Verdict(False, "not_tailnet_peer")
+            self._sync()
             hit = self._cached(ip)
             if hit is not None:
                 return hit
@@ -462,11 +470,13 @@ class Gate:
                 hit = self._cached(ip)
                 if hit is not None:
                     return hit
+                epoch = self._epoch
                 try:
                     v = self._whois(ip)
                 except Exception:
                     v = Verdict(False, "gate_error", node_ip=ip)
-                self._store(ip, v)
+                self._sync()
+                self._store(ip, v, epoch)
                 return v
         except Exception:
             return Verdict(False, "gate_error")
@@ -507,9 +517,21 @@ class Gate:
                 return dataclasses.replace(ent[1], fresh=False)
         return None
 
-    def _store(self, ip: str, v: Verdict) -> None:
+    def _sync(self) -> None:
+        if self._source is None:
+            return
+        with self._lock:
+            logins = _login_set(self._source())
+            if logins != self._explicit:
+                self._explicit = logins
+                self._epoch += 1
+                self._cache.clear()
+
+    def _store(self, ip: str, v: Verdict, epoch: int) -> None:
         now = self._clock()
         with self._lock:
+            if epoch != self._epoch:            # decided by a list that is gone
+                return
             self._cache.pop(ip, None)           # re-insert: dict order is store order
             if len(self._cache) >= CACHE_MAX:
                 for k in [k for k, (exp, _) in self._cache.items() if exp <= now]:

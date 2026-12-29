@@ -10528,6 +10528,26 @@ def _err(e: Exception) -> str:
     return f"{type(e).__name__}: {e}"
 
 
+def load_user_config(path: Path, loader, campaigns, key) -> dict | None:
+    """The user config at `path`, loaded and checked for a process that is already running (the
+    runner, SPEC-0226; the dashboard, SPEC-0871): raises when it is missing, empty, not a
+    mapping, does not load or does not validate. None when it was rewritten while it was read
+    (`key` is its `_stat_key` from before): look again."""
+    # `load_config` would return pure defaults for a missing or empty file
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise ValueError(f"{path} is missing")
+    if not text.strip():
+        raise ValueError(f"{path} is empty")
+    doc = yamlio.safe_load(text)
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path} is not a mapping (got {type(doc).__name__})")
+    new = loader()
+    validate_runner_cfg(new, campaigns)
+    return new if _stat_key(path) == key else None      # else truncated or rewritten
+
+
 class ConfigWatch:
     """Per-tick config change detection for `run()`. Compares `(mtime_ns, size)` of the user
     config and of the `.nw/project.yaml` of every project with a live campaign against the last
@@ -10587,26 +10607,11 @@ class ConfigWatch:
         else:
             self._clear_error(lease, path)
 
-    def _read_user_file(self) -> None:
-        """Raise when the raw file is missing, empty or not a mapping: `load_config` would
-        otherwise return pure defaults for it."""
-        try:
-            text = self.user_path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            raise ValueError(f"{self.user_path} is missing")
-        if not text.strip():
-            raise ValueError(f"{self.user_path} is empty")
-        doc = yamlio.safe_load(text)
-        if not isinstance(doc, dict):
-            raise ValueError(f"{self.user_path} is not a mapping (got {type(doc).__name__})")
-
     def _reload_user(self, cfg, lease, campaigns, key) -> dict:
         path = str(self.user_path)
         try:
-            self._read_user_file()
-            new = self.loader()
-            validate_runner_cfg(new, campaigns)
-            if _stat_key(self.user_path) != key:      # truncated or rewritten while we read it
+            new = load_user_config(self.user_path, self.loader, campaigns, key)
+            if new is None:
                 self._moved = True
                 return cfg
         except Exception as e:

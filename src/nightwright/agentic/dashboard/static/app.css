@@ -1710,3 +1710,4 @@ body.ideas #legend { display: none; }
 @media (max-width: 47.5em) {         /* 760px */
   #ideas .mapv { padding: .75rem .9rem 3rem; }
 }
+.cfgnote { overflow-wrap: anywhere; }

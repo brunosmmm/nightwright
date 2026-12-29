@@ -53,6 +53,8 @@ def beside(cfg, cache) -> SnapshotCache:
         last = LastDoc(cfg, "roadmap", RV.SCHEMA) if getattr(cache, "last", None) else None
         road = cache.roadmap = _RoadmapCache(
             cfg, clock=getattr(cache, "clock", time.monotonic), builder=build,
-            refresh_s=getattr(cache, "refresh_s", None),
-            max_stale_s=getattr(cache, "max_stale_s", None), last=last)
+            # only explicit values: else read from `cfg` each time (SPEC-0871)
+            refresh_s=getattr(cache, "_refresh_s", getattr(cache, "refresh_s", None)),
+            max_stale_s=getattr(cache, "_max_stale_s", getattr(cache, "max_stale_s", None)),
+            last=last)
     return road

@@ -162,7 +162,7 @@ def code_changed_line(change: dict) -> str:
 
 
 def build_record(server, *, code_watch: bool, code_sha: str | None, bind: str,
-                 listeners=None, code_root=None) -> dict:
+                 listeners=None, code_root=None, config=None) -> dict:
     """The `server.json` document for a bound `DashboardServer` (the primary listener), or for
     `server=None`: a tailnet-only server still waiting for an address (SPEC-0432; `url`,
     `host` and `port` are null). `listeners` is SPEC-0432's per-listener list; `code_root` is
@@ -176,6 +176,8 @@ def build_record(server, *, code_watch: bool, code_sha: str | None, bind: str,
            "listeners": list(listeners or [])}
     if code_root is not None:
         rec["code_root"] = str(code_root)
+    if config is not None:
+        rec["config"] = config                  # SPEC-0871: load error, restart list
     if server is not None:
         host, port = server.server_address[:2]
         h = f"[{host}]" if ":" in host else host
@@ -610,6 +612,14 @@ def status(cfg, *, name=None, run=None, code_root=CW.AUTO,
         problems.append(f"{STALE_CODE_PREFIX}{str(code['running_sha'])[:7]} is not the checkout's "
                         f"{str(code['head_sha'])[:7]} (a code change restarts it within "
                         f"code_check_s; if it persists, the code watch is stuck)")
+    conf = rec.get("config") if live else None      # SPEC-0871: a dead server's says nothing
+    if isinstance(conf, dict):
+        error = conf.get("load_error")
+        if error:
+            problems.append(f"config.yaml does not load: {error.get('message')} (the dashboard "
+                            f"still uses the settings from before)")
+        warnings += [f"restart needed: {r.get('key')}: {r.get('how')}"
+                     for r in conf.get("restart_required") or []]
     return {"schema": "nw.dashboard.status.v1", "unit": unit, "running": live,
             "server": server, "code": code, "linger": linger,
             "linger_fix": linger_fix() if linger is False else None,

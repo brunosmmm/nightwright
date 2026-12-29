@@ -237,7 +237,8 @@ function assess(snap, conn) {
     return { level: level,
              reason: (notStarted ? ["runner not started yet"] : []).concat(words, updating ? lib.UPDATING : []).join(", ") };
   }
-  if (red.length) return said("red", red);
+  var settings = lib.configWords(snap);                        /* SPEC-0871 */
+  if (red.length) return said("red", red.concat(settings));
   var amber = [];
   if (runner.lease && runner.lease.stale) amber.push("stale lease");
   if (runner.draining && !updating) amber.push("draining");
@@ -249,6 +250,7 @@ function assess(snap, conn) {
   if (parked) amber.push(parked + " parked");
   var errs = errorSections(snap);
   if (errs.length) amber.push(errs.length + " section" + (errs.length === 1 ? "" : "s") + " in error");
+  amber = amber.concat(settings);
   if (amber.length) return said("amber", amber);
   if (notStarted) return said("grey", []);
   return { level: "green", reason: updating ? lib.UPDATING : "all good" };
@@ -4749,6 +4751,6 @@ if (typeof window !== "undefined") {
   app.start();
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
-  module.exports = { createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd,
+  module.exports = { createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, assess: assess, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd,
     parkCause: parkCause, foldFailed: foldFailed, roundsCaption: roundsCaption };
 }

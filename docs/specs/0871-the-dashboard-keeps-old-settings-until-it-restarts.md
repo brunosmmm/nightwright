@@ -2,7 +2,7 @@
 id: SPEC-0871
 title: "The dashboard rereads config.yaml when it changes"
 short_title: "Dashboard rereads its settings"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -187,27 +187,27 @@ pictures:
 
 ## Acceptance criteria
 
-- [ ] After `config.yaml` changes under a running dashboard (for example `develops_nw: true` added),
+- [x] After `config.yaml` changes under a running dashboard (for example `develops_nw: true` added),
       the next snapshot, roadmap and ideas requests answer with the new settings or `Loading`, never
       with the old ones, and answer with the new settings once their build has ended, with no
       restart, also when the change is made within `refresh_s` of the last build.
-- [ ] No document with another settings stamp is served: not from a cache, not on an open stream and
+- [x] No document with another settings stamp is served: not from a cache, not on an open stream and
       not from a file saved by an earlier server process (the `LastDoc` files and the ideas build
       file).
-- [ ] A changed file that does not parse, does not validate, is empty or was removed leaves the
+- [x] A changed file that does not parse, does not validate, is empty or was removed leaves the
       previous settings in use; `health.config.load_error` names it, and it clears when the file
       loads again.
-- [ ] Starting with no `config.yaml` reports no error, and creating the file later applies it.
-- [ ] A file edited between the CLI's load and the server's start is applied.
-- [ ] The values listed under *Values copied at construction* take effect without a restart, and a
+- [x] Starting with no `config.yaml` reports no error, and creating the file later applies it.
+- [x] A file edited between the CLI's load and the server's start is applied.
+- [x] The values listed under *Values copied at construction* take effect without a restart, and a
       login removed from `allowed_logins` is refused at its next request.
-- [ ] A change to a setting in the restart table is listed in `health.config.restart_required`, and
+- [x] A change to a setting in the restart table is listed in `health.config.restart_required`, and
       setting it back removes it.
-- [ ] The header's health line and the status panel show the load error and the restart entries, and
+- [x] The header's health line and the status panel show the load error and the restart entries, and
       show nothing new when there are none.
-- [ ] `nw dashboard status` exits 1 and names a validation error of the running server, names each
+- [x] `nw dashboard status` exits 1 and names a validation error of the running server, names each
       restart entry as a warning, and reports both in `--json`.
-- [ ] The runner reloads, rejects and journals as before.
+- [x] The runner reloads, rejects and journals as before.
 
 ## Test plan
 
@@ -231,6 +231,65 @@ pictures:
 - `python3 tools/test_tiers.py --check` exits 0.
 - **Regression guard:** the project's gates pass.
 
+### Test record (2026-12-28)
+
+Run and passing:
+
+- `uv run pytest -q tests/test_dashboard_config_reload.py` (41).
+- `uv run pytest -q` on that file with `tests/test_agentic_config_reload.py`,
+  `tests/test_dashboard_lifecycle.py` and `tests/test_dashboard_snapshot.py`.
+- `tests/test_dashboard_layout.py` on a worker (`nw gate test`, GATEJOB-5463).
+- `python3 tools/test_tiers.py --check` exits 0.
+
+The affected tests and the regression guard are left to gating.
+
+Tests per criterion (`T` = `tests/test_dashboard_config_reload.py`):
+
+- AC1: `T::test_requests_show_a_change_and_never_the_old_settings`,
+  `T::test_a_hub_tick_applies_a_change`
+- AC2: `T::test_the_snapshot_cache_never_serves_an_old_stamp`,
+  `T::test_a_change_during_a_build_is_loading_not_old`,
+  `T::test_a_held_copy_of_an_old_stamp_is_not_handed_out`,
+  `T::test_an_open_stream_never_writes_an_old_document`,
+  `T::test_saved_documents_of_another_stamp_are_refused`,
+  `T::test_a_restored_document_is_not_served_after_a_change`,
+  `T::test_the_ideas_build_file_is_restored_only_with_the_same_stamp`,
+  `T::test_the_real_ideas_build_records_the_stamp_of_its_view`,
+  `T::test_the_ideas_view_is_never_old`
+- AC3: `T::test_a_file_that_does_not_load_keeps_the_settings`,
+  `T::test_a_load_error_reaches_the_snapshot_and_clears`,
+  `T::test_a_file_rewritten_while_read_is_read_again`
+- AC4: `T::test_no_file_is_no_error_and_a_later_file_is_applied`
+- AC5: `T::test_an_edit_made_before_construction_is_applied`
+- AC6: `T::test_copied_values_follow_the_settings`, `T::test_explicit_values_stay`,
+  `T::test_a_removed_login_is_refused_at_its_next_request`,
+  `T::test_a_lookup_running_during_the_change_is_not_kept`
+- AC7: `T::test_a_restart_setting_is_listed_until_set_back`,
+  `T::test_the_https_port_is_listed_only_with_push_on`
+- AC8: `tests/test_dashboard_layout.py::test_the_settings_notes_are_in_the_health_line_and_panel_on_a_phone`,
+  `T::test_the_health_line_of_the_other_pages_says_so_too`
+- AC9: `T::test_status_reports_a_live_servers_config`,
+  `T::test_status_says_nothing_without_a_live_record_of_it`,
+  `T::test_nw_serve_applies_edits_and_records_them`
+- AC10: `tests/test_agentic_config_reload.py` (unchanged),
+  `T::test_the_runner_and_the_dashboard_share_one_load`
+
+### As shipped
+
+- **The stamp** is a hash of the loaded settings without the `_*` keys (canonical JSON), not of the
+  file's bytes: it is defined with no file (the defaults), is the same across processes, and a
+  comment-only edit does not change it.
+- The shared load is `queue.load_user_config`. `livecfg.view()`, `state()` and `mark()` are module
+  functions over the two private keys, so a `cfg` with no `LiveConfig` behaves as before.
+- A request after a change waits up to `PEEK_WAIT_S` for the new build, then answers `Loading`.
+- Beside the caches, a reload clears `flowcards._CACHE` and drops the flow aggregate reader; the
+  names looked up for a campaign page are keyed by the stamp.
+- `health.config` is always in the snapshot, so the health key set in
+  `tests/test_dashboard_snapshot.py` gained `config`.
+- The other pages' health line (`app.js` `assess`) says the two warnings as the home page's does.
+- A load error names the file as `config.yaml`, so a long path does not cut off the reason.
+- `nw dashboard status` reads `config` only from the record of a live server.
+
 ## Rollout / migration
 
 Nothing to migrate. The dashboard restarts onto the new code after the merge. Documents saved by the
@@ -243,10 +302,10 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; no regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; no regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

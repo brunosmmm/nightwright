@@ -156,7 +156,8 @@ class Records:
 
     def complete(self, cfg, pending: list) -> None:
         for identity, ask in pending:
-            key = tuple(sorted((ask or {}).items()))
+            # SPEC-0871: a record looked up under other settings is not this one
+            key = (cfg.get("_config_stamp"), *sorted((ask or {}).items()))
             with self._lock:
                 kept = self._kept.get(key)
                 due = key not in self._busy and (

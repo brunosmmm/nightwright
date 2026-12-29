@@ -20,7 +20,7 @@ from ... import system_map
 from ...ideas_queue import idea_key
 from ...report import rank_idea_hits, tokenize_idea_query
 from .. import store
-from . import dashboard_dir, settings
+from . import dashboard_dir, livecfg, settings
 from .lastdoc import MAX_AGE_S as SAVED_MAX_AGE_S, REV_PREFIX
 from .snapshot import Loading
 
@@ -81,7 +81,8 @@ def watermark(cfg) -> tuple:
             paths += (root / system_map.MAP_DIR).glob("*.yaml")
         except OSError:
             pass
-    out = [("develops_nw", int(develops_nw(cfg)), 0)]     # SPEC-0861: it changes what is listed
+    out = [("develops_nw", int(develops_nw(cfg)), 0),     # SPEC-0861: it changes what is listed
+           *livecfg.mark(cfg)]                            # SPEC-0871
     for path in paths:
         try:
             st = path.stat()
@@ -218,7 +219,9 @@ class IdeasCache:
                  watermark_fn=watermark, refresh_s=None):
         self.cfg, self.clock, self.wall = cfg, clock, wall
         self.builder, self.watermark_fn = builder, watermark_fn
-        self.refresh_s = settings(cfg)["refresh_s"] if refresh_s is None else refresh_s
+        self._refresh_s = refresh_s         # None: read from `cfg` each time (SPEC-0871)
+        # the settings stamps of `_view`'s build and of `_error` (SPEC-0871)
+        self._stamp_built = self._stamp_error = None
         self._lock = threading.Lock()
         self._loaded = False                # the saved file was looked at
         self._build = None
@@ -229,6 +232,10 @@ class IdeasCache:
         self._built_at = self._last_start = self._last_check = None
         self._expired = False
         self._thread = None
+
+    @property
+    def refresh_s(self):
+        return settings(self.cfg)["refresh_s"] if self._refresh_s is None else self._refresh_s
 
     def expire(self) -> None:
         """After a dashboard write: the next request checks now, whatever the spacing."""
@@ -246,14 +253,15 @@ class IdeasCache:
 
     def get(self) -> View:
         """The current view, at once; may start a build. Raises `Loading` before the first
-        document, `BuildFailed` when that build failed."""
+        document under the current settings, `BuildFailed` when that build failed."""
         with self._lock:
             if not self._loaded:
                 self._restore()
             self._maybe_start()
-            if self._view is not None:
+            stamp = self.cfg.get(livecfg.STAMP)
+            if self._view is not None and self._stamp_built == stamp:
                 return self._view
-            if self._error is not None:
+            if self._error is not None and self._stamp_error == stamp:
                 raise BuildFailed(self._error)
             raise Loading("building the first document")
 
@@ -261,15 +269,18 @@ class IdeasCache:
         self._loaded = True
         try:
             build = _read(dashboard_dir(self.cfg) / FILE)
-            if build is not None and 0 <= self.wall() - build["saved_at"] <= SAVED_MAX_AGE_S:
+            stamp = self.cfg.get(livecfg.STAMP)
+            if build is not None and 0 <= self.wall() - build["saved_at"] <= SAVED_MAX_AGE_S \
+                    and (stamp is None or build.get("stamp") == stamp):
+                self._stamp_built = stamp
                 self._view = View(build, error=None, restored=True)
                 self._build, self._restored = build, True
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             pass                            # as without the file
 
-    def _watermark(self):
+    def _watermark(self, view):
         try:
-            return self.watermark_fn(self.cfg)
+            return self.watermark_fn(view)
         except Exception:                   # noqa: BLE001 - counts as a move
             return object()
 
@@ -279,26 +290,28 @@ class IdeasCache:
         t = self.clock()
         if not self._expired and self._last_start is not None and t - self._last_start < MIN_GAP_S:
             return
+        # cleared before the view is taken: a reload after it expires the cache again
+        expired, self._expired = self._expired, False
+        view = livecfg.view(self.cfg)
         if self._built_at is None or self._error is not None or t - self._built_at >= MAX_AGE_S:
-            wm = self._watermark()
-        elif self._expired or t - self._last_check >= self.refresh_s:
+            wm = self._watermark(view)
+        elif expired or t - self._last_check >= self.refresh_s:
             self._last_check = t
-            wm = self._watermark()
+            wm = self._watermark(view)
             if wm == self._wm:
-                self._expired = False
                 return
         else:
             return
-        self._expired = False
         self._last_start = self._last_check = t
-        self._thread = threading.Thread(target=self._run, args=(wm, nice), daemon=True,
+        self._thread = threading.Thread(target=self._run, args=(wm, view, nice), daemon=True,
                                         name="nw-dashboard-ideas")
         self._thread.start()
 
-    def _run(self, wm, nice: int = 0) -> None:
+    def _run(self, wm, view_cfg, nice: int = 0) -> None:
+        stamp = view_cfg.get(livecfg.STAMP)
         try:
-            path = dashboard_dir(self.cfg) / FILE
-            self.builder(self.cfg, path, **({"nice": nice} if nice else {}))
+            path = dashboard_dir(view_cfg) / FILE
+            self.builder(view_cfg, path, **({"nice": nice} if nice else {}))
             build = _read(path)
             if build is None:
                 raise RuntimeError("the ideas build wrote no readable document")
@@ -307,12 +320,14 @@ class IdeasCache:
             error = str(e) if type(e) is RuntimeError else f"{type(e).__name__}: {e}"
             with self._lock:
                 self._error = error or "the ideas build failed"
+                self._stamp_error = stamp
                 if self._build is not None:
                     self._view = View(self._build, error=self._error, restored=self._restored)
             return
         with self._lock:
             # the watermark is stored only with the build it describes
             self._wm, self._build, self._view = wm, build, view
+            self._stamp_built = stamp
             self._restored, self._error = False, None
             self._built_at = self.clock()
 
@@ -323,5 +338,6 @@ def beside(cfg, cache) -> IdeasCache:
     ideas = getattr(cache, "ideas", None)
     if ideas is None:
         ideas = cache.ideas = IdeasCache(cfg, clock=getattr(cache, "clock", time.monotonic),
-                                         refresh_s=getattr(cache, "refresh_s", None))
+                                         refresh_s=getattr(cache, "_refresh_s",
+                                                           getattr(cache, "refresh_s", None)))
     return ideas

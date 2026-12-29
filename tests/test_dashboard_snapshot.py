@@ -41,7 +41,8 @@ def fx(tmp_path):
 def check_schema(doc):
     assert set(SN.TOP_KEYS) <= set(doc), set(SN.TOP_KEYS) - set(doc)
     assert doc["schema"] == "nw.dashboard.v1"
-    assert set(doc["health"]) == {"develops_nw", "runner", "conductor", "stewards", "herdr_watch"}
+    assert set(doc["health"]) == {"develops_nw", "config", "runner", "conductor", "stewards",
+                                  "herdr_watch"}
     assert set(doc["inbox"]) == {"escalations", "parks", "auto_applied", "awaiting_apply"}
     assert set(doc["backlog"]) in ({"count", "top", "rows", "moves"}, {"error"})
     assert isinstance(doc["rev"], str) and len(doc["rev"]) == 16

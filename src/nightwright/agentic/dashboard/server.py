@@ -58,6 +58,7 @@ from . import ntfy_buttons as NB
 from . import push_store as PS
 from . import roadmap as ROAD
 from . import stream as ST
+from . import livecfg
 from .snapshot import Loading, serving_cache
 
 DEFAULT_BIND = f"127.0.0.1:{A.DEFAULT_PORT}"
@@ -102,30 +103,45 @@ class DashboardServer(http.server.ThreadingHTTPServer):
             raise ValueError(f"auth mode local needs a loopback address, not {addr[0]}")
         self.gate = None
         if self.mode == "whois":
-            self.gate = gate or A.Gate(allowed_logins=settings(cfg)["allowed_logins"])
+            self.gate = gate or A.Gate(
+                allowed_logins=lambda: settings(cfg)["allowed_logins"])
         self.peer = peer or (lambda address: address)   # test seam: never set by the CLI
         # SPEC-0428 secret, shared by both listeners (0432); `make_server` passes the persisted
         # one (SPEC-0434), a bare server keeps a random per-instance one
         self.csrf = csrf or A.Csrf()
         self.serializations = 0                 # body encodings; the body is cached by `rev`
         self._own_hub = hub is None             # a shared hub (SPEC-0432) outlives this socket
-        self.hub = hub or ST.Hub(cache, ST.SlotPool(ST.max_clients(cfg)))
+        self.hub = hub or ST.Hub(cache, ST.SlotPool(lambda: ST.max_clients(cfg)))
         self.closed = threading.Event()         # set by server_close: open streams end
         self._conns: set = set()
         self._conns_lock = threading.Lock()
         self.heartbeat_s = ST.HEARTBEAT_S       # stream knobs: tests inject shorter ones
         self.send_timeout_s = ST.SEND_TIMEOUT_S
-        self.tail_poll_s = tail_poll_s(cfg)
+        self._tail_poll_s = None                # set by tests; else from `cfg` (SPEC-0871)
         # re-run every heartbeat_s on an open stream: on a tailnet bind the whois gate (through
         # its per-peer cache), so a revoked device loses its stream (SPEC-0402 Decision 3)
         self.stream_auth_ok = lambda handler: handler.identity(audit=False) is not None
-        self._body = None
+        self._body = self._body_stamp = None
         self._body_lock = threading.Lock()
         if ":" in addr[0]:
             self.address_family = socket.AF_INET6
         super().__init__(addr, _Handler)
         magic = self.gate.magic_name() if self.gate is not None else None
         self.hosts = A.host_values(addr[0], self.server_address[1], self.mode, magic)
+
+    @property
+    def tail_poll_s(self) -> float:
+        return tail_poll_s(self.cfg) if self._tail_poll_s is None else self._tail_poll_s
+
+    @tail_poll_s.setter
+    def tail_poll_s(self, value):
+        self._tail_poll_s = value
+
+    def check_config(self) -> None:
+        """SPEC-0871: apply a changed `config.yaml` before the request is answered."""
+        live = getattr(self.cache, "live", None)
+        if live is not None:
+            live.check()
 
     def finish_request(self, request, client_address):
         request.settimeout(HANDLER_TIMEOUT_S)
@@ -169,9 +185,10 @@ class DashboardServer(http.server.ThreadingHTTPServer):
 
     def encode(self, doc: dict) -> tuple[str, bytes]:
         rev = doc["rev"]
+        stamp = getattr(doc, "stamp", None)
         with self._body_lock:
-            if self._body is None or self._body[0] != rev:
-                self._body = (rev, json.dumps(doc).encode("utf-8"))
+            if self._body is None or self._body[0] != rev or self._body_stamp != stamp:
+                self._body, self._body_stamp = (rev, json.dumps(doc).encode("utf-8")), stamp
                 self.serializations += 1
             return self._body
 
@@ -287,6 +304,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     # ---- dispatch ------------------------------------------------------------------------
 
     def _handle(self):
+        self.server.check_config()              # before the identity gate (SPEC-0871)
         method = self.command
         n = self._body_len()
         body = b""
@@ -713,6 +731,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             last_write = last_auth = time.monotonic()
             while not (sub.closed or srv.closed.is_set()):
                 snap = sub.take(slice_s)
+                if snap is not None and \
+                        getattr(snap, "stamp", None) != srv.cfg.get(livecfg.STAMP):
+                    # offered before a settings change: never written, and its `rev` may be
+                    # offered again (SPEC-0871)
+                    sub.rev = snap = None
                 if time.monotonic() - last_auth >= srv.heartbeat_s:
                     # on its own clock, so a busy queue (a snapshot every few seconds, each
                     # resetting `last_write`) cannot starve the revocation check
@@ -856,10 +879,10 @@ class TailnetSupervisor:
 
     name = "tailnet"
 
-    def __init__(self, cfg, port, *, cache, hub, csrf, recheck_s=DEFAULT_RECHECK_S,
+    def __init__(self, cfg, port, *, cache, hub, csrf, recheck_s=None,
                  on_change=None, log=None, own=None, reason=None, gate=None, peer=None):
         self.cfg, self.port, self.cache, self.hub, self.csrf = cfg, port, cache, hub, csrf
-        self.recheck_s = recheck_s
+        self._recheck_s = recheck_s             # None: from `cfg` each time (SPEC-0871)
         self.on_change = on_change or (lambda entry: None)
         self.log = log or (lambda line: None)
         self._own = own or A.own_tailnet_ips
@@ -872,6 +895,10 @@ class TailnetSupervisor:
         self._lock = threading.Lock()           # one poll at a time (thread vs. a direct call)
         self._state = listener_entry(self.name, auth="whois", state="waiting",
                                      reason="checking")
+
+    @property
+    def recheck_s(self) -> float:
+        return tailnet_recheck_s(self.cfg) if self._recheck_s is None else self._recheck_s
 
     def listener(self) -> dict:
         return dict(self._state)
@@ -968,11 +995,11 @@ remove_server_json = LC.remove_server_record
 
 
 def write_server_json(cfg, server: DashboardServer, *, code_watch=False, code_sha=None,
-                      bind=None, listeners=None, code_root=None) -> dict:
+                      bind=None, listeners=None, code_root=None, config=None) -> dict:
     host, port = server.server_address[:2]
     if listeners is None:
         listeners = [listener_entry("local" if server.mode == "local" else "tailnet", server,
                                     auth=server.mode)]
     return LC.write_server_record(cfg, LC.build_record(
         server, code_watch=code_watch, code_sha=code_sha, bind=bind or f"{host}:{port}",
-        listeners=listeners, code_root=code_root))
+        listeners=listeners, code_root=code_root, config=config))
