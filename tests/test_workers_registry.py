@@ -568,7 +568,8 @@ def test_idle_off_says_when_the_ssh_socket_directory_is_unusable(cfg, monkeypatc
 
 
 @pytest.mark.parametrize("restart,warns", [("no_crontab", 1), ("refused", 1), ("cron", 0),
-                                           ("off", 0), ("not_yet", 0), (None, 0)])
+                                           ("unit", 0), ("off", 0), ("not_yet", 0),
+                                           (None, 0)])
 def test_check_warns_when_a_box_will_not_be_sampled_after_a_restart(cfg, tmp_path, restart,
                                                                     warns):
     info = {"protocol": "nw.job.v1", "git": "git version 2", "features": ["async"],
@@ -580,3 +581,15 @@ def test_check_warns_when_a_box_will_not_be_sampled_after_a_restart(cfg, tmp_pat
     assert res["ok"] and len(got) == warns
     assert not got or restart in got[0]
 
+
+@pytest.mark.parametrize("restart", ["no_crontab", "refused"])
+@pytest.mark.parametrize("user,named", [("bob", "bob"), (None, "<user>")])
+def test_the_restart_warning_names_enable_linger(cfg, tmp_path, restart, user, named):
+    info = {"protocol": "nw.job.v1", "git": "git version 2", "features": ["async"],
+            "idle_restart": restart, **({"user": user} if user else {})}
+    ssh = _script(tmp_path, "ssh", f"echo '{json.dumps(info)}'")
+    _seed(cfg, _w("box", ssh_argv=[ssh]))
+    res = WK.check(cfg, WK.load(cfg)[0])
+    (got,) = [x for x in res["warnings"] if "not sampled until its next job" in x]
+    assert "if the worker user does not linger" in got
+    assert f"`loginctl enable-linger {named}`" in got

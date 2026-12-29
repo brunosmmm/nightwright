@@ -182,6 +182,12 @@ def _no_crontab(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _nobody_lingers(monkeypatch):
+    """SPEC-0969: no test's job writes a boot unit unless the test names a linger directory."""
+    monkeypatch.setenv("NW_LINGER_DIR", "")
+
+
+@pytest.fixture(autouse=True)
 def _no_background_scout(monkeypatch):
     """SPEC-0824: `scout.auto` is on by default, so a tick of a runner in this process would start
     a model call in a thread nobody waits for, which outlives its test.

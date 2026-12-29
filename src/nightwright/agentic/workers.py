@@ -927,8 +927,10 @@ def _check(cfg, w: dict, out: dict) -> bool:
         out["warnings"].append(f"gates and persona runs there are not measured ({metering}){fix}")
     restart = info.get("idle_restart")  # SPEC-0963: an older worker says nothing
     if restart in ("no_crontab", "refused"):
-        out["warnings"].append(f"after a restart the box is not sampled until its next job "
-                               f"({restart})")
+        out["warnings"].append(     # SPEC-0969: a lingering user gets a boot unit instead
+            f"after a restart the box is not sampled until its next job ({restart}); if the "
+            f"worker user does not linger, `loginctl enable-linger "
+            f"{info.get('user') or '<user>'}` on the worker lets a user unit start the sampler")
     if not identity_ok(w.get("identity")):
         return False
     err, unbound = _forced_probe(w)        # even after another error: say which key ran it

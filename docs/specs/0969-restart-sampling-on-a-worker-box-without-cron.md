@@ -2,7 +2,7 @@
 id: SPEC-0969
 title: "Restart sampling on a worker box without cron"
 short_title: "Restart sampling without cron"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -141,25 +141,25 @@ warning.
 
 ## Acceptance criteria
 
-- [ ] After a submitted job or a `gate-job` on a box whose user lingers, there is one unit file for that data
+- [x] After a submitted job or a `gate-job` on a box whose user lingers, there is one unit file for that data
   directory and its `default.target.wants` link, with or without a working `crontab`; a further job writes
   neither, and a unit that no longer matches is replaced.
-- [ ] The unit sets `WorkingDirectory=/`, and its `ExecStart`, run there with only its `Environment=` values
+- [x] The unit sets `WorkingDirectory=/`, and its `ExecStart`, run there with only its `Environment=` values
   added to a minimal environment, is itself the sampler (it starts no child and stays); with one already
   running, or with no lock file for the host, it exits 0. Rows it takes reach the coordinator with a later job.
-- [ ] `systemd-analyze verify` reports nothing about the unit written for a data directory whose path holds a
+- [x] `systemd-analyze verify` reports nothing about the unit written for a data directory whose path holds a
   space, `%` and `"`.
-- [ ] On a box whose user does not linger no unit is written. A unit that cannot be written leaves the job's
+- [x] On a box whose user does not linger no unit is written. A unit that cannot be written leaves the job's
   outcome, the crontab line and the sampler's start as before.
-- [ ] A job with `NW_IDLE_SAMPLES=0` and `nw worker idle-off` remove the unit and its link; `idle-off` exits 1
+- [x] A job with `NW_IDLE_SAMPLES=0` and `nw worker idle-off` remove the unit and its link; `idle-off` exits 1
   when one that exists cannot be removed.
-- [ ] The `nw workers rm` warning for an unreachable worker names the unit file and its link.
-- [ ] `idle_restart` is `unit` on a lingering box with the unit and no usable crontab, `cron` where the
+- [x] The `nw workers rm` warning for an unreachable worker names the unit file and its link.
+- [x] `idle_restart` is `unit` on a lingering box with the unit and no usable crontab, `cron` where the
   crontab line was written, and `no_crontab` or `refused` where neither holds; reading it runs and writes
   nothing.
-- [ ] `nw workers check` does not warn on `unit`, and its `no_crontab` and `refused` warnings name
+- [x] `nw workers check` does not warn on `unit`, and its `no_crontab` and `refused` warnings name
   `loginctl enable-linger`.
-- [ ] Every test runs with `NW_LINGER_DIR` empty unless it names its own directory.
+- [x] Every test runs with `NW_LINGER_DIR` empty unless it names its own directory.
 
 ## Test plan
 
@@ -183,6 +183,40 @@ warning.
 - **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and `python3 tools/spec_lint.py`
   exit 0.
 
+### Test record (2026-12-29)
+
+`uv run pytest -q -n 4 tests/test_resource_meter.py tests/test_remote_worker_metering.py
+tests/test_workers_registry.py tests/test_worker.py tests/test_worker_ssh_command.py`: 500 passed. The
+`systemd-analyze verify` test ran (not skipped). `python3 tools/test_tiers.py --check`,
+`python3 tools/system_map.py` and `python3 tools/spec_lint.py` exit 0. The affected tests were left to gating.
+
+- AC1: `tests/test_remote_worker_metering.py::test_a_job_on_a_lingering_worker_leaves_the_boot_unit`;
+  `tests/test_resource_meter.py::test_a_job_on_a_lingering_box_leaves_the_unit_and_its_link`,
+  `::test_a_unit_or_link_that_no_longer_matches_is_replaced`
+- AC2: `tests/test_remote_worker_metering.py::test_the_boot_unit_is_itself_the_sampler_and_its_rows_reach_the_coordinator`
+- AC3: `tests/test_resource_meter.py::test_systemd_accepts_the_unit_of_a_path_with_a_space_percent_and_quote`
+- AC4: `tests/test_resource_meter.py::test_no_unit_is_written_for_a_user_who_does_not_linger`,
+  `::test_a_unit_that_cannot_be_written_leaves_the_line_and_the_sampler`,
+  `::test_a_path_the_unit_cannot_hold_gives_no_unit`
+- AC5: `tests/test_resource_meter.py::test_turning_it_off_removes_the_unit_and_its_link`,
+  `::test_idle_off_fails_when_a_unit_file_stays_and_removes_the_rest`,
+  `::test_a_failing_crontab_does_not_keep_idle_off_from_removing_the_unit`;
+  `tests/test_remote_worker_metering.py::test_idle_off_removes_the_workers_boot_unit`
+- AC6: `tests/test_remote_worker_metering.py::test_a_worker_that_cannot_be_told_is_removed_with_the_manual_steps`
+- AC7: `tests/test_resource_meter.py::test_idle_restart_says_unit_only_where_the_unit_is_the_way`
+- AC8: `tests/test_workers_registry.py::test_check_warns_when_a_box_will_not_be_sampled_after_a_restart`,
+  `::test_the_restart_warning_names_enable_linger`
+- AC9: `tests/test_resource_meter.py::test_the_linger_directory_is_logins_unless_one_is_named`
+
+### As shipped
+
+Built as designed, with two readings settled at review:
+
+- The crontab line, the link and the unit file are each removed whatever became of the others; `idle-off`
+  reports not done when any of them fails.
+- "Starts no child" in the second criterion means that the started process holds the lock file and stays, and
+  detaches no second sampler. The build id it reads at start may run `git` in a work tree.
+
 ## Rollout / migration
 
 No data moves. A lingering worker gets the unit with its first job after it is updated (`nw workers update`).
@@ -195,11 +229,11 @@ there yet when the user manager starts has the unit but no sampler until its nex
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

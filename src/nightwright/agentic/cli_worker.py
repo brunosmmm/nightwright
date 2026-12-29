@@ -325,12 +325,13 @@ def worker_update(cfg, force):
 @worker_group.command("idle-off")
 @click.pass_obj
 def worker_idle_off(cfg):
-    """SPEC-0963: remove the `nightwright idle samples` crontab line and end the idle sampler
-    of this host; the rows stay. A later job puts both back."""
+    """SPEC-0963: remove the `nightwright idle samples` crontab line and the boot unit
+    (SPEC-0969), and end the idle sampler of this host; the rows stay. A later job puts them
+    back."""
     from . import worker_samples as WS
     if not WS.idle_off(cfg):
-        raise click.ClickException("could not end idle sampling: the crontab or the sampler's "
-                                   "lock file could not be changed")
+        raise click.ClickException("could not end idle sampling: the crontab, the boot unit or "
+                                   "the sampler's lock file could not be changed")
 
 
 @worker_group.command("ssh-command")

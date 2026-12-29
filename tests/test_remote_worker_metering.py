@@ -9,6 +9,7 @@ import fcntl
 import io
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -933,6 +934,8 @@ def test_a_worker_that_cannot_be_told_is_removed_with_the_manual_steps(tmp_path,
     said = " ".join(got.output.split())
     for words in ("may go on sampling itself", "`nightwright idle samples` line",
                   "`crontab -e`", "`machine-sampler-*.lock`", "`agentic/`",
+                  "`nw-idle-samples-*.service`", "`default.target.wants/` link",
+                  "`~/.config/systemd/user/`",
                   "connect: refused" if how == "unreachable" else "not allowed"):
         assert words in said
 
@@ -971,3 +974,106 @@ def test_info_and_check_say_whether_the_box_restarts_its_sampler(tmp_path, fake,
     monkeypatch.setenv(WS.OFF_ENV, "0")
     assert said() == ("off", 0)
 
+
+
+# ---- SPEC-0969: the boot unit --------------------------------------------------------------------
+
+@pytest.fixture
+def lingering(tmp_path, monkeypatch):
+    """The loopback worker's user lingers; where its unit files go."""
+    d = tmp_path / "linger"
+    d.mkdir()
+    (d / USER).touch()
+    monkeypatch.setenv(WS.LINGER_ENV, str(d))
+    units = tmp_path / "units"
+    monkeypatch.setenv("NW_SYSTEMD_USER_DIR", str(units))
+    return units
+
+
+def the_unit(units: Path) -> Path:
+    (unit,) = units.glob("nw-idle-samples-*.service")
+    assert os.readlink(units / "default.target.wants" / unit.name) == f"../{unit.name}"
+    return unit
+
+
+def boot(unit: Path) -> subprocess.Popen:
+    """What the user manager does: the `ExecStart` words, in `WorkingDirectory`, with only the
+    `Environment=` values added to a minimal environment."""
+    env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin"}
+    words = {}
+    for line in unit.read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key == "Environment":
+            (pair,) = shlex.split(value)
+            env.update([pair.replace("%%", "%").split("=", 1)])
+        else:
+            words[key] = value
+    argv = [w.replace("%%", "%") for w in shlex.split(words["ExecStart"])]
+    return subprocess.Popen(argv, env=env, cwd=words["WorkingDirectory"],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+
+
+@pytest.mark.parametrize("path", ["submit", "gate-job"])
+def test_a_job_on_a_lingering_worker_leaves_the_boot_unit(tmp_path, fake, samplers, lingering,
+                                                          path):
+    if path == "submit":
+        w, r, _ = remote_gates_run(tmp_path, [_gate("ok", "true")])
+    else:
+        w = _world(tmp_path)
+        r = Remote(w)
+        gate_job(tmp_path, w, r, "J-1")
+    unit = the_unit(lingering)
+    text = unit.read_text()
+    assert f'Environment="NW_DATA_DIR={r.wdata}"\n' in text
+    assert f'Environment="NW_CONFIG_DIR={r.wcfgdir}"\n' in text
+    first = unit.stat().st_ino
+    gate_job(tmp_path, w, r, "J-2")
+    assert the_unit(lingering).stat().st_ino == first
+
+
+def test_the_boot_unit_is_itself_the_sampler_and_its_rows_reach_the_coordinator(
+        tmp_path, fake, samplers, lingering):
+    w, r, _ = remote_gates_run(tmp_path, [_gate("ok", "true")])
+    unit = the_unit(lingering)
+    end(one_sampler(r.wcfg, samplers), samplers)            # the box restarts
+    host = WS.host_name()
+    box, kept = MH.named_path(r.wcfg, host), MH.named_path(w.cfg, "box")
+    newest = dt.datetime.fromisoformat(MH.read(w.cfg, kept)[-1]["at"])
+    (S.agentic_dir(r.wcfg) / f"machine-state-{host}.json").unlink()     # a row is due at once
+    assert until(lambda: dt.datetime.now().astimezone().replace(microsecond=0) > newest)
+    count = len(MH.read(r.wcfg, box))
+    started = boot(unit)
+    try:
+        assert one_sampler(r.wcfg, samplers) == started.pid     # it holds the lock and stays
+        assert until(lambda: len(MH.read(r.wcfg, box)) == count + 1)
+        second = boot(unit)                                     # one runs already
+        assert second.wait(60) == 0
+        assert samplers() == [started.pid] and started.poll() is None
+        taken = MH.read(r.wcfg, box)[-1]["at"]
+        project = {"project": "demo", "base": "main", "gates": [_gate("ok", "true")]}
+        assert RG.run("box", project, w.state, w.cfg, 2, "test").run is not None
+        assert [x["at"] for x in MH.read(w.cfg, kept)].count(taken) == 1
+    finally:
+        started.kill()
+        started.wait(60)
+    assert until(lambda: samplers() == [])
+    WS.lock_path(r.wcfg, host).unlink()                         # a host without its lock file
+    without = boot(unit)
+    assert without.wait(60) == 0 and samplers() == []
+
+
+@pytest.mark.parametrize("how", ["done", "stuck"])
+def test_idle_off_removes_the_workers_boot_unit(tmp_path, fake, samplers, lingering, how):
+    w, r, _ = remote_gates_run(tmp_path, [_gate("ok", "true")])
+    unit = the_unit(lingering)
+    link = lingering / "default.target.wants" / unit.name
+    if how == "stuck":
+        unit.unlink()
+        unit.mkdir()                                        # cannot be unlinked
+    said = WK.idle_off(w.cfg, r.record())
+    assert not os.path.lexists(link)
+    if how == "stuck":
+        assert said.startswith("exit 1:") and "could not end idle sampling" in said
+    else:
+        assert said is None and not os.path.lexists(unit)

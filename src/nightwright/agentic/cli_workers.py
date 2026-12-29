@@ -598,8 +598,9 @@ def workers_rm(cfg, name):
     if failed:
         _say(f"{name}: warning: could not end its idle sampling ({failed}); the box may go on "
              "sampling itself. On it, remove the `nightwright idle samples` line with "
-             "`crontab -e` and the `machine-sampler-*.lock` file in the data directory's "
-             "`agentic/`.", "yellow")
+             "`crontab -e`, the `nw-idle-samples-*.service` file and its "
+             "`default.target.wants/` link under `~/.config/systemd/user/`, and the "
+             "`machine-sampler-*.lock` file in the data directory's `agentic/`.", "yellow")
 
 
 def _workers_config_record(cfg, name):
