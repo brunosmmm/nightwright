@@ -47,7 +47,7 @@ A new module builds an append-only log, `system-timeline.jsonl`, from the runner
 and the usage limit record, and samples the machine states, slot counts, disk and memory that nothing records.
 The runner updates it after each tick; the reader updates it from the journals before reading. The first
 update fills in the past. One report function joins the periods with campaign waits, and
-`nw system timeline [--since --until --json]` prints it. System periods are shown to every session; the
+`nw system timeline [--since --until --project --all-projects --json]` prints it. System periods are shown to every session; the
 per-item waiting rows follow the session's project scope.
 
 ```nw-picture
@@ -57,7 +57,7 @@ pictures:
     title: nw keeps one timeline of the system and joins waiting to it
     inside: History
     parts:
-      - {name: Queue}
+      - {name: Queue, mark: changed, says: Updates the timeline after each tick, file: queue.py}
       - {name: Command line and terminal app, mark: changed, says: Adds nw system timeline}
       - {name: System timeline, mark: new, says: Keeps periods of system state, file: system_timeline.py}
       - {name: Journals, says: "Runner, red-main and usage limit records"}
@@ -79,11 +79,15 @@ appended open and appended again when it ends. Writes are under `system-timeline
 | field | meaning |
 |---|---|
 | `schema` | `nw.system.v1` |
-| `id` | kind, subject and start; the same fact read twice gives the same id |
+| `id` | the same fact read twice gives the same id. A `backend limited` period uses the usage limit record's own `id` (its `start` may move earlier); a `main` period uses project and episode; other records use kind, what, subject and start |
 | `kind`, `what` | see the table below |
 | `start`, `end` | `end` null while open; a change has `end = start` |
 | `why` | short text: a stop reason, limit kind, red sha, changed keys |
-| `machine`, `backend`, `project` | whichever applies, else null |
+| `machine`, `backend`, `project` | whichever applies, else null; `machine` is `local` for the runner's own host |
+| `held` | `main` only: true when merges are held, else false; null for other kinds |
+| `in_use`, `limit` | `slots` only, else null |
+| `pool` | `slots` only: `campaign` or `gate`, else null |
+| `scope` | `settings` only: `user` or `project:NAME` (which also fills `project`), else null |
 | `refs` | work item ids the source names; nothing else of an item is copied |
 | `source` | `journal`, `events`, `usage_limits` or `sample` |
 
@@ -94,8 +98,12 @@ appended open and appended again when it ends. Writes are under `system-timeline
 | `main` | `failing` (with `held`: merges are held) | `red_main` to `red_main_cleared` of one episode; `held` is the `red_main.hold_merges` setting when written |
 | `settings` | `changed`, `invalid` | `config_reloaded` (scope and key names, no values) and `config_load_failed`; both are changes |
 | `machine` | `up`, `down`, `draining`, `updating`, `off` | sample of the worker registry |
-| `slots` | `free`, `full` (with `in_use`, `limit`; subject `campaign` or `gate` and the machine) | sample |
+| `slots` | `free`, `full` | sample |
 | `resource` | `low_disk`, `low_memory` (per machine) | sample |
+
+The subject of a record, for its `id` and for telling periods apart: `runner` has none; `backend` is the
+`backend`; `main` the `project`; `settings` the `scope`; `machine` and `resource` the `machine`; `slots` the
+`pool` and the `machine`.
 
 ### Sampling
 
@@ -114,6 +122,10 @@ subprocess, no process scan, no connection to a worker.
   `info.capacity` for a worker (the Slurm numbers on a Slurm server, SPEC-0514).
 - A low state ends only when the value is 25 percent above its threshold, so it does not flap.
 - A value that cannot be read opens and closes nothing.
+- A worker's cached `info` is refreshed only by some `nw workers` commands, not by the tick. One whose
+  `info_at` is older than 15 minutes is stale: it opens no `low_disk` or `low_memory` period, and an open one
+  ends at `info_at` plus 15 minutes, since the state after that is unknown. So a worker's low disk or memory
+  is recorded only while something refreshes its `info`.
 - When the journal shows the runner stopped (or restarted silently), every open sampled period ends at that
   time: the state while no runner watched is unknown.
 
@@ -124,9 +136,11 @@ subprocess, no process scan, no connection to a worker.
 appends only records that are new or differ. The first call, with no offsets, fills in the past; reading again
 after a restart from 0 adds nothing twice.
 
-Past runner, limit, main and settings periods are filled in. Past `updating` periods come from the
-`worker_update_*` journal rows older than the first sample. Past slot counts, other machine states and low
-disk or memory were never recorded and are absent.
+Past runner, limit, main and settings periods are filled in. Past `updating` periods (source `journal`) come
+from the journal rows older than the first sample: `worker_update_started` opens one for its worker unless one
+is open, and the same worker's next `worker_updated`, `worker_update_failed` or `worker_update_timeout` ends
+it, as does a runner stop. `worker_update_busy` does not end it: the worker stays draining and the update is
+retried. Past slot counts, other machine states and low disk or memory were never recorded and are absent.
 
 `queue.run()` calls `sync` with a sample after each tick, beside the SPEC-0874 checks, also while draining. An
 error is journalled as `system_timeline_failed` and tried again next tick; it never fails the tick.
@@ -150,7 +164,9 @@ takes the segments of every campaign alive in the window from `waits` (a new pub
 - `periods`: the records overlapping the window, each with `waiting_h` (all item waiting inside the period and
   window) and `cost_h` (the part whose cause the period explains, else null).
 - `causes`: the window's waiting hours by cause, all projects.
-- `items`: `{campaign, project, cause, detail, hours}` for the campaigns of the caller's scope.
+- `items`: `{campaign, project, cause, detail, hours}` for the campaigns of `scope` (a `cli_scope.Scope`;
+  one with no project means all; None, no resolved scope, means no items).
+- `note`: why `items` is empty for want of a scope, else null.
 - `gaps`: what could not be read.
 
 | period | waits counted in `cost_h` |
@@ -158,20 +174,24 @@ takes the segments of every campaign alive in the window from `waits` (a new pub
 | `backend limited` (not one model) | `usage_limit` with that backend |
 | `runner draining`, `runner stopped` | `runner_restart`; `other` with `runner_not_running` |
 | `main failing` | `merge_held` with `red_base`, of that project |
-| `slots full`, campaign | `campaign_slot` |
-| `slots full`, gate; `machine` not `up` | `gate_slot` |
+| `slots full`, `pool` `campaign` | `campaign_slot` |
+| `slots full`, `pool` `gate`; `machine` not `up` | `gate_slot` |
 
 Periods can overlap, so their `cost_h` values are not added up; `causes` is the total.
 
 ### Command
 
-`nw system timeline [--since T] [--until T] [--json]` (`T` as `waits.parse_when` reads it). It runs `sync`
+`nw system timeline [--since T] [--until T] [--project NAME | --all-projects] [--json]` (`T` as
+`waits.parse_when` reads it). It runs `sync`
 without a sample, then `report`. Text output lists the periods by start (without `slots free` and `runner up`
 rows) with end, what, subject, why and cost, then the causes and the items. `--json` holds everything.
 
-Periods belong to no project, so every session reads them, also one without a project. `items` follows
-`cli_scope` (SPEC-0863): a session's own project, all for the conductor and non-agent callers, none when no
-scope can be resolved. The command never fails for want of a scope.
+Periods belong to no project, so every session reads them, also one without a project; the two options
+change only `items`. `items` follows `cli_scope.resolve` (SPEC-0863) as `nw queue events` does: a caller in a
+registered project's checkout gets that project's items unless it passes `--all-projects` (conductor and
+non-agent callers only); a non-agent outside any project gets all. When no scope can be resolved and neither
+option was passed, `items` is empty and a note says why; the command still succeeds. A refused option is an
+error.
 
 ### Map changes
 
@@ -193,18 +213,22 @@ scope can be resolved. The command never fails for want of a scope.
 
 - [ ] A runner journal with start, drain, stop, crash and a silent restart yields `up`, `draining` and
   `stopped` periods with start, end and why.
-- [ ] A usage limit record yields one `backend limited` period that follows later changes of the record; a
-  red-main episode yields one `main failing` period with `held`; config rows yield `settings` changes.
+- [ ] A usage limit record yields one `backend limited` period that follows later changes of the record (a
+  record whose start moves earlier still yields one period); a red-main episode yields one `main failing` period with `held`; config rows yield `settings` changes.
 - [ ] Samples yield machine `up`, `down`, `draining`, `updating` and `off`, slot records with `in_use` and
   `limit`, and low disk and memory periods with hysteresis; an unchanged sample appends nothing, two samples
-  within 30 seconds count once, and a sample starts no subprocess.
+  within 30 seconds count once, a stale worker `info` opens no low period and ends an open one, and a sample
+  starts no subprocess.
 - [ ] A runner stop ends the open sampled periods, and a dead runner shows as `stopped` when read.
 - [ ] The first update fills in the past, a second appends nothing, a re-read from the start adds no
-  duplicate, and a later update parses only the new journal lines.
+  duplicate, and a later update parses only the new journal lines. The filled past includes a past
+  `updating` period ended by `worker_updated`.
 - [ ] An oversized log is compacted under the stated limits and keeps every open period.
 - [ ] The report gives each period `waiting_h` and `cost_h` by the table, and the causes of the window.
-- [ ] `nw system timeline` takes `--since`, `--until` and `--json`; a session scoped to one project, or to
-  none, gets all periods and only its own project's items.
+- [ ] `nw system timeline` takes `--since`, `--until`, `--project`, `--all-projects` and `--json`. Every
+  session gets all periods. `items` follows `cli_scope.resolve`: a project checkout gets its own project's
+  items, `--all-projects` gives a conductor or non-agent caller all of them, a refused option is an error, and
+  with no resolvable scope and neither option `items` is empty with a note.
 - [ ] The runner updates the timeline after each tick, and a failing update does not fail the tick.
 - [ ] The map holds the new part and record.
 
@@ -214,7 +238,8 @@ scope can be resolved. The command never fails for want of a scope.
   - `tests/test_system_timeline.py` (new, `pytestmark = pytest.mark.fast`), with fixture journals, registry and
     campaigns in a temporary data dir: each source's periods; sampling, hysteresis, the 30 second limit and no
     subprocess; runner stop and dead runner; backfill, idempotence and reading only new lines; compaction; the
-    join and its cost table; the command's options and project scope; the runner call and its failure.
+    join and its cost table; a limit record whose start moves earlier; a stale worker `info`; a past `updating`
+    period ended by `worker_updated`; the command's options and project scope; the runner call and its failure.
   - `tests/test_system_map.py`: the pinned list of records holds `System period`.
   - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none.
