@@ -91,8 +91,11 @@ warned once and does not stop the other notifications.
 1. Stop when the setting is 0, the story settings have a problem, there is no `last_seen`, the wait
    has not passed, this `last_seen` was already sent, or `next_look` is in the future.
 2. Collect the `away` period from `last_seen`. Below `min_items` items over all projects, stop.
-3. Call `stories.write` for each project with two or more items. While any of them is being written,
-   stop; a later pass continues.
+3. Call `stories.write` for each project with two or more items that is not in `asked`; when it
+   returns True, add the project to `asked` in `notice.json`. A project is asked for at most once per
+   `last_seen`; a call that returns False without starting (held, spacing, daily limit) is not
+   recorded. While any such story is being written (`stories.running`), stop; a later pass
+   continues.
 4. Make one line per project, in name order, `<Project>: <sentence>`. The sentence is the opening
    of its kept story for this absence. A project with one item uses the item's `now`, else its
    title, as the main-page line does. A project with two or more items and no story gets no line.
@@ -105,9 +108,15 @@ The message: title `nightwright: while you were away`; the lines, at most `ntfy.
 dashboard address (`ntfy.click_base`), tapping opens `#/story/<project>` (URL-encoded) for one line,
 else the main page.
 
-`<data_dir>/story/notice.json` holds `sent_from` (the `last_seen` of the absence sent) and
-`next_look`. `sent_from` is set only after a delivered message. A look that ends at step 2 or 5, or
-a failed send, sets `next_look` 10 minutes later, so items are not collected on every pass.
+`<data_dir>/story/notice.json` holds `sent_from` (the `last_seen` of the absence sent),
+`next_look` and `asked` (the projects asked for in the absence `last_seen`, kept with that time and
+emptied when `last_seen` changes). `sent_from` is set only after a delivered message. A look that
+ends at step 2 or 5, or a failed send, sets `next_look` 10 minutes later, so items are not collected
+on every pass.
+
+A story call that fails or times out stores nothing, so without `asked` the watcher would repeat it
+until the daily limit. With it, such a project gets no line in this absence, and items that finish
+before the send do not have its story written again. Coming back, the page asks as it does today.
 
 ### Guide
 
@@ -140,7 +149,8 @@ needs the `ntfy` channel, that writing the story can cost up to the story's dail
 - [ ] Nothing is sent while a story is being written, when no project has a story, or when a visit
       arrived before the send.
 - [ ] One absence gives at most one delivered message, also across a restart of the watcher; a
-      failed send is tried again no sooner than 10 minutes later; a new absence gives a new one.
+      failed send is tried again no sooner than 10 minutes later; a new absence gives a new one. The
+      watcher has a project's story written at most once per absence, also when that call fails.
 - [ ] A visit after the message serves the same story as the `away` story, with no further call
       when no item was added.
 - [ ] Tapping opens the project's story page for one line, else the main page; without a tailnet
@@ -157,6 +167,9 @@ needs the `ntfy` channel, that writing the story can cost up to the story's dail
     `Watcher.run_pass`. It covers the first seven criteria: the message for several projects and for
     one, each no-send case, a visit between writing and sending, once per absence with a new watcher,
     a failed send, reuse after a visit, both link forms and a raising notice beside a due question.
+    For a failing story call: passes more than 10 minutes apart, also with a new watcher and a newly
+    finished item, make one call in that absence; a new absence asks again. A call that did not
+    start because of a hold is made once the hold ends.
   - `tests/test_stories.py`: `away_from` starts the away period and is kept as `from`; the new
     setting's default and refusal of a bad value.
   - Run: `uv run pytest -q tests/test_story_notice.py tests/test_stories.py
