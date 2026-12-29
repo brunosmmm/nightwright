@@ -306,12 +306,15 @@ def mailbox_follow(cfg, to, as_json, from_start, poll_s, no_code_watch):
 def _reexec(cfg, to, change, as_json) -> None:
     """Start the follower again in this process (same pid and stdout, so the Monitor keeps
     running; the persisted cursor resumes). When that fails, say `code_changed` and return."""
+    from . import events as E
     sys.stdout.flush()
+    reader = f"mailbox:{M.validate_address(cfg, to)}"
     try:
+        # SPEC-0888: says this is the same watch; there is no descriptor to hand over
+        os.environ[E.RESUME_ENV] = f"{reader}:0:0"
         os.execv(sys.executable, [sys.executable, "-P", "-m", "nightwright", *sys.argv[1:]])
     except OSError:
-        from . import events as E
-        reader = f"mailbox:{M.validate_address(cfg, to)}"
+        os.environ.pop(E.RESUME_ENV, None)
         sys.stdout.write(E.code_changed_line(reader, change, as_json=as_json))
         sys.stdout.flush()
 

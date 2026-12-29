@@ -279,11 +279,20 @@ def follow(cfg, addr, *, as_json=True, poll_s=2, out=None, max_events=None, stop
     out = out or sys.stdout
     reader = f"mailbox:{addr}"
     printed = 0
+    # set by a follower that re-executed itself; before any child process: none may inherit it
+    resumed = E._resumed(os.environ.pop(E.RESUME_ENV, ""), reader)[0] is not None
     with E.reader_lock(cfg, reader):
         role = None
         if addr == "conductor":             # SPEC-0888
             from . import conductor_role as CR
-            role = CR.watch(cfg, os.environ)
+            try:
+                role = CR.watch(cfg, os.environ)
+            except CR.Refused:
+                if not resumed:
+                    raise
+                out.write(CR.lost_line(CR.read(cfg), as_json=as_json))  # restarted too late
+                out.flush()
+                return printed
 
         def role_lost() -> bool:
             rec = role.lost() if role is not None else None

@@ -189,7 +189,11 @@ Built as designed, with these details:
 - The guard is attached at import to the commands defined so far, and again when the agentic
   commands are first looked up, so it does not load them at startup (SPEC-0687). `projects config`
   and `hosts check` only read, so they are open.
-- A follower restarted on new code after a takeover prints `role_lost` and exits 0.
+- A follower restarted on new code after a takeover prints `role_lost` and exits 0: the command
+  check lets a restarted conductor follower through, and the follower's own check decides. The
+  mailbox follower now marks its restart for this (`events.RESUME_ENV`).
+- `queue escalate` and `escalations withdraw` are checked as `conductor` when there is no `--from`
+  or `NW_MAILBOX_ADDR`, the actor they then record.
 - A follower of an agent session with no session id, started while the role was free, exits with
   `role_lost` once someone takes it.
 - `conductor_role_taken` is in `cli_scope.NEVER_IN_PROJECT`: it has no project or campaign.
@@ -254,7 +258,7 @@ Built as designed, with these details:
 
 ### Test record (2026-12-29)
 
-Ran `tests/test_conductor_role.py` (39 passed), `tests/test_system_map.py`,
+Ran `tests/test_conductor_role.py` (46 passed), `tests/test_system_map.py`,
 `tests/test_conductor_liveness.py`, `tests/test_conductor_presence.py`,
 `tests/test_conductor_wake.py`, `tests/test_events_follow_reload_e2e.py`,
 `tests/test_agentic_event_scope.py`, `tests/test_agentic_events.py` and the skill, quiet, mailbox,
@@ -272,6 +276,13 @@ After the second gate, fixed: attaching the guard at import loaded every agentic
 `tests/test_speed_caches.py`, `tests/test_cli_startup.py`, `tests/test_conductor_role.py` and the
 other conductor, map and output-guard files: all passed.
 
+After review, fixed: `queue escalate` and `escalations withdraw` were checked as `human` although
+they act as `conductor` by default, and the command check refused a restarted follower before it
+could print `role_lost`. Added tests for both through the command line, for `queue merge --by`, and
+for two follower and take edge cases. Then ran `tests/test_conductor_role.py`, the Test plan's
+files, `tests/test_steward_watch.py`, `tests/test_speed_caches.py`, `tests/test_cli_startup.py` and
+`tests/test_rich_output_guard.py`: all passed.
+
 Names below are in `tests/test_conductor_role.py` unless another file is given.
 
 - AC1: `test_take_numbers_upward_also_after_the_file_is_removed`,
@@ -280,13 +291,16 @@ Names below are in `tests/test_conductor_role.py` unless another file is given.
 - AC2: `test_take_without_a_session_id_writes_nothing`
 - AC3: `test_the_old_holders_ack_is_refused_and_names_the_new_one`
 - AC4: `test_the_old_holder_is_refused_queue_writes`
-- AC5: `test_other_sessions_and_stewards`, `test_mailbox_and_event_commands_resolve_the_actor`
+- AC5: `test_other_sessions_and_stewards`, `test_mailbox_and_event_commands_resolve_the_actor`,
+  `test_commands_that_act_as_conductor_by_default`, `test_queue_merge_is_checked_as_its_by`
 - AC6: `test_a_person_is_never_refused`
 - AC7: `test_a_runner_started_by_the_old_holder_is_not_refused`
 - AC8: `test_free_role_behaves_as_before`,
   `test_a_first_follower_claims_the_free_role_once_it_has_the_lock`
 - AC9: `test_the_old_follower_leaves_and_the_new_one_gets_what_was_not_acked`,
-  `test_the_follow_command_exits_0_when_the_role_moves`
+  `test_the_follow_command_exits_0_when_the_role_moves`,
+  `test_a_follower_restarted_after_a_takeover_says_role_lost`,
+  `test_a_restarted_mailbox_follower_says_role_lost`
 - AC10: `test_the_old_follower_leaves_and_the_new_one_gets_what_was_not_acked`,
   `test_a_lost_role_leaves_the_held_digest_to_the_new_holder`
 - AC11: `test_take_reports_the_follower_that_keeps_the_reader_lock`

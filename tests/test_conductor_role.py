@@ -13,8 +13,10 @@ from click.testing import CliRunner
 import nightwright.cli as NW
 from nightwright.agentic import brief as BR
 from nightwright.agentic import cli_conduct as CCD
+from nightwright.agentic import cli_mailbox as CM
 from nightwright.agentic import conductor_cost as CC
 from nightwright.agentic import conductor_role as CR
+from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import lease as L
 from nightwright.agentic import mailbox as M
@@ -192,6 +194,24 @@ def test_only_a_followers_claim_survives_a_failed_session_record(cfg, monkeypatc
         CR.take(cfg, env_of(B))
 
 
+def test_take_names_no_pid_when_the_follower_lets_go_in_time(cfg, session, monkeypatch):
+    session(B)
+    lock = E.reader_lock(cfg, "conductor")
+    lock.__enter__()
+    held = [lock]
+    monkeypatch.setattr(CR.time, "sleep",
+                        lambda s: held and held.pop().__exit__(None, None, None))
+    res = run("queue", "conductor-take")
+    assert res.exit_code == 0 and "number 1" in res.output and "stop pid" not in res.output
+    assert not held
+
+
+def test_a_follower_without_a_session_id_leaves_once_the_role_is_taken(cfg, session):
+    session(None, NW_CAMPAIGN="x")
+    seen = follow(cfg, hooks=[lambda: take(cfg, B), lambda: None])
+    assert seen[-1]["type"] == "role_lost" and seen[-1]["session_id"] == B
+
+
 def test_a_first_claim_never_takes_a_held_role(cfg):
     take(cfg, A)                                # taken between the command's check and the lock
     with pytest.raises(CR.Refused, match="held by session aaaaaaaa"):
@@ -340,6 +360,34 @@ assert wraps(projects_group.commands["init"]) == 1 and wraps(config) == 0
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
+def test_commands_that_act_as_conductor_by_default(cfg, session):
+    campaign(cfg)
+    take(cfg, A)
+    session(C)
+    escalate = ("queue", "escalate", CID, "--question", "which way?", "--yes")
+    before = snapshot(cfg)
+    assert refused(run(*escalate))
+    assert snapshot(cfg) == before and not ESC.open_live(cfg)
+    assert not M.read_inbox(cfg, "human")
+    res = run(*escalate, "--from", "human")
+    assert res.exit_code == 0, res.output
+    [rec] = ESC.open_live(cfg)
+    withdraw = ("escalations", "withdraw", rec["id"], "--reason", "settled", "--yes")
+    assert refused(run(*withdraw))
+    assert [e["id"] for e in ESC.open_live(cfg)] == [rec["id"]]
+    res = run(*withdraw, "--from", "human")
+    assert res.exit_code == 0, res.output
+    assert not ESC.open_live(cfg)
+
+
+def test_queue_merge_is_checked_as_its_by(cfg, session):
+    """`queue merge --by` arrives as `requested_by`."""
+    take(cfg, A)
+    session(C)
+    assert refused(run("queue", "merge", "some-branch", "--by", "conductor", "--yes"))
+    assert S.list_campaigns(cfg) == []
+
+
 # ---- followers ------------------------------------------------------------------------------
 
 def test_a_first_follower_claims_the_free_role_once_it_has_the_lock(cfg, session):
@@ -433,15 +481,61 @@ def test_a_persons_follower_never_loses_the_role(cfg, session):
     assert [e["type"] for e in seen] == [CR.EVENT]
 
 
-def test_a_follower_restarted_after_a_takeover_says_role_lost(cfg, session):
+def test_a_follower_restarted_after_a_takeover_says_role_lost(cfg, session, monkeypatch):
+    """Through the command line, as `os.execv` starts it: the command check must let it pass."""
+    take(cfg, A)
+    ids = add_events(cfg)
     take(cfg, B)
     session(A)
+    monkeypatch.setattr(CCD, "_herdr_supervisor", lambda cfg: None)
     d = E.cursors_dir(cfg)
     d.mkdir(parents=True, exist_ok=True)
     fd = os.open(d / "conductor.lock", os.O_RDWR | os.O_CREAT, 0o644)
-    os.environ[E.RESUME_ENV] = f"conductor:{fd}:0"
-    assert [e["type"] for e in follow(cfg)] == ["role_lost"]
+    args = ("queue", "events", "--follow", "--for", "conductor", "--ack", str(ids[-1]),
+            "--no-code-watch")
+    monkeypatch.setenv(E.RESUME_ENV, f"conductor:{fd}:0")
+    res = run(*args)
+    assert res.exit_code == 0, res.output
+    assert [json.loads(x)["type"] for x in res.output.splitlines()] == ["role_lost"]
+    assert E.cursor_get(cfg, "conductor") == 0
     assert E.reader_holder(cfg, "conductor") is None
+    assert refused(run(*args))                  # not a restart: the command check refuses
+    monkeypatch.setenv(E.RESUME_ENV, "steward:Demo:5:0")        # another reader's restart
+    assert refused(run(*args))
+
+
+def test_a_restarted_mailbox_follower_says_role_lost(cfg, session, monkeypatch):
+    take(cfg, A)
+    take(cfg, B)
+    M.send(cfg, to="conductor", frm="human", text="for B", kind="info")
+    session(A)
+    args = ("mailbox", "follow", "--to", "conductor", "--no-code-watch")
+    monkeypatch.setenv(E.RESUME_ENV, "mailbox:conductor:0:0")
+    res = run(*args)
+    assert res.exit_code == 0, res.output
+    assert [json.loads(x)["type"] for x in res.output.splitlines()] == ["role_lost"]
+    assert E.cursor_get(cfg, "mailbox:conductor") == 0
+    assert E.RESUME_ENV not in os.environ       # no child inherits it
+    assert E.reader_holder(cfg, "mailbox:conductor") is None
+    assert refused(run(*args))
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_mailbox_follower_marks_its_restart(cfg, monkeypatch, capsys, fails):
+    seen = []
+
+    def execv(exe, argv):
+        seen.append(os.environ.get(E.RESUME_ENV))
+        if fails:
+            raise OSError("no exec")
+
+    monkeypatch.setattr(CM.os, "execv", execv)
+    monkeypatch.setenv(E.RESUME_ENV, "")        # restored afterwards
+    CM._reexec(cfg, "conductor", {"from_sha": "a" * 40, "to_sha": "b" * 40, "paths": [],
+                                  "skills_changed": []}, True)
+    assert seen == ["mailbox:conductor:0:0"]
+    assert (E.RESUME_ENV in os.environ) is not fails
+    assert ("code_changed" in capsys.readouterr().out) is fails
 
 
 @pytest.mark.parametrize("text", [False, True])

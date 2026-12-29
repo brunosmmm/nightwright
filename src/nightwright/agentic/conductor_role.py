@@ -321,16 +321,34 @@ def leaves(group, prefix=(), *, loaded_only=False):
             yield " ".join(path), cmd
 
 
+# without `--from` or `NW_MAILBOX_ADDR` these act as `conductor`, below the command line
+_CONDUCTOR_BY_DEFAULT = frozenset(("queue escalate", "escalations withdraw"))
+
+
+def _restarted_follower(env, reader: str) -> bool:
+    """A follower that re-executed itself (SPEC-0881): its own `watch` decides, so that one that
+    lost the role says `role_lost` and exits 0."""
+    from .events import RESUME_ENV, _resumed
+    return _resumed(env.get(RESUME_ENV, ""), reader)[0] is not None
+
+
 def _acting_as(path: str, params: dict, env) -> str | None:
     """The actor or reader a guarded command resolves to; None when this call is not checked."""
-    default = env.get("NW_MAILBOX_ADDR") or "human"
+    default = env.get("NW_MAILBOX_ADDR") or (
+        "conductor" if path in _CONDUCTOR_BY_DEFAULT else "human")
     if path == "queue events":
+        if (params.get("do_follow") and params.get("reader") == "conductor"
+                and _restarted_follower(env, "conductor")):
+            return None
         if params.get("check_restart") or not (
                 params.get("ack") is not None or (params.get("do_follow") and params.get("reader"))):
             return None
         return params.get("reader") or default
     if path == "mailbox follow":
-        return params.get("to")
+        to = params.get("to")
+        if (to or "").strip() == "conductor" and _restarted_follower(env, "mailbox:conductor"):
+            return None
+        return to
     if path == "queue run":
         from .lease import HANDOVER_ENV
         if env.get(HANDOVER_ENV):           # the running runner re-executing itself
