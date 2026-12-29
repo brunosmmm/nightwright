@@ -2,9 +2,10 @@
 id: SPEC-0884
 title: "Measure what agents and tests use on each machine, without slowing it"
 short_title: "Measure what agents and tests use"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2153
 parent: SPEC-0865
 kind: feature
