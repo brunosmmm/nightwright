@@ -1,6 +1,7 @@
 """SPEC-0829: settings, idle clock, candidates, ranking, limits, proofs, cache, spend, hides and
 the check's argv."""
 import datetime as dt
+import os
 
 import pytest
 
@@ -285,6 +286,19 @@ def test_unreadable_store_is_never_overwritten(tmp_path):
         S.unhide(cfg, "IDEA-1")
     assert S.on_tick(cfg, type("P", (), {"runner_since": "x"})()) is None
     assert S.store_path(cfg).read_text() == "{nope"
+
+
+def test_the_check_thread_frees_the_lock_while_a_duplicate_of_it_is_open(tmp_path, monkeypatch):
+    cfg = {"data_dir": str(tmp_path)}
+    monkeypatch.setattr(S, "check_next", lambda cfg: None)
+    lock = M.acquire(cfg, S.CALL_LOCK)
+    dup = os.dup(lock)                                  # as a forked child has until its exec
+    try:
+        S._background(cfg, lock)
+        with M.flock(cfg, S.CALL_LOCK, wait=False) as held:
+            assert held
+    finally:
+        os.close(dup)
 
 
 def test_hide_never_and_unhide(tmp_path):

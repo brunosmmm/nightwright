@@ -1,6 +1,7 @@
 """SPEC-0757: `nw queue order scout` and the runner tick's call, on real campaigns with a fake
 runner."""
 import json
+import os
 import threading
 from types import SimpleNamespace
 
@@ -333,6 +334,53 @@ def test_tick_chains_a_partial_answer_to_a_second_call(env, monkeypatch, pool):
     assert [c["status"] for c in calls(env)] == ["ok", "ok"]
     assert len(SC.answers(env.cfg)[0]) == 2 and len(SC.answers(env.cfg)[1]) == 1
     assert free and free[0]          # a tick refreshing on the first answer can call at once
+
+
+@pytest.fixture
+def forked(monkeypatch):
+    """A duplicate of every call lock the scout takes stays open, as a forked child's does."""
+    dups, acquire = [], SC._acquire
+
+    def duplicating(*a, **kw):
+        fd = acquire(*a, **kw)
+        if fd is not None:
+            dups.append(os.dup(fd))
+        return fd
+
+    monkeypatch.setattr(SC, "_acquire", duplicating)
+    yield dups
+    for fd in dups:
+        os.close(fd)
+
+
+def lock_is_free(cfg):
+    with SC._flock(cfg, SC.CALL_LOCK, wait=False) as held:
+        return held
+
+
+def test_a_ticks_call_frees_the_lock_while_a_duplicate_of_it_is_open(env, monkeypatch, pool,
+                                                                     forked):
+    env.cfg["agentic"]["ordering"] = {"scout": {"auto": True}}
+    rescript(env, answer(env))
+    free = []                        # the call lock, as the stored answer becomes visible
+    save = SC._save
+
+    def saving(cfg, doc):
+        if doc["files"]:
+            free.append(lock_is_free(cfg))
+        save(cfg, doc)
+
+    monkeypatch.setattr(SC, "_save", saving)
+    tick(env, pool)
+    for thread in scout_threads():
+        waits.join(thread)
+    assert forked and free == [True]
+
+
+def test_a_start_that_makes_no_call_frees_the_lock_while_a_duplicate_of_it_is_open(env, forked):
+    env.cfg["agentic"]["ordering"] = {"scout": {"auto": True, "daily_usd": 0}}
+    assert SC.start(env.cfg, {}) is None
+    assert len(forked) == 1 and lock_is_free(env.cfg)
 
 
 def test_tick_does_not_retry_a_failed_call_on_unchanged_facts(env, monkeypatch, pool):

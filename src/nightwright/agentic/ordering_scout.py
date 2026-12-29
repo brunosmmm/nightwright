@@ -455,7 +455,7 @@ def _background(cfg, settings, kind, work, lock: int) -> None:
 
     def release():
         if held:                                        # once: a closed fd number is reused
-            os.close(held.pop())
+            M.release(held.pop())
 
     try:
         call(cfg, settings, kind, work, release=release)
@@ -496,4 +496,4 @@ def start(cfg, facts: dict) -> threading.Thread | None:
         return None
     finally:
         if lock is not None:
-            os.close(lock)
+            M.release(lock)

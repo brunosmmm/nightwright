@@ -2,6 +2,7 @@
 runner; SPEC-0840: the check of a clean-up group and `nw queue suggest cleanup`."""
 import datetime as dt
 import json
+import os
 import shlex
 import threading
 from types import SimpleNamespace
@@ -153,6 +154,32 @@ def test_at_most_one_thread_a_minute(env):
     thread = S.on_tick(env.cfg, POOL)
     waits.join(thread)
     assert S.on_tick(env.cfg, POOL) is None
+
+
+def test_a_thread_that_cannot_start_frees_the_lock_while_a_duplicate_of_it_is_open(
+        env, monkeypatch):
+    make_idle(env.cfg)
+    dups, acquire = [], M.acquire
+
+    def duplicating(cfg, name, wait=True):
+        fd = acquire(cfg, name, wait)
+        if fd is not None and name == S.CALL_LOCK:       # as a forked child has until its exec
+            dups.append(os.dup(fd))
+        return fd
+
+    def unstartable(*a, **kw):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(M, "acquire", duplicating)
+    monkeypatch.setattr(S.threading, "Thread", unstartable)
+    try:
+        assert S.on_tick(env.cfg, POOL) is None
+        assert len(dups) == 1
+        with M.flock(env.cfg, S.CALL_LOCK, wait=False) as held:
+            assert held
+    finally:
+        for fd in dups:
+            os.close(fd)
 
 
 @pytest.mark.parametrize("off", [{"daily_usd": 0}, {"daily_usd": 0.4}, {"model": ""}])

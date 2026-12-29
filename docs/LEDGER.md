@@ -526,7 +526,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0889](./specs/0889-test-fails-across-campaigns-tests-test-order.md) | The order scout's call lock is free as soon as it is released, so its tests stop failing on a held lock | feature | accepted | — | 2026-12-29 |
 
 ## Done
 
@@ -1329,6 +1328,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0882](./specs/0882-a-weekly-limit-s-reset-date-is-not-understood.md) | A weekly limit's reset date is understood | feature | done (pending post-merge: AC9) | — | 2026-12-29 |
 | [SPEC-0883](./specs/0883-a-project-session-is-not-told-when-a-usage-limit.md) | A project session is told when a usage limit starts or ends | feature | done | — | 2026-12-29 |
 | [SPEC-0886](./specs/0886-automatic-ordering-leaves-slots-empty-by-queuing.md) | Automatic ordering does not leave slots empty for shared files alone | feature | done | — | 2026-12-29 |
+| [SPEC-0889](./specs/0889-test-fails-across-campaigns-tests-test-order.md) | The order scout's call lock is free as soon as it is released, so its tests stop failing on a held lock | feature | done | — | 2026-12-29 |
 
 ## Superseded / rejected
 

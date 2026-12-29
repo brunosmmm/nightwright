@@ -828,7 +828,7 @@ def _background(cfg, lock: int) -> None:
     except Exception as e:                      # noqa: BLE001 — never let it cost the runner
         Q.journal(cfg, "suggest_failed", error=f"{type(e).__name__}: {e}")
     finally:
-        os.close(lock)
+        M.release(lock)
 
 
 def _watch(cfg, now: dt.datetime) -> dict:
@@ -882,4 +882,4 @@ def on_tick(cfg, pool, now=None) -> threading.Thread | None:
         return None
     finally:
         if lock is not None:
-            os.close(lock)
+            M.release(lock)

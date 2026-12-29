@@ -2,7 +2,7 @@
 id: SPEC-0889
 title: "The order scout's call lock is free as soon as it is released, so its tests stop failing on a held lock"
 short_title: "Scout call lock is freed on release"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -113,14 +113,14 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] After `metered.release(fd)`, and after leaving `metered.flock`, the lock can be taken again
+- [x] After `metered.release(fd)`, and after leaving `metered.flock`, the lock can be taken again
       while a duplicate of the descriptor is still open.
-- [ ] A scout call started by a tick leaves the call lock free when its answer is stored, while a
+- [x] A scout call started by a tick leaves the call lock free when its answer is stored, while a
       duplicate of the lock's descriptor is still open.
-- [ ] No `os.close` of a descriptor returned by `metered.acquire` remains in `metered.py` (outside
+- [x] No `os.close` of a descriptor returned by `metered.acquire` remains in `metered.py` (outside
       `release` and `acquire`'s own error paths), `ordering_scout.py` or `suggest.py`.
-- [ ] The eleven tests named in IDEA-2203 pass.
-- [ ] The order scout's and the work suggestions' existing tests pass.
+- [x] The eleven tests named in IDEA-2203 pass.
+- [x] The order scout's and the work suggestions' existing tests pass.
 
 ## Test plan
 
@@ -133,6 +133,32 @@ picture: none
 - **Manual verification:** none.
 - **Regression guard:** the existing tests in the files above, and the project's gates pass.
 
+### Test record (2026-12-29)
+
+- With `metered.release` only closing the descriptor, the new tests failed: both cases of the lock
+  test, the tick test (the lock was held when the answer was stored) and the three release-site
+  tests below. The unlock-error test failed too. All pass with the explicit unlock.
+- `uv run pytest -q tests/test_order_scout.py tests/test_order_scout_integration.py
+  tests/test_order_scout_isolation_integration.py tests/test_queue_suggest.py
+  tests/test_queue_suggest_integration.py`: 122 passed, three runs in a row.
+- `python3 tools/test_tiers.py --check` passed. The affected tests and the full suite were left to
+  gating.
+- AC1: `tests/test_order_scout.py::test_a_released_lock_is_free_while_a_duplicate_of_its_descriptor_is_open`;
+  the unlock error path: `::test_release_closes_the_descriptor_when_the_unlock_fails`.
+- AC2: `tests/test_order_scout_integration.py::test_a_ticks_call_frees_the_lock_while_a_duplicate_of_it_is_open`.
+- AC3, one test per release site outside the helper:
+  the tick test above (the scout's thread);
+  `tests/test_order_scout_integration.py::test_a_start_that_makes_no_call_frees_the_lock_while_a_duplicate_of_it_is_open`;
+  `tests/test_queue_suggest.py::test_the_check_thread_frees_the_lock_while_a_duplicate_of_it_is_open`;
+  `tests/test_queue_suggest_integration.py::test_a_thread_that_cannot_start_frees_the_lock_while_a_duplicate_of_it_is_open`.
+- AC4: `tests/test_order_scout_integration.py`, the whole file.
+- AC5: the five files above.
+
+### As shipped
+
+As designed. Besides the two tests of Design §3, tests cover the unlock error path and the other
+release sites (see the test record).
+
 ## Rollout / migration
 
 None: no data or setting changes. A running runner uses the new release once it runs the new code.
@@ -143,11 +169,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -10,8 +10,8 @@ from pathlib import Path
 
 
 def acquire(cfg, name: str, wait: bool = True) -> int | None:
-    """The held lock's fd of `<data_dir>/<name>`; None when not `wait` and it is held. Closing
-    the fd releases the lock."""
+    """The held lock's fd of `<data_dir>/<name>`; None when not `wait` and it is held. Free the
+    lock with `release`."""
     path = Path(cfg["data_dir"]) / name
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
@@ -26,6 +26,15 @@ def acquire(cfg, name: str, wait: bool = True) -> int | None:
     return fd
 
 
+def release(fd: int) -> None:
+    """Unlock, then close. Closing alone leaves the lock held while a child process still has a
+    duplicate of the descriptor (between its fork and its exec)."""
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 @contextmanager
 def flock(cfg, name: str, wait: bool = True):
     """Hold the lock; yields False, without it, when not `wait` and it is held."""
@@ -34,7 +43,7 @@ def flock(cfg, name: str, wait: bool = True):
         yield fd is not None
     finally:
         if fd is not None:
-            os.close(fd)
+            release(fd)
 
 
 def spent(doc: dict, today: str) -> float:

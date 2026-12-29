@@ -1,10 +1,13 @@
 """SPEC-0757: the order scout's settings, what it asks and keeps, what it spends, and the argv of
 its call."""
+import fcntl
 import json
+import os
 import threading
 
 import pytest
 
+from nightwright.agentic import metered as M
 from nightwright.agentic import ordering as O
 from nightwright.agentic import ordering_scout as SC
 from nightwright.agentic import queue as Q
@@ -244,3 +247,43 @@ def test_an_unreadable_cache_is_named_and_not_overwritten(tmp_path):
     with pytest.raises(SC.CacheError):
         SC.call(cfg, dict(SC.DEFAULTS), "fake", SC.prepare(facts(campaign(1)), "P", ["c001"], []))
     assert SC.cache_path(cfg).read_text() == "{"
+
+
+# ---- the call lock ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("how", ["release", "flock"])
+def test_a_released_lock_is_free_while_a_duplicate_of_its_descriptor_is_open(
+        tmp_path, monkeypatch, how):
+    cfg, dups, acquire = {"data_dir": str(tmp_path)}, [], M.acquire
+
+    def duplicating(*a, **kw):                          # as a child has one from fork to exec
+        fd = acquire(*a, **kw)
+        dups.append(os.dup(fd))
+        return fd
+
+    monkeypatch.setattr(M, "acquire", duplicating)
+    try:
+        if how == "release":
+            M.release(M.acquire(cfg, "x.lock"))
+        else:
+            with M.flock(cfg, "x.lock"):
+                pass
+        again = acquire(cfg, "x.lock", wait=False)
+        assert again is not None
+        M.release(again)
+    finally:
+        for fd in dups:
+            os.close(fd)
+
+
+def test_release_closes_the_descriptor_when_the_unlock_fails(tmp_path, monkeypatch):
+    fd = M.acquire({"data_dir": str(tmp_path)}, "x.lock")
+
+    def broken(*a):
+        raise OSError("no unlock")
+
+    monkeypatch.setattr(fcntl, "flock", broken)
+    with pytest.raises(OSError, match="no unlock"):
+        M.release(fd)
+    with pytest.raises(OSError):
+        os.fstat(fd)
