@@ -205,7 +205,7 @@ No migration. Nothing new is stored.
 
 ## Split remainders
 
-- Visits, the main-page line and the story page — build the approved mockup as shown (ESC-0151, option
+- IDEA-2349 — Visits, the main-page line and the story page — build the approved mockup as shown (ESC-0151, option
   1, "build it as shown"; branch `story-mockup`, commit `fe6d9673`, `docs/design/story-page`:
   `template.html`, `mock.js`, `README.md`) on the story routes; the mockup gives layout and wording,
   its data is hand-made. (needs: this)
