@@ -2,9 +2,10 @@
 id: SPEC-0882
 title: "A weekly limit's reset date is understood"
 short_title: "Weekly limit reset date"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2219
 parent: SPEC-0865
 kind: feature
