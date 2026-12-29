@@ -94,7 +94,9 @@ days, so an entry shows no clock time.
 | `nw-asks` | idea with `care.ask` and a date | `nw asks`, the title and the id |
 | `nw-checked` | project and day | `nw checked N ideas; nothing closed or asked` |
 
-- A `nw-closed` entry replaces the `built` or `updated` entry of the same idea on the same day.
+- An idea that has a `built` entry on the day of `care.closed.date` keeps it and gets no
+  `nw-closed` entry (the note under its title still says `Closed by nw`). Otherwise the `nw-closed`
+  entry replaces the `updated` entry of the same idea on that day.
 - `nw-checked` counts the ideas whose last check is that day and that have neither `care.closed` nor
   `care.ask`. It carries `project` and `count`, has `id: "none"`, is not a link and follows the
   chosen project. A later check moves an idea to the later day.
@@ -164,9 +166,9 @@ list the form needs, or whose bound facts changed, is refused with 409 and write
       idea that was only checked shows the date and class of the last check.
 - [ ] An idea that was undone, or closed by a person, shows no "Closed by nw" line and is in neither
       filter.
-- [ ] "What changed lately" holds one line per `nw` close (not a second "built" line that day), one
-      per question with a date, and one counted line per project and day for the other checks; it
-      follows the chosen project.
+- [ ] "What changed lately" holds one line per `nw` close (the `built` line where the idea has one
+      that day, else `closed by nw`), one per question with a date, and one counted line per project
+      and day for the other checks; it follows the chosen project.
 - [ ] `Closed by nw N` and `nw asks N` list exactly the ideas of the closed and asks lists of
       `nw idea care` that the page shows, across tabs, newest first, and can be left as §3 says.
 - [ ] Undo reopens the idea as `nw idea care undo` does, Keep open does what `nw idea care keep`
@@ -184,8 +186,10 @@ list the form needs, or whose bound facts changed, is refused with 409 and write
   `pytestmark = pytest.mark.fast`, on a temporary ideas file and data dir:
   - `care` in rows and details for a verdict close, a writer close, a question, a rule offer, a
     plain check, an undone idea and an unreadable store;
-  - the activity entries, the replaced `built` line, the checked count, the order and the cap; the
-    watermark changes with the store;
+  - the activity entries, the checked count, the order and the cap; a `spec-status` close of a built
+    idea, which keeps its `built` line and gets no `nw-closed` entry that day; a close without a
+    `built` line that day, whose `nw-closed` entry replaces the `updated` one; the watermark changes
+    with the store;
   - each action's plan and apply, the written entry and fields, the audit line, and each refusal.
 - `tests/test_dashboard_page_logic.py` gets cases for the two filters (counts, order, leaving), the
   three note lines, the feed lines, the buttons' preview and confirm across a redraw, and a row
