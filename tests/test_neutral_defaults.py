@@ -34,11 +34,13 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("NW_CONFIG_DIR", str(h / "config"))
     monkeypatch.setenv("NW_DATA_DIR", str(h / "data"))
     monkeypatch.setenv("NW_CACHE_DIR", str(h / "cache"))
+    write_config(h, "")
     return h
 
 
 def write_config(home, text):
-    (home / "config" / "config.yaml").write_text(text)
+    """`text` plus a temporary `specs_dir`, so no spec lookup reaches the live docs/specs."""
+    (home / "config" / "config.yaml").write_text(f"{text}specs_dir: {home / 'specs'}\n")
 
 
 # ---- time zone -------------------------------------------------------------------------------

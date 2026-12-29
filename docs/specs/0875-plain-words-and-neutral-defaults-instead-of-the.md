@@ -5,7 +5,7 @@ short_title: "Plain words and neutral defaults"
 status: done
 owner: user
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 source_idea: IDEA-2069
 parent: SPEC-0844
 kind: feature
@@ -226,6 +226,9 @@ Runs:
 - Manual: headless Chromium in a 390 px frame, stopped conductor, stopped steward and draining
   runner, home page, runner card and another page's header: no sideways scroll, nothing cut off.
 - The affected tests are left to the queue's gates.
+- 2026-12-29: the first gate run failed `tests/test_specs_dir.py` because the new test's config had
+  no `specs_dir`; its configs now name a temporary one. `pytest tests/test_specs_dir.py
+  tests/test_neutral_defaults.py` passed (55) and `tools/test_tiers.py --check` exits 0.
 
 ### As shipped
 
