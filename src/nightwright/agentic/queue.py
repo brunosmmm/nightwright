@@ -2123,7 +2123,8 @@ def after_whys(cfg, state: dict, ref, *, idea_task=None) -> list[str]:
     bare id); [] when it is met. An ordinary wait starts `waiting on <id> (` (the quiet stream
     holds it while the prerequisite has a live campaign); an unknown ref or an abandoned
     prerequisite is a different text, which wakes the conductor. SPEC-0744: an idea also waits for
-    the parts split off its spec, one text each; a spec or campaign id names only that work.
+    the parts split off its spec, one text each; a spec or campaign id names only that work, and so
+    does a wait ordering added for shared files alone (SPEC-0897).
     `idea_task` replaces the org lookup for a caller that already holds the ideas (SPEC-0677)."""
     entry = ref if isinstance(ref, dict) else {
         "ref": str(ref), "kind": "idea" if _IDEA_ID_RE.match(str(ref)) else "spec"}
@@ -2143,8 +2144,9 @@ def after_whys(cfg, state: dict, ref, *, idea_task=None) -> list[str]:
         met, why, at, spec = _idea_itself_met(cfg, state, rid, idea_task=idea_task)
         if not met:
             return [why]
+        from . import ordering as O
         from . import split_parts as SPL
-        return SPL.holds(cfg, state, rid, at, spec) if spec else []
+        return SPL.holds(cfg, state, rid, at, spec) if spec and not O.files_wait(entry) else []
     met, why, _live = _spec_after_met(cfg, state, rid)
     if met:
         return []

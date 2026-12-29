@@ -6,6 +6,7 @@ import pytest
 from nightwright import identity as ID
 from nightwright import org as ORG
 from nightwright import org_write as OW
+from nightwright.agentic import ordering as O
 from nightwright.agentic import queue as Q
 from nightwright.agentic import quiet as QT
 from nightwright.agentic import split_parts as SPL
@@ -244,3 +245,47 @@ def test_the_resolvers_heading_is_the_parsed_tasks(world):
     (head,) = ID.Index(world.cfg).ideas["IDEA-900"]
     assert head.heading == Q._idea_task(world.cfg, "IDEA-900").heading
     assert head.heading == "A heading with [brackets] and more"
+
+
+FILES = "order suggestion 0a1b2c3d4e5f: W and P change the same files: src/a.py"
+
+
+def _by(world, cid, **kw):
+    """Give the campaign's one `after` entry this provenance; its state."""
+    st = S.read_state(world.cfg, cid)
+    entry = {**st["after"][0], "for_human": False, **kw}
+    world.state(cid, st["state"], after=[entry])
+    return S.read_state(world.cfg, cid)
+
+
+@pytest.mark.parametrize("prov, held", [
+    ({"by": "ordering", "why": FILES}, False),
+    ({"by": "ordering", "why": "order suggestion 0a1b2c3d4e5f: W names a.py, which P adds"}, True),
+    ({"by": "steward:P", "why": FILES}, True),
+    ({"by": "ordering", "why": FILES, "for_human": True}, True),
+])
+def test_a_wait_for_shared_files_alone_ends_at_the_merge(world, prov, held):
+    part, _pc = world.idea("The part")
+    a, ac = world.idea("Parent")
+    _w, wc = world.idea("Waiter", a)
+    st = _by(world, wc, **prov)
+    assert world.why(wc)                            # not merged: every wait holds
+    lines = f"## Split remainders\n\n- {part} — The part — the rest\n"
+    unmerged = SPL.waited(world.cfg, st, Q.after_entries(st)[0],
+                          lambda at, kind, ref: ("SPEC-0899", lines, {}) if ref == a else None)
+    assert unmerged == ([a, part] if held else [a])
+    world.state(ac, "MERGED", spec_id=world.spec(a, f"- {part} — The part — the rest"))
+    assert bool(world.why(wc)) is held
+    merged = SPL.waited(world.cfg, st, Q.after_entries(st)[0], lambda *_: None)
+    assert merged == ([part] if held else [])
+
+
+def test_ordering_writes_the_text_that_marks_a_shared_files_wait():
+    facts = {"campaigns": {c: {"id": c, "project": "P", "state": "QUEUED", "order": [n]}
+                           for n, c in enumerate("XY")}}
+    files = {c: ({"a.py"}, set(), set()) for c in "XY"}
+    entry = facts["campaigns"]["Y"]
+    found = [r for _n, r, _o in O._add_wait(facts, entry, {}, files, files)]
+    assert len(found) == 1
+    why = f"order suggestion x: {found[0]['reason']}"
+    assert O.files_wait({"ref": "X", "by": "ordering", "why": why})

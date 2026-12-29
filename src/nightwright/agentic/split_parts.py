@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 import yaml
 
 from .. import specmeta as SM
+from . import ordering as O
 from . import queue as Q
 from . import store
 
@@ -245,7 +246,7 @@ def _waits_for(cfg, part: dict, goals: set) -> bool:
             met, _why, its, spec = Q._idea_itself_met(cfg, at, ref)
             if not met:
                 todo.append((at, to, ref))
-            elif spec:
+            elif spec and not O.files_wait(entry):
                 parts = of_spec(cfg, its, spec)
                 if not ids & parts.family:
                     todo += [(p["at"], p["kind"], p["ref"]) for p in parts.open]
@@ -277,7 +278,7 @@ def waited(cfg, waiter: dict, entry: dict, lines_of) -> list[str]:
     if not Q.after_whys(cfg, waiter, entry):
         return []
     top, kind = entry["ref"], entry.get("kind") or "spec"
-    if kind != "idea":
+    if kind != "idea" or O.files_wait(entry):           # SPEC-0897
         return [top]
     whole, built, seen = Parts(), False, {top}
     todo = [(waiter, "idea", top)]
@@ -324,7 +325,7 @@ def notices(cfg, state: dict) -> list[str]:
     """One line per built idea that `state` waits on and whose spec has parts nobody filed."""
     out = []
     for entry in Q.live_after(cfg, state):
-        if entry["kind"] != "idea":
+        if entry["kind"] != "idea" or O.files_wait(entry):
             continue
         met, _why, at, spec = Q._idea_itself_met(cfg, state, entry["ref"])
         missing = of_spec(cfg, at, spec).unfiled if met and spec else []

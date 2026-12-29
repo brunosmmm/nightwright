@@ -61,6 +61,15 @@ def own_wait(entry: dict) -> bool:
     return entry.get("by") == AUTO_BY and not PV.locked(entry)
 
 
+SAME_FILES = "change the same files: "
+
+
+def files_wait(entry: dict) -> bool:
+    """SPEC-0897: whether the `after` entry is an own wait added for shared files alone. It ends
+    when that work merges and takes in none of its split-off parts."""
+    return own_wait(entry) and SAME_FILES in (entry.get("why") or "")
+
+
 # ---- the prerequisite graph -------------------------------------------------------------------
 
 def _idea(entry: dict) -> str | None:
@@ -471,11 +480,11 @@ def _add_wait(facts, entry, graph, files, prints):
         if parked:
             yield False, _result(
                 "add_wait", entry, ref, shared,
-                f"{cid} and {other_id} (parked) change the same files: {_listed(shared)}"), None
+                f"{cid} and {other_id} (parked) {SAME_FILES}{_listed(shared)}"), None
         else:
             yield False, _result(
                 "add_wait", entry, ref, shared,
-                f"{cid} and {other_id} change the same files: {_listed(shared)}", ref=ref), other
+                f"{cid} and {other_id} {SAME_FILES}{_listed(shared)}", ref=ref), other
 
 
 def _incomplete_prereq(facts, entry, graph):
