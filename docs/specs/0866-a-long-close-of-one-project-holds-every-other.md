@@ -185,7 +185,7 @@ the result, under the checks of step 3. A park raised by the adopting phase has 
 
 ### Test record (2026-12-28)
 
-`tests/test_remote_close_adopt.py` (25 tests) passed.
+`tests/test_remote_close_adopt.py` (28 tests) passed.
 `tests/test_agentic_reexec.py`, `tests/test_remote_gates_detached.py`, `tests/test_agentic_close.py`,
 `tests/test_agentic_close_train.py`, `tests/test_agentic_close_inflight.py` and
 `tests/test_agentic_drain_signal.py` passed (233). `python3 tools/test_tiers.py --check` exits 0.
@@ -201,9 +201,19 @@ The affected tests were left to gating.
   `tests/test_remote_close_adopt.py::test_red_base_that_arose_holds_in_finish`
 - AC6: `tests/test_remote_close_adopt.py::test_writes_left_in_our_worktree_do_not_stop_adoption`,
   `tests/test_remote_close_adopt.py::test_requesters_worktree_is_never_reverted`, `tests/test_remote_close_adopt.py::test_restore_writes_keeps_other_paths`
-- AC7: `tests/test_remote_close_adopt.py::test_adopted_close_heads_its_train`
+- AC7: `tests/test_remote_close_adopt.py::test_adopted_close_heads_its_train`,
+  `tests/test_remote_close_adopt.py::test_adopting_close_does_not_yield_to_an_exclusive_regate`,
+  `tests/test_remote_close_adopt.py::test_adopting_close_is_not_skipped_for_a_held_answer`
 - AC8: `tests/test_remote_close_adopt.py::test_stop_leaves_the_job_adoptable`, `tests/test_remote_close_adopt.py::test_restart_command_does_not_park_it`
 - AC9: `tests/test_remote_close_adopt.py::test_parked_keeps_the_job_and_a_stranded_one_is_cancelled`
+
+### Test record (2026-12-28, review fixes)
+
+`tests/test_remote_close_adopt.py` passed (28). The merge-request test now moves `main` before the
+first close, so it covers the stored `pre_head`. New: the two adoption exemptions (listed under AC7)
+and `tests/test_remote_close_adopt.py::test_park_of_a_followed_close_keeps_the_job_and_merges_nothing`. Each of the four fails when
+the code it covers is removed. The test helper now asserts that the close attached; before, a wait
+that ran out went unnoticed. No production code changed.
 
 ### As shipped
 

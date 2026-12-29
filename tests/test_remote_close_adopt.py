@@ -66,7 +66,7 @@ def runs(b):
 def attach(b):
     """A tick that starts (or adopts) the close, up to its attach to the job."""
     b.env.tick()
-    waits.until(lambda: RG.attached(b.cid) and runs(b) >= 1)
+    assert waits.until(lambda: RG.attached(b.cid) and runs(b) >= 1)
 
 
 def restart(b):
@@ -150,7 +150,7 @@ def test_slot_wait_is_claimed_without_a_submit_then_adoption_waits_again(box):
     cfg = box.env.cfg
     with gate_slots.acquire(cfg, "other", pools=[("box", 1)]):
         box.env.tick()
-        waits.until(lambda: RG.attached(box.cid))
+        assert waits.until(lambda: RG.attached(box.cid))
         restart(box)
         assert submits(box) == 0 and record(box) is None
     attach(box)                                              # the job starts
@@ -158,7 +158,7 @@ def test_slot_wait_is_claimed_without_a_submit_then_adoption_waits_again(box):
     restart(box)
     with gate_slots.acquire(cfg, "other", pools=[("box", 1)]):
         box.env.tick()                                       # the adoption waits for a slot
-        waits.until(lambda: RG.attached(box.cid))
+        assert waits.until(lambda: RG.attached(box.cid))
         restart(box)
         assert job_state(box, job_id) == "detached"
     attach(box)
@@ -184,7 +184,7 @@ def test_changed_base_or_head_cancels_and_gates_anew(box, change, why):
     change(box)
     main = box.env.main_sha()
     box.env.tick()
-    waits.until(lambda: submits(box) == 2 and RG.attached(box.cid))
+    assert waits.until(lambda: submits(box) == 2 and RG.attached(box.cid))
     assert job_state(box, job_id) == "cancelled" and box.env.main_sha() == main
     finish(box)
     assert box.env.state(box.cid) == "MERGED" and why in notes(box)
@@ -316,8 +316,11 @@ def test_requesters_worktree_is_never_reverted(box):
 
 def test_merge_request_keeps_commits_since_request(box, monkeypatch):
     as_merge_request(box, own_worktree=True, head_at_request=box.main)
+    box.env.move_main("other.txt")               # the first close really rebases
+    main = box.env.main_sha()
     attach(box)
     first = record(box)
+    assert first["pre_head"] != first["head"] and first["target_sha"] == main
     restart(box)
     seen = []
     real = CL.finish_close
@@ -429,7 +432,7 @@ def test_coordinator_close_gates_still_hold_the_restart(box):
     Remote(SimpleNamespace(tmp=box.d.parent, cfg=box.env.cfg)).register(enabled=False,
                                                                          info=INFO)
     box.env.tick()
-    waits.until(lambda: runs(box) == 1)
+    assert waits.until(lambda: runs(box) == 1)
     assert not RG.attached(box.cid) and box.env.pool.blocking_tasks()
     assert box.env.pool.try_detach_all() is None
 
@@ -458,3 +461,39 @@ def test_parked_keeps_the_job_and_a_stranded_one_is_cancelled(box, monkeypatch):
     Q._settle_ended_remote_jobs(box.env.cfg, set())
     assert job_state(box, job_id) == "cancelled" and "IMPLEMENTING" in notes(box)
     assert job_state(box, f"{box.cid}-gate-090-a1") in RJ.LIVE
+
+
+def test_adopting_close_does_not_yield_to_an_exclusive_regate(box, monkeypatch):
+    attach(box)
+    restart(box)
+    monkeypatch.setattr(Q, "_exclusive_held", lambda *a, **k: ["waiting-exclusive"])
+    attach(box)                                  # times out if the close is deferred
+    finish(box)
+    assert box.env.state(box.cid) == "MERGED" and submits(box) == 1
+
+
+def test_adopting_close_is_not_skipped_for_a_held_answer(box, monkeypatch):
+    attach(box)
+    restart(box)
+    st = box.env.st(box.cid)
+    st["closing"] = {**(st.get("closing") or {}), "held_for": "same-key"}
+    S.write_state(box.env.cfg, box.cid, st)
+    monkeypatch.setattr(CL, "hold_key", lambda *a, **k: "same-key")
+    monkeypatch.setattr(CL, "close_hold", lambda *a, **k: "red base")
+    assert Q._still_held(box.env.cfg, box.env.st(box.cid), {})
+    attach(box)                                  # times out if the close is skipped
+    assert submits(box) == 1
+
+
+def test_park_of_a_followed_close_keeps_the_job_and_merges_nothing(box, monkeypatch):
+    attach(box)
+    job_id = record(box)["job_id"]
+    r = run_cli(box.env.cfg, monkeypatch, ["queue", "park", box.cid, "--reason", "pause",
+                                           "--yes"])
+    assert r.exit_code == 0, r.output
+    assert box.env.state(box.cid) == "PARKED" and RG.attached(box.cid)
+    assert job_state(box, job_id) in RJ.LIVE
+    finish(box)
+    assert box.env.state(box.cid) == "PARKED" and box.env.main_sha() == box.main
+    assert job_state(box, job_id) == "done"      # its gates ran to the end
+    assert f"cancelled remote job {job_id}" not in notes(box) and submits(box) == 1
