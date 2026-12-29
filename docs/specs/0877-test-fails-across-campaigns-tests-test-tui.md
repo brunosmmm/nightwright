@@ -2,9 +2,10 @@
 id: SPEC-0877
 title: A board load that ends after the terminal app closes paints nothing
 short_title: "No paint after the terminal app closes"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2204
 parent: none
 kind: feature
