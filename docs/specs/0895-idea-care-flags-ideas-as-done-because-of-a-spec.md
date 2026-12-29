@@ -2,9 +2,10 @@
 id: SPEC-0895
 title: Idea care does not take another idea's spec for an idea's own because the number was reused
 short_title: "Idea care: no flags from reused numbers"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 source_idea: IDEA-2246
 parent: SPEC-0651
