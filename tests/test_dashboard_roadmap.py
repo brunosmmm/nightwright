@@ -15,8 +15,10 @@ from nightwright.agentic import queue as Q
 from nightwright.agentic import roadmap_view as RV
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import roadmap as ROAD
+from nightwright.agentic.dashboard import snapshot as SN
 from nightwright.cli import cli
 from test_dashboard_server import Srv
+from waits import WAIT_S
 
 pytestmark = pytest.mark.fast
 
@@ -89,7 +91,15 @@ def test_refused_without_an_identity(s, monkeypatch):
     assert s.srv.roadmap.builds == 0
 
 
-def test_304_and_one_build_until_a_campaign_changes(s):
+@pytest.fixture
+def full_wait(monkeypatch):
+    """A request waits for a due refresh to end: on a busy machine the server's short wait ends
+    first and the previous document (a 304) is served, as designed (SPEC-0659, SPEC-0755)."""
+    monkeypatch.setattr(SN, "PEEK_SOON_S", WAIT_S)
+    monkeypatch.setattr(SN, "PEEK_WAIT_S", WAIT_S)
+
+
+def test_304_and_one_build_until_a_campaign_changes(s, full_wait):
     _, h, body = get(s)
     st, h2, b2 = get(s, headers={"If-None-Match": h["etag"]})
     assert (st, b2, h2["etag"]) == (304, b"", h["etag"])
@@ -101,7 +111,7 @@ def test_304_and_one_build_until_a_campaign_changes(s):
     assert st == 200 and h3["etag"] != h["etag"] and s.srv.roadmap.builds == 2
 
 
-def test_a_spec_file_edit_shows_after_max_stale(s):
+def test_a_spec_file_edit_shows_after_max_stale(s, full_wait):
     _, h, _ = get(s)
     spec = next((Path(s.cfg["specs_dir"])).glob("0930-*.md"))
     spec.write_text(spec.read_text().replace("Roadmap item 930", "Renamed item 930"))
