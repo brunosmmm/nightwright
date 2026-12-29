@@ -2,9 +2,10 @@
 id: SPEC-0980
 title: "The integration job spreads tests evenly and the affected-test selector runs faster"
 short_title: "Faster integration test job"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2115
 parent: none
 kind: feature
