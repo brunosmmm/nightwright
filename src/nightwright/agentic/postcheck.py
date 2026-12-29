@@ -38,6 +38,7 @@ from . import project as P
 from . import runner as R
 from . import runproc as RP
 from . import store
+from . import usage_limits as UL
 
 PERSONA = "postmerge_checker"
 DEFAULTS = {"enabled": False, "attempts": 5, "run_usd": 1.0, "check_usd": 3.0,
@@ -336,6 +337,7 @@ def request(cfg, state, record, settings, run_dir: Path, *, budget: float,
              "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), "NW_PERSONA_RUN": "1",
              **tmp_env(tmp)},
         run_dir=run_dir, tools=TOOLS, setting_sources="", strict_mcp=True,
+        backend=os.environ.get("NW_AGENTIC_RUNNER") or "claude",    # SPEC-0867
         disallowed_tools=PM.DENIED)
 
 
@@ -638,6 +640,7 @@ def harvest(cfg, pool, *, cut: bool = False) -> None:
     unstarted = not launched and (failure is not None or (
         result is not None and cost is None and result.exit_code in (-1, 126, 127)
         and not result.timed_out and not interrupted))
+    UL.note_run(cfg, result, campaign=cid)                      # SPEC-0867
     usage = result is not None and PG.is_usage_exhausted(result)
     if usage:
         PG.note_usage(cfg, result=result, campaign=cid, run=job["run_dir"].name)

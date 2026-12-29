@@ -9,6 +9,7 @@ guarded by `queue_suggestions.lock`. `queue_suggestions_call.lock` is held, with
 whole check."""
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import hashlib
 import json
@@ -34,6 +35,7 @@ from . import runner as R
 from . import store
 from . import suggest_check as C
 from . import suggest_cleanup as CL
+from . import usage_limits as UL
 from .events import temp_pressure
 
 SCHEMA = "nw.queue.suggest.v1"
@@ -741,8 +743,11 @@ def check(cfg, settings: dict, kind: str, cand: dict, base: C.Base, now=None) ->
     stored = {"failed": today}
     if req is not None:
         try:
+            req = dataclasses.replace(                  # SPEC-0867: what `select_runner` runs
+                req, backend=os.environ.get("NW_AGENTIC_RUNNER") or kind)
             result = R.select_runner(cfg, runner=kind).run(req)
             cost = result.cost_usd
+            UL.note_run(cfg, result)
             if result.timed_out or result.is_error or not result.verdict_ok:
                 why = ("timed out" if result.timed_out else "failed" if result.is_error
                        else "returned an answer that does not match the schema")

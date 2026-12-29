@@ -108,9 +108,13 @@ def _failed(cfg, where: str, e: Exception) -> None:
 def _append(cfg, period: dict) -> None:
     path = periods_path(cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    line = (json.dumps(period) + "\n").encode("utf-8")
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
     try:
-        os.write(fd, (json.dumps(period) + "\n").encode("utf-8"))
+        size = os.fstat(fd).st_size
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            line = b"\n" + line            # never glue a record to a torn last line
+        os.write(fd, line)
     finally:
         os.close(fd)
 
@@ -207,26 +211,28 @@ def note_cut(cfg, *, campaign, run, backend: str, kind: str, model: str | None, 
              reset: float | None, until: float, now: float) -> None:
     """Fold one cut run into its backend's period (a run already listed is left alone)."""
     events: list = []
-    with PG._rate_lock(cfg):
-        _backfill_locked(cfg, now)              # before the first line of its own
-        periods = read_periods(cfg)
-        key = {"campaign": campaign, "run": run}
-        if any(key in p.get("cut_runs", []) for p in periods):
-            return
-        period = next((p for p in reversed(periods) if p.get("end") is None
-                       and (p["backend"], p["kind"], p.get("model")) == (backend, kind, model)),
-                      None)
-        if period is not None and at > PG._epoch(period["until"]) + EXTEND_S:
-            _close(cfg, period, now, events)
-            period = None
-        fresh = period is None
-        if fresh:
-            period = _new_period(backend, kind, model, at, "live")
-        _add_cut(period, campaign, run, at, reset, until)
-        _append(cfg, period)
-        if fresh:
-            events.append(_event(period, ended=False))
-    _emit(cfg, events)
+    try:
+        with PG._rate_lock(cfg):
+            _backfill_locked(cfg, now)          # before the first line of its own
+            periods = read_periods(cfg)
+            key = {"campaign": campaign, "run": run}
+            if any(key in p.get("cut_runs", []) for p in periods):
+                return
+            period = next((p for p in reversed(periods) if p.get("end") is None
+                           and (p["backend"], p["kind"], p.get("model")) == (backend, kind, model)),
+                          None)
+            if period is not None and at > PG._epoch(period["until"]) + EXTEND_S:
+                _close(cfg, period, now, events)
+                period = None
+            fresh = period is None
+            if fresh:
+                period = _new_period(backend, kind, model, at, "live")
+            _add_cut(period, campaign, run, at, reset, until)
+            _append(cfg, period)
+            if fresh:
+                events.append(_event(period, ended=False))
+    finally:
+        _emit(cfg, events)                      # what was written, also when a later write fails
 
 
 def note_wall(cfg, result, now: float, until: float, *, campaign=None, run=None) -> None:
@@ -291,32 +297,35 @@ def _note_resume(cfg, backend, model: str, started: float | None, now: float) ->
     if backend is None or started is None or not periods_path(cfg).exists():
         return
     events: list = []
-    with PG._rate_lock(cfg):
-        for period in read_periods(cfg):
-            if not _resumes(period, backend, model, started):
-                continue
-            if period.get("end") is None:
-                _close(cfg, period, now, events, resumed=started)
-                continue
-            period["resumed_at"] = PG._iso(started)     # closed without a run: no second event
-            _set_recovery(cfg, period, started)
-            _append(cfg, period)
-    _emit(cfg, events)
+    try:
+        with PG._rate_lock(cfg):
+            for period in read_periods(cfg):
+                if not _resumes(period, backend, model, started):
+                    continue
+                if period.get("end") is None:
+                    _close(cfg, period, now, events, resumed=started)
+                    continue
+                period["resumed_at"] = PG._iso(started)     # closed without a run: no second event
+                _set_recovery(cfg, period, started)
+                _append(cfg, period)
+    finally:
+        _emit(cfg, events)
 
 
 def tick(cfg, now=None) -> None:
     """Build the past periods when there is no file yet, and close those 30 minutes past `until`.
     Never raises."""
+    events: list = []
     try:
-        now_e, events = PG._now_epoch(now), []
+        now_e = PG._now_epoch(now)
         with PG._rate_lock(cfg):
             _backfill_locked(cfg, now_e)
             for period in read_periods(cfg):
                 if period.get("end") is None and now_e > PG._epoch(period["until"]) + EXTEND_S:
                     _close(cfg, period, now_e, events)
-        _emit(cfg, events)
     except Exception as e:                      # noqa: BLE001 — recording never fails a tick
         _failed(cfg, "tick", e)
+    _emit(cfg, events)                          # the periods already closed
 
 
 # ---- backfill (once) --------------------------------------------------------------------------
@@ -347,7 +356,7 @@ def _old_failures(cfg) -> list[tuple]:
 def _old_waits(cfg) -> list[tuple]:
     """`(start, end)` of the ledgers' `rate_limited` waits."""
     out = []
-    for st in store.list_campaigns(cfg):
+    for st in store.list_campaigns(cfg, include_terminal=True):     # most have finished since
         begun = None
         for ev in store.read_ledger(cfg, st["id"], types=["wait", "transition", "run.start"]):
             at = PG._epoch(ev.get("ts"))

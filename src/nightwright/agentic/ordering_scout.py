@@ -6,6 +6,7 @@ were made from in `<data_dir>/ordering_scout.json`, and the spend per local day 
 held, without waiting, for a whole call. The scout never takes the ordering lock."""
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import hashlib
 import json
@@ -21,6 +22,7 @@ from . import ordering as O
 from . import queue as Q
 from . import runner as R
 from . import store
+from . import usage_limits as UL
 from .gates import tmp_env
 
 PERSONA = "order-scout"
@@ -380,8 +382,11 @@ def call(cfg, settings: dict, kind: str, work: dict, *, today: str | None = None
     try:
         run_id = f"{_today()}-{os.getpid()}-{secrets.token_hex(4)}"
         req = request(cfg, settings, Path(cfg["data_dir"]) / RUNS / run_id, work["prompt"])
+        req = dataclasses.replace(                      # SPEC-0867: what `select_runner` runs
+            req, backend=os.environ.get("NW_AGENTIC_RUNNER") or kind)
         result = R.select_runner(cfg, runner=kind).run(req)
         cost = result.cost_usd
+        UL.note_run(cfg, result)
         if result.timed_out or result.is_error or not result.verdict_ok:
             why = ("timed out" if result.timed_out else "failed" if result.is_error
                    else "returned an answer that does not match the schema")

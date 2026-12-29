@@ -296,7 +296,8 @@ def test_events_once_per_period_with_runs_cut_and_recovery(tmp_path, monkeypatch
     _cut(cfg, "001-implementer")
     _cut(cfg, "002-implementer", at=T0 + 60)
     _campaign(cfg, "SPEC-0901-20261210-bbbb")                   # not cut
-    for by, when, cid in (("conductor", T0 + 300, CID),
+    for by, when, cid in (("conductor", T0 + 300, CID), ("human", T0 + 320, CID),
+                          ("queue", T0 + 330, CID),
                           ("human", T0 + 310, "SPEC-0901-20261210-bbbb"),
                           ("queue", T0 - 300, CID)):
         store.append_event(cfg, cid, "resume", {"to": "IMPLEMENTING", "note": None,
@@ -320,6 +321,7 @@ def test_events_once_per_period_with_runs_cut_and_recovery(tmp_path, monkeypatch
     assert data["start"] == _iso(T0)
     assert [(r["by"], r["what"], r["ts"]) for r in data["recovery"]] == [
         ("runner", "restarted", _iso(T0 + 120)), ("conductor", "resumed", _iso(T0 + 300)),
+        ("human", "resumed", _iso(T0 + 320)), ("runner", "resumed", _iso(T0 + 330)),
         ("runner", "restarted", _iso(T0 + 420)), ("runner", "restarted", _iso(T0 + 500)),
         ("runner", "work_resumed", _iso(T0 + 600))]
     assert UL.read_periods(cfg)[0]["recovery"] == data["recovery"]
@@ -394,6 +396,38 @@ def test_damaged_lines_and_runs_that_say_nothing_are_skipped(tmp_path):
     assert not _journal(cfg)
 
 
+def test_a_record_is_not_glued_to_a_torn_last_line(tmp_path):
+    cfg = _cfg(tmp_path)
+    _cut(cfg, "001-implementer", "You've hit your session limit")
+    with open(UL.periods_path(cfg), "a") as f:
+        f.write('{torn')
+    _cut(cfg, "002-implementer", "You've hit your session limit", at=T0 + 60)
+    assert len(UL.read_periods(cfg)[0]["cut_runs"]) == 2
+
+
+@pytest.mark.parametrize("via", ["tick", "resume", "cut"])
+def test_a_closed_periods_event_is_appended_when_a_later_write_fails(tmp_path, monkeypatch, via):
+    cfg = _cfg(tmp_path)
+    _cut(cfg, "001-implementer", "You've hit your session limit")
+    _cut(cfg, "002-implementer", "You've hit your weekly limit")
+    real, written = UL._append, []
+
+    def second_fails(cfg, period):
+        written.append(period)
+        if len(written) == 2:
+            raise OSError("disk full")
+        real(cfg, period)
+    monkeypatch.setattr(UL, "_append", second_fails)
+    if via == "tick":
+        UL.tick(cfg, now=T0 + 90000)
+    elif via == "resume":
+        _ok(cfg, "003-implementer", T0 + 60)
+    else:           # the stale period is closed, then the new one cannot be written
+        _cut(cfg, "003-implementer", "You've hit your session limit", at=T0 + 90000)
+    assert len(_events(cfg, "usage_limit_ended")) == 1
+    assert "usage_limit_record_failed" in _journal(cfg)
+
+
 def test_a_run_of_no_campaign_and_a_cut_under_a_later_pause(tmp_path):
     cfg = _cfg(tmp_path)
     _cut(cfg, "001-implementer", f"Claude AI usage limit reached|{int(T0) + 7200}")
@@ -421,12 +455,10 @@ def test_concurrent_cuts_share_one_period(tmp_path):
     assert len(_events(cfg, "usage_limit_started")) == 1
 
 
-def test_a_post_merge_check_run_is_recorded_under_its_campaign(tmp_path):
+def _harvest_check(cfg, tmp_path, res):
+    """`postcheck.harvest` of a finished check run whose result is `res`."""
     from concurrent.futures import Future
     from nightwright.agentic import postcheck as PC
-    cfg = _cfg(tmp_path)
-    _campaign(cfg)
-    res = _result(cfg, "001-implementer", FIVE)
     run_dir = tmp_path / "data" / "checks" / "check-7"
     run_dir.mkdir(parents=True)
     (run_dir / "child.json").write_text("{}")
@@ -435,7 +467,84 @@ def test_a_post_merge_check_run_is_recorded_under_its_campaign(tmp_path):
     job = {"future": fut, "cid": CID, "key": "k", "run_dir": run_dir, "budget": 0.5,
            "date": "2026-12-10", "settings": {"check_usd": 5, "attempts": 3, "retry_hours": 1}}
     PC.harvest(cfg, SimpleNamespace(check=job))
+
+
+def test_a_post_merge_check_run_is_recorded_under_its_campaign(tmp_path):
+    cfg = _cfg(tmp_path)
+    _campaign(cfg)
+    _harvest_check(cfg, tmp_path, _result(cfg, "001-implementer", FIVE))
     assert UL.read_periods(cfg)[0]["cut_runs"] == [{"campaign": CID, "run": "check-7"}]
+
+
+def test_a_successful_post_merge_check_resumes(tmp_path):
+    cfg = _cfg(tmp_path)
+    _campaign(cfg)
+    _cut(cfg, "001-implementer")
+    _harvest_check(cfg, tmp_path, _result(cfg, "002-check", started=T0 + 60, is_error=False))
+    assert UL.read_periods(cfg)[0]["resumed_at"] == _iso(T0 + 60)
+
+
+def _stub_backend(monkeypatch):
+    """`select_runner` gives a runner that succeeds and writes the run record as the real ones
+    do; returns the kinds asked for."""
+    kinds = []
+
+    def run(req, **kw):
+        return R.write_run_record(req, R.RunResult(
+            exit_code=0, timed_out=False, interrupted=False, duration_s=1.0, is_error=False,
+            cost_usd=0.0, raw_path=req.run_dir / "result.json"), _iso(T0 + 60))
+
+    def select(cfg, runner=None):
+        kinds.append(runner)
+        return SimpleNamespace(run=run)
+    monkeypatch.delenv("NW_AGENTIC_RUNNER", raising=False)
+    monkeypatch.setattr(R, "select_runner", select)
+    return kinds
+
+
+def _resumed_cursor_run(cfg, kinds, folder):
+    assert kinds == ["cursor"]
+    [record] = (Path(cfg["data_dir"]) / folder).glob("*/run.json")
+    assert json.loads(record.read_text())["backend"] == "cursor"
+    assert UL.read_periods(cfg)[0]["resumed_at"] == _iso(T0 + 60)
+
+
+def test_a_suggestion_check_names_its_backend_and_resumes(tmp_path, monkeypatch):
+    from nightwright.agentic import suggest as S
+    cfg = _cfg(tmp_path)
+    _cut(cfg, "001-implementer", "You're out of usage", backend="cursor")
+    kinds = _stub_backend(monkeypatch)
+    monkeypatch.setattr(S.C, "checkout", lambda cfg, base: tmp_path)
+    monkeypatch.setattr(S.C, "commit_subjects", lambda base: [])
+    monkeypatch.setattr(S.C, "prompt_for", lambda cand, subjects: "p")
+    S.check(cfg, {"model": "haiku", "call_usd": 0.1, "daily_usd": 1.0}, "cursor",
+            {"key": "k", "project": "P", "spec_id": "SPEC-0001"}, None)
+    _resumed_cursor_run(cfg, kinds, S.C.RUNS)
+
+
+def test_an_order_scout_call_names_its_backend_and_resumes(tmp_path, monkeypatch):
+    from nightwright.agentic import ordering_scout as OS
+    cfg = _cfg(tmp_path)
+    _cut(cfg, "001-implementer", "You're out of usage", backend="cursor")
+    kinds = _stub_backend(monkeypatch)
+    OS.call(cfg, dict(OS.DEFAULTS), "cursor",
+            {"project": "P", "estimate": [], "pairs": [], "prompt": "p"})
+    _resumed_cursor_run(cfg, kinds, OS.RUNS)
+
+
+@pytest.mark.parametrize("env,backend", [(None, "claude"), ("cursor", "cursor")])
+def test_a_post_merge_check_request_names_its_backend(tmp_path, monkeypatch, env, backend):
+    from nightwright.agentic import postcheck as PC
+    if env:
+        monkeypatch.setenv("NW_AGENTIC_RUNNER", env)
+    else:
+        monkeypatch.delenv("NW_AGENTIC_RUNNER", raising=False)
+    state = {"id": CID, "repo": {"root": str(tmp_path)}, "spec": {"rel_path": "s.md"},
+             "close": {"merged_sha": "abc"}}
+    req = PC.request(_cfg(tmp_path), state, {"key": "AC1"},
+                     {"model": "m", "timeout_s": 60, "allowed_tools": []}, tmp_path / "run",
+                     budget=1.0, code_sha=None)
+    assert req.backend == backend
 
 
 # ---- the run record ---------------------------------------------------------------------------
@@ -487,9 +596,9 @@ def test_a_built_request_carries_the_spawn_backend(tmp_path, monkeypatch, host):
 
 # ---- backfill ---------------------------------------------------------------------------------
 
-def _campaign(cfg, cid=CID):
+def _campaign(cfg, cid=CID, state="IMPLEMENTING"):
     store.create_campaign(cfg, {"id": cid, "spec_id": "SPEC-0900", "project": "Meta-Tools",
-                                "profile": "balanced", "state": "IMPLEMENTING",
+                                "profile": "balanced", "state": state,
                                 "repo": {"base": "main"}, "cost": {"total_usd": 0.0,
                                                                    "cap_usd": 10.0}})
 
@@ -540,6 +649,51 @@ def test_backfill_builds_the_past_periods_once_without_events(tmp_path):
     UL.tick(cfg, now=T0)
     _ok(cfg, "008-implementer", T0 + 60)                        # no resume of an old period
     assert UL.read_periods(cfg) == [a, b, c]
+
+
+def test_backfill_splits_limits_more_than_30_minutes_past_until(tmp_path):
+    cfg = _cfg(tmp_path)
+    _campaign(cfg)
+    session = "You've hit your session limit"
+    first = T0 - 5 * 3600
+    second = first + PG.USAGE_PAUSE_S + UL.EXTEND_S             # the last moment that extends
+    third = second + PG.USAGE_PAUSE_S + UL.EXTEND_S + 1
+    for run, at in (("001", first), ("002", second), ("003", third)):
+        _failed(cfg, f"{run}-implementer", session, at)
+    UL.tick(cfg, now=T0)
+    a, b = UL.read_periods(cfg)
+    assert [r["run"] for r in a["cut_runs"]] == ["001-implementer", "002-implementer"]
+    assert [r["run"] for r in b["cut_runs"]] == ["003-implementer"]
+    assert (a["start"], a["until"]) == (_iso(first), _iso(second + PG.USAGE_PAUSE_S))
+    assert (b["start"], b["until"]) == (_iso(third), _iso(third + PG.USAGE_PAUSE_S))
+
+
+@pytest.mark.parametrize("state", ["MERGED", "HANDED_OFF", "ABANDONED"])
+def test_backfill_reads_the_waits_of_finished_campaigns(tmp_path, state):
+    cfg = _cfg(tmp_path)
+    _campaign(cfg, state=state)
+    _failed(cfg, "001-implementer", "You're out of usage", T0 - 86400)
+    _wait(cfg, T0 - 86400 + 60)
+    _wait(cfg, T0 - 86400 + 7200, "between_steps")
+    UL.tick(cfg, now=T0)
+    [p] = UL.read_periods(cfg)
+    assert p["until"] == p["end"] == _iso(T0 - 86400 + 7200)
+
+
+def test_a_closed_backfilled_period_lists_the_recovery_a_tick_would_have_seen(tmp_path):
+    cfg = _cfg(tmp_path)
+    _campaign(cfg)
+    at = T0 - 86400
+    _failed(cfg, "001-implementer", "You're out of usage", at)
+    last = at + PG.USAGE_PAUSE_S + UL.EXTEND_S
+    for when in (last, last + 1):
+        store.append_event(cfg, CID, "resume", {"to": "IMPLEMENTING", "note": None,
+                                                "cap_usd": None, "loops_reset": False,
+                                                "ts": _iso(when)}, by="conductor")
+    UL.tick(cfg, now=T0)
+    [p] = UL.read_periods(cfg)
+    assert p["recovery"] == [{"ts": _iso(last), "by": "conductor", "what": "resumed",
+                              "campaign": CID}]
 
 
 def test_a_backfilled_period_still_open_resumes_and_a_timeout_is_no_limit(tmp_path):
