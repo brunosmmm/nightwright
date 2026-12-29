@@ -285,8 +285,8 @@ pictures:
 
 ## Split remainders
 
-- Idle samples after a worker restarts or stays without jobs — samples of a worker box between its restart, or the end of 14 days without a job, and its next job; this needs something on the box that starts without a job. (needs: this)
-- Idle samples of other Slurm nodes — samples, while no nw job runs on them, of Slurm compute nodes other than the host nw reaches over SSH. (needs: this)
+- IDEA-2312 — Idle samples after a worker restarts or stays without jobs — samples of a worker box between its restart, or the end of 14 days without a job, and its next job; this needs something on the box that starts without a job. (needs: this)
+- IDEA-2313 — Idle samples of other Slurm nodes — samples, while no nw job runs on them, of Slurm compute nodes other than the host nw reaches over SSH. (needs: this)
 
 ## Post-merge checks
 
