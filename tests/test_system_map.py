@@ -575,9 +575,10 @@ def test_own_map_loads_and_holds_the_named_parts():
              "Private /tmp", "Run folder"]
     assert set(by_name) == {*main, *outside, *inner, "Dependency cache", "Work suggestions",
                             "Post-merge checks", "Remote git", "System timeline",
-                            "Resource meter"}
+                            "Resource meter", "Idea care"}
     assert by_name["Remote git"]["in"] == "Merging"
     assert by_name["Work suggestions"]["in"] == "Queue"
+    assert by_name["Idea care"]["in"] == "Queue"
     assert by_name["Post-merge checks"]["in"] == "Queue"
     assert by_name["Dependency cache"]["in"] == "Tests"
     assert by_name["System timeline"]["in"] == "History"
@@ -917,12 +918,12 @@ def test_the_repositorys_own_list_of_records():
     assert [r["name"] for r in data["records"]] == [
         "Idea", "Spec", "Queue item", "Question", "Agent run", "Usage limit", "System period",
         "Machine sample", "Step", "Test result", "Past conflicts", "Main check", "Refused sign-in", "Phone subscription", "Phone channel", "Phone answer code",
-        "Event", "Skill load note", "Work suggestion"]
+        "Event", "Skill load note", "Work suggestion", "Idea care note"]
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
     assert {r["name"]: (r["where"], r["fields"]) for r in data["records"]} == {
         "Idea": ("ideas file (org)", ["title and summary", "project, epic", "open questions, log",
-                                      "where it came from"]),
+                                      "where it came from", "what nw did to it"]),
         "Spec":("docs/specs, in the project", ["design", "acceptance criteria", "status"]),
         "Queue item": ("campaign folder", ["state and priority", "branch", "cost so far"]),
         "Question": ("escalations folder", ["options", "answer, and who gave it"]),
@@ -949,8 +950,10 @@ def test_the_repositorys_own_list_of_records():
         "Skill load note": ("one file per session", ["skill", "its text, as a fingerprint",
                                                     "its plugin, if it has one"]),
         "Work suggestion": ("data folder", ["verdict and evidence", "hidden until, and by whom",
-                                            "spend today"])}
+                                            "spend today"]),
+        "Idea care note": ("data folder", ["marks and flags", "offers", "last base seen"])}
     assert data["links"] == [
+        ["Idea care note", "Idea", "is about"],
         ["Idea", "Spec", "becomes"], ["Spec", "Queue item", "is built by"],
         ["Queue item", "Question", "may ask many"], ["Queue item", "Agent run", "has many"],
         ["Queue item", "Step", "has many"], ["Usage limit", "Agent run", "cut"],

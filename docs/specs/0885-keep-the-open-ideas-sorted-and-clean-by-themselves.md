@@ -437,6 +437,8 @@ Built to Design, with these choices and differences:
   ideas; `--decided-by` is free text.
 - `nw idea care` prints through Rich. `care_group` is on the raw-output list of
   `tests/test_rich_output_guard.py` (SPEC-0185) for its `--json` line only.
+- `tests/test_system_map.py` lists the new `Idea care` part, the `Idea care note` record, its link
+  and the `Idea` record's new field, as the Map changes add them.
 - `explore.append_log` also takes the entry itself (`task`), for ideas that share an `:ID:`;
   `explore.close_idea` also takes `trailer`, the two lines of a close at a person's word.
 - Existing tests changed: the close reason now starts `Closed by nw on <date>:`
