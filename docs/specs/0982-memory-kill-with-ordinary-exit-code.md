@@ -2,7 +2,7 @@
 id: SPEC-0982
 title: A gate memory kill counts whatever the gate's exit code
 short_title: "Memory kills behind exit code 1"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -108,18 +108,18 @@ used:
 
 ## Acceptance criteria
 
-- [ ] Under Slurm, a gate that ran alone, exits 1 and had a process killed at the job's limit has `infra: oom`,
+- [x] Under Slurm, a gate that ran alone, exits 1 and had a process killed at the job's limit has `infra: oom`,
       and its log ends with a line that names the limit in MB and the exit code.
-- [ ] A gate that ran beside others and exits 1 while a kill was counted has no `infra`, and its log says the
+- [x] A gate that ran beside others and exits 1 while a kill was counted has no `infra`, and its log says the
       kill cannot be attributed. So does one that nw killed for its timeout.
-- [ ] A kill that did not reach the job's own limit leaves a gate that exits 1 an ordinary failure, and its log
+- [x] A kill that did not reach the job's own limit leaves a gate that exits 1 an ordinary failure, and its log
       says so.
-- [ ] A passing gate's result and log are the same with and without a kill.
-- [ ] A kill in an earlier attempt is not blamed on a later attempt, and a failure reproduced without a kill has
+- [x] A passing gate's result and log are the same with and without a kill.
+- [x] A kill in an earlier attempt is not blamed on a later attempt, and a failure reproduced without a kill has
       no `infra`.
-- [ ] A gate with a local limit that systemd reports as killed for memory has `infra: oom` for any failed exit
+- [x] A gate with a local limit that systemd reports as killed for memory has `infra: oom` for any failed exit
       code, and its log holds the reason.
-- [ ] The queue re-gates once with 1.5 times the memory for such a gate. A second time it goes to triage when
+- [x] The queue re-gates once with 1.5 times the memory for such a gate. A second time it goes to triage when
       failing tests are named, and parks `gate_oom` when none are.
 
 ## Test plan
@@ -132,6 +132,15 @@ used:
   code is then checked against the real cgroup files by running this worktree's `run_gate` inside such a job.
 - **Regression guard:** the affected tests on the worker box.
 
+**Executed 2026-12-29.** The changed test files and `tests/test_remote_worker_metering.py` pass (160 tests).
+`GATEJOB-5790` (512 MB, installed worker build) shows the old result: exit 1, `oom_kills` 1, no `infra`.
+`GATEJOB-5798` ran this change's `run_gate` in a 512 MB job against the real counters: a failure before the
+kill and one after it had no `infra`; the gate whose child was killed (137) and that exited 1 had `infra: oom`
+and the log line "out of memory: the kernel killed a process of this gate at its job's memory limit (512 MB);
+exit code 1"; a gate that passed despite a kill stayed passing with an unchanged log. Parallel gates, a smaller
+limit inside a gate and a local systemd limit were checked with stand-ins only. The affected tests passed on
+the worker (`GATEJOB-5799`).
+
 ## Rollout / migration
 
 Workers classify with their installed build, so they need `nw workers update` after the merge. An older worker
@@ -143,11 +152,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -786,8 +786,9 @@ def decide_gate_infra(state: dict, mem_mb: int | None = None,
     `oom` first: re-gate with `MEM_BOOST` x memory while `oom_retries < OOM_RETRY_MAX`, else
     `Step("triage")` when an OOM-killed gate names failing tests (SPEC-0982: one of them may be an
     ordinary failure, in a suite that causes kills on purpose), else park `gate_oom` naming the
-    gate, the request it outgrew (`mem_mb`, the boosted request) and a suggested value. `slurm_timeout` next: `Step("gate", reason="slurm_timeout")`, which
-    the caller hands to `decide_gate_timeout` (nw's own gate-timeout path). `node_fail` /
+    gate, the request it outgrew (`mem_mb`, the boosted request) and a suggested value.
+    `slurm_timeout` next: `Step("gate", reason="slurm_timeout")`, which the caller hands to
+    `decide_gate_timeout` (nw's own gate-timeout path). `node_fail` /
     `preempted`: re-gate on the worker while `node_fail_regates < NODE_FAIL_REGATE_MAX`, then
     `gate_node_fail_local` (the caller runs the next gate locally)."""
     last = state.get("last_gate") or {}
