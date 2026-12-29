@@ -57,7 +57,7 @@ def counts(cfg, executor: str, slots: int) -> dict:
     """`{agents, tests}`: the persona and gate jobs whose job process runs on this host. Under
     `local` the tests are the held gate slots below `slots`; Slurm takes no slot, so there they
     are the running gate jobs of this host. SPEC-0907: `busy` is there when any job process of
-    this host is alive."""
+    this host is alive, or a claimed job has none yet and its `job.lock` is held."""
     from . import gate_slots
     from . import worker as W
     from . import worker_job as WJ
@@ -69,6 +69,8 @@ def counts(cfg, executor: str, slots: int) -> dict:
         if (job / "result.json").exists():
             continue                            # finished: not worth reading
         proc = runproc.read_json(job / "proc.json") or {}
+        if not proc and WJ._lock_held(job):
+            busy = True                         # `submit` still reads the bundle, or `gate-job`
         if proc.get("host") != me or not WJ._pid_alive(proc):
             continue
         busy = True

@@ -6,6 +6,7 @@ user's systemd manager instead (skipped without one and cgroup v2)."""
 import contextlib
 import datetime as dt
 import fcntl
+import io
 import json
 import os
 import signal
@@ -761,3 +762,32 @@ def test_headers_that_differ_only_in_machine_after_are_the_same_job(tmp_path):
     assert WJ.header_digest(old) == WJ.header_digest(two)       # an older coordinator's
     assert WJ.header_digest(header({}, seq=2)) != WJ.header_digest(one)
     assert two["payload"]["machine_after"] == {"n1": at(0)}     # the digest changes nothing
+
+
+def test_no_idle_row_while_submit_is_still_reading_the_bundle(tmp_path, monkeypatch):
+    """A claimed job has no job process and no mark until its upload is in, however long."""
+    w, cfg = _world(tmp_path), {"data_dir": str(tmp_path / "box"), "cache_dir": str(tmp_path)}
+    monkeypatch.setattr(W, "admission_refusal", lambda cfg: None)
+    host, now = WS.host_name(), dt.datetime.now().astimezone()
+
+    def sample(seconds):
+        MH.box_sample(cfg, host, lambda: WS.counts(cfg, "local", 2),
+                      now + dt.timedelta(seconds=seconds))
+    h = RG._header({"gates": []}, w.state, w.cfg, 1, "J-1", "repo-000000000000", "0" * 40,
+                   "0" * 40, [], 10)
+
+    class Upload:
+        def readline(self, n):
+            return json.dumps(h).encode() + b"\n"
+
+        def read(self, n):
+            sample(130)
+            sample(260)
+            return b""                                      # the upload breaks off
+
+    sample(0)
+    out = io.BytesIO()
+    assert WJ.submit(cfg, Upload(), out) != 0 and b"stdin ended" in out.getvalue()
+    sample(390)                                             # the claim is gone again
+    rows = MH.read(cfg, MH.named_path(cfg, host))
+    assert [r.get("idle", False) for r in rows] == [False, False, False, True]

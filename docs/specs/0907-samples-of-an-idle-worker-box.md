@@ -205,6 +205,8 @@ lowest available memory to each worker's line, and `--json` carries `idle`.
 - `uv run pytest -q tests/test_resource_meter.py tests/test_system_timeline.py
   tests/test_remote_worker_metering.py`: 245 passed. `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py`
   and `python3 tools/spec_lint.py` exit 0. The affected tests were left to gating.
+- After the review: the same three files, 256 passed. The new upload test and the four stop-reason tests of the
+  idle loop fail when the code they cover is taken out.
 - After the gate: `tests/test_system_map.py` pins the record list, so it names the new field of a machine sample;
   `uv run pytest -q tests/test_system_map.py` passes.
 - Manual, on Linux with the real-kernel tests not skipped (`-k real` over the two metering files: 9 passed):
@@ -217,12 +219,16 @@ Tests by criterion (`R` = `tests/test_remote_worker_metering.py`, `M` = `tests/t
   `M::test_the_idle_sampler_shares_the_interval_with_a_jobs_sampler`
 - AC3: `M::test_no_idle_row_while_a_job_holds_no_slot_or_just_after_it`,
   `R::test_a_row_taken_while_a_gate_job_is_in_checkout_is_not_idle`,
+  `R::test_no_idle_row_while_submit_is_still_reading_the_bundle`,
   `M::test_a_merged_row_is_idle_only_when_all_of_its_rows_are`
 - AC4: `M::test_the_idle_sampler_ends_after_14_days_without_a_job`,
   `M::test_the_idle_sampler_ends_when_the_data_directory_is_gone`,
   `M::test_the_idle_sampler_ends_when_its_lock_file_is_gone`,
   `M::test_the_idle_sampler_ends_when_another_build_is_installed`,
-  `M::test_changed_code_replaces_the_sampler_with_a_new_process_of_it`
+  `M::test_changed_code_replaces_the_sampler_with_a_new_process_of_it`,
+  `M::test_the_idle_loop_ends_with_the_reason_a_wake_gives`,
+  `M::test_the_stamp_changes_with_the_installed_files`, `M::test_the_stamp_ignores_compiled_files`,
+  `M::test_an_installed_file_that_changes_ends_the_sampler`
 - AC5: `R::test_without_an_idle_sampler_the_job_ends_as_before`, `M::test_ensure_idle_does_nothing_when_off`,
   `M::test_a_sampler_that_cannot_start_raises_nothing`,
   `M::test_a_failed_sample_or_build_check_does_not_end_the_sampler`
@@ -251,14 +257,16 @@ last job; `NW_IDLE_SAMPLES=0` turns it off.
 - **Lock file.** `ensure_idle(cfg, slots, keep=True)` is the persona job's call; it writes the host's
   `agentic.gates.slots` when the file is empty. It probes with a shared `flock`, and a new sampler retries for a
   moment, so a probe does not end it.
-- **Idle mark.** `ensure_idle` also touches `machine-job-<host>`, so a claim and its upload are job time. A row
-  is not idle when the previous row is ahead of the clock (the clock was set back).
+- **Idle mark.** `ensure_idle` also touches `machine-job-<host>`. A claimed job with no `proc.json` yet counts
+  as busy while its `job.lock` is held, so an upload of any length is job time. A row is not idle when the previous row is ahead of the clock (the clock was set back).
 - **Merged rows.** A row is sent when its own `at` is newer than the named time. Once the worker has merged
   later rows into a row the coordinator already holds, up to one merged interval (at most an hour) just after
   the named time does not reach the coordinator.
 - The idle wake is 120.5 s, so that a wake is never a hair short of the 120 s spacing under pressure.
   `machine_after` names at most the 64 hosts heard from last. `nw data usage` counts the two new files with the
   system timeline.
+- **Known limits.** A worker that is not yet updated still counts `machine_after` in the header digest. After a
+  worker's clock is set back, rows are not sent until the clock passes the newest row already held.
 
 ```nw-picture
 part: History

@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -1201,15 +1202,17 @@ def test_only_one_idle_sampler_holds_a_host(cfg, held_lock):
     assert WS.idle(cfg) == "held"
 
 
-def test_a_jobs_probe_of_the_lock_does_not_end_a_new_sampler(cfg):
-    path = sampler_lock(cfg)
+def test_a_jobs_probe_of_the_lock_does_not_end_a_new_sampler(cfg, monkeypatch):
+    path, waits = sampler_lock(cfg), []
     with open(path) as probe:
         fcntl.flock(probe, fcntl.LOCK_SH)
-        release = threading.Timer(0.07, fcntl.flock, (probe, fcntl.LOCK_UN))
-        release.start()
+
+        def release(seconds):                   # the probe ends while the sampler waits
+            waits.append(seconds)
+            fcntl.flock(probe, fcntl.LOCK_UN)
+        monkeypatch.setattr(WS.time, "sleep", release)
         fd = WS._hold(path)
-        release.join()
-    assert fd is not None
+    assert fd is not None and len(waits) == 1
     os.close(fd)
 
 
@@ -1319,3 +1322,116 @@ def test_real_idle_sample_is_within_its_budget(cfg, held_lock, monkeypatch):
     rows = len(box(cfg, WS.host_name()))
     print(f"idle sampler: {share:.6%} of one cpu over {rows} rows")
     assert rows >= 95 and share < 0.001                 # fewer only under pressure
+
+
+@pytest.mark.parametrize("why", ["expired", "gone", "removed", "changed"])
+def test_the_idle_loop_ends_with_the_reason_a_wake_gives(cfg, proc, monkeypatch, why):
+    path = sampler_lock(cfg, age=dt.timedelta(0))
+    stop, wakes = threading.Event(), []
+
+    def clock():                                # the second wake finds the reason
+        wakes.append(1)
+        if len(wakes) == 4:
+            stop.set()                          # an ignored reason ends here, not never
+        if len(wakes) < 2:
+            return after(0)
+        if why == "gone":
+            shutil.rmtree(cfg["data_dir"])
+        elif why == "removed":
+            path.unlink(missing_ok=True)
+        elif why == "changed":
+            monkeypatch.setattr(WS, "_stamp", lambda: ("touched",))
+            monkeypatch.setattr(WS.buildid, "local", lambda: "b1:new")
+        return after(15 * 86400 if why == "expired" else 120)
+    assert WS.idle(cfg, clock=clock, wake_s=0, stop=stop) == why
+    assert len(wakes) == 2
+
+
+@pytest.fixture
+def package(tmp_path, monkeypatch):
+    """A small package in place of the installed one."""
+    pkg = tmp_path / "pkg"
+    (pkg / "sub").mkdir(parents=True)
+    (pkg / "__init__.py").write_text("")
+    (pkg / "sub" / "a.py").write_text("one")
+    monkeypatch.setattr(WS.nightwright, "__file__", str(pkg / "__init__.py"))
+    return pkg
+
+
+def test_the_stamp_changes_with_the_installed_files(package):
+    a, seen = package / "sub" / "a.py", [WS._stamp()]
+    assert WS._stamp() == seen[0]
+
+    def differs():
+        seen.append(WS._stamp())
+        return seen[-1] != seen[-2]
+    st = a.stat()
+    os.utime(a, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))    # modified, same size
+    assert differs()
+    st = a.stat()
+    a.write_text("longer")                                          # same time, other size
+    os.utime(a, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert differs()
+    st, other = a.stat(), package / "other"
+    other.write_text("LONGER")                                      # replaced: same size and time
+    os.utime(other, ns=(st.st_atime_ns, st.st_mtime_ns))
+    os.replace(other, a)
+    assert differs()
+    (package / "new.py").write_text("")
+    assert differs()
+    (package / "new.py").unlink()
+    assert differs()
+
+
+def test_the_stamp_ignores_compiled_files(package):
+    before = WS._stamp()
+    for d in (package / "__pycache__", package / "sub" / "__pycache__"):
+        d.mkdir()
+        (d / "a.cpython-312.pyc").write_bytes(b"x")
+    assert WS._stamp() == before
+
+
+def test_an_installed_file_that_changes_ends_the_sampler(cfg, proc, package):
+    sampler_lock(cfg, age=dt.timedelta(0))
+    fd = WS._hold(WS.lock_path(cfg, WS.host_name()))
+    try:
+        state = WS._Idle(cfg, WS.host_name(), fd)
+        assert state.wake(after(0)) is None
+        (package / "sub" / "a.py").write_text("another version")
+        assert state.wake(after(120)) == "changed"
+    finally:
+        os.close(fd)
+
+
+def test_the_idle_wake_counts_by_the_configured_executor(cfg, proc):
+    """Under Slurm the tests are this host's gate jobs; no slot is held."""
+    job_dir = S.agentic_dir(cfg) / "worker" / "jobs" / "g"
+    job_dir.mkdir(parents=True)
+    (job_dir / "job.json").write_text(json.dumps({"kind": "gate"}))
+    (job_dir / "proc.json").write_text(json.dumps(
+        {"pid": os.getpid(), "start_ticks": RP.start_ticks(os.getpid()),
+         "host": socket.gethostname()}))
+    sampler_lock(cfg, age=dt.timedelta(0))
+    fd = WS._hold(WS.lock_path(cfg, WS.host_name()))
+    try:
+        for second, executor in ((0, "local"), (120, "slurm")):
+            slurm = {**cfg, "agentic": {"workers": {"executor": executor}}}
+            assert WS._Idle(slurm, WS.host_name(), fd).wake(after(second)) is None
+    finally:
+        os.close(fd)
+    assert [r["tests"] for r in box(cfg, WS.host_name())] == [0, 1]
+
+
+@pytest.mark.parametrize("config_dir", [None, "/etc/nw-box"])
+def test_the_sampler_is_spawned_detached_with_the_jobs_directories(monkeypatch, config_dir):
+    seen = []
+    monkeypatch.setenv("NW_DATA_DIR", "/elsewhere")
+    monkeypatch.setenv("NW_CONFIG_DIR", "/inherited")
+    monkeypatch.setattr(subprocess, "Popen", lambda argv, **kw: seen.append((argv, kw)))
+    WS._spawn({"data_dir": "/data/nw", "config_dir": config_dir})
+    ((argv, kw),) = seen
+    assert argv == [sys.executable, "-m", WS.MODULE]
+    assert (kw["env"]["NW_DATA_DIR"], kw["env"]["NW_CONFIG_DIR"]) == \
+        ("/data/nw", config_dir or "/inherited")
+    assert kw["start_new_session"] and kw["cwd"] == "/" and "pass_fds" not in kw
+    assert {kw["stdin"], kw["stdout"], kw["stderr"]} == {subprocess.DEVNULL}
