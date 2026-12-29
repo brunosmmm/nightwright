@@ -2,9 +2,10 @@
 id: SPEC-0869
 title: "The first dashboard says not started yet and shows the next step"
 short_title: "First dashboard next step"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2068
 parent: SPEC-0844
 kind: feature
