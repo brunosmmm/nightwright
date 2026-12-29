@@ -101,15 +101,23 @@ A field is **lacking** when:
 
 ### 3. Proposals without a model
 
-The rule pass of SPEC-0885 §4 also makes these, whenever it runs:
+`idea_sort` adds one step to the rule pass of SPEC-0885 §4. The step runs on every rule pass that
+is due (a base moved or the ideas files changed), after the per-project passes, and makes:
 
-- **Equal titles** (the `duplicate` flag): a `duplicate` proposal, placed by the rule below.
+- **Equal titles:** `idea_sort` compares the titles of all open ideas itself, as `_flags` normalises
+  them, leaving out those of class `postmerge-check` or `check-failed` and those that share their
+  `:ID:`. Two ideas are a pair when they have the same project or at least one has none. This does
+  not depend on a repository or on the stored `duplicate` flag, so ideas with no project and pairs
+  flagged earlier get a `duplicate` proposal too. A group of equal titles is paired with one idea
+  only, the one that stays: the oldest of those that cannot carry a proposal, else the oldest.
 - **Breakdown:** an idea that lacks an epic and that exactly one open epic's Breakdown names gets an
-  `epic` proposal for it.
+  `epic` proposal for it, unless the rule of §4 for internal epics leaves that epic out.
 
 A duplicate proposal stands on the idea that accepting would close: of the two, the one with neither
 a spec nor a live campaign; if neither has one, the newer by `:CREATED:`; if both have one, there is
-no proposal.
+no proposal. An idea has a spec when it has a `:SPEC:` or a spec names it as `source_idea`. An idea
+that `idea_care.is_kept` keeps is treated like one with a spec: no duplicate proposal stands on it
+(the other idea of the pair takes it if it can, else there is none).
 
 ### 4. The sort run
 
@@ -127,7 +135,9 @@ as data and not instructions:
 - with no project: every registered project that has a repository, each with the titles of its open
   epics and of its 5 newest open ideas;
 - when an epic is lacking: the id and title of each epic of the idea's project and of the internal
-  project whose status is not `done`, `superseded` or `rejected`;
+  project whose status is not `done`, `superseded` or `rejected`. An epic of the internal project is
+  left out when the idea's project is another one and has a spec with the same id, since a bare
+  `:EPIC:` would resolve to that one;
 - up to 100 other open ideas (id and title) of the same project, or of all projects when the idea
   has none, those sharing the most title words of four letters or more first, then the newest.
 
@@ -146,8 +156,10 @@ proposal gets one entry when first made (`By: rule <equal-titles or epic-breakdo
 `:NW_CARE:` or `:NW_CHECKED:`, bumps `:UPDATED:` or changes the state.
 
 A proposal is dropped when its idea is closed or its title or summary changes, when the field is no
-longer lacking, or when its value is no longer valid: the project is not registered, the epic is not
-open or another epic's Breakdown names the idea, or the duplicate target is not open. A newer
+longer lacking, or when its value is no longer valid: the project is not registered; the epic is not
+open, is left out by the rule of §4 for internal epics, or another epic's Breakdown names the idea;
+or the duplicate target is not open. A duplicate proposal is also dropped when the idea it stands on
+has got a `:SPEC:`, a spec with it as `source_idea` or a live campaign, or becomes kept. A newer
 proposal of the same kind replaces the older one.
 
 ### 6. List, accept, reject
@@ -161,7 +173,9 @@ and without it ideas with no project are listed too.
 
 Who decided and who carried it out come from `idea_care.who`. An agent session without
 `--decided-by` is refused: an agent carries out only what a person decided. Both commands check the
-proposal again (§5) and, when it no longer stands, say why and write nothing.
+proposal again (§5) and, when it no longer stands, say why and write nothing. `accept … duplicate`
+makes this check, the spec, live campaign and kept tests included, under the org write lock that it
+holds for the close.
 
 Accept does this and removes the proposal:
 
@@ -203,8 +217,10 @@ proposed again for that idea; a rejected duplicate pair is not proposed in eithe
 - [ ] An open idea with no project is sorted and can get a `project` and a `duplicate` proposal; one
       with a project and no epic can get an `epic` proposal; an idea with `:EPIC: none` or a spec
       gets none for its epic.
-- [ ] Two open ideas with equal titles, and an idea that one open epic's Breakdown names, get their
-      proposals without a model run; the duplicate proposal stands on the idea §3 names.
+- [ ] Two open ideas with equal titles, also two with no project and a pair flagged earlier, and an
+      idea that one open epic's Breakdown names, get their proposals without a model run; the
+      duplicate proposal stands on the idea §3 names and never on a kept one.
+- [ ] Every epic that is proposed is the one that its bare id resolves to once written to `:EPIC:`.
 - [ ] Sort runs come after marked ideas and before other care checks, share the spend record and
       `daily_usd` of `agentic.suggest`, stop at `daily_sorts` without using `daily_checks`, and are
       not repeated for the same title, summary and project.
@@ -216,7 +232,8 @@ proposed again for that idea; a rejected duplicate pair is not proposed in eithe
       project, in text and in JSON.
 - [ ] `accept` sets the project or epic, or closes the duplicate with `:FOLDED_INTO:`, and the Log
       entry says who decided and who carried it out; an agent session without `--decided-by` and a
-      proposal that no longer stands change nothing.
+      proposal that no longer stands change nothing, including a duplicate whose idea has since got a
+      spec or a live campaign, or is kept.
 - [ ] A rejected proposal is recorded on the idea and is not proposed again, also when the store is
       lost.
 - [ ] `undo` of an accepted duplicate reopens the idea, removes `:FOLDED_INTO:` and the pair is not
@@ -230,7 +247,13 @@ proposed again for that idea; a rejected duplicate pair is not proposed in eithe
 - **Automated tests:** new `tests/test_idea_sort.py` with `pytestmark = pytest.mark.fast`, on a
   temporary ideas file, data dir and git repository, with the fake runner:
   - which ideas are due and which fields are asked, with and without a project;
-  - rule proposals and the placing of a duplicate (spec, live campaign, age, both with a spec);
+  - rule proposals, also for two ideas with no project and for a pair already flagged, and the
+    placing of a duplicate (spec, live campaign, kept idea, age, both with a spec, a group of three
+    that stays as it is on a second pass);
+  - an internal epic whose id the idea's project also uses, left out of the list and of the
+    Breakdown proposal;
+  - `accept` of a duplicate proposal whose idea has since got a spec, a live campaign or `:NW_KEEP:`,
+    which writes nothing;
   - candidate order, the two daily counts, the spend limit, no second run for the same key, a new
     run after an accepted project;
   - unlisted values, a failed run, an idea changed during the run;
