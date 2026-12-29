@@ -2,7 +2,7 @@
 id: SPEC-0899
 title: "Read the usage level Cursor and Pi report"
 short_title: "Cursor and Pi usage levels"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -157,27 +157,27 @@ place. `system_timeline` must not read such an id's last part as a reset time.
 
 ## Acceptance criteria
 
-- [ ] A Pi run writes a `provider_limits` line for the matching response headers and for a `codex.rate_limits`
+- [x] A Pi run writes a `provider_limits` line for the matching response headers and for a `codex.rate_limits`
       event; no other header and no secret is written, an unchanged report is not repeated, and a failing write
       leaves the run's result as it was.
-- [ ] A Cursor run that fails with rate-limit data writes it as a `provider_limits` line before its result; a
+- [x] A Cursor run that fails with rate-limit data writes it as a `provider_limits` line before its result; a
       failure without such data, and a successful run, write none.
-- [ ] From such lines nw keeps the Pi (Claude), Pi (ChatGPT) and Cursor levels apart from Claude's own, with the
+- [x] From such lines nw keeps the Pi (Claude), Pi (ChatGPT) and Cursor levels apart from Claude's own, with the
       reported percent and reset time, and no subprocess or request is made.
-- [ ] A report with only a reset time or only a percent shows just that; one with neither, and a per-minute
+- [x] A report with only a reset time or only a percent shows just that; one with neither, and a per-minute
       `x-ratelimit-*` header, give no level.
-- [ ] `nw queue list` and its `usage` payload, the dashboard's status strip and the timeline show these levels,
+- [x] `nw queue list` and its `usage` payload, the dashboard's status strip and the timeline show these levels,
       with Claude's entries first and unchanged in their words.
-- [ ] `text` and `short` follow the table under Words and pace for every window, with and without a percent or a
+- [x] `text` and `short` follow the table under Words and pace for every window, with and without a percent or a
       reset time.
-- [ ] An `At this pace …` sentence appears for a Pi window of known length with enough points by SPEC-0893's
+- [x] An `At this pace …` sentence appears for a Pi window of known length with enough points by SPEC-0893's
       rules, and never for Cursor's rate limit, `primary`, `secondary` or a level without a percent or a reset
       time.
-- [ ] A Pi level's advice names its backend and makes no claim about other slots; a Pi (Claude) window that is
+- [x] A Pi level's advice names its backend and makes no claim about other slots; a Pi (Claude) window that is
       `rejected` counts as 100 percent, and one with overage allowed gets no advice.
-- [ ] In the status strip, `as of` follows the last part of the backend whose report is old; with Claude alone
+- [x] In the status strip, `as of` follows the last part of the backend whose report is old; with Claude alone
       the words are unchanged.
-- [ ] A level without a reset time is shown for 24 hours after its latest report, and its timeline record has the
+- [x] A level without a reset time is shown for 24 hours after its latest report, and its timeline record has the
       id, end and why given under Showing.
 
 ## Test plan
@@ -207,6 +207,56 @@ place. `system_timeline` must not read such an id's last part as a reset time.
 - **Regression guard:** the SPEC-0893 tests in `tests/test_usage_levels.py` pass with no assertion removed. The
   project's gates pass.
 
+### Test record (2026-12-29)
+
+Ran and passing: `tests/test_usage_levels.py`, `tests/test_system_timeline.py`, `tests/test_cursor_sdk_exec.py`,
+`tests/test_pi_exec_js.py`, `tests/test_dashboard_assets.py`, `tests/test_dashboard_page_logic.py`;
+`node --test tests/js/pi_exec.test.js`; `python3 tools/test_tiers.py --check`; `python3 tools/system_map.py`;
+`python3 tools/spec_lint.py`. The affected tests were left to gating.
+
+- AC1: `tests/js/pi_exec.test.js` (`limits: …`, run by `tests/test_pi_exec_js.py::test_pi_exec_under_node`)
+- AC2: `tests/test_cursor_sdk_exec.py::test_a_rate_limit_error_writes_its_data_before_the_result`,
+  `::test_a_failure_without_limit_data_writes_no_line`, `::test_a_successful_run_writes_no_limits_line`
+- AC3: `tests/test_usage_levels.py::test_pi_claude_headers_are_kept_apart_from_claude`,
+  `::test_codex_headers_and_event_give_pi_chatgpt_levels`, `::test_cursor_error_data_keeps_what_it_has`
+- AC4: `tests/test_usage_levels.py::test_cursor_error_data_keeps_what_it_has`, `::test_reports_that_give_no_level`
+- AC5: `tests/test_usage_levels.py::test_queue_list_prints_a_pi_level_after_claudes`, `::test_order_and_labels`;
+  `tests/test_system_timeline.py::test_usage_record_of_another_backend_also_without_a_percent`; the strip test in
+  `tests/js/page_logic.test.js`
+- AC6: `tests/test_usage_levels.py::test_words_for_every_window_and_missing_field`
+- AC7: `tests/test_usage_levels.py::test_a_pi_window_of_known_length_has_pace_and_advice_naming_it`,
+  `::test_no_pace_or_advice_without_percent_reset_or_length`
+- AC8: `tests/test_usage_levels.py::test_a_pi_window_of_known_length_has_pace_and_advice_naming_it`,
+  `::test_a_rejected_pi_claude_window_counts_as_full`, `::test_pi_claude_overage_allowed_gets_no_advice`
+- AC9: `tests/js/page_logic.test.js` (`home usage fact: …`)
+- AC10: `tests/test_usage_levels.py::test_a_level_without_a_reset_is_shown_for_a_day_and_starts_again`;
+  `tests/test_system_timeline.py::test_usage_record_without_a_reset_time_ends_a_day_after_the_latest_report`,
+  `::test_usage_record_without_a_reset_time_ends_when_another_window_takes_its_place`
+
+Manual verification (Pi 1.12.0, installed Cursor SDK):
+
+- **Pi (ChatGPT)**, one `pi_exec.mjs` run on `openai` / `gpt-6-luna`: succeeded. Response headers seen (names):
+  `access-control-expose-headers alt-svc cf-cache-status cf-ray connection date server set-cookie
+  strict-transport-security transfer-encoding x-codex-turn-state x-content-type-options x-models-etag
+  x-oai-request-id x-openai-proxy-wasm`. Stream event types: `response.*` only. **Not confirmed:** every
+  `x-codex-{primary,secondary}-*` header and the `codex.rate_limits` event; neither was sent. This install shows
+  no ChatGPT level until the provider sends one.
+- **Pi (Claude)**: **not confirmed.** The Pi Anthropic login could not be refreshed (`invalid_grant`), so no call
+  was answered. The `anthropic-ratelimit-unified-*` names, the overage header included, are unverified.
+- **Cursor**, one `cursor_exec.py` run (`composer-2.5`): succeeded and wrote no `provider_limits` line. No limit was
+  provoked. Error field names are from the installed SDK: `SdkErrorDetails.rateLimit` with `limit`, `remaining`,
+  `resetEpochSeconds` (`sdk_errors_pb.d.ts`), found in an error detail, its `debug` or its `value`
+  (`errors.py`, `_detail_candidates`), and `CursorAgentError.retry_after`, a duration text such as `3600s`.
+
+### As shipped
+
+- A Cursor report whose reset is less than 5 minutes after `written_at` is taken as a per-minute limit and gives
+  no level (the SDK does not name the period).
+- `x-codex-turn-state` is not written although it starts with `x-codex-`: it is an opaque session token, not a
+  limit, and it was the only `x-codex-` header the real ChatGPT run returned.
+- A level without a reset time keeps its `first_at` once set, so its timeline id does not move when an older
+  run's stream is read later.
+
 ## Rollout / migration
 
 No data moves; an existing `usage-levels.json` is read as it is. Levels start with the first run of the new code.
@@ -218,11 +268,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

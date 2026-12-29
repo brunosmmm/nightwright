@@ -591,6 +591,54 @@ async function collectSecretsAsync(modelRuntime, provider, authCheck) {
   return secretsLongestFirst(secrets);
 }
 
+const LIMIT_HEADER = /^(anthropic-ratelimit-|x-codex-|x-ratelimit-|retry-after$)/;
+// an opaque session token the codex backend sends on every response: not a limit, never written
+const NOT_A_LIMIT = "x-codex-turn-state";
+
+/**
+ * SPEC-0899: an inline extension that hands `write` a `provider_limits` line for the limit
+ * headers of a response and for a `codex.rate_limits` stream event, when either differs from
+ * the last one. No other header is passed on. It never fails the run.
+ */
+export function providerLimitsExtension(write) {
+  const last = {};
+  const report = (field, value) => {
+    const text = JSON.stringify(value);
+    if (text === last[field]) return;
+    last[field] = text;
+    write({
+      type: "provider_limits",
+      backend: "pi",
+      written_at: new Date().toISOString(),
+      [field]: value,
+    });
+  };
+  return (api) => {
+    api.on("after_provider_response", (event) => {
+      try {
+        const picked = {};
+        for (const [name, value] of Object.entries(event?.headers ?? {})) {
+          const lower = name.toLowerCase();
+          if (LIMIT_HEADER.test(lower) && lower !== NOT_A_LIMIT) picked[lower] = value;
+        }
+        if (Object.keys(picked).length) report("headers", picked);
+      } catch {
+        /* a level never fails a run */
+      }
+    });
+    api.on("provider_stream_event", (event) => {
+      try {
+        const data = event?.data;
+        if (data?.type === "codex.rate_limits" && data.rate_limits) {
+          report("event", data.rate_limits);
+        }
+      } catch {
+        /* a level never fails a run */
+      }
+    });
+  };
+}
+
 function usageFromAssistant(messages) {
   const totals = {
     input_tokens: 0,
@@ -760,6 +808,17 @@ export async function execute(runDir, deps = {}) {
       { projectTrusted: false },
     );
 
+  let streamWriteChain = Promise.resolve();
+  const limits = providerLimitsExtension((line) => {
+    streamWriteChain = streamWriteChain.then(async () => {
+      try {
+        writeLine(out, line, await collectSecretsAsync(modelRuntime, provider, auth));
+      } catch {
+        /* a level never fails a run */
+      }
+    });
+  });
+
   const resourceLoader =
     deps.resourceLoader ??
     new pi.DefaultResourceLoader({
@@ -771,7 +830,7 @@ export async function execute(runDir, deps = {}) {
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
-      extensionFactories: [observeResponses],
+      extensionFactories: [observeResponses, limits],
       agentsFilesOverride: agentsUnderCwdOnly(cwd),
       appendSystemPrompt: req.system_append ? [req.system_append] : [],
     });
@@ -844,7 +903,6 @@ export async function execute(runDir, deps = {}) {
 
     const emitted = new Set();
     let streamSeq = 0;
-    let streamWriteChain = Promise.resolve();
     const emitWithFreshSecrets = (emitFn) => {
       streamWriteChain = streamWriteChain.then(async () => {
         const fresh = await collectSecretsAsync(modelRuntime, provider, auth);

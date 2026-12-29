@@ -136,16 +136,23 @@ function errorList(snap) {
     snap.waiting, snap.backlog, snap.delivered, snap.ordering, snap.usage, inbox.escalations, inbox.parks].filter(isErr);
 }
 
-/* SPEC-0893: the status strip's usage fact: one part per window with a level */
+/* SPEC-0893: the status strip's usage fact: one part per window with a level. SPEC-0899: `as of`
+ * stands after the last part of the backend whose report is old. */
 function usageWords(entries) {
-  var said = null, asOf = null;
-  var parts = entries.map(function (e) {
-    var name = e.backend === said ? "" : cap(e.backend) + " ";
+  var said = null, asOf = null, parts = [];
+  function close() {
+    if (asOf) parts[parts.length - 1] += ", " + asOf;
+    asOf = null;
+  }
+  entries.forEach(function (e) {
+    var name = "";
+    if (e.backend !== said) { close(); name = (e.label || cap(e.backend)) + " "; }
     said = e.backend;
     asOf = asOf || e.as_of;
-    return name + e.short;
+    parts.push(name + e.short);
   });
-  return parts.join(" \u00b7 ") + (asOf ? ", " + asOf : "");
+  close();
+  return parts.join(" \u00b7 ");
 }
 
 function needsOf(snap, gone) {

@@ -347,33 +347,42 @@ def _usage_limits(cfg, sync: _Sync) -> None:
 
 def _usage_levels(cfg, sync: _Sync, now: dt.datetime) -> None:
     """SPEC-0893: one `usage` record per backend, window and reset time, with its latest whole
-    percent. It ends at the reset, or when another window of the same limit takes its place."""
+    percent. It ends at the reset, or when another window of the same limit takes its place.
+    SPEC-0899: a level without a reset time is named by when it was first reported, and ends
+    `KEEP_S` after its latest report."""
     from . import usage_levels as UV
 
     def at(epoch):
         return _iso(dt.datetime.fromtimestamp(epoch, dt.timezone.utc))
 
-    seen = {}
-    for backend, window, rec in UV.records(cfg):
-        reset = int(rec["reset_at"])
-        rec_id = f"usage:{backend}:{window}:{reset}"
+    now_e, seen = now.timestamp(), {}
+    for backend, window, rec in UV.records(cfg, now):
+        reset = None if rec["reset_at"] is None else int(rec["reset_at"])
+        mark = f"first-{int(rec['first_at'])}" if reset is None else reset
+        rec_id = f"usage:{backend}:{window}:{mark}"
         seen[rec_id.rpartition(":")[0]] = (rec_id, at(rec["first_at"]))
         sync.put(_record(
             "usage", "level", at(rec["first_at"]), id=rec_id, source="usage_levels",
-            end=at(reset) if reset <= now.timestamp() else None, backend=backend,
-            why=UV.LIMIT_NAMES[window], level=int(rec["percent"])))
+            end=at(reset) if reset is not None and reset <= now_e else None, backend=backend,
+            why=UV.limit_name(window),
+            level=None if rec["percent"] is None else int(rec["percent"])))
+    levels = UV.load(cfg)["levels"]
     for rec in sync.open():
         if rec.get("kind") != "usage":
             continue
-        key, _, reset = str(rec["id"]).rpartition(":")
+        key, _, mark = str(rec["id"]).rpartition(":")
         newer = seen.get(key)
-        if int(reset) <= now.timestamp():
-            sync.end(rec, at(int(reset)))
+        reset = None if mark.startswith("first-") else int(mark)
+        if reset is not None and reset <= now_e:
+            sync.end(rec, at(reset))
         elif newer and newer[0] != rec["id"]:
             sync.end(rec, newer[1])
+        elif reset is None and not newer:
+            kept = levels.get(key.removeprefix("usage:"))
+            last = kept.get("reported_at") if isinstance(kept, dict) else None
+            if isinstance(last, (int, float)) and last + UV.KEEP_S <= now_e:
+                sync.end(rec, at(last + UV.KEEP_S))
 
-
-# ---- sampling: files and kernel counters only -------------------------------------------------
 
 def _disk(path) -> tuple | None:
     """`(free bytes, total bytes)` of the filesystem of `path`; None when it cannot be read."""

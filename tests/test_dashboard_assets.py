@@ -297,6 +297,7 @@ def test_home_strip_builds_the_usage_fact_from_the_usage_section():
     assert 'if (isErr(snap.usage)) fact("usage:", "", "usage unavailable");' in strip
     words = js[js.index("function usageWords("):js.index("function needsOf(")]
     assert "e.short" in words and "e.as_of" in words
+    assert "e.label" in words                            # SPEC-0899
     panel = js[js.index("    usage: function () {"):js.index("    waits: function () {")]
     assert all(field in panel for field in ("e.text", "e.pace", "e.advice"))
     assert 'kind === "usage" && (isErr(snap.usage) || !list(snap.usage).length)' in js

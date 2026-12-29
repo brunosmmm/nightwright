@@ -1114,3 +1114,55 @@ def test_worker_boxes_have_their_own_summaries(cfg, monkeypatch):
     assert json.loads(out.output)["workers"]["box"]["rows"] == 2
     (counted,) = [r for r in DU.usage(cfg)["sources"] if r["id"] == "system-timeline"]
     assert counted["files"] >= 4        # box, other, n9 and the timeline's own
+
+
+# ---- SPEC-0899: the levels Cursor and Pi report -------------------------------------------------
+
+def _pi_level(cfg, key, percent, *, reset=None, first=0, reported=None):
+    path = UV.levels_path(cfg)
+    doc = UV.load(cfg)
+    doc["levels"][key] = {
+        "percent": percent, "reset_at": None if reset is None else at(reset).timestamp(),
+        "status": None, "first_at": at(first).timestamp(),
+        "reported_at": at(first if reported is None else reported).timestamp(),
+        "overage": False, "points": []}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_usage_record_of_another_backend_also_without_a_percent(cfg):
+    _pi_level(cfg, "pi/chatgpt:120m", 41, reset=300)
+    _pi_level(cfg, "cursor:rate_limit", None, reset=200)
+    ST.sync(cfg, now=at(1))
+    got = {r["backend"]: r for r in _usage(cfg)}
+    assert (got["pi/chatgpt"]["why"], got["pi/chatgpt"]["level"]) == ("2-hour limit", 41)
+    assert (got["cursor"]["why"], got["cursor"]["level"], got["cursor"]["end"]) == \
+        ("rate limit", None, None)
+    assert got["cursor"]["id"] == f"usage:cursor:rate_limit:{int(at(200).timestamp())}"
+    ST.sync(cfg, now=at(201))
+    assert {r["backend"]: r["end"] for r in _usage(cfg)} == \
+        {"cursor": ST._iso(at(200)), "pi/chatgpt": None}
+
+
+def test_usage_record_without_a_reset_time_ends_a_day_after_the_latest_report(cfg):
+    day = 24 * 60
+    _pi_level(cfg, "cursor:rate_limit", 100)
+    ST.sync(cfg, now=at(1))
+    [rec] = _usage(cfg)
+    assert rec["id"] == f"usage:cursor:rate_limit:first-{int(at(0).timestamp())}"
+    assert (rec["why"], rec["level"], rec["end"]) == ("rate limit", 100, None)
+    _pi_level(cfg, "cursor:rate_limit", 100, reported=60)
+    ST.sync(cfg, now=at(day + 59))                  # still shown
+    assert [r["end"] for r in _usage(cfg)] == [None]
+    ST.sync(cfg, now=at(day + 90))
+    [rec] = _usage(cfg)
+    assert rec["end"] == ST._iso(at(day + 60))
+
+
+def test_usage_record_without_a_reset_time_ends_when_another_window_takes_its_place(cfg):
+    _pi_level(cfg, "pi/chatgpt:primary", 10)
+    ST.sync(cfg, now=at(1))
+    _pi_level(cfg, "pi/chatgpt:primary", 2, reset=600, first=100)
+    ST.sync(cfg, now=at(101))
+    old_, new = sorted(_usage(cfg), key=lambda r: r["start"])
+    assert (old_["end"], old_["level"]) == (ST._iso(at(100)), 10)
+    assert (new["end"], new["level"]) == (None, 2)

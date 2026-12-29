@@ -474,3 +474,277 @@ def test_the_signature_moves_with_the_file_age_and_reset(cfg, tmp_path):
     assert UV.signature(cfg, when(RESET5)) != first         # the reset passed
     note(cfg, tmp_path, event(at(1, 10), 0.11), name="002-x")
     assert UV.signature(cfg, when(NOW)) != first
+
+
+# ---- SPEC-0899: the levels Cursor and Pi report -----------------------------------------------
+
+def limits(backend, t=None, **body):
+    """A `provider_limits` line as the wrappers write it."""
+    written = dt.datetime.fromtimestamp(t if t is not None else at(1, 25),
+                                        dt.timezone.utc).isoformat()
+    return json.dumps({"type": "provider_limits", "backend": backend, "written_at": written,
+                       **body}) + "\n"
+
+
+def claude_headers(five=None, **extra):
+    headers = {f"anthropic-ratelimit-unified-{k}": v for k, v in extra.items()}
+    if five is not None:
+        headers["anthropic-ratelimit-unified-5h-utilization"] = str(five)
+        headers["anthropic-ratelimit-unified-5h-reset"] = str(int(RESET5))
+    return headers
+
+
+def codex(slot="primary", percent=None, minutes=None, reset=None, after=None):
+    got = {"used_percent": percent, "window_minutes": minutes, "reset_at": reset,
+           "reset_after_seconds": after}
+    return {slot: {k: v for k, v in got.items() if v is not None}}
+
+
+def by_key(cfg, now=NOW):
+    return {f"{e['backend']}:{e['window']}": e for e in UV.view(cfg, when(now))}
+
+
+def test_pi_claude_headers_are_kept_apart_from_claude(cfg, tmp_path, monkeypatch):
+    def refuse(*a, **kw):
+        raise AssertionError("no subprocess or request is made")
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    monkeypatch.setattr(socket, "socket", refuse)
+    headers = claude_headers("0.42", **{"7d-utilization": "0.1", "7d-reset": str(int(RESET7))})
+    note(cfg, tmp_path, event(at(1, 0), 0.57), limits("pi", headers=headers), backend="claude")
+    got = levels(cfg)
+    assert sorted(got) == ["claude:five_hour", "pi/claude:five_hour", "pi/claude:seven_day"]
+    assert got["claude:five_hour"]["percent"] == 57
+    assert (got["pi/claude:five_hour"]["percent"], got["pi/claude:five_hour"]["reset_at"]) \
+        == (42, RESET5)
+    assert (got["pi/claude:seven_day"]["percent"], got["pi/claude:seven_day"]["reset_at"]) \
+        == (10, RESET7)
+
+
+def test_codex_headers_and_event_give_pi_chatgpt_levels(cfg, tmp_path):
+    headers = {"x-codex-primary-used-percent": "40", "x-codex-primary-window-minutes": "300",
+               "x-codex-primary-reset-at": str(int(RESET5))}
+    note(cfg, tmp_path, limits("pi", headers=headers), backend="pi")
+    note(cfg, tmp_path, limits("pi", event=codex("secondary", 7.5, 10080, RESET7)),
+         name="002-event", backend="pi")
+    got = levels(cfg)
+    assert sorted(got) == ["pi/chatgpt:five_hour", "pi/chatgpt:seven_day"]
+    assert (got["pi/chatgpt:five_hour"]["percent"], got["pi/chatgpt:five_hour"]["reset_at"]) \
+        == (40, RESET5)
+    assert got["pi/chatgpt:seven_day"]["percent"] == 7.5
+
+
+@pytest.mark.parametrize("minutes, window, limit", [
+    (120, "120m", "2-hour limit"), (90, "90m", "90-minute limit"),
+    (None, "primary", "primary limit"), (0, "primary", "primary limit")])
+def test_a_window_from_its_minutes(cfg, tmp_path, minutes, window, limit):
+    note(cfg, tmp_path, limits("pi", event=codex("primary", 40, minutes, RESET5)))
+    assert by_key(cfg)[f"pi/chatgpt:{window}"]["text"].startswith(
+        f"Pi (ChatGPT) 40 percent of the {limit}, resets ")
+
+
+@pytest.mark.parametrize("error, percent, reset", [
+    ({"limit": "200", "remaining": "50", "reset": str(int(RESET5))}, 75, RESET5),
+    ({"limit": 200, "remaining": 0}, 100, None),
+    ({"reset": int(RESET5)}, None, RESET5),
+    ({"retry_after": "3600s"}, None, at(1, 25) + 3600),
+    ({"retry_after": "3600"}, None, at(1, 25) + 3600),
+    ({"limit": 100, "reset": int(RESET5)}, None, RESET5),
+    ({"remaining": 3, "retry_after": "600s"}, None, at(1, 25) + 600),
+])
+def test_cursor_error_data_keeps_what_it_has(cfg, tmp_path, error, percent, reset):
+    note(cfg, tmp_path, limits("cursor", error=error), backend="cursor")
+    got = levels(cfg)["cursor:rate_limit"]
+    assert (got["percent"], got["reset_at"]) == (percent, reset)
+
+
+@pytest.mark.parametrize("line", [
+    limits("cursor", error={}),
+    limits("cursor", error={"limit": 100}),
+    limits("cursor", error={"limit": 0, "remaining": 0}),
+    limits("cursor", error={"limit": 5, "remaining": 0, "retry_after": "60s"}),   # per minute
+    limits("cursor", error={"reset": int(at(1, 25)) + 299}),
+    limits("cursor", error="nope"),
+    limits("cursor", error={"limit": 5, "remaining": 9}),
+    limits("pi", headers={"x-ratelimit-limit-requests": "10", "x-ratelimit-remaining-requests":
+                          "0", "x-ratelimit-reset-requests": "60", "retry-after": "3600"}),
+    limits("pi", headers={"x-codex-primary-used-percent": "nan"}),
+    limits("pi", headers={"anthropic-ratelimit-unified-5h-utilization": "-1"}),
+    limits("pi", event={"primary": None}),
+    limits("pi"),
+    limits("other", headers=claude_headers("0.5")),
+    '{"type":"provider_limits","backend":"pi"\n',
+])
+def test_reports_that_give_no_level(cfg, tmp_path, line):
+    note(cfg, tmp_path, line)
+    assert levels(cfg) == {}
+
+
+def test_a_computed_reset_near_the_stored_one_is_the_same_window(cfg, tmp_path):
+    for i, (t, after) in enumerate([(at(1, 0), 3600), (at(1, 10), 3000 + 120)]):
+        note(cfg, tmp_path, limits("pi", t, event=codex("primary", 40 + i, 300, after=after)),
+             name=f"{i}")
+    got = levels(cfg)["pi/chatgpt:five_hour"]
+    assert (got["reset_at"], got["first_at"], got["percent"]) == (at(2, 0), at(1, 0), 41)
+    note(cfg, tmp_path, limits("pi", at(1, 20), event=codex("primary", 1, 300, after=2521)),
+         name="2")
+    got = levels(cfg)["pi/chatgpt:five_hour"]                  # 121 s later: a new window
+    assert (got["reset_at"], got["first_at"]) == (at(1, 20) + 2521, at(1, 20))
+
+
+def test_order_and_labels(cfg, tmp_path):
+    both = {**codex("primary", 1, None, RESET5), **codex("secondary", 2, 10080, RESET7)}
+    note(cfg, tmp_path, limits("pi", headers=claude_headers("0.3")),
+         limits("pi", event=both), limits("pi", event=codex("secondary", 3, 300, RESET5)),
+         limits("cursor", error={"reset": int(RESET5)}), event(at(1, 0), 0.5, 0.2))
+    got = UV.view(cfg, when(NOW))
+    assert [(e["backend"], e["window"], e["label"]) for e in got] == [
+        ("claude", "five_hour", "Claude"), ("claude", "seven_day", "Claude"),
+        ("cursor", "rate_limit", "Cursor"),
+        ("pi/chatgpt", "five_hour", "Pi (ChatGPT)"),
+        ("pi/chatgpt", "seven_day", "Pi (ChatGPT)"),
+        ("pi/chatgpt", "primary", "Pi (ChatGPT)"),
+        ("pi/claude", "five_hour", "Pi (Claude)")]
+
+
+@pytest.mark.parametrize("minutes, percent, reset, text, short", [
+    (300, 40, RESET5, "40 percent of the 5-hour limit, resets 2:20 am",
+     "40% of 5-hour, resets 2:20 am"),
+    (300, 40, None, "40 percent of the 5-hour limit", "40% of 5-hour"),
+    (300, None, RESET5, "5-hour limit resets 2:20 am", "5-hour limit resets 2:20 am"),
+    (10080, 40, RESET7, "40 percent of the weekly limit, resets Jan 3, 9:00 pm", "week 40%"),
+    (10080, 40, None, "40 percent of the weekly limit", "week 40%"),
+    (10080, None, RESET7, "weekly limit resets Jan 3, 9:00 pm",
+     "weekly limit resets Jan 3, 9:00 pm"),
+    (1440, 40, RESET5, "40 percent of the 24-hour limit, resets 2:20 am", "40% of 24-hour limit"),
+    (1500, 40, RESET5, "40 percent of the 25-hour limit, resets Dec 29, 2:20 am",
+     "40% of 25-hour limit"),
+    (None, 40, RESET5, "40 percent of the primary limit, resets Dec 29, 2:20 am",
+     "40% of primary limit"),
+    (None, 40, None, "40 percent of the primary limit", "40% of primary limit"),
+    (None, None, RESET5, "primary limit resets Dec 29, 2:20 am",
+     "primary limit resets Dec 29, 2:20 am"),
+])
+def test_words_for_every_window_and_missing_field(cfg, tmp_path, minutes, percent, reset, text,
+                                                  short):
+    note(cfg, tmp_path, limits("pi", event=codex("primary", percent, minutes, reset)))
+    [got] = UV.view(cfg, when(NOW))
+    assert (got["text"], got["short"]) == (f"Pi (ChatGPT) {text}", short)
+    assert (got["percent"], got["reset_at"] is None) == (percent, reset is None)
+    assert got["pace"] is None and got["advice"] is None
+
+
+def test_the_words_of_cursors_rate_limit_and_as_of(cfg, tmp_path):
+    note(cfg, tmp_path, limits("cursor", at(0, 5), error={"reset": int(RESET5)}))
+    [got] = UV.view(cfg, when(NOW))
+    assert got["text"] == "Cursor rate limit resets Dec 29, 2:20 am, as of 12:05 am"
+    assert got["short"] == "rate limit resets Dec 29, 2:20 am" and got["as_of"] == "as of 12:05 am"
+    assert UV.view(cfg, when(RESET5)) == []                    # past its reset
+
+
+def _rising(cfg, tmp_path, make, first=50, last=80):
+    note(cfg, tmp_path, make(at(1, 10), first), make(NOW, last))
+
+
+@pytest.mark.parametrize("make, key, advice", [
+    (lambda t, p: limits("pi", t, event=codex("primary", p, 300, RESET5)),
+     "pi/chatgpt:five_hour",
+     "More Pi (ChatGPT) runs would not get more done: at this pace its 5-hour limit is reached "
+     "before it resets."),
+    (lambda t, p: limits("pi", t, headers=claude_headers(p / 100)), "pi/claude:five_hour",
+     "More Pi (Claude) runs would not get more done: at this pace its 5-hour limit is reached "
+     "before it resets."),
+])
+def test_a_pi_window_of_known_length_has_pace_and_advice_naming_it(cfg, tmp_path, make, key,
+                                                                   advice):
+    _rising(cfg, tmp_path, make)
+    got = by_key(cfg)[key]
+    assert got["pace"].startswith("At this pace reached at ") and got["advice"] == advice
+
+
+@pytest.mark.parametrize("make", [
+    lambda t, p: limits("cursor", t, error={"limit": 100, "remaining": 100 - p,
+                                            "reset": int(RESET5)}),
+    lambda t, p: limits("pi", t, event=codex("primary", p, None, RESET5)),
+    lambda t, p: limits("pi", t, event=codex("secondary", p, None, RESET5)),
+    lambda t, p: limits("pi", t, event=codex("primary", p, 300)),
+    lambda t, p: limits("pi", t, event=codex("primary", None, 300, RESET5)),
+])
+def test_no_pace_or_advice_without_percent_reset_or_length(cfg, tmp_path, make):
+    _rising(cfg, tmp_path, make)
+    [got] = UV.view(cfg, when(NOW))
+    assert got["pace"] is None and got["advice"] is None
+
+
+def test_limit_reached_without_a_length(cfg, tmp_path):
+    note(cfg, tmp_path, limits("cursor", error={"limit": 10, "remaining": 0}))
+    [got] = UV.view(cfg, when(NOW))
+    assert (got["pace"], got["advice"]) == ("Limit reached", None)
+
+
+def test_a_rejected_pi_claude_window_counts_as_full(cfg, tmp_path):
+    note(cfg, tmp_path, limits("pi", headers=claude_headers(**{"5h-status": "rejected"})))
+    [got] = UV.view(cfg, when(NOW))
+    assert (got["percent"], got["pace"], got["reset_at"]) == (100, "Limit reached", None)
+
+
+@pytest.mark.parametrize("overage, advised", [("allowed", False), ("allowed_warning", False),
+                                              ("rejected", True)])
+def test_pi_claude_overage_allowed_gets_no_advice(cfg, tmp_path, overage, advised):
+    _rising(cfg, tmp_path, lambda t, p: limits(
+        "pi", t, headers=claude_headers(p / 100, **{"overage-status": overage})))
+    [got] = UV.view(cfg, when(NOW))
+    assert got["pace"].startswith("At this pace reached") and bool(got["advice"]) is advised
+
+
+def test_a_level_without_a_reset_is_shown_for_a_day_and_starts_again(cfg, tmp_path):
+    def report(t, p, name):
+        note(cfg, tmp_path, limits("pi", t, event=codex("primary", p, 300)), name=name)
+
+    report(at(1, 0), 10, "a")
+    report(at(2, 0), 20, "b")
+    assert levels(cfg)["pi/chatgpt:five_hour"]["first_at"] == at(1, 0)
+    last = at(2, 0)
+    assert len(UV.view(cfg, when(last + 24 * 3600 - 1))) == 1
+    assert len(UV.records(cfg, when(last + 24 * 3600 - 1))) == 1
+    assert UV.view(cfg, when(last + 24 * 3600)) == []
+    assert UV.records(cfg, when(last + 24 * 3600)) == []
+    assert "pi/chatgpt:five_hour" in levels(cfg)               # still in the file
+    report(last + 25 * 3600, 30, "c")
+    got = levels(cfg)["pi/chatgpt:five_hour"]
+    assert (got["first_at"], got["percent"]) == (last + 25 * 3600, 30)
+    assert got["points"] == [[last + 25 * 3600, 30]]
+    report(at(1, 30), 99, "d")                                 # an old run read late
+    assert levels(cfg)["pi/chatgpt:five_hour"] == got
+
+
+def test_queue_list_prints_a_pi_level_after_claudes(cfg, tmp_path, monkeypatch):
+    now = dt.datetime.now().timestamp()
+    note(cfg, tmp_path, limits("pi", now, event=codex("primary", 40, 300, now + 3600)),
+         event(now, 0.35, reset5=now + 3600))
+    text = run_cli(cfg, monkeypatch, ["queue", "list"]).output
+    assert 0 <= text.index("Claude 35 percent of the 5-hour limit") \
+        < text.index("Pi (ChatGPT) 40 percent of the 5-hour limit")
+    usage = json.loads(run_cli(cfg, monkeypatch, ["queue", "list", "--json"]).output)["usage"]
+    assert [(e["backend"], e["label"], e["percent"]) for e in usage] == \
+        [("claude", "Claude", 35), ("pi/chatgpt", "Pi (ChatGPT)", 40)]
+
+
+def test_a_live_pi_run_is_followed(cfg, tmp_path):
+    run = run_dir(tmp_path, limits("pi", event=codex("primary", 12, 300, RESET5)), backend="pi")
+    UV.follow(cfg, [run])
+    assert levels(cfg)["pi/chatgpt:five_hour"]["percent"] == 12
+    with open(run / "stream.jsonl", "a", encoding="utf-8") as f:
+        f.write(limits("pi", at(1, 28), event=codex("primary", 13, 300, RESET5)))
+    UV.follow(cfg, [run])
+    assert levels(cfg)["pi/chatgpt:five_hour"]["percent"] == 13
+
+
+def test_a_record_with_neither_percent_nor_reset_is_skipped(cfg):
+    base = {"status": None, "reported_at": NOW, "first_at": NOW, "points": []}
+    UV.levels_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    UV.levels_path(cfg).write_text(json.dumps({"levels": {
+        "cursor:rate_limit": {**base, "percent": None, "reset_at": None},
+        "pi/chatgpt:primary": {**base, "percent": 5},                  # no `reset_at` key
+        "pi/chatgpt:0m": {**base, "percent": 5, "reset_at": None},     # no such window
+        "pi/claude:five_hour": {**base, "percent": 5, "reset_at": None}}}), encoding="utf-8")
+    assert [(b, w) for b, w, _ in UV.records(cfg, when(NOW))] == [("pi/claude", "five_hour")]

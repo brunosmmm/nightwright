@@ -10,6 +10,7 @@ run starts. The API key comes from ``CURSOR_API_KEY`` and is never written out.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import signal
@@ -226,6 +227,41 @@ def _write(out, obj) -> None:
         flush()
 
 
+def _limit_data(error) -> dict:
+    """SPEC-0899: what an SDK error says about a limit: `rateLimit` of its details and its
+    `retry_after`, only the fields present. The SDK reads a detail itself, its `debug` or
+    its `value`."""
+    data = {}
+    for detail in getattr(error, "details", None) or ():
+        if not isinstance(detail, dict):
+            continue
+        for found in (detail, detail.get("debug"), detail.get("value")):
+            info = found.get("rateLimit") if isinstance(found, dict) else None
+            if not isinstance(info, dict):
+                continue
+            for name, field in (("limit", "limit"), ("remaining", "remaining"),
+                                ("reset", "resetEpochSeconds")):
+                if info.get(field) is not None:
+                    data.setdefault(name, info[field])
+    retry_after = getattr(error, "retry_after", None)
+    if retry_after:
+        data["retry_after"] = retry_after
+    return data
+
+
+def _write_limits(out, error, key: str) -> None:
+    """A `provider_limits` line for `error`, if it has limit data. Never raises."""
+    try:
+        data = {name: value if isinstance(value, (int, float)) else _scrub(value, key)
+                for name, value in _limit_data(error).items()}
+        if data:
+            _write(out, {"type": "provider_limits", "backend": "cursor",
+                         "written_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                         "error": data})
+    except Exception:
+        pass
+
+
 def _fail(out, err, message: str, *, code: str) -> int:
     if err is not None:
         err.write(message + "\n")
@@ -401,6 +437,7 @@ def execute(run_dir, *, argv=None, environ=None, out=None, err=None,
         return 0 if getattr(result, "status", None) == "finished" else 1
     except Exception as e:
         if not wrote:
+            _write_limits(out, e, key)
             _fail(out, err, _scrub(e, key), code=type(e).__name__)
         return 1
     finally:

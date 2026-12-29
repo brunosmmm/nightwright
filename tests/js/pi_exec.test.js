@@ -2336,3 +2336,106 @@ test("SPEC-0891 --ask: one result per model, no tools and no project content", a
   assert.deepEqual(Object.keys(seen[0].context), ["messages"]);
   assert.ok(!JSON.stringify(got).includes(SENTINEL));
 });
+
+// ---- SPEC-0899: the provider_limits lines ------------------------------------------------------
+
+/* runs `execute` with fake extension events fired during the prompt */
+async function runLimits(events, { out, sdk } = {}) {
+  const execute = await loadExecute();
+  const runDir = layout();
+  const sink = out ?? { chunks: [], write(s) { this.chunks.push(s); } };
+  const handlers = {};
+  const over = { ...sdk };
+  const stub = stubPi(over);
+  stub.over.promptHook = () => {
+    for (const factory of stub.over.loaderOpts.extensionFactories) {
+      factory({ on: (name, fn) => { handlers[name] = fn; } });
+    }
+    for (const [name, event] of events) {
+      assert.equal(handlers[name](event), undefined);
+    }
+  };
+  const code = await execute(runDir, {
+    out: sink,
+    err: { write() {} },
+    importPi: async () => stub.pi,
+    modelRuntime: await stub.pi.ModelRuntime.create(),
+  });
+  const lines = sink.chunks ? chunksToLines(sink.chunks) : [];
+  return { code, lines, limits: lines.filter((l) => l.type === "provider_limits"), over: stub.over };
+}
+
+const response = (headers) => ["after_provider_response", { status: 200, headers }];
+const streamed = (data) => ["provider_stream_event", { data }];
+
+test("limits: only the allowed headers are written, unchanged ones once", async () => {
+  const headers = {
+    "Anthropic-RateLimit-Unified-5h-Utilization": "0.4",
+    "x-codex-primary-used-percent": "3",
+    "x-ratelimit-remaining-requests": "9",
+    "retry-after": "7",
+    "set-cookie": "session=abc",
+    authorization: "Bearer zzz",
+    "x-request-id": "r1",
+    "x-retry-after-not": "1",
+    "x-codex-turn-state": "opaque-session-token",
+  };
+  const changed = { ...headers, "retry-after": "8" };
+  const { code, limits, over } = await runLimits([
+    response(headers), response(headers), response({ "content-type": "a" }), response(changed),
+  ]);
+  assert.equal(code, 0);
+  assert.equal(over.loaderOpts.noExtensions, true);
+  assert.equal(limits.length, 2);
+  assert.equal(limits[0].backend, "pi");
+  assert.ok(Date.parse(limits[0].written_at));
+  assert.deepEqual(limits[0].headers, {
+    "anthropic-ratelimit-unified-5h-utilization": "0.4",
+    "x-codex-primary-used-percent": "3",
+    "x-ratelimit-remaining-requests": "9",
+    "retry-after": "7",
+  });
+  assert.equal(limits[1].headers["retry-after"], "8");
+});
+
+test("limits: a codex.rate_limits event writes its rate_limits only, once", async () => {
+  const rate = { primary: { used_percent: 12, window_minutes: 300 } };
+  const data = { type: "codex.rate_limits", rate_limits: rate, plan_type: "plus" };
+  const { limits, lines } = await runLimits([
+    streamed({ type: "response.created" }), streamed(data), streamed(data),
+    streamed({ type: "codex.rate_limits" }), streamed(null),
+  ]);
+  assert.equal(limits.length, 1);
+  assert.deepEqual(limits[0].event, rate);
+  assert.equal(limits[0].headers, undefined);
+  assert.equal(lines.at(-1).type, "result");
+});
+
+test("limits: no events, no line", async () => {
+  const { code, limits } = await runLimits([]);
+  assert.equal(code, 0);
+  assert.equal(limits.length, 0);
+});
+
+test("limits: a secret inside an allowed header or the event is redacted", async () => {
+  const { limits } = await runLimits([
+    response({ "x-codex-note": `k=${SENTINEL}` }),
+    streamed({ type: "codex.rate_limits", rate_limits: { note: SENTINEL } }),
+  ]);
+  assert.equal(limits[0].headers["x-codex-note"], "k=[redacted]");
+  assert.equal(limits[1].event.note, "[redacted]");
+});
+
+test("limits: a failing write leaves the run's result as it was", async () => {
+  const out = {
+    chunks: [],
+    write(s) {
+      if (s.includes("provider_limits")) throw new Error("disk full");
+      this.chunks.push(s);
+    },
+  };
+  const { code, lines, limits } = await runLimits([response({ "retry-after": "1" })], { out });
+  assert.equal(code, 0);
+  assert.equal(limits.length, 0);
+  assert.equal(lines.at(-1).subtype, "success");
+});

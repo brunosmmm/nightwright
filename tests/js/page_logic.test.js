@@ -7683,3 +7683,22 @@ test("SPEC-0893 the status strip shows the usage level, its panel the lines, and
     assert.ok(!/5-hour|week \d|usage/.test(n.text("h-strip")), n.text("h-strip"));
   }
 });
+
+// ---- SPEC-0899: the status strip's usage fact with several backends ----------------------------
+
+test("home usage fact: `as of` follows the backend whose report is old; Claude alone is as before", async () => {
+  const claude = [
+    { backend: "claude", label: "Claude", window: "five_hour", short: "40% of 5-hour, resets 2:20 am", as_of: null, text: "t1" },
+    { backend: "claude", label: "Claude", window: "seven_day", short: "week 12%", as_of: null, text: "t2" },
+  ];
+  const words = async (usage) => (await homePage(home({ usage }))).doc.getElementById("h-strip").textContent;
+  const mixed = await words([...claude,
+    { backend: "cursor", label: "Cursor", window: "rate_limit", short: "rate limit resets Dec 29, 2:20 am", as_of: "as of 1:05 am", text: "t3" },
+    { backend: "pi/chatgpt", label: "Pi (ChatGPT)", window: "five_hour", short: "3% of 5-hour", as_of: null, text: "t4" },
+  ]);
+  assert.ok(mixed.includes("Claude 40% of 5-hour, resets 2:20 am \u00b7 week 12% \u00b7 "
+    + "Cursor rate limit resets Dec 29, 2:20 am, as of 1:05 am \u00b7 Pi (ChatGPT) 3% of 5-hour"), mixed);
+  const alone = await words(claude.map((e) => ({ ...e, as_of: "as of 1:05 am" })));
+  assert.ok(alone.includes("Claude 40% of 5-hour, resets 2:20 am \u00b7 week 12%, as of 1:05 am"), alone);
+  assert.equal(alone.split("as of 1:05 am").length, 2);
+});

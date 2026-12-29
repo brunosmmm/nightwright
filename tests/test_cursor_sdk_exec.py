@@ -448,3 +448,68 @@ def test_cursor_argv_carries_resume_only_when_set(tmp_path):
     assert "--resume" not in R.build_cursor_argv(R.RunRequest(**base))
     argv = R.build_cursor_argv(R.RunRequest(**base, resume_session="agent-9"))
     assert argv[-2:] == ["--resume", "agent-9"]
+
+
+# ---- SPEC-0899: the limit data of an SDK error ----------------------------------------------
+
+def _failing(tmp_path, error):
+    d = _layout(tmp_path)
+    out, err = StringIO(), StringIO()
+
+    class Boom:
+        def send(self, prompt):
+            raise error
+
+    code = CE.execute(d, environ={"CURSOR_API_KEY": KEY}, out=out, err=err,
+                      agent_create=lambda options: Boom())
+    return code, out.getvalue(), [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+class _Limited(Exception):
+    def __init__(self, details=(), retry_after=None):
+        super().__init__("limited")
+        self.details, self.retry_after = list(details), retry_after
+
+
+RATE = {"rateLimit": {"limit": "200", "remaining": "0", "resetEpochSeconds": "1893456000"}}
+
+
+@pytest.mark.parametrize("detail", [RATE, {"type": "x", "debug": RATE}, {"value": RATE}])
+def test_a_rate_limit_error_writes_its_data_before_the_result(tmp_path, detail):
+    code, _raw, rows = _failing(tmp_path, _Limited(["junk", detail], "3600s"))
+    assert code == 1
+    assert [r["type"] for r in rows] == ["provider_limits", "result"]
+    assert rows[0]["backend"] == "cursor" and rows[0]["written_at"]
+    assert rows[0]["error"] == {"limit": "200", "remaining": "0", "reset": "1893456000",
+                                "retry_after": "3600s"}
+    assert rows[1]["is_error"] is True
+
+
+def test_only_the_fields_present_are_written(tmp_path):
+    _code, _raw, rows = _failing(tmp_path, _Limited(retry_after="90s"))
+    assert rows[0]["error"] == {"retry_after": "90s"}
+
+
+@pytest.mark.parametrize("error", [
+    RuntimeError("boom"), _Limited(), _Limited([{"sdkErrorCode": "x"}, {"rateLimit": {}}])])
+def test_a_failure_without_limit_data_writes_no_line(tmp_path, error):
+    _code, _raw, rows = _failing(tmp_path, error)
+    assert [r["type"] for r in rows] == ["result"]
+
+
+def test_the_key_inside_the_error_data_is_redacted(tmp_path):
+    _code, raw, rows = _failing(tmp_path, _Limited(retry_after=f"after {KEY}"))
+    assert KEY not in raw and rows[0]["error"] == {"retry_after": "after [redacted]"}
+
+
+def test_unreadable_limit_data_leaves_the_result(tmp_path):
+    class Bad(Exception):
+        details = 5
+
+    code, _raw, rows = _failing(tmp_path, Bad("x"))
+    assert code == 1 and [r["type"] for r in rows] == ["result"]
+
+
+def test_a_successful_run_writes_no_limits_line(tmp_path):
+    code, out, _err, _seen = _run(tmp_path)
+    assert code == 0 and "provider_limits" not in out
