@@ -2,9 +2,10 @@
 id: SPEC-0879
 title: The terminal app's reload and poll tests wait for the startup reload before they act
 short_title: "Fix the flaky TUI reload and poll tests"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2205
 parent: none
 kind: feature
