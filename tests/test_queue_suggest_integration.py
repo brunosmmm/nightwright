@@ -222,6 +222,9 @@ def test_tick_survives_errors_and_queue_tick_calls_it(env, monkeypatch):
 def test_close_entry_and_its_command(env, sourced):
     spec(env.repo, "0002", status="done")
     source = idea(env.cfg, "spec source", state="SPECCED") if sourced else None
+    if source:                                      # created before the spec that names it
+        OW.set_property(env.cfg, OW.resolve_selector(env.cfg, source), "CREATED",
+                        "[2026-10-01 Thu]")
     spec(env.repo, "0003", extra=f"source_idea: {source}\n" if sourced else "size: xs\n")
     built = answer("already_built", built_by=["SPEC-0002"])
     unclear = answer("unclear")

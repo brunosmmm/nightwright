@@ -56,6 +56,7 @@ def _idea(cfg, text="Build the thing", project="acme"):
 def _spec(cfg, task, status="accepted", outbound="ACME-0001"):
     """An outbound spec of `task`, linked both ways."""
     iid = task.properties["ID"]
+    W.set_property(cfg, task, "CREATED", "[2026-12-01 Tue]")        # not after its spec
     d = pathlib.Path(cfg["outbox_dir"]) / "acme"
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"{outbound}-thing.md"

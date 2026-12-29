@@ -60,7 +60,7 @@ records:
     fields: [verdict and evidence, "hidden until, and by whom", spend today]
   - name: Idea care note
     where: data folder
-    fields: [marks and flags, offers, last base seen]
+    fields: [marks and flags, offers, last base seen, projects corrected]
   - name: Temp space note
     where: data folder
     fields: [how much is free, largest folders and who uses them, what nw removed]

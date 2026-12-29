@@ -1192,6 +1192,21 @@ def _pick_idea(cands, spec_created):
     return best[0], None
 
 
+def source_of(carriers, spec_id, fm, project):
+    """The idea the spec `spec_id` (frontmatter `fm`, of `project`) was written from, among
+    `carriers`, every idea with the number its `source_idea` names; None when none can be told
+    to be it (SPEC-0895). Ideas of another project are left out unless they name the spec in
+    `:SPEC:` and the id means this spec there; `_pick_idea` then applies the date rule."""
+    from .rules import INTERNAL_PROJECT
+    from .spec_scope import idea_project
+    from .workflow import _is_outbound_id
+    claimable = project == INTERNAL_PROJECT or _is_outbound_id(spec_id)
+    kept = [t for t in carriers
+            if idea_project(t) in ("", project)
+            or (claimable and (t.properties.get("SPEC") or "").strip() == spec_id)]
+    return _pick_idea(kept, _as_date((fm or {}).get("created")))[0]
+
+
 def source_idea_task(cfg, spec_fm):
     """`(task, None)` for the idea a spec's `source_idea` names, or `(None, reason)` (SPEC-0292).
     Carriers of the id are found across every org file (rotated ones included) and picked with

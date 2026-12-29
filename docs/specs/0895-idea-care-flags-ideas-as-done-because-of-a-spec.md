@@ -2,7 +2,7 @@
 id: SPEC-0895
 title: Idea care does not take another idea's spec for an idea's own because the number was reused
 short_title: "Idea care: no flags from reused numbers"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -163,23 +163,23 @@ No ids are hard-coded. IDEA-1502 is kept because it was not created after its sp
 
 ## Acceptance criteria
 
-- [ ] A done spec whose `source_idea` carries the number of an idea created after the spec's
+- [x] A done spec whose `source_idea` carries the number of an idea created after the spec's
       `created` day raises no `spec-done` flag; an idea created on or before that day still does.
-- [ ] A done spec raises no flag on an idea of another project that does not name it in `:SPEC:`.
-- [ ] An open idea whose `:SPEC:` names a done spec is still flagged.
-- [ ] With a standing wrong `spec-done` entry, one rule pass adds exactly one entry
+- [x] A done spec raises no flag on an idea of another project that does not name it in `:SPEC:`.
+- [x] An open idea whose `:SPEC:` names a done spec is still flagged.
+- [x] With a standing wrong `spec-done` entry, one rule pass adds exactly one entry
       `nw, not a person: the flag of <date> was wrong.`, removes the flag and keeps the old entry,
       for an open and for a closed idea, also when an unrelated nw entry of the same date follows the
       flag; further passes add nothing.
-- [ ] A `spec-done` entry on an idea without `:CREATED:` gets no correction.
-- [ ] A `spec-done` entry whose spec passes the rule (the IDEA-1502 case) gets no correction and
+- [x] A `spec-done` entry on an idea without `:CREATED:` gets no correction.
+- [x] A `spec-done` entry whose spec passes the rule (the IDEA-1502 case) gets no correction and
       keeps its flag.
-- [ ] A correction whose write fails is tried again on the next pass.
-- [ ] `suggest.spec_index` gives `idea == ""` for a spec whose number now belongs to a later idea,
+- [x] A correction whose write fails is tried again on the next pass.
+- [x] `suggest.spec_index` gives `idea == ""` for a spec whose number now belongs to a later idea,
       so that idea gets neither the spec's text in its care check nor its status in suggestions.
-- [ ] The spec status sync writes no state and no clock entry to an idea created after the spec,
+- [x] The spec status sync writes no state and no clock entry to an idea created after the spec,
       and says why.
-- [ ] `nw idea care` shows each flagged idea's title and one row per group of duplicates, in the
+- [x] `nw idea care` shows each flagged idea's title and one row per group of duplicates, in the
       text and `--json` output.
 - [ ] (post-merge) On the live ideas, the 18 Meta-Tools ideas named in Context each carry one
       correcting entry and no `spec-done` flag, and IDEA-1502 of RatosBar has no correcting entry.
@@ -203,6 +203,47 @@ No ids are hard-coded. IDEA-1502 is kept because it was not created after its sp
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
 - **Regression guard:** the existing tests of the three files, and the project's gates pass.
 
+### Test record (2026-12-29)
+
+`uv run pytest -n 4` on `tests/test_idea_care.py`, `tests/test_queue_suggest.py`,
+`tests/test_export.py`, `tests/test_agentic_outbound_e2e.py`, `tests/test_first_run_steps.py`,
+`tests/test_queue_suggest_cleanup.py` and `tests/test_queue_suggest_integration.py`: all pass.
+`python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests
+and the full suite were left to gating.
+
+- AC1: `tests/test_idea_care.py::test_a_spec_flags_only_the_idea_it_was_written_from`
+- AC2: `tests/test_idea_care.py::test_a_spec_flags_no_idea_of_another_project`,
+  `::test_source_of_a_spec`
+- AC3: `tests/test_idea_care.py::test_a_spec_flags_only_the_idea_it_was_written_from`
+  (the `linked` idea), `::test_duplicate_and_spec_done_flags`
+- AC4: `tests/test_idea_care.py::test_a_wrong_flag_is_corrected_once_on_open_and_closed_ideas`,
+  `::test_one_correction_for_each_flag_date`
+- AC5: `tests/test_idea_care.py::test_a_flag_not_proven_wrong_gets_no_correction[undated-idea]`
+- AC6: the same test, `[same-day]`
+- AC7: `tests/test_idea_care.py::test_a_failed_correction_is_tried_again`
+- AC8: `tests/test_queue_suggest.py::test_a_reused_number_is_not_the_specs_idea`
+- AC9: `tests/test_export.py::test_sync_writes_nothing_on_an_idea_created_after_the_spec`,
+  `::test_source_idea_is_checked_by_number_and_project`
+- AC10: `tests/test_idea_care.py::test_flags_are_listed_with_titles_and_one_row_per_group`
+
+Changed assertion: `test_list_undo_keep` now expects the new duplicate line
+(`IDEA-002, IDEA-777  duplicate: <title>`). Fixtures of the other modules above got a
+`:CREATED:` day (in the outbound e2e also a `:PROJECT:`) that fits their spec.
+
+### As shipped (2026-12-29)
+
+Built to the Design. Points it left open:
+
+- `export._resolve_source_idea` is also what `fit_log` and `postmortem` use, so they refuse a
+  spec whose number was reused, with the same reason. An export warns with the reason and leaves
+  the idea as it was.
+- A spec of another project than nightwright's cannot be claimed by a bare `SPEC-NNNN` in
+  `:SPEC:`; an outbound `PROJ-NNNN` can.
+- `idea_project` reads an idea with no `:PROJECT:` but a `:CAMPAIGN:` as nightwright's own. An
+  outbound spec that was linked to such an idea by hand (`source_idea` only, no `:SPEC:`) is
+  therefore not synced. `nw spec new --from-idea` writes `:SPEC:`, so its ideas are unaffected.
+- A further wrong entry of the same date is covered by one correcting entry for that date.
+
 ## Rollout / migration
 
 Lands with the runner restart after the merge. The first rule pass writes the corrections. The
@@ -215,10 +256,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -473,6 +473,60 @@ def test_outbox_defaults_to_data_dir_not_repo():
     assert "docs" not in d.parts and d.parts[-1] == "outbox"
 
 
+# ---- a reused idea number (SPEC-0895) ----------------------------------------------
+
+def test_sync_writes_nothing_on_an_idea_created_after_the_spec(tmp_path, capsys):
+    cfg = _cfg(tmp_path, outbox_targets={
+        "acme": {"repo_path": str(tmp_path / "target-repo"), "spec_dir": "docs/specs"},
+    })
+    W.add_idea(cfg, "the later holder")
+    src, outbound_id = S.scaffold_outbound(cfg, "acme", from_idea="IDEA-001", title="Reused")
+    src.write_text(re.sub(r"(?m)^created: .*$", "created: 2020-01-01", src.read_text()))
+
+    def said():
+        return " ".join(capsys.readouterr().err.split())
+
+    state = _find(cfg, "the later holder").state
+    dest_spec, _ = E.export_spec(cfg, outbound_id)
+    assert _find(cfg, "the later holder").state == state != "EXPORTED"
+    assert "likely reused" in said()
+
+    idea = _find(cfg, "the later holder")
+    W.ensure_idea_keyword(cfg, idea.file, "EXPORTED")
+    W.set_state(cfg, _find(cfg, "the later holder"), "EXPORTED")
+    text = dest_spec.read_text().replace("status: draft", "status: done", 1)
+    dest_spec.write_text(text.replace("CLOCK-IN: [timestamp]\nCLOCK-OUT: [timestamp]",
+                                      "CLOCK-IN: 2026-08-06T09:00:00\n"
+                                      "CLOCK-OUT: 2026-08-06T10:00:00", 1))
+    with pytest.raises(ValueError, match="likely reused"):
+        E.pull_clock(cfg, outbound_id)
+    E.pull_status(cfg, outbound_id)
+    assert "likely reused" in said()
+    idea = _find(cfg, "the later holder")
+    assert idea.state == "EXPORTED" and not idea.clock
+    for write in (E.fit_log, E.postmortem):
+        with pytest.raises(ValueError, match="likely reused"):
+            write(cfg, outbound_id, "a note")
+
+
+def test_source_idea_is_checked_by_number_and_project(tmp_path):
+    cfg = {**_cfg(tmp_path), "config_dir": str(tmp_path / "config")}
+    W.add_idea(cfg, "other project's idea", project="elsewhere")
+    src, outbound_id = S.scaffold_outbound(cfg, "acme", title="Named by hand")
+
+    def resolve(named):
+        src.write_text(re.sub(r"(?m)^source_idea: .*$", f"source_idea: {named}", src.read_text()))
+        return E._resolve_source_idea(cfg, outbound_id)
+
+    with pytest.raises(ValueError, match="no such idea"):
+        resolve("IDEA-999")
+    with pytest.raises(ValueError, match="of project elsewhere, the spec of acme"):
+        resolve("idea-1")
+    assert resolve("other project") == "other project"          # no number: left as written
+    W.set_property(cfg, _find(cfg, "other project"), "SPEC", outbound_id)
+    assert resolve("IDEA-001") == "IDEA-001"                    # the `:SPEC:` claim
+
+
 # ---- pull_clock (SPEC-0063) --------------------------------------------------------
 
 def test_pull_clock_reconciles_markdown_log_onto_linked_idea(tmp_path):

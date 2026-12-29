@@ -6,7 +6,9 @@ import os
 import pytest
 
 from nightwright import idea_origin as IO
+from nightwright import org_write as OW
 from nightwright.agentic import followups as FU
+from nightwright.agentic import idea_care as IC
 from nightwright.agentic import metered as M
 from nightwright.agentic import queue as Q
 from nightwright.agentic import runner as R
@@ -127,6 +129,8 @@ def test_candidate_filters(tmp_path, monkeypatch):
     spec(repo, "0011", extra=f"source_idea: {closed}\n")
     source = idea(cfg, "source of a spec")
     spec(repo, "0012", extra=f"source_idea: {source}\n")
+    for iid in (closed, source):                # created before the specs that name them
+        OW.set_property(cfg, OW.resolve_selector(cfg, iid), "CREATED", "[2026-09-30 Wed]")
     # no idea entry: the stored title decides
     titled = spec(repo, "0013", commit=False)
     titled.write_text(titled.read_text().replace("Spec 0013", "x [postmerge C AC1]"))
@@ -414,3 +418,45 @@ def test_unknown_runner_and_missing_base_branch_are_refused(tmp_path, monkeypatc
     monkeypatch.setattr(C.P, "project_config", lambda cfg, project: {"base": "gone"})
     with pytest.raises(ValueError, match="no base branch 'gone'"):
         C.base_for(cfg, PROJECT)
+
+
+# ---- reused idea numbers (SPEC-0895) ----------------------------------------------------------
+
+def test_a_reused_number_is_not_the_specs_idea(tmp_path):
+    repo, cfg = make_env(tmp_path)
+
+    def born(selector, day):
+        OW.set_property(cfg, OW.resolve_selector(cfg, selector), "CREATED", f"[{day} Thu]")
+
+    first = idea(cfg, "the first holder")
+    born(first, "2026-09-01")
+    idea(cfg, "the second holder")
+    born("the second holder", "2026-11-01")
+    OW.set_property(cfg, OW.resolve_selector(cfg, "the second holder"), "ID", first)
+    later, on_the_day = idea(cfg, "only a later holder"), idea(cfg, "created that day")
+    born(later, "2026-10-02")
+    born(on_the_day, "2026-10-01")
+    elsewhere = idea(cfg, "another project's", project="Elsewhere")
+    born(elsewhere, "2026-09-01")
+    named = {"0003": first, "0005": later, "0006": on_the_day, "0007": elsewhere,
+             "0008": "IDEA-999", "0009": "none-such"}
+    for num, value in named.items():
+        spec(repo, num, extra=f"source_idea: {value}\n")
+    _write(repo, "docs/specs/0004-s0004.md",
+           f"---\nid: SPEC-0004\nstatus: accepted\ncreated: 2026-12-01\nsource_idea: {first}\n"
+           "---\n\nbody\n")
+
+    specs = S.spec_index(cfg)
+    assert {sid: specs[f"SPEC-{sid}"]["idea"] for sid in (*named, "0004")} == {
+        "0003": "", "0004": first, "0005": "", "0006": on_the_day, "0007": "",
+        "0008": "IDEA-999", "0009": "none-such"}
+    assert S._idea_index(cfg)[first].heading == "the second holder"
+    assert S._idea_index(cfg)[later].heading == "only a later holder"
+    # the later idea is its own candidate again, without the spec's text or status
+    found = candidates(cfg)
+    assert (found[later]["spec_id"], found[later]["body"]) == (None, "")
+    assert found["SPEC-0005"]["idea_id"] == ""
+    # nor does its care check get the spec's text
+    task = OW.resolve_selector(cfg, later)
+    checked = IC._candidate(cfg, later, task, PROJECT, specs)
+    assert (checked["spec_id"], checked["body"]) == (None, "")

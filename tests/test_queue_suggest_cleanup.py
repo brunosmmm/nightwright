@@ -4,6 +4,7 @@ import pytest
 
 from nightwright import explore as EX
 from nightwright import idea_origin as IO
+from nightwright import org_write as OW
 from nightwright.agentic import suggest as S
 from nightwright.agentic import suggest_check as C
 from nightwright.agentic import suggest_cleanup as CL
@@ -147,6 +148,7 @@ def test_member_with_a_campaign_is_left_out(env, monkeypatch):
 def test_follow_up_behind_an_accepted_spec_is_no_member(env):
     repo, cfg = env
     ids = [follow(cfg, n) for n in (1, 2, 3)]
+    OW.set_property(cfg, OW.resolve_selector(cfg, ids[0]), "CREATED", "[2026-10-01 Thu]")
     spec(repo, "0005", extra=f"source_idea: {ids[0]}\n")
     (group,) = groups(cfg).values()
     assert [m["id"] for m in group["members"]] == ids[1:]

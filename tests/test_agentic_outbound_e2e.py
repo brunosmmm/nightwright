@@ -31,10 +31,11 @@ def _outbound(tmp_path, monkeypatch, *, policy="merge", rel=REL, frozen=True, wi
                    outbox={"acme": {"repo_path": str(repo)}})
     cfg["org_idea_keywords"] = ["IDEA", "INCUBATE", "SPECCED", "EXPORTED", "|", "PROMOTED",
                                 "SHIPPED", "DROPPED"]
-    OW.add_idea(cfg, "outbound idea")
+    OW.add_idea(cfg, "outbound idea", project="acme")
     idea = [t for t in load_tasks(cfg) if t.is_idea][0]
     iid = idea.properties["ID"]
-    OW.set_state(cfg, idea, "EXPORTED")
+    OW.set_property(cfg, idea, "CREATED", "[2026-10-25 Sun]")        # the spec's own idea
+    OW.set_state(cfg, OW.resolve_selector(cfg, iid), "EXPORTED")
     froze = f"target_spec_path: {repo / rel}\n" if frozen else ""
     outbox = Path(cfg["outbox_dir"]) / "acme" / "ACME-0001-trivial.md"
     outbox.parent.mkdir(parents=True)

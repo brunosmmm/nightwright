@@ -216,14 +216,14 @@ def resolve_scheme(target_cfg, scheme_name):
     return ES.get(name)
 
 
-def _advance_source_idea_exported(cfg, fm):
+def _advance_source_idea_exported(cfg, outbound_id, fm):
     """SPECCED → EXPORTED when export succeeds (SPEC-0041). No-op if no source_idea."""
-    source_idea = link_value(fm, "source_idea")
-    if not source_idea:
+    if not link_value(fm, "source_idea"):
         return
     try:
-        idea = resolve_selector(cfg, source_idea)
-    except ValueError:
+        idea = resolve_selector(cfg, _resolve_source_idea(cfg, outbound_id))
+    except ValueError as e:
+        warn(f"  ! {outbound_id}: could not advance linked idea to EXPORTED ({e})")
         return
     if (idea.state or "").upper() == "EXPORTED":
         return
@@ -379,6 +379,7 @@ def pull_clock(cfg, outbound_id, *, to=None):
     source_idea = link_value(fm, "source_idea")
     if not source_idea:
         raise ValueError(f"{outbound_id}: no source_idea — nothing to reconcile onto")
+    source_idea = _resolve_source_idea(cfg, outbound_id)        # SPEC-0895: not a reused number
 
     dest_path = _resolve_portable_spec(cfg, source_path, fm, to=to)
     if not dest_path.exists():
@@ -407,7 +408,8 @@ def pull_clock(cfg, outbound_id, *, to=None):
 def _resolve_source_idea(cfg, spec_id):
     """Resolve `spec_id` (internal `SPEC-NNNN` or outbound `PROJ-NNNN`, SPEC-0069) to its
     source idea selector: via `source_idea` frontmatter, or a fallback scan for an idea whose
-    `:SPEC:` matches `spec_id`. Shared by `fit_log` and `postmortem`."""
+    `:SPEC:` matches `spec_id`. ValueError when the `source_idea` number is not this spec's idea
+    any more (SPEC-0895). Shared by `fit_log`, `postmortem` and the status and clock sync."""
     from .specs import resolve_spec_path
     from .org import filter_tasks, load_tasks
 
@@ -416,6 +418,7 @@ def _resolve_source_idea(cfg, spec_id):
     fm = fm or {}
     selector = link_value(fm, "source_idea")
     if selector:
+        _check_source(cfg, spec_id, source_path, fm, selector)
         return selector
 
     matches = [
@@ -430,6 +433,34 @@ def _resolve_source_idea(cfg, spec_id):
         ids = ", ".join((t.properties.get("ID") or t.id) for t in matches)
         raise ValueError(f"ambiguous ideas for {spec_id!r}: {ids}")
     return matches[0].properties.get("ID") or matches[0].id
+
+
+def _check_source(cfg, spec_id, source_path, fm, selector):
+    """SPEC-0895: ValueError unless the idea an `IDEA-<n>` `source_idea` resolves to is the one
+    the spec was written from. Any other form of selector is left as written."""
+    from .org import invalidate_tasks_cache
+    from .rules import INTERNAL_PROJECT
+    from .spec_scope import idea_project
+    from .specs import _as_date, _idea_predates_spec, source_of
+    from .workflow import _is_outbound_id
+
+    number = OW._normalize_selector(selector)
+    if not OW._IDEA_ID_RE.match(number):
+        return
+    project = source_path.parent.name if _is_outbound_id(spec_id) else INTERNAL_PROJECT
+    invalidate_tasks_cache()
+    carriers = [t for t in filter_tasks(load_tasks(cfg), is_idea=True)
+                if (t.properties.get("ID") or t.id or "").strip() == number]
+    if not carriers:
+        raise ValueError(f"{spec_id}: source_idea {selector}: no such idea")
+    idea = resolve_selector(cfg, number)
+    source = source_of(carriers, spec_id, fm, project)
+    if source is not None and (source.file, source.heading) == (idea.file, idea.heading):
+        return
+    why = _idea_predates_spec(idea, _as_date(fm.get("created")))[1] or (
+        f"it is of project {idea_project(idea) or 'none'}, the spec of {project}")
+    raise ValueError(f"{spec_id}: source_idea {selector} is not taken for the spec's own idea: "
+                     f"{why}")
 
 
 def fit_log(cfg, outbound_id, note):
@@ -630,7 +661,7 @@ def export_spec(cfg, outbound_id, *, scheme=None, emit=None, to=None, force=Fals
         digests.append(_written_digest(dest_path, f))
 
     _append_provenance(cfg, project, outbound_id, written, scheme_obj.name, now, force, digests)
-    _advance_source_idea_exported(cfg, fm)
+    _advance_source_idea_exported(cfg, outbound_id, fm)
 
     if scheme_obj.name == "nw-native":
         spec_path = next((p for p, f in zip(written, files) if f.artifact == "spec"), None)

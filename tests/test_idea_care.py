@@ -2,6 +2,7 @@
 
 import datetime as dt
 import json
+from types import SimpleNamespace
 
 import click
 import pytest
@@ -77,6 +78,15 @@ def log(cfg, iid):
 def age(cfg, iid, name="UPDATED", stamp=OLD):
     """A stamp no write of today can repeat."""
     OW.set_property(cfg, task(cfg, iid), name, stamp, touch=False)
+
+
+def born(cfg, iid, day="2026-10-01"):
+    """`:CREATED:` on `day`, or none. The specs of these tests are created on 2026-10-01."""
+    if day is None:
+        OW.clear_property(cfg, task(cfg, iid), "CREATED")
+    else:
+        OW.set_property(cfg, task(cfg, iid), "CREATED", f"[{day} Thu 09:00]", touch=False)
+    return iid
 
 
 def is_open(cfg, iid):
@@ -229,7 +239,7 @@ def test_duplicate_and_spec_done_flags(tmp_path):
     one, two = idea(cfg, "Same  Title"), idea(cfg, "same title")
     linked = idea(cfg, "linked")
     OW.set_property(cfg, task(cfg, linked), "SPEC", "SPEC-0003")
-    sourced, half = idea(cfg, "sourced"), idea(cfg, "half")
+    sourced, half = (born(cfg, idea(cfg, name)) for name in ("sourced", "half"))
     spec(repo, "0003", status="done")
     spec(repo, "0004", status="done", extra=f"source_idea: {sourced}\n")
     spec(repo, "0005", status="done", extra=f"source_idea: {half}\n")
@@ -507,7 +517,7 @@ def test_list_undo_keep(tmp_path):
     out = run().output
     for text in (f"nw idea care undo {closed}", "SPEC-0003", f"nw idea close {asked} --as drop",
                  f"nw idea care keep {asked}", "partly built",
-                 f"{asked}  duplicate: IDEA-777"):
+                 f"{asked}, IDEA-777  duplicate: half built"):
         assert text in out
     doc = json.loads(run("--json").output)
     assert doc["schema"] == "nw.idea_care.list.v1" and doc["closed"][0]["idea"] == closed
@@ -1001,7 +1011,7 @@ def test_each_idea_linked_to_a_spec_it_did_not_source_is_checked_once(tmp_path, 
     repo, cfg = env(tmp_path, [built] * 3)
     no_accepted_spec(repo)
     spec(repo, "0003", status="done")
-    owner = idea(cfg, "the owner") if source == "another" else None
+    owner = born(cfg, idea(cfg, "the owner")) if source == "another" else None
     spec(repo, "0009", extra=f"source_idea: {owner}\n" if owner else "")
     linked = [idea(cfg, name, state="SPECCED") for name in ("b", "c")]
     for iid in linked:
@@ -1069,3 +1079,186 @@ def test_only_a_settled_idea_is_read_again(tmp_path, monkeypatch):
     monkeypatch.setattr(IC, "_find_open", lambda c, i: read.append(i) or real(c, i))
     IC.run_rules(cfg)
     assert read == [settled] and not is_open(cfg, settled)
+
+
+# ---- reused idea numbers (SPEC-0895) ----------------------------------------------------------
+
+FIXED = "nw, not a person: the flag of {} was wrong."
+
+
+def test_a_spec_flags_only_the_idea_it_was_written_from(tmp_path):
+    repo, cfg = env(tmp_path)
+    before, same, after, undated = (
+        born(cfg, idea(cfg, name), day) for name, day in
+        (("before", "2026-09-30"), ("same day", "2026-10-01"), ("after", "2026-10-02"),
+         ("undated", None)))
+    for num, iid in (("0003", before), ("0004", same), ("0005", after), ("0006", undated)):
+        spec(repo, num, status="done", extra=f"source_idea: {iid}\n")
+    linked = idea(cfg, "linked")                    # created after the spec; `:SPEC:` names it
+    OW.set_property(cfg, task(cfg, linked), "SPEC", "SPEC-0009")
+    spec(repo, "0009", status="done", extra=f"source_idea: {linked}\n")
+    IC.run_rules(cfg)
+    assert IC.load(cfg)["flags"] == {before: {"spec-done": "SPEC-0003"},
+                                     same: {"spec-done": "SPEC-0004"},
+                                     linked: {"spec-done": "SPEC-0009"}}
+
+
+def test_a_spec_flags_no_idea_of_another_project(tmp_path):
+    _repo, cfg = env(tmp_path)
+    other = born(cfg, idea(cfg, "elsewhere", project="Elsewhere"))
+    specs = {"SPEC-0003": ("done", other, dt.date(2026, 10, 1))}
+    held = {other: task(cfg, other)}
+    carriers = {other: [held[other]]}
+    assert IC._flags(held, specs, carriers, PROJECT) == {}
+    assert IC._flags(held, specs, carriers, "Elsewhere") == {other: {"spec-done": "SPEC-0003"}}
+    OW.set_property(cfg, task(cfg, other), "SPEC", "SPEC-0003")
+    held = {other: task(cfg, other)}
+    assert IC._flags(held, specs, {other: [held[other]]}, PROJECT) \
+        == {other: {"spec-done": "SPEC-0003"}}
+
+
+def test_source_of_a_spec():
+    def carrier(created="[2026-09-01 Tue]", **props):
+        return SimpleNamespace(properties={**props, **({"CREATED": created} if created else {})})
+
+    fm = {"created": "2026-10-01"}
+    mine = carrier(PROJECT="RatosBar")
+    # a bare id names another spec in each project: no claim outside nightwright's own
+    theirs = carrier("[2026-09-15 Tue]", PROJECT=PROJECT, SPEC="SPEC-0001")
+    assert SP.source_of([mine, theirs], "SPEC-0001", fm, "RatosBar") is mine
+    assert SP.source_of([theirs], "SPEC-0001", fm, "RatosBar") is None
+    claims = carrier(PROJECT="RatosBar", SPEC="SPEC-0001")
+    assert SP.source_of([claims], "SPEC-0001", fm, PROJECT) is claims
+    outbound = carrier(PROJECT=PROJECT, SPEC="ACME-0001")
+    assert SP.source_of([outbound], "ACME-0001", fm, "acme") is outbound
+    assert SP.source_of([], "SPEC-0001", fm, PROJECT) is None
+    assert SP.source_of([carrier()], "SPEC-0001", {}, PROJECT) is None          # undated spec
+    assert SP.source_of([carrier(None)], "SPEC-0001", fm, PROJECT) is None      # undated idea
+    assert SP.source_of([carrier(), carrier()], "SPEC-0001", fm, PROJECT) is None
+
+
+def old_flag(cfg, iid, evidence="SPEC-0003", day="2026-12-29"):
+    """The `spec-done` entry and flag as the number-only match wrote them."""
+    entry = IC._entry("flagged spec-done", by="rule flags", reason="done", evidence=[evidence],
+                      project=PROJECT, sha=None)
+    EX.append_log(cfg, iid, entry, when=f"[{day} Tue 10:00]", incubate=False, touch=False,
+                  task=task(cfg, iid))
+    with IC._edit(cfg) as doc:
+        doc["flags"][iid] = {"spec-done": evidence}
+
+
+def pass_again(cfg):
+    """A further pass that reads the Logs again, as if the project had never been stamped."""
+    with IC._edit(cfg) as doc:
+        doc["ideas"] = ""
+        doc.pop("retracted", None)
+    IC.run_rules(cfg)
+
+
+def test_a_wrong_flag_is_corrected_once_on_open_and_closed_ideas(tmp_path):
+    repo, cfg = env(tmp_path)
+    later, closed = idea(cfg, "a later idea"), idea(cfg, "a later closed idea")
+    spec(repo, "0003", status="done", extra=f"source_idea: {later}\n")
+    spec(repo, "0004", status="done", extra=f"source_idea: {closed}\n")
+    old_flag(cfg, later)
+    old_flag(cfg, closed, "SPEC-0004")
+    # an unrelated nw entry of the same date after the flag does not stand for a correction
+    IC.record(cfg, later, "checked on 2026-12-29, still wanted; not changed", by="agent",
+              care=False)
+    EX.close_idea(cfg, closed, "drop", reason="not wanted")
+    assert "retracted" not in IC.load(cfg)
+    IC.run_rules(cfg)
+    for iid, sid in ((later, "SPEC-0003"), (closed, "SPEC-0004")):
+        text = log(cfg, iid)
+        assert text.count(FIXED.format("2026-12-29")) == 1
+        assert text.count("nw, not a person: flagged spec-done.") == 1       # kept
+        entry = text.split(FIXED.format("2026-12-29"))[1]
+        for line in ("By: rule flags", f"Evidence: {sid}",
+                     f"Reason: {sid} was written 2026-10-01, before this idea existed: the "
+                     "number belonged to another idea"):
+            assert line in entry
+        assert iid not in IC.load(cfg)["flags"]
+    assert not is_open(cfg, closed)
+    assert list(IC.load(cfg)["retracted"]) == [PROJECT]
+    pass_again(cfg)
+    assert [log(cfg, i).count("was wrong.") for i in (later, closed)] == [1, 1]
+
+
+def test_one_correction_for_each_flag_date(tmp_path):
+    repo, cfg = env(tmp_path)
+    iid = idea(cfg, "flagged thrice")
+    spec(repo, "0003", status="done", extra=f"source_idea: {iid}\n")
+    for day in ("2026-12-01", "2026-12-29", "2026-12-29"):
+        old_flag(cfg, iid, day=day)
+    IC.run_rules(cfg)
+    pass_again(cfg)
+    assert [log(cfg, iid).count(FIXED.format(d)) for d in ("2026-12-01", "2026-12-29")] == [1, 1]
+
+
+@pytest.mark.parametrize("case", ["same-day", "undated-idea", "undated-spec", "linked",
+                                  "not-named", "one-spec-newer", "other-project"])
+def test_a_flag_not_proven_wrong_gets_no_correction(tmp_path, case):
+    repo, cfg = env(tmp_path)
+    iid = idea(cfg, "flagged", project="Elsewhere" if case == "other-project" else PROJECT)
+    evidence = "SPEC-0003"
+    if case == "same-day":                                  # IDEA-1502: the spec is its own
+        born(cfg, iid)
+    elif case == "undated-idea":
+        born(cfg, iid, None)
+    elif case == "linked":
+        OW.set_property(cfg, task(cfg, iid), "SPEC", evidence)
+    elif case == "one-spec-newer":
+        born(cfg, iid, "2026-10-15")
+        spec(repo, "0004", status="done", extra=f"source_idea: {iid}\ncreated: 2026-11-01\n")
+        evidence = "SPEC-0003, SPEC-0004"
+    spec(repo, "0003", status="done",
+         extra="" if case == "not-named" else f"source_idea: {iid}\n"
+         + ("created:\n" if case == "undated-spec" else ""))
+    old_flag(cfg, iid, evidence)
+    IC.run_rules(cfg)
+    assert "was wrong." not in log(cfg, iid)
+    if case == "same-day":
+        assert IC.load(cfg)["flags"][iid] == {"spec-done": evidence}
+
+
+def test_a_failed_correction_is_tried_again(tmp_path, monkeypatch):
+    repo, cfg = env(tmp_path)
+    iid = idea(cfg, "a later idea")
+    spec(repo, "0003", status="done", extra=f"source_idea: {iid}\n")
+    old_flag(cfg, iid)
+    real = IC.record
+
+    def refuse(cfg_, iid_, action, **kw):
+        if action.startswith("the flag of"):
+            raise OSError("disk full")
+        real(cfg_, iid_, action, **kw)
+
+    monkeypatch.setattr(IC, "record", refuse)
+    IC.run_rules(cfg)
+    doc = IC.load(cfg)
+    assert "retracted" not in doc and PROJECT not in doc["bases"]
+    assert "was wrong." not in log(cfg, iid)
+    monkeypatch.setattr(IC, "record", real)
+    IC.run_rules(cfg)
+    assert log(cfg, iid).count("was wrong.") == 1
+    assert list(IC.load(cfg)["retracted"]) == [PROJECT]
+
+
+def test_flags_are_listed_with_titles_and_one_row_per_group(tmp_path):
+    repo, cfg = env(tmp_path)
+    same = sorted(idea(cfg, "[red]Same[/red] title") for _ in range(3))
+    done = born(cfg, idea(cfg, "[bold]built[/bold] already"))
+    spec(repo, "0003", status="done", extra=f"source_idea: {done}\n")
+    IC.run_rules(cfg)
+    rest = ", ".join(same[1:])
+    assert IC.view(cfg)["flags"] == [
+        {"idea": same[0], "kind": "duplicate", "reference": rest,
+         "title": "[red]Same[/red] title"},
+        {"idea": done, "kind": "spec-done", "reference": "SPEC-0003",
+         "title": "[bold]built[/bold] already"}]
+    text = CliRunner().invoke(care_group, [], obj=cfg).output
+    assert f"  {same[0]}, {rest}  duplicate: [red]Same[/red] title\n" in text
+    assert f"  {done}  spec-done (SPEC-0003): [bold]built[/bold] already\n" in text
+    assert text.count("duplicate:") == 1
+    shown = json.loads(CliRunner().invoke(care_group, ["--json"], obj=cfg).output)
+    assert shown["schema"] == IC.LIST_SCHEMA and shown["flags"] == IC.view(cfg)["flags"]

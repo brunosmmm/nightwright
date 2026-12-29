@@ -23,6 +23,7 @@ from .. import org_write as OW
 from .. import postmerge as PM
 from .. import spec_scope as SS
 from .. import specmeta as SM
+from .. import specs as SP
 from . import followups as FU
 from . import gitops as git
 from . import metered as M
@@ -42,8 +43,11 @@ CHECK_CLASSES = (IO.POSTMERGE_CHECK, IO.CHECK_FAILED)
 _TICK_RE = re.compile(r"^\s*- \[([ Xx-])\] ")
 _ENTRY_RE = re.compile(r"(?m)^(?=\*{3,} )")
 _CLOSED_BY_RE = re.compile(r"^Closed by nw on \d{4}-\d{2}-\d{2}: ")
+_ENTRY_DATE_RE = re.compile(r"\*{3,} \[(\d{4}-\d{2}-\d{2})")
+_CORRECTION_RE = re.compile(
+    re.escape(BY_NW) + r" the flag of (\d{4}-\d{2}-\d{2}) was wrong\.")
 
-_specs_by_blob: dict = {}                       # blob id -> (spec id, status, source_idea) | None
+_specs_by_blob: dict = {}            # blob id -> (spec id, status, source_idea, created) | None
 _last_pass: dict = {}
 _tick_errors: dict = {}
 
@@ -380,7 +384,7 @@ def _proof_holds(base: C.Base, code: list) -> bool:
 # ---- the rule pass (§4) -----------------------------------------------------------------------
 
 def _base_specs(base: C.Base) -> dict:
-    """`{spec id: (status, source_idea)}` of the spec files on the base."""
+    """`{spec id: (status, source_idea, created)}` of the spec files on the base."""
     paths = {p: blob for p, blob in base.tree.items()
              if p.startswith("docs/specs/") and p.count("/") == 2 and p.endswith(".md")}
     need = sorted({b for b in paths.values() if b not in _specs_by_blob})
@@ -396,11 +400,11 @@ def _base_specs(base: C.Base) -> dict:
             try:
                 fm, _body = SM.split_frontmatter(text)
                 _specs_by_blob[blob] = (str(fm["id"]), str(fm.get("status") or ""),
-                                        SM.link_value(fm, "source_idea"))
+                                        SM.link_value(fm, "source_idea"), fm.get("created"))
             except Exception:                   # noqa: BLE001 — not a spec file
                 _specs_by_blob[blob] = None
     found = (_specs_by_blob[b] for b in paths.values())
-    return {f[0]: (f[1], f[2]) for f in found if f}
+    return {f[0]: (f[1], f[2], f[3]) for f in found if f}
 
 
 def _people_log(log: str) -> str:
@@ -414,7 +418,7 @@ def _people_log(log: str) -> str:
 def _mark_terms(cfg, base: C.Base, old: str, specs: dict) -> list:
     """The `(pattern, token)` of everything that marks an idea after the base moved from `old`."""
     before = _base_specs(C.Base(base.project, base.root, old))
-    new = {sid: idea for sid, (status, idea) in specs.items()
+    new = {sid: idea for sid, (status, idea, _created) in specs.items()
            if status == "done" and (before.get(sid) or ("",))[0] != "done"}
     if not new:
         return []
@@ -513,7 +517,22 @@ def _close_generated(cfg, settings: dict, base: C.Base, iid: str, task) -> None:
         doc["offers"][iid] = {"verdict": rule, "evidence": reason, "text": text}
 
 
-def _flags(ideas: dict, specs: dict) -> dict:
+def _carriers(cfg) -> dict:
+    """`{idea id: [every idea with that number, in any state]}`, freshly read."""
+    ORG.invalidate_tasks_cache()
+    out: dict = defaultdict(list)
+    for task in _all_ideas(cfg):
+        out[_iid(task)].append(task)
+    return out
+
+
+def _written_from(task, carriers: dict, sid: str, created, project: str) -> bool:
+    """SPEC-0895: whether the spec was written from this very idea, not only from its number."""
+    source = SP.source_of(carriers.get(_iid(task), []), sid, {"created": created}, project)
+    return source is not None and (source.file, source.heading) == (task.file, task.heading)
+
+
+def _flags(ideas: dict, specs: dict, carriers: dict, project: str) -> dict:
     """`{idea id: {kind: reference}}` of the open ideas of one project."""
     out: dict = defaultdict(dict)
     titles: dict = defaultdict(list)
@@ -524,7 +543,8 @@ def _flags(ideas: dict, specs: dict) -> dict:
             out[iid]["duplicate"] = ", ".join(sorted(i for i in ids if i != iid))
     for iid, task in ideas.items():
         linked = (task.properties.get("SPEC") or "").strip()
-        mine = sorted(sid for sid, (_status, idea) in specs.items() if idea == iid)
+        mine = sorted(sid for sid, (_status, idea, created) in specs.items()
+                      if idea == iid and _written_from(task, carriers, sid, created, project))
         if (specs.get(linked) or ("",))[0] == "done":
             out[iid]["spec-done"] = linked
         elif mine and all(specs[sid][0] == "done" for sid in mine):
@@ -555,8 +575,9 @@ def _flag_one(cfg, iid: str, task, kinds: dict, known: dict, sha: str, first: bo
             _mark(cfg, iid, task, [ref], sha)
 
 
-def _flag(cfg, ideas: dict, specs: dict, sha: str, first: bool) -> bool:
-    found = _flags(ideas, specs)
+def _flag(cfg, ideas: dict, specs: dict, carriers: dict, project: str, sha: str,
+          first: bool) -> bool:
+    found = _flags(ideas, specs, carriers, project)
     known = load(cfg)["flags"]
     failed = {iid for iid, kinds in found.items()
               if not _attempt(cfg, _flag_one, cfg, iid, ideas[iid], kinds, known.get(iid) or {},
@@ -566,6 +587,57 @@ def _flag(cfg, ideas: dict, specs: dict, sha: str, first: bool) -> bool:
             doc["flags"].pop(iid, None)
         doc["flags"].update({i: kinds for i, kinds in found.items() if i not in failed})
     return not failed
+
+
+def _wrong_flags(task, log: str, specs: dict) -> dict:
+    """`{date of the flag: (spec ids, [(spec id, its day)])}` of the `spec-done` entries in `log`
+    that the dates prove wrong and no later entry corrects (SPEC-0895)."""
+    linked = (task.properties.get("SPEC") or "").strip()
+    born = SP._idea_created(task)
+    wrong: dict = {}
+    for entry in _ENTRY_RE.split(log or ""):
+        lines = [line.strip() for line in entry.strip().splitlines()]
+        if len(lines) < 2:
+            continue
+        if fixed := _CORRECTION_RE.fullmatch(lines[1]):
+            wrong.pop(fixed.group(1), None)
+            continue
+        stamp = _ENTRY_DATE_RE.match(lines[0])
+        if lines[1] != f"{BY_NW} flagged spec-done." or not stamp or born is None:
+            continue
+        evidence = next((line[len("Evidence:"):] for line in lines
+                         if line.startswith("Evidence:")), "")
+        ids = [i for i in (part.strip() for part in re.split("[;,]", evidence)) if i]
+        named = [(sid, SP._as_date(specs[sid][2])) for sid in ids
+                 if sid in specs and specs[sid][1] == _iid(task)]
+        if linked not in ids and named \
+                and all(day is not None and born.date() > day for _sid, day in named):
+            wrong[stamp.group(1)] = (ids, named)
+    return wrong
+
+
+def _retract_one(cfg, base: C.Base, task, specs: dict) -> None:
+    log = EX.read_idea_enrichment(cfg, task)["log"]
+    for date, (ids, named) in _wrong_flags(task, log, specs).items():
+        written = "; ".join(f"{sid} was written {day}" for sid, day in named)
+        record(cfg, _iid(task), f"the flag of {date} was wrong", by="rule flags", sha=base.sha,
+               evidence=ids, pin=(task.file, task.heading),
+               reason=f"{written}, before this idea existed: the number belonged to another idea")
+
+
+def _retract(cfg, base: C.Base, specs: dict, carriers: dict) -> bool:
+    """SPEC-0895: correct the project's wrong `spec-done` entries, on ideas in any state. Run
+    until it succeeded once; False when a write failed."""
+    if base.project in (load(cfg).get("retracted") or {}):
+        return True
+    done = [_attempt(cfg, _retract_one, cfg, base, task, specs)
+            for tasks in carriers.values() for task in tasks
+            if SS.idea_project(task) == base.project]
+    if not all(done):
+        return False
+    with _edit(cfg) as doc:
+        doc.setdefault("retracted", {})[base.project] = _today()
+    return True
 
 
 def _mark_named(cfg, iid: str, task, terms: list, sha: str) -> None:
@@ -597,7 +669,9 @@ def _project_pass(cfg, settings: dict, base: C.Base, old: str | None, ideas: dic
     terms = _mark_terms(cfg, base, old, specs) if moved else []
     done = [_attempt(cfg, _mark_named, cfg, iid, task, terms, base.sha)
             for iid, task in ideas.items() if terms]
-    done.append(_flag(cfg, ideas, specs, base.sha, old is None))
+    carriers = _carriers(cfg)
+    done.append(_retract(cfg, base, specs, carriers))
+    done.append(_flag(cfg, ideas, specs, carriers, base.project, base.sha, old is None))
     # read once after the writes above; only a settled idea has them all read again
     ORG.invalidate_tasks_cache()
     settled: list = []
@@ -880,12 +954,21 @@ def view(cfg, project: str | None = None) -> dict:
                      "evidence": offer["evidence"],
                      "close": f"nw idea close {iid} --as drop",
                      "keep": f"nw idea care keep {iid}"})
+    flags, grouped = [], set()
+    for iid, kinds in sorted(doc["flags"].items()):
+        if iid not in open_:
+            continue
+        for kind, ref in sorted(kinds.items()):
+            if kind == "duplicate":                 # one row per group, under its first member
+                if iid in grouped:
+                    continue
+                grouped.update(ref.split(", "))
+            flags.append({"idea": iid, "kind": kind, "reference": ref,
+                          "title": open_[iid].heading})
     day = doc["day"]
     return {"schema": LIST_SCHEMA, "closed": sorted(closed, key=lambda c: (c["date"], c["idea"])),
             "asks": asks,
-            "flags": [{"idea": iid, "kind": kind, "reference": ref}
-                      for iid, kinds in sorted(doc["flags"].items()) if iid in open_
-                      for kind, ref in sorted(kinds.items())],
+            "flags": flags,
             "marked": sum(iid in open_ for iid in doc["marks"]),
             "checks_today": day.get("checks", 0) if day.get("date") == _today() else 0,
             "daily_checks": settings["daily_checks"], "problems": problems}

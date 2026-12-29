@@ -240,24 +240,38 @@ def spec_index(cfg) -> dict:
         paths += [(s["path"], s["project"]) for s in SP._outbound_specs(cfg)]
     except (ValueError, OSError):
         pass
-    out = {}
+    out, carriers = {}, _idea_carriers(cfg)
     for path, project in paths:
         try:
             fm, body = SM.split_frontmatter(path.read_text(encoding="utf-8"))
         except Exception:                       # noqa: BLE001 — a broken spec is not indexed
             continue
         if isinstance(fm, dict) and fm.get("id"):
-            out[str(fm["id"])] = {"fm": fm, "body": body, "project": project,
-                                  "status": str(fm.get("status") or ""),
-                                  "idea": SM.link_value(fm, "source_idea")}
+            sid, idea = str(fm["id"]), SM.link_value(fm, "source_idea")
+            # SPEC-0895: a number that now belongs to another idea is not this spec's source
+            if (held := carriers.get(idea)) \
+                    and SP.source_of(held, sid, fm, project) is not _newest(held):
+                idea = ""
+            out[sid] = {"fm": fm, "body": body, "project": project,
+                        "status": str(fm.get("status") or ""), "idea": idea}
     return out
+
+
+def _idea_carriers(cfg) -> dict:
+    """`{idea id: [every idea with that number]}`."""
+    out: dict = {}
+    for task in Q._ideas(cfg):
+        out.setdefault((task.properties.get("ID") or "").strip() or task.id, []).append(task)
+    return out
+
+
+def _newest(carriers: list):
+    """The carrier with the newest `:CREATED:`, the first one read of equals."""
+    return max(carriers, key=lambda t: SP._idea_created(t) or dt.datetime.min)
 
 
 def _idea_index(cfg) -> dict:
-    out = {}
-    for task in Q._ideas(cfg):
-        out.setdefault((task.properties.get("ID") or "").strip() or task.id, task)
-    return out
+    return {iid: _newest(held) for iid, held in _idea_carriers(cfg).items()}
 
 
 def remainder_lines(specs: dict) -> list[dict]:

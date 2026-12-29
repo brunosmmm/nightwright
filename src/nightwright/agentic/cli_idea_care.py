@@ -38,7 +38,10 @@ def care_group(ctx, project, as_json):
                    f"    {row['evidence']}\n    {row['close']}\n    {row['keep']}")
     _print("Flags:" if doc["flags"] else "Flags: none")
     for row in doc["flags"]:
-        _print(f"  {row['idea']}  {row['kind']}: {row['reference']}")
+        if row["kind"] == "duplicate":
+            _print(f"  {row['idea']}, {row['reference']}  duplicate: {row['title']}")
+        else:
+            _print(f"  {row['idea']}  {row['kind']} ({row['reference']}): {row['title']}")
     _print(f"Marked for a new check: {doc['marked']} · checks today: "
                f"{doc['checks_today']} of {doc['daily_checks']}")
     for problem in doc["problems"]:
