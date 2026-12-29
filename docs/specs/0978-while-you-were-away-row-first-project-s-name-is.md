@@ -2,9 +2,10 @@
 id: SPEC-0978
 title: "While you were away rows: the right project colors, and all rows on a phone"
 short_title: "Away line: name colors and phone rows"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2376
 parent: SPEC-0865
 kind: feature
