@@ -22,7 +22,7 @@ LIST_KEYS = {"campaign", "run_id", "persona", "model", "effort", "max_budget_usd
              "permission_mode", "started_at", "duration_s", "exit_code", "timed_out",
              "interrupted", "is_error", "cost_usd", "usage", "session_id", "verdict_ok",
              "verdict", "charged_usd", "result_tail", "source", "status", "verdict_status",
-             "transient", "runner_started_at"}
+             "transient", "runner_started_at", "resources"}
 
 
 @pytest.fixture
@@ -64,6 +64,30 @@ def add_run(cfg, cid, run_id, *, start=True, end=None):
 
 def by_id(cfg, cid):
     return {r["run_id"]: r for r in RN.campaign_runs(cfg, cid)}
+
+
+def test_runs_show_what_a_measured_run_used(merged):
+    """SPEC-0884: `peak` and `cpu` columns and a `used` line, only for a measured run."""
+    cfg, cid, mp = merged
+
+    def shown(*args):
+        r = run_cli(cfg, mp, ["campaign", *args])
+        assert r.exit_code == 0, r.output
+        return r.output
+
+    assert all(r["resources"] is None for r in cli_json(cfg, mp, "runs", cid)["runs"])
+    assert "peak" not in shown("runs", cid) and "used" not in shown("run", cid, "001")
+    used = {"max_rss_mb": 321.0, "cpu_s": 12.0, "disk_read_mb": 3.0, "disk_write_mb": 1.0,
+            "stall_s": {"io": 0.5}, "oom_kills": 2}
+    add_run(cfg, cid, "003-implementer", end={"resources": {"used": used}})
+    rows = by_id(cfg, cid)
+    assert rows["003-implementer"]["resources"] == {"used": used}
+    assert rows["001-implementer"]["resources"] is None
+    table = shown("runs", cid)
+    assert "peak" in table and "321 MB" in table and "12s" in table
+    one = shown("run", cid, "003")
+    assert ("peak 321 MB, cpu 12s, disk 3 MB read, 1 MB written, stalled io 0.5s, "
+            "2 killed for memory") in " ".join(one.split())
 
 
 def test_runs_json_lists_e2e_runs(merged):

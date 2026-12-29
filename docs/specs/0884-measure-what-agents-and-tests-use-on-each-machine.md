@@ -307,8 +307,9 @@ percent of one cpu (about 3 ms per four readings, 0.9 ms per machine sample).
   up to 2 seconds, only for an agent SIGKILLed outside nw). Where the journal cannot be read, such a
   kill is recorded only if a reading of the scope saw it first.
 - `nw campaign runs` adds `peak` and `cpu` columns only when a listed run was measured.
-- Two existing assertions changed with the behavior: `limited` with the limit off now adds the
-  measuring mark, and the timeline's data usage counts four files (the test was renamed).
+- Three existing assertions changed with the behavior: `limited` with the limit off now adds the
+  measuring mark, the timeline's data usage counts four files (the test was renamed), and the pinned
+  keys of a `nw campaign runs` row hold `resources`.
 
 ```nw-picture
 part: History
