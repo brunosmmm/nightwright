@@ -1512,6 +1512,8 @@ def remind_due(cfg, now=None) -> list[dict]:
             if not _live(cfg, rec):
                 _withdraw_stale(cfg, rec["id"])
                 continue
+            if rec.get("kind") == "steward_unwatched":     # SPEC-0874: it alerts once
+                continue
             if not _claim(cfg, rec["id"], now, remind_s):
                 continue
             claimed = read(cfg, rec["id"])

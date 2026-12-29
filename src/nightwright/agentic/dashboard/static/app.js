@@ -230,9 +230,10 @@ function assess(snap, conn) {
   var red = [];
   if (isErr(runner)) red.push("runner error");
   else if (!notStarted && (!runner || !runner.lease || !runner.lease.held)) red.push("runner down");
+  var lib = noticeLib(), updating = lib.nwUpdating(snap), absent = lib.absenceWords(cond);
   if (isErr(cond)) red.push("conductor error");
+  else if (absent) red.push(absent);                                          /* SPEC-0874 */
   else if (cond && !cond.pid && num(cond.cursor_age_s) !== null) red.push("conductor down");  /* SPEC-0661 */
-  var lib = noticeLib(), updating = lib.nwUpdating(snap);
   function said(level, words) {
     return { level: level,
              reason: (notStarted ? ["runner not started yet"] : []).concat(words, updating ? lib.UPDATING : []).join(", ") };

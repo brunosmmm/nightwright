@@ -20,6 +20,7 @@ from .. import events as E
 from .. import gate_slots as GS
 from .. import lease as L
 from .. import store
+from .. import usage_limits as UL
 from . import livecfg
 from . import inbox as IB
 from . import settings
@@ -276,23 +277,30 @@ def _failed(v) -> bool:
     return isinstance(v, dict) and set(v) == {"error"}
 
 
-def _conductor(cfg, rows) -> dict:
+def _conductor(cfg, rows, now=None) -> dict:
     """The conductor follower: its `followers` row (already probed), else one lock probe
     when it has a lock but no cursor yet."""
     row = next((r for r in rows if r.get("reader") == "conductor"), None) \
         if not _failed(rows) else None
     pid = row.get("pid") if row is not None else E.reader_holder(cfg, "conductor")
     return {"pid": pid, "lag": (row or {}).get("lag"),
-            "cursor_age_s": (row or {}).get("cursor_age_s")}
+            "cursor_age_s": (row or {}).get("cursor_age_s"),
+            "absence": _safe(E.conductor_absence, cfg, now)}              # SPEC-0874
 
 
-def _stewards(rows) -> list[dict]:
+def _stewards(cfg, rows, now) -> list[dict]:
     if _failed(rows):
         return rows
-    return [{"address": r["reader"][len("mailbox:"):], "pid": r.get("pid"), "lag": r.get("lag")}
-            for r in rows if r.get("kind") == "mailbox"
-            and (r.get("held") or (r.get("cursor_age_s") is not None
-                                   and r["cursor_age_s"] < STEWARD_KEEP_S))]
+    out = [{"address": r["reader"][len("mailbox:"):], "pid": r.get("pid"), "lag": r.get("lag")}
+           for r in rows if r.get("kind") == "mailbox"
+           and (r.get("held") or (r.get("cursor_age_s") is not None
+                                  and r["cursor_age_s"] < STEWARD_KEEP_S))]
+    for row in out:                          # SPEC-0874: a covered steward with no follower
+        if not row["pid"] and row["address"].startswith("steward:"):
+            until = UL.covering(cfg, row["address"], "steward", now)
+            if until:
+                row["until"] = store.now_iso(until)
+    return out
 
 
 def _main_red(cfg) -> dict:
@@ -493,8 +501,8 @@ def _build(cfg, now) -> dict:
         "health": {"develops_nw": develops_nw(cfg),                  # SPEC-0861
                    "config": livecfg.state(cfg),                     # SPEC-0871
                    "runner": _dp_section(dp, runner),
-                   "conductor": _safe(_conductor, cfg, rows),
-                   "stewards": _safe(_stewards, rows),
+                   "conductor": _safe(_conductor, cfg, rows, now),
+                   "stewards": _safe(_stewards, cfg, rows, now),
                    "herdr_watch": _safe(_herdr_watch, cfg)},
         "totals": _dp_section(dp, lambda d: d["totals"]),
         "slots": _dp_section(dp, lambda d: d["slots"]),

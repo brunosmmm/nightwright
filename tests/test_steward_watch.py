@@ -20,6 +20,7 @@ from nightwright.agentic import queue as Q
 from nightwright.agentic import steward_wake as SW
 from nightwright.agentic import steward_watch as W
 from nightwright.agentic import store as S
+from nightwright.agentic import usage_limits as UL
 from nightwright.agentic.dashboard import inbox as IB
 
 pytestmark = pytest.mark.fast
@@ -637,3 +638,34 @@ def test_skills_say_what_the_spec_says():
     assert ("A `steward_unwatched` record (SPEC-0792: a steward session stopped watching its "
             "mailbox) is the human's: do not answer it, and once it is answered record it as "
             "applied with nothing to carry out") in conduct
+
+
+@pytest.mark.parametrize("covered", [True, False])
+def test_the_question_says_out_of_usage_and_the_unread_count(lapse, covered):
+    """SPEC-0874."""
+    cfg = lapse
+    until = T0 + dt.timedelta(hours=3)
+    if covered:
+        UL._append(cfg, {"id": "a", "backend": "claude", "kind": "weekly", "model": None,
+                         "until": until.isoformat(timespec="seconds"), "end": None,
+                         "cut_runs": []})
+    for text in ("seen", "one", "two"):
+        M.send(cfg, to=ADDR, frm="human", text=text)
+    E.cursor_set(cfg, f"mailbox:{ADDR}", M.read_inbox(cfg, ADDR)[0]["seq"])
+    run(cfg, 900, Wake())
+    (rec,) = records(cfg)
+    assert "Unread in its mailbox: 2" in rec["question"]
+    words = f"steward of Demo is out of usage until {UL.clock_words(until, T0)}"
+    assert (words in rec["question"]) is covered
+    assert ("out of usage" in rec["question"]) is covered
+
+
+def test_the_item_is_never_reminded(lapse):
+    """SPEC-0874: it alerts once; another question is still reminded."""
+    cfg = lapse
+    run(cfg, 900, Wake())
+    (rec,) = records(cfg)
+    other = ESC.apply_escalate(cfg, ESC.plan_escalate(cfg, None, question="q", options=["a"]))
+    later = dt.datetime.now().astimezone() + dt.timedelta(days=30)
+    assert [r["id"] for r in ESC.remind_due(cfg, later)] == [other["id"]]
+    assert ESC.read(cfg, rec["id"]).get("reminded_at") is None

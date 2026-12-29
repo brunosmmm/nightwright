@@ -8,6 +8,7 @@ those no run closed. Recording never fails a step or a tick; a failure is journa
 here changes what the usage pause holds."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import re
@@ -38,6 +39,38 @@ def read_periods(cfg) -> list[dict]:
         except (ValueError, TypeError, KeyError):
             continue
     return list(out.values())
+
+
+def covering(cfg, reader: str, role: str, now: dt.datetime) -> dt.datetime | None:
+    """SPEC-0874: the end of the latest open period that covers `reader`'s session: its backend
+    (the newest session row's, else claude) and, for a model limit, `role`'s model. None when no
+    period does."""
+    from . import conductor_cost as CC
+    from . import launch as LA
+    rows = CC.sessions(cfg, reader)
+    backend = (rows[-1].get("runner") if rows else None) or "claude"
+    model = str(LA.settings(cfg, role)["model"]).lower()
+    ends = []
+    for period in read_periods(cfg):
+        until = PG._epoch(period.get("until"))
+        if period.get("end") is not None or period.get("backend") != backend \
+                or until is None or until <= now.timestamp():
+            continue
+        if period.get("kind") == "model" and str(period.get("model")) not in model:
+            continue
+        ends.append(until)
+    return dt.datetime.fromtimestamp(max(ends), now.tzinfo) if ends else None
+
+
+def clock_words(when, now: dt.datetime) -> str:
+    """`when` (an ISO string or a datetime) as local `HH:MM`, with the date when it is not
+    today; `?` when unreadable."""
+    try:
+        at = dt.datetime.fromisoformat(when) if isinstance(when, str) else when
+        at = at.astimezone(now.tzinfo)
+    except (TypeError, ValueError, AttributeError):
+        return "?"
+    return at.strftime("%H:%M" if at.date() == now.date() else "%Y-%m-%d %H:%M")
 
 
 # ---- what a run says --------------------------------------------------------------------------

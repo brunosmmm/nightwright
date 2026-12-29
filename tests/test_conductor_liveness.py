@@ -109,7 +109,8 @@ def _reset_cu_episode(cfg, *, since_s=0, now_s=0):
     proj_path = store.agentic_dir(cfg) / "events.projector.json"
     proj = json.loads(proj_path.read_text())
     for k in ("conductor_unresponsive_ping", "conductor_unresponsive_mailed",
-              "conductor_unacked_pending_id"):
+              "conductor_unacked_pending_id", "conductor_episode",
+              "conductor_unfollowed_since"):
         proj.pop(k, None)
     proj["conductor_unacked_since"] = iso(since_s)
     proj_path.write_text(json.dumps(proj) + "\n")
@@ -159,7 +160,7 @@ def test_follower_pid_and_the_reader_lock_stays_held(tmp_path, monkeypatch):
     _conductor_cursor(cfg, 0, pending=wake["id"])
     proj_path = store.agentic_dir(cfg) / "events.projector.json"
     proj = json.loads(proj_path.read_text())
-    for k in ("conductor_unresponsive_ping", "conductor_unresponsive_mailed"):
+    for k in ("conductor_episode", "conductor_unresponsive_mailed"):
         proj.pop(k, None)
     proj["conductor_unacked_since"] = iso(0)
     proj_path.write_text(json.dumps(proj) + "\n")
@@ -208,7 +209,7 @@ def test_healthy_young_missing_disabled_and_non_ping_sync_stay_quiet(tmp_path):
     cfg["agentic"]["events"] = {}
     n_ev = len(_cu_events(cfg))
     n_mail = len(_human_mail(cfg))
-    for k in ("conductor_unresponsive_ping", "conductor_unresponsive_mailed"):
+    for k in ("conductor_episode", "conductor_unresponsive_mailed"):
         proj.pop(k, None)
     proj["conductor_unacked_since"] = iso(0)
     proj_path.write_text(json.dumps(proj) + "\n")
@@ -303,7 +304,7 @@ def test_restart_after_mailed_episode_fires_again_for_new_pending(tmp_path):
     E.cursor_note_pending(cfg, "conductor", wake_b["id"])
     assert _cu_from_sync(E.sync(cfg, now=at(1900), ping=True)) == []
     proj = json.loads(proj_path.read_text())
-    assert "conductor_unresponsive_ping" not in proj
+    assert "conductor_episode" not in proj
     assert "conductor_unresponsive_mailed" not in proj
     assert proj.get("conductor_unacked_pending_id") == wake_b["id"]
     assert _cu_from_sync(E.sync(cfg, now=at(2000), ping=True)) == []
@@ -324,7 +325,7 @@ def test_ack_clears_the_episode(tmp_path):
     E.sync(cfg, now=at(1900), ping=True)
     proj = json.loads((store.agentic_dir(cfg) / "events.projector.json").read_text())
     assert "conductor_unacked_since" not in proj
-    assert "conductor_unresponsive_ping" not in proj
+    assert "conductor_episode" not in proj
     n_before = len(_cu_events(cfg))
     E.sync(cfg, now=at(2500), ping=True)
     E.sync(cfg, now=at(4000), ping=True)

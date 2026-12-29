@@ -11284,6 +11284,16 @@ def _backfill_origins(cfg) -> None:
         journal(cfg, "idea_origin_backfill", marked=marked)
 
 
+def _conductor_checks(cfg) -> None:
+    """SPEC-0874: the follower's sync once per loop, whoever follows. A failure is journalled
+    and tried again next tick."""
+    from . import events as E                   # lazy: events imports this module
+    try:
+        E.sync(cfg, runner=True)
+    except (Exception, SystemExit) as e:          # noqa: BLE001 — never fails the loop
+        journal(cfg, "conductor_checks_failed", error=f"{type(e).__name__}: {e}"[:500])
+
+
 def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=False,
         on_tick=None, runner=None, argv=None, reexec=False, code_root=None,
         config_loader=None) -> int:
@@ -11434,6 +11444,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                 slots.check(lease, tick_at=store.now_iso(), last_tick_s=round(tick_s, 1),
                             ticks=ticks)
                 emit(report)
+                _conductor_checks(cfg)                    # SPEC-0874: outside the tick
                 if report.blocked and not report.admitted:
                     holders = report.blocked["holders"]
                     key = (frozenset(report.blocked["ready"]),

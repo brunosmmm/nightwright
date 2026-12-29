@@ -22,6 +22,7 @@ from . import escalations as ESC
 from . import events as E
 from . import mailbox as M
 from . import store
+from . import usage_limits as UL
 
 KIND = "steward_unwatched"
 BY = "tick"
@@ -90,12 +91,18 @@ def _lapse_end(cfg, addr, project, states: list) -> str | None:
     return None
 
 
-def _question(addr, project, age, states, why) -> str:
+def _question(cfg, addr, project, age, states, why, now) -> str:
+    """Worded once, when the question is filed (SPEC-0874: a covered steward is out of usage)."""
     since = f"{int(age)} s" if age < 120 else f"{int(age // 60)} min"
+    until = UL.covering(cfg, addr, "steward", now)
+    out_of = (f"The steward of {project} is out of usage until {UL.clock_words(until, now)}. "
+              if until else "")
+    unread = len(M.read_inbox(cfg, addr, E.cursor_get(cfg, f"mailbox:{addr}")))
     return "\n".join([
-        f"Nobody has followed the mailbox of {addr} for {since} while campaigns of {project} are "
-        f"open or parked:",
+        f"{out_of}Nobody has followed the mailbox of {addr} for {since} while campaigns of "
+        f"{project} are open or parked:",
         *(f"- {cid}: {state}" for cid, state in states),
+        f"Unread in its mailbox: {unread}",
         f"Last wake: {why or 'none was tried'}",
         f"Run /nw-steward in the steward session of {project}."])
 
@@ -144,8 +151,8 @@ def _lapse(cfg, entries, addr, project, states, records, now, delay, item_after,
             _failed(cfg, addr, e)
         _save(cfg, entries)
     if item_after and age >= max(item_after, delay) and not entry.get("escalation_id"):
-        entry["escalation_id"] = _file(cfg, project,
-                                       _question(addr, project, age, states, entry.get("why")))
+        entry["escalation_id"] = _file(
+            cfg, project, _question(cfg, addr, project, age, states, entry.get("why"), now))
         _save(cfg, entries)
 
 

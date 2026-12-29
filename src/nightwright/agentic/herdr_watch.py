@@ -124,6 +124,15 @@ def notification_for(ev, names=None) -> tuple[str, str, str] | None:
         return "nw: merged", f"{who} {str(d.get('merged_sha') or '')[:10]}".strip(), "none"
     if t == "conductor_unresponsive":
         relaunch = d.get("relaunch") or ""
+        if state := d.get("state"):                                  # SPEC-0874
+            from .events import absence_text, waiting_words
+            words = absence_text(state, d.get("since"), d.get("until"))
+            waiting = f"Waiting: {waiting_words(d.get('waiting'))}."
+            if state == "out_of_usage":
+                return "nw: conductor out of usage", f"{words}. {waiting}", "none"
+            how = ("Arm its watch again, or stop the conductor session" if state == "not_following"
+                   else "Stop the conductor session")
+            return "nw: conductor absent", f"{words}. {waiting} {how}, then {relaunch}", "none"
         unacked = d.get("unacked_s", "")
         return ("nw: conductor silent",
                 f"unacked {unacked}s. Stop the conductor session, then {relaunch}",

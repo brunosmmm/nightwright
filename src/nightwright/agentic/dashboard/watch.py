@@ -56,7 +56,8 @@ def _question_line(rec) -> str:
 
 def _escalations(cfg, now, confirm_s):
     # `_live` only reads: a stale record is left for a follower to withdraw
-    return [{**_decision(f"esc:{r['id']}", 0, text=_question_line(r)), "rec": r}
+    return [{**_decision(f"esc:{r['id']}", 0, text=_question_line(r)), "rec": r,
+             "once": r.get("kind") == "steward_unwatched"}        # SPEC-0874
             for r in ESC.list_all(cfg, "open") if ESC._live(cfg, r)]
 
 
@@ -74,19 +75,31 @@ def _parks(cfg, now, confirm_s):
     return out
 
 
+def _conductor(cfg, now, confirm_s):
+    """SPEC-0874: the open absence episode, sent once per channel."""
+    absence = EV.conductor_absence(cfg, now)
+    if not absence or not absence["since"]:           # no open episode
+        return []
+    count = EV.waiting_count(absence["waiting"])
+    item = _stuck(f"conductor:{absence['since']}", 0, f"{absence['text']}; {count} waiting")
+    push = {k: absence[k] for k in ("state", "since", "until")}
+    return [{**item, "once": True, "conductor": {**push, "waiting": count}}]
+
+
 def _watchdog(cfg, now, confirm_s):
-    out = []
+    out, episode = [], EV.conductor_episode(cfg)
     for _, type_, cid, data in EV.watchdog_checks(cfg, now, save_facts=False):
         if type_ in _WATCHDOG:
             out.append(_stuck(f"stuck:{type_}", confirm_s, type_))
-        elif type_ == "park_undecided" and data.get("owner") == "conductor" \
+        elif type_ == "park_undecided" and data.get("owner") == "conductor" and not episode \
                 and EV.reader_holder(cfg, "conductor") is None:
             out.append(_stuck(f"stuck:park:{cid}", confirm_s, f"{cid}: park undecided"))
     return out
 
 
 # (key prefix, reader): a reader that fails keeps its keys' state, so nothing is sent twice
-_SOURCES = (("esc:", _escalations), ("park:", _parks), ("stuck:", _watchdog))
+_SOURCES = (("esc:", _escalations), ("park:", _parks), ("stuck:", _watchdog),
+            ("conductor:", _conductor))
 
 
 def remind_s(cfg) -> float:
@@ -103,6 +116,8 @@ def desktop_on(cfg) -> bool:
 
 
 def title_of(items) -> str:
+    if len(items) == 1 and "conductor" in items[0]:
+        return "nightwright: conductor absent"
     return "nightwright: " + ("decision waiting" if any(not i["stuck"] for i in items)
                               else "the queue is stuck")
 
@@ -191,8 +206,13 @@ class Watcher:
         if desktop:
             channels.append(("desktop", [i for i in items if i["desktop"]], self._desktop))
         every = remind_s(cfg)
+        def holds(i, name):                  # SPEC-0874: a sent `once` item is not repeated
+            entry = seen[i["key"]]
+            return stamp - entry["first"] >= i["hold"] \
+                and not (i.get("once") and entry.get(name) is not None)
+
         for name, mine, send in channels:
-            held = [i for i in mine if stamp - seen[i["key"]]["first"] >= i["hold"]]
+            held = [i for i in mine if holds(i, name)]
             due = [i for i in held if seen[i["key"]].get(name) is None
                    or (every > 0 and stamp - seen[i["key"]][name] >= every)]
             if not due or stamp < new["retry"].get(name, 0):
@@ -209,7 +229,7 @@ class Watcher:
             else:
                 new["retry"][name] = stamp + RETRY_S
         if ntfy:
-            held = [i for i in items if stamp - seen[i["key"]]["first"] >= i["hold"]]
+            held = [i for i in items if holds(i, "ntfy")]
             self._ntfy_channel(held, seen, new["retry"], stamp, every)
         try:                                            # after the items: their marks are kept
             self._mail(new, stamp, [n for n, on in (("phone", phone), ("desktop", desktop)) if on])
@@ -253,8 +273,12 @@ class Watcher:
                 new["retry"][key] = stamp + RETRY_S
 
     def _push(self, held, due) -> bool:
-        payload = {"v": 1, "waiting": sum(not i["stuck"] for i in held),
-                   "stuck": any(i["stuck"] for i in held)}
+        others = [i for i in held if "conductor" not in i]
+        payload = {"v": 1, "waiting": sum(not i["stuck"] for i in others),
+                   "stuck": any(i["stuck"] for i in others)}
+        for i in held:
+            if "conductor" in i:                        # SPEC-0874: states and a count, no names
+                payload["conductor"] = i["conductor"]
         return self._send_push(payload)
 
     def _push_mail(self, unread) -> bool:

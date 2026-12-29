@@ -12,6 +12,7 @@ import pytest
 
 from fixtures.dashboard_data import (ACTIVE, DIRTY, DECISION, OFF_BASE, _campaign,
                                      seed)
+from nightwright.agentic import conductor_cost as CC
 from nightwright.agentic import order_hand as OH
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
@@ -25,6 +26,7 @@ from nightwright.agentic import ordering_store as OS
 from nightwright.agentic import queue as Q
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
+from nightwright.agentic import usage_limits as UL
 from nightwright.agentic import waits as WT
 from nightwright.agentic.dashboard import settings
 from nightwright.agentic.dashboard import snapshot as SN
@@ -83,7 +85,8 @@ def test_build_has_every_section_and_matches_the_payload(fx):
     # SPEC-0610: the flow keys (their content is pinned in test_dashboard_flow_cards)
     assert doc["flow_definition"]["layout"]["compact"] and doc["active"][0]["flow"]["current"]
     assert doc["health"]["runner"]["lease"]["held"] is False
-    assert doc["health"]["conductor"] == {"pid": None, "lag": None, "cursor_age_s": None}
+    assert doc["health"]["conductor"] == {"pid": None, "lag": None, "cursor_age_s": None,
+                                             "absence": None}
     dt.datetime.fromisoformat(doc["generated_at"])
     assert doc["generated_at"].endswith("+00:00")
 
@@ -243,10 +246,11 @@ def test_health_rows_from_patched_followers(fx, monkeypatch):
     monkeypatch.setattr(E, "followers", lambda cfg, **k: rows)
     monkeypatch.setattr(E, "reader_holder", lambda cfg, r: 99)
     h = SN.build(cfg)["health"]
-    assert h["conductor"] == {"pid": 11, "lag": 4, "cursor_age_s": 9}
+    assert h["conductor"] == {"pid": 11, "lag": 4, "cursor_age_s": 9, "absence": None}
     assert h["stewards"] == [{"address": "steward-x", "pid": 12, "lag": 2}]
     monkeypatch.setattr(E, "followers", lambda cfg, **k: [])
-    assert SN.build(cfg)["health"]["conductor"] == {"pid": 99, "lag": None, "cursor_age_s": None}
+    assert SN.build(cfg)["health"]["conductor"] == {"pid": 99, "lag": None, "cursor_age_s": None,
+                                             "absence": None}
 
 
 def test_failing_followers_stewards_and_herdr_are_error_sections(fx, monkeypatch):
@@ -910,3 +914,31 @@ def test_the_backlog_follows_a_move_and_lists_it(fx):   # SPEC-0802
     mark = SN.watermark(cfg)
     OH.moves_path(cfg).write_text("{")
     assert SN.watermark(cfg) != mark and SN.build(cfg)["backlog"]["moves"] is None
+
+
+def test_health_carries_the_absence_and_a_covered_steward_until(fx, monkeypatch):
+    """SPEC-0874."""
+    cfg = fx["cfg"]
+    rows = [{"reader": "conductor", "kind": "events", "pid": None, "held": False, "lag": 4,
+             "cursor_age_s": 9},
+            {"reader": "mailbox:steward:P", "kind": "mailbox", "pid": None, "held": False,
+             "lag": 1, "cursor_age_s": 9},
+            {"reader": "mailbox:steward:Q", "kind": "mailbox", "pid": 12, "held": True, "lag": 0},
+            {"reader": "mailbox:human", "kind": "mailbox", "pid": None, "held": False, "lag": 0,
+             "cursor_age_s": 9}]
+    monkeypatch.setattr(E, "followers", lambda cfg, **k: rows)
+    monkeypatch.setattr(E, "reader_holder", lambda cfg, r: None)
+    CC.record_session(cfg, "conductor", {}, source="manual", session_id="s1")
+    assert SN.build(cfg)["health"]["conductor"]["absence"] is None
+    assert not [r for r in SN.build(cfg)["health"]["stewards"] if "until" in r]
+
+    until = (dt.datetime.now().astimezone() + dt.timedelta(hours=2)).isoformat(timespec="seconds")
+    UL._append(cfg, {"id": "a", "backend": "claude", "kind": "weekly", "model": None,
+                     "until": until, "end": None, "cut_runs": []})
+    health = SN.build(cfg)["health"]
+    absence = health["conductor"]["absence"]
+    assert absence["state"] == "out_of_usage" and absence["until"] == until
+    assert absence["text"].startswith("conductor out of usage until ")
+    assert set(absence["waiting"]) == {"parks", "mail", "answers"}
+    assert [(r["address"], r.get("until")) for r in health["stewards"]] == [
+        ("steward:P", until), ("steward:Q", None), ("human", None)]

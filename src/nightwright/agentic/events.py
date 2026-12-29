@@ -1443,10 +1443,137 @@ def _conductor_relaunch(cfg) -> str:
             else "nw queue conductor-launch")
 
 
+def _conductor_waiting(cfg, now, after) -> dict:
+    """SPEC-0874: what waits on the conductor whose cursor is `after`."""
+    from . import escalations as ESC
+    from . import queue as Q
+    sett = settings(cfg)
+    parks = sorted(st["id"] for st in store.list_campaigns(cfg) if st.get("state") == "PARKED"
+                   and Q.park_view(cfg, st, now, sett)["owner"] == "conductor")
+    mail = sum(not steward_mail(e) for e in read_since(cfg, after, types=["message"]))
+    answers = sorted(r["id"] for r in ESC.list_all(cfg, "answered")
+                     if ESC.carrier_of(r) == "conductor" and ESC.unapplied(cfg, r))
+    return {"parks": parks, "mail": mail, "answers": answers}
+
+
+def waiting_count(waiting) -> int:
+    waiting = waiting or {}
+    return (len(waiting.get("parks") or []) + int(waiting.get("mail") or 0)
+            + len(waiting.get("answers") or []))
+
+
+def waiting_words(waiting) -> str:
+    """What waits on the conductor, for a person."""
+    waiting = waiting or {}
+    bits = []
+    if waiting.get("parks"):
+        bits.append("parked " + ", ".join(waiting["parks"]))
+    if waiting.get("mail"):
+        bits.append(f"{waiting['mail']} unread message(s)")
+    if waiting.get("answers"):
+        bits.append("answers to apply " + ", ".join(waiting["answers"]))
+    return "; ".join(bits) or "nothing"
+
+
+def absence_text(state, since, until, now=None) -> str:
+    """SPEC-0874: an absent conductor in words; `since` and `until` are ISO strings."""
+    from . import usage_limits as UL
+    now = now or dt.datetime.now().astimezone()
+    if state == "out_of_usage":
+        return f"conductor out of usage until {UL.clock_words(until, now)}"
+    words = "not watching" if state == "not_following" else "unresponsive"
+    return f"conductor {words} since {UL.clock_words(since, now)}"
+
+
+def conductor_episode(cfg) -> dict | None:
+    """SPEC-0874: the open absence episode, `{since, after}`, else None."""
+    episode = _load_projector(cfg).get("conductor_episode")
+    return episode if isinstance(episode, dict) else None
+
+
+def conductor_absence(cfg, now=None) -> dict | None:
+    """SPEC-0874: `{state, since, until, waiting, text}` of an absent conductor, else None.
+    Only reads; `sync` opens and closes the episode."""
+    from . import conductor_cost as CC
+    from . import usage_limits as UL
+    now = now or dt.datetime.now().astimezone()
+    episode = conductor_episode(cfg)
+    held = reader_holder(cfg, "conductor") is not None
+    if not episode and (held or not CC.sessions(cfg, "conductor")):
+        return None
+    until = UL.covering(cfg, "conductor", "conductor", now)
+    if until:
+        state = "out_of_usage"
+    elif episode:
+        state = "unresponsive" if held else "not_following"
+    else:
+        return None
+    since = episode.get("since") if episode else None
+    until = store.now_iso(until) if until else None
+    return {"state": state, "since": since, "until": until,
+            "waiting": _conductor_waiting(cfg, now, cursor_get(cfg, "conductor")),
+            "text": absence_text(state, since, until, now)}
+
+
+def _timer_age(proj: dict, key: str, now) -> float | None:
+    """The age of the timer `key`; None when it was (re)started now (missing or unreadable)."""
+    try:
+        age = _age_s(proj.get(key), now) if proj.get(key) else None
+    except TypeError:
+        age = None
+    if age is None:
+        proj[key] = store.now_iso(now)
+    return age
+
+
+def _unacked_age(proj: dict, after: int, pending: int, now) -> float | None:
+    """SPEC-0485: the age of the unacked-wake timer. An ack of the timed wake restarts it."""
+    try:
+        timed = int(proj.get("conductor_unacked_pending_id"))
+    except (TypeError, ValueError):
+        timed = None
+    if timed is not None and after >= timed:
+        proj["conductor_unacked_since"] = store.now_iso(now)
+        proj["conductor_unacked_pending_id"] = pending
+        return None
+    if timed is None:
+        proj["conductor_unacked_pending_id"] = pending
+    return _timer_age(proj, "conductor_unacked_since", now)
+
+
+def _mail_conductor_absent(cfg, data: dict, now) -> None:
+    from . import mailbox as M
+    waiting = f"Waiting on it: {waiting_words(data['waiting'])}."
+    words = absence_text(data["state"], data["since"], data["until"], now)
+    stop = (f"stop that session so its follower drops the reader lock, then run: "
+            f"{data['relaunch']}")
+    if data["state"] == "out_of_usage":
+        text = f"{words}. {waiting}"
+    elif data["opened_by"] == "unfollowed":
+        text = (f"{words}: nobody follows its events. {waiting} In the conductor's terminal, "
+                f"arm its watch again (/nw-conduct), or {stop}")
+    else:
+        pid = data["follower_pid"] if data["follower_pid"] is not None else "down"
+        text = (f"conductor has not acked past event {data['cursor_after']} for "
+                f"{data['unacked_s']}s (newest ping #{data['ping_id']}, follower {pid}). "
+                f"{waiting} In the conductor's terminal, {stop}")
+    M.send(cfg, to="human", frm="conductor", kind="info", text=text,
+           noticed=["phone", "desktop"])          # the absence alerts on both by itself
+
+
+_CONDUCTOR_KEYS = ("conductor_unacked_since", "conductor_unacked_pending_id",
+                   "conductor_unfollowed_since", "conductor_episode",
+                   "conductor_unresponsive_mailed")
+
+
 def note_conductor_liveness(cfg, proj: dict, now=None) -> list[dict]:
-    """SPEC-0485: one `conductor_unresponsive` per unacked-wake episode on pinging syncs."""
+    """SPEC-0485, SPEC-0874: one `conductor_unresponsive` per absence: a delivered wake left
+    unacked, or a registered conductor with no follower, past `conductor_unacked_after_s`."""
     out = []
     try:
+        from . import conductor_cost as CC
+        from . import escalations as ESC
+        from . import usage_limits as UL
         now = now or dt.datetime.now().astimezone()
         limit = int(settings(cfg)["conductor_unacked_after_s"])
         with _cursor_lock(cfg, "conductor"):
@@ -1457,74 +1584,78 @@ def note_conductor_liveness(cfg, proj: dict, now=None) -> list[dict]:
                 pending = int(raw_pend) if raw_pend is not None else None
             except (TypeError, ValueError):
                 pending = None
-        if pending is None or pending <= after:
-            for k in ("conductor_unacked_since", "conductor_unacked_pending_id",
-                      "conductor_unresponsive_ping", "conductor_unresponsive_mailed"):
+        if limit <= 0:
+            for k in _CONDUCTOR_KEYS:
                 proj.pop(k, None)
             return out
-        if limit <= 0:
+        unacked = pending is not None and pending > after
+        unacked_age = None
+        if unacked:
+            unacked_age = _unacked_age(proj, after, pending, now)
+        else:
+            proj.pop("conductor_unacked_since", None)
+            proj.pop("conductor_unacked_pending_id", None)
+        episode = proj.get("conductor_episode")
+        episode = episode if isinstance(episode, dict) else None
+        held = reader_holder(cfg, "conductor") is not None
+        registered = bool(CC.sessions(cfg, "conductor"))
+        live = bool((episode or (registered and not held)) and (
+            unacked or store.list_campaigns(cfg) or ESC.list_all(cfg, "open")
+            or waiting_count(_conductor_waiting(cfg, now, after))))
+        unfollowed_age = None
+        if registered and not held and live:
+            unfollowed_age = _timer_age(proj, "conductor_unfollowed_since", now)
+        else:
+            proj.pop("conductor_unfollowed_since", None)
+
+        if episode:
+            acked = after > int(episode.get("after") or 0)
+            if acked or (held and not unacked) or not live:
+                proj.pop("conductor_episode", None)
+                proj.pop("conductor_unresponsive_mailed", None)
+                if acked:                # a new absence needs another whole limit
+                    for k in ("conductor_unacked_since", "conductor_unfollowed_since"):
+                        if k in proj:
+                            proj[k] = store.now_iso(now)
+                return out
+        ages = {"conductor_unacked_since": unacked_age,
+                "conductor_unfollowed_since": unfollowed_age}
+        ages = {k: v for k, v in ages.items() if v is not None}
+        opening = not episode
+        if opening:
+            if not any(v >= limit for v in ages.values()):
+                return out
+            episode = {"since": proj[max(ages, key=ages.get)], "after": after}
+        elif proj.get("conductor_unresponsive_mailed"):
             return out
-        timed = proj.get("conductor_unacked_pending_id")
-        try:
-            timed = int(timed) if timed is not None else None
-        except (TypeError, ValueError):
-            timed = None
-        if timed is not None and after >= timed and pending > after:
-            proj["conductor_unacked_since"] = store.now_iso(now)
-            proj["conductor_unacked_pending_id"] = pending
-            proj.pop("conductor_unresponsive_ping", None)
-            proj.pop("conductor_unresponsive_mailed", None)
-            return out
-        since = proj.get("conductor_unacked_since")
-        age_val = None
-        if since:
-            try:
-                age_val = _age_s(since, now)
-            except TypeError:
-                age_val = None
-        if not since or age_val is None:
-            proj["conductor_unacked_since"] = store.now_iso(now)
-            if timed is None:
-                proj["conductor_unacked_pending_id"] = pending
-            return out
-        if timed is None:
-            proj["conductor_unacked_pending_id"] = pending
-        unacked_s = int(age_val)
-        pid_path = cursors_dir(cfg) / "conductor.pid"
+
+        overdue = unacked_age is not None and unacked_age >= limit
+        unacked_s = unacked_age if overdue else _age_s(episode.get("since"), now)
+        ping_id = proj.get("last_ping_id") or (pending if overdue else None)
         follower_pid = None
+        pid_path = cursors_dir(cfg) / "conductor.pid"
+        pid = _recorded_pid(pid_path)
+        if pid is not None and gate_slots._pid_alive(pid):
+            follower_pid = pid
+        until = UL.covering(cfg, "conductor", "conductor", now)
+        state = "out_of_usage" if until else "unresponsive" if held else "not_following"
+        data = {"ping_id": ping_id, "cursor_after": after, "unacked_s": int(unacked_s or 0),
+                "follower_pid": follower_pid, "relaunch": _conductor_relaunch(cfg),
+                "state": state, "since": episode.get("since"),
+                "until": store.now_iso(until) if until else None,
+                "waiting": _conductor_waiting(cfg, now, after)}
+        if opening:
+            out.append(_append_locked(cfg, "conductor_unresponsive", by="watchdog", data=data))
+            proj["conductor_episode"] = episode
         try:
-            if pid_path.is_file():
-                pid = int(pid_path.read_text(encoding="utf-8").strip())
-                if gate_slots._pid_alive(pid):
-                    follower_pid = pid
-        except (OSError, ValueError, TypeError):
+            _mail_conductor_absent(
+                cfg, {**data, "opened_by": "unacked" if overdue else "unfollowed"}, now)
+        except (OSError, ValueError):
             pass
-        relaunch = _conductor_relaunch(cfg)
-        if unacked_s >= limit:
-            episode_ping = proj.get("conductor_unresponsive_ping")
-            if episode_ping is None:
-                ping_id = proj.get("last_ping_id") or pending
-                data = {"ping_id": ping_id, "cursor_after": after, "unacked_s": unacked_s,
-                        "follower_pid": follower_pid, "relaunch": relaunch}
-                ev = _append_locked(cfg, "conductor_unresponsive", by="watchdog", data=data)
-                proj["conductor_unresponsive_ping"] = ping_id
-                out.append(ev)
-                episode_ping = ping_id
-            if not proj.get("conductor_unresponsive_mailed"):
-                from . import mailbox as M
-                pid_txt = str(follower_pid) if follower_pid is not None else "down"
-                try:
-                    M.send(cfg, to="human", frm="conductor", kind="info",
-                           text=(f"conductor has not acked past event {after} for {unacked_s}s "
-                                 f"(newest ping #{episode_ping}, follower {pid_txt}). "
-                                 f"In the conductor's terminal, stop that session so its "
-                                 f"follower drops the reader lock, then run: {relaunch}"))
-                except (OSError, ValueError):
-                    pass
-                else:
-                    proj["conductor_unresponsive_mailed"] = True
+        else:
+            proj["conductor_unresponsive_mailed"] = True
     except Exception:
-        pass
+        logging.getLogger("conductor").exception("conductor liveness failed")
     return out
 
 
@@ -1756,11 +1887,29 @@ def _order_events(cfg, now) -> list[dict]:
         return []
 
 
-def sync(cfg, now=None, ping=False) -> list[dict]:
+def _runner_may_ping(cfg, proj: dict) -> bool:
+    """SPEC-0874: the runner pings only a registered conductor, and while nobody follows only
+    once it has read the last ping."""
+    from . import conductor_cost as CC
+    if not CC.sessions(cfg, "conductor"):
+        return False
+    if reader_holder(cfg, "conductor") is not None:
+        return True
+    try:
+        last = int(proj.get("last_ping_id") or 0)
+    except (TypeError, ValueError):
+        last = 0
+    return last <= cursor_get(cfg, "conductor")
+
+
+def sync(cfg, now=None, ping=False, runner=False) -> list[dict]:
     """Project new ledger entries and run the watchdog; exactly once across concurrent
     callers (serialized by `events.lock`). Returns the events appended by this call. The
     watchdog's and the ping's reads happen before the lock is taken (SPEC-0695). Raises
-    `EventsLocked` when the lock stays held; nothing is lost, the next sync catches up."""
+    `EventsLocked` when the lock stays held; nothing is lost, the next sync catches up.
+    `runner` (SPEC-0874) is the runner loop's call: what `ping` does, without the pull request
+    sweep and with `_runner_may_ping`."""
+    ping = ping or runner
     sett = settings(cfg)
     late = _order_events(cfg, now)                 # SPEC-0739: before the events lock
     seen = _load_projector(cfg)
@@ -1768,14 +1917,16 @@ def sync(cfg, now=None, ping=False) -> list[dict]:
     digest = None
     if ping:
         at_ = now or dt.datetime.now().astimezone()
-        digest = ping_digest(cfg, at_) if _ping_due(cfg, seen, at_) else None
+        if _ping_due(cfg, seen, at_) and (not runner or _runner_may_ping(cfg, seen)):
+            digest = ping_digest(cfg, at_)
     with _locked(_lock_path(cfg)):
         proj = _load_projector(cfg)
         before = copy.deepcopy(proj)
         out = _project(cfg, proj, sett)
         out += _watch(cfg, proj, now, seen, look)
-        if ping:                                  # SPEC-0212: only followers ping
-            out += _ping(cfg, proj, now, digest)
+        if ping:                                  # SPEC-0212: followers, and the runner
+            if not runner or _runner_may_ping(cfg, proj):
+                out += _ping(cfg, proj, now, digest)
             out += note_conductor_liveness(cfg, proj, now)     # SPEC-0485
         _save_projector(cfg, proj, before)
     if ping:                                      # SPEC-0232: remind outside the events lock
@@ -1791,7 +1942,8 @@ def sync(cfg, now=None, ping=False) -> list[dict]:
             LA.request_relaunch(cfg, now)
         except Exception:
             pass
-        _maybe_sweep_prs(cfg, now)
+        if not runner:                            # it uses the network
+            _maybe_sweep_prs(cfg, now)
     return late + out
 
 
@@ -2069,8 +2221,14 @@ def _summary_text(ev: dict, names) -> str:
         d = ev.get("data") or {}
         fp = d.get("follower_pid")
         follower = fp if fp is not None else "down"
-        return (f"#{evid} conductor_unresponsive unacked_s={d.get('unacked_s')} "
-                f"after={d.get('cursor_after')} ping={d.get('ping_id')} follower={follower}")
+        state = d.get("state")                       # SPEC-0874; absent in older events
+        words = absence_text(state, d.get("since"), d.get("until")) if state else None
+        waiting = f" waiting: {waiting_words(d.get('waiting'))}" if state else ""
+        if state == "out_of_usage":                  # no "unresponsive", also not as the type
+            return f"#{evid} {words}{waiting}"
+        head = f"#{evid} conductor_unresponsive" + (f" {words}:" if words else "")
+        return (f"{head} unacked_s={d.get('unacked_s')} after={d.get('cursor_after')} "
+                f"ping={d.get('ping_id')} follower={follower}{waiting}")
     if ev.get("type") == "conductor_ping":
         d, c = ev.get("data") or {}, (ev.get("data") or {}).get("counts") or {}
         return (f"#{evid} conductor_ping blocked={len(d.get('blocked') or [])} "

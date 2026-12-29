@@ -2,7 +2,7 @@
 id: SPEC-0874
 title: "The runner checks that the conductor is alive"
 short_title: "Runner watches the conductor"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -166,25 +166,25 @@ follows:
 
 ## Acceptance criteria
 
-- [ ] With no follower at all, the runner loop appends due pings, `escalation_timeout` events,
+- [x] With no follower at all, the runner loop appends due pings, `escalation_timeout` events,
       answer and apply reminders, and projects ledger entries into the event stream.
-- [ ] The runner's call never sweeps pull requests, and an error in it is journalled and does not
+- [x] The runner's call never sweeps pull requests, and an error in it is journalled and does not
       stop the loop.
-- [ ] Without a registered conductor session the runner appends no ping and no unfollowed alarm.
-- [ ] While no follower runs, the runner leaves at most one unread ping.
-- [ ] A registered conductor with no follower and a live campaign is raised after
+- [x] Without a registered conductor session the runner appends no ping and no unfollowed alarm.
+- [x] While no follower runs, the runner leaves at most one unread ping.
+- [x] A registered conductor with no follower and a live campaign is raised after
       `conductor_unacked_after_s`, also when every delivered wake was acked; 0 turns this off.
-- [ ] An unacked wake is still raised as in SPEC-0485.
-- [ ] One episode gives one event, one mail and at most one alert per channel, also past
+- [x] An unacked wake is still raised as in SPEC-0485.
+- [x] One episode gives one event, one mail and at most one alert per channel, also past
       `remind_s`; after it closes, a new absence raises again.
-- [ ] The event, mail and alert say what waits on the conductor.
-- [ ] With a covering limit, the event line, mail, dashboard and alerts say "conductor out of usage
+- [x] The event, mail and alert say what waits on the conductor.
+- [x] With a covering limit, the event line, mail, dashboard and alerts say "conductor out of usage
       until TIME" and not "unresponsive". A limit of another backend or of another model does not
       cover it.
-- [ ] The dashboard's top line shows the absence text for an absent conductor.
-- [ ] A covered steward reads "out of usage until TIME" in its question and on the dashboard, and
+- [x] The dashboard's top line shows the absence text for an absent conductor.
+- [x] A covered steward reads "out of usage until TIME" in its question and on the dashboard, and
       its `steward_unwatched` item alerts once.
-- [ ] No step of these checks starts an agent run or calls a model.
+- [x] No step of these checks starts an agent run or calls a model.
 
 ## Test plan
 
@@ -209,6 +209,71 @@ follows:
 - **Manual verification:** none; the clock and the limit record are injected in the tests.
 - **Regression guard:** the test files above and the project's gates pass.
 
+### Test record (2026-12-28)
+
+Run here: `tests/test_conductor_presence.py`, `tests/test_conductor_liveness.py`,
+`tests/test_dashboard_notify.py`, `tests/test_dashboard_snapshot.py`,
+`tests/test_steward_watch.py`, `tests/test_dashboard_page_logic.py` (runs
+`tests/js/page_logic.test.js`), `python3 tools/test_tiers.py --check`,
+`python3 tools/spec_lint.py`: all pass. The affected tests were left to gating. No manual step.
+
+Existing tests changed for the new shape: the liveness cases reset `conductor_episode` (and the
+unfollowed timer) instead of the removed `conductor_unresponsive_ping`; the snapshot's conductor
+dict has `absence`; the top-line cases read `stewardText` instead of `stewardDown`.
+
+- AC1: `tests/test_conductor_presence.py::test_the_loop_runs_the_checks_with_no_follower`,
+  `::test_the_loop_checks_after_the_tick_also_while_draining`
+- AC2: `::test_the_loop_never_sweeps_pull_requests`,
+  `::test_an_error_in_the_checks_is_journalled_and_the_loop_goes_on`
+- AC3: `::test_without_a_registered_session_no_ping_and_no_unfollowed_alarm`
+- AC4: `::test_one_unread_ping_while_nobody_follows`
+- AC5: `::test_a_conductor_nobody_follows_is_raised_after_the_limit`,
+  `::test_the_alarm_needs_something_live`, `::test_no_unfollowed_timer_while_followed_or_when_off`,
+  `::test_zero_drops_an_open_episode`
+- AC6: `tests/test_conductor_liveness.py::test_unacked_ping_escalates_once`,
+  `tests/test_conductor_presence.py::test_an_unacked_wake_with_a_follower_is_unresponsive`
+- AC7: `tests/test_conductor_presence.py::test_one_episode_one_event_one_mail`,
+  `::test_a_follower_with_nothing_unacked_closes_and_a_new_absence_raises_again`,
+  `::test_nothing_live_closes_the_episode`, `::test_an_ack_with_no_follower_restarts_the_timer`,
+  `::test_a_partial_ack_restarts_the_unacked_timer`,
+  `tests/test_dashboard_notify.py::test_an_absent_conductor_alerts_once_per_channel`
+- AC8: `tests/test_conductor_presence.py::test_the_event_and_mail_say_what_waits`,
+  `tests/test_dashboard_notify.py::test_an_absent_conductor_alerts_once_per_channel`,
+  `::test_sw_js_words_the_conductor_field`
+- AC9: `tests/test_conductor_presence.py::test_which_limit_covers_the_conductor`,
+  `::test_out_of_usage_words_in_line_mail_and_notice`,
+  `tests/test_dashboard_notify.py::test_a_covering_limit_words_the_conductor_alert`
+- AC10: `tests/js/page_logic.test.js` "SPEC-0874: the top line shows the absence text and what
+  waits, not conductor down", `tests/test_dashboard_snapshot.py::test_health_carries_the_absence_and_a_covered_steward_until`
+- AC11: `tests/test_steward_watch.py::test_the_question_says_out_of_usage_and_the_unread_count`,
+  `::test_the_item_is_never_reminded`, `tests/test_dashboard_notify.py::test_a_steward_unwatched_question_alerts_once`,
+  `tests/js/page_logic.test.js` "SPEC-0874: the steward is out of usage only when every down steward is covered"
+- AC12: `tests/test_conductor_presence.py::test_the_checks_start_no_agent_run`
+
+### As shipped
+
+Built to the Design, with these choices where it was silent or needed one more thing:
+
+- A delivered, unacked wake counts as something waiting on the conductor. Without this an episode
+  opened by the unacked timer, with no campaign or question open, would close at once and open
+  again.
+- Closing on a cursor move restarts the unacked timer too, so an ack that leaves the newest wake
+  unread does not open a second episode at once.
+- The event data and the push payload's `conductor` also carry `since`: "not watching since TIME"
+  needs it. `health.conductor.absence` is null when the conductor is not absent.
+- The mail, event line and herdr notice name what waits (park ids, unread count, answer ids); the
+  desktop and ntfy line and the push give the total ("3 waiting").
+- In the `out_of_usage` case the event's printed line leaves out the type name
+  `conductor_unresponsive`.
+- A failed mail is retried while the episode is open (`conductor_unresponsive_mailed`, as before).
+- With `conductor_unacked_after_s` 0 no episode opens. A registered conductor with no follower that
+  a limit covers still reads "out of usage" on the dashboard: it is wording, not an alarm.
+- A steward question's wording is set when it is filed and is not rewritten, so it says "out of
+  usage" only for a limit that covered the steward then; the snapshot's `until` is current.
+- SPEC-0792's steward wake is unchanged and still prompts the steward's session. The checks and
+  the wording and alert rules added here start no agent run.
+
+
 ## Rollout / migration
 
 No data moves. The runner picks the change up at its next restart. The new projector keys start
@@ -220,11 +285,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

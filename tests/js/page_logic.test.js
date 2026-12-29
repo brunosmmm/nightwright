@@ -4172,8 +4172,8 @@ test("home troubleModel: each state", () => {
   assert.equal(t({ health: { ...h, runner: { lease: { held: true, stale: true } } } }).staleLease, true);
   assert.equal(t({ health: { ...h, conductor: { pid: null, cursor_age_s: 9 } } }).msg, "conductor down");
   assert.equal(t({ health: { ...h, conductor: { pid: null, cursor_age_s: null } } }).msg, "all good");
-  assert.equal(t({ health: { ...h, stewards: [{ address: "steward:x", pid: null }] } }).stewardDown, true);
-  assert.equal(t({ health: { ...h, stewards: [{ address: "human", pid: null }] } }).stewardDown, false);
+  assert.equal(t({ health: { ...h, stewards: [{ address: "steward:x", pid: null }] } }).stewardText, "steward down");
+  assert.equal(t({ health: { ...h, stewards: [{ address: "human", pid: null }] } }).stewardText, null);
   assert.deepEqual([t({ inbox: { escalations: [{ id: "E" }], parks: [] } }).dot, t({ health: { ...h, runner: { ...h.runner, draining: true } } }).msg], ["w", "draining"]);
   assert.deepEqual([t({}, "stale").dot, t({}, "stale").msg, t({}, "denied").msg], ["g", "stale", "no access"]);
   assert.equal(HOME.troubleModel(null, "none").msg, "loading");
@@ -7177,6 +7177,43 @@ test("SPEC-0861: another drain, runner down and conductor down read the same eit
     const t = await homePage(body);
     assert.deepEqual([t.text("reason"), APP.healthLevel(body, "ok")], ["runner down", "red"]);
   }
+});
+
+test("SPEC-0874: the top line shows the absence text and what waits, not conductor down", async () => {
+  const absence = { state: "not_following", text: "conductor not watching since 14:17",
+    waiting: { parks: ["A-1", "A-2"], mail: 1, answers: ["ESC-0001"] } };
+  const words = "conductor not watching since 14:17 (4 waiting)";
+  const none = { parks: [], mail: 0, answers: [] };
+  for (const [cond, want] of [
+    [{ pid: null, cursor_age_s: 9, absence }, words],
+    /* a follower runs: there is no "conductor down" to replace */
+    [{ pid: 7, cursor_age_s: 9, absence: { ...absence, state: "unresponsive",
+      text: "conductor unresponsive since 14:17", waiting: none } },
+      "conductor unresponsive since 14:17 (0 waiting)"],
+    [{ pid: null, cursor_age_s: 9, absence: null }, "conductor down"],
+    [{ pid: null, cursor_age_s: 9, absence: { error: "OSError: no" } }, "conductor down"],
+  ]) {
+    const n = await notices(false, undefined, { conductor: cond });
+    assert.deepEqual([n.headline, n.header, n.level], [want, want, "red"]);
+    const t = await homePage(hsnap({ health: { ...hsnap().health, conductor: cond } }));
+    const page = t.text("h-strip") + t.text("h-alarm") + t.text("h-body");
+    assert.ok(page.includes("\u25a0 " + want), page);
+  }
+  const fine = await notices(false, undefined, { conductor: { pid: 7, cursor_age_s: 9, absence: null } });
+  assert.deepEqual([fine.headline, fine.level], ["all good", "green"]);
+});
+
+test("SPEC-0874: the steward is out of usage only when every down steward is covered", () => {
+  const h = hsnap().health;
+  const local = (d, hm) => new Date(`2026-12-${d}T${hm}:00`).toISOString();
+  const say = (stewards) => HOME.troubleModel(hsnap({ generated_at: local(28, "12:00"),
+    health: { ...h, stewards } }), "ok").stewardText;
+  const down = (address, until) => ({ address, pid: null, ...(until ? { until } : {}) });
+  assert.equal(say([down("steward:a", local(28, "16:05"))]), "steward out of usage until 16:05");
+  assert.equal(say([down("steward:a", local(29, "09:00")), down("steward:b", local(28, "16:05")),
+    { address: "steward:c", pid: 3 }]), "steward out of usage until 2026-12-29 09:00");
+  assert.equal(say([down("steward:a", local(28, "16:05")), down("steward:b")]), "steward down");
+  assert.equal(say([{ address: "steward:c", pid: 3 }]), null);
 });
 
 test("SPEC-0861: a main list with no project renders", async () => {

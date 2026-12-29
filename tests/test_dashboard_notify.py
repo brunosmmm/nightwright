@@ -5,15 +5,19 @@ import json
 import platform
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
 import waits
 from fixtures import dashboard_data as F
+from nightwright.agentic import conductor_cost as CC
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as EV
 from nightwright.agentic import mailbox as M
 from nightwright.agentic import store as S
+from nightwright.agentic import usage_limits as UL
+from nightwright.agentic.dashboard import ntfy as NF
 from nightwright.agentic.dashboard import notify_settings, push_settings
 from nightwright.agentic.dashboard import push_store as PS
 from nightwright.agentic.dashboard import watch as W
@@ -21,6 +25,7 @@ from push_support import ENDPOINT, Subscriber, cfg_for, escalate
 
 pytestmark = pytest.mark.fast
 
+NODE = shutil.which("node")          # before any test stubs `shutil.which`
 ASK, HUMAN, COND, RUN = (f"SPEC-010{i}-20261228-aaaa" for i in range(1, 5))
 
 
@@ -582,3 +587,123 @@ def test_mail_notices_write_only_under_the_dashboard_dir(tmp_path, monkeypatch):
     before = tree()
     rig.at(1)
     assert rig.pushes and rig.notices and tree() == before
+
+
+# ---- SPEC-0874: an absent conductor --------------------------------------------------------
+
+def open_episode(cfg, since):
+    CC.record_session(cfg, "conductor", {}, source="manual", session_id="s1")
+    EV._projector_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    EV._projector_path(cfg).write_text(json.dumps(
+        {"conductor_episode": {"since": since.isoformat(timespec="seconds"), "after": 0}}) + "\n")
+
+
+def ntfy_on(monkeypatch):
+    sent = []
+    monkeypatch.setattr(NF, "channel", lambda cfg: {"url": "x"})
+    monkeypatch.setattr(NF, "click_base", lambda cfg: "https://x")
+    monkeypatch.setattr(NF, "publish", lambda cfg, msg: sent.append(msg) or {"ok": True,
+                                                                             "status": 200})
+    return sent
+
+
+def test_an_absent_conductor_alerts_once_per_channel(tmp_path, monkeypatch):
+    cfg = make(tmp_path, monkeypatch, seed=("cond",))
+    ntfy = ntfy_on(monkeypatch)
+    rig = Rig(cfg)
+    open_episode(cfg, rig.t0)
+    rig.at(0)
+    (payload,) = rig.pushes
+    absent = payload.pop("conductor")
+    assert payload == {"v": 1, "waiting": 0, "stuck": False}
+    assert absent == {"state": "not_following", "until": None, "waiting": 1,
+                      "since": rig.t0.isoformat(timespec="seconds")}
+    ((title, body),), words = rig.notices, "conductor not watching since "
+    assert title == "nightwright: conductor absent"
+    assert body.startswith(words) and body.endswith("; 1 waiting") and COND not in body
+    (msg,) = ntfy
+    assert msg["title"] == "nightwright: conductor absent" and msg["message"] == body
+    for later in (121, 3721, 10**5):                    # past the hold and every reminder
+        rig.at(later)
+        assert rig.pushes == [] and rig.notices == []   # nor a `stuck:park:` item
+    assert len(ntfy) == 1
+
+    F._campaign(cfg, HUMAN, "PARKED", rig.t0, park={"reason": "main_not_on_base"})
+    rig.at(10**5 + 1).at(10**5 + 200)                   # a later message leaves it out
+    (payload,) = rig.pushes
+    assert "conductor" not in payload and payload["waiting"] == 1
+    ((title, body),) = rig.notices
+    assert title == "nightwright: decision waiting" and "conductor" not in body
+    assert "conductor" not in ntfy[-1]["message"]
+
+    EV._projector_path(cfg).unlink()                     # closed: the park is its own item again
+    rig.at(10**5 + 300).at(10**5 + 500)
+    assert f"{COND}: park undecided" in rig.notices[0][1]
+    open_episode(cfg, rig.t0 + dt.timedelta(seconds=10**5 + 600))       # a new absence
+    rig.at(10**5 + 600)
+    assert rig.pushes[0]["conductor"]["state"] == "not_following"
+
+
+def test_a_covering_limit_words_the_conductor_alert(tmp_path, monkeypatch):
+    cfg = make(tmp_path, monkeypatch, seed=())
+    rig = Rig(cfg)
+    until = (rig.t0 + dt.timedelta(hours=1)).isoformat(timespec="seconds")
+    UL._append(cfg, {"id": "a", "backend": "claude", "kind": "weekly", "model": None,
+                     "until": until, "end": None, "cut_runs": []})
+    CC.record_session(cfg, "conductor", {}, source="manual", session_id="s1")
+    rig.at(0)
+    assert rig.pushes == [] and rig.notices == []       # no open episode: nothing to alert
+    open_episode(cfg, rig.t0)
+    rig.at(1)
+    assert rig.pushes[0]["conductor"]["until"] == until
+    (_, body), = rig.notices
+    assert body.startswith("conductor out of usage until ") and "unresponsive" not in body
+
+
+def test_a_steward_unwatched_question_alerts_once(tmp_path, monkeypatch):
+    cfg = make(tmp_path, monkeypatch, seed=())
+    ntfy = ntfy_on(monkeypatch)
+    plan = ESC.plan_escalate(cfg, None, question="steward of P is away", options=["a", "b"],
+                             frm="conductor", kind="steward_unwatched", topic="scope")
+    ESC.apply_escalate(cfg, plan)
+    rig = Rig(cfg)
+    rig.at(0)
+    assert rig.pushes == [{"v": 1, "waiting": 1, "stuck": False}] and len(ntfy) == 1
+    for later in (3600, 7200, 10**5):
+        rig.at(later)
+        assert rig.pushes == []
+    assert len(ntfy) == 1
+
+
+SW_HARNESS = """
+const shown = [], listeners = {};
+global.self = { addEventListener: (n, f) => { listeners[n] = f; },
+  registration: { showNotification: (title, opts) => { shown.push([title, opts.body || null]); } } };
+require(process.argv[1]);
+for (const d of JSON.parse(process.argv[2]))
+  listeners.push({ data: { json: () => d }, waitUntil: () => {} });
+console.log(JSON.stringify(shown));
+"""
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_sw_js_words_the_conductor_field():
+    sw = Path(W.__file__).parent / "static" / "sw.js"
+    now = dt.datetime.now().astimezone().replace(hour=14, minute=17, second=0, microsecond=0)
+    at = now.isoformat(timespec="seconds")
+
+    def cond(state, **kw):
+        return {"state": state, "since": at, "until": None, "waiting": 3, **kw}
+
+    payloads = [
+        {"v": 1, "waiting": 0, "stuck": False, "conductor": cond("not_following")},
+        {"v": 1, "waiting": 0, "stuck": False, "conductor": cond("unresponsive", waiting=0)},
+        {"v": 1, "waiting": 2, "stuck": False,
+         "conductor": cond("out_of_usage", since=None, until=at)}]
+    got = subprocess.run([NODE, "-e", SW_HARNESS, str(sw), json.dumps(payloads)],
+                         capture_output=True, text=True, check=True, timeout=60).stdout
+    assert json.loads(got) == [
+        ["nightwright: conductor absent", "conductor not watching since 14:17; 3 waiting"],
+        ["nightwright: conductor absent", "conductor unresponsive since 14:17; 0 waiting"],
+        ["nightwright: 2 decision(s) waiting; conductor out of usage until 14:17; 3 waiting",
+         None]]

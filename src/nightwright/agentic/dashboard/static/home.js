@@ -107,6 +107,32 @@ function needsOf(snap, gone) {
     .concat(list(inbox.parks).map(function (p) { return { kind: "park", key: "park:" + p.campaign, p: p }; }));
 }
 
+/* SPEC-0874: the top line's words for `health.conductor.absence`, else null */
+function absenceWords(cond) {
+  var a = cond && !isErr(cond) && cond.absence;
+  if (!a || isErr(a) || !a.text) return null;
+  var w = a.waiting || {};
+  return a.text + " (" + (list(w.parks).length + (w.mail || 0) + list(w.answers).length) + " waiting)";
+}
+
+/* SPEC-0874: local HH:MM, with the date when it is not `genMs`'s day */
+function untilClock(ms, genMs) {
+  var t = new Date(ms), now = new Date(genMs);
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  var hm = two(t.getHours()) + ":" + two(t.getMinutes());
+  return t.toDateString() === now.toDateString() ? hm
+    : t.getFullYear() + "-" + two(t.getMonth() + 1) + "-" + two(t.getDate()) + " " + hm;
+}
+
+/* SPEC-0874: the top line's words for the stewards that have no follower, else null */
+function stewardWords(snap) {
+  var down = list((snap.health || {}).stewards).filter(function (s) { return !s.pid && String(s.address).indexOf("steward") === 0; });
+  if (!down.length) return null;
+  if (!down.every(function (s) { return !!s.until; })) return "steward down";
+  var last = Math.max.apply(null, down.map(function (s) { return Date.parse(s.until); }));
+  return "steward out of usage until " + untilClock(last, Date.parse(snap.generated_at) || Date.now());
+}
+
 /* `conn`: app.js's connection state; `needs`: how many need the human */
 function troubleModel(snap, conn, needs) {
   if (!snap) {
@@ -121,12 +147,13 @@ function troubleModel(snap, conn, needs) {
   var dead = !notStarted && !!runner && !isErr(runner) && (!lease || !lease.held || !!lease.stale);
   var red = snap.main && !isErr(snap.main) ? list(snap.main.red) : [];
   var conductorDown = !!cond && !isErr(cond) && !cond.pid && num(cond.cursor_age_s) !== null;
-  var stewardDown = list(h.stewards).some(function (s) { return !s.pid && String(s.address).indexOf("steward") === 0; });
+  var conductorText = absenceWords(cond) || (conductorDown ? "conductor down" : null);
+  var stewardText = stewardWords(snap);
   var errors = errorList(snap).length;
   if (needs === undefined) needs = needsOf(snap).length;
   var bad = [], warn = [];
   if (dead) bad.push("runner down");
-  if (conductorDown) bad.push("conductor down");
+  if (conductorText) bad.push(conductorText);
   /* SPEC-0686: every red waits for the re-check of a merged fix */
   var rechecking = red.length > 0 && red.every(function (r) { return !!r.recheck; });
   if (red.length && !rechecking) bad.push("main red");
@@ -147,7 +174,7 @@ function troubleModel(snap, conn, needs) {
                .join(", ") || "all good",
            lost: lost, loading: false, dead: dead, notStarted: notStarted,
            staleLease: !!(lease && lease.held && lease.stale),
-           red: red, rechecking: rechecking, conductorDown: conductorDown, stewardDown: stewardDown, errors: errors };
+           red: red, rechecking: rechecking, conductorText: conductorText, stewardText: stewardText, errors: errors };
 }
 
 /* ---- cards ---- */
@@ -1699,8 +1726,8 @@ function createHome(h) {
     else if (t.dead) fact("runner:", "bad", el("b", "", "\u25a0 runner stopped"));
     else if (t.notStarted) fact("runner:", "", el("b", "", "runner not started yet"));
     else fact("runner:", "", [el("span", "gd", "\u2713"), " runner"]);
-    if (t.conductorDown) fact("runner:", "bad", el("b", "", "\u25a0 conductor down"));
-    if (t.stewardDown) fact("runner:", "warn", el("b", "", "! steward down"));
+    if (t.conductorText) fact("runner:", "bad", el("b", "", "\u25a0 " + t.conductorText));
+    if (t.stewardText) fact("runner:", "warn", el("b", "", "! " + t.stewardText));
     var s = snap.slots || {};
     if (isErr(s)) fact("slots:", "", "slots unavailable");
     else fact("slots:", "", [s.text ? "" : "slots ", pips(s.busy || 0, s.total || 0), " ",
@@ -2142,7 +2169,7 @@ function createHome(h) {
 var api = { homeView: homeView, gridLayout: gridLayout, dockLayout: dockLayout, cardModel: cardModel,
   queueWaits: queueWaits, foldCalm: foldCalm, troubleModel: troubleModel, configWords: configWords, previewModel: previewModel,
   createHome: createHome, dur: dur, rowsBelow: rowsBelow, shortId: shortId,
-  UPDATING: UPDATING, develops: develops, nwUpdating: nwUpdating };
+  UPDATING: UPDATING, develops: develops, nwUpdating: nwUpdating, absenceWords: absenceWords };
 if (typeof window !== "undefined") window.nwHome = api;
 else module.exports = api;
 })();
