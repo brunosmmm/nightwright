@@ -346,7 +346,7 @@ the open ideas, ideas with no project first, at most `daily_sorts` a day.
 
 ## Split remainders
 
-- Accept or reject proposals on the Ideas page — each proposed project, epic and duplicate shown on its idea and among the ideas nw asks about, with accept and reject actions (project: Meta-Tools) (needs: this; IDEA-2242)
+- IDEA-2257 — Accept or reject proposals on the Ideas page — each proposed project, epic and duplicate shown on its idea and among the ideas nw asks about, with accept and reject actions (project: Meta-Tools) (needs: this; IDEA-2242)
 
 ## Definition of done
 
