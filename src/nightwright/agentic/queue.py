@@ -12120,7 +12120,8 @@ def unqueued_view(cfg, project=None, statuses=None, idea_states=None) -> dict:
                 step = f"nw idea project {iid} --set NAME"
         rows.append({"kind": "idea", "id": iid, "title": t.heading, "state": state,
                      "project": iproj, "idea_id": iid, "depends_on": [], "reasons": reasons,
-                     "next": step, "previous_campaign": (prev or {}).get("id")})
+                     "next": step, "previous_campaign": (prev or {}).get("id"),
+                     "origin": (t.properties.get(IO.PROPERTY) or "").strip() or None})  # SPEC-0864
 
     def order(r):
         codes = [x["code"] for x in r["reasons"]]

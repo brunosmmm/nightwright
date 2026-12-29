@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from ... import fileindex, project_colors
+from ... import idea_origin as IO
 from ... import ideas_board as B
 from ... import pictures, system_map
 from ...idea_desk import _dedupe_idea_tasks, idea_facts
@@ -140,6 +141,7 @@ def _row(board, item, records, facts) -> dict:
         "epic_project": _epic_project(records, epic),
         "state": row.state or UNKNOWN,
         "kind": row.kind,
+        "origin": (item.task.properties.get(IO.PROPERTY) or "").strip() or NONE,    # SPEC-0864
         "tags": sorted(item.task.tags),
         "priority": row.priority or NONE,
         "bucket": item.bucket,
@@ -186,7 +188,6 @@ def _picture(item, summary) -> dict | None:
 
 def _postmerge_check(cfg, item) -> list[dict]:
     """SPEC-0827: the check facts of a check idea, found by its `:ORIGIN:` (SPEC-0857)."""
-    from ... import idea_origin as IO
     from .. import postcheck as PC
     from .. import store
     origin = IO.parse(item.task.properties.get(IO.PROPERTY))

@@ -1670,6 +1670,25 @@ def ideas_group():
     """
 
 
+def _generated_class_options(f):
+    """SPEC-0864: the flags of `nw ideas` and `nw next` that list a generated class."""
+    for flag, name, said in reversed((
+            ("--checks", "checks", "post-merge check ideas"),
+            ("--failed-checks", "failed_checks", "failed-check bugs"),
+            ("--leftovers", "leftovers", "review leftovers"))):
+        f = click.option(flag, name, is_flag=True,
+                         help=f"list {said} too (SPEC-0864)")(f)
+    return f
+
+
+def _generated_classes(checks, failed_checks, leftovers) -> tuple:
+    """The classes those flags ask for."""
+    from . import idea_origin as IO
+    return tuple(cls for cls, on in ((IO.POSTMERGE_CHECK, checks),
+                                     (IO.CHECK_FAILED, failed_checks),
+                                     (IO.REVIEW_LEFTOVER, leftovers)) if on)
+
+
 @ideas_group.command("list")
 @click.option("--state", help="only this idea state",
               shell_complete=C.complete_idea_state)
@@ -1683,7 +1702,9 @@ def ideas_group():
               shell_complete=C.complete_workstream)
 @click.option("--priority", type=click.Choice(["A", "B", "C"]),
               help="only this priority (A/B/C; SPEC-0093)")
-@click.option("--all", "all_done", is_flag=True, help="include PROMOTED/DROPPED")
+@click.option("--all", "all_done", is_flag=True,
+              help="include PROMOTED/DROPPED and generated ideas")
+@_generated_class_options
 @click.option("--query", "query", default=None,
               help="search heading+Summary/questions/Log (SPEC-0086); implies full corpus")
 @click.option("--limit", default=25, show_default=True, type=int,
@@ -1699,13 +1720,18 @@ def ideas_group():
 @click.option("--desc", is_flag=True, help="reverse --sort order (SPEC-0094)")
 @click.pass_obj
 def ideas_list_cmd(cfg, state, kind, tag, project, epic, workstream, priority, all_done, query,
-                   limit, reindex, as_json, plain, sort, desc, tree):
-    """List ideas. Default: open (non-done) ideas. The headline column uses the full terminal
+                   limit, reindex, as_json, plain, sort, desc, tree, checks, failed_checks,
+                   leftovers):
+    """List ideas. Default: open (non-done) ideas a person filed (generated ones are left out and
+    counted in the last line). The headline column uses the full terminal
     width (set COLUMNS=N when piping); next-step hints live on `nw next` (SPEC-0075).
 
     \b
     nw ideas                open ideas
-    nw ideas --all          incl. PROMOTED/DROPPED
+    nw ideas --all          incl. PROMOTED/DROPPED and generated ideas
+    nw ideas --checks       also post-merge check ideas (SPEC-0864)
+    nw ideas --failed-checks  also failed-check bugs
+    nw ideas --leftovers    also review leftovers
     nw ideas --state INCUBATE
     nw ideas --kind bug     only bugs (capture label)
     nw ideas --tag X        only tagged X (SPEC-0089)
@@ -1731,7 +1757,8 @@ def ideas_list_cmd(cfg, state, kind, tag, project, epic, workstream, priority, a
         _warn_unknown_associations(cfg, project=project)
     R.ideas(cfg, state=state, all_done=all_done, as_json=as_json, kind=kind, plain=plain,
             query=query, limit=limit, tag=tag, project=project, workstream=workstream,
-            priority=priority, sort=sort, desc=desc, tree=tree, epic=epic)
+            priority=priority, sort=sort, desc=desc, tree=tree, epic=epic,
+            include=_generated_classes(checks, failed_checks, leftovers))
 
 
 @ideas_group.command("group-followups")
@@ -1854,7 +1881,8 @@ def release_archive_cmd(cfg, output, project, all_done):
 
 @cli.command("next")
 @click.option("--all", "all_done", is_flag=True,
-              help="include PROMOTED (DROPPED still omitted)")
+              help="include PROMOTED and generated ideas (DROPPED still omitted)")
+@_generated_class_options
 @click.option("--json", "as_json", is_flag=True,
               help="emit nw.next.v1 JSON on stdout (no Rich table)")
 @click.option("--plain", is_flag=True, help="spell the kind out instead of using a glyph")
@@ -1870,19 +1898,24 @@ def release_archive_cmd(cfg, output, project, all_done):
 @click.option("--priority", type=click.Choice(["A", "B", "C"]),
               help="only this priority (SPEC-0096)")
 @click.pass_obj
-def next_cmd(cfg, all_done, as_json, plain, state, kind, tag, project, workstream, priority):
+def next_cmd(cfg, all_done, as_json, plain, state, kind, tag, project, workstream, priority,
+             checks, failed_checks, leftovers):
     """Next-step hints for open ideas. Same rules as the `next` column on `nw ideas`.
     See docs/WORKFLOW.md.
 
     \b
-    nw next                 open ideas + recommended command
-    nw next --all           also PROMOTED (build reminders)
+    nw next                 open ideas + recommended command (generated ones left out)
+    nw next --all           also PROMOTED (build reminders) and generated ideas
+    nw next --checks        also post-merge check ideas (SPEC-0864)
+    nw next --failed-checks  also failed-check bugs
+    nw next --leftovers     also review leftovers
     nw next --project P     only that project (SPEC-0096)
     nw next --json          structured stdout for agents
     """
     R.next_ideas(cfg, all_done=all_done, as_json=as_json, plain=plain, state=state,
                  kind=kind, tag=tag, project=project, workstream=workstream,
-                 priority=priority)
+                 priority=priority,
+                 include=_generated_classes(checks, failed_checks, leftovers))
 
 
 @cli.command("hub")

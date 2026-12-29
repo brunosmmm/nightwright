@@ -40,6 +40,9 @@ test("the pill table, row by row", () => {
     [live("PARKED"), "stop", "Stopped, needs a decision"],
     [pill({ bucket: "built", runs: [run("PARKED")] }), "built", "Built"],
     [pill({ bucket: "dropped" }), "drop", "Dropped"],
+    [pill({ bucket: "dropped", state: "DROPPED" }), "drop", "Dropped"],
+    [pill({ bucket: "dropped", state: "RESEARCHED" }), "drop", "Researched"],          // SPEC-0864
+    [pill({ bucket: "built", state: "RESEARCHED" }), "built", "Built"],
     [pill({ spec: linked("SPEC-0001", "accepted"), rollup: { built: 1, total: 3 } }), "epic", "Epic, 1 of 3 built"],
     [pill({ spec: linked("SPEC-0001", "accepted") }), "epic", "Epic"],
     [pill({ spec: linked("SPEC-0001", "foreign") }), "ready", "Spec status unknown"],
@@ -62,7 +65,7 @@ test("the pill table, row by row", () => {
   assert.deepEqual(IDEAS.pill(old, undefined), ["stop", "Stopped, needs a decision"]);
 });
 
-const view = (more) => ({ p: null, b: "open", q: "", fu: false, g: null, ids: null, ...more });
+const view = (more) => ({ p: null, b: "open", q: "", inc: {}, g: null, ids: null, ...more });
 const ids = (list) => list.shown.map((i) => i.id);
 
 test("an open idea with a live run is in flight, ordered running, waiting, stopped, the rest", () => {
@@ -82,11 +85,82 @@ test("an open idea with a live run is in flight, ordered running, waiting, stopp
 
 test("review follow-ups are retitled and left out until asked for", () => {
   const title = "fug:x [SPEC-0007] review follow-ups (1 finding)";
-  const m = IDEAS.model({ ideas: [row(1, { title }), row(2, {})] });
+  const m = IDEAS.model({ ideas: [row(1, { title, origin: LEFTOVER }), row(2, {})] });
   assert.equal(m.items[0].title, "1 review finding left over from SPEC-0007");
   const out = IDEAS.listing(m, view());
-  assert.deepEqual([ids(out), out.followups, out.counts.open], [["IDEA-002"], 1, 2]);
-  assert.deepEqual(ids(IDEAS.listing(m, view({ fu: true }))), ["IDEA-001", "IDEA-002"]);
+  assert.deepEqual([ids(out), out.boxes.map((b) => [b.cls, b.count]), out.counts.open],
+                   [["IDEA-002"], [["review-leftover", 1]], 1]);
+  assert.deepEqual(ids(IDEAS.listing(m, view({ inc: { "review-leftover": true } }))), ["IDEA-001", "IDEA-002"]);
+});
+
+/* SPEC-0864 */
+const LEFTOVER = "review-leftover SPEC-0007-20261201-abcd";
+const CHECK = "postmerge-check SPEC-0007-20261201-abcd AC1";
+const FAILED = "check-failed SPEC-0007-20261201-abcd AC1";
+const GROUP = "fug:x [SPEC-0007] review follow-ups (2 findings)";
+
+test("the class is the first word of origin, whatever the title says", () => {
+  const cls = (more) => IDEAS.model({ ideas: [row(1, more)] }).items[0];
+  assert.deepEqual([CHECK, FAILED, LEFTOVER].map((origin) => cls({ origin }).cls),
+                   ["postmerge-check", "check-failed", "review-leftover"]);
+  for (const origin of [undefined, "", "none", "something else", "toString x"])
+    assert.equal(cls({ origin }).cls, null, String(origin));
+  /* a title marker alone: listed, under its own words */
+  for (const origin of [undefined, "none"]) {
+    const marked = cls({ title: GROUP, origin });
+    assert.deepEqual([marked.cls, marked.title, marked.followup], [null, GROUP, false]);
+  }
+  const m = IDEAS.model({ ideas: [row(1, { title: GROUP })] });
+  assert.deepEqual([ids(IDEAS.listing(m, view())), IDEAS.listing(m, view()).boxes], [["IDEA-001"], []]);
+  /* only a leftover's group title is reworded; any title of a leftover is still a leftover */
+  assert.deepEqual([cls({ title: GROUP, origin: CHECK }).title, cls({ title: GROUP, origin: CHECK }).followup], [GROUP, false]);
+  assert.deepEqual([cls({ title: GROUP, origin: LEFTOVER }).title, cls({ title: GROUP, origin: LEFTOVER }).followup],
+                   ["2 review findings left over from SPEC-0007", true]);
+  assert.deepEqual([cls({ title: "renamed", origin: LEFTOVER }).title, cls({ title: "renamed", origin: LEFTOVER }).cls],
+                   ["renamed", "review-leftover"]);
+});
+
+/* one of each class in Open, Built and Dropped of Meta-Tools, and a check in jerome */
+function classes() {
+  const rows = [];
+  let n = 0;
+  for (const bucket of ["open", "built", "dropped"])
+    for (const origin of ["none", CHECK, FAILED, LEFTOVER]) rows.push(row(++n, { bucket, origin }));
+  rows.push(row(++n, { project: "jerome", origin: CHECK }));
+  rows.push(row(++n, { project: "jerome" }));
+  return rows;
+}
+
+test("each class is hidden in every tab until asked for; only the Open number follows", () => {
+  const m = IDEAS.model({ ideas: classes() });
+  const at = (b, inc = {}, more = {}) => IDEAS.listing(m, view({ b, inc, p: "Meta-Tools", ...more }));
+  assert.deepEqual(["open", "built", "dropped", "in-flight"].map((b) => ids(at(b))),
+                   [["IDEA-001"], ["IDEA-005"], ["IDEA-009"], []]);
+  assert.deepEqual(at("open").counts, { open: 1, "in-flight": 0, built: 4, dropped: 4 });
+  assert.deepEqual(at("open").boxes.map((x) => [x.words, x.count]),
+                   [["post-merge checks", 1], ["failed checks", 1], ["review follow-ups", 1]]);
+  assert.deepEqual(at("in-flight").boxes, []);                         // the selected tab has none
+  for (const [cls, first] of [["postmerge-check", 2], ["check-failed", 3], ["review-leftover", 4]]) {
+    const id = (k) => "IDEA-" + String(k).padStart(3, "0");
+    assert.deepEqual(ids(at("open", { [cls]: true })), [id(1), id(first)]);
+    assert.deepEqual(ids(at("built", { [cls]: true })), [id(5), id(first + 4)]);
+    assert.deepEqual(ids(at("dropped", { [cls]: true })), [id(9), id(first + 8)]);
+    assert.deepEqual(at("open", { [cls]: true }).counts, { open: 2, "in-flight": 0, built: 4, dropped: 4 });
+  }
+  const all = { "postmerge-check": true, "check-failed": true, "review-leftover": true };
+  assert.equal(at("open", all).counts.open, 4);
+  /* In flight hides the class too, and its number counts it either way; a live run puts an open one there */
+  const flight = IDEAS.model({ ideas: [row(1, { bucket: "in-flight" }), row(2, { bucket: "in-flight", origin: CHECK }),
+                                       row(3, { origin: CHECK, runs: [run("GATING")] })] });
+  for (const [inc, shown] of [[{}, ["IDEA-001"]], [all, ["IDEA-002", "IDEA-003", "IDEA-001"]]]) {
+    const out = IDEAS.listing(flight, view({ b: "in-flight", inc }));
+    assert.deepEqual([ids(out).sort(), out.counts["in-flight"], out.boxes.map((x) => x.count)], [[...shown].sort(), 3, [2]]);
+  }
+  /* the numbers of the boxes follow the project and the search */
+  assert.deepEqual(at("open", {}, { p: "jerome" }).boxes.map((x) => [x.cls, x.count]), [["postmerge-check", 1]]);
+  assert.deepEqual(at("open", {}, { p: null }).boxes.map((x) => x.count), [2, 1, 1]);
+  assert.deepEqual(at("open", {}, { p: null, q: "IDEA-013" }).boxes.map((x) => x.count), [1]);
+  assert.deepEqual(at("open", {}, { p: null, q: "IDEA-014" }).boxes, []);
 });
 
 test("every word matches id, spec or title, or the server found the idea", () => {
@@ -286,21 +360,22 @@ test("no ideas route is asked for while another view is open or the page is hidd
   assert.equal(p.asked.length, 2);
 });
 
-const FOLLOW = "fug:x [SPEC-0007] review follow-ups (2 findings)";
+const FOLLOW = GROUP;
 const tabs = (p) => p.one("tabs").children;
 const pressed = (p) => tabs(p).find((t) => t.attrs["aria-pressed"] === "true").textContent;
 const chosen = (p) => p.one("projects").children.find((b) => b.attrs["aria-current"] === "true").textContent;
 const box = (p) => p.host.find((e) => e.tag === "input" && e.attrs.type === "checkbox")[0];
 
 function mixed() {
-  return listDoc({ ideas: [row(1, {}), row(2, { explored: 1 }), row(3, { title: FOLLOW }),
+  return listDoc({ ideas: [row(1, {}), row(2, { explored: 1 }), row(3, { title: FOLLOW, origin: LEFTOVER }),
                            row(4, { project: "jerome", bucket: "built" })] });
 }
 
 test("state pills, the follow-ups box, the tabs and the projects row filter the list", async () => {
   const p = page("#/ideas", () => answer(200, mixed(), { ETag: '"a"' }));
   await p.go("#/ideas");
-  assert.deepEqual(tabs(p).map((t) => t.textContent), ["Open 3", "In flight 0", "Built 1", "Dropped 0"]);
+  assert.deepEqual(tabs(p).map((t) => t.textContent), ["Open 2", "In flight 0", "Built 1", "Dropped 0"]);
+  assert.equal(box(p).checked, false);
   assert.ok(p.by("row").every((a) => a.tag === "a"));
   const pills = () => p.one("gs").children;
   assert.deepEqual(pills().map((b) => b.textContent), ["Explored 1", "New 1"]);
@@ -313,6 +388,8 @@ test("state pills, the follow-ups box, the tabs and the projects row filter the 
   box(p).checked = true;
   box(p).fire("change");
   assert.deepEqual(p.rows(), ["IDEA-001", "IDEA-002", "IDEA-003"]);
+  assert.equal(tabs(p)[0].textContent, "Open 3");
+  assert.deepEqual(pills().map((b) => b.textContent), ["Explored 1", "New 2"]);   // the listed rows
   p.press("j", { target: box(p) });                    // a checkbox is not typing
   assert.equal(p.env.location.hash, "#/ideas/IDEA-001");
   tabs(p)[2].click();
@@ -907,4 +984,44 @@ test("a map address opens the map in the ideas view, and Escape leaves it", asyn
   assert.equal(p.env.location.hash, "#/ideas");
   assert.equal(p.one("mapv"), undefined);
   assert.equal(await p.go("#/elsewhere"), false);
+});
+
+test("a box for each class, unticked at first; the projects row and the tabs follow them", async () => {
+  const p = page("#/ideas", () => answer(200, listDoc({ ideas: classes() }), { ETag: '"a"' }));
+  await p.go("#/ideas");
+  const boxes = () => p.host.find((e) => e.tag === "input" && e.attrs.type === "checkbox");
+  const projects = () => p.one("projects").children.map((b) => b.textContent);
+  const numbers = () => tabs(p).map((t) => t.textContent);
+  const tick = (k, on) => { const b = boxes()[k]; b.checked = on; b.fire("change"); };
+  assert.equal(p.one("sub").textContent, "Include 2 post-merge checksInclude 1 failed checksInclude 1 review follow-ups");
+  assert.deepEqual(boxes().map((b) => b.checked), [false, false, false]);
+  assert.deepEqual(projects(), ["All projects 2 open", "jerome 1 open", "Meta-Tools 1 open"]);
+  assert.deepEqual(numbers(), ["Open 2", "In flight 0", "Built 4", "Dropped 4"]);
+  tick(0, true);
+  assert.deepEqual(p.rows(), ["IDEA-001", "IDEA-002", "IDEA-013", "IDEA-014"]);
+  assert.deepEqual(projects(), ["All projects 4 open", "jerome 2 open", "Meta-Tools 2 open"]);
+  assert.deepEqual(numbers(), ["Open 4", "In flight 0", "Built 4", "Dropped 4"]);
+  tabs(p)[2].click();                                  // a tick holds in every tab
+  assert.deepEqual(p.rows(), ["IDEA-005", "IDEA-006"]);
+  assert.deepEqual(boxes().map((b) => b.checked), [true, false, false]);
+  tick(0, false);
+  assert.deepEqual(p.rows(), ["IDEA-005"]);
+  assert.deepEqual(numbers(), ["Open 2", "In flight 0", "Built 4", "Dropped 4"]);
+  tabs(p)[1].click();
+  assert.equal(boxes().length, 0);
+});
+
+test("a generated idea opened by its address ticks its class's box and is listed", async () => {
+  for (const [id, words, k] of [["IDEA-002", "post-merge checks", 0], ["IDEA-007", "failed checks", 1],
+                                ["IDEA-012", "review follow-ups", 2]]) {
+    for (const fresh of [true, false]) {
+      const hash = "#/ideas/" + id;
+      const p = page(fresh ? hash : "#/ideas", () => answer(200, listDoc({ ideas: classes() }), { ETag: '"a"' }));
+      if (!fresh) await p.go("#/ideas");
+      await p.go(hash);
+      assert.ok(p.rows().includes(id), id + " " + words);
+      const boxes = p.host.find((e) => e.tag === "input" && e.attrs.type === "checkbox");
+      assert.deepEqual(boxes.map((b) => b.checked), [0, 1, 2].map((x) => x === k), id);
+    }
+  }
 });

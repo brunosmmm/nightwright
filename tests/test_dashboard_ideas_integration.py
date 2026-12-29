@@ -33,7 +33,7 @@ SUMMARY = ('<script>alert("x")</script> <b>bold</b> [[https://example.org/][a li
            "needle & more")
 ROW_KEYS = {"id", "title", "project", "epic", "state", "kind", "tags", "priority", "bucket",
             "spec", "rollup", "open_questions", "clock_open", "created", "updated", "after",
-            "runs", "explored", "waiting_on", "epic_project"}
+            "runs", "explored", "waiting_on", "epic_project", "origin"}
 
 
 def _idea(state, iid, title, *, project="Meta-Tools", props="", body="", day=1):
@@ -339,6 +339,19 @@ def test_list_has_one_row_per_idea_with_counts_and_no_body(tmp_path):
         (a.kind, a.text) for a in board.activity]
     text = json.dumps(listing)
     assert "alert" not in text and "entry 59" not in text and "why needle" not in text
+
+
+def test_list_rows_say_where_an_idea_came_from(tmp_path):
+    """SPEC-0864: the stored `:ORIGIN:`, `"none"` without one, whatever the title says."""
+    cfg = _cfg(tmp_path)
+    check = "postmerge-check IDEA-001-20261105-aaaa AC1"
+    with open(cfg["org_ideas_file"], "a") as f:
+        f.write(_idea("IDEA", "IDEA-009", "a check", props=f"  :ORIGIN: {check}\n")
+                + _idea("IDEA", "IDEA-010", "nwfu:0123456789ab [SPEC-0001] r: only a marker"))
+    doc, rows = _built(cfg)
+    assert {i: r["origin"] for i, r in rows.items() if r["origin"] != "none"} == {"IDEA-009": check}
+    assert rows["IDEA-010"]["origin"] == "none" == rows["IDEA-003"]["origin"]
+    assert doc["details"]["IDEA-009"]["origin"] == check
 
 
 def test_list_values_counts_and_activity_are_the_boards(tmp_path):

@@ -67,7 +67,8 @@ tactics only. Governing design stays in nightwright (`docs/specs/` / outbox port
 
 ```bash
 nw ideas                 # open only
-nw ideas --all           # include PROMOTED/EXPORTED/SHIPPED/DROPPED/…
+nw ideas --all           # include PROMOTED/EXPORTED/SHIPPED/DROPPED/… and generated ideas
+nw ideas --checks --failed-checks --leftovers   # also the ideas nw filed (SPEC-0864)
 nw idea state IDEA-00N SHIPPED   # force lifecycle keyword (SPEC-0135)
 nw state IDEA-00N DROPPED        # generic org state (any task)
 COLUMNS=200 nw ideas | less -S    # piping: Rich falls back to 80 cols without COLUMNS
@@ -292,12 +293,16 @@ module that is neither marked nor listed in its `GUARD_EXEMPT` (with a reason).
 
 ```bash
 nw next                 # open ideas + recommended command per row
-nw next --all           # also PROMOTED / EXPORTED (build reminders)
+nw next --all           # also PROMOTED / EXPORTED (build reminders) and generated ideas
 nw ideas --json         # the hint per row, for agents (no `next` column on the table)
 ```
 
 `nw next` is the home of the hint. `nw ideas` dropped its `next` column (SPEC-0075) so the
 headline gets that width back; the hint is still in `nw ideas --json`.
+
+`nw ideas` and `nw next` show the ideas a person filed. Post-merge check ideas, failed-check bugs
+and review leftovers (`:ORIGIN:`) are left out and counted in the last line; ask for a class with
+`--checks`, `--failed-checks` or `--leftovers`. `--query` searches every class.
 
 Hints follow the state table above (`nw spec new …`, `author … → accepted`,
 `nw spec generate …` for internal, `nw spec export …` / `implement in …` /

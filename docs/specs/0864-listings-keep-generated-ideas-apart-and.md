@@ -2,7 +2,7 @@
 id: SPEC-0864
 title: "Listings keep generated ideas apart, and RESEARCHED ideas are not Open"
 short_title: "Generated ideas kept apart in lists"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-28
@@ -130,25 +130,25 @@ the same function, so such ideas leave its Open bucket too.
 
 ## Acceptance criteria
 
-- [ ] Without flags, `nw ideas` and `nw next` list no idea of the three generated classes, in the
+- [x] Without flags, `nw ideas` and `nw next` list no idea of the three generated classes, in the
       table, `--tree` and `--json`, and the `N shown` and tree counts do not include them.
-- [ ] `--checks`, `--failed-checks` and `--leftovers` each bring back their own class only; `--all`
+- [x] `--checks`, `--failed-checks` and `--leftovers` each bring back their own class only; `--all`
       brings back all three, on both commands.
-- [ ] When ideas were left out, the last line says how many per class (on stderr with `--json`,
+- [x] When ideas were left out, the last line says how many per class (on stderr with `--json`,
       whose stdout stays valid JSON); when none were, there is no such line.
-- [ ] An idea with a generated-idea marker in its title and no `:ORIGIN:` is listed by default.
-- [ ] `nw ideas --query` and `nw idea search` find ideas of every class.
-- [ ] `nw hub --json` still lists generated ideas.
-- [ ] `nw ideas --json` and `nw next --json` rows have `origin` for an idea that has the property;
+- [x] An idea with a generated-idea marker in its title and no `:ORIGIN:` is listed by default.
+- [x] `nw ideas --query` and `nw idea search` find ideas of every class.
+- [x] `nw hub --json` still lists generated ideas.
+- [x] `nw ideas --json` and `nw next --json` rows have `origin` for an idea that has the property;
       `nw queue unqueued --json` idea rows and the ideas page's list rows have it for every idea
       row (null and `"none"` when there is no value).
-- [ ] On the ideas page each generated class is hidden in every tab until its box is ticked, the
+- [x] On the ideas page each generated class is hidden in every tab until its box is ticked, the
       box shows only when the selected tab has ideas of that class, and the class follows `origin`
       whatever the title says.
-- [ ] The Open tab's number and each project's `N open` count class `none` plus the ticked classes;
+- [x] The Open tab's number and each project's `N open` count class `none` plus the ticked classes;
       the numbers of the other tabs do not change when a box is ticked or unticked.
-- [ ] Opening a generated idea by its address ticks its class's box and shows the idea in the list.
-- [ ] A `RESEARCHED` idea is in Built when its spec is `done`, else in Dropped with the pill
+- [x] Opening a generated idea by its address ticks its class's box and shows the idea in the list.
+- [x] A `RESEARCHED` idea is in Built when its spec is `done`, else in Dropped with the pill
       `Researched`, and is in the Open bucket of neither the page nor the TUI ideas tab.
 
 ## Test plan
@@ -169,6 +169,44 @@ the same function, so such ideas leave its Open bucket too.
 - **Regression guard:** `tests/test_ideas.py`, `tests/test_workflow.py` and
   `tests/test_agentic_queue_visibility.py` pass, and the project's gates pass.
 
+### Test record (2026-12-28)
+
+Run on this computer:
+
+- `uv run pytest -q -n 4` on `tests/test_ideas_listing_classes.py`, `tests/test_dashboard_page_logic.py`,
+  `tests/test_tui_ideas_board.py`, `tests/test_dashboard_ideas_integration.py`, `tests/test_ideas.py`,
+  `tests/test_workflow.py` and `tests/test_agentic_queue_visibility.py`: 284 passed.
+- `node --test tests/js/ideas.test.js tests/js/ideas_reader.test.js`: 84 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+
+On a worker box: `tests/test_dashboard_layout.py` passed (GATEJOB-5458). The affected tests and
+the suites are left to gating.
+
+Changed expectations, each by this spec: `test_classify` had `RESEARCHED` without a spec in Open;
+the page's Open tab number no longer counts a hidden review group; a list row has the key `origin`.
+
+In the list below, `L` is `tests/test_ideas_listing_classes.py` and `J` is `tests/js/ideas.test.js`.
+
+- AC1: `L::test_the_table_and_tree_leave_generated_classes_out_and_say_so`,
+  `L::test_json_leaves_them_out_and_says_so_on_stderr`
+- AC2: `L::test_each_flag_brings_back_its_own_class_only`,
+  `L::test_all_and_the_three_flags_leave_nothing_out`
+- AC3: the two AC1 tests, `L::test_the_count_is_taken_after_the_other_filters`,
+  `L::test_an_empty_result_still_says_what_was_left_out`, `L::test_nothing_left_out_means_no_line`
+- AC4: `L::test_the_table_and_tree_leave_generated_classes_out_and_say_so` (`zz-marked`)
+- AC5: `L::test_query_and_search_find_every_class`
+- AC6: `L::test_the_hub_still_lists_generated_ideas`
+- AC7: `L::test_json_rows_have_the_stored_origin_when_there_is_one`,
+  `L::test_unqueued_idea_rows_always_have_origin`,
+  `tests/test_dashboard_ideas_integration.py::test_list_rows_say_where_an_idea_came_from`
+- AC8: `J` "the class is the first word of origin, whatever the title says" and "each class is
+  hidden in every tab until asked for; only the Open number follows"
+- AC9: `J` "each class is hidden in every tab until asked for; only the Open number follows" and
+  "a box for each class, unticked at first; the projects row and the tabs follow them"
+- AC10: `J` "a generated idea opened by its address ticks its class's box and is listed"
+- AC11: `tests/test_tui_ideas_board.py::test_researched_ideas_are_never_in_the_open_bucket`,
+  `::test_classify`, `J` "the pill table, row by row"
+
 ## Rollout / migration
 
 No data moves. The `:ORIGIN:` values come from SPEC-0857's backfill. The merge restarts the runner
@@ -180,11 +218,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -171,6 +171,8 @@ def classify(state: str, link: SpecLink | None) -> str:
         return DROPPED
     if state == "SHIPPED":
         return BUILT
+    if state == "RESEARCHED":                               # SPEC-0864: closed, never open
+        return BUILT if link is not None and link.status == "done" else DROPPED
     if link is not None:
         if link.status == "done":
             return BUILT

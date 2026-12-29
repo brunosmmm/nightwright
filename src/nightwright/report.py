@@ -16,6 +16,7 @@ from rich.prompt import Prompt
 from rich.text import Text
 from rich.table import Table
 
+from . import idea_origin as IO
 from .spec_links import link_value
 from .aggregate import assemble, build
 from .console import console
@@ -36,7 +37,7 @@ def _dump_json(payload):
 
 def idea_row(cfg, task, *, with_next=True) -> dict:
     """Stable agent-facing row for an idea (SPEC-0026 + SPEC-0044 kind).
-    Omits empty project/spec/created/updated; always includes resolved `kind`.
+    Omits empty project/spec/created/updated/origin; always includes resolved `kind`.
     `created`/`updated` are the SPEC-0076 stamps, absent on ideas never backfilled or touched."""
     from .org_write import idea_kind
     from .workflow import next_step_for_idea
@@ -71,6 +72,9 @@ def idea_row(cfg, task, *, with_next=True) -> dict:
     campaign = (task.properties.get("CAMPAIGN") or "").strip()      # SPEC-0292
     if campaign:
         row["campaign"] = campaign
+    origin = (task.properties.get(IO.PROPERTY) or "").strip()       # SPEC-0864
+    if origin:
+        row["origin"] = origin
     if task.priority:
         row["priority"] = task.priority
     from .explore import clock_fields, explored_count, open_question_count
@@ -119,6 +123,38 @@ def _drop_noise(cfg, tasks):
     if not noise:
         return list(tasks)
     return [t for t in tasks if (t.state or "").upper() not in noise]
+
+
+# SPEC-0864: the generated classes `nw ideas` and `nw next` leave out, each as (class, its flag,
+# its words in the left-out line).
+GENERATED_CLASSES = ((IO.POSTMERGE_CHECK, "--checks", "post-merge checks"),
+                     (IO.CHECK_FAILED, "--failed-checks", "failed checks"),
+                     (IO.REVIEW_LEFTOVER, "--leftovers", "review leftovers"))
+
+
+def _leave_out_generated(tasks, include) -> tuple[list, str]:
+    """`tasks` without the generated classes not in `include` (the class of `:ORIGIN:`, never of
+    the title), and the line that says how many were removed, "" when none were."""
+    kept, removed = [], {}
+    for task in tasks:
+        cls = IO.class_of(task.properties.get(IO.PROPERTY))
+        if cls == IO.NONE or cls in include:
+            kept.append(task)
+        else:
+            removed[cls] = removed.get(cls, 0) + 1
+    said = [f"{words} {removed[cls]} ({flag})"
+            for cls, flag, words in GENERATED_CLASSES if removed.get(cls)]
+    return kept, f"left out: {' · '.join(said)}; --all lists them too" if said else ""
+
+
+def _say_left_out(line, *, as_json=False) -> None:
+    """Under the listing; with `--json` on stderr, so stdout stays one JSON document."""
+    if not line:
+        return
+    if as_json:
+        sys.stderr.write(line + "\n")
+    else:
+        console.print(f"[dim]{line}[/]", soft_wrap=True)
 
 
 def collect_idea_tasks(cfg, *, state=None, all_done=False, kind=None, tag=None, project=None,
@@ -1267,7 +1303,7 @@ def _print_idea_tree(cfg, tree, *, plain=False):
 @one_other_repos()
 def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=False,
           query=None, limit=25, tag=None, project=None, workstream=None, priority=None,
-          sort=None, desc=False, tree=False, epic=None):
+          sort=None, desc=False, tree=False, epic=None, include=()):
     """List ideas (SPEC-0012): org headlines whose state is in the idea vocabulary. Default
     view = open (non-done) ideas; --all also includes PROMOTED/DROPPED (or other done states
     declared by the ideas file's own #+TODO). Shows a `next` column (SPEC-0023) with the
@@ -1284,8 +1320,11 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
     SPEC-0089: `--tag` / `--project` narrow via `filter_tasks` (compose with query).
     SPEC-0090: `--workstream` likewise.
     SPEC-0093: `--priority` filter + `pri` column; default order stays freshness.
-    SPEC-0094: optional `--sort` / `--desc` (ignored under `--query`; relevance wins)."""
+    SPEC-0094: optional `--sort` / `--desc` (ignored under `--query`; relevance wins).
+    SPEC-0864: a generated class is left out unless it is in `include` or `all_done`; `--query`
+    searches every class."""
     searching = bool((query or "").strip())
+    left_out = ""
     if searching:
         # SPEC-0094: --query stays relevance-first; sort/desc ignored.
         hits = search_idea_tasks(cfg, query, state=state, kind=kind, tag=tag, project=project,
@@ -1298,6 +1337,8 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
         rows = collect_idea_tasks(cfg, state=state, all_done=all_done, kind=kind, tag=tag,
                                   project=project, workstream=workstream, priority=priority,
                                   sort=sort, desc=desc, epic=epic)
+        if not all_done:
+            rows, left_out = _leave_out_generated(rows, include)
         scores, snippets = {}, {}
 
     if as_json:
@@ -1312,6 +1353,7 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
                         "ideas": out})
         else:
             _dump_json({"schema": "nw.ideas.v1", "ideas": [idea_row(cfg, t) for t in rows]})
+        _say_left_out(left_out, as_json=True)
         return
 
     filters = [("state", state), ("kind", kind), ("tag", tag), ("project", project),
@@ -1334,6 +1376,7 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
                         expand=False, border_style="blue"))
     if not rows:
         console.print("[dim]no matching ideas[/]")
+        _say_left_out(left_out)
         return
     if tree:                                                   # SPEC-0114
         matched = {(t.properties.get("ID") or t.id) for t in rows}
@@ -1341,6 +1384,7 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
                                               desc=desc, matched=matched), plain=plain)
         console.print("[dim]flat view: drop --tree · full text: nw idea show <id>[/]",
                       soft_wrap=False)
+        _say_left_out(left_out)
         return
     prows = [idea_row(cfg, tk, with_next=False) for tk in rows]
     for tk, prow in zip(rows, prows):                       # SPEC-0077: relative age per row
@@ -1404,20 +1448,26 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
                   "related: nw ideas --query … · next steps: nw next[/]", soft_wrap=False)
     if not plain:                                                # SPEC-0085 legend
         console.print(f"[dim]{_kind_legend()}[/]", soft_wrap=False)
+    _say_left_out(left_out)
 
 
 @one_other_repos()
 def next_ideas(cfg, *, all_done=False, as_json=False, plain=False, state=None, kind=None,
-               tag=None, project=None, workstream=None, priority=None):
+               tag=None, project=None, workstream=None, priority=None, include=()):
     """`nw next` (SPEC-0023): open ideas with id / state / next / idea (+ project). This is the
     home of the next-step hint — `nw ideas` dropped its own column in SPEC-0075 (the hint stays
     in that command's JSON). `--json` emits nw.next.v1 (SPEC-0026). The headline gets whatever
     width the terminal leaves over (`_headline_budget`), not a hard-coded 40.
-    SPEC-0096: optional filters parity with `nw ideas`."""
+    SPEC-0096: optional filters parity with `nw ideas`.
+    SPEC-0864: a generated class is left out unless it is in `include` or `all_done`."""
     rows = collect_next_tasks(cfg, all_done=all_done, state=state, kind=kind, tag=tag,
                               project=project, workstream=workstream, priority=priority)
+    left_out = ""
+    if not all_done:
+        rows, left_out = _leave_out_generated(rows, include)
     if as_json:
         _dump_json({"schema": "nw.next.v1", "ideas": [idea_row(cfg, t) for t in rows]})
+        _say_left_out(left_out, as_json=True)
         return
 
     filters = [("state", state), ("kind", kind), ("tag", tag), ("project", project),
@@ -1433,6 +1483,7 @@ def next_ideas(cfg, *, all_done=False, as_json=False, plain=False, state=None, k
                       f"[dim]→ nw spec reconcile[/]")
     if not rows:
         console.print("[dim]no ideas need a next step[/]")
+        _say_left_out(left_out)
         return
     prows = [idea_row(cfg, tk) for tk in rows]
     for prow in prows:                                           # SPEC-0085
@@ -1456,6 +1507,7 @@ def next_ideas(cfg, *, all_done=False, as_json=False, plain=False, state=None, k
                   _clip(prow["next"], widths["next"]),
                   f"[{st}]{_clip(prow['heading'], budget)}[/]")
     console.print(t)
+    _say_left_out(left_out)
 
 
 def _agenda_buckets(tasks, days):

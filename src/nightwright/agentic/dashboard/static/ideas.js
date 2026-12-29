@@ -6,9 +6,10 @@
    One idea in full is ideas_reader.js (SPEC-0790).
 
    model(doc): the ideas in the terminal's order, each with its pill, the tab it is listed under
-   (`place`: an open idea with a live run is in flight) and its title.
-   listing(model, view): the tab counts and rows for {p, b, q, fu, g, ids}; `ids` are what the
-   server's search found for `q`. */
+   (`place`: an open idea with a live run is in flight), its title and its generated class (`cls`,
+   from `origin`; null for an idea a person filed).
+   listing(model, view): the tab counts and rows for {p, b, q, inc, g, ids}; `inc` holds the
+   generated classes whose box is ticked, `ids` are what the server's search found for `q`. */
 
 (function () {
   var N = typeof module !== "undefined" && module.exports ? require("./worknames.js") : window.nwNames;
@@ -20,6 +21,9 @@
                   IMPLEMENTING: "Building", GATING: "Running tests", TRIAGING: "Running tests",
                   REVIEWING: "In review", DIVERGENCE_TRIAGE: "In review", CLOSING: "Closing" };
   var FOLLOWUP = /^\w*fug?:(\S+) \[([^\]]+)\] review follow-ups \((\d+) findings?\)/;
+  /* SPEC-0864: the generated classes, each with what its box includes */
+  var CLASSES = [["postmerge-check", "post-merge checks"], ["check-failed", "failed checks"],
+                 ["review-leftover", "review follow-ups"]];
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var NO_PROJECT = "(no project)";
   var PAGE = 80, QUERY_MAX = 200, REFRESH_MS = 15000, SEARCH_MS = 200;
@@ -73,7 +77,7 @@
   /* [look, words]; `bucket` is the document's, not the page's placement */
   function pill(row, specs) {
     if (row.bucket === "built") return ["built", "Built"];
-    if (row.bucket === "dropped") return ["drop", "Dropped"];
+    if (row.bucket === "dropped") return ["drop", row.state === "RESEARCHED" ? "Researched" : "Dropped"];
     var run = liveRun(row);
     if (run) return livePill(row, run);
     var s = row.spec, linked = s && typeof s === "object";
@@ -90,12 +94,21 @@
     return row.explored > 0 || row.state === "INCUBATE" ? ["asked", "Explored"] : ["idea", "New"];
   }
 
+  /* the first word of `origin` when it names a class; a saved build has no such key */
+  function generated(row) {
+    var word = String(row.origin || "").split(" ")[0];
+    return CLASSES.some(function (c) { return c[0] === word; }) ? word : null;
+  }
+
+  function included(i, view) { return !i.cls || !!own(view.inc, i.cls); }
+
   function item(row, specs) {
-    var m = FOLLOWUP.exec(row.title);
+    var cls = generated(row);
+    var m = cls === "review-leftover" ? FOLLOWUP.exec(row.title) : null;
     var title = m ? m[3] + " review " + (m[3] === "1" ? "finding" : "findings") + " left over from " + m[2] : row.title;
     var s = row.spec, refs = s && typeof s === "object" ? [s.id, has(s.via) ? s.via : ""]
       : String(s).match(/[A-Z][A-Z0-9]*-\d+/g) || [];
-    return { row: row, id: row.id, project: row.project, title: title, followup: !!m, pill: pill(row, specs),
+    return { row: row, id: row.id, project: row.project, title: title, cls: cls, followup: !!m, pill: pill(row, specs),
              place: row.bucket === "open" && liveRun(row) ? "in-flight" : row.bucket,
              hay: [row.id].concat(refs, [title, row.title]).join(" ").toLowerCase() };
   }
@@ -127,8 +140,10 @@
     m.items.forEach(function (i) {
       if ((view.p === null || i.project === view.p) && per[i.place] && matches(i, view)) per[i.place].push(i);
     });
-    var all = per[view.b], followups = all.filter(function (i) { return i.followup; }).length;
-    var shown = view.fu ? all.slice() : all.filter(function (i) { return !i.followup; });
+    var all = per[view.b], shown = all.filter(function (i) { return included(i, view); });
+    var boxes = CLASSES.map(function (c) {
+      return { cls: c[0], words: c[1], count: all.filter(function (i) { return i.cls === c[0]; }).length };
+    }).filter(function (x) { return x.count; });
     var by = {};
     shown.forEach(function (i) { by[i.pill[0]] = (by[i.pill[0]] || 0) + 1; });
     var groups = GROUPS.filter(function (g) { return by[g[0]]; }).map(function (g) { return { key: g[0], name: g[1], count: by[g[0]] }; });
@@ -139,8 +154,11 @@
       shown.sort(function (a, b) { return rank.indexOf(a.pill[0]) - rank.indexOf(b.pill[0]); });   /* stable */
     }
     var counts = {};
-    BUCKETS.forEach(function (b) { counts[b[0]] = per[b[0]].length; });
-    return { counts: counts, followups: followups, groups: groups, group: g, shown: shown };
+    BUCKETS.forEach(function (b) {
+      /* only the Open number follows the boxes */
+      counts[b[0]] = per[b[0]].filter(function (i) { return b[0] !== "open" || included(i, view); }).length;
+    });
+    return { counts: counts, boxes: boxes, groups: groups, group: g, shown: shown };
   }
 
   function day(stamp, now) {
@@ -173,7 +191,7 @@
      queueControl(ideaId, onApplied) -> the page's `Add to queue` for an idea */
   function createIdeas(opts) {
     var doc = opts.doc, env = opts.env;
-    var view = { p: null, b: "open", q: "", fu: false, g: null, n: PAGE, ids: null };
+    var view = { p: null, b: "open", q: "", inc: {}, g: null, n: PAGE, ids: null };
     var open = false, wanted = null, current = null, reveal = false;
     var m = null, etag = null, problem = "loading", retrying = "";
     var gen = 0, timer = null, searchTimer = null, busy = false;
@@ -255,7 +273,9 @@
 
     function paintProjects() {
       var count = function (p) {
-        return m.items.filter(function (i) { return i.place === "open" && (p === null || i.project === p); }).length;
+        return m.items.filter(function (i) {
+          return i.place === "open" && (p === null || i.project === p) && included(i, view);
+        }).length;
       };
       put(ui.projects, [null].concat(m.projects).map(function (p) {
         var slot = p === null ? undefined : own(m.slots, p);
@@ -322,13 +342,13 @@
         if (view.g) add(gs, button("more", "Show all", "group:", function () { view.g = null; top(); paint(); }));
         sub.push(gs);
       }
-      if (list.followups) {
-        var box = keep(el("input"), "followups");
+      list.boxes.forEach(function (x) {
+        var box = keep(el("input"), "include:" + x.cls);
         box.setAttribute("type", "checkbox");
-        box.checked = view.fu;
-        box.addEventListener("change", function () { view.fu = !!box.checked; paint(); });
-        sub.push(add(el("label"), box, el("span", "", "Include " + list.followups + " review follow-ups")));
-      }
+        box.checked = !!view.inc[x.cls];
+        box.addEventListener("change", function () { view.inc[x.cls] = !!box.checked; paint(); });
+        sub.push(add(el("label"), box, el("span", "", "Include " + x.count + " " + x.words)));
+      });
       put(ui.sub, sub);
       var rows = shown.slice(0, view.n).map(row);
       if (!rows.length) {
@@ -497,7 +517,7 @@
       if (wanted) reader.settle();
     }
 
-    /* what the address asks for is made visible: project, tab, follow-ups, search, state filter */
+    /* what the address asks for is made visible: project, tab, its class's box, search, state filter */
     function show() {
       current = m && wanted ? m.find(wanted) : null;
       doc.title = current ? current.id + " \u00b7 nightwright" : "nightwright";
@@ -506,7 +526,7 @@
       if (listing(m, view).shown.indexOf(current) < 0) {
         view.g = null;
         view.b = current.place;
-        if (current.followup) view.fu = true;
+        if (current.cls) view.inc[current.cls] = true;
         if (!matches(current, view)) { view.q = ""; view.ids = null; ui.find.value = ""; }
       }
       var at = listing(m, view).shown.indexOf(current);

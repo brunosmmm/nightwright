@@ -48,7 +48,9 @@ def _spec(sid, status, **kw):
 @pytest.mark.parametrize("state,status,bucket", [
     ("IDEA", None, B.OPEN),
     ("INCUBATE", None, B.OPEN),
-    ("RESEARCHED", None, B.OPEN),            # closed as research, never built
+    ("RESEARCHED", None, B.DROPPED),         # SPEC-0864: closed as research, never built
+    ("RESEARCHED", "accepted", B.DROPPED),
+    ("RESEARCHED", "missing", B.DROPPED),
     ("SPECCED", None, B.IN_FLIGHT),          # claims a spec but links none: surfaced
     ("PROMOTED", None, B.IN_FLIGHT),
     ("SPECCED", "draft", B.IN_FLIGHT),       # a spec exists, however early
@@ -66,6 +68,20 @@ def _spec(sid, status, **kw):
 def test_classify(state, status, bucket):
     link = None if status is None else B.SpecLink("SPEC-0001", status)
     assert B.classify(state, link) == bucket
+
+
+def test_researched_ideas_are_never_in_the_open_bucket():
+    """SPEC-0864: built when the spec (after the supersede chain) is done, else dropped."""
+    specs = {"SPEC-0001": _spec("SPEC-0001", "done"), "SPEC-0002": _spec("SPEC-0002", "draft"),
+             "SPEC-0003": _spec("SPEC-0003", "superseded", superseded_by="SPEC-0001")}
+    pairs = [(_row(f"IDEA-{n}", "RESEARCHED"), _task(spec=spec))
+             for n, spec in enumerate(("SPEC-0001", "SPEC-0002", "", "SPEC-0003"), 1)]
+    board = _board(pairs, specs)
+    got = dict(board.buckets("Meta-Tools", show_dropped=True))
+    assert got[B.OPEN] == [] and got[B.IN_FLIGHT] == []
+    assert sorted(i.id for i in got[B.BUILT]) == ["IDEA-1", "IDEA-4"]
+    assert sorted(i.id for i in got[B.DROPPED]) == ["IDEA-2", "IDEA-3"]
+    assert board.entry("Meta-Tools").open == 0
 
 
 def test_supersede_chain_is_followed_to_the_live_spec():

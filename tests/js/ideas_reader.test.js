@@ -355,7 +355,8 @@ test("an empty Summary, Log and question list are said in words; findings are ro
   const p = await open({});
   assert.match(p.one("text").textContent, /SummaryNobody has written a summary\. The title is all there is\./);
   assert.deepEqual(texts(p.tags("h2", p.one("talk"))), ["Questionsnone", "Logempty"]);
-  const r = row(1, { title: "fug:x [SPEC-0007] review follow-ups (1 finding)" });
+  const r = row(1, { title: "fug:x [SPEC-0007] review follow-ups (1 finding)",
+                     origin: "review-leftover SPEC-0007-20261201-abcd" });
   const f = await open({ rows: [r], details: { "IDEA-001": detail(r, {
     summary: "Left over:\n- [ ] a:b major code_reviewer/2: Loses data \u2014 on restart" }) } });
   assert.equal(f.tags("h2", f.one("text"))[0].textContent, "Findings");
