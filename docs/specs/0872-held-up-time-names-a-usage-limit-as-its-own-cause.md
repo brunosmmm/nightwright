@@ -2,9 +2,10 @@
 id: SPEC-0872
 title: "Held-up time names a usage limit as its own cause"
 short_title: "Usage limit as a waiting cause"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2177
 parent: SPEC-0865
 kind: feature
