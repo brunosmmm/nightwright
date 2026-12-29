@@ -2,6 +2,7 @@ name: Queue
 does: Decides the next step of every item
 uses:
   Ideas and specs: reads
+  Idea care: starts pass, records
   Questions: asks
   Agent runs: starts
   Post-merge checks: starts

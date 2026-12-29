@@ -434,6 +434,7 @@ def candidates(cfg, settings: dict, now: dt.datetime) -> list[dict]:
         is_bug = "bug" in (str(props.get("KIND") or "").lower(), str(fm.get("kind") or ""))
         out.append({
             "key": row["id"], "spec_id": spec_id, "idea_id": iid, "project": row["project"],
+            "heading": heading,                         # SPEC-0885: the idea's title
             "title": title, "summary": summary, "body": body,
             "bug": 0 if kind in FAILING else 1 if is_bug else 2,
             "failing": kind if kind in FAILING else None,
@@ -541,7 +542,8 @@ def ranked(cands: list, doc: dict, bases: dict, today: str) -> list[dict]:
 
 
 def _listable(cand: dict) -> bool:
-    return bool(cand["check"]) and cand["check"]["verdict"] not in ("unclear", CL.TOO_FEW)
+    return bool(cand["check"]) and cand["check"]["verdict"] not in ("unclear", "outdated",
+                                                                   CL.TOO_FEW)
 
 
 def shown(rows: list) -> list[dict]:
@@ -714,7 +716,7 @@ def view(cfg, project=None, now=None, *, shown: Callable[[str], bool] | None = N
     return {"schema": SCHEMA, "idle": idle,
             "suggestions": [_entry(c) for c in _listed(rows)],
             "counts": {"unchecked": sum(not c["check"] for c in open_rows),
-                       "unclear": sum(_verdict(c) == "unclear" for c in open_rows),
+                       "unclear": sum(_verdict(c) in ("unclear", "outdated") for c in open_rows),
                        "too_few": sum(_verdict(c) == CL.TOO_FEW for c in open_rows),
                        "hidden": len(rows) - len(open_rows)},
             "problems": problems}
@@ -801,6 +803,9 @@ def check(cfg, settings: dict, kind: str, cand: dict, base: C.Base, now=None) ->
     out.update(verdict=stored.get("verdict"), cost_usd=cost,
                status="failed" if out["error"] else "ok")
     Q.journal(cfg, "suggest_check", **out)
+    if stored.get("verdict"):                           # SPEC-0885: written on the idea
+        from . import idea_care as IC
+        IC.note_check(cfg, cand, stored, base, run=req.run_dir.name, model=settings["model"])
     return out
 
 
@@ -817,9 +822,22 @@ def check_next(cfg, now=None) -> dict | None:
         kinds = {p: _runner(cfg, p)[0] for p in bases}
         bases = {p: base for p, base in bases.items() if kinds[p]}
         cand = next_to_check(ranked(cands, doc, bases, today), doc, bases, today)
-    if cand is None or busy_why(cfg) is not None:
+        care = None
+        if cand is None:                                # SPEC-0885: nothing of its own
+            from . import idea_care as IC
+            try:
+                care = IC.next_candidate(cfg, cands, doc["checks"], now)
+            except Exception as e:                      # noqa: BLE001
+                Q.journal(cfg, "idea_care_failed", error=f"{type(e).__name__}: {e}")
+    if (cand is None and care is None) or busy_why(cfg) is not None:
         return None
-    return check(cfg, settings, kinds[cand["project"]], cand, bases[cand["project"]], now)
+    if care is None:
+        return check(cfg, settings, kinds[cand["project"]], cand, bases[cand["project"]], now)
+    cand, base, kind = care
+    result = check(cfg, settings, kind, cand, base, now)
+    if result["status"] != "limit":
+        IC.count_check(cfg, today)
+    return result
 
 
 def _background(cfg, lock: int) -> None:

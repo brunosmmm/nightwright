@@ -353,7 +353,13 @@ def pull_status(cfg, outbound_id, *, to=None):
             if idea.is_idea and (idea.state or "").upper() == "EXPORTED":
                 if OW.ensure_idea_keyword(cfg, idea.file, "SHIPPED"):
                     idea = resolve_selector(cfg, selector)
-                OW.set_state(cfg, idea, "SHIPPED")
+                from .agentic import idea_care as IC                  # SPEC-0885
+                iid = idea.properties.get("ID") or idea.id
+                before = IC.snapshot(idea)
+                if IC.may_close(cfg, iid, rule="spec-status"):
+                    OW.set_state(cfg, idea, "SHIPPED")
+                    IC.record_change(cfg, iid, before, rule="spec-status", evidence=[outbound_id],
+                                     reason=f"the exported spec {outbound_id} is done")
         except ValueError as e:
             warn(f"  ! {outbound_id}: could not advance linked idea to SHIPPED ({e})")
 

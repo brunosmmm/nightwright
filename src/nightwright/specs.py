@@ -1496,6 +1496,7 @@ def reconcile_ideas(cfg, *, apply=False, spec_ids=None, backlinks=True):
     # (idea_id, spec_id) -> the other spec the idea was linked to since the plan; keyed by the
     # planned spec too so a duplicate-id twin planned for another spec is not collateral
     drifted = {}
+    from .agentic import idea_care as IC                                    # SPEC-0885
     for idea_id, spec_id, pin in links:
         ORG.invalidate_tasks_cache()
         task = _resolve_idea(cfg, idea_id, pin)
@@ -1507,7 +1508,10 @@ def reconcile_ideas(cfg, *, apply=False, spec_ids=None, backlinks=True):
             if now != spec_id:
                 drifted[(idea_id, spec_id)] = now
             continue
+        before = IC.snapshot(task)
         W.set_property(cfg, task, "SPEC", spec_id)
+        IC.record_change(cfg, idea_id, before, rule="spec-status", pin=pin, evidence=[spec_id],
+                         reason=f"spec {spec_id} names this idea")
     # report what really happened: a skipped link is a conflict, and its advance never ran
     plan[:] = [
         (i, s, "flag-conflict",
@@ -1517,10 +1521,26 @@ def reconcile_ideas(cfg, *, apply=False, spec_ids=None, backlinks=True):
     for idea_id, spec_id, target, pin in advances:
         if (idea_id, spec_id) in drifted:      # the advance was derived from a spec it no longer points to
             continue
+        ORG.invalidate_tasks_cache()
+        task = _resolve_idea(cfg, idea_id, pin)
+        before = None if task is None else IC.snapshot(task)
+
+        def recorded():
+            if before is not None:
+                IC.record_change(cfg, idea_id, before, rule="spec-status", pin=pin,
+                                 evidence=[spec_id], reason=f"spec {spec_id} moved its status")
+
         if target in _CLEARS_HANDED_OFF:
             _clear_handed_off(cfg, idea_id, pin)
+        if IC.closes(cfg, target) and not IC.may_close(cfg, idea_id, pin, rule="spec-status"):
+            plan[:] = [(i, s, "unchanged", "kept: left open")
+                       if a == "advance" and (i, s) == (idea_id, spec_id) else (i, s, a, d)
+                       for i, s, a, d in plan]
+            recorded()
+            continue
         if pin is None:
             EX.set_idea_state(cfg, idea_id, target)
+            recorded()
             continue
         ORG.invalidate_tasks_cache()
         task = _resolve_idea(cfg, idea_id, pin)
@@ -1532,6 +1552,7 @@ def reconcile_ideas(cfg, *, apply=False, spec_ids=None, backlinks=True):
                        for i, s, a, d in plan]
             continue
         EX.set_state(cfg, task, target)
+        recorded()
     if backlinks:
         for spec_id, idea_id in backlink_writes:
             try:

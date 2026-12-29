@@ -806,7 +806,8 @@ def _waits(cfg, idea_id):
 
 def _assert_closed(cfg, idea_id, ref="main"):
     idea = _idea(cfg, idea_id)
-    assert idea.state == "RESEARCHED" and idea.properties["CLOSE_REASON"] == _reason(ref)
+    assert idea.state == "RESEARCHED" and idea.properties["CLOSE_REASON"].startswith("Closed by nw on ") \
+        and idea.properties["CLOSE_REASON"].endswith(": " + _reason(ref))
     record = _record(cfg)
     assert record["closed"] is True and record["passed"] == {"date": "2026-12-27", "ref": ref}
     assert "close_error" not in record
@@ -1004,7 +1005,7 @@ def test_each_check_of_a_campaign_is_settled_by_its_own_line(env, tmp_path, stat
     assert _records(cfg)["AC3"]["closed"] is True
     idea = _idea(cfg, ideas["AC3"])
     assert idea.state == "RESEARCHED"
-    assert idea.properties["CLOSE_REASON"].startswith("post-merge check AC3 of SPEC-0001 ")
+    assert ": post-merge check AC3 of SPEC-0001 " in idea.properties["CLOSE_REASON"]
     assert _waits(cfg, ideas["AC3"])
 
 

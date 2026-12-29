@@ -687,7 +687,8 @@ def test_link_property_is_written_before_the_state_advance(tmp_path, monkeypatch
     real_prop, real_state = S.W.set_property, EX.set_idea_state
 
     def prop(c, task, key, value, *a, **k):
-        calls.append(("property", key))
+        if key == "SPEC":               # SPEC-0885: the record sets its own fields too
+            calls.append(("property", key))
         return real_prop(c, task, key, value, *a, **k)
 
     def state(c, iid, target, *a, **k):

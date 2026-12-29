@@ -691,16 +691,19 @@ def normalize_idea_log_stamps(cfg, selector=None) -> list[tuple[str, int]]:
 
 
 @org_writer
-def append_log(cfg, selector, note, *, when=None):
+def append_log(cfg, selector, note, *, when=None, incubate=True, touch=True, task=None):
     """Append a Log entry; ensure skeleton; set state INCUBATE if still IDEA.
+
+    SPEC-0885: `incubate=False` leaves the state, `touch=False` leaves `:UPDATED:`.
 
     Headline is an inactive org timestamp (SPEC-0032), e.g. `*** [2026-07-23 Thu 07:42]`.
     `when` may be None (now), a datetime, or an exact headline suffix string (for tests).
+    `task`: the entry already found, for one of several ideas that carry the same `:ID:`.
     """
-    task = resolve_selector(cfg, selector)
+    task = task or resolve_selector(cfg, selector)
     if not task.is_idea:
         raise ValueError(not_an_idea_message(task, selector))
-    if (task.state or "").upper() == "IDEA":
+    if incubate and (task.state or "").upper() == "IDEA":
         active, done = file_keywords(cfg, task.file)
         if "INCUBATE" in set(active) | set(done):
             set_state(cfg, task, "INCUBATE", stamp_closed=False)
@@ -726,7 +729,8 @@ def append_log(cfg, selector, note, *, when=None):
     for ln in entry_body.splitlines(keepends=True):
         insert.append(ln if ln.endswith("\n") else ln + "\n")
     lines[b1:b1] = insert  # append at end of Log section
-    stamp_updated(cfg, lines, head_idx, _stars(lines, head_idx))      # SPEC-0076, last
+    if touch:
+        stamp_updated(cfg, lines, head_idx, _stars(lines, head_idx))  # SPEC-0076, last
     _atomic_backup_write(cfg, task.file, "".join(lines))
     return task.file
 
@@ -808,11 +812,21 @@ def _close_log_note(outcome, reason, links):
     return " ".join(bits)
 
 
-def close_idea(cfg, selector, outcome, *, reason=None, folded_into=None, superseded_by=None):
+def _keep_reopened(cfg, selector):
+    """SPEC-0885: an idea nw closed and that was reopened by another route is kept."""
+    task = resolve_selector(cfg, selector)
+    if task.properties.get("NW_CLOSED") and not task.properties.get("NW_KEEP"):
+        set_property(cfg, task, "NW_KEEP", "yes", touch=False)
+
+
+def close_idea(cfg, selector, outcome, *, reason=None, folded_into=None, superseded_by=None,
+               note=None, trailer=None):
     """Terminate an idea with an explicit outcome (SPEC-0055/0056/0057). `outcome` in
     {drop, researched} → DROPPED / RESEARCHED via set_state; records CLOSE_REASON and any
     FOLDED_INTO / SUPERSEDED_BY pointer as properties + a dated Log line. Pointers are resolved
-    (and validated) before any write, so a bad target fails cleanly."""
+    (and validated) before any write, so a bad target fails cleanly.
+
+    SPEC-0885: `note` replaces the default Log line; `trailer` is added under it."""
     outcome = (outcome or "").lower()
     if outcome not in _CLOSE_OUTCOMES:
         raise ValueError(f"invalid outcome {outcome!r} (drop|researched)")
@@ -827,6 +841,9 @@ def close_idea(cfg, selector, outcome, *, reason=None, folded_into=None, superse
     if superseded_by:
         links["SUPERSEDED_BY"] = _resolve_idea_ref(cfg, superseded_by)
 
+    if task.state in _idea_vocabulary(cfg)[0]:      # a person's close of a reopened idea
+        _keep_reopened(cfg, selector)
+        task = resolve_selector(cfg, selector)
     if ensure_idea_keyword(cfg, task.file, state):      # make the keyword settable first
         task = resolve_selector(cfg, selector)
     set_state(cfg, task, state)
@@ -837,7 +854,9 @@ def close_idea(cfg, selector, outcome, *, reason=None, folded_into=None, superse
     for key, ref in links.items():
         set_property(cfg, task, key, ref)
         task = resolve_selector(cfg, selector)
-    append_log(cfg, selector, _close_log_note(outcome, reason, links))
+    if note is None:
+        note = _close_log_note(outcome, reason, links) + (f"\n{trailer}" if trailer else "")
+    append_log(cfg, selector, note)
     return task.file
 
 
@@ -861,6 +880,8 @@ def set_idea_state(cfg, selector, new_state):
     if ensure_idea_keyword(cfg, task.file, new_state):
         task = resolve_selector(cfg, selector)
     set_state(cfg, task, new_state)
+    if new_state in active:
+        _keep_reopened(cfg, selector)
     return task.file
 
 
@@ -896,6 +917,7 @@ def reopen_idea(cfg, selector, state="IDEA"):
         raise ValueError(f"{state!r} is not an active keyword on the #+TODO line of {task.file}; "
                          f"valid: {' '.join(f_active)} | {' '.join(f_done)}")
     set_state(cfg, task, state, touch_updated=True)
+    _keep_reopened(cfg, selector)
     return task.file
 
 

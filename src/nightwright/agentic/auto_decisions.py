@@ -553,6 +553,7 @@ def _close_check_idea(cfg, state: dict, record: dict) -> str | None:
     from .. import idea_origin as IO
     from .. import org as ORG
     from .. import org_write as OW
+    from . import idea_care as IC
 
     idea_id, passed = record["idea_id"], record["passed"]
     origin = IO.postmerge_check(state["id"], record["key"])
@@ -577,10 +578,13 @@ def _close_check_idea(cfg, state: dict, record: dict) -> str | None:
         is_open = task.is_idea and task.state in EXPL._idea_vocabulary(cfg)[0]
         # what a failed attempt leaves; any other closed idea was closed by someone else
         half = bool(record.get("close_error")) and task.state == "RESEARCHED" \
-            and (task.properties.get("CLOSE_REASON") or "") in ("", reason)
+            and IC.close_reason_body(task.properties.get("CLOSE_REASON")) in ("", reason)
         if not (is_open or half):
             return f"{idea_id} left as it is ({task.state})"
-        EXPL.close_idea(cfg, idea_id, "researched", reason=reason)
+        if not IC.may_close(cfg, idea_id, rule="postmerge-passed"):     # SPEC-0885
+            return f"{idea_id} left open (kept)"
+        IC.close(cfg, idea_id, "researched", by="rule postmerge-passed", action="closed as settled",
+                 why=reason, evidence=[spec_id, f"{record['key']} passed on {passed['ref']}"])
     return f"{idea_id} closed as RESEARCHED"
 
 

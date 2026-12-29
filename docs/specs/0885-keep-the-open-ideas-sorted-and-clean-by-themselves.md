@@ -2,7 +2,7 @@
 id: SPEC-0885
 title: "Keep the open ideas sorted and clean by themselves"
 short_title: "Open ideas keep themselves clean"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -328,34 +328,34 @@ No shown text calls a machine by a device type or "local"
 
 ## Acceptance criteria
 
-- [ ] When a base move makes a spec `done`, open ideas that name the spec, its source idea or a
+- [x] When a base move makes a spec `done`, open ideas that name the spec, its source idea or a
       changed file are marked and get one record; other ideas, and all ideas on a project's first
       run, are not.
-- [ ] A `postmerge-check` or `check-failed` idea whose line is `passed` and a `review-leftover` idea
+- [x] A `postmerge-check` or `check-failed` idea whose line is `passed` and a `review-leftover` idea
       with every item ticked are closed by rule; a pending or failed line, an unticked item and an
       overflow line leave the idea open.
-- [ ] Open ideas of one project with equal titles, and open ideas whose spec is done, are flagged
+- [x] Open ideas of one project with equal titles, and open ideas whose spec is done, are flagged
       and not closed; a project's first run marks none of them.
-- [ ] Care checks use the store, cache and `daily_usd` of `agentic.suggest`, run only while idle and
+- [x] Care checks use the store, cache and `daily_usd` of `agentic.suggest`, run only while idle and
       after `suggest` has nothing to check, take marked ideas first and then the oldest unchecked,
       and stop at `daily_checks`. A fresh cached check is not repeated unless the idea was marked
       after it. An idea whose check failed today is not retried that day.
-- [ ] A review follow-up is checked alone by care; a clean-up group check writes each member's
+- [x] A review follow-up is checked alone by care; a clean-up group check writes each member's
       record, clears its mark and closes none.
-- [ ] A verdict closes an idea only when all seven conditions of §6 hold; breaking any one of them
+- [x] A verdict closes an idea only when all seven conditions of §6 hold; breaking any one of them
       leaves it open and, unless the verdict is `still_wanted` or the idea is kept, listed as an offer. A quoted line that
       is not on the base never closes.
-- [ ] Every mark, flag, close, link, state change and check by `nw`, including those of every
+- [x] Every mark, flag, close, link, state change and check by `nw`, including those of every
       writer in the §3 table, adds a Log entry in the form of §3 and sets the fields, and a check that
       changed nothing reads `checked on <date>, <class>; not changed`.
-- [ ] No automatic action changes an idea's title, summary or tags, removes an idea or rewrites an
+- [x] No automatic action changes an idea's title, summary or tags, removes an idea or rewrites an
       earlier Log entry; a mark, flag or check leaves state and `:UPDATED:` as they were.
-- [ ] `nw idea care` lists what `nw` closed with the undo command, what it asks about and the flags.
-- [ ] `undo` restores the earlier state and adds its own entry; an idea that was undone, kept or
+- [x] `nw idea care` lists what `nw` closed with the undo command, what it asks about and the flags.
+- [x] `undo` restores the earlier state and adds its own entry; an idea that was undone, kept or
       reopened is not closed by `nw` again, also after a later mark, flag, link or state record.
-- [ ] A close with `--decided-by`, or by an agent session, records who decided and who carried it
+- [x] A close with `--decided-by`, or by an agent session, records who decided and who carried it
       out.
-- [ ] `auto_close: false` turns the closes of §4 and §6 into offers; `enabled: false` stops both
+- [x] `auto_close: false` turns the closes of §4 and §6 into offers; `enabled: false` stops both
       passes; an unreadable store is not overwritten.
 
 ## Test plan
@@ -387,6 +387,55 @@ No shown text calls a machine by a device type or "local"
 - **Regression guard:** `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit
   0, and the project's gates pass.
 
+### Test record (2026-12-29)
+
+`uv run pytest -q` on `tests/test_idea_care.py` and the existing test files named above: all pass.
+`python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests
+and the other tiers were left to gating. All names below are in `tests/test_idea_care.py`.
+
+- AC1: `test_marks_from_a_newly_done_spec`
+- AC2: `test_generated_ideas_closed_by_rule`, `test_no_line_leaves_a_check_idea_and_the_tick_is_throttled`
+- AC3: `test_duplicate_and_spec_done_flags`
+- AC4: `test_candidate_order_limit_and_freshness`, `test_suggest_runs_care_when_it_has_nothing`,
+  `test_suggest_goes_first_and_the_spend_limit_holds`, `test_proof_bounds_open_escalation_and_busy`
+- AC5: `test_group_entry_counts_for_its_members`,
+  `test_accepted_spec_candidate_and_group_check_never_close`
+- AC6: `test_clear_proof_closes`, `test_each_condition_holds_the_close`,
+  `test_proof_bounds_open_escalation_and_busy`
+- AC7: `test_unchanged_check_and_text_changed_during_a_check`,
+  `test_postmerge_close_records_and_leaves_kept`,
+  `test_followup_grouping_records_at_a_persons_word`, `test_spec_sync_records_and_leaves_kept`,
+  `test_queue_link_merge_reconcile_and_handoff_record`, `test_outbound_pull_records`,
+  `test_only_the_queues_own_abandon_records`, `test_one_of_two_ideas_with_the_same_id_is_recorded`
+- AC8: `test_marks_from_a_newly_done_spec`, `test_clear_proof_closes`, `test_list_undo_keep`,
+  `test_unchanged_check_and_text_changed_during_a_check`
+- AC9: `test_list_undo_keep`, `test_the_command_is_registered`
+- AC10: `test_list_undo_keep`, `test_reopened_by_another_route_is_never_closed_again`,
+  `test_other_reopen_routes_keep_the_idea`
+- AC11: `test_close_records_who_decided`
+- AC12: `test_rule_close_held_back`, `test_each_condition_holds_the_close`,
+  `test_settings_store_and_tick`
+
+### As shipped (2026-12-29)
+
+Built to Design, with these choices and differences:
+
+- The closes of generated ideas and the flags also run when the ideas files changed since the last
+  pass, so ticking a leftover's last item needs no new commit. The store keeps that signature as
+  `ideas`. The runner makes the pass at most once a minute.
+- `suggest.on_tick` is unchanged: it starts the thread without looking for work, and `check_next`
+  asks care when it has nothing of its own.
+- For closes and the kept rule, `EXPORTED` counts as not yet closed: it waits for its target
+  repository. Undo of such a close puts the idea back to `EXPORTED`.
+- `postmerge-settled` closes as `RESEARCHED` (like `postmerge-passed`), `leftovers-settled` as
+  `DROPPED`.
+- A `deferred: IDEA-N` split remainder line names an idea too (§6.5).
+- `explore.append_log` also takes the entry itself (`task`), for ideas that share an `:ID:`;
+  `explore.close_idea` also takes `trailer`, the two lines of a close at a person's word.
+- Existing tests changed: the close reason now starts `Closed by nw on <date>:`
+  (`test_postmerge_checks.py`, `test_ideas_group_followups.py`), and the write-order test in
+  `test_reconcile.py` records only the `:SPEC:` property, since the record sets fields of its own.
+
 ## Rollout / migration
 
 No data moves. The first tick of each project stores its base sha and marks nothing; the rules for
@@ -401,11 +450,11 @@ anything is closed.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

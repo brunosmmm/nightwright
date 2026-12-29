@@ -3,7 +3,7 @@ says: Records live in plain files. Each box is one kind of record.
 records:
   - name: Idea
     where: ideas file (org)
-    fields: [title and summary, "project, epic", "open questions, log", where it came from]
+    fields: [title and summary, "project, epic", "open questions, log", where it came from, what nw did to it]
   - name: Spec
     where: docs/specs, in the project
     fields: [design, acceptance criteria, status]
@@ -58,7 +58,11 @@ records:
   - name: Work suggestion
     where: data folder
     fields: [verdict and evidence, "hidden until, and by whom", spend today]
+  - name: Idea care note
+    where: data folder
+    fields: [marks and flags, offers, last base seen]
 links:
+  - [Idea care note, Idea, is about]
   - [Idea, Spec, becomes]
   - [Spec, Queue item, is built by]
   - [Queue item, Question, may ask many]

@@ -17,7 +17,7 @@ PERSONA = "backlog-checker"
 RUNS = "suggest_runs"
 TIMEOUT_S = 600
 TOOLS = ("Read", "Grep", "Glob")
-VERDICTS = ("still_wanted", "already_built", "partly_built", "unclear")
+VERDICTS = ("still_wanted", "already_built", "partly_built", "outdated", "unclear")
 ESTIMATES = ("xs", "s", "m", "l")
 LOG_LINES, LOG_CHARS = 500, 30_000
 TITLE_CHARS, SUMMARY_CHARS, BODY_CHARS = 300, 6000, 20_000
@@ -37,12 +37,15 @@ Decide whether the candidate below is already done in this repository.
 - `already_built`: all of it is there. Answer this only when you saw the behavior in the code, not
   only in a spec that was never built.
 - `partly_built`: some of it is there and some is missing.
+- `outdated`: it no longer applies: what it asks about was removed or replaced.
 - `unclear`: you cannot tell. Answer `unclear` when in doubt.
 
 `evidence`: one to three sentences on what you saw, never empty. `built_by`: the ids of the commits
 (from the list below) or of the specs that built it, else empty. `files`: the repository files your
 verdict rests on, as paths relative to the repository root. `size`: the work that is left, `xs`,
-`s`, `m` or `l`."""
+`s`, `m` or `l`. `all_parts`: true only when every part the candidate asks for is present.
+`code`: with `already_built`, the lines of code that show it, each with `path`, `line` (the line
+number) and `text` (copied exactly from that line, at least 10 characters); else empty."""
 
 ANSWER = {
     "type": "object", "required": ["verdict", "evidence", "built_by", "files", "size"],
@@ -51,7 +54,12 @@ ANSWER = {
         "evidence": {"type": "string"},
         "built_by": {"type": "array", "items": {"type": "string"}},
         "files": {"type": "array", "items": {"type": "string"}},
-        "size": {"type": "string", "enum": list(ESTIMATES)}}}
+        "size": {"type": "string", "enum": list(ESTIMATES)},
+        "all_parts": {"type": "boolean"},           # SPEC-0885: absent means no clear proof
+        "code": {"type": "array", "items": {
+            "type": "object", "required": ["path", "line", "text"],
+            "properties": {"path": {"type": "string"}, "line": {"type": "integer"},
+                           "text": {"type": "string"}}}}}}
 
 _SHA_RE = re.compile(r"[0-9a-f]{7,40}")
 _SPEC_ID_RE = re.compile(r"[A-Z][A-Z0-9]*-\d{4}")
@@ -183,6 +191,14 @@ def proofs(base: Base, refs: list, own: str | None) -> list[str]:
     return out
 
 
+def _code(code) -> list[dict]:
+    """The quoted lines of an answer; empty (no proof) unless every entry is well formed."""
+    ok = isinstance(code, list) and all(
+        isinstance(c, dict) and isinstance(c.get("path"), str) and type(c.get("line")) is int
+        and isinstance(c.get("text"), str) for c in code)
+    return [{k: c[k] for k in ("path", "line", "text")} for c in code] if ok else []
+
+
 def judge(answer, base: Base, own: str | None) -> dict:
     """The answer as stored, ValueError when it is invalid. `already_built` without a proof is
     stored as `unclear`."""
@@ -197,4 +213,5 @@ def judge(answer, base: Base, own: str | None) -> dict:
     if verdict == "already_built" and not proof:
         verdict = "unclear"
     return {"verdict": verdict, "evidence": answer["evidence"].strip(), "built_by": proof,
-            "files": answer["files"], "size": answer["size"]}
+            "files": answer["files"], "size": answer["size"],
+            "all_parts": answer.get("all_parts") is True, "code": _code(answer.get("code"))}

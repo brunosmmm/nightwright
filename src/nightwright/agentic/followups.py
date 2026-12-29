@@ -533,6 +533,11 @@ def _apply_group(cfg, g: dict) -> None:
             EX.set_summary(cfg, group, text)
         EX.retitle_idea(cfg, group, group_title(token, spec_id, len(summary_keys(text))))
     g["group_id"] = group
+    from . import idea_care as IC
     for sid in g["singles"]:
-        EX.close_idea(cfg, sid, "drop", reason="merged into grouped review follow-ups",
-                      folded_into=g["_fold"][sid] or group)
+        if not IC.may_close(cfg, sid, rule="followups-grouped"):        # SPEC-0885
+            continue
+        into = g["_fold"][sid] or group
+        IC.close(cfg, sid, "drop", by="rule followups-grouped", person=True, folded_into=into,
+                 action="closed as merged", why="merged into grouped review follow-ups",
+                 evidence=[into])

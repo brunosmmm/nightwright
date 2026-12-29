@@ -109,7 +109,7 @@ def test_yes_creates_one_group_per_spec_and_folds_the_singles(cfg):
                      f"- [ ] nwfu:{K2} test_reviewer/AC 1: second - detail (was IDEA-002)"]
     for sid in ("IDEA-001", "IDEA-002", "IDEA-003"):
         s = t[sid]
-        assert s.state == "DROPPED" and s.properties["CLOSE_REASON"] == CLOSED_MSG
+        assert s.state == "DROPPED" and s.properties["CLOSE_REASON"].endswith(": " + CLOSED_MSG)
         assert s.properties["FOLDED_INTO"] == g1.properties["ID"]
     assert t["IDEA-004"].properties["FOLDED_INTO"] == g2.properties["ID"]
     assert t[closed].properties["CLOSE_REASON"] == "not now" and "FOLDED_INTO" not in t[closed].properties

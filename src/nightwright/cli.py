@@ -109,6 +109,7 @@ from .specs import (SPEC_STATUSES, generate_from_spec, promote_idea, scaffold_ou
                     seed_ideas_from_epic)
 from . import skills as SK
 from . import sheet_sync as SHS
+from .agentic.cli_idea_care import care_group  # light: click only
 
 
 class NwRootGroup(click.Group):
@@ -1136,6 +1137,9 @@ def idea_tags_cmd(cfg, selector, tags):
     console.print(f"[green]✓[/] tags ← {selector}  [white]{shown}[/]  [dim]{path}[/]")
 
 
+idea_group.add_command(care_group)                              # SPEC-0885
+
+
 @idea_group.command("close")
 @click.argument("selector", shell_complete=C.complete_idea_id)
 @click.option("--as", "outcome", type=click.Choice(["drop", "researched"]), required=True,
@@ -1145,8 +1149,10 @@ def idea_tags_cmd(cfg, selector, tags):
               help="idea/spec id this idea's value moved into")
 @click.option("--superseded-by", "superseded_by", default=None,
               help="idea/spec id that supersedes this one")
+@click.option("--decided-by", "decided_by", default=None,
+              help="who decided, when someone else carries the close out")
 @click.pass_obj
-def idea_close_cmd(cfg, selector, outcome, reason, folded_into, superseded_by):
+def idea_close_cmd(cfg, selector, outcome, reason, folded_into, superseded_by, decided_by):
     """Close an idea with a terminal outcome + reason/pointers (SPEC-0055/0056/0057).
 
     \b
@@ -1154,8 +1160,11 @@ def idea_close_cmd(cfg, selector, outcome, reason, folded_into, superseded_by):
     nw idea close IDEA-070 --as drop --reason "duplicate of IDEA-071"
     """
     try:
+        from .agentic.idea_care import who                  # SPEC-0885
+        agent, lines = who(cfg, decided_by)
         path = EX.close_idea(cfg, selector, outcome, reason=reason,
-                             folded_into=folded_into, superseded_by=superseded_by)
+                             folded_into=folded_into, superseded_by=superseded_by,
+                             trailer=lines if decided_by or agent else None)
     except ValueError as e:
         raise click.ClickException(str(e))
     console.print(f"[green]✓[/] closed {selector} as [bold]{outcome}[/]  [dim]{path}[/]")

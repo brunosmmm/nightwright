@@ -1,5 +1,7 @@
 name: Questions
 does: "To stewards, the conductor and you"
+uses:
+  Idea care: records
 owns:
   - src/nightwright/agentic/escalations.py
   - src/nightwright/agentic/steward_*.py

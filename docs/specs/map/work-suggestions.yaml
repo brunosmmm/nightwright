@@ -4,5 +4,6 @@ in: Queue
 uses:
   Ideas and specs: reads and files
   Launcher: starts a check
+  Idea care: asks and reports
 owns:
   - src/nightwright/agentic/suggest*.py

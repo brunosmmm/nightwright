@@ -5907,6 +5907,13 @@ def _reconcile_project_spec(cfg, state: dict, events: list, spec_id: str, outcom
     if target is None:
         return
     pin = (task.file, task.heading) if len(cands) > 1 else None
+    from . import idea_care as IC
+    before = IC.snapshot(task)
+
+    def recorded():                                         # SPEC-0885
+        IC.record_change(cfg, want_id, before, rule="spec-status", pin=pin,
+                         reason=f"spec {spec_id} is {status} on the base", evidence=[spec_id])
+
     if not linked:
         OW.set_property(cfg, task, "SPEC", spec_id)
         ORG.invalidate_tasks_cache()
@@ -5920,9 +5927,14 @@ def _reconcile_project_spec(cfg, state: dict, events: list, spec_id: str, outcom
         ORG.invalidate_tasks_cache()
         task = SP._resolve_idea(cfg, want_id, pin)
     if task is None:
+        recorded()
         finding("minor", "project idea reconcile: idea moved", f"{want_id}; not advanced")
         return
+    if target != "SPECCED" and not IC.may_close(cfg, want_id, pin, rule="spec-status"):
+        recorded()
+        return
     OW.set_state(cfg, task, target)
+    recorded()
     events.append(("idea_reconciled", {"spec_id": spec_id, "idea_id": want_id,
                                        "from": cur, "to": target}))
 
@@ -6053,8 +6065,12 @@ def _mark_handed_off(cfg, state: dict, events: list, spec_id: str, finding) -> N
         if task is None or task.state not in ("IDEA", "INCUBATE", "SPECCED"):
             finding("info", "no idea to mark handed off", f"no single open idea claims {spec_id}")
             return
+        from . import idea_care as IC
+        before = IC.snapshot(task)
         org_write.set_property(cfg, task, "HANDED_OFF",
                                pr_url or f"branch {(state.get('repo') or {}).get('branch')}")
+        IC.record_change(cfg, task.properties.get("ID") or task.id, before, rule="spec-status",
+                         reason=f"spec {spec_id} waits for its pull request", evidence=[spec_id])
         events.append(("idea_handed_off", {
             "spec_id": spec_id, "idea_id": task.properties.get("ID") or task.id,
             "pr_url": pr_url}))
@@ -6070,7 +6086,12 @@ def _clear_handed_off_on_requeue(cfg, spec_id: str, campaign: str, by: str,
     try:
         task = SP._sole_claimant(_ideas(cfg), spec_id, project=project, cfg=cfg)
         if task is not None and (task.properties.get("HANDED_OFF") or "").strip():
+            from . import idea_care as IC
+            before = IC.snapshot(task)
             org_write.clear_property(cfg, task, "HANDED_OFF")
+            IC.record_change(cfg, task.properties.get("ID") or task.id, before,
+                             rule="spec-status", evidence=[spec_id],
+                             reason=f"a new campaign was queued for spec {spec_id}")
     except Exception as e:                  # noqa: BLE001 — queueing must not depend on the idea
         try:
             store.append_event(cfg, campaign, "note", {
@@ -6644,6 +6665,26 @@ def _finish_amend(cfg, state: dict, sw: dict, finish):
 
 
 def _link_idea(cfg, state: dict, spec_id: str) -> str | None:
+    """`_write_idea_link`, with what it changed recorded on the idea (SPEC-0885)."""
+    from . import idea_care as IC
+
+    def read():
+        try:
+            return _idea_task(cfg, _idea_id_of(state))
+        except (ValueError, OSError):
+            return None
+
+    task = None if _is_request_only(state) else read()
+    before = IC.snapshot(task) if task is not None else None
+    error = _write_idea_link(cfg, state, spec_id)
+    if before is not None:
+        IC.record_change(cfg, (task.properties.get("ID") or task.id).strip(), before,
+                         rule="spec-status", evidence=[spec_id],
+                         reason=f"the queue linked the campaign's spec {spec_id}")
+    return error
+
+
+def _write_idea_link(cfg, state: dict, spec_id: str) -> str | None:
     """Give the campaign's idea `:SPEC:` and SPECCED; cite the public file on write (SPEC-0535).
 
     Best-effort (SPEC-0256): returns the error text when the ideas file drifted, lacks SPECCED
@@ -9277,8 +9318,10 @@ def _refresh_ordering(cfg, pool: StepPool, progress) -> None:
 
 
 def _suggest_tick(cfg, pool: StepPool) -> None:
-    """SPEC-0829: the idle clock of the work suggestions and, when idle, one backlog check."""
-    from . import suggest
+    """SPEC-0829: the idle clock of the work suggestions and, when idle, one backlog check.
+    SPEC-0885: the rule pass over the open ideas."""
+    from . import idea_care, suggest
+    idea_care.on_tick(cfg, pool)
     suggest.on_tick(cfg, pool)
 
 
@@ -15725,7 +15768,7 @@ def plan_abandon(cfg, campaign, *, keep_worktree=False, by="human", decision=Non
             "branch": repo.get("branch"), "by": by, "decision": decision}
 
 
-def _unlink_idea(cfg, st: dict) -> list:
+def _unlink_idea(cfg, st: dict, by: str = "human") -> list:
     """Abandoning an idea campaign (SPEC-0209): clear the idea's `:CAMPAIGN:` (and its `:SPEC:`
     when that is this campaign's spec), restore its state when nobody moved it meanwhile, and
     release the campaign's spec-number reservations. Returns ledger events."""
@@ -15739,13 +15782,20 @@ def _unlink_idea(cfg, st: dict) -> list:
     if task is not None:
         cur, linked = task.state, (task.properties.get("SPEC") or "").strip()
         restore = cur == idea.get("state_before") or (cur == "SPECCED" and linked == spec_id)
+        from . import idea_care as IC
+        iid, before = (task.properties.get("ID") or task.id), IC.snapshot(task)
         if spec_id and linked == spec_id:
             OW.clear_property(cfg, task, "SPEC")
             task = _idea_task(cfg, idea.get("id"))
         if restore and idea.get("state_before") and task.state != idea["state_before"]:
-            OW.set_state(cfg, task, idea["state_before"])
+            if by != "queue" or not IC.closes(cfg, idea["state_before"]) \
+                    or IC.may_close(cfg, iid, rule="campaign-abandoned"):
+                OW.set_state(cfg, task, idea["state_before"])
         elif not restore:
             events.append(("note", {"text": f"idea state kept: {cur}", "author": "queue"}))
+        if by == "queue":                                   # SPEC-0885: nw's own abandon
+            IC.record_change(cfg, iid, before, rule="campaign-abandoned",
+                             reason=f"the queue abandoned campaign {cid}", evidence=[cid])
     specs_dir = Path((st.get("repo") or {}).get("root") or "") / "docs" / "specs"
     for rec in SN.list_reservations(cfg, specs_dir=specs_dir):
         if rec.get("campaign") == cid:
@@ -15782,7 +15832,7 @@ def apply_abandon(cfg, plan: dict) -> dict:
         st.pop("waiting", None)
         st.pop("park_requested", None)
         if st.get("kind") == "idea":
-            events += _unlink_idea(cfg, st)
+            events += _unlink_idea(cfg, st, by=by)
         else:
             _release_idea_link(cfg, st, events)                        # SPEC-0292
         events.append(("close", {"mode": "abandoned", "merged_sha": None, "pr_url": None,
