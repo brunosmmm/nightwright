@@ -25,8 +25,9 @@ What exists today:
   checks only what could enter its list of five, and writes nothing on the idea.
 - `nw` already changes some ideas by itself: a passed post-merge check closes its idea
   (`agentic/auto_decisions.py`), grouping review follow-ups closes the merged ones
-  (`agentic/followups.py`) and the spec sync advances and links ideas (`specs.py`). The idea does
-  not say in one form that `nw` did it, by what rule and against which code.
+  (`agentic/followups.py`, run by a person), and the spec sync (`specs.py`), the queue
+  (`agentic/queue.py`) and the outbound pull (`export.py`) advance and link ideas. The idea does not
+  say in one form that `nw` did it, by what rule and against which code.
 
 The human's decisions, recorded on the idea:
 
@@ -77,9 +78,12 @@ pictures:
       - {name: Idea care, mark: new, says: "Marks, flags, closes and records", file: idea_care.py}
       - {name: Work suggestions, mark: changed, says: Also checks ideas for care when idle, file: suggest.py}
       - {name: Ideas and specs, mark: changed, says: Holds what nw did on each idea}
+      - {name: Questions, mark: changed, says: Records its post-merge closes there}
       - {name: Launcher, says: Runs the read-only check}
     links:
-      - [Runner tick, Idea care, starts rule pass]
+      - [Runner tick, Idea care, "starts pass, records"]
+      - [Questions, Idea care, records]
+      - [Ideas and specs, Idea care, records]
       - [Runner tick, Work suggestions, idle tick]
       - [Work suggestions, Idea care, asks and reports]
       - [Work suggestions, Launcher, starts a check]
@@ -91,7 +95,7 @@ pictures:
 ### 1. Module and state
 
 `src/nightwright/agentic/idea_care.py` holds the rule pass, the choice of the next idea to check,
-the close decision, the record writer, undo and the list. `agentic/cli_idea_care.py` registers
+the close decision, the record writer, the kept test (§3), undo and the list. `agentic/cli_idea_care.py` registers
 `nw idea care`.
 
 Its state is `<data_dir>/idea_care.json` (`nw.idea_care.v1`), written atomically under
@@ -137,6 +141,8 @@ It also sets fields:
 
 - `:NW_CARE:` — `nw | <action> | <date> | <rule or agent run and model> | <project sha> | <evidence>`,
   the last change. A check that changed nothing does not overwrite it.
+- `:NW_CLOSED:` — `<date> | <rule or agent run and model> | <project sha> | <previous state> |
+  <evidence>`, the last close by `nw`. Only a close by `nw` writes it and only `undo` removes it.
 - `:NW_CHECKED:` — `<date> <class> <project sha>`, set by every check.
 
 These entries do not move an idea from `IDEA` to `INCUBATE`. A mark, a flag and a check do not bump
@@ -144,20 +150,35 @@ These entries do not move an idea from `IDEA` to `INCUBATE`. A mark, a flag and 
 that replaces its default Log line, so a close writes one entry. Existing log entries are never
 rewritten.
 
-The existing automatic writers record through the same function, keeping what they decide today:
+The existing writers record through the same function, keeping what they decide today:
 
 | Writer | Rule name |
 |---|---|
 | post-merge close (`auto_decisions._close_idea`) | `postmerge-passed` |
-| grouping of review follow-ups (`followups.py`) | `followups-grouped` |
 | spec sync, each link or state change (`specs.py`) | `spec-status` |
+| queue idea links and state changes (`queue.py`: merge reconcile and `_link_idea`), and its `:HANDED_OFF:` marks | `spec-status` |
+| outbound pull after a merge (`export.pull_status`, called by `queue._pull_outbound`) | `spec-status` |
+| the queue's own abandon of a fix campaign, restoring its idea (`queue._unlink_idea` with `by="queue"`) | `campaign-abandoned` |
+| grouping of review follow-ups (`followups.py`, run by a person) | `followups-grouped`; the entry says `Decided by: <a person>` and `Carried out by: nw` |
+
+The entry of the last row starts `nw, at a person's word:` in place of `nw, not a person:`. A state
+change by one of these writers to a closed state is a `closed` action and writes `:NW_CLOSED:`. A
+removal or abandon that a person runs is not a writer of this table.
+
+**Kept ideas.** An idea is **kept** when it has `:NW_KEEP:`, or is open and carries `:NW_CLOSED:`
+(it was reopened by another route). No writer of the table, and neither §4 nor §6, closes a kept
+idea; their other writes still happen. Before any write to an open idea that carries `:NW_CLOSED:`,
+`record` sets `:NW_KEEP: yes`. `explore.reopen_idea`, and `explore.set_idea_state` to an active
+state, set it too on such an idea, so a later close by a person is not shown as `nw`'s.
 
 A close by `nw` sets `CLOSE_REASON` to text that starts `Closed by nw on <date>:`, which every view
 that shows the reason displays.
 
-**A close at a person's word.** `nw idea close` gets `--decided-by NAME`. With the option, or inside
-an agent run (`NW_PERSONA_RUN`), the close entry says `Decided by: <NAME or not recorded>` and
-`Carried out by: <agent persona, or a person>`. A close by a person without the option is unchanged.
+**A close at a person's word.** `nw idea close` gets `--decided-by NAME`. With the option, or when
+`cli_campaign.note_actor` names an agent (an agent session such as `CLAUDECODE=1`, or a mailbox
+address), the close entry says `Decided by: <NAME or not recorded>` and
+`Carried out by: <that agent, or a person>`. A close by a person without the option is unchanged. A
+campaign agent run (`NW_PERSONA_RUN=1`) still cannot write the ideas file (SPEC-0272).
 
 ### 4. Rule pass
 
@@ -197,7 +218,7 @@ not closed by a rule.
   one) are all `done`.
 
 A flag is recorded once per idea, kind and reference. A newly flagged `spec-done` idea is also
-marked. A flag whose condition ends is removed from the store.
+marked, except on a project's first run. A flag whose condition ends is removed from the store.
 
 ### 5. Agent pass
 
@@ -210,11 +231,23 @@ today. Order:
 2. open ideas with no stored check, oldest created first;
 3. open ideas whose stored check is no longer fresh, oldest check first.
 
+An idea whose check failed today is skipped, as in SPEC-0829. A failed care check counts toward
+`daily_checks`.
+
 An idea is eligible when it is in an active state, has a project that SPEC-0829 §2 suggests for, has
 no live campaign and is not of class `postmerge-check` or `check-failed`. A stored check older than
 the idea's mark is not fresh. The candidate has the same key, title, summary and body as in
 SPEC-0829, so both uses share one cache entry; for an idea with an accepted spec it is that spec's
-candidate, and such an idea is never closed by itself. The on-tick guard of `suggest.on_tick` also starts
+candidate, and such an idea is never closed by itself.
+
+A review follow-up has no candidate of its own in SPEC-0829; care checks it alone, keyed by its
+idea id. A clean-up group check ([SPEC-0840](./0840-offer-review-leftovers-on-the-same-files-as-one.md))
+also counts as a stored check for each member: it clears the member's mark and writes its record,
+and it never closes one. A member with any verdict but `still_wanted` (so also `already_built` and
+`partly_built`) becomes an offer. In the order above the member counts as checked at that time, fresh
+while the group's entry is.
+
+The on-tick guard of `suggest.on_tick` also starts
 the thread when only care has work.
 
 The answer schema gets the verdict `outdated` (the idea no longer applies: what it asks about was
@@ -240,30 +273,31 @@ An idea is closed by itself only when all of these hold. The close uses
    of that file.
 4. The idea has no live campaign and no open question for the human.
 5. No open split remainder line names the idea.
-6. The idea has no `:NW_KEEP:` field.
+6. The idea is not kept (§3).
 7. `auto_close` is true.
 
 The rule closes of §4 need only 4, 6 and 7. In every other case the idea stays open. A verdict
 `already_built`, `partly_built`, `outdated` or `unclear`, and a rule close stopped by 4 or 7 (with the
 rule name in place of the verdict), becomes an entry in `offers`; `still_wanted` removes one. A kept
-idea (`:NW_KEEP:`) gets no offer. An offer is dropped when the idea is closed or its text changes.
+idea gets no offer. An offer is dropped when the idea is closed or its text changes.
 
 ### 7. Command
 
 - `nw idea care [--project P] [--json]` lists, without a model call or a write: ideas `nw` closed
   (date, rule or run, evidence and the undo command), ideas it asks about (class, evidence, and the
   commands `nw idea close …` and `nw idea care keep …`), flags, the number of marked ideas, care
-  checks made today and problems. JSON is `nw.idea_care.list.v1`. The closed list is read from the
-  `:NW_CARE:` fields, so it also holds closes by the writers of §3 and survives a lost store.
-- `nw idea care undo IDEA-N [--decided-by NAME]` works on an idea whose `:NW_CARE:` says `closed`.
-  It reopens the idea to the state it had (stored as a last part of `:NW_CARE:`), clears
-  `CLOSE_REASON`, sets `:NW_KEEP: yes` and appends a new entry `Undone: reopened` with who decided
+  checks made today and problems. JSON is `nw.idea_care.list.v1`. The closed list is the ideas in a
+  closed state that carry `:NW_CLOSED:` and no `:NW_KEEP:`, so it also holds closes by the writers
+  of §3 and survives a lost store.
+- `nw idea care undo IDEA-N [--decided-by NAME]` works on an idea of the closed list. It reopens
+  the idea to the previous state in `:NW_CLOSED:`, removes that field, clears `CLOSE_REASON`, sets
+  `:NW_KEEP: yes` and appends a new entry `Undone: reopened` with who decided
   and who carried it out. Earlier entries stay.
 - `nw idea care keep IDEA-N [--decided-by NAME]` sets `:NW_KEEP: yes`, removes the offer and appends
   an entry.
 
-An idea that carries a `closed` `:NW_CARE:` field and is open again by any other route
-(`nw idea reopen`, the TUI) is treated as `:NW_KEEP:`: `nw` does not close it again.
+An idea that `nw` closed and that is open again by any other route (`nw idea reopen`, the TUI, a
+hand edit) is kept (§3): `nw` does not close it again, whatever was written on it since.
 
 No shown text calls a machine by a device type or "local"
 ([SPEC-0862](./0862-machines-are-shown-by-name-never-as-laptop-or.md)).
@@ -274,7 +308,9 @@ No shown text calls a machine by a device type or "local"
   owns `src/nightwright/agentic/idea_care.py` and `src/nightwright/agentic/cli_idea_care.py`; uses
   `Ideas and specs` (marks and closes).
 - `Work suggestions`: uses `Idea care` (asks and reports); `does` unchanged.
-- `Queue`: uses `Idea care` (starts rule pass).
+- `Queue`: uses `Idea care` (starts pass, records).
+- `Questions`: uses `Idea care` (records).
+- `Ideas and specs`: uses `Idea care` (records).
 - Stored data: new record `Idea care note` (where: data folder; holds: marks, flags, offers, last
   base seen), linked `Idea care note` — `Idea` (about). `Idea` also holds "what nw did to it".
 
@@ -298,23 +334,25 @@ No shown text calls a machine by a device type or "local"
       with every item ticked are closed by rule; a pending or failed line, an unticked item and an
       overflow line leave the idea open.
 - [ ] Open ideas of one project with equal titles, and open ideas whose spec is done, are flagged
-      and not closed.
+      and not closed; a project's first run marks none of them.
 - [ ] Care checks use the store, cache and `daily_usd` of `agentic.suggest`, run only while idle and
       after `suggest` has nothing to check, take marked ideas first and then the oldest unchecked,
       and stop at `daily_checks`. A fresh cached check is not repeated unless the idea was marked
-      after it.
+      after it. An idea whose check failed today is not retried that day.
+- [ ] A review follow-up is checked alone by care; a clean-up group check writes each member's
+      record, clears its mark and closes none.
 - [ ] A verdict closes an idea only when all seven conditions of §6 hold; breaking any one of them
       leaves it open and, unless the verdict is `still_wanted` or the idea is kept, listed as an offer. A quoted line that
       is not on the base never closes.
-- [ ] Every mark, flag, close, link, state change and check by `nw`, including those of the three
-      existing writers, adds a Log entry in the form of §3 and sets the fields, and a check that
+- [ ] Every mark, flag, close, link, state change and check by `nw`, including those of every
+      writer in the §3 table, adds a Log entry in the form of §3 and sets the fields, and a check that
       changed nothing reads `checked on <date>, <class>; not changed`.
 - [ ] No automatic action changes an idea's title, summary or tags, removes an idea or rewrites an
       earlier Log entry; a mark, flag or check leaves state and `:UPDATED:` as they were.
 - [ ] `nw idea care` lists what `nw` closed with the undo command, what it asks about and the flags.
 - [ ] `undo` restores the earlier state and adds its own entry; an idea that was undone, kept or
-      reopened is not closed by `nw` again.
-- [ ] A close with `--decided-by`, or inside an agent run, records who decided and who carried it
+      reopened is not closed by `nw` again, also after a later mark, flag, link or state record.
+- [ ] A close with `--decided-by`, or by an agent session, records who decided and who carried it
       out.
 - [ ] `auto_close: false` turns the closes of §4 and §6 into offers; `enabled: false` stops both
       passes; an unreadable store is not overwritten.
@@ -327,12 +365,18 @@ No shown text calls a machine by a device type or "local"
     run or for `docs/` paths;
   - each rule close and each case that stays open; duplicate and spec-done flags;
   - candidate order, `daily_checks`, the shared spend limit, cache reuse and recheck after a mark,
-    `suggest` first;
+    `suggest` first; a failed check is not retried the same day and the next idea is taken;
+  - a single review follow-up checked alone; a group check writing each member's record, clearing
+    marks, offering and closing none;
   - one case per condition of §6, including a wrong quoted line; an answer without `all_parts`;
   - record form and fields for mark, flag, close and unchanged check; title, summary, earlier log,
     state and `:UPDATED:` preserved; text changed during a check;
-  - `nw idea care` output, `undo`, `keep`, reopen by `nw idea reopen`, `--decided-by`, settings;
-  - the records of the post-merge close, follow-up grouping and spec sync writers.
+  - `nw idea care` output, `undo`, `keep`, `--decided-by`, a close by an agent session, settings;
+  - an `nw`-closed idea is reopened with `nw idea reopen`, a mark is recorded, and `nw` still does
+    not close it, by rule, verdict or spec sync;
+  - the records of the post-merge close, follow-up grouping and spec sync writers, the records of
+    the merge reconcile and spec-link writers in `queue.py`, of the outbound pull and of the queue's
+    own abandon.
 - **Existing tests:** `tests/test_queue_suggest.py`, `tests/test_queue_suggest_integration.py`,
   `tests/test_queue_suggest_cleanup.py`, `tests/test_dashboard_work_suggestions.py`,
   `tests/test_ideas_group_followups.py`, `tests/test_reconcile.py`, `tests/test_postmerge_checks.py`,
