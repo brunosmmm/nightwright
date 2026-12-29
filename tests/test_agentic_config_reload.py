@@ -331,6 +331,29 @@ def test_removing_a_live_campaigns_profile_is_invalid(make_env, monkeypatch):
     assert len(env.conditions()) == 1
 
 
+@pytest.mark.parametrize("body", ["schema: nw.profile.v1\nextends: balanced\n", None])
+def test_a_project_profile_never_blocks_the_user_config(make_env, monkeypatch, body):   # SPEC-0986
+    env = make_env()
+    profile = env.repo / ".nw" / "profiles" / "board.yaml"
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    profile.write_text("schema: nw.profile.v1\nextends: balanced\n")
+    cid = added(env.cfg, monkeypatch, "SPEC-0001", "--profile", "board")
+    project = S.read_state(env.cfg, cid)["project"]
+    if body is None:
+        profile.unlink()                                    # broken while the campaign is live
+    env.edit(_set(["agentic", "profiles", "custom"], {"slots": 1}))
+    env.check()
+    assert "custom" in env.cfg["agentic"]["profiles"]
+    assert env.errors() == {} and env.conditions() == [] and not env.watch.user_invalid()
+    failed = env.records("config_load_failed")
+    if body is not None:
+        assert failed == []
+        return
+    (rec,) = failed
+    assert rec["scope"] == f"project:{project}" and rec["path"] == str(profile.parent)
+    assert "unknown profile 'board'" in rec["error"] and str(profile.parent) in rec["error"]
+
+
 # ---- project configs ---------------------------------------------------------------------------
 
 def _project_yaml(env):

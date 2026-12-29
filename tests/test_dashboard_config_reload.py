@@ -161,6 +161,60 @@ def test_a_profile_a_live_campaign_names_cannot_be_removed(env, state, refused):
         assert "mine" not in (env.cfg["agentic"].get("profiles") or {})
 
 
+def _project_campaign(env, tmp_path, body):
+    """A live campaign of project `demo` on the profile `board`, which `body` defines in the
+    project's own checkout (None: no such file)."""
+    root = tmp_path / "demo"
+    profiles = root / ".nw" / "profiles"
+    profiles.mkdir(parents=True)
+    if body is not None:
+        (profiles / "board.yaml").write_text(body)
+    path = store.campaigns_dir(env.cfg) / "DEMO-1" / "state.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"id": "DEMO-1", "state": "CLOSING", "profile": "board",
+                                "project": "demo", "repo": {"root": str(root)},
+                                "created_at": "2026-12-28T00:00:00Z"}))
+    return profiles
+
+
+def test_a_live_campaigns_profile_is_looked_up_in_its_project(env, tmp_path):      # SPEC-0986
+    _project_campaign(env, tmp_path, "schema: nw.profile.v1\nextends: balanced\n")
+    live = env.live()                       # the load at the start of the dashboard
+    assert error(env.cfg) is None and env.lines == []
+    env.write(develops_nw=True)
+    live.check()
+    assert env.cfg["develops_nw"] is True and error(env.cfg) is None
+
+
+@pytest.mark.parametrize("body, where", [
+    (None, "profiles"), ("schema: nw.profile.v1\nextends: balanced\nslots: many\n", "profiles/board.yaml")])
+def test_a_projects_broken_profile_does_not_block_the_settings(env, tmp_path, body, where):
+    _project_campaign(env, tmp_path, body)
+    live = env.live()
+    env.lines.clear()
+    env.write(develops_nw=True)
+    live.check()
+    assert env.cfg["develops_nw"] is True and error(env.cfg) is None
+    (line,) = [x for x in env.lines if "demo" in x]
+    assert "board" in line and f"{tmp_path}/demo/.nw/{where}" in line
+    assert "config.yaml does not load" not in line
+
+
+def test_an_edit_that_breaks_a_projects_profile_is_refused(env, tmp_path):
+    env.doc["agentic"]["profiles"] = {"mine": {"slots": 2}}
+    env.write()
+    env.cfg = load_config()
+    _project_campaign(env, tmp_path, "schema: nw.profile.v1\nextends: mine\n")
+    live = env.live()
+    assert error(env.cfg) is None
+    del env.doc["agentic"]["profiles"]
+    env.write()
+    live.check()
+    got = error(env.cfg)["message"]
+    assert "project demo" in got and "unknown profile 'mine'" in got
+    assert "mine" in env.cfg["agentic"]["profiles"]
+
+
 def test_the_stamp_is_the_settings_not_the_bytes(env):
     live = env.live()
     stamp = env.cfg[livecfg.STAMP]

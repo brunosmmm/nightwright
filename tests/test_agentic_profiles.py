@@ -747,8 +747,9 @@ def test_unknown_profile_lists_every_layer(tmp_path):
     _put(user, "zeta", SCHEMA + "extends: balanced\n")
     _put(_pdir(proj), "alpha", SCHEMA + "extends: balanced\n")
     with pytest.raises(ValueError, match="unknown profile 'nope'; known: alpha, balanced, "
-                                         "frugal, thorough"):
+                                         "frugal, thorough") as e:
         P.resolve_profile(cfg, "nope", project_root=proj)
+    assert str(_pdir(proj)) in str(e.value)                 # SPEC-0986: where it was looked for
 
 
 def test_profile_matrix_and_select_profile_see_the_project_layer(tmp_path):   # SPEC-0237 x 0219

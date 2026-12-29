@@ -10961,18 +10961,45 @@ def _positive_number(agentic: dict, key: str) -> None:
         raise ValueError(f"agentic.{key} must be a number > 0, got {v!r}")
 
 
-def validate_runner_cfg(cfg: dict, campaigns=()) -> None:
+def _check_profile(cfg: dict, name=None, root=None) -> None:
+    slots = resolve_profile(cfg, name, project_root=root).get("slots")
+    if isinstance(slots, bool) or not isinstance(slots, int) or slots < 1:
+        raise ValueError(f"profile {name or 'default'!r}: slots must be an int >= 1, "
+                         f"got {slots!r}")
+
+
+def campaign_profile_errors(cfg: dict, campaigns) -> list[tuple]:
+    """SPEC-0986: `(project, name, root, message)` for each profile of `campaigns` that does not
+    resolve with its own project's `.nw/profiles`. `message` names the project."""
+    wanted = {(c.get("project") or "", c["profile"], (c.get("repo") or {}).get("root") or "")
+              for c in campaigns if c.get("profile")}
+    out = []
+    for project, name, root in sorted(wanted):
+        try:
+            _check_profile(cfg, name, root or None)
+        except Exception as e:                        # one project's fault, whatever it is
+            out.append((project, name, root, f"project {project or '(none)'}, "
+                                             f"profile {name!r}: {e}"))
+    return out
+
+
+def validate_runner_cfg(cfg: dict, campaigns=(), current: dict | None = None) -> None:
     """ValueError when `cfg` cannot drive the runner: the default profile and every profile a
     live campaign names must resolve with `slots` an int >= 1; `poll_interval_s` and
-    `lease_ttl_s` must be numbers > 0; `runner` must be claude or fake."""
+    `lease_ttl_s` must be numbers > 0; `runner` must be claude or fake. With `current`, the
+    settings in use, a campaign's profile that fails for them too is not `cfg`'s fault and does
+    not raise (SPEC-0986): the caller reports it from `campaign_profile_errors`."""
     agentic = cfg.get("agentic") or {}
     if not isinstance(agentic, dict):
         raise ValueError("agentic must be a mapping")
-    for name in [None, *sorted({c["profile"] for c in campaigns if c.get("profile")})]:
-        slots = resolve_profile(cfg, name).get("slots")
-        if isinstance(slots, bool) or not isinstance(slots, int) or slots < 1:
-            raise ValueError(f"profile {name or 'default'!r}: slots must be an int >= 1, "
-                             f"got {slots!r}")
+    _check_profile(cfg)                               # the queue-wide one: no project's layer
+    broken = campaign_profile_errors(cfg, campaigns)
+    if broken:
+        before = ({e[:3] for e in campaign_profile_errors(current, campaigns)}
+                  if current is not None else set())
+        for e in broken:
+            if e[:3] not in before:
+                raise ValueError(e[3])
     _positive_number(agentic, "poll_interval_s")
     _positive_number(agentic, "lease_ttl_s")
     workers_cfg = agentic.get("workers")
@@ -11016,11 +11043,12 @@ def _err(e: Exception) -> str:
     return f"{type(e).__name__}: {e}"
 
 
-def load_user_config(path: Path, loader, campaigns, key) -> dict | None:
+def load_user_config(path: Path, loader, campaigns, key, current=None) -> dict | None:
     """The user config at `path`, loaded and checked for a process that is already running (the
     runner, SPEC-0226; the dashboard, SPEC-0871): raises when it is missing, empty, not a
     mapping, does not load or does not validate. None when it was rewritten while it was read
-    (`key` is its `_stat_key` from before): look again."""
+    (`key` is its `_stat_key` from before): look again. `current` is the settings in use, see
+    `validate_runner_cfg`."""
     # `load_config` would return pure defaults for a missing or empty file
     try:
         text = path.read_text(encoding="utf-8")
@@ -11032,7 +11060,7 @@ def load_user_config(path: Path, loader, campaigns, key) -> dict | None:
     if not isinstance(doc, dict):
         raise ValueError(f"{path} is not a mapping (got {type(doc).__name__})")
     new = loader()
-    validate_runner_cfg(new, campaigns)
+    validate_runner_cfg(new, campaigns, current)
     return new if _stat_key(path) == key else None      # else truncated or rewritten
 
 
@@ -11098,7 +11126,7 @@ class ConfigWatch:
     def _reload_user(self, cfg, lease, campaigns, key) -> dict:
         path = str(self.user_path)
         try:
-            new = load_user_config(self.user_path, self.loader, campaigns, key)
+            new = load_user_config(self.user_path, self.loader, campaigns, key, cfg)
             if new is None:
                 self._moved = True
                 return cfg
@@ -11112,6 +11140,9 @@ class ConfigWatch:
         if changed:
             journal(cfg, "config_reloaded", scope="user", path=path, changed=changed,
                     restart_required=[k for k in changed if k == "agentic.lease_ttl_s"])
+        for project, _name, root, error in campaign_profile_errors(new, campaigns):
+            journal(cfg, "config_load_failed", scope=f"project:{project}",      # SPEC-0986
+                    path=str(Path(root) / ".nw" / "profiles") if root else path, error=error)
         return new
 
     def _check_projects(self, cfg, lease, campaigns) -> None:

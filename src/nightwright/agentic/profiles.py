@@ -302,16 +302,18 @@ def _chain(layers, name, top, stack=()) -> list | None:
     return (base or []) + [(d.origin, d.doc)]
 
 
-def _chain_of(layers, name) -> list:
+def _chain_of(layers, name, project_root=None) -> list:
     chain = _chain(layers, name, len(layers) - 1)
     if chain is None:
-        raise ValueError(f"unknown profile {name!r}; known: {', '.join(_known(layers))}")
+        where = (f" (the project's own are read from {Path(project_root) / '.nw' / 'profiles'})"
+                 if project_root else "")
+        raise ValueError(f"unknown profile {name!r}; known: {', '.join(_known(layers))}{where}")
     return chain
 
 
 def profile_chain(cfg, name, *, project_root=None) -> list:
     """The `(origin, delta)` pairs, lowest first, that make up profile `name`."""
-    return _chain_of(load_layers(cfg, project_root=project_root), name)
+    return _chain_of(load_layers(cfg, project_root=project_root), name, project_root)
 
 
 def _prov_tree(value, origin):
@@ -386,7 +388,7 @@ def _persona_names() -> tuple:
 
 
 def _resolve(layers, name, cfg=None, project_root=None) -> dict:
-    chain = _chain_of(layers, name)
+    chain = _chain_of(layers, name, project_root)
     profile = {}
     for _, delta in chain:
         profile = deep_merge(profile, {k: v for k, v in delta.items() if k not in META_KEYS})

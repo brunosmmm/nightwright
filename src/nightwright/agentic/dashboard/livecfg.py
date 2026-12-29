@@ -144,13 +144,15 @@ class LiveConfig:
         try:
             live = [c for c in store.list_campaigns(self.cfg)
                     if c.get("state") not in Q.TERMINAL_STATES]
-            new = Q.load_user_config(self.path, self.loader, live, key)
+            new = Q.load_user_config(self.path, self.loader, live, key, self.cfg)
         except (Exception, SystemExit) as e:    # noqa: BLE001 - the previous settings stay
             self._failed(e)
         else:
             if new is None:                 # rewritten while we read it: the next check
                 return
             self._apply(Q, new)
+            for *_, message in Q.campaign_profile_errors(new, live):    # SPEC-0986
+                self.log(f"nw dashboard: {message}")
         self._expire()
         # last: a request that finds the key unchanged must find the caches expired too
         self._key = key

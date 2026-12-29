@@ -62,10 +62,10 @@ still resolved without a project.
 
 - `validate_runner_cfg(cfg, campaigns=(), current=None)`: the default profile must resolve, with no
   project root. Each campaign profile is resolved with `repo.root`. A failure raises
-  `project <name>: profile '<p>': <reason>`, unless `current` is given and fails for it too.
+  `project <name>, profile '<p>': <reason>`, unless `current` is given and fails for it too.
 - `load_user_config(path, loader, campaigns, key, current=None)` passes `current` on. The runner
   gives its cfg and the dashboard its own.
-- `campaign_profile_errors(cfg, campaigns)` returns `(project, folder, message)` per campaign
+- `campaign_profile_errors(cfg, campaigns)` returns `(project, profile, root, message)` per campaign
   profile that does not resolve. After a load that is applied, the runner journals each as
   `config_load_failed` with scope `project:<name>` and the project's `.nw/profiles` as path, and the
   dashboard writes one line to its log. Neither sets the "config.yaml does not load" state.
@@ -101,6 +101,11 @@ still resolved without a project.
   `tests/test_agentic_profiles.py`: the unknown-name message. They fail before the change.
 - **Manual verification:** build `LiveConfig` from this branch over the real config and campaigns,
   before and after the change, and compare `load_error`.
+  Done on 2026-12-29: the five recorded campaigns on `board` were each put, as live, beside the
+  nine real live ones. Before: all five gave `unknown profile 'board'` as `load_error`. After:
+  `load_error` is empty for all five; the two of ats-controller give no message, and the three of
+  ats-fault-test, whose checkout has been deleted since, give one log line naming that project and
+  its `.nw/profiles`.
 - **Regression guard:** the existing tests that refuse removing a live campaign's profile stay as
   they are; the affected selection runs on the worker box.
 
