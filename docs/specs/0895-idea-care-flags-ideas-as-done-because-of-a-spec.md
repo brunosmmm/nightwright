@@ -229,6 +229,9 @@ and the full suite were left to gating.
 Changed assertion: `test_list_undo_keep` now expects the new duplicate line
 (`IDEA-002, IDEA-777  duplicate: <title>`). Fixtures of the other modules above got a
 `:CREATED:` day (in the outbound e2e also a `:PROJECT:`) that fits their spec.
+`tests/test_system_map.py::test_the_repositorys_own_list_of_records` now expects the field
+`projects corrected` on the `Idea care note` record, for the store's new `retracted` key; that
+module passes.
 
 ### As shipped (2026-12-29)
 

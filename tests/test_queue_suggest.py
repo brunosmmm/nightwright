@@ -433,6 +433,9 @@ def test_a_reused_number_is_not_the_specs_idea(tmp_path):
     idea(cfg, "the second holder")
     born("the second holder", "2026-11-01")
     OW.set_property(cfg, OW.resolve_selector(cfg, "the second holder"), "ID", first)
+    idea(cfg, "an undated holder")                  # never the newest
+    OW.clear_property(cfg, OW.resolve_selector(cfg, "an undated holder"), "CREATED")
+    OW.set_property(cfg, OW.resolve_selector(cfg, "an undated holder"), "ID", first)
     later, on_the_day = idea(cfg, "only a later holder"), idea(cfg, "created that day")
     born(later, "2026-10-02")
     born(on_the_day, "2026-10-01")
