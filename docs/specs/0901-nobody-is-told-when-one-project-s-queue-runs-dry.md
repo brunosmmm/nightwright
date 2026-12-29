@@ -2,9 +2,10 @@
 id: SPEC-0901
 title: "Tell the steward, then the human, when one project's queue runs dry"
 short_title: "Dry project notice"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 parent: SPEC-0651
 source_idea: IDEA-2023
