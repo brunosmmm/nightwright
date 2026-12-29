@@ -253,6 +253,9 @@ real-kernel tests ran and were not skipped. The sampling thread took 0.006 % of 
 The Slurm persona case: `tests/test_executor_slurm.py::test_a_slurm_persona_job_returns_box_rows_that_count_it`.
 The repository's own map is drawn at all five widths
 (`tests/test_dashboard_layout.py::test_the_repositorys_map_is_drawn_without_crossed_boxes_or_covered_labels`).
+The expected `Machine sample` entry in `tests/test_system_map.py::test_the_repositorys_own_list_of_records`
+follows the Map changes above (where it is kept, and the added "which machine" field).
+`tests/test_system_map.py` and `tests/test_dashboard_layout.py` passed on a worker box.
 
 ### As shipped
 
