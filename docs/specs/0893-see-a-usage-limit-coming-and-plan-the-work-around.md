@@ -259,7 +259,7 @@ No data moves. Levels start with the first run the new code reads; until then no
 
 ## Split remainders
 
-- Hold campaign runs that are not expected to fit under the limit — Before a campaign step starts (its persona
+- IDEA-2250 — Hold campaign runs that are not expected to fit under the limit — Before a campaign step starts (its persona
   runs and its spec review, in `Gate.admit` and `Gate.usage_holds` of `persona_gate.py`, which is Launcher on the
   map), add the expected use of the live runs, of the runs admitted in the same tick and of the new one to the
   level, and start it only when each window stays at or under 99 percent; use after a near reset does not count.
@@ -274,7 +274,7 @@ No data moves. Levels start with the first run the new code reads; until then no
   0.85 to 1.23 points of the 5-hour limit; 80th percentile cost $1.42 implementer, $0.69 spec writer and conflict
   resolver, at most $0.64 others; an in-sample backtest of this rule held 31 of the 33 runs that hit the limit
   and 48 others. (needs: this)
-- Read the usage level Cursor and Pi report — Find out whether Cursor and Pi runs carry a level or reset time of
+- IDEA-2251 — Read the usage level Cursor and Pi report — Find out whether Cursor and Pi runs carry a level or reset time of
   their limits and, where they do, record, show and use it as for Claude; only what they report.
 
 ## Post-merge checks
