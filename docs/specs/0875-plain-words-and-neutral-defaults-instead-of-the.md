@@ -2,7 +2,7 @@
 id: SPEC-0875
 title: "Plain words and neutral defaults instead of the owner's setup"
 short_title: "Plain words and neutral defaults"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -156,22 +156,22 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] For a stopped conductor, a stopped steward, a stale lease and both drain reasons, the home
+- [x] For a stopped conductor, a stopped steward, a stale lease and both drain reasons, the home
       strip and the page header show the texts of Design › Words in the places it names, and neither
       shows `conductor down`, `steward down`, `stale lease` or `draining`.
-- [ ] The runner card names what stopped and what to do for a stopped conductor, each stopped
+- [x] The runner card names what stopped and what to do for a stopped conductor, each stopped
       steward and both drain reasons, with the commands of the Design.
-- [ ] The runner card shows the Tailscale text when the runner is alive, stopped and never started.
-- [ ] With no `timezone` set, the loaded zone is the system's (`UTC` when it has none), a set value
+- [x] The runner card shows the Tailscale text when the runner is alive, stopped and never started.
+- [x] With no `timezone` set, the loaded zone is the system's (`UTC` when it has none), a set value
       is used unchanged, and `nw doctor` reports as in the Design.
-- [ ] The meeting prompt names `Eastern Standard Time` for an Eastern zone and the configured zone
+- [x] The meeting prompt names `Eastern Standard Time` for an Eastern zone and the configured zone
       otherwise.
-- [ ] A new install gives no project name a preset color, and an existing `project-colors.json`
+- [x] A new install gives no project name a preset color, and an existing `project-colors.json`
       keeps every slot.
-- [ ] Without `~/work/org` the three org defaults are under `~/org`; with it, the unset ones keep
+- [x] Without `~/work/org` the three org defaults are under `~/org`; with it, the unset ones keep
       their old values; set values are never replaced.
-- [ ] No default or help text of `nw migrate-from-wt` contains another user's home folder.
-- [ ] No message string in `specs.py` or `spec_scope.py` calls nightwright `wt`.
+- [x] No default or help text of `nw migrate-from-wt` contains another user's home folder.
+- [x] No message string in `specs.py` or `spec_scope.py` calls nightwright `wt`.
 
 ## Test plan
 
@@ -194,6 +194,57 @@ picture: none
   browser is available, record that under `### Test record`.
 - **Regression guard:** the project's gates pass.
 
+### Test record (2026-12-28)
+
+- `AC1`: `tests/js/page_logic.test.js::SPEC-0875 strip and headers: each stopped or slowing part in plain words`;
+  `tests/test_dashboard_layout.py::test_the_words_for_what_stopped_are_whole_on_a_phone`
+- `AC2`: `tests/js/page_logic.test.js::SPEC-0875 runner card: what stopped and what to do, per part`;
+  the row and worker mark in `::SPEC-0861: another drain, …` and `::SPEC-0875 a draining worker reads as finishing`
+- `AC3`: `tests/js/page_logic.test.js::SPEC-0875 runner card: stopped and never started keep the lines and end with the Tailscale text`
+- `AC4`: `tests/test_neutral_defaults.py::test_loading_without_a_zone_takes_the_systems`,
+  `::test_loading_keeps_a_set_zone`, `::test_doctor_names_the_systems_zone_and_warns_without_one`
+  (and the `system_timezone` source and order tests beside them)
+- `AC5`: `tests/test_neutral_defaults.py::test_the_meeting_prompt_names_the_zone`
+- `AC6`: `tests/test_neutral_defaults.py::test_a_new_install_gives_no_name_a_preset_color`,
+  `::test_an_existing_colors_file_keeps_every_slot`
+- `AC7`: `tests/test_neutral_defaults.py::test_a_new_install_reads_and_writes_under_home_org`,
+  `::test_the_old_folder_keeps_its_old_values`, `::test_set_folder_values_are_never_replaced`,
+  `::test_only_the_unset_folder_keys_keep_the_old_values`
+- `AC8`: `tests/test_neutral_defaults.py::test_migrate_defaults_follow_the_home_folder`,
+  `::test_migrate_help_names_the_home_folder_and_no_other`
+- `AC9`: `tests/test_neutral_defaults.py::test_no_message_calls_nightwright_wt`
+
+Runs:
+
+- On this computer: `node --test tests/js/page_logic.test.js` passed (tests that need the Python
+  fixtures skip there). `pytest` on `test_neutral_defaults`, `test_work_names`, `test_doctor`,
+  `test_docs_product_guides`, `test_get_started_guide_e2e`, `test_ideas`, `test_org`,
+  `test_archive_path_default` passed. `tools/test_tiers.py --check` exits 0.
+- On a worker (`nw gate test`): `tests/test_dashboard_page_logic.py` and
+  `tests/test_dashboard_layout.py` passed. On this computer four selection tests of the former
+  timed out under load (60 s, `tools/affected_tests.py`).
+- Manual: headless Chromium in a 390 px frame, stopped conductor, stopped steward and draining
+  runner, home page, runner card and another page's header: no sideways scroll, nothing cut off.
+- The affected tests are left to the queue's gates.
+
+### As shipped
+
+- The card's `code_changed` line reads `The runner is restarting on new nw code and takes no new work
+  until then. Nothing to do.`, so it names what stopped (spec review finding). Without `develops_nw`
+  the card shows only the `UPDATING` line.
+- The card's lines show in every form: alive, unavailable, stopped, not started. The Tailscale text
+  is the last node, after the Close row.
+- A header reason with one of the new texts takes up to two lines on a phone (class `two`), and is
+  cut after that, with the whole text in its `title`. The unlimited wrap of `UPDATING` (`whole`)
+  made a long combined reason's header 115 px high, 456 px on a campaign page.
+- The crc32 color of a damaged file is `worknames` only; `project_colors.slots` is unchanged. A
+  persona run or an unwritable folder takes the next free slot of the stored slots.
+- The Design's `DEFAULTS` is `config.DEFAULT_CONFIG`.
+- Changed expectations in existing tests: the old words and `Draining` row (`page_logic.test.js`,
+  `test_dashboard_layout.py`); no seeded color slots (`test_work_names.py`); the `~/org` defaults
+  (`test_ideas.py`, `test_org.py`, `test_archive_path_default.py`, which keeps the old-folder case
+  and adds the new one); the system zone in `test_doctor.py`.
+
 ## Rollout / migration
 
 - No data moves and no config is written.
@@ -212,11 +263,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

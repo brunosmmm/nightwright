@@ -26,7 +26,8 @@ DEFAULT_CONFIG = {
     # SPEC-0166: path to this nightwright checkout (skills/, docs/specs, Meta-Tools research root).
     # Only needed for a non-editable install; `uv tool install --editable .` resolves it.
     "nw_checkout": None,
-    "timezone": "America/New_York",
+    # SPEC-0875: null = the system's zone (`system_timezone`), `UTC` when it names none.
+    "timezone": None,
     "default_axis": "topic",   # report grouping when --by omitted ("topic" = base topics)
     "gap_minutes": 15,
     "min_block_seconds": 60,
@@ -35,17 +36,17 @@ DEFAULT_CONFIG = {
     "meeting_filter": {"status": ["busy"], "response": ["accepted"], "allowlist": []},
     # org-mode task management (SPEC-0004/0005). Sources: files/dirs/globs; dirs -> **/*.org
     # (~/.emacs.d excluded). A user-supplied list REPLACES this default (lists don't merge).
-    "org_files": ["~/work/org"],
+    "org_files": ["~/org"],
     # Fallback TODO keyword set for org files that declare no `#+TODO`. `|` splits
     # active from done keywords (org syntax). A file's own `#+TODO` always wins.
     "org_todo_keywords": ["TODO", "|", "DONE"],
-    # Default append target for `nw add` (SPEC-0010). Lives under ~/work/org so captured
+    # Default append target for `nw add` (SPEC-0010). Lives under ~/org so captured
     # tasks are immediately visible to `nw tasks`/`nw digest`.
-    "org_capture_file": "~/work/org/inbox.org",
+    "org_capture_file": "~/org/inbox.org",
     # Idea capture (SPEC-0012): a dedicated file + its own idea vocabulary (`|` splits
     # active from done, same convention as org_todo_keywords). A task's state being in
     # this set marks it Task.is_idea, keeping ideas out of `nw tasks` by default.
-    "org_ideas_file": "~/work/org/ai/ideas.org",
+    "org_ideas_file": "~/org/ideas.org",
     "org_idea_keywords": ["IDEA", "INCUBATE", "SPECCED", "|", "PROMOTED", "EXPORTED", "SHIPPED",
                           "DROPPED", "RESEARCHED"],
     # Automatic rotation (SPEC-0071): once org_ideas_file crosses this many lines, the next
@@ -54,7 +55,7 @@ DEFAULT_CONFIG = {
     # Terminal-idea archival (SPEC-0072/0073): where archive_idea() moves a settled idea's
     # whole subtree once it's DROPPED/RESEARCHED/PROMOTED/EXPORTED-and-done. None (SPEC-0168) =
     # `ideas-archive.org` next to org_ideas_file, so relocating the ideas file moves the archive
-    # with it instead of writing into ~/work/org/ai (see org_write.ideas_archive_path).
+    # with it instead of writing into the default folder (see org_write.ideas_archive_path).
     "org_ideas_archive_file": None,
     # Curated workstream lanes (SPEC-0090): closed list; empty = feature inert until configured.
     # A user-supplied list REPLACES this default (lists don't merge).
@@ -141,6 +142,43 @@ def _load_yaml(path, default):
         return load_yaml(f) or default
 
 
+# SPEC-0875: an install that has this folder predates the `~/org` defaults
+_OLD_ORG_DIR = "~/work/org"
+_OLD_ORG_DEFAULTS = {"org_files": [_OLD_ORG_DIR], "org_capture_file": f"{_OLD_ORG_DIR}/inbox.org",
+                     "org_ideas_file": f"{_OLD_ORG_DIR}/ai/ideas.org"}
+
+
+def _zone_of_path(path) -> str:
+    """The zone name a file under a `zoneinfo/` folder stands for, "" for any other."""
+    _, found, name = os.path.realpath(path).rpartition("zoneinfo/")
+    return name if found else ""
+
+
+def system_timezone(env=os.environ, localtime="/etc/localtime",
+                    timezone_file="/etc/timezone") -> str | None:
+    """The system's zone name (SPEC-0875): the first of `TZ`, the `localtime` link and the
+    `timezone_file` line that `ZoneInfo` accepts; None when none does."""
+    def candidates():
+        tz = (env.get("TZ") or "").removeprefix(":")
+        yield _zone_of_path(tz) if os.path.isabs(tz) else tz
+        yield _zone_of_path(localtime)
+        try:
+            with open(timezone_file, encoding="utf-8") as f:
+                yield f.readline().strip()
+        except (OSError, UnicodeError):
+            return
+
+    for name in candidates():
+        if not name:
+            continue
+        try:
+            ZoneInfo(name)
+        except (KeyError, ValueError, OSError):       # unknown, malformed, or a folder
+            continue
+        return name
+    return None
+
+
 def load_config():
     cfg = dict(DEFAULT_CONFIG)
     config_dir = paths.config_dir()
@@ -150,6 +188,10 @@ def load_config():
             cfg[k] = {**cfg[k], **v}
         else:
             cfg[k] = v
+    if os.path.isdir(os.path.expanduser(_OLD_ORG_DIR)):
+        cfg.update({k: v for k, v in _OLD_ORG_DEFAULTS.items() if k not in user})
+    if not cfg.get("timezone"):
+        cfg["timezone"] = system_timezone() or "UTC"
     cfg["_tz"] = ZoneInfo(cfg["timezone"])
     cfg["_work"] = os.path.expanduser(cfg["work_root"]).rstrip("/")
     cfg["_home"] = os.path.expanduser("~").rstrip("/")

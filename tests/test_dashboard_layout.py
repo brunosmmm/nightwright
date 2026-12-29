@@ -616,6 +616,31 @@ def test_the_update_sentence_is_whole_on_a_phone(header_snapshot, tmp_path, ambe
     assert got["text"]["left"] >= 0 and got["text"]["right"] <= got["view"], got
 
 
+@pytest.mark.parametrize("parked", [False, True])
+def test_the_words_for_what_stopped_are_whole_on_a_phone(header_snapshot, tmp_path, parked):
+    """SPEC-0875: the home header at 390 px, a stopped conductor and a draining runner."""
+    runner = {"lease": {"held": True, "stale": False}, "draining": {"reason": "stop"}}
+    doc = {**header_snapshot, "inbox": {"parks": [{}]} if parked else {},
+           "health": {"runner": runner, "conductor": {"pid": None, "cursor_age_s": 9}}}
+    measure_js = HEADER_MEASURE.replace('cut: $("reason").scrollWidth > $("reason").clientWidth,',
+                                        'cut: $("reason").scrollHeight > $("reason").clientHeight + 1,')
+    assert measure_js != HEADER_MEASURE
+    (tmp_path / "header.html").write_text(page(doc, measure_js), encoding="utf-8")
+    frame = tmp_path / "frame.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        '<iframe src="header.html" style="border:0;width:390px;height:800px"></iframe></body>',
+        encoding="utf-8")
+    got = measure(frame, 800)
+    words = ["parked items not handled", *(["1 need you"] if parked else []), "runner stopping, no new work"]
+    assert got["reason"] == ", ".join(words), got
+    assert got["view"] <= 390 and got["scroll"] <= got["view"], got
+    assert not got["cut"], got
+    assert got["top"]["height"] <= 89, got
+
+
 def one_line(a, b):
     return a["top"] < b["bottom"] and a["bottom"] > b["top"]
 
@@ -642,7 +667,8 @@ def test_the_wide_header_is_one_row_of_44_px(header_snapshot, tmp_path, width, l
     if width == 821 and not long_reason:
         assert not got["cut"]
     if long_reason:
-        assert got["reason"].startswith("runner down, 3 need you, draining, stale code, "), got["reason"]
+        assert got["reason"].startswith(
+            "runner not responding, 3 need you, runner stopping, no new work, stale code, "), got["reason"]
         assert "in error" in got["reason"]
     else:
         assert got["reason"] == "all good"

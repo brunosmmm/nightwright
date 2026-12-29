@@ -30,8 +30,15 @@ def env(tmp_path, monkeypatch):
 
 def test_default_install_path_unchanged(env):
     home, _ = env
+    (home / "work" / "org").mkdir(parents=True)          # SPEC-0875: an install from before `~/org`
     cfg = load_config()
     assert W.ideas_archive_path(cfg) == str(home / "work" / "org" / "ai" / "ideas-archive.org")
+
+
+def test_new_install_archives_under_home_org(env):
+    home, _ = env
+    cfg = load_config()
+    assert W.ideas_archive_path(cfg) == str(home / "org" / "ideas-archive.org")
 
 
 def test_relocated_ideas_file_archives_next_to_it(env, tmp_path):

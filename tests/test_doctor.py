@@ -198,13 +198,14 @@ def test_config_bad_timezone_fails_through_cli(home):
     assert c["status"] == "fail" and "Mars/Olympus" in c["detail"], r.output
 
 
-def test_timezone_set_absent_and_no_config(home):
+def test_timezone_set_absent_and_no_config(home, monkeypatch):
     path = home / ".config/nightwright/config.yaml"
     path.write_text("timezone: UTC\n")
     assert D.check_timezone({}, path=path)["status"] == "ok"
     path.write_text("work_root: ~/w\n")
-    c = D.check_timezone({"timezone": "America/New_York"}, path=path)
-    assert c["status"] == "warn" and "America/New_York" in c["summary"]
+    monkeypatch.setattr("nightwright.config.system_timezone", lambda: None)
+    c = D.check_timezone({"timezone": "UTC"}, path=path)
+    assert c["status"] == "warn" and "UTC" in c["summary"]
     assert D.check_timezone(None, path=path)["status"] == "skip"
 
 
@@ -722,7 +723,8 @@ def test_schema_accepts_project_names_with_spaces():
     jsonschema.validate(doc, D.DOCTOR_SCHEMA)
 
 
-def test_human_output_groups_fix_hints_and_counts(home, tmp_path):
+def test_human_output_groups_fix_hints_and_counts(home, tmp_path, monkeypatch):
+    monkeypatch.setattr("nightwright.config.system_timezone", lambda: None)     # SPEC-0875
     write_config(home, timezone=False)
     r = CliRunner().invoke(cli, ["doctor"], env={"COLUMNS": "200"})
     out = r.output

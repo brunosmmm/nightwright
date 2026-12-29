@@ -231,7 +231,7 @@ def check_config_parse(config_error=None, *, path=None) -> dict:
 
 
 def check_timezone(cfg, *, path=None) -> dict:
-    """`config.timezone`: set in the user's YAML, not the America/New_York default."""
+    """`config.timezone`: set in the user's YAML, else the zone the system names (SPEC-0875)."""
     import yaml
     if cfg is None:
         return _skip_no_config("config.timezone")
@@ -241,8 +241,11 @@ def check_timezone(cfg, *, path=None) -> dict:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if isinstance(raw, dict) and raw.get("timezone"):
         return check("config.timezone", "ok", str(raw["timezone"]))
-    return check("config.timezone", "warn",
-                 f"timezone unset; defaulting to {cfg.get('timezone') or 'America/New_York'}",
+    from .config import system_timezone
+    found = system_timezone()
+    if found:
+        return check("config.timezone", "ok", f"{found} (from the system)")
+    return check("config.timezone", "warn", "timezone unset; defaulting to UTC",
                  detail="day boundaries and reports use it",
                  fix=f"set `timezone: <Area/City>` in {path}")
 

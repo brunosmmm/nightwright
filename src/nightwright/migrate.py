@@ -29,8 +29,8 @@ from pathlib import Path
 
 from . import paths
 
-DEFAULT_OLD_CHECKOUT = "/home/bruno/work/wt"
-DEFAULT_NEW_CHECKOUT = "/home/bruno/work/nightwright"
+DEFAULT_OLD_CHECKOUT = os.path.expanduser("~/work/wt")
+DEFAULT_NEW_CHECKOUT = os.path.expanduser("~/work/nightwright")
 OLD_WORKTREE_DIR, NEW_WORKTREE_DIR = ".wt-worktrees", ".nw-worktrees"
 _CONFIG_SUFFIXES = (".yaml", ".yml")
 

@@ -93,6 +93,19 @@ function configWords(snap) {
   return (c.error ? ["settings not loaded"] : []).concat(c.restart.length ? ["restart needed"] : []);
 }
 
+/* SPEC-0875: what stopped, in plain words, for the headers, the strip and the runner card */
+var WORDS = { conductor: "parked items not handled", steward: "project helper stopped",
+  stale: "runner not responding", restarting: "runner restarting, no new work yet",
+  stopping: "runner stopping, no new work" };
+function drainWords(draining) { return draining.reason === "code_changed" ? WORDS.restarting : WORDS.stopping; }
+/* the runner card's fixed last words; `auth.py` is what makes them true */
+var PHONE = "Phone access needs Tailscale. The dashboard has no password: away from where it runs, it " +
+  "answers only devices on your Tailscale network, and Tailscale says who each one is. Install " +
+  "Tailscale where nw runs and on the phone, then restart the dashboard.";
+function stoppedStewards(health) {
+  return list(health.stewards).filter(function (s) { return !s.pid && String(s.address).indexOf("steward") === 0; });
+}
+
 function errorList(snap) {
   var h = snap.health || {}, inbox = snap.inbox || {};
   return [h.runner, h.conductor, h.stewards, develops(snap) ? h.herdr_watch : null, snap.totals, snap.slots, snap.gate_pools,
@@ -126,9 +139,9 @@ function untilClock(ms, genMs) {
 
 /* SPEC-0874: the top line's words for the stewards that have no follower, else null */
 function stewardWords(snap) {
-  var down = list((snap.health || {}).stewards).filter(function (s) { return !s.pid && String(s.address).indexOf("steward") === 0; });
+  var down = stoppedStewards(snap.health || {});
   if (!down.length) return null;
-  if (!down.every(function (s) { return !!s.until; })) return "steward down";
+  if (!down.every(function (s) { return !!s.until; })) return WORDS.steward;
   var last = Math.max.apply(null, down.map(function (s) { return Date.parse(s.until); }));
   return "steward out of usage until " + untilClock(last, Date.parse(snap.generated_at) || Date.now());
 }
@@ -147,12 +160,13 @@ function troubleModel(snap, conn, needs) {
   var dead = !notStarted && !!runner && !isErr(runner) && (!lease || !lease.held || !!lease.stale);
   var red = snap.main && !isErr(snap.main) ? list(snap.main.red) : [];
   var conductorDown = !!cond && !isErr(cond) && !cond.pid && num(cond.cursor_age_s) !== null;
-  var conductorText = absenceWords(cond) || (conductorDown ? "conductor down" : null);
+  var conductorText = absenceWords(cond) || (conductorDown ? WORDS.conductor : null);
   var stewardText = stewardWords(snap);
   var errors = errorList(snap).length;
   if (needs === undefined) needs = needsOf(snap).length;
   var bad = [], warn = [];
-  if (dead) bad.push("runner down");
+  var staleLease = !!(lease && lease.held && lease.stale);
+  if (dead) bad.push(staleLease ? WORDS.stale : "runner down");
   if (conductorText) bad.push(conductorText);
   /* SPEC-0686: every red waits for the re-check of a merged fix */
   var rechecking = red.length > 0 && red.every(function (r) { return !!r.recheck; });
@@ -163,7 +177,7 @@ function troubleModel(snap, conn, needs) {
   var parks = list(snap.conductor_handling).length;
   if (parks) warn.push(parks + " parked");
   var updating = nwUpdating(snap);
-  if (runner && runner.draining && !updating) warn.push("draining");
+  if (runner && runner.draining && !updating) warn.push(drainWords(runner.draining));
   if (develops(snap) && runner && runner.runner_code && runner.runner_code.stale) warn.push("stale code");
   if (errors) warn.push(counted(errors, "section") + " in error");
   warn = warn.concat(configWords(snap));
@@ -173,8 +187,8 @@ function troubleModel(snap, conn, needs) {
              : (notStarted ? ["runner not started yet"] : []).concat(bad, warn, updating ? UPDATING : [])
                .join(", ") || "all good",
            lost: lost, loading: false, dead: dead, notStarted: notStarted,
-           staleLease: !!(lease && lease.held && lease.stale),
-           red: red, rechecking: rechecking, conductorText: conductorText, stewardText: stewardText, errors: errors };
+           staleLease: staleLease,
+           red: red, rechecking: rechecking, conductorDown: conductorDown, conductorText: conductorText, stewardText: stewardText, errors: errors };
 }
 
 /* ---- cards ---- */
@@ -1518,7 +1532,8 @@ function createHome(h) {
       var rows = [[el("span", "wname", main || ""), pips(pools.local.held, pools.local.slots),
                    el("b", "", pools.local.held + " of " + pools.local.slots)]];
       pools.workers.forEach(function (w) {
-        var marks = [!w.enabled && "disabled", w.cooldown && "cooldown", w.draining && "draining",
+        var marks = [!w.enabled && "disabled", w.cooldown && "cooldown",
+                     w.draining && "finishing, takes no new work",
                      w.updating && "updating"].filter(Boolean).join(", ");
         rows.push([el("span", "wname", w.name + (marks ? " (" + marks + ")" : "")), pips(w.held, w.slots),
                    el("b", "", w.held + " of " + w.slots)]);
@@ -1543,6 +1558,29 @@ function createHome(h) {
     },
     runner: function () {
       var i = runnerInfo(), t = view.trouble;
+      /* SPEC-0875: in every form, what stopped and what to do, then why a phone needs Tailscale */
+      function say(text) { return el("div", "note", text); }
+      var cond = i.health.conductor, sts = i.health.stewards, draining = i.runner.draining;
+      var dev = develops(view.snap), updating = nwUpdating(view.snap);
+      /* SPEC-0874: one that a usage limit covers is not told to start: it waits for TIME */
+      function outOfUsage(who, until) {
+        var gen = Date.parse(view.snap.generated_at) || Date.now();
+        return say(who + " is out of usage until " + untilClock(Date.parse(until), gen) + ".");
+      }
+      var conductor = "The conductor, the agent session that handles parked items,";
+      var absence = (cond && !isErr(cond) && cond.absence) || {};
+      var notes = [absence.state === "out_of_usage" ? outOfUsage(conductor, absence.until) :
+        (t.conductorDown || absence.state === "not_following") &&
+          say(conductor + " stopped. Start it in a terminal: nw queue conductor-launch")]
+        .concat(stoppedStewards(i.health).map(function (s) {
+          var project = String(s.address).slice("steward:".length);
+          var helper = "The helper for " + project + " (its steward)";
+          return s.until ? outOfUsage(helper, s.until) :
+            say(helper + " stopped. Start it: nw queue steward-launch " + project);
+        }), draining && !updating && say(draining.reason === "code_changed" ?
+          "The runner is restarting on new nw code and takes no new work until then. Nothing to do." :
+          "It finishes the running work and stops. Start it again after that."));
+      function card(nodes) { return nodes.concat(notes, foot(), say(PHONE)).filter(Boolean); }
       if (t.dead || t.notStarted) {
         /* SPEC-0869: the server names the command that works on this install */
         var text = i.runner.command || null, command = null, copy = null;
@@ -1563,25 +1601,24 @@ function createHome(h) {
            i.beat === null ? null : add(h3(null, "bd"), aged("", i.beat, t.staleLease ?
              "The runner has not answered for " : "The runner stopped ", t.staleLease ? "" : " ago", spelled)),
            el("div", "", "Running steps are frozen where they were. The queue starts nothing.")];
-        return said.concat(configRows(), command ? [h4(t.notStarted ? "Start it" : "Start it again"), command,
-          foot(copy)] : [foot()]).filter(function (n) { return n && n.textContent; });
+        said = said.filter(function (n) { return n && n.textContent; });
+        return said.concat(notes, configRows(), command ? [h4(t.notStarted ? "Start it" : "Start it again"), command, foot(copy)] :
+          [foot()], say(PHONE)).filter(Boolean);
       }
-      var cond = i.health.conductor, sts = i.health.stewards, code = i.runner.runner_code;
-      var hw = i.health.herdr_watch;
+      var code = i.runner.runner_code, hw = i.health.herdr_watch;
       /* a live runner's beat moves no `rev`, so this is measured in the data, not to now: an
          age would grow for ever on a quiet queue */
-      var dev = develops(view.snap), updating = nwUpdating(view.snap);
       var rows = [["Last heartbeat", i.beat === null ? "unknown" : dur(i.beat) + " before the last change"],
         ["Conductor", isErr(cond) ? "unavailable" : cond && cond.pid ? "on" :
           cond && num(cond.cursor_age_s) !== null ? "off" : "none"],
         ["Project steward", isErr(sts) ? "unavailable" : list(sts).filter(function (s) { return s.pid; }).length + " on"],
         dev ? ["Code", code && code.stale ? "stale" : "up to date"] : null,
-        updating ? null : ["Draining", i.runner.draining ? "yes" : "no"],       /* SPEC-0861 */
+        updating ? null : ["Takes new work", draining ? "no" : "yes"],          /* SPEC-0861 */
         dev ? ["herdr watch", isErr(hw) ? "unavailable" : !hw ? "n/a" : hw.running ? "running" : "not running"] : null]
         .filter(Boolean);
-      return [h3(isErr(i.runner) ? "Runner: unavailable" : "Runner is alive"), kv(rows.map(function (r) {
+      return card([h3(isErr(i.runner) ? "Runner: unavailable" : "Runner is alive"), kv(rows.map(function (r) {
         return [el("span", "mu", r[0]), el("span"), typeof r[1] === "string" ? el("b", "", r[1]) : r[1]];
-      }))].concat(configRows(), [updating ? el("div", "", UPDATING) : null, foot()]).filter(Boolean);
+      }))].concat(configRows(), [updating ? el("div", "", UPDATING) : null]));
     },
     /* SPEC-0846: one row per project, in the order of the snapshot (worst first) */
     main: function () {
@@ -1723,7 +1760,7 @@ function createHome(h) {
     function fact(key, bad, kids) { facts.push(trig("fact" + (bad ? " " + bad : ""), key, kids)); }
     facts.push(mainFact());
     if (isErr((snap.health || {}).runner)) fact("runner:", "", "runner unavailable");
-    else if (t.dead) fact("runner:", "bad", el("b", "", "\u25a0 runner stopped"));
+    else if (t.dead) fact("runner:", "bad", el("b", "", "\u25a0 " + (t.staleLease ? WORDS.stale : "runner stopped")));
     else if (t.notStarted) fact("runner:", "", el("b", "", "runner not started yet"));
     else fact("runner:", "", [el("span", "gd", "\u2713"), " runner"]);
     if (t.conductorText) fact("runner:", "bad", el("b", "", "\u25a0 " + t.conductorText));
@@ -2169,7 +2206,8 @@ function createHome(h) {
 var api = { homeView: homeView, gridLayout: gridLayout, dockLayout: dockLayout, cardModel: cardModel,
   queueWaits: queueWaits, foldCalm: foldCalm, troubleModel: troubleModel, configWords: configWords, previewModel: previewModel,
   createHome: createHome, dur: dur, rowsBelow: rowsBelow, shortId: shortId,
-  UPDATING: UPDATING, develops: develops, nwUpdating: nwUpdating, absenceWords: absenceWords };
+  UPDATING: UPDATING, develops: develops, nwUpdating: nwUpdating, absenceWords: absenceWords,
+  WORDS: WORDS, drainWords: drainWords };
 if (typeof window !== "undefined") window.nwHome = api;
 else module.exports = api;
 })();

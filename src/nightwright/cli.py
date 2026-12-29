@@ -3342,9 +3342,9 @@ def skills_list_cmd(dest, settings_path, cursor_dir, pi_dir, cursor_hooks, pi_ex
 @cli.command("migrate-from-wt")
 @click.option("--yes", is_flag=True, help="carry the migration out (default: dry run)")
 @click.option("--old-checkout", default=None, show_default=False,
-              help="the checkout path before the move (default: /home/bruno/work/wt)")
+              help="the checkout path before the move (default: ~/work/wt)")
 @click.option("--new-checkout", default=None, show_default=False,
-              help="the checkout path after the move (default: /home/bruno/work/nightwright)")
+              help="the checkout path after the move (default: ~/work/nightwright)")
 @click.option("--old-config-dir", type=click.Path(file_okay=False), default=None,
               help="pre-rename config dir (default: $XDG_CONFIG_HOME/wt or ~/.config/wt)")
 @click.option("--old-data-dir", type=click.Path(file_okay=False), default=None,

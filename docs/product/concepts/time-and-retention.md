@@ -70,10 +70,14 @@ Typical files: `config.yaml`, `mappings.yaml`, `overrides.yaml`, `meetings.jsonl
 transcripts_root: ~/.claude/projects
 cursor_transcripts_root: ~/.cursor/projects
 work_root: ~/work
-timezone: America/New_York
+timezone: Europe/Lisbon   # unset: the system's zone, UTC when it has none
 default_axis: topic
 gap_minutes: 15
 min_block_seconds: 60
 ```
+
+Without `timezone`, nw uses the system's zone (`TZ`, `/etc/localtime`, then `/etc/timezone`), or
+`UTC` when none names one. The idea folders default to `~/org`; an install that has `~/work/org`
+keeps the older folders, see [Org storage](../guides/org-storage.md).
 
 Workflow: [Track time](../guides/track-time.md).

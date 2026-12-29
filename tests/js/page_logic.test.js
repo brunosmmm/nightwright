@@ -4170,11 +4170,11 @@ test("home troubleModel: each state", () => {
   const down = t({ health: { ...h, runner: { lease: { held: false } } }, main: { red: [{ project: "P" }] } });
   assert.deepEqual([down.dot, down.msg, down.dead], ["r", "runner down, main red", true]);
   assert.equal(t({ health: { ...h, runner: { lease: { held: true, stale: true } } } }).staleLease, true);
-  assert.equal(t({ health: { ...h, conductor: { pid: null, cursor_age_s: 9 } } }).msg, "conductor down");
+  assert.equal(t({ health: { ...h, conductor: { pid: null, cursor_age_s: 9 } } }).msg, "parked items not handled");
   assert.equal(t({ health: { ...h, conductor: { pid: null, cursor_age_s: null } } }).msg, "all good");
-  assert.equal(t({ health: { ...h, stewards: [{ address: "steward:x", pid: null }] } }).stewardText, "steward down");
+  assert.equal(t({ health: { ...h, stewards: [{ address: "steward:x", pid: null }] } }).stewardText, "project helper stopped");
   assert.equal(t({ health: { ...h, stewards: [{ address: "human", pid: null }] } }).stewardText, null);
-  assert.deepEqual([t({ inbox: { escalations: [{ id: "E" }], parks: [] } }).dot, t({ health: { ...h, runner: { ...h.runner, draining: true } } }).msg], ["w", "draining"]);
+  assert.deepEqual([t({ inbox: { escalations: [{ id: "E" }], parks: [] } }).dot, t({ health: { ...h, runner: { ...h.runner, draining: true } } }).msg], ["w", "runner stopping, no new work"]);
   assert.deepEqual([t({}, "stale").dot, t({}, "stale").msg, t({}, "denied").msg], ["g", "stale", "no access"]);
   assert.equal(HOME.troubleModel(null, "none").msg, "loading");
 });
@@ -4249,10 +4249,10 @@ test("home trouble on the page: dead runner, red main, dead steward, no conducto
   const t = await homePage(hsnap({ active: [item("A")], health: { ...h, runner: { lease: { held: false }, last_heartbeat_at: at(840) }, conductor: { pid: null, cursor_age_s: null }, stewards: [{ address: "steward:s", pid: null }] },
     main: { red: [{ project: "P", opened_at: at(2520), fix_campaign: null, failing: [] }], projects: [failRow("P", 2520)] }, spec_reviews: [{ spec_id: "SPEC-5", status: "running", started_at: at(60) }] }));
   const page = t.text("h-strip") + t.text("h-alarm") + t.text("h-body");
-  for (const words of ["\u25a0 main failing: P, 42m", "\u25a0 runner stopped", "! steward down", "spec reviews 1", "The runner stopped 14m ago", "1 running item is frozen", "Frozen while building"]) {
+  for (const words of ["\u25a0 main failing: P, 42m", "\u25a0 runner stopped", "! project helper stopped", "spec reviews 1", "The runner stopped 14m ago", "1 running item is frozen", "Frozen while building"]) {
     assert.ok(page.includes(words), words + " in " + page);
   }
-  assert.ok(!page.includes("conductor down"));
+  assert.ok(!page.includes("parked items not handled"));
   assert.equal(t.text("live"), "stopped");
   assert.ok(!t.doc.attrWrites.some(([, k]) => k === "style"));
 });
@@ -4553,7 +4553,7 @@ test("home trouble forms: runner preview alive and dead, stale lease, no heartbe
   const alive = await homePage(hsnap({ health: { ...h, runner: { ...h.runner, last_heartbeat_at: at(4) }, stewards: [{ address: "steward:x", pid: 3 }] },
     spec_reviews: [{ spec_id: "SPEC-6", status: "failed", duration_s: 90 }] }));
   alive.trigger("runner:", "h-strip").click();
-  for (const word of ["Runner is alive", "4s before the last change", "Conductoron", "Project steward1 on", "up to date", "Draining", "herdr watch"]) {
+  for (const word of ["Runner is alive", "4s before the last change", "Conductoron", "Project steward1 on", "up to date", "Takes new work", "herdr watch"]) {
     assert.ok(alive.text("h-pv").includes(word), word + " in " + alive.text("h-pv"));
   }
   assert.ok(alive.text("h-strip").includes("spec reviews 1"));
@@ -7108,12 +7108,14 @@ async function notices(dev, runner, more = {}) {
   const headline = home.text("reason");
   const color = () => ["green", "amber", "red", "grey"].filter((c) => home.doc.getElementById("dot").classList.contains(c)).join();
   const homeColor = color(), wraps = home.doc.getElementById("reason").classList.contains("whole");
+  const two = home.doc.getElementById("reason").classList.contains("two");
+  const strip = home.text("h-strip");
   home.trigger("runner:", "h-strip").click();
   const details = home.text("h-pv");
   home.location.hash = "#/flow";
   home.app.route();
   await home.clock.advance(1000, settle);
-  return { headline, homeColor, wraps, details, header: home.text("reason"), headerColor: color(),
+  return { headline, homeColor, wraps, two, strip, details, header: home.text("reason"), headerColor: color(),
            level: APP.healthLevel(body, "ok") };
 }
 
@@ -7123,7 +7125,7 @@ test("SPEC-0861: stale code, Code and herdr watch show to nw's developers only",
     const n = await notices(dev, stale);
     assert.deepEqual([n.headline, n.header, n.level, n.homeColor, n.headerColor],
                      ["all good", "all good", "green", "green", "green"]);
-    assert.ok(n.details.includes("Runner is alive") && n.details.includes("Drainingno"), n.details);
+    assert.ok(n.details.includes("Runner is alive") && n.details.includes("Takes new workyes"), n.details);
     assert.ok(!/Code|stale|up to date|herdr watch/.test(n.details), n.details);
   }
   const n = await notices(true, stale);
@@ -7147,31 +7149,35 @@ test("SPEC-0861: a drain onto new nw code reads as an update and is not amber", 
   assert.deepEqual([n.headline, n.header, n.level, n.homeColor, n.headerColor],
                    [UPDATE, UPDATE, "green", "green", "green"]);
   assert.ok(n.wraps, "the sentence wraps instead of being cut");
-  assert.ok(n.details.includes(UPDATE) && !n.details.includes("Draining"), n.details);
+  assert.ok(n.details.includes(UPDATE) && !n.details.includes("Takes new work"), n.details);
   /* other warnings and failures keep their level and words, and the sentence follows them */
   const warned = await notices(false, { ...draining, lease: { held: true, pid: 1, stale: true } });
   assert.deepEqual([warned.headerColor, warned.level], ["amber", "amber"]);
-  assert.equal(warned.header, "stale lease, " + UPDATE);
+  assert.equal(warned.header, "runner not responding, " + UPDATE);
+  assert.deepEqual([warned.wraps, warned.two], [true, false], "the update sentence is never cut at two lines");
   assert.ok(warned.headline.endsWith(", " + UPDATE), warned.headline);
   const failed = await notices(false, draining, { conductor: { pid: null, cursor_age_s: 9 } });
   assert.deepEqual([failed.headline, failed.header, failed.level],
-                   ["conductor down, " + UPDATE, "conductor down, " + UPDATE, "red"]);
+                   ["parked items not handled, " + UPDATE, "parked items not handled, " + UPDATE, "red"]);
 
   const dev = await notices(true, draining);
-  assert.deepEqual([dev.headline, dev.header, dev.level, dev.wraps], ["draining", "draining", "amber", false]);
-  assert.ok(dev.details.includes("Drainingyes") && !dev.details.includes(UPDATE), dev.details);
+  assert.deepEqual([dev.headline, dev.header, dev.level, dev.wraps, dev.two],
+                   ["runner restarting, no new work yet", "runner restarting, no new work yet", "amber", false, true]);
+  assert.ok(dev.details.includes("Takes new workno") && !dev.details.includes(UPDATE), dev.details);
 });
 
 test("SPEC-0861: another drain, runner down and conductor down read the same either way", async () => {
   for (const dev of [false, true]) {
     const other = await notices(dev, { draining: { reason: "stop" } });
-    assert.deepEqual([other.headline, other.header, other.level], ["draining", "draining", "amber"]);
-    assert.ok(other.details.includes("Drainingyes") && !other.details.includes(UPDATE), other.details);
+    assert.deepEqual([other.headline, other.header, other.level],
+                     ["runner stopping, no new work", "runner stopping, no new work", "amber"]);
+    assert.ok(other.details.includes("Takes new workno") && !other.details.includes(UPDATE), other.details);
     const stale = await notices(dev, { lease: { held: true, pid: 1, stale: true } });
-    assert.deepEqual([stale.headline, stale.header, stale.level], ["runner down", "stale lease", "amber"]);
+    assert.deepEqual([stale.headline, stale.header, stale.level],
+                     ["runner not responding", "runner not responding", "amber"]);
     const conductor = await notices(dev, undefined, { conductor: { pid: null, cursor_age_s: 9 } });
     assert.deepEqual([conductor.headline, conductor.header, conductor.level],
-                     ["conductor down", "conductor down", "red"]);
+                     ["parked items not handled", "parked items not handled", "red"]);
     const down = hsnap().health;
     const body = hsnap({ health: { ...down, develops_nw: dev, runner: { ...down.runner, lease: null } } });
     const t = await homePage(body);
@@ -7186,12 +7192,12 @@ test("SPEC-0874: the top line shows the absence text and what waits, not conduct
   const none = { parks: [], mail: 0, answers: [] };
   for (const [cond, want] of [
     [{ pid: null, cursor_age_s: 9, absence }, words],
-    /* a follower runs: there is no "conductor down" to replace */
+    /* a follower runs: there is no stopped conductor to replace */
     [{ pid: 7, cursor_age_s: 9, absence: { ...absence, state: "unresponsive",
       text: "conductor unresponsive since 14:17", waiting: none } },
       "conductor unresponsive since 14:17 (0 waiting)"],
-    [{ pid: null, cursor_age_s: 9, absence: null }, "conductor down"],
-    [{ pid: null, cursor_age_s: 9, absence: { error: "OSError: no" } }, "conductor down"],
+    [{ pid: null, cursor_age_s: 9, absence: null }, "parked items not handled"],
+    [{ pid: null, cursor_age_s: 9, absence: { error: "OSError: no" } }, "parked items not handled"],
   ]) {
     const n = await notices(false, undefined, { conductor: cond });
     assert.deepEqual([n.headline, n.header, n.level], [want, want, "red"]);
@@ -7212,7 +7218,7 @@ test("SPEC-0874: the steward is out of usage only when every down steward is cov
   assert.equal(say([down("steward:a", local(28, "16:05"))]), "steward out of usage until 16:05");
   assert.equal(say([down("steward:a", local(29, "09:00")), down("steward:b", local(28, "16:05")),
     { address: "steward:c", pid: 3 }]), "steward out of usage until 2026-12-29 09:00");
-  assert.equal(say([down("steward:a", local(28, "16:05")), down("steward:b")]), "steward down");
+  assert.equal(say([down("steward:a", local(28, "16:05")), down("steward:b")]), "project helper stopped");
   assert.equal(say([{ address: "steward:c", pid: 3 }]), null);
 });
 
@@ -7243,10 +7249,10 @@ test("SPEC-0869 troubleModel: never ran, stopped, hung and a missing ran", () =>
   assert.deepEqual([red.dot, red.msg], ["r", "runner not started yet, main red"]);
   const parked = t(fsRunner(), { conductor_handling: [item("K")] });
   assert.deepEqual([parked.dot, parked.msg], ["w", "runner not started yet, 1 parked"]);
-  for (const runner of [fsRunner({ ran: true }), fsRunner({ ran: undefined }),
-    { lease: { held: true, stale: true }, ran: false }]) {
+  for (const [runner, msg] of [[fsRunner({ ran: true }), "runner down"], [fsRunner({ ran: undefined }), "runner down"],
+    [{ lease: { held: true, stale: true }, ran: false }, "runner not responding"]]) {
     const stopped = t(runner);
-    assert.deepEqual([stopped.dead, stopped.notStarted, stopped.dot, stopped.msg], [true, false, "r", "runner down"]);
+    assert.deepEqual([stopped.dead, stopped.notStarted, stopped.dot, stopped.msg], [true, false, "r", msg]);
   }
   assert.equal(t({ error: "OSError: x", ran: false }).notStarted, false);
 });
@@ -7553,4 +7559,106 @@ test("SPEC-0870 the first step stands only where no work is suggested", async ()
   assert.ok(!some.body().includes(step.text));
   const failed = await workPage([], { first_step: step, work: { error: "ValueError: no" } });
   assert.match(failed.body(), /Nothing is queued\.Queue itnw queue add IDEA-1work suggestions unavailable/);
+});
+
+/* ---- SPEC-0875: plain words for what stopped ---- */
+
+const PW_PHONE = "Phone access needs Tailscale. The dashboard has no password: away from where it runs, it answers only " +
+  "devices on your Tailscale network, and Tailscale says who each one is. Install Tailscale where nw runs and on the " +
+  "phone, then restart the dashboard.";
+const PW_OLD = /conductor down|steward down|stale lease|draining/i;
+const PW_CONDUCTOR = "The conductor, the agent session that handles parked items, stopped. Start it in a terminal: " +
+  "nw queue conductor-launch";
+const pwHelper = (p) => "The helper for " + p + " (its steward) stopped. Start it: nw queue steward-launch " + p;
+const PW_RESTARTING = "The runner is restarting on new nw code and takes no new work until then. Nothing to do.";
+const PW_STOPPING = "It finishes the running work and stops. Start it again after that.";
+const pwDead = { conductor: { pid: null, cursor_age_s: 9 } };
+
+test("SPEC-0875 strip and headers: each stopped or slowing part in plain words", async () => {
+  const cases = [
+    /* runner, more health, strip words, home header, other header, home color */
+    [undefined, pwDead, ["\u25a0 parked items not handled"], "parked items not handled", "parked items not handled", "red"],
+    [undefined, { stewards: [{ address: "steward:Demo", pid: null }] }, ["! project helper stopped"],
+      "all good", "all good", "green"],
+    [{ lease: { held: true, pid: 1, stale: true } }, {}, ["\u25a0 runner not responding"],
+      "runner not responding", "runner not responding", "red"],
+    [{ lease: { held: false } }, {}, ["\u25a0 runner stopped"], "runner down", "runner down", "red"],
+    [{ draining: { reason: "code_changed" } }, {}, [],
+      "runner restarting, no new work yet", "runner restarting, no new work yet", "amber"],
+    [{ draining: { reason: "stop" } }, {}, [], "runner stopping, no new work", "runner stopping, no new work", "amber"],
+  ];
+  for (const [runner, more, strip, headline, header, homeColor] of cases) {
+    const n = await notices(true, runner, more);
+    const at_ = JSON.stringify([runner, more]);
+    assert.deepEqual([n.headline, n.header, n.homeColor], [headline, header, homeColor], at_);
+    for (const words of strip) assert.ok(n.strip.includes(words), words + " in " + n.strip);
+    assert.doesNotMatch([n.strip, n.headline, n.header].join(" | "), PW_OLD, at_);
+    assert.equal(n.two, /parked items|not responding|no new work/.test(headline), "the longer words take two lines: " + at_);
+    assert.equal(n.wraps, false, at_);
+    if (!strip.length) assert.doesNotMatch(n.strip, /restarting|stopping/, "the strip has no draining fact");
+  }
+  const stale = await notices(true, { lease: { held: true, pid: 1, stale: true } });
+  assert.ok(!stale.strip.includes("runner stopped"), stale.strip);
+  assert.deepEqual([stale.headerColor, stale.level], ["amber", "amber"]);
+});
+
+test("SPEC-0875 runner card: what stopped and what to do, per part", async () => {
+  const stewards = [{ address: "steward:Demo", pid: null }, { address: "steward:Other Thing", pid: null },
+    { address: "steward:Live", pid: 7 }, { address: "human", pid: null }];
+  const all = await notices(true, { draining: { reason: "stop" } }, { ...pwDead, stewards });
+  for (const words of [PW_CONDUCTOR, pwHelper("Demo"), pwHelper("Other Thing"), PW_STOPPING]) {
+    assert.ok(all.details.includes(words), words + " in " + all.details);
+  }
+  assert.ok(!all.details.includes("steward-launch Live") && !all.details.includes("helper for human"), all.details);
+  assert.ok(!all.details.includes(PW_RESTARTING), all.details);
+  const restart = await notices(true, { draining: { reason: "code_changed" } });
+  assert.ok(restart.details.includes(PW_RESTARTING) && !restart.details.includes(PW_STOPPING), restart.details);
+  const update = await notices(false, { draining: { reason: "code_changed" } });
+  assert.ok(update.details.includes(UPDATE) && !update.details.includes(PW_RESTARTING), update.details);
+  const calm = await notices(true, undefined, { stewards: [{ address: "steward:Live", pid: 7 }] });
+  assert.doesNotMatch(calm.details, /conductor-launch|steward-launch|stops\.|restarting/);
+});
+
+test("SPEC-0875 runner card: stopped and never started keep the lines and end with the Tailscale text", async () => {
+  const h = hsnap().health;
+  const more = { ...pwDead, stewards: [{ address: "steward:Demo", pid: null }] };
+  const forms = [
+    ["alive", h.runner, "Runner is alive"],
+    ["unavailable", { error: "OSError: x" }, "Runner: unavailable"],
+    ["stopped", fsRunner({ ran: true }), "The runner is stopped"],
+    ["hung", { lease: { held: true, stale: true }, draining: { reason: "stop" }, last_heartbeat_at: at(600) }, "has not answered"],
+    ["not started", fsRunner(), "Not started yet"],
+  ];
+  for (const [form, runner, head] of forms) {
+    const t = await homePage(hsnap({ health: { ...h, ...more, runner } }));
+    t.trigger("runner:", "h-strip").click();
+    const card = t.text("h-pv");
+    for (const words of [head, PW_CONDUCTOR, pwHelper("Demo")]) assert.ok(card.includes(words), form + ": " + words + " in " + card);
+    assert.ok(card.endsWith(PW_PHONE), form + ": " + card);
+    assert.equal(card.includes(PW_STOPPING), form === "hung", form + ": " + card);
+  }
+});
+
+test("SPEC-0875 runner card: a part that a usage limit covers says until when, not to start it", async () => {
+  const h = hsnap().health;
+  const until = new Date(2026, 11, 28, 16, 5).toISOString();
+  const absence = { state: "out_of_usage", since: null, until, waiting: { parks: [], mail: 0, answers: [] },
+    text: "conductor out of usage until 16:05" };
+  const t = await homePage(hsnap({ health: { ...h, conductor: { pid: null, cursor_age_s: 9, absence },
+    stewards: [{ address: "steward:Demo", pid: null, until }] } }));
+  t.trigger("runner:", "h-strip").click();
+  const card = t.text("h-pv");
+  assert.match(card, /handles parked items, is out of usage until [^.]*16:05\./);
+  assert.match(card, /The helper for Demo \(its steward\) is out of usage until [^.]*16:05\./);
+  assert.doesNotMatch(card, /conductor-launch|steward-launch/);
+});
+
+test("SPEC-0875 a draining worker reads as finishing", async () => {
+  const worker = (name, over) => ({ name, slots: 2, held: 0, enabled: true, ...over });
+  const pools = { local: { name: "studio", slots: 2, held: 0 }, gate_jobs: [],
+    workers: [worker("w1", { draining: true }), worker("w2")] };
+  const t = await homePage(hsnap({ gate_pools: pools }));
+  t.trigger("gates:", "h-strip").click();
+  assert.ok(t.text("h-pv").includes("w1 (finishing, takes no new work)"), t.text("h-pv"));
+  assert.ok(!t.text("h-pv").includes("w2 (") && !/draining/.test(t.text("h-pv")), t.text("h-pv"));
 });

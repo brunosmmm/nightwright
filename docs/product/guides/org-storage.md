@@ -34,10 +34,15 @@ Topics that show up most in nightwright’s idea files:
 
 | Config key | Default (typical) | Role |
 |------------|-------------------|------|
-| `org_files` | `~/work/org` (dir or list) | **Read** corpus — recursive `*.org` |
-| `org_ideas_file` | `~/work/org/ai/ideas.org` | **Write** target for new captures |
+| `org_files` | `~/org` (dir or list) | **Read** corpus — recursive `*.org` |
+| `org_capture_file` | `~/org/inbox.org` | **Write** target for `nw add` |
+| `org_ideas_file` | `~/org/ideas.org` | **Write** target for new captures |
 | `org_ideas_archive_file` | `ideas-archive.org` next to `org_ideas_file` | Terminal ideas move here |
 | `idea_rotation_max_lines` | `1200` | Rotate active ideas file when oversized |
+
+An install that has a `~/work/org` folder keeps the older defaults for the three keys its
+`config.yaml` does not set: `org_files` `~/work/org`, `org_capture_file` `~/work/org/inbox.org` and
+`org_ideas_file` `~/work/org/ai/ideas.org`. A value you set is never replaced.
 
 Capture always appends to `org_ideas_file`. Listing (`nw ideas`, desk, hub) scans
 everything under `org_files`, so **rotated** dated siblings and the **archive** stay

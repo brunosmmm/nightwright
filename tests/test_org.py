@@ -265,7 +265,7 @@ def test_load_tasks_cache_miss_on_keyword_change(tmp_path, monkeypatch):
 # ---- config list-replace semantics -----------------------------------------
 
 def test_default_config_has_org_keys():
-    assert C.DEFAULT_CONFIG["org_files"] == ["~/work/org"]
+    assert C.DEFAULT_CONFIG["org_files"] == ["~/org"]
     assert "|" in C.DEFAULT_CONFIG["org_todo_keywords"]
 
 

@@ -53,7 +53,7 @@ def _render(fn, cfg, **kw):
 # ---- config -----------------------------------------------------------------
 
 def test_default_config_has_idea_keys():
-    assert C.DEFAULT_CONFIG["org_ideas_file"] == "~/work/org/ai/ideas.org"
+    assert C.DEFAULT_CONFIG["org_ideas_file"] == "~/org/ideas.org"
     assert C.DEFAULT_CONFIG["org_idea_keywords"][0] == "IDEA"
     assert "|" in C.DEFAULT_CONFIG["org_idea_keywords"]
 

@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import zlib
 
 import pytest
 from click.testing import CliRunner
@@ -175,7 +176,7 @@ def test_unreadable_spec_and_failed_read_never_raise(store, monkeypatch):
 def test_project_slots(store, monkeypatch):
     cfg = store.cfg
     assert [WN.project_slot(cfg, p) for p in
-            ("Meta-Tools", "boardwright", "comfort-assistant", "RatosBar")] == [1, 2, 3, 4]
+            ("Meta-Tools", "second", "third", "fourth")] == [1, 2, 3, 4]
     assert [WN.project_slot(cfg, f"p{i}") for i in range(4)] == [5, 6, 7, 8]
     assert WN.project_slot(cfg, "ninth") == 1                   # all taken: the least used
     assert WN.project_slot(cfg, "Meta-Tools") == 1
@@ -196,8 +197,8 @@ def test_damaged_or_unwritable_colors_file_is_left_alone(store, tmp_path, monkey
     path = tmp_path / "data" / "project-colors.json"
     damaged = b'{"slots": {"Meta-Tools": 8},}\n'            # a hand edit with a typo
     path.write_bytes(damaged)
-    assert WN.project_slot(store.cfg, "boardwright") == 2
-    assert WN.project_slot(store.cfg, "unlisted") == 5
+    assert WN.project_slot(store.cfg, "boardwright") == 1 + zlib.crc32(b"boardwright") % 8
+    assert WN.project_slot(store.cfg, "unlisted") == 1 + zlib.crc32(b"unlisted") % 8
     assert path.read_bytes() == damaged
     path.unlink()
 
@@ -206,7 +207,7 @@ def test_damaged_or_unwritable_colors_file_is_left_alone(store, tmp_path, monkey
 
     monkeypatch.setattr(WN.os, "replace", refuse)               # the write itself fails
     assert WN.project_slot(store.cfg, "Meta-Tools") == 1
-    assert WN.project_slot(store.cfg, "unlisted") == 5
+    assert WN.project_slot(store.cfg, "unlisted") == 1         # nothing was stored
     assert not path.exists()
 
 
@@ -436,7 +437,7 @@ def test_persona_run_writes_no_cache_or_colors(store, monkeypatch):
     monkeypatch.setenv("NW_PERSONA_RUN", "1")
     assert ID.link_map(store.cfg)["specs"]
     assert WN.project_slot(store.cfg, "Meta-Tools") == 1
-    assert WN.project_slot(store.cfg, "unlisted") == 5
+    assert WN.project_slot(store.cfg, "unlisted") == 1          # SPEC-0875: no preset names
     assert not os.path.exists(os.path.join(store.cfg["data_dir"], "cache"))
     assert not os.path.exists(os.path.join(store.cfg["data_dir"], "project-colors.json"))
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import zlib
 from collections import Counter
 from pathlib import Path
 
@@ -17,7 +18,6 @@ from .org_write import PERSONA_ENV
 STACK_BELOW = 120
 SLOT_COLORS = ("#96dee5", "#8296dc", "#efc0a6", "#e7f7aa", "#71c0fb", "#d5a1c8", "#99999a",
                "#e4f0fe")            # docs/design/project-identity, dark values, slots 1..8
-_SEED = {"Meta-Tools": 1, "boardwright": 2, "comfort-assistant": 3, "RatosBar": 4}
 _COLORS_SCHEMA = "nw.projectcolors.v1"
 _NO_VALUE = (None, "", "—", "?", I.NONE, I.UNKNOWN, I.CONFLICT)
 _BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"       # what `str.splitlines` breaks on
@@ -129,12 +129,12 @@ def resolve(names, cid) -> dict | None:
 # ---- project colors ----------------------------------------------------------------------------
 
 def _stored_slots(path: Path):
-    """The file's slots, the seed for a new file, None for one that cannot be read."""
+    """The file's slots, none for a new file, None for one that cannot be read."""
     try:
         slots = json.loads(path.read_text(encoding="utf-8"))["slots"]
         return dict(slots)
     except FileNotFoundError:
-        return dict(_SEED)
+        return {}
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -152,21 +152,24 @@ def _free_slot(slots: dict) -> int:
 
 def project_slot(cfg, project: str) -> int:
     """The project's stored color slot (1..8), assigned on first sight. A damaged or unwritable
-    file is left alone, and a persona run (SPEC-0272) writes nothing."""
+    file is left alone, and a persona run (SPEC-0272) writes nothing. For a file that cannot be
+    read the slot comes from the name, so it stays the same (SPEC-0875)."""
     from .agentic import store
     path = Path(cfg["data_dir"]) / "project-colors.json"
     slots = _stored_slots(path)
-    if slots and path.exists() and _stored(slots, project):
+    by_name = 1 + zlib.crc32(project.encode("utf-8")) % 8
+    if slots is None:
+        return by_name
+    if _stored(slots, project):
         return _stored(slots, project)
     if os.environ.get(PERSONA_ENV) == "1":
-        slots = slots or _SEED
-        return _stored(slots, project) or _free_slot(slots)
+        return _free_slot(slots)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with store._flocked(path.with_name(path.name + ".lock")):
             slots = _stored_slots(path)
             if slots is None:
-                return _SEED.get(project) or _free_slot(_SEED)
+                return by_name
             if not _stored(slots, project):
                 slots[project] = _free_slot(slots)
             tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
@@ -175,7 +178,7 @@ def project_slot(cfg, project: str) -> int:
             os.replace(tmp, path)
             return _stored(slots, project)
     except OSError:
-        return _stored(slots or {}, project) or _free_slot(slots or _SEED)
+        return _stored(slots, project) or _free_slot(slots)
 
 
 def _data_dir():

@@ -78,7 +78,7 @@ def reserve_project(cfg, task, specs_dir) -> tuple[str, str]:
     named = (task.properties.get("PROJECT") or "").strip()
     if not specs_dir and not named and project != INTERNAL_PROJECT:
         raise ValueError(f"{task.id} would be of project {project} ({source}), but without "
-                         f"`--specs-dir` the number comes from wt's own specs directory. Pass "
+                         f"`--specs-dir` the number comes from nightwright's own specs directory. Pass "
                          f"`--specs-dir` with {project}'s spec directory, or set the idea's "
                          f"project with `nw idea project {task.id} --set NAME`.")
     return project, source
@@ -161,7 +161,7 @@ def campaign_spec_path(cfg, state) -> Path:
 
 
 def _refusal(spec_id, project, why=None):
-    why = why or (f"it would resolve against wt's own ({INTERNAL_PROJECT}) specs; use --path")
+    why = why or (f"it would resolve against nightwright's own ({INTERNAL_PROJECT}) specs; use --path")
     return ValueError(f"{spec_id} is ambiguous in a {project} campaign: {why}")
 
 
@@ -245,7 +245,7 @@ def foreign_scope_path(cfg, spec_id, *, campaign=None, cwd=None):
         try:
             return SP._find_spec(top / SPEC_DIR_REL, spec_id), f"{project} checkout"
         except ValueError:
-            raise _refusal(spec_id, project, f"no such spec in {top / SPEC_DIR_REL}; wt's own "
+            raise _refusal(spec_id, project, f"no such spec in {top / SPEC_DIR_REL}; nightwright's own "
                            f"({INTERNAL_PROJECT}) specs are not consulted from a project checkout")
     return None
 

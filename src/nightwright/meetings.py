@@ -95,6 +95,12 @@ def _harvest_tool_result(stdout, toolname):
     return best
 
 
+def _calendar_zone(zone: str) -> str:
+    """The zone the calendar is asked for (SPEC-0875): the Eastern names keep the Windows form
+    the prompt has always used; Microsoft Graph takes any other name as it is."""
+    return "Eastern Standard Time" if zone in ("America/New_York", "US/Eastern", "EST5EDT") else zone
+
+
 def refresh_meetings(cfg, start, end):
     """Headless `claude -p` pulls the calendar via the m365 MCP; we harvest the raw
     tool_result from the stream-json output, cache it, then deterministically ingest."""
@@ -103,7 +109,7 @@ def refresh_meetings(cfg, start, end):
     cache = os.path.join(cache_dir, f"meetings_{start[:10]}_{end[:10]}.json")
     prompt = (
         f"Use the mcp__m365__search_events tool to list calendar events with "
-        f"start={start} end={end} count=250 timezone='Eastern Standard Time'. "
+        f"start={start} end={end} count=250 timezone='{_calendar_zone(cfg['timezone'])}'. "
         f"If the tool isn't loaded yet, load it first via ToolSearch. Make exactly one "
         f"search_events call, then stop with no commentary."
     )

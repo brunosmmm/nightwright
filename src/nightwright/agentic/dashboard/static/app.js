@@ -233,7 +233,7 @@ function assess(snap, conn) {
   var lib = noticeLib(), updating = lib.nwUpdating(snap), absent = lib.absenceWords(cond);
   if (isErr(cond)) red.push("conductor error");
   else if (absent) red.push(absent);                                          /* SPEC-0874 */
-  else if (cond && !cond.pid && num(cond.cursor_age_s) !== null) red.push("conductor down");  /* SPEC-0661 */
+  else if (cond && !cond.pid && num(cond.cursor_age_s) !== null) red.push(lib.WORDS.conductor);  /* SPEC-0661 */
   function said(level, words) {
     return { level: level,
              reason: (notStarted ? ["runner not started yet"] : []).concat(words, updating ? lib.UPDATING : []).join(", ") };
@@ -241,8 +241,8 @@ function assess(snap, conn) {
   var settings = lib.configWords(snap);                        /* SPEC-0871 */
   if (red.length) return said("red", red.concat(settings));
   var amber = [];
-  if (runner.lease && runner.lease.stale) amber.push("stale lease");
-  if (runner.draining && !updating) amber.push("draining");
+  if (runner.lease && runner.lease.stale) amber.push(lib.WORDS.stale);
+  if (runner.draining && !updating) amber.push(lib.drainWords(runner.draining));
   if (lib.develops(snap) && runner.runner_code && runner.runner_code.stale) amber.push("stale code");
   /* SPEC-0618: a park shows whoever owns it; needs_you only when the inbox counts nothing */
   var need = needCount(snap) || (Array.isArray(snap.needs_you) ? snap.needs_you.length : 0);
@@ -890,8 +890,12 @@ function createApp(env) {
       st.shown.dot = a.level;
     }
     setText("reason", a.reason);
-    /* SPEC-0861: the update sentence wraps on a phone instead of being cut */
-    $("reason").classList[a.reason.indexOf(homeLib.UPDATING) >= 0 ? "add" : "remove"]("whole");
+    /* SPEC-0861: the update sentence wraps on a phone instead of being cut. SPEC-0875: the words
+       for what stopped take a second line, and no third: the header keeps its height */
+    var update = a.reason.indexOf(homeLib.UPDATING) >= 0;
+    var stopped = !update && Object.keys(homeLib.WORDS).some(function (k) { return a.reason.indexOf(homeLib.WORDS[k]) >= 0; });
+    $("reason").classList[update ? "add" : "remove"]("whole");
+    $("reason").classList[stopped ? "add" : "remove"]("two");
     $("reason").title = a.reason;      /* SPEC-0647: a long reason is ellipsized */
     var msg = "";
     if (updating()) {

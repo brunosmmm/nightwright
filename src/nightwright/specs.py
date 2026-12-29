@@ -1265,7 +1265,7 @@ def plan_spec_link(cfg, idea_id, spec_id):
         internal = [t for t in cands if owns_idea(cfg, t, spec_id)]
         if not internal:
             raise ValueError(f"{idea_id} belongs to {idea_project(cands[0])}, not {INTERNAL_PROJECT}; "
-                             "its spec ids are not in wt's store. The queue links it when its campaign merges")
+                             "its spec ids are not in nightwright's store. The queue links it when its campaign merges")
         cands = internal
     task, bad = _pick_idea(cands, _as_date(fm.get("created")))
     if bad is not None:
@@ -1584,7 +1584,7 @@ def _write_source_idea(cfg, spec_id, idea_id, ideas=None):
         internal = [t for t in cands if idea_namespace(t) == INTERNAL_PROJECT]
         if not internal:
             raise ValueError(f"{idea_id} belongs to {idea_project(cands[0])}, not {INTERNAL_PROJECT}; "
-                             f"{spec_id} is wt's own spec and is left unchanged")
+                             f"{spec_id} is nightwright's own spec and is left unchanged")
         task, bad = _pick_idea(internal, _as_date((fm or {}).get("created")))
         if bad is not None:
             raise ValueError(_backlink_refusal(idea_id, spec_id, bad[0], bad[1]))
