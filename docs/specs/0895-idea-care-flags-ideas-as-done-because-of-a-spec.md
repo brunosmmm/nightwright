@@ -2,7 +2,7 @@
 id: SPEC-0895
 title: Idea care does not take another idea's spec for an idea's own because the number was reused
 short_title: "Idea care: no flags from reused numbers"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -258,6 +258,10 @@ store gains one optional key; no other data moves.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC11 — pending — IDEA-2246-20261229-828e — after the runner's first rule pass on the merged code, read `nw idea care --json` and `nw idea show` of those 19 ideas.
 
 ## Definition of done
 
