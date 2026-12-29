@@ -1,7 +1,7 @@
 ---
 id: SPEC-0879
-title: The terminal app's reload tests wait for the startup reload before they act
-short_title: "Fix the flaky TUI reload tests"
+title: The terminal app's reload and poll tests wait for the startup reload before they act
+short_title: "Fix the flaky TUI reload and poll tests"
 status: proposed
 owner: user
 created: 2026-12-29
@@ -23,9 +23,15 @@ startup reload is still running, `_reload_in_flight` is set, so both of the test
 calls return at once (`src/nightwright/tui/app.py:536`) and nothing calls the patched load. A loaded
 test box makes the startup load slow enough for this.
 
-Two other tests in the same module start a reload right after the same single pause and so have the
-same race: `test_manual_reload_does_not_block_the_event_loop` and
-`test_concurrent_poll_ticks_only_run_one_reload`.
+Five other tests in the same module act right after the same single pause.
+`test_manual_reload_does_not_block_the_event_loop`,
+`test_concurrent_poll_ticks_only_run_one_reload`,
+`test_poll_reload_does_not_block_the_event_loop` and
+`test_poll_picks_up_external_new_idea_without_keypress` can fail when the startup reload is still
+running: the last three go through `_check_external_changes`, which returns early while
+`_reload_in_flight` is set (`src/nightwright/tui/app.py:596`).
+`test_poll_is_a_noop_when_nothing_changed` then passes without testing anything, because the poll
+returns early.
 
 The product code behaves as SPEC-0129 and SPEC-0134 say: a reload that overlaps another is skipped.
 
@@ -37,7 +43,7 @@ picture: none
 ## Goals / Non-goals
 
 **Goals**
-- The three reload tests give the same result however slow the startup load is.
+- The reload and poll tests of the module give the same result however slow the startup load is.
 - A test reproduces the slow startup load on every run, so the race cannot come back unnoticed.
 
 **Non-goals**
@@ -47,10 +53,11 @@ picture: none
 
 ## Decision
 
-Fix the tests, not the app. In `tests/test_tui_resilience.py`, the three reload tests wait until the
-startup reload has finished before they patch the load, change the org files or start a reload of
-their own. The wait polls a condition with `pilot_until` (SPEC-0269); it is not a longer sleep. A
-new test makes the startup load slow on purpose and checks that overlapping reloads still load once.
+Fix the tests, not the app. In `tests/test_tui_resilience.py`, the six reload and poll tests wait
+until the startup reload has finished before they patch the load, change the org files, set the hint
+or start a reload or poll of their own. The wait polls a condition with `pilot_until` (SPEC-0269); it
+is not a longer sleep. A new test makes the startup load slow on purpose and checks that overlapping
+reloads still load once.
 
 ## Design
 
@@ -69,8 +76,9 @@ async def _startup_loaded(pilot, app):
 so the condition is false both before the startup reload has started and while it runs.
 `pilot_until` is already imported by the module.
 
-The three tests named in Context call `await _startup_loaded(pilot, app)` in place of their
-`await pilot.pause()`, before anything else they do inside `run_test`.
+The six tests named in Context (`test_overlapping_reload_async_coalesces` and the five others)
+call `await _startup_loaded(pilot, app)` in place of their single post-mount `await pilot.pause()`,
+before anything else they do inside `run_test`. A later pause in the same test stays.
 
 The new test, `test_overlapping_reload_async_waits_out_a_slow_startup_load`, patches
 `ideas_board.load_board` before `run_test` with a wrapper that sleeps 0.5 s and then calls the real
@@ -91,14 +99,19 @@ fixes the test for it. The expected counts stay `== 1`; they are not relaxed.
 
 ## Acceptance criteria
 
-- [ ] `test_overlapping_reload_async_coalesces`, `test_manual_reload_does_not_block_the_event_loop`
-      and `test_concurrent_poll_ticks_only_run_one_reload` each wait through `_startup_loaded` before
-      they patch the load, change the org files or start a reload.
+- [ ] `test_overlapping_reload_async_coalesces`,
+      `test_manual_reload_does_not_block_the_event_loop`,
+      `test_concurrent_poll_ticks_only_run_one_reload`,
+      `test_poll_reload_does_not_block_the_event_loop`,
+      `test_poll_picks_up_external_new_idea_without_keypress` and
+      `test_poll_is_a_noop_when_nothing_changed` each wait through `_startup_loaded` in place of their
+      single post-mount pause, before they patch the load, change the org files, set the hint or
+      start a reload or poll.
 - [ ] `test_overlapping_reload_async_waits_out_a_slow_startup_load` exists, delays the startup load,
       and asserts that two overlapping reloads call the load exactly once.
 - [ ] The new test fails with `0 == 1` when its `_startup_loaded` call is replaced by
       `await pilot.pause()`, and passes with the call in place.
-- [ ] No assertion of the three existing tests is removed or weakened.
+- [ ] No assertion of the existing tests is removed or weakened.
 - [ ] No file under `src/` changes.
 
 ## Test plan
