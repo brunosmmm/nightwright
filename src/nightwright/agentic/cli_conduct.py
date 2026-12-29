@@ -4,6 +4,8 @@ own commands and these can change independently."""
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 
 import click
 from rich.table import Table
@@ -134,6 +136,39 @@ def _note(scope) -> None:
         R.note(line)
 
 
+PREFLIGHT_TIMEOUT_S = 60
+
+
+def _preflight(reader) -> bool:
+    """SPEC-0881 §1: the code on disk loads, reads the config and the events file, and knows how
+    to take the lock over. The same environment and root options as this process. `-P` keeps the
+    session's directory off `sys.path`, as for the `nw` script."""
+    argv = sys.argv[1:]
+    root = argv[:argv.index("queue")] if "queue" in argv else []
+    try:
+        proc = subprocess.run([sys.executable, "-P", "-m", "nightwright", *root, "queue",
+                               "events", "--check-restart"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=PREFLIGHT_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+def _reexec(reader, restart, *, as_json) -> None:
+    """Start the follower again in this process (same pid, stdout and reader lock, so the Monitor
+    keeps running). When that fails, say `code_changed` and return."""
+    sys.stdout.flush()
+    try:
+        os.set_inheritable(restart.fd, True)
+        os.environ[E.RESUME_ENV] = restart.resume_value(reader)
+        os.execv(sys.executable, [sys.executable, "-P", "-m", "nightwright", *sys.argv[1:]])
+    except OSError:
+        os.environ.pop(E.RESUME_ENV, None)
+        sys.stdout.write(E.code_changed_line(reader, restart.change, as_json=as_json))
+        sys.stdout.flush()
+
+
 def attach(queue_group):
     """Register `events` and `conduct-status` on the `queue` group."""
 
@@ -157,8 +192,12 @@ def attach(queue_group):
                   help="a new --follow reader replays history instead of starting at now")
     @click.option("--poll", "poll_s", type=float, default=None, help="poll interval seconds")
     @click.option("--no-code-watch", is_flag=True,
-                  help="--follow never exits when nightwright's code changes (default: it prints "
-                       "`code_changed` and exits 0 so the Monitor owner re-arms)")
+                  help="--follow never restarts or exits when nightwright's code changes "
+                       "(default: with --for, restart in place and print `code_reloaded`, or, "
+                       "when that is not safe, print `code_changed` and exit 0 so the Monitor "
+                       "owner re-arms; without --for, print `code_changed` and exit 0)")
+    @click.option("--check-restart", is_flag=True, hidden=True,
+                  help="load the config, read the events file and exit 0: a follower's preflight")
     @click.option("--all", "show_all", is_flag=True,
                   help="--follow delivers every event: no quiet mode, no digest (SPEC-0300)")
     @click.option("--ack", type=int, default=None,
@@ -167,7 +206,7 @@ def attach(queue_group):
                        "holds the reader lock (SPEC-0444, SPEC-0481)")
     @click.pass_obj
     def queue_events(cfg, do_follow, reader, since, types, campaign, project, all_projects, tail,
-                     as_text, from_start, poll_s, no_code_watch, show_all, ack):
+                     as_text, from_start, poll_s, no_code_watch, check_restart, show_all, ack):
         """The queue's alert stream: parks, merges, failed runs, watchdog signals, mail.
 
         A session sees its project's events and the health events; --all-projects is for the
@@ -179,6 +218,9 @@ def attach(queue_group):
         nw queue events --follow --for conductor        stays up across wakes (SPEC-0481)
         nw queue events --ack ID --for conductor        commit while that follower is running
         """
+        if check_restart:                   # SPEC-0881: no sync, no cursor, no lock
+            E.read_since(cfg, 0, last=1)
+            return
         if campaign is not None and reader is not None:
             raise click.UsageError("--campaign does not apply with --for READER")
         if ack is not None and not do_follow:
@@ -218,10 +260,12 @@ def attach(queue_group):
             _note(scope)
             sup = _herdr_supervisor(cfg) if reader == "conductor" else None
             conductor = reader == "conductor"
+            result = None
             try:
-                E.follow(cfg, reader, as_json=not as_text, poll_s=poll_s,
+                result = E.follow(cfg, reader, as_json=not as_text, poll_s=poll_s,
                          types=list(types) or None, from_start=from_start,
-                         **({"code_root": None} if no_code_watch else {}),
+                         **({"code_root": None} if no_code_watch
+                            else {"preflight": _preflight}),
                          **({"stop": sup.as_stop_hook()} if sup is not None else {}),
                          quiet=QT.enabled_for(cfg, reader) and not show_all,
                          ack=ack, uncommitted=conductor, replay_s=5 if conductor else 0,
@@ -233,6 +277,8 @@ def attach(queue_group):
             finally:
                 if sup is not None:
                     sup.stop()
+            if isinstance(result, E.Restart):
+                _reexec(reader, result, as_json=not as_text)
             return
         scope = None if campaign else _scope(cfg, project, all_projects)
         keep = only_campaign if campaign else CS.View(cfg, scope) if scope.project else None

@@ -52,21 +52,39 @@ def covering(cfg, reader: str, role: str, now: dt.datetime) -> dt.datetime | Non
     """SPEC-0874: the end of the latest open period that covers `reader`'s session: its backend
     (the newest session row's, else claude) and, for a model limit, `role`'s model. None when no
     period does."""
+    ends = []
+    for period in _periods_of(cfg, reader, role):
+        until = PG._epoch(period.get("until"))
+        if period.get("end") is not None or until is None or until <= now.timestamp():
+            continue
+        ends.append(until)
+    return dt.datetime.fromtimestamp(max(ends), now.tzinfo) if ends else None
+
+
+def _periods_of(cfg, reader: str, role: str) -> list[dict]:
+    """The periods that concern `reader`'s session: its backend (the newest session row's, else
+    claude) and, for a model limit, `role`'s model."""
     from . import conductor_cost as CC
     from . import launch as LA
     rows = CC.sessions(cfg, reader)
     backend = (rows[-1].get("runner") if rows else None) or "claude"
     model = str(LA.settings(cfg, role)["model"]).lower()
-    ends = []
-    for period in read_periods(cfg):
-        until = PG._epoch(period.get("until"))
-        if period.get("end") is not None or period.get("backend") != backend \
-                or until is None or until <= now.timestamp():
+    return [p for p in read_periods(cfg) if p.get("backend") == backend
+            and not (p.get("kind") == "model" and str(p.get("model")) not in model)]
+
+
+def last_reset(cfg, reader: str, role: str, now: dt.datetime) -> dt.datetime | None:
+    """SPEC-0881: the latest reset not after `now` of a live period that covered `reader`'s
+    session (`end` when set, else `until` once passed), else None."""
+    resets = []
+    for period in _periods_of(cfg, reader, role):
+        if period.get("source") != "live":
             continue
-        if period.get("kind") == "model" and str(period.get("model")) not in model:
-            continue
-        ends.append(until)
-    return dt.datetime.fromtimestamp(max(ends), now.tzinfo) if ends else None
+        end = period.get("end")
+        at = PG._epoch(period.get("until") if end is None else end)
+        if at is not None and at <= now.timestamp():
+            resets.append(at)
+    return dt.datetime.fromtimestamp(max(resets), now.tzinfo) if resets else None
 
 
 def clock_words(when, now: dt.datetime) -> str:

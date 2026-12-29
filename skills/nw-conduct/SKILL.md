@@ -101,8 +101,11 @@ run, handle it — that is the point.
    fails with "already followed". After you handle a line, commit it with
    `nw queue events --ack <id> --for conductor` (no `--follow`). A later process reprints
    from the cursor until that ack. Omit `--ack` only when you have not handled an event yet.
-   The follower still exits on `code_changed`, when its parent shell dies, and on Ctrl-C.
-   Re-arm only then, with `--follow` and `--ack` of the last event you handled.
+   The follower restarts itself on a code change (`code_reloaded`); it exits with
+   `code_changed` only when that is not safe. It also exits when its parent shell dies and on
+   Ctrl-C. When the watch ends, arm it again in the same turn, before anything else, also
+   during a usage limit and also while waiting for the user. Start no second conductor. Arm
+   with `--follow` and `--ack` of the last event you handled.
    Arm it before your first `nw queue events` or `nw escalations list` read: the follow is
    what registers this session as `conductor`, and until then those commands show one project
    (SPEC-0863).
@@ -233,6 +236,7 @@ instead, if the park allows that target.
 | `conductor_ping.late_orders` | a `conductor_ping` with `late_orders` | latenesses with no recorded action (`event` is the `order_late` id): act on each as for `order_late` and record it; the ping repeats every 30 minutes until you do |
 | `parked.fixforward_weakens`, `parked.revert_conflict` | `parked` `fixforward_weakens` / `revert_conflict` (held: `red_main` in the park) | decided by the queue (SPEC-0420): the fix-forward deleted, skipped or weakened a test, or the revert conflicted; the episode counts it failed and abandons it. Nothing to do unless an escalation follows |
 | `escalation.red_main` | the human's answer to a `kind: red_main` escalation (it arrives as `escalation_answered`) | apply the human's choice, read from the record's option text. Repair it once / another fix-forward attempt: `nw queue sentinel resume-fix --project <P> --yes`. Hand-resolved revert (repair on): dispatch a sub-agent to make the revert on a branch in its own worktree, then land it with `nw queue merge <branch> --by conductor --fixes-red` (dry run, then `--yes`). "I will fix or revert it by hand" (repair off): the human does it, so change nothing. Accept red: `nw queue sentinel clear --project <P>`. With repair off for the project (`nw queue sentinel status`), never apply a timed-out recommendation of a `red_main` record (one filed before repair was turned off; the queue withdraws it). Record it with `nw queue decision --kind apply_answer --rule escalation.red_main` |
+| `code_reloaded` | `code_reloaded` | nightwright's code or skills changed and the follower restarted itself (same process, same watch): **do not arm another**. Re-read the skills named in `skills_changed` (`nw-conduct`: re-invoke `/nw-conduct`; `nw-orient`: re-read `/nw-orient`) and run the **runner re-exec check** of the `code_changed` row. No report to the human |
 | `code_changed` | `code_changed` | nightwright's code or skills changed under the follower (it printed this line and exited 0): **re-arm the Monitor now** with `nw queue events --follow --for conductor --ack <last handled event id>` (omit `--ack` only when you have not handled an event yet). If `skills_changed` has `nw-conduct`, re-invoke `/nw-conduct` (re-read it) before re-arming; if it has `nw-orient`, re-read `/nw-orient` first. If the paths touch `src/nightwright/agentic/`, run the **runner re-exec check**: `nw queue runner-log --tail 3` within one poll interval; if the runner has not re-exec'd (drain waiting on an in-flight persona run), restart it right away: `nw queue stop --yes` then `nw queue run --detach` (`stop` refuses inside the close guard: then wait for the next event; see `runner_journal_silent` for the guard). Do not wait for the drain (an old runner; SPEC-0229 makes the drain admit and exec promptly). The `conductor_digest` row repeats this check when a merged campaign changed `.nw/project.yaml`. No report to the human |
 | `backlog.unknown_spec` | `backlog` with `blocked_by` an unknown spec | the spec is wrong: escalate |
 | `admitted`, `resumed`, `cost_warning`, `cap_raised`, `abandoned`, `rebase_resolved` | `admitted`, `resumed`, `cost_warning`, `cap_raised` (SPEC-0422: the queue raised a converging campaign's cap), `abandoned`, `rebase_resolved` (arrive only in `conductor_digest`) | informational; act only if it contradicts what you decided |
@@ -319,7 +323,9 @@ Your context is not the record; the files are. `nw queue conductor-brief` shows
   then compact.
 - After compacting, or on any fresh start, run `nw queue conductor-brief` and re-arm the
   Monitor with `--ack` of the last event id you have handled. Never re-read event history or
-  old conversation to orient.
+  old conversation to orient. When the watch ends, arm it again in the same turn, before
+  anything else, also during a usage limit and also while waiting for the user. Start no second
+  conductor.
 - Check the brief once per `conductor_ping` digest and after each escalation.
 
 ## Conventions / guardrails

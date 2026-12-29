@@ -86,3 +86,15 @@ class Watcher:
                          if p.startswith("skills/") and p.count("/") >= 2})
         return {"from_sha": old, "to_sha": head, "paths": changed[:50],
                 "skills_changed": skills}
+
+
+def safe_to_restart(change, who, preflight) -> bool:
+    """SPEC-0792 §4: may a follower re-execute itself on the new code? The changed paths are
+    known, the dependencies are the same and the new code passes `preflight(who)`. git lists
+    `pyproject.toml` first, so the cut of `paths` keeps it."""
+    if preflight is None or change.get("diff_failed") or "pyproject.toml" in change["paths"]:
+        return False
+    try:
+        return bool(preflight(who))
+    except Exception:                                    # noqa: BLE001 - exit, do not die
+        return False

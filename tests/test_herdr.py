@@ -224,7 +224,8 @@ def test_followers_record_their_pane(tmp_path, monkeypatch):
     monkeypatch.delenv("HERDR_ENV")
     monkeypatch.setenv("HERDR_PANE_ID", "pane-x")
     E.follow(cfg, "conductor", poll_s=0, out=io.StringIO(), stop=lambda: True, code_root=None)
-    assert CC.herdr_panes(cfg)["conductor"]["pane_id"] == "pane-c"   # not in herdr: unchanged
+    assert "conductor" not in CC.herdr_panes(cfg)     # SPEC-0881: not in herdr: forgotten
+    assert CC.herdr_panes(cfg)["steward:Meta-Tools"]["pane_id"] == "pane-s"
 
 
 # ---- watcher: tokens ------------------------------------------------------------------------
@@ -550,7 +551,7 @@ def test_cli_watch_handler_lives_only_while_the_command_runs(fake, tmp_path, mon
 def test_queue_runner_runproc_never_import_herdr():
     code = ("import sys, nightwright.cli, nightwright.agentic.queue, nightwright.agentic.runner, "
             "nightwright.agentic.runproc, nightwright.agentic.events, nightwright.agentic.mailbox, "
-            "nightwright.agentic.steward_watch;"
+            "nightwright.agentic.steward_watch, nightwright.agentic.conductor_wake;"
             "print(sorted(m for m in sys.modules if m.startswith('nightwright.agentic.herdr')))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                          check=True, timeout=120).stdout.strip()

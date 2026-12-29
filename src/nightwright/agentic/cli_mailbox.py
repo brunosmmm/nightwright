@@ -257,16 +257,18 @@ def _preflight(addr) -> bool:
 @mailbox_group.command("wake", hidden=True)
 @click.option("--to", "to", required=True, shell_complete=complete_address)
 @click.option("--json", "as_json", is_flag=True, help="print {woken, why} as JSON")
+@click.option("--reason", type=click.Choice(["unwatched", "unread"]), default=None, hidden=True,
+              help="the conductor's line (SPEC-0881); only TO `conductor` reads it")
 @click.pass_obj
-def mailbox_wake(cfg, to, as_json):
-    """Wake the steward session of TO whose mailbox nobody follows (SPEC-0792; run by the
-    runner in a child process)."""
+def mailbox_wake(cfg, to, as_json, reason):
+    """Wake the steward session of TO whose mailbox nobody follows (SPEC-0792), or the
+    conductor after a usage limit (SPEC-0881); run by the runner in a child process."""
     try:
         addr = M.validate_address(cfg, to)
     except ValueError as e:
         raise click.ClickException(str(e))
     from . import steward_wake as SW
-    woken, why = SW.wake_unwatched(cfg, addr)
+    woken, why = SW.wake_unwatched(cfg, addr, reason)
     if as_json:
         _dump_json({"woken": woken, "why": why})
         return

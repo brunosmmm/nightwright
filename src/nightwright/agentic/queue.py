@@ -8653,6 +8653,8 @@ def tick(cfg, *, stop: threading.Event | None = None, runner=None, admit=True,
         SQ.tick(cfg)
         from . import steward_watch as SWA         # SPEC-0792: the same
         SWA.tick(cfg)
+        from . import conductor_wake as CDW        # SPEC-0881: after a usage limit resets
+        CDW.tick(cfg)
     finally:
         if own:
             pool.shutdown()

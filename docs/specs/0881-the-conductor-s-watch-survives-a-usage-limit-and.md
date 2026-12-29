@@ -2,7 +2,7 @@
 id: SPEC-0881
 title: "The conductor's watch survives a usage limit and an nw restart"
 short_title: "Watch survives limits"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -176,29 +176,29 @@ latest conductor follower is ever typed into. A refused second follower removes 
 
 ## Acceptance criteria
 
-- [ ] After a change under `src/nightwright` or `skills` that passes the preflight, the conductor
+- [x] After a change under `src/nightwright` or `skills` that passes the preflight, the conductor
       follower prints one `code_reloaded` line, recorded as a delivered wake, and keeps running with the
       same pid and stdout.
-- [ ] The reader lock is held from before the restart until the restarted follower ends: a second
+- [x] The reader lock is held from before the restart until the restarted follower ends: a second
       follower for the reader is refused.
-- [ ] No event printed before a restart, acked or not, is printed or held for a digest after it, and
+- [x] No event printed before a restart, acked or not, is printed or held for a digest after it, and
       an event appended during the restart is printed once.
-- [ ] With a failed diff, a changed `pyproject.toml`, a failed preflight or a failing `execv`, the
+- [x] With a failed diff, a changed `pyproject.toml`, a failed preflight or a failing `execv`, the
       follower prints `code_changed` and exits 0.
-- [ ] `nw queue events --check-restart` exits 0 and leaves cursors and events files unchanged.
-- [ ] After a reset that covered the conductor, a registered and idle conductor with no follower
+- [x] `nw queue events --check-restart` exits 0 and leaves cursors and events files unchanged.
+- [x] After a reset that covered the conductor, a registered and idle conductor with no follower
       while something waits, or with an unacked delivered wake, gets one typed line with the text
       for its reason. This holds also for a session resumed under a new pid.
-- [ ] `pending` stays after later polls when a held or filtered event lies between two unacked
+- [x] `pending` stays after later polls when a held or filtered event lies between two unacked
       wakes: the cursor stays below the first of them, and it never moves back.
-- [ ] Nothing is typed when the conductor is followed with nothing unacked, has no live registered
+- [x] Nothing is typed when the conductor is followed with nothing unacked, has no live registered
       session, is still covered by a limit, or the reset is older than 6 hours or from a backfilled
       or other-backend period, or whose latest follower ran outside herdr, even while an earlier
       conductor session in a herdr pane is alive.
-- [ ] One reset causes at most one successful wake, also across runner restarts; a refused wake is
+- [x] One reset causes at most one successful wake, also across runner restarts; a refused wake is
       retried no sooner than 60 s later; a later reset can wake again.
-- [ ] The wake starts no session and opens no pane, and a failure in it fails no runner tick.
-- [ ] `skills/nw-conduct/SKILL.md` says to arm the watch again also during a usage limit and has a
+- [x] The wake starts no session and opens no pane, and a failure in it fails no runner tick.
+- [x] `skills/nw-conduct/SKILL.md` says to arm the watch again also during a usage limit and has a
       `code_reloaded` row.
 
 ## Test plan
@@ -231,6 +231,56 @@ latest conductor follower is ever typed into. A refused second follower removes 
   `tests/test_mailbox_follow_reload_e2e.py`, `tests/test_steward_watch.py` and
   `tests/test_conductor_liveness.py` pass.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_conductor_wake.py tests/test_events_follow_reload_e2e.py`: 54 passed.
+- Regression guard plus `tests/test_herdr.py` and `tests/test_usage_limits.py`: 221 passed, 2
+  skipped, 1 failed (`test_herdr.py::test_followers_record_their_pane`, see As shipped). After
+  the assertion was changed, `tests/test_herdr.py`: 56 passed, 2 skipped.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- The affected tests were left to the queue's gates. herdr was a fake client in every test.
+
+Criteria (`W` = `tests/test_conductor_wake.py`, `E2E` = `tests/test_events_follow_reload_e2e.py`):
+
+- AC1: `E2E::test_restarts_in_place_then_exits_on_a_dependency_change`,
+  `W::test_a_safe_change_restarts_and_neither_prints_nor_holds_again`
+- AC2: `E2E::test_restarts_in_place_then_exits_on_a_dependency_change`,
+  `W::test_reader_lock_adopts_only_the_readers_descriptor`
+- AC3: `E2E::test_restarts_in_place_then_exits_on_a_dependency_change`,
+  `W::test_a_safe_change_restarts_and_neither_prints_nor_holds_again`,
+  `W::test_a_restart_with_a_zero_cursor_keeps_the_digest`
+- AC4: `W::test_an_unsafe_change_ends_the_follower`,
+  `W::test_a_failing_execv_says_code_changed_and_exits_0`,
+  `E2E::test_a_failing_preflight_exits_and_check_restart_writes_nothing`
+- AC5: `E2E::test_a_failing_preflight_exits_and_check_restart_writes_nothing`
+- AC6: `W::test_unwatched_wake_once_per_reset_also_after_a_restart`,
+  `W::test_followed_with_an_unacked_wake_is_unread_and_unwatched_wins`,
+  `W::test_the_line_for_each_reason`, `W::test_a_session_resumed_under_a_new_pid_is_woken`,
+  `W::test_the_runner_tick_runs_the_wake`
+- AC7: `W::test_later_polls_keep_the_first_unacked_wake`,
+  `W::test_an_ack_during_a_poll_does_not_move_the_cursor_back`
+- AC8: `W::test_followed_with_nothing_unacked_is_done`, `W::test_no_live_session_is_done`,
+  `W::test_still_covered_waits`, `W::test_older_than_six_hours_wakes_nobody`,
+  `W::test_periods_that_did_not_cover_the_conductor`,
+  `W::test_a_newer_follower_outside_herdr_clears_the_old_pane`
+- AC9: `W::test_unwatched_wake_once_per_reset_also_after_a_restart`,
+  `W::test_refused_wake_retries_no_sooner_than_60s`,
+  `W::test_a_later_reset_wakes_again_and_an_older_one_is_ignored`
+- AC10: `W::test_the_line_for_each_reason`, `W::test_a_raising_wake_fails_nothing_and_is_retried`,
+  `W::test_a_failing_tick_is_journaled_and_raises_nothing`
+- AC11: `W::test_the_skill_says_to_arm_again_during_a_limit`
+
+### As shipped (2026-12-29)
+
+- Built to the Design. The test both followers share is `codewatch.safe_to_restart`.
+- "Something waits" is now `events.something_waits`, used by SPEC-0874's liveness check and by the
+  wake.
+- A restarted follower does not reset its digest as a replay does, even when its cursor is 0, so
+  an event held before the restart is not held again.
+- `tests/test_herdr.py::test_followers_record_their_pane` asserted that a conductor follower
+  outside herdr leaves the earlier placement. Design §3 reverses that; the test now asserts the
+  entry is gone and the steward's entry stays.
+
 ## Rollout / migration
 
 No data moves. A follower already running has no restart code: it exits with `code_changed` once
@@ -243,11 +293,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named test files pass.
-- [ ] No regressions: the project's gates pass.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named test files pass.
+- [x] No regressions: the project's gates pass.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

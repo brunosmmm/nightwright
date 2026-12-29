@@ -68,10 +68,10 @@ def _age(entry: dict, key: str, now) -> float | None:
     return None if at is None else (now - at).total_seconds()
 
 
-def _run_wake(cfg, addr) -> dict:
+def _run_wake(cfg, addr, *args) -> dict:
     """`{woken, why}` of `nw mailbox wake` in a child process: the child imports herdr."""
     proc = subprocess.run([sys.executable, "-P", "-m", "nightwright", "mailbox", "wake", "--to",
-                           addr, "--json"], stdin=subprocess.DEVNULL, capture_output=True,
+                           addr, *args, "--json"], stdin=subprocess.DEVNULL, capture_output=True,
                           text=True, timeout=WAKE_TIMEOUT_S)
     if proc.returncode != 0:
         said = (proc.stderr or "").strip().splitlines()

@@ -172,6 +172,24 @@ def record_herdr_pane(cfg, reader, env=os.environ) -> dict | None:
         os.close(fd)
 
 
+def forget_herdr_pane(cfg, reader) -> None:
+    """SPEC-0881: drop `reader`'s placement; nothing is written when there is none."""
+    if reader not in herdr_panes(cfg):
+        return
+    fd = os.open(conductor_dir(cfg) / "sessions.jsonl.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        data = herdr_panes(cfg)
+        data.pop(reader, None)
+        path = _herdr_panes_path(cfg)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
 def herdr_panes(cfg) -> dict:
     """`{reader: placement}` as recorded (live or not); {} when absent or unreadable."""
     try:

@@ -74,7 +74,7 @@ RULES = {
     "escalation_timeout": "wake",       # SPEC-0425: the conductor auto-applies the recommendation
     "ready_not_admitted": "wake", "waiting_not_admitted": "wake",
     "runner_journal_silent": "wake", "temp_pressure": "wake", "runner_config_invalid": "wake",
-    "code_changed": "wake", "auto_resume_failed": "wake",
+    "code_changed": "wake", "code_reloaded": "wake", "auto_resume_failed": "wake",
     "launch_stale": "wake",                      # SPEC-0424: a relaunch request
     "private_tmp_off": "wake",                   # SPEC-0713: runs write to the shared /tmp again
     "conductor_unresponsive": "wake",            # SPEC-0485: unacked conductor wake
@@ -735,7 +735,8 @@ def _in_window(ts, since, until) -> bool:
 
 
 def wakeups_report(cfg, *, since=None, until=None, reader="conductor") -> dict:
-    """`nw.conductor.wakeups.v1`: delivered lines (wake events, digests, `code_changed`),
+    """`nw.conductor.wakeups.v1`: delivered lines (wake events, digests, `code_changed` and
+    `code_reloaded`),
     held events and wakeups per merge over a window of days (`YYYY-MM-DD`, inclusive)."""
     since, until = check_day(since, "--since"), check_day(until, "--until")
     by_type: dict[str, dict] = {}

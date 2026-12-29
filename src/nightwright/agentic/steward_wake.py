@@ -41,26 +41,46 @@ def placement_env(cfg, addr, environ=None) -> tuple[dict, str | None]:
     return env, None
 
 
-def wake_unwatched(cfg, addr) -> tuple[bool, str]:
+def _conductor_line(cfg, reason) -> str | None:
+    """SPEC-0881 §3: the conductor's line for `reason`, else None. It carries no event."""
+    if reason == "unwatched":
+        return ("nw: the usage limit has reset and nobody is following the conductor's events. "
+                "Arm the watch again (/nw-conduct) with --ack of the last event you handled. "
+                "Start no second conductor.")
+    if reason == "unread":
+        from . import events as E
+        first = E.cursor_get(cfg, "conductor") + 1
+        return (f"nw: the usage limit has reset and events from #{first} on are not acked. Handle "
+                f"what you have not handled and ack it; arm the watch only if it has ended.")
+    return None
+
+
+def wake_unwatched(cfg, addr, reason=None) -> tuple[bool, str]:
     """`nw mailbox wake` (SPEC-0792 §2): `wake` with the fixed line, through the placement's
-    herdr."""
+    herdr. The conductor address (SPEC-0881) picks its line by `reason`."""
     env, note = placement_env(cfg, addr)
-    line = (f"nw: nobody is following {addr} while campaigns are open or parked. Arm the mailbox "
-            f"follower (/nw-steward) and keep it armed.")
+    if addr == "conductor":
+        line = _conductor_line(cfg, reason)
+        if line is None:
+            return False, "the conductor is woken with --reason unwatched or unread"
+    else:
+        line = (f"nw: nobody is following {addr} while campaigns are open or parked. Arm the "
+                f"mailbox follower (/nw-steward) and keep it armed.")
     woken, why = wake(cfg, addr, client=H.Client(env=env), line=line)
     return woken, f"{why}; {note}" if note else why
 
 
 def wake(cfg, addr, msg_id=None, *, client=None, line=None) -> tuple[bool, str]:
-    """`(woken, why)` for the steward address `addr`. Never raises; types nothing unless every
-    check passes. `line` is typed instead of the sentence about `msg_id`."""
+    """`(woken, why)` for the steward address `addr`, or `conductor` (SPEC-0881). Never raises;
+    types nothing unless every check passes. `line` is typed instead of the sentence about `msg_id`."""
     try:
         if (cfg.get("agentic") or {}).get("steward_wake") is False:
             return False, "agentic.steward_wake is off"
         sid = (CC.herdr_panes(cfg).get(addr) or {}).get("session_id")
         pane = (CC.herdr_panes(cfg).get(addr) or {}).get("pane_id")
         if not sid or not pane:
-            return False, "no steward session has followed this mailbox from a herdr pane"
+            who = "conductor" if addr == "conductor" else "steward"
+            return False, f"no {who} session has followed this mailbox from a herdr pane"
         pids = [r.get("claude_pid") for r in CC.sessions(cfg, addr) if r.get("session_id") == sid]
         pid = pids[-1] if pids else None
         if not _alive(pid):

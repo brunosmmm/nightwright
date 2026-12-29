@@ -267,17 +267,6 @@ class Restart(int):
         return self
 
 
-def _safe_to_restart(change, addr, preflight) -> bool:
-    """SPEC-0792 §4: the changed paths are known, the dependencies are the same and the new code
-    passes the preflight. git lists `pyproject.toml` first, so the cut of `paths` keeps it."""
-    if preflight is None or change.get("diff_failed") or "pyproject.toml" in change["paths"]:
-        return False
-    try:
-        return bool(preflight(addr))
-    except Exception:                                    # noqa: BLE001 - exit, do not die
-        return False
-
-
 def follow(cfg, addr, *, as_json=True, poll_s=2, out=None, max_events=None, stop=None,
            from_start=False, code_root=CW.AUTO, code_check_s=None, preflight=None) -> int:
     """Stream new messages for `addr` forever (one line each), holding the reader lock and
@@ -328,7 +317,7 @@ def follow(cfg, addr, *, as_json=True, poll_s=2, out=None, max_events=None, stop
                     return printed
             change = watcher.poll(time.monotonic())
             if change:
-                restart = _safe_to_restart(change, addr, preflight)
+                restart = CW.safe_to_restart(change, addr, preflight)
                 out.write(E.code_changed_line(
                     reader, change, as_json=as_json,
                     etype="code_reloaded" if restart else "code_changed"))

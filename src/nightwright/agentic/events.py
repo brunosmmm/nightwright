@@ -1462,6 +1462,14 @@ def waiting_count(waiting) -> int:
             + len(waiting.get("answers") or []))
 
 
+def something_waits(cfg, now, after) -> bool:
+    """SPEC-0874: a campaign that is not terminal, an open escalation, or anything waiting on
+    the conductor past its cursor `after`."""
+    from . import escalations as ESC
+    return bool(store.list_campaigns(cfg) or ESC.list_all(cfg, "open")
+                or waiting_count(_conductor_waiting(cfg, now, after)))
+
+
 def waiting_words(waiting) -> str:
     """What waits on the conductor, for a person."""
     waiting = waiting or {}
@@ -1600,8 +1608,7 @@ def note_conductor_liveness(cfg, proj: dict, now=None) -> list[dict]:
         held = reader_holder(cfg, "conductor") is not None
         registered = bool(CC.sessions(cfg, "conductor"))
         live = bool((episode or (registered and not held)) and (
-            unacked or store.list_campaigns(cfg) or ESC.list_all(cfg, "open")
-            or waiting_count(_conductor_waiting(cfg, now, after))))
+            unacked or something_waits(cfg, now, after)))
         unfollowed_age = None
         if registered and not held and live:
             unfollowed_age = _timer_age(proj, "conductor_unfollowed_since", now)
@@ -2094,26 +2101,77 @@ def _flock_nb_retry(fd) -> bool:
     return False
 
 
+RESUME_ENV = "NW_FOLLOW_RESUME"       # SPEC-0881: `<reader>:<fd>:<printed id>` over an execv
+
+
+class Restart(int):
+    """`follow`'s result when the caller must re-execute the follower on the new code
+    (SPEC-0881): the number of lines printed, the `change`, the last event id printed and the
+    reader lock's open descriptor."""
+
+    def __new__(cls, printed, change, printed_through, fd):
+        self = super().__new__(cls, printed)
+        self.change, self.printed_through, self.fd = change, printed_through, fd
+        return self
+
+    def resume_value(self, reader) -> str:
+        return f"{reader}:{self.fd}:{self.printed_through}"
+
+
+def _resumed(value, reader) -> tuple[int | None, int]:
+    """`(fd, printed id)` of a `RESUME_ENV` value written for `reader`, else `(None, 0)`."""
+    try:
+        name, fd, printed = str(value).rsplit(":", 2)       # a reader may hold a `:`
+        if name == reader:
+            return int(fd), int(printed)
+    except ValueError:
+        pass
+    return None, 0
+
+
+def _is_file_of(fd, path: Path) -> bool:
+    try:
+        a, b = os.fstat(fd), os.stat(path)
+    except (OSError, OverflowError, ValueError):
+        return False
+    return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+
+
+class _ReaderLock:
+    def __init__(self, fd):
+        self.fd, self.keep = fd, False      # keep: the descriptor outlives this process image
+
+
 @contextmanager
-def reader_lock(cfg, reader):
+def reader_lock(cfg, reader, adopt: int | None = None):
     """Exclusive, non-blocking lock per reader name: one live follower per reader, so one
     conductor (and one steward per project). Raises ValueError naming the holder. A lock busy
-    only for a status probe's instant is retried for up to ~0.2 s (SPEC-0401)."""
+    only for a status probe's instant is retried for up to ~0.2 s (SPEC-0401).
+
+    `adopt` (SPEC-0881) is the descriptor a restarted follower inherited: when it is the
+    reader's lock file, it is taken over and the lock is never released. Setting `keep` on the
+    yielded handle leaves the descriptor open and locked on exit."""
     d = cursors_dir(cfg)
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"{_safe(reader)}.lock"
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-    if not _flock_nb_retry(fd):
+    if adopt is not None and adopt > 2 and _is_file_of(adopt, path):
+        fd = adopt
+        os.set_inheritable(fd, False)               # as `os.open` leaves it: not for children
+    else:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    if not _flock_nb_retry(fd):                     # on the adopted descriptor: already ours
         os.close(fd)
         holder = (d / f"{_safe(reader)}.pid")
         pid = holder.read_text().strip() if holder.is_file() else "?"
         raise ValueError(f"reader {reader!r} is already followed by pid {pid}")
+    handle = _ReaderLock(fd)
     try:
         (d / f"{_safe(reader)}.pid").write_text(str(os.getpid()))
-        yield
+        yield handle
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
+        if not handle.keep:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
 
 
 def _recorded_pid(pid_file) -> int | None:
@@ -2270,7 +2328,8 @@ def _sleep_while_parent(seconds, parent_pid) -> bool:
 
 def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_events=None,
            stop=None, from_start=False, code_root=CW.AUTO, code_check_s=None, quiet=False,
-           now=None, ack=None, uncommitted=False, replay_s=0, accept=None) -> int:
+           now=None, ack=None, uncommitted=False, replay_s=0, accept=None,
+           preflight=None) -> int:
     """Stream events after the reader's cursor forever: sync, print, advance cursor, sleep.
     Holds the reader lock for its lifetime. Returns the number of lines printed. When nightwright's
     code changes (SPEC-0231) it prints one `code_changed` line and returns; `code_root=None`
@@ -2290,23 +2349,37 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
     move `after`. It records `pending` and keeps looping, so a park does not end the process
     or drop the reader lock. A later process reprints from `after` until `ack` passes those
     ids. `replay_s` sleeps once before that reprint. This process does not print an id it
-    has already printed. The follower still returns on `code_changed`, when its parent pid
-    changes, when `stop` asks, and when `max_events` is reached. The reader lock drops then."""
+    has already printed. The follower still returns on a code change, when its parent pid
+    changes, when `stop` asks, and when `max_events` is reached. The reader lock drops then.
+
+    With a `preflight` (SPEC-0881), a code change that is safe to take over prints
+    `code_reloaded` instead of `code_changed` and returns a `Restart`; the reader lock stays
+    held, and the caller re-executes the follower with `RESUME_ENV` set to
+    `Restart.resume_value(reader)`."""
     from . import quiet as QT
     out = out or sys.stdout
     poll = float(poll_s if poll_s is not None else settings(cfg)["poll_s"])
     clock = now or (lambda: dt.datetime.now().astimezone())
     interval = QT.settings(cfg)["digest_interval_s"]
     printed = 0
-    with reader_lock(cfg, reader):
+    # before any child process starts: none may inherit it
+    adopt, resumed_through = _resumed(os.environ.pop(RESUME_ENV, ""), reader)
+    with reader_lock(cfg, reader, adopt=adopt) as lock:
         try:    # SPEC-0299: learn which Claude Code session this reader belongs to
             from . import conductor_cost
-            conductor_cost.record_session(cfg, reader)
+            extra = None
+            pid = os.environ.get("CLAUDE_PID") or ""
+            if reader == "conductor" and pid.isdigit():     # SPEC-0881: the wake needs it
+                extra = {"claude_pid": int(pid),
+                         "claude_start_ticks": conductor_cost._start_ticks(int(pid))}
+            conductor_cost.record_session(cfg, reader, refresh=extra is not None, extra=extra)
         except Exception:
             pass
         try:    # SPEC-0361: remember the herdr pane this reader lives in (env only)
             from . import conductor_cost
-            conductor_cost.record_herdr_pane(cfg, reader)
+            if conductor_cost.record_herdr_pane(cfg, reader) is None and reader == "conductor":
+                # SPEC-0881: never type into the pane of an earlier conductor
+                conductor_cost.forget_herdr_pane(cfg, reader)
         except Exception:
             pass
         watcher = CW.Watcher(CW.code_checkout() if code_root is CW.AUTO else code_root,
@@ -2320,7 +2393,8 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
         # one Digest for the whole run: a failed save (full or read-only disk) then keeps the
         # state in memory, so no hold is lost and no wake or digest line repeats on a re-read
         digest = QT.Digest.load(cfg, reader) if quiet else None
-        if quiet and cursor_get(cfg, reader) == 0:
+        # a restarted follower (SPEC-0881) is the same watch: its digest is not a replay's
+        if quiet and adopt is None and cursor_get(cfg, reader) == 0:
             # SPEC-0324: a replay (`--from-start`, or a corrupt cursor) re-reads events the
             # digest has already seen or printed; start it fresh so no hold is dropped. A
             # digest that never printed (`last_printed_last_id` 0) is a crash-recovery one,
@@ -2334,7 +2408,26 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
         parent_pid = os.getppid()
         namer = None if as_json else WN.Cached(cfg)
         slept_replay = False
-        printed_through = 0          # ids this process has already printed (SPEC-0481)
+        # ids this follower has already printed, also before a restart (SPEC-0481, SPEC-0881)
+        printed_through = resumed_through
+
+        def pass_over(ev_id):
+            """Move the cursor past a held or filtered event. In uncommitted mode only while no
+            printed id is above the cursor (printed in any poll, or before a restart): the
+            write would drop `pending` and pass an unacked wake (SPEC-0881)."""
+            if not uncommitted:
+                cursor_set(cfg, reader, ev_id)
+                return
+            with _cursor_lock(cfg, reader):
+                doc = _cursor_doc(cfg, reader)
+                committed = _cursor_after(doc)
+                try:
+                    pending = int(doc.get("pending") or 0)
+                except (TypeError, ValueError):
+                    pending = 0
+                if ev_id > committed and max(printed_through, pending) <= committed:
+                    cursor_set(cfg, reader, ev_id)
+
         while True:
             if _parent_gone(parent_pid):
                 return printed
@@ -2348,10 +2441,10 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
             last_wake = None
             for ev in read_since(cfg, after, types=types):
                 if not (accept(ev) if accept is not None else not steward_mail(ev)):
-                    # like a hold: never past a wake that is not acked yet
-                    if not (uncommitted and printed_through and ev["id"] > printed_through):
-                        cursor_set(cfg, reader, ev["id"])
+                    pass_over(ev["id"])
                     continue
+                if resumed_through and ev["id"] <= resumed_through:
+                    continue        # printed before the restart: neither printed nor held again
                 if quiet and QT.classify(cfg, ev, ctx) == "hold":
                     if ctx.digest.add(ev, ctx):
                         # recorded before the save: a crash in between re-reads the event and
@@ -2362,10 +2455,7 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
                         elif ev["type"] in ("campaign_silent", "state_stuck"):
                             ctx.digest.track_watch(cfg, ev, ctx.now if replay else None)
                         ctx.digest.save()
-                    # a hold after an unacked wake must not move `after` past that wake:
-                    # cursor_set replaces the cursor file and would drop it
-                    if not (uncommitted and printed_through and ev["id"] > printed_through):
-                        cursor_set(cfg, reader, ev["id"])
+                    pass_over(ev["id"])
                     continue
                 if uncommitted and printed_through and ev["id"] <= printed_through:
                     continue
@@ -2385,13 +2475,14 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
                         ctx.digest.save()
                 if uncommitted:
                     last_wake = ev["id"]
-                    printed_through = ev["id"]
+                    printed_through = max(printed_through, ev["id"])
                     printed += 1
                     if max_events and printed >= max_events:
                         cursor_note_pending(cfg, reader, last_wake)
                         return printed
                     continue
                 cursor_set(cfg, reader, ev["id"])
+                printed_through = max(printed_through, ev["id"])
                 printed += 1
                 if max_events and printed >= max_events:
                     return printed
@@ -2427,12 +2518,17 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
                         return printed
             change = watcher.poll(time.monotonic())
             if change:
-                out.write(code_changed_line(reader, change, as_json=as_json))
+                restart = CW.safe_to_restart(change, reader, preflight)
+                etype = "code_reloaded" if restart else "code_changed"
+                out.write(code_changed_line(reader, change, as_json=as_json, etype=etype))
                 out.flush()
                 if quiet:
-                    QT.record_delivery(cfg, reader, {"id": None, "type": "code_changed",
+                    QT.record_delivery(cfg, reader, {"id": None, "type": etype,
                                                      "campaign": None}, "wake")
-                return printed
+                if not restart:
+                    return printed
+                lock.keep = True
+                return Restart(printed, change, printed_through, lock.fd)
             if stop is not None and stop():
                 return printed
             if _sleep_while_parent(poll, parent_pid):
