@@ -77,6 +77,13 @@ def proc(tmp_path, monkeypatch):
     return tmp_path / "proc"
 
 
+@pytest.fixture(autouse=True)
+def _outside_a_slurm_job(monkeypatch):
+    """The gates run this file on a worker inside a Slurm job, where a gate is measured on the
+    job's own cgroup (SPEC-0514); a test that needs a job sets `SLURM_JOB_ID` itself."""
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+
+
 @pytest.fixture
 def on(monkeypatch):
     monkeypatch.delenv(LM.OFF_ENV, raising=False)
@@ -503,6 +510,18 @@ def test_the_job_meter_adds_disk_stall_and_kills(tmp_path):
     assert got["cpu_s"] == 2.0 and got["max_rss_mb"] >= 0
     assert (got["disk_read_mb"], got["disk_write_mb"], got["oom_kills"]) == (2.0, 5.0, 2)
     assert got["stall_s"] == {"cpu": 0.5, "memory": 1.0, "io": 1.5}
+
+
+def test_unreadable_files_never_fail_the_job_meter(tmp_path):
+    gone = ("io.stat", "memory.events", "cpu.pressure")
+    d = cgroup(tmp_path / "job", omit=gone)
+    for name in gone:
+        (d / name).mkdir()                      # there, and every read of it fails
+    meter = GC.Meter(d)
+    meter.begin()
+    got = meter.end(3.0)
+    assert got["cpu_s"] == 0.0 and set(got["stall_s"]) == {"memory", "io"}
+    assert not {"disk_read_mb", "disk_write_mb", "oom_kills"} & set(got)
 
 
 # ---- the machine ---------------------------------------------------------------------------------

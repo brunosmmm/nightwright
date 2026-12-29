@@ -285,7 +285,7 @@ reads the pressure files but keeps the normal sampling interval, so it also runs
   `::test_real_agent_killed_at_its_limit_is_recorded`, `::test_the_logged_oom_kill`
 - AC9: `test_system_timeline.py::test_the_sync_samples_the_machine_and_the_report_sums_it`
 - AC10: `::test_an_unmeasured_or_failing_meter_run_ends_as_before`,
-  `::test_a_failing_reader_never_fails_a_gate`,
+  `::test_a_failing_reader_never_fails_a_gate`, `::test_unreadable_files_never_fail_the_job_meter`,
   `::test_the_ledger_write_journals_the_kill_and_survives_a_failing_note`,
   `test_system_timeline.py::test_a_failing_machine_sample_is_a_gap_not_a_failed_sync`
 - AC11: `test_system_map.py::test_the_repositorys_own_list_of_records`,
