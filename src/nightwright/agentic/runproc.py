@@ -685,13 +685,39 @@ def main(argv=None) -> int:
     return 0
 
 
-def _job_meter(cgroup):
-    """SPEC-0884: a begun meter over this Slurm job's cgroup; None when it cannot be had."""
-    try:
+class _JobMeter:
+    """SPEC-0884: a persona run's reading of its Slurm job's cgroup. SPEC-0514's `Meter` is all or
+    nothing; where it gives nothing, each value whose file can be read is kept."""
+
+    def __init__(self, cgroup):
         from . import gate_cgroup as GC
-        meter = GC.Meter(Path(cgroup))
-        meter.begin()
-        return meter
+        from . import resource_meter as RSM
+        self.dir = Path(cgroup)                 # apart from `Meter.dir`, which `begin` may clear
+        self.before = RSM.read_cgroup(self.dir)
+        self.meter = GC.Meter(self.dir)
+        self.meter.begin()
+
+    def end(self, wall_s: float) -> dict | None:
+        from . import gate_cgroup as GC
+        from . import resource_meter as RSM
+        got = self.meter.end(wall_s)
+        if got is not None:
+            return got
+        after = RSM.read_cgroup(self.dir)
+        used = RSM.difference(self.before, after)
+        if "cpu_s" in self.before and "cpu_s" in after:
+            used["cpu_s"] = round(max(after["cpu_s"] - self.before["cpu_s"], 0), 3)
+        if "max_rss_mb" in after:               # read afresh: the job's peak, never reset
+            used["max_rss_mb"] = after["max_rss_mb"]
+        if not used:
+            return None
+        return {**used, "wall_s": wall_s, "rss_scope": GC.SCOPE_CUMULATIVE}
+
+
+def _job_meter(cgroup):
+    """SPEC-0884: a begun `_JobMeter`; None when it cannot be had."""
+    try:
+        return _JobMeter(cgroup)
     except Exception:                               # noqa: BLE001 — never fails a run
         return None
 

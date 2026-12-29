@@ -264,7 +264,9 @@ percent of one cpu (about 2 to 3 ms per four readings, under 1 ms per machine sa
 reads the pressure files but keeps the normal sampling interval, so it also runs on a loaded machine.
 
 - AC1: `test_resource_meter.py::test_a_run_ends_with_its_usage_in_run_json_run_end_and_campaign_runs`,
-  `::test_a_missing_file_leaves_only_its_key_out`
+  `::test_a_missing_file_leaves_only_its_key_out`,
+  `::test_a_job_persona_run_missing_a_file_leaves_only_its_key_out`,
+  `::test_a_job_persona_run_with_nothing_to_read_records_none`
 - AC2: `::test_a_local_gate_records_the_scope_beside_wait4`, `::test_attempts_add_up_and_keep_the_peak`
 - AC3: `::test_the_job_meter_adds_disk_stall_and_kills`,
   `::test_a_job_persona_run_is_read_from_the_job_cgroup`,
@@ -278,8 +280,10 @@ reads the pressure files but keeps the normal sampling interval, so it also runs
   `::test_the_reading_intervals_and_pressure_thresholds`,
   `test_system_timeline.py::test_the_runner_passes_the_persona_runs_in_flight`
 - AC6: `::test_no_subprocess_and_no_listing_of_proc`, `::test_real_monitor_stays_within_its_budget`
-- AC7: `::test_samples_merge_by_age_and_the_old_go`, `::test_the_file_is_capped_oldest_first`
-- AC8: `::test_the_kill_row_of_a_run_and_a_gate`,
+- AC7: `::test_samples_merge_by_age_and_the_old_go`, `::test_the_file_is_capped_oldest_first`,
+  `::test_sampling_merges_and_expires_rows_once_an_hour`
+- AC8: `::test_the_kill_row_of_a_run_and_a_gate`, `::test_a_persona_kill_in_the_ledger_is_journalled`,
+  `::test_a_kill_that_systemd_only_logged_is_recorded`,
   `::test_a_sigkilled_run_without_a_limit_says_the_machine_ran_out`,
   `test_system_timeline.py::test_a_memory_kill_row_is_a_record_with_the_campaign_and_the_persona`,
   `::test_real_agent_killed_at_its_limit_is_recorded`, `::test_the_logged_oom_kill`

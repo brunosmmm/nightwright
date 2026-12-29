@@ -26,6 +26,7 @@ from nightwright.agentic import resource_meter as RSM
 from nightwright.agentic import runner as R
 from nightwright.agentic import runproc as RP
 from nightwright.agentic import runs as RN
+from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
 
 pytestmark = pytest.mark.fast
@@ -337,6 +338,33 @@ def test_a_job_persona_run_is_read_from_the_job_cgroup(tmp_path, monkeypatch, pr
     assert used["cpu_s"] == 0.0 and used["rss_scope"].startswith("job_cgroup")
 
 
+@pytest.mark.parametrize("gone,key", [("memory.peak", "max_rss_mb"), ("cpu.stat", "cpu_s")])
+def test_a_job_persona_run_missing_a_file_leaves_only_its_key_out(
+        tmp_path, monkeypatch, proc, gone, key):
+    d = cgroup(tmp_path / "job", omit=(gone,))
+    script = f"open({str(d / 'io.stat')!r}, 'w').write('8:0 rbytes={16 * MIB} wbytes={4 * MIB}\\n')"
+    _, ex = wrapper_run(tmp_path, {"measure": {"cgroup": str(d)}}, script)
+    used = ex["resources"]["used"]
+    assert key not in used and {"max_rss_mb", "cpu_s"} - {key} <= set(used)
+    assert (used["disk_read_mb"], used["disk_write_mb"], used["oom_kills"]) == (6.0, 0.0, 0)
+    assert used["stall_s"] == {"cpu": 0.0, "memory": 0.0, "io": 0.0}
+    assert used["rss_scope"] == "job_cgroup_cumulative" and used["wall_s"] >= 0
+
+
+def test_a_job_persona_run_with_nothing_to_read_records_none(tmp_path, monkeypatch, proc):
+    _, ex = wrapper_run(tmp_path, {"measure": {"cgroup": str(tmp_path / "empty")}}, "pass")
+    assert ex["exit_code"] == 0 and "resources" not in ex
+
+
+def test_a_kill_that_systemd_only_logged_is_recorded(tmp_path, monkeypatch, proc):
+    asked = []
+    fake_scope(monkeypatch, None, asked)                    # `oom_error` sees nothing
+    monkeypatch.setattr(LM, "oom_logged", lambda unit, lim: "out of memory: logged")
+    _, ex = wrapper_run(tmp_path, {"measure": True},
+                        "import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
+    assert ex["resources"] == {"used": {"oom_kills": 1}, "oom": "out of memory: logged"}
+
+
 def test_a_server_persona_returns_its_usage_to_the_coordinator():
     used = {"used": {"cpu_s": 2.0}}
     rr = R.RunResult(exit_code=0, timed_out=False, interrupted=False, duration_s=1.0,
@@ -590,6 +618,29 @@ def test_samples_merge_by_age_and_the_old_go(cfg):
     assert MH.read(cfg) == got
 
 
+def test_sampling_merges_and_expires_rows_once_an_hour(cfg, proc):
+    day, minute = dt.timedelta(days=1), dt.timedelta(minutes=1)
+
+    def seed(*ages):
+        kept = MH.path(cfg).read_text() if MH.path(cfg).exists() else ""
+        MH.path(cfg).write_text("".join(json.dumps(row(a)) + "\n" for a in ages) + kept)
+
+    def counts():
+        return [r["n"] for r in MH.read(cfg)]
+
+    state = {}
+    seed(91 * day, 2 * day - minute, 2 * day - minute * 1.5)
+    take(cfg, state, 0)
+    assert counts() == [2, 1]                   # merged, the oldest gone, then the new row
+    assert state["thinned_at"] == NOW.isoformat()
+    seed(3 * day - minute, 3 * day - minute * 1.5)
+    take(cfg, state, 3570)
+    assert counts() == [1, 1, 2, 1, 1]          # within the hour: not thinned again
+    take(cfg, state, 3600)
+    assert counts() == [2, 2, 1, 1, 1]
+    assert state["thinned_at"] == (NOW + dt.timedelta(seconds=3600)).isoformat()
+
+
 def test_the_file_is_capped_oldest_first(cfg, monkeypatch, proc):
     monkeypatch.setattr(MH, "MAX_BYTES", 3000)
     monkeypatch.setattr(MH, "TARGET_BYTES", 2000)
@@ -629,6 +680,17 @@ def test_the_kill_row_of_a_run_and_a_gate(cfg, monkeypatch):
         ("c", "P", "local", "persona implementer", "001-implementer", 1, "out of memory: self"),
         ("c", "P", "local", "gate t", "002-t.json", 1, "out of memory: y"),
         ("c", "P", "local", "gate u", "003-u.json", 3, None)]
+
+
+def test_a_persona_kill_in_the_ledger_is_journalled(cfg, monkeypatch):
+    cid = "SPEC-0001-20261229-bbbb"
+    S.campaign_dir(cfg, cid).mkdir(parents=True)
+    monkeypatch.setattr(S, "read_state", lambda cfg, c: {"project": "P"})
+    S.append_event(cfg, cid, "run.end", SC.with_defaults("run.end", {
+        "persona": "implementer", "run_id": "001-implementer",
+        "resources": {"oom": "out of memory: self"}}))
+    assert [(r["what"], r["run_id"], r["count"]) for r in kills(cfg)] == [
+        ("persona implementer", "001-implementer", 1)]
 
 
 def test_the_ledger_write_journals_the_kill_and_survives_a_failing_note(cfg, monkeypatch):
