@@ -230,6 +230,9 @@ Run here, all passing: `uv run pytest -q` on `tests/test_usage_levels.py`, `test
   `::test_the_cli_prints_a_usage_record_with_its_percent`
 - AC9: post-merge, not checked.
 
+After the map placement fix, `tests/test_dashboard_layout.py` and `tests/test_system_map.py` passed on a
+worker (GATEJOB-5551), and `python3 tools/system_map.py` passed.
+
 Manual check: the parser on `runs/001-spec_writer/stream.jsonl` of this campaign gave 61 percent (5-hour) and
 39 percent (weekly) with reset times 1798546800 and 1799038800, the same as the file's last event.
 
@@ -247,6 +250,8 @@ Built as designed, with these details:
 - A timeline `usage` record also ends when another window of the same limit takes its place before the reset.
 - Two existing tests were extended for what this adds, with no assertion removed: the map's part and record
   lists (`tests/test_system_map.py`) and the watermark tuple (`tests/test_dashboard_snapshot.py`).
+- In the map's "Agent runs" view, `Usage levels` stands beside `Queue` in the top row (`rows:` in
+  `_map.yaml`). Left to the bottom row, its arrows or another box's passed through boxes.
 
 ## Rollout / migration
 
