@@ -103,6 +103,65 @@ def test_one_record_of_every_kind_gives_exactly_the_sentences_of_the_table(cfg):
     assert found[3]["spans"] == [[iso(at(5)), iso(at(6))], [iso(at(7)), iso(at(8))]]
 
 
+# ---- planned restarts, SPEC-0976 --------------------------------------------------------------
+
+def stop(cfg, begin, minutes, what="stopped", why="code_changed", planned=False):
+    """A runner record from hour `begin`, `minutes` long; None is still open."""
+    rec = TL._record("runner", what, iso(at(begin)), source="test", why=why,
+                     end=None if minutes is None else iso(at(begin) + int(minutes * 60)))
+    if planned:
+        rec["planned"] = True
+    TL.log_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    TL._append(cfg, [rec])
+
+
+STARTING = "nw was not starting new work once."
+
+
+@pytest.mark.parametrize("why,planned", [("code_changed", False), ("signal", True),
+                                         ("code changed", False)])
+@pytest.mark.parametrize("minutes,counted", [(1, False), (10, False), (10.1, True)])
+def test_a_planned_stop_counts_only_when_it_lasts_over_ten_minutes(cfg, why, planned, minutes,
+                                                                   counted):
+    stop(cfg, 1, minutes, why=why, planned=planned)
+    assert texts(cfg) == ([STARTING] if counted else [])
+
+
+@pytest.mark.parametrize("ago,counted", [(9, False), (11, True)])
+def test_an_open_planned_stop_is_measured_to_now(cfg, ago, counted):
+    stop(cfg, 24 - ago / 60, None)
+    assert texts(cfg) == ([STARTING] if counted else [])
+
+
+def test_the_length_of_a_planned_stop_is_its_own_not_the_part_in_the_period(cfg):
+    stop(cfg, -0.25, 16)                       # 15 minutes before the period, 1 inside
+    assert texts(cfg) == [STARTING]
+
+
+def test_a_planned_drain_is_left_out_however_long(cfg):
+    stop(cfg, 1, 120, what="draining", why="code changed")
+    stop(cfg, 4, None, what="draining", why="code changed")
+    assert wrong(cfg) == []
+
+
+@pytest.mark.parametrize("why", ["silent restart", "crash: Boom", "signal",
+                                 "no runner holds the queue lease"])
+def test_an_unplanned_stop_is_counted_however_short(cfg, why):
+    stop(cfg, 1, 1, why=why)
+    assert texts(cfg) == [STARTING]
+
+
+def test_a_left_out_span_neither_joins_nor_lengthens_a_counted_one(cfg):
+    stop(cfg, 1, 6, why="signal")
+    stop(cfg, 1.1, 6, what="draining", why="code changed")     # would join and lengthen both
+    stop(cfg, 1.2, 6)
+    stop(cfg, 1.3, 6, why="signal")
+    found, = wrong(cfg)
+    assert found["text"] == "nw was not starting new work twice."
+    assert found["spans"] == [[iso(at(1)), iso(at(1) + 360)],
+                              [iso(at(1.3)), iso(at(1.3) + 360)]]
+
+
 # ---- scoping, spans and pauses ----------------------------------------------------------------
 
 def test_a_record_with_a_project_counts_only_there_and_the_rest_everywhere(cfg):

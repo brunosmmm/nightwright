@@ -42,7 +42,7 @@ WEEK_DAYS = 7
 SHORT_HOURS = 36                    # a period up to this long "names what changed"
 SPACING_S = 10 * 60                 # at most one asking per project and period
 ATTEMPTS = 2
-MAX_STORIES, HEADLINE_WORDS = 5, 9
+MAX_STORIES, HEADLINE_WORDS, OPENING_WORDS = 5, 9, 25
 
 SYSTEM = """\
 You tell the owner of software projects what was finished over a period. You have no tools: answer
@@ -59,7 +59,8 @@ Below are the numbered items of one project that were finished in one period.
 - Put every item number in exactly one list: a story's, or `smaller` for the rest. `smaller` has a
   short text about its items; with no items in it, its text is empty.
 - A headline has at most 9 words.
-- `opening` is one sentence about the whole period. It never says the number of items.
+- `opening` is one sentence of at most 20 words about the whole period.
+  It never says the number of items.
 - `before` describes what was wrong earlier, so never tell a problem fixed in the period as having
   happened in it.
 - For a period of at most 36 hours, name what changed. For a longer one, say where the project
@@ -203,7 +204,16 @@ def _item(found: IS.Item) -> dict:
     spec_id = rec.get("spec") or spec.get("id") or st.get("spec_id")
     title = rec.get("title") or " ".join(str(idea.get("title") or idea.get("heading")
                                              or "").split())
-    return {"id": found.id, "name": " / ".join(x for x in (idea_id, spec_id or "no spec") if x),
+    name = " / ".join(x for x in (idea_id, spec_id or "no spec") if x)
+    if st.get("kind") == "merge" and not idea_id:                       # SPEC-0976
+        merge = st.get("merge") or {}
+        named = set(re.findall(r"(?<![A-Za-z])IDEA-\d+",
+                               f"{merge.get('branch') or ''} {merge.get('note') or ''}"))
+        if len(named) == 1:
+            name = f"{named.pop()} / {spec_id or 'no spec'}"
+        elif not spec_id:
+            name = "merge request, no spec"
+    return {"id": found.id, "name": name,
             "merged_at": found.merged_at, "title": title, "summarized": ok,
             **{k: (rec.get(k) if ok else "") for k in ("before", "now", "trouble")},
             "noticeable": rec.get("noticeable") if ok else None}
@@ -330,6 +340,8 @@ def refusal(answer: dict, count: int) -> str | None:
             return f"{what}: holds {found}"
     if any(len(s["headline"].split()) > HEADLINE_WORDS for s in stories):
         return f"a headline is over {HEADLINE_WORDS} words"
+    if len(answer["opening"].split()) > OPENING_WORDS:
+        return f"the opening is over {OPENING_WORDS} words"
     if re.search(r"\d", answer["opening"]):
         return "opening: holds a digit"
     return None

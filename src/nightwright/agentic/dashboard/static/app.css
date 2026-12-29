@@ -1571,8 +1571,9 @@ body.home.is-story #h-pv { font-size: 14px; line-height: 1.35; }
 #story .st-story[aria-pressed="true"] { background: light-dark(#f0f3f7, #20252e); }
 #story .st-small strong { color: var(--muted); }
 #story .st-item { border-top: 1px solid var(--line); padding: 0.55rem 0; }
-#story .st-id { display: flex; gap: 0.6rem; justify-content: space-between; align-items: center; color: var(--muted); font-size: 0.88rem; }
-#story .st-id a { color: inherit; display: inline-flex; align-items: center; min-width: 0; }
+#story .st-id { display: flex; gap: 0.6rem; justify-content: space-between; align-items: center; color: var(--muted); font-size: 0.88rem; line-height: 1.4; }
+/* SPEC-0976: a 44px tap target that takes one text line of layout */
+#story .st-id a { color: inherit; display: inline-flex; align-items: center; min-width: 0; white-space: nowrap; position: relative; min-height: 44px; margin-block: calc(0.7em - 22px); }
 #story .st-time { white-space: nowrap; }
 #story .st-was { color: var(--muted); }
 #story .st-trouble { color: var(--c-repeat); }
@@ -1581,8 +1582,9 @@ body.home.is-story #h-pv { font-size: 14px; line-height: 1.35; }
 #story .st-ask { border-left: 4px solid var(--c-wait); padding-left: 0.7rem; margin-bottom: 0.6rem; }
 #story .st-btn, #story .st-close { min-height: 44px; min-width: 44px; padding: 0 0.9rem; cursor: pointer; }
 #story .st-btn { margin-top: 0.4rem; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--card); font-weight: 600; }
-#story .st-close { color: var(--muted); text-decoration: underline; }
-#story .st-ph { display: flex; justify-content: space-between; gap: 0.5rem; align-items: start; position: sticky; top: -0.5rem; background: var(--card); padding: 0.2rem 0; }
+#story .st-close { flex: none; white-space: nowrap; color: var(--muted); text-decoration: underline; }
+#story .st-ph { display: flex; justify-content: space-between; gap: 0.5rem; align-items: start; position: sticky; top: -0.5rem; z-index: 1; background: var(--card); padding: 0.2rem 0; }
+#story .st-ph h2 { min-width: 0; }
 @media (min-width: 60rem) {
   body.home.is-story { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
   body.home.is-story #story { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) 25rem; grid-template-rows: auto auto auto minmax(0, 1fr); }

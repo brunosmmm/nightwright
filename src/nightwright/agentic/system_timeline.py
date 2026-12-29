@@ -244,10 +244,12 @@ def _journal_row(cfg, sync: _Sync, first_sample, sampled_at, data: dict, row: di
     older = first_sample is None or stamp < first_sample
     updating = data.setdefault("updating", {})
 
-    def switch(what, at, why):
+    def switch(what, at, why, planned=False):
         if data.get("run"):
             sync.end(data["run"], at)
         data["run"] = _record("runner", what, at, source="journal", why=why, machine=LOCAL)
+        if planned:                                         # SPEC-0976
+            data["run"]["planned"] = True
         sync.put(data["run"])
 
     def end_updates(at):
@@ -271,13 +273,14 @@ def _journal_row(cfg, sync: _Sync, first_sample, sampled_at, data: dict, row: di
         if data.get("run") is None or data["run"]["what"] == "up":
             switch("draining", ts, "code changed")
     elif kind in ("stop", "crash"):
+        restarting = _is_restart(cfg, row, stamp)
         if running:
             why = str(row.get("reason") or "stopped") if kind == "stop" \
                 else f"crash: {row.get('error')}"
-            switch("stopped", ts, why[:200])
+            switch("stopped", ts, why[:200], planned=restarting)
         if older:                           # after the first sample, the samples say
             end_updates(ts)
-        if not _is_restart(cfg, row, stamp):
+        if not restarting:
             _end_sampled(sync, ts, ts)
     elif kind in ("config_reloaded", "config_load_failed"):
         scope = str(row.get("scope") or "user")

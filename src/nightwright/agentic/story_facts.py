@@ -11,6 +11,7 @@ from . import store
 from . import system_timeline as TL
 
 _EVENTS = ("parked", "abandoned", "red_main_fix_opened")
+PLANNED_S = 10 * 60                 # SPEC-0976: a longer planned stop did not finish
 _RESOURCE = {"low_temp": (3, "Temporary space ran low <times>."),
              "low_disk": (4, "Disk space ran low <times>."),
              "low_memory": (5, "Memory ran low <times>."),
@@ -30,7 +31,18 @@ def _times(n: int) -> str:
     return {1: "once", 2: "twice"}.get(n, f"{n} times")
 
 
-def _sentence(rec: dict) -> tuple[tuple[int, str], str] | None:
+def _planned_restart(rec: dict, now: float) -> bool:
+    """A drain or stop of a restart nw planned, which is not something that went wrong. A stop
+    counts again once it has lasted over `PLANNED_S`; a drain keeps admitting work."""
+    if rec.get("why") not in ("code changed", "code_changed") and not rec.get("planned"):
+        return False
+    if rec.get("what") == "draining":
+        return True
+    end = _epoch(rec.get("end"))
+    return (now if end is None else end) - _epoch(rec.get("start")) <= PLANNED_S
+
+
+def _sentence(rec: dict, now: float) -> tuple[tuple[int, str], str] | None:
     """`((row of the table, backend or machine), text)` of a timeline record, or None."""
     kind, what = rec.get("kind"), rec.get("what")
     if kind == "backend" and what == "limited":
@@ -39,7 +51,7 @@ def _sentence(rec: dict) -> tuple[tuple[int, str], str] | None:
         return (0, name), f"The {shown} usage limit stopped work <times>."
     if kind == "usage" and what == "held":
         return (1, ""), "Work was held <times> to save usage."
-    if kind == "runner" and what in ("stopped", "draining"):
+    if kind == "runner" and what in ("stopped", "draining") and not _planned_restart(rec, now):
         return (2, ""), "nw was not starting new work <times>."
     if kind == "resource" and what in _RESOURCE:
         row, text = _RESOURCE[what]
@@ -76,10 +88,10 @@ def _spans(spans: list) -> list:
     return [[_iso(a), None if b is None else _iso(b)] for a, b in spans]
 
 
-def _record_sentences(found: list, project: str) -> list[dict]:
+def _record_sentences(found: list, project: str, now: float) -> list[dict]:
     rows: dict = {}
     for rec, a, b in found:
-        if rec.get("project") not in (None, "", project) or not (hit := _sentence(rec)):
+        if rec.get("project") not in (None, "", project) or not (hit := _sentence(rec, now)):
             continue
         rows.setdefault(hit[0], (hit[1], []))[1].append((a, b))
     out = []
@@ -145,7 +157,7 @@ def facts(cfg, periods: dict[str, tuple[float, list[str]]], now: float) -> dict[
                          if rec.get("kind") == "backend" and rec.get("what") == "limited")
         out[period] = {"pauses": _spans(pauses), "projects": {
             project: {
-                "wrong": _record_sentences(found, project)
+                "wrong": _record_sentences(found, project, now)
                 + _event_sentences(cfg, events, project, start, now) if readable else None,
                 "decided_auto": sum(1 for name, at in auto
                                     if name == project and start <= at <= now)}

@@ -24,7 +24,7 @@ records:
     fields: [backend and limit, percent used and reset time, past points per dollar, when steps were held, cost and time of runs]
   - name: System period
     where: system timeline file
-    fields: [what and why, start and end, "machine, backend or project"]
+    fields: [what and why, start and end, "machine, backend or project", whether nw planned a stop]
   - name: Machine sample
     where: machine and Slurm node samples files
     fields: [when, which machine, "memory, cpu and pressure", agents and tests running, whether no job ran meanwhile, "for a Slurm node: load, CPUs and free memory"]

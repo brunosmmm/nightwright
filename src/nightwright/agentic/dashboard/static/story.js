@@ -252,7 +252,7 @@ function createStory(h) {
   function drawTabs(n, m, view) {
     fill(n.tabs, m.names.map(function (name) {
       var p = m.p.projects[name];
-      var b = button("st-tab pj-s" + p.slot, "tab:" + name, null, function () {
+      var b = button("st-tab pj-s" + (p.slot + 1), "tab:" + name, null, function () {
         chosen = m.period;
         sel = null;
         h.navigate("#/story/" + encodeURIComponent(name));

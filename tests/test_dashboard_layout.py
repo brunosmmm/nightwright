@@ -2671,12 +2671,12 @@ def told(items, **kw):
                          {"headline": "Beta", "text": "About beta.", "items": [i for i in ids if i == "i3"]}],
              "smaller": {"text": "Tidying.", "items": [i for i in ids if i not in ("i1", "i2", "i3")]}}
     return {"items": items, "single": len(items) == 1, "story": story, "state": "ready",
-            "wrong": WRONG, "decided_auto": 3, "slot": 1, **kw}
+            "wrong": WRONG, "decided_auto": 3, "slot": 0, **kw}
 
 
 def bare(items, state="none", **kw):
     return {"items": items, "single": len(items) == 1, "story": None, "state": state,
-            "wrong": [], "decided_auto": 0, "slot": 2, **kw}
+            "wrong": [], "decided_auto": 0, "slot": 1, **kw}
 
 
 def stories(away, week, to="2026-12-29T07:50:00+00:00", pauses=None):
@@ -2782,14 +2782,16 @@ def test_a_failed_first_read_says_so(header_snapshot, tmp_path, monkeypatch):
 
 def test_the_page_opens_by_address_with_tabs_and_periods(header_snapshot, tmp_path, monkeypatch):
     """SPEC-0973 AC1."""
-    week = {"Meta-Tools": told(ITEMS), "Other": bare(ITEMS[:1]), "Week-Only": bare(ITEMS[:2], slot=3)}
-    doc = stories({"Meta-Tools": told(ITEMS), "Other": bare(ITEMS[:1])}, week)
+    zed = bare(ITEMS[:1], slot=7)
+    week = {"Meta-Tools": told(ITEMS), "Other": bare(ITEMS[:1]), "Week-Only": bare(ITEMS[:2], slot=3), "Zed": zed}
+    doc = stories({"Meta-Tools": told(ITEMS), "Other": bare(ITEMS[:1]), "Zed": zed}, week)
     got = story_page(asking(header_snapshot), tmp_path, monkeypatch, [doc],
                      """var seg = function () { return all("#story .st-seg button").map(function (b) {
                           return [b.textContent, b.getAttribute("aria-pressed"), b.disabled]; }); };
                         var tab = function () { return $("#story [aria-current=page]").textContent; };
                         out.main = [shown("#main"), shown("#story"), all(".navlink").length];
-                        out.tabs = texts("#story .st-tab"); out.cls = $("#story .st-tab").className;
+                        out.tabs = texts("#story .st-tab");
+                        out.cls = all("#story .st-tab").map(function (n) { return n.className; });
                         out.paint = all("#story .st-tab").map(function (n) { var c = getComputedStyle(n);
                           return [c.backgroundColor, c.borderTopColor]; });
                         out.seg = seg(); out.tab = tab();
@@ -2799,11 +2801,18 @@ def test_the_page_opens_by_address_with_tabs_and_periods(header_snapshot, tmp_pa
                         all("#story .st-seg button")[0].click(); out.switched = tab();
                         await go("#/"); await go("#/story/Nope"); out.unknown = [tab(), seg()[1][1]];
                         byText("#story .st-tab", "Other").click(); await sleep(100);
-                        out.clicked = [location.hash, tab()];""")
+                        out.clicked = [location.hash, tab()];
+                        byText("#story .st-tab", "Zed").click(); await sleep(100);
+                        var z = getComputedStyle($("#story [aria-current=page]"));
+                        out.last = [z.backgroundColor, z.borderTopColor];""")
     assert got["main"] == [False, True, 4], got
-    assert got["tabs"] == ["Meta-Tools4needs you", "Other1needs you"] and "pj-s1" in got["cls"], got
-    # each tab in its project's color (slots 1 and 2): filled when current, else on the card
-    assert got["paint"] == [["rgb(20, 90, 94)", "rgb(20, 90, 94)"], ["rgb(255, 255, 255)", "rgb(57, 65, 131)"]], got
+    assert got["tabs"] == ["Meta-Tools4needs you", "Other1needs you", "Zed1"], got
+    # SPEC-0976 AC2: the served slots 0, 1 and 7 are the classes and colors 1, 2 and 8
+    assert got["cls"] == ["st-tab pj-s1", "st-tab pj-s2", "st-tab pj-s8"], got
+    # each tab in its project's color: filled when current, else on the card
+    assert got["paint"] == [["rgb(20, 90, 94)", "rgb(20, 90, 94)"], ["rgb(255, 255, 255)", "rgb(57, 65, 131)"],
+                            ["rgb(255, 255, 255)", "rgb(20, 32, 48)"]], got
+    assert got["last"] == ["rgb(20, 32, 48)", "rgb(20, 32, 48)"], got
     assert got["seg"] == [["Since you left", "true", False], ["Last 7 days", "false", False]], got
     assert got["tab"].startswith("Meta-Tools") and got["kept"] == ["Week-Only2", "false"], got      # by address: its own default
     assert got["home"] == [True, False, False], got
@@ -2916,6 +2925,45 @@ def test_the_side_area_and_the_answer_panel(header_snapshot, tmp_path, monkeypat
     assert got["week"] == ["A merge was repaired.", "Four spans.", "No span."], got
     assert got["other"][1:] == [["Answer ESC-2"], [], [], ["nw could not read its records."]], got
     assert got["quiet"][1:] == [[], [], [], ["Nothing in this project.", "Nothing."]], got
+
+
+@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+def test_close_item_rows_and_the_sticky_headline(header_snapshot, tmp_path, monkeypatch, size):
+    """SPEC-0976 AC1, AC3, AC4."""
+    many = [item(n, f"2026-12-29T0{n % 7}:{n:02d}:00+00:00") for n in range(1, 21)]
+    long = told(many)
+    long["story"] = {"opening": "Two things got better.",
+                     "stories": [{"headline": "A very long headline about the queue " * 4, "text": "About it.",
+                                  "items": [i["id"] for i in many]}],
+                     "smaller": {"text": "", "items": []}}
+    got = story_page(header_snapshot, tmp_path, monkeypatch,
+                     [stories({"Meta-Tools": long, "Other": bare(many[:2])}, {})],
+                     """function rect(n) { return n.getBoundingClientRect(); }
+                        function entry(s) { var n = $(s), id = rect(n.querySelector(".st-id"));
+                          return [id.height, rect(n.querySelector(".st-now")).top - id.bottom,
+                                  rect(n.querySelector("a")).height]; }
+                        function lines(n) { var r = document.createRange(); r.selectNodeContents(n);
+                          return new Set(Array.from(r.getClientRects()).map(function (c) { return Math.round(c.top); })).size; }
+                        $("#story .st-story").click(); await sleep(300);
+                        var side = $("#story .st-side"), close = $("#story .st-close"), h2 = $("#story .st-ph h2");
+                        out.lines = [lines(close), lines(h2)];
+                        out.entry = entry("#story .st-side .st-item");
+                        out.scrolls = side.scrollHeight - side.clientHeight;
+                        var link = all("#story .st-side .st-item a")[5];
+                        var mid = function (n) { var r = rect(n); return (r.top + r.bottom) / 2; };
+                        side.scrollTop += mid(link) - mid(h2);
+                        await sleep(100);
+                        var x = rect(link).left + 5, y = mid(h2), c = rect(close);
+                        out.under = [rect(link).top < y && rect(link).bottom > y, x > rect(h2).left && x < rect(h2).right];
+                        out.top = [document.elementFromPoint(x, y) === h2,
+                                   document.elementFromPoint((c.left + c.right) / 2, (c.top + c.bottom) / 2) === close];
+                        close.click(); out.closed = all("#story .st-side .st-item").length;
+                        await go("#/story/Other"); out.listed = entry("#story .st-list .st-item");""", size=size)
+    assert got["lines"][0] == 1 and got["lines"][1] > 1, got
+    for row, gap, link in (got["entry"], got["listed"]):
+        assert row <= 24 and -0.5 <= gap <= 4 and link >= 44, got
+    assert got["scrolls"] > 0 and got["under"] == [True, True], got
+    assert got["top"] == [True, True] and got["closed"] == 0, got
 
 
 def test_unreadable_questions_are_not_nothing(header_snapshot, tmp_path, monkeypatch):

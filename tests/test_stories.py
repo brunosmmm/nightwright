@@ -136,6 +136,30 @@ def test_items_are_the_merged_campaigns_of_each_project_and_period(env):
     assert next(i for i in week["Q"]["items"] if i["id"] == bare)["name"] == "no spec"
 
 
+@pytest.mark.parametrize("merge, spec, idea, name", [
+    ({"branch": "fix/thing", "note": "a fix"}, None, None, "merge request, no spec"),
+    ({"branch": "nw/IDEA-12-20261229-ab12", "note": None}, None, None, "IDEA-12 / no spec"),
+    ({"branch": "fix/thing", "note": "for IDEA-7, see IDEA-7"}, None, None, "IDEA-7 / no spec"),
+    ({"branch": "IDEA-7_fix", "note": "IDEA-7"}, "SPEC-0009", None, "IDEA-7 / SPEC-0009"),
+    ({"branch": "IDEA-7-fix", "note": "and IDEA-8"}, None, None, "merge request, no spec"),
+    ({"branch": "IDEA-7-fix", "note": "and IDEA-8"}, "SPEC-0009", None, "SPEC-0009"),
+    ({"branch": "IDEA-7-fix"}, None, "IDEA-3", "IDEA-3 / no spec"),
+])
+def test_a_merge_request_is_named_by_the_one_idea_it_mentions(env, merge, spec, idea, name):
+    """SPEC-0976 AC5."""
+    env.add(1, days=1, close={"merged_sha": "x"}, kind="merge", merge=merge,
+            **({"spec_id": spec} if spec else {}), **({"idea": {"id": idea}} if idea else {}))
+    item, = ST.document(env.cfg)["periods"]["week"]["projects"]["P"]["items"]
+    assert item["name"] == name
+
+
+def test_another_campaign_is_not_named_from_merge_text(env):
+    """SPEC-0976 AC5: only a merge request reads its branch and note."""
+    env.add(1, days=1, close={"merged_sha": "x"}, merge={"branch": "IDEA-7-fix"})
+    item, = ST.document(env.cfg)["periods"]["week"]["projects"]["P"]["items"]
+    assert item["name"] == "no spec"
+
+
 def test_nothing_finished_is_no_project_and_no_call(env):
     assert ST.document(env.cfg)["periods"]["week"]["projects"] == {}
     assert env.write() is False and env.requests == []
@@ -175,6 +199,7 @@ def test_the_call_gets_only_the_numbered_summaries_and_the_period(env):
     for hidden in ("SECRET-TITLE", "Title 3", "SPEC-0001", "IDEA-1", unsent):
         assert hidden not in text
     for rule in ("by what they achieved together", "at most five stories",
+                 "`opening` is one sentence of at most 20 words about the whole period",
                  "exactly one list", "`smaller` for the rest", "at most 9 words",
                  "never says the number of items", "`before` describes what was wrong earlier",
                  "never tell a problem fixed in the period as having\n  happened in it",
@@ -224,6 +249,13 @@ def test_the_limits_themselves_are_accepted(env):
     out = answer((1,), (2,), (3,), (4,), (5,))
     out["stories"][0]["headline"] = "a b c d e f g h i"
     assert ST.refusal(out, 5) is None
+
+
+def test_an_opening_of_25_words_is_kept_and_one_of_26_is_refused():
+    """SPEC-0976 AC6."""
+    assert ST.refusal(answer((1,), opening=" ".join(["word"] * 25)), 1) is None
+    assert ST.refusal(answer((1,), opening=" ".join(["word"] * 26)), 1) == \
+        "the opening is over 25 words"
 
 
 def test_no_smaller_items_and_an_empty_smaller_text_is_accepted(env):

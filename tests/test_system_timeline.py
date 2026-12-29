@@ -644,6 +644,27 @@ def test_nw_queue_restart_ends_no_sampled_period(cfg, plan, ended):
     assert (not sampled_open(cfg)) is ended
 
 
+@pytest.mark.parametrize("row,plan,planned", [
+    (jrow(5, "stop", reason="signal"), {"started_at": ts(3), "phase": "done", "stop": {"pid": 1}},
+     True),
+    (jrow(5, "stop", reason="code_changed"), None, True),
+    (jrow(5, "stop", reason="signal"), None, False),
+    (jrow(5, "crash", error="x"), {"started_at": ts(3), "phase": "stop"}, False),
+])
+def test_a_stop_of_a_planned_restart_is_marked(cfg, row, plan, planned):
+    """SPEC-0976 AC7, AC9: `what` and `why` read as before."""
+    if plan:
+        (root(cfg) / "restart.json").write_text(json.dumps(plan))
+    journal(cfg, jrow(0, "start"), row, jrow(8, "start", pid=2))
+    ST.sync(cfg, now=at(9))
+    found, _ = ST.periods(cfg, now=at(9))
+    rec, = [r for r in found if r["kind"] == "runner" and r["what"] == "stopped"]
+    why = row.get("reason") or f"crash: {row['error']}"
+    assert (rec["what"], rec["why"], rec["end"]) == ("stopped", why, ts(8))
+    assert rec.get("planned", False) is planned
+    assert not [r for r in found if r is not rec and r.get("planned")]
+
+
 def test_dead_runner_shows_as_stopped_when_read(cfg, monkeypatch):
     journal(cfg, jrow(0, "start"), jrow(2, "tick"))
     sample(cfg, 5)

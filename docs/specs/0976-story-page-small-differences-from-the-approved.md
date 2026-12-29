@@ -2,7 +2,7 @@
 id: SPEC-0976
 title: "Story page: small differences from the approved mockup"
 short_title: "Story page fixes"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -109,23 +109,23 @@ state after a second refusal are unchanged.
 
 ## Acceptance criteria
 
-- [ ] With a chosen story whose headline is long, at 1440×900 and at 390×844, "Close" is on one line.
-- [ ] The chosen project tab is filled with the project's color and every tab's border has it: a project
+- [x] With a chosen story whose headline is long, at 1440×900 and at 390×844, "Close" is on one line.
+- [x] The chosen project tab is filled with the project's color and every tab's border has it: a project
       served with slot 0 uses `--pj-1`, one with slot 7 uses `--pj-8`.
-- [ ] In an item entry the row with the name is at most 24px tall in the layout, the paragraph below starts
+- [x] In an item entry the row with the name is at most 24px tall in the layout, the paragraph below starts
       at most 4px under that row, and the name link's box is still at least 44px tall.
-- [ ] While the items of a chosen story scroll, the headline and "Close" stay on top and "Close" can be
+- [x] While the items of a chosen story scroll, the headline and "Close" stay on top and "Close" can be
       clicked.
-- [ ] A merge request with no idea and no spec is named `merge request, no spec`; one whose branch or note
+- [x] A merge request with no idea and no spec is named `merge request, no spec`; one whose branch or note
       names exactly one idea is named `IDEA-<n> / no spec`; other items are named as before.
-- [ ] The model is asked for an opening of at most 20 words; an opening of 25 words is kept and one of 26 is
+- [x] The model is asked for an opening of at most 20 words; an opening of 25 words is kept and one of 26 is
       refused.
-- [ ] Restarts for new code and by `nw queue restart` that finish within 10 minutes add nothing to "What
+- [x] Restarts for new code and by `nw queue restart` that finish within 10 minutes add nothing to "What
       went wrong"; a crash of a running runner, a silent restart and another stop are counted in the "not
       starting new work" sentence.
-- [ ] A planned stop that no runner start ends within 10 minutes is counted in the "not starting new work"
+- [x] A planned stop that no runner start ends within 10 minutes is counted in the "not starting new work"
       sentence.
-- [ ] The System timeline's runner records keep their `what` and `why`.
+- [x] The System timeline's runner records keep their `what` and `why`.
 
 ## Test plan
 
@@ -146,6 +146,33 @@ state after a second refusal are unchanged.
 - **Regression guard:** the four modules above pass, `python3 tools/test_tiers.py --check` exits 0, and the
   project's gates pass.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_stories.py tests/test_story_facts.py tests/test_system_timeline.py`: 214 passed.
+- `nw gate test --cmd 'uv run pytest -q tests/test_dashboard_layout.py'` (GATEJOB-5731, on a worker): passed.
+  With only the `z-index` of `.st-ph` removed, `test_close_item_rows_and_the_sticky_headline` failed at both
+  sizes (GATEJOB-5734); the line was restored.
+- `python3 tools/test_tiers.py --check`: exit 0. The affected tests were left to gating.
+- By criterion (`layout` = `tests/test_dashboard_layout.py`, `stories` = `tests/test_stories.py`,
+  `facts` = `tests/test_story_facts.py`, `timeline` = `tests/test_system_timeline.py`):
+  - AC1: layout::test_close_item_rows_and_the_sticky_headline
+  - AC2: layout::test_the_page_opens_by_address_with_tabs_and_periods
+  - AC3: layout::test_close_item_rows_and_the_sticky_headline
+  - AC4: layout::test_close_item_rows_and_the_sticky_headline
+  - AC5: stories::test_a_merge_request_is_named_by_the_one_idea_it_mentions,
+    stories::test_another_campaign_is_not_named_from_merge_text,
+    stories::test_items_are_the_merged_campaigns_of_each_project_and_period
+  - AC6: stories::test_the_call_gets_only_the_numbered_summaries_and_the_period,
+    stories::test_an_opening_of_25_words_is_kept_and_one_of_26_is_refused
+  - AC7: facts::test_a_planned_stop_counts_only_when_it_lasts_over_ten_minutes,
+    facts::test_a_planned_drain_is_left_out_however_long,
+    facts::test_an_unplanned_stop_is_counted_however_short,
+    timeline::test_a_stop_of_a_planned_restart_is_marked
+  - AC8: facts::test_a_planned_stop_counts_only_when_it_lasts_over_ten_minutes,
+    facts::test_an_open_planned_stop_is_measured_to_now
+  - AC9: timeline::test_a_stop_of_a_planned_restart_is_marked,
+    timeline::test_runner_periods_with_start_end_and_why
+
 ## Rollout / migration
 
 No data moves. The running dashboard serves the change after its usual restart.
@@ -156,11 +183,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
