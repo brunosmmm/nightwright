@@ -156,6 +156,8 @@ def test_no_line_exceeds_width(tmp_path, width, plain, fn_name):
     while the real terminal wrapped."""
     out = _render(getattr(R, fn_name), _seeded(tmp_path), width=width, plain=plain)
     for ln in out.splitlines():
+        if ln.startswith("Next step:"):     # SPEC-0869: not the table; commands stay copyable
+            continue
         assert cell_len(ln) <= width, f"{cell_len(ln)} > {width}: {ln!r}"
 
 

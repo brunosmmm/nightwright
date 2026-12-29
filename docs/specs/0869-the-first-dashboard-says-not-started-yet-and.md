@@ -246,6 +246,10 @@ with no project and with one project and one idea. Home and roadmap showed the s
 showed it with no project (with one idea its list is not empty). No alarm, the header read "runner
 not started yet", commands were readable and no page scrolled sideways.
 
+After the first gate run: `tests/test_dashboard_home_data.py`, `tests/test_idea_table_width.py` and
+`tests/test_kind_glyphs.py` pass, as do the files above (`tests/test_dashboard_page_logic.py`: its
+node and style tests).
+
 ### As shipped (2026-12-28)
 
 Differences from the Design, most from the spec review's findings:
@@ -263,6 +267,9 @@ Differences from the Design, most from the spec review's findings:
 - The roadmap page's tests are in `tests/js/page_logic.test.js`, where its other page tests are.
 - The dashboard reads its config when it starts, as before: a project registered while it runs
   changes the step after a restart.
+- The `Next step:` line of `nw next` is one soft-wrapped line that can be wider than the terminal,
+  so its commands copy whole. The width guards in `tests/test_idea_table_width.py` and
+  `tests/test_kind_glyphs.py` are about the table and skip that line only.
 
 ## Rollout / migration
 

@@ -132,6 +132,8 @@ def test_next_keeps_all_columns_when_narrow(tmp_path, width):
 def test_tables_never_exceed_console_width(tmp_path, width, fn):
     out = _render(fn, _seeded(tmp_path), width)
     for ln in out.splitlines():
+        if ln.startswith("Next step:"):     # SPEC-0869: not the table; commands stay copyable
+            continue
         assert len(ln) <= width, f"{len(ln)} > {width}: {ln!r}"
 
 
