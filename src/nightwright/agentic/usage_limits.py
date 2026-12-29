@@ -5,20 +5,26 @@ wins; one period per backend, kind (and model) and stretch of time. It is writte
 notes a usage wall (`persona_gate.note_usage`) and after each persona run (`note_run`: a limit of
 one model, and the first successful run afterwards). `tick` builds past periods once and closes
 those no run closed. Recording never fails a step or a tick; a failure is journalled. Nothing
-here changes what the usage pause holds."""
+here changes what the usage pause holds.
+
+SPEC-0878: a file built by the first backfill, which guessed backends from the wording, is
+rebuilt once. A file starting with the `_MARKER` line needs no rebuild."""
 from __future__ import annotations
 
 import datetime as dt
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
+from . import cursor_map as CM
 from . import persona_gate as PG
 from . import store
 
 EXTEND_S = 1800         # a cut this long after `until` still belongs to the period
 _FAMILY_RE = re.compile(r"opus|sonnet|haiku|fable")
+_MARKER = {"rebuild": 1}        # the first line; it has no `id`, so it is no period
 
 
 def periods_path(cfg) -> Path:
@@ -122,6 +128,29 @@ def model_of(message: str) -> str | None:
 
 def _backend_of_wording(text: str) -> str:
     return "claude" if PG._CLAUDE_LIMIT_RE.search(text) else "cursor"
+
+
+def _cursor_ids(cfg) -> set[str]:
+    """The model ids of the cursor map's aliases and the non-Claude ids of the SDK catalog."""
+    ids = {str(k) for k in CM.load_sdk_models() if k != "default"}
+    try:
+        ids.update(CM._flatten(CM.load_cursor_map(cfg))[1].values())
+    except Exception:                           # noqa: BLE001 — the catalog still tells
+        pass
+    return {i.lower() for i in ids if not i.lower().startswith("claude-")}
+
+
+def _backend_of_run(cfg, record: dict, text: str) -> str:
+    """The recorded backend, else what the recorded model says, else what the wording says."""
+    if record.get("backend"):
+        return record["backend"]
+    model = str(record.get("model") or "").strip().lower()
+    if _FAMILY_RE.fullmatch(model) or model.startswith("claude-"):
+        return "claude"
+    if model and (model.startswith(("grok-", "composer-"))
+                  or any(model == i or model.startswith(i + "-") for i in _cursor_ids(cfg))):
+        return "cursor"
+    return _backend_of_wording(text)
 
 
 def _cut_time(rec: dict, now: float) -> float:
@@ -285,7 +314,7 @@ def note_wall(cfg, result, now: float, until: float, *, campaign=None, run=None)
         rec = _record(result)
         at = _cut_time(rec, now)
         note_cut(cfg, campaign=campaign, run=run,
-                 backend=rec.get("backend") or _backend_of_wording(text), kind=kind_of(text),
+                 backend=_backend_of_run(cfg, rec, text), kind=kind_of(text),
                  model=None, at=at, reset=PG.named_reset(msg, at), until=until, now=now)
     except Exception as e:                      # noqa: BLE001 — recording never fails a step
         _failed(cfg, "cut", e)
@@ -346,7 +375,8 @@ def _note_resume(cfg, backend, model: str, started: float | None, now: float) ->
 
 
 def tick(cfg, now=None) -> None:
-    """Build the past periods when there is no file yet, and close those 30 minutes past `until`.
+    """Build the past periods when there is no file yet (or rebuild an old one, once), and close
+    those 30 minutes past `until`.
     Never raises."""
     events: list = []
     try:
@@ -361,7 +391,7 @@ def tick(cfg, now=None) -> None:
     _emit(cfg, events)                          # the periods already closed
 
 
-# ---- backfill (once) --------------------------------------------------------------------------
+# ---- backfill and rebuild (once) -----------------------------------------------------------------------
 
 def _old_failures(cfg) -> list[tuple]:
     """`(at, backend, kind, model, campaign, run, reset)` of each `run_failed` event with the
@@ -380,8 +410,10 @@ def _old_failures(cfg) -> list[tuple]:
                 PG._ACCOUNT_LIMIT_RE.search(low) and "\n" not in msg
                 and len(msg) <= PG.LIMIT_MESSAGE_MAX)):
             continue
-        out.append((at, "claude" if model else _backend_of_wording(msg),
-                    "model" if model else kind_of(msg), model, ev.get("campaign"), str(run),
+        cid = ev.get("campaign")
+        record = PG._read_json(store.runs_dir(cfg, cid) / str(run) / "run.json") if cid else {}
+        out.append((at, "claude" if model else _backend_of_run(cfg, record, msg),
+                    "model" if model else kind_of(msg), model, cid, str(run),
                     PG.named_reset(msg, at)))
     return sorted(out, key=lambda f: f[0])
 
@@ -417,16 +449,13 @@ def _group_until(period: dict, waits: list) -> float:
     return last + PG.USAGE_PAUSE_S if end is None else max(end, last)
 
 
-def _backfill_locked(cfg, now: float) -> None:
-    """Write the file from what is already recorded, once (also when empty). No events."""
-    path = periods_path(cfg)
-    if path.exists():
-        return
+def _past_periods(cfg, now: float, skip: list) -> list[dict]:
+    """The periods of the past from what is already recorded, without the cut runs in `skip`."""
     waits = _old_waits(cfg)
     periods, current = [], {}
     for at, backend, kind, model, campaign, run, reset in _old_failures(cfg):
-        key = (backend, kind, model)
-        if any({"campaign": campaign, "run": run} in p["cut_runs"] for p in periods):
+        key, cut = (backend, kind, model), {"campaign": campaign, "run": run}
+        if cut in skip or any(cut in p["cut_runs"] for p in periods):
             continue
         period = current.get(key)
         if period is None or at > PG._epoch(period["until"]) + EXTEND_S:
@@ -439,6 +468,57 @@ def _backfill_locked(cfg, now: float) -> None:
         if now > until + EXTEND_S:
             period["end"] = period["until"]
             _set_recovery(cfg, period, until + EXTEND_S)    # when a tick would have closed it
+    return periods
+
+
+def _write(cfg, periods: list) -> None:
     from ..export import _atomic_write
+    path = periods_path(cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write(path, "".join(json.dumps(p) + "\n" for p in periods))
+    _atomic_write(path, "".join(json.dumps(p) + "\n" for p in [_MARKER, *periods]))
+
+
+def _marked(path: Path) -> bool:
+    with open(path, "rb") as f:
+        return f.readline().strip() == json.dumps(_MARKER).encode()
+
+
+def _rebuild(cfg, now: float) -> None:
+    """Compute the backfilled periods again and copy the live ones; the old file is kept."""
+    path = periods_path(cfg)
+    kept = path.with_name(path.name + ".before-rebuild")
+    if not kept.exists():
+        part = path.with_name(kept.name + ".part")      # never a half copy under the kept name
+        shutil.copyfile(path, part)
+        os.replace(part, kept)
+    old = read_periods(cfg)
+    live = [p for p in old if p.get("source") == "live"]
+    past = [p for p in old if p.get("source") != "live"]
+    rebuilt = _past_periods(cfg, now, [c for p in live for c in p.get("cut_runs") or []])
+    listed = [c for p in live + rebuilt for c in p.get("cut_runs") or []]
+    gone = [p for p in past if not any(c in listed for c in p.get("cut_runs") or [])]
+    for was in past:
+        if not was.get("resumed_at") or not was.get("cut_runs"):
+            continue
+        for period in rebuilt:
+            if period["backend"] == was["backend"] and was["cut_runs"][-1] in period["cut_runs"]:
+                resumed = PG._epoch(was["resumed_at"])
+                period["resumed_at"] = was["resumed_at"]
+                period["end"] = PG._iso(min(PG._epoch(period["until"]), resumed))
+                _set_recovery(cfg, period, resumed)
+    periods = {p["id"]: p for p in gone + rebuilt + live}       # a live one wins its id
+    _write(cfg, sorted(periods.values(), key=lambda p: PG._epoch(p["start"])))
+
+
+def _backfill_locked(cfg, now: float) -> None:
+    """Write the file from what is already recorded, once (also when empty), and rebuild once a
+    file without the marker. A failed rebuild is journalled and leaves the file. No events."""
+    path = periods_path(cfg)
+    if not path.exists():
+        _write(cfg, _past_periods(cfg, now, []))
+        return
+    try:
+        if not _marked(path):
+            _rebuild(cfg, now)
+    except Exception as e:                      # noqa: BLE001 — the caller still records
+        _failed(cfg, "rebuild", e)

@@ -25,6 +25,9 @@ T0 = dt.datetime(2026, 12, 10, 10, 0).astimezone().timestamp()
 CID = "SPEC-0900-20261210-aaaa"
 FIVE = "You've hit your 5-hour limit ∙ resets 11:20am"
 OPUS = "You've hit your Opus limit · resets 3pm"
+DAYS = "Weekly usage limit reached. It resets in 5 days."
+OUT = "You're out of usage"
+MARKER = '{"rebuild": 1}\n'
 
 
 def _cfg(tmp_path):
@@ -725,7 +728,269 @@ def test_a_live_cut_before_the_first_tick_backfills_first(tmp_path):
 def test_the_first_queue_tick_writes_the_file_even_when_empty(tmp_path):
     cfg = _cfg(tmp_path)
     Q.tick(cfg, runner=SimpleNamespace(run=None))
-    assert UL.periods_path(cfg).read_text() == ""
+    assert UL.periods_path(cfg).read_text() == MARKER
+
+
+# ---- the backend of a run (SPEC-0878) ---------------------------------------------------------
+
+def _cursor_map(cfg, text):
+    path = Path(cfg["config_dir"]) / "cursor_map.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+HOUSE_MAP = "schema: nw.cursor_map.v1\naliases:\n  sonnet:\n    high: house-model\n"
+
+
+@pytest.mark.parametrize("via", ["live", "backfill"])
+@pytest.mark.parametrize("recorded,model,message,backend", [
+    (None, "grok-4.7-xhigh", FIVE, "cursor"),
+    (None, "composer-2.5", "You've hit your weekly limit", "cursor"),
+    (None, "grok-9", DAYS, "cursor"),                      # no catalog entry
+    (None, "house-model", FIVE, "cursor"),                 # named by the cursor map only
+    (None, "GPT-5.6-Sol-high", FIVE, "cursor"),
+    (None, "kimi-k3", FIVE, "cursor"),
+    (None, "sonnet", OUT, "claude"),
+    (None, "Opus", OUT, "claude"),
+    (None, "haiku", OUT, "claude"),
+    (None, "fable", OUT, "claude"),
+    (None, "claude-haiku-5-5", OUT, "claude"),
+    ("claude", "grok-4.7", OUT, "claude"),
+    ("cursor", "sonnet", FIVE, "cursor"),
+    (None, "some-model", FIVE, "claude"),
+    (None, "some-model", OUT, "cursor"),
+    (None, "default", FIVE, "claude"),                     # the catalog's `default` is no model
+    (None, "kimi-k3x", FIVE, "claude"),                    # a suffix needs its `-`
+    (None, "", FIVE, "claude"),
+    (None, None, OUT, "cursor")])
+def test_the_backend_of_a_cut_run(tmp_path, via, recorded, model, message, backend):
+    cfg = _cfg(tmp_path)
+    _cursor_map(cfg, HOUSE_MAP)
+    if via == "live":
+        _cut(cfg, "001-implementer", message, backend=recorded, model=model)
+    else:
+        _campaign(cfg)
+        _result(cfg, "001-implementer", message, backend=recorded, model=model)
+        _failed(cfg, "001-implementer", message, T0 - 100)
+        UL.tick(cfg, now=T0)
+    [p] = UL.read_periods(cfg)
+    assert p["backend"] == backend and p["id"].startswith(backend + ":")
+
+
+def test_a_cursor_map_that_fails_to_load_leaves_the_catalog(tmp_path):
+    cfg = _cfg(tmp_path)
+    _cursor_map(cfg, "aliases: [\n")
+    assert UL._backend_of_run(cfg, {"model": "kimi-k3"}, FIVE) == "cursor"
+    assert UL._backend_of_run(cfg, {"model": "house-model"}, FIVE) == "claude"
+    _cursor_map(cfg, HOUSE_MAP)
+    assert UL._backend_of_run(cfg, {"model": "house-model"}, FIVE) == "cursor"
+
+
+@pytest.mark.parametrize("record", [None, "{torn", "[1]"])
+def test_the_backfill_reads_a_missing_or_unreadable_run_record_as_empty(tmp_path, record):
+    cfg = _cfg(tmp_path)
+    _campaign(cfg)
+    if record is not None:
+        res = _result(cfg, "001-implementer", OUT)
+        (res.raw_path.parent / "run.json").write_text(record)
+    _failed(cfg, "001-implementer", OUT, T0 - 100)
+    UL.tick(cfg, now=T0)
+    assert [p["backend"] for p in UL.read_periods(cfg)] == ["cursor"]
+
+
+# ---- "resets in N days" -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("message,days", [
+    (DAYS, 5), ("It resets in 1 day.", 1), ("RESETS IN 12 DAYS", 12),
+    ("It resets in 0 days.", None), ("It resets in 1000 days.", None),
+    ("It resets in 5 hours.", None)])
+def test_a_reset_in_days_is_named_but_holds_no_pause(tmp_path, message, days):
+    assert PG.named_reset(message, T0) == (None if days is None else T0 + days * 86400)
+    res = _result(_cfg(tmp_path), "001-implementer", f"Weekly usage limit reached. {message}")
+    assert PG.reset_at(res, T0) is None
+
+
+def test_a_named_time_comes_before_a_count_of_days():
+    assert PG.named_reset(f"limit reached|{int(T0) + 60} resets in 5 days", T0) == int(T0) + 60
+
+
+def test_a_reset_in_days_ends_the_backfilled_period_and_is_kept_live(tmp_path):
+    cfg = _cfg(tmp_path)
+    _campaign(cfg)
+    first = T0 - 3 * 86400
+    _failed(cfg, "001-implementer", DAYS, first)
+    UL.tick(cfg, now=T0)
+    [p] = UL.read_periods(cfg)
+    assert p["reset_at"] == p["until"] == _iso(first + 5 * 86400) and p["end"] is None
+    live = _cfg(tmp_path / "live")
+    _cut(live, "001-implementer", DAYS, backend="cursor")
+    [p] = UL.read_periods(live)
+    assert p["reset_at"] == _iso(T0 + 5 * 86400) and p["until"] == _iso(T0 + PG.USAGE_PAUSE_S)
+
+
+# ---- the rebuild (once) -----------------------------------------------------------------------
+
+def _old(backend, kind, at, runs, *, source="backfill", until=None, **kw):
+    """A period as a file without the marker holds it."""
+    p = UL._new_period(backend, kind, None, at, source)
+    for run in runs:
+        UL._add_cut(p, CID, run, at, None, at + 4000 if until is None else until)
+    p["end"] = p["until"]
+    p.update(kw)
+    return p
+
+
+def _failed_run(cfg, run_id, message, at, model):
+    _result(cfg, run_id, message, backend=None, model=model)
+    _failed(cfg, run_id, message, at)
+
+
+def _unmarked(cfg):
+    """A file of the old backfill: a wrong Cursor wall, a period recorded live, one whose events
+    are gone and one with a resume."""
+    _campaign(cfg)
+    day = 86400
+    wall, resumed, lived, gone = T0 - 40 * day, T0 - 20 * day, T0 - 10 * day, T0 - 30 * day
+    _failed_run(cfg, "001-implementer", DAYS, wall, "grok-4.7-xhigh")
+    _failed_run(cfg, "002-implementer", DAYS, wall + 600, "composer-2.5")
+    _failed_run(cfg, "003-implementer", FIVE, resumed, "sonnet")
+    _failed_run(cfg, "004-implementer", FIVE, lived, "sonnet")
+    periods = {
+        "wrong": _old("claude", "weekly", wall, ["001-implementer", "002-implementer"],
+                      resumed_at=_iso(wall + 900)),
+        "resumed": _old("claude", "five_hour", resumed, ["003-implementer"],
+                        resumed_at=_iso(resumed + 120)),
+        "live": _old("claude", "five_hour", lived, ["004-implementer"], source="live",
+                     recovery=[{"what": "as written"}], extra="kept"),
+        "gone": _old("claude", "credits", gone, ["090-implementer"])}
+    text = "".join(json.dumps(p) + "\n" for p in periods.values())
+    UL.periods_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    UL.periods_path(cfg).write_text(text)
+    return periods, text
+
+
+def _kept(cfg):
+    return UL.periods_path(cfg).with_name("usage-limits.jsonl.before-rebuild")
+
+
+def _listed(periods):
+    return sorted(r["run"] for p in periods for r in p["cut_runs"])
+
+
+def test_the_rebuild_corrects_the_backend_and_keeps_the_old_file(tmp_path):
+    cfg = _cfg(tmp_path)
+    old, text = _unmarked(cfg)
+    events = len(EV.read_since(cfg, 0))
+    UL.tick(cfg, now=T0)
+    assert len(EV.read_since(cfg, 0)) == events
+    assert UL.periods_path(cfg).read_text().startswith(MARKER)
+    assert _kept(cfg).read_text() == text
+    periods = UL.read_periods(cfg)
+    wall, gone, resumed, live = periods                      # ordered by start
+    assert (wall["backend"], wall["kind"], wall["source"]) == ("cursor", "weekly", "backfill")
+    assert [r["run"] for r in wall["cut_runs"]] == ["001-implementer", "002-implementer"]
+    assert wall["until"] == wall["end"] == wall["reset_at"] == _iso(T0 - 35 * 86400 + 600)
+    assert wall["resumed_at"] is None                        # the backend changed
+    assert not [p for p in periods if p["kind"] == "weekly" and p["backend"] == "claude"]
+    assert gone == old["gone"] and live == old["live"]
+    assert resumed["resumed_at"] == resumed["end"] == old["resumed"]["resumed_at"]
+    assert resumed["recovery"][-1]["what"] == "work_resumed"
+    assert _listed(periods) == ["001-implementer", "002-implementer", "003-implementer",
+                                "004-implementer", "090-implementer"]
+    assert not _journal(cfg)
+
+
+def test_a_resume_after_until_leaves_the_rebuilt_end_at_until(tmp_path):
+    cfg = _cfg(tmp_path)
+    _campaign(cfg)
+    at = T0 - 86400
+    _failed_run(cfg, "001-implementer", OUT, at, "grok-4.7")
+    UL.periods_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    UL.periods_path(cfg).write_text(json.dumps(_old(
+        "cursor", "credits", at, ["001-implementer"], resumed_at=_iso(at + 40000))) + "\n")
+    UL.tick(cfg, now=T0)
+    [p] = UL.read_periods(cfg)
+    assert p["resumed_at"] == _iso(at + 40000) and p["end"] == p["until"]
+    assert p["until"] == _iso(at + PG.USAGE_PAUSE_S)
+
+
+def test_a_live_period_wins_its_id_over_a_rebuilt_one(tmp_path):
+    cfg = _cfg(tmp_path)
+    _campaign(cfg)
+    at = T0 - 86400
+    _failed_run(cfg, "002-implementer", OUT, at, "grok-4.7")
+    live = _old("cursor", "credits", at, ["001-implementer"], source="live")
+    UL.periods_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    UL.periods_path(cfg).write_text(json.dumps(live) + "\n")
+    UL.tick(cfg, now=T0)
+    assert UL.read_periods(cfg) == [live]
+
+
+def test_an_empty_old_file_gets_the_marker_and_a_kept_copy_is_not_overwritten(tmp_path):
+    cfg = _cfg(tmp_path)
+    UL.periods_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    UL.periods_path(cfg).write_text("")
+    _kept(cfg).write_text("the first copy")
+    UL.tick(cfg, now=T0)
+    assert UL.periods_path(cfg).read_text() == MARKER
+    assert _kept(cfg).read_text() == "the first copy"
+
+
+def test_the_rebuild_runs_once(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    _unmarked(cfg)
+    real, calls = UL._rebuild, []
+    monkeypatch.setattr(UL, "_rebuild", lambda *a: (calls.append(1), real(*a)))
+    threads = [threading.Thread(target=UL.tick, args=(cfg, T0)) for _ in range(4)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    after, events = UL.periods_path(cfg).read_bytes(), len(EV.read_since(cfg, 0))
+    _failed_run(cfg, "009-implementer", OUT, T0 - 100, "grok-4.7")
+    UL.tick(cfg, now=T0)
+    assert len(calls) == 1 and UL.periods_path(cfg).read_bytes() == after
+    assert len(EV.read_since(cfg, 0)) == events + 1          # the one just added
+
+
+@pytest.mark.parametrize("broken", ["copy", "compute", "write"])
+def test_a_failed_rebuild_leaves_the_file_and_is_tried_again(tmp_path, monkeypatch, broken):
+    from nightwright import export
+    cfg = _cfg(tmp_path)
+    _, text = _unmarked(cfg)
+    events = len(EV.read_since(cfg, 0))
+
+    def boom(*a, **kw):
+        raise OSError("disk full")
+    with monkeypatch.context() as m:
+        m.setattr(*{"copy": (UL.shutil, "copyfile"), "compute": (UL, "_old_waits"),
+                    "write": (export, "_atomic_write")}[broken], boom)
+        UL.tick(cfg, now=T0)
+    assert UL.periods_path(cfg).read_text() == text
+    assert len(EV.read_since(cfg, 0)) == events
+    [row] = Q.read_journal(cfg)
+    assert (row["kind"], row["where"]) == ("usage_limit_record_failed", "rebuild")
+    UL.tick(cfg, now=T0)
+    assert UL.periods_path(cfg).read_text().startswith(MARKER)
+    assert _kept(cfg).read_text() == text
+
+
+def test_a_cut_is_recorded_when_its_rebuild_fails_and_the_next_rebuild_keeps_it(
+        tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    _unmarked(cfg)
+
+    def boom(*a, **kw):
+        raise OSError("unreadable")
+    with monkeypatch.context() as m:
+        m.setattr(UL, "_old_waits", boom)
+        _cut(cfg, "010-implementer", OUT, backend="cursor")
+    [cut] = [p for p in UL.read_periods(cfg) if p["start"] == _iso(T0)]
+    assert cut["cut_runs"] == [{"campaign": CID, "run": "010-implementer"}]
+    assert _journal(cfg) == ["usage_limit_record_failed"]
+    UL.tick(cfg, now=T0 + 1)
+    assert UL.periods_path(cfg).read_text().startswith(MARKER)
+    assert UL.read_periods(cfg)[-1] == cut
 
 
 # ---- the map ----------------------------------------------------------------------------------

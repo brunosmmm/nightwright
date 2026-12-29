@@ -2,7 +2,7 @@
 id: SPEC-0878
 title: "An old Cursor usage limit is no longer recorded as a Claude one"
 short_title: "Old Cursor limit recorded as Claude"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -121,18 +121,18 @@ For the 2026-11-10 wall this gives one `cursor:weekly` period from 2026-11-10 to
 
 ## Acceptance criteria
 
-- [ ] AC1: A cut run with no recorded backend and a `grok-*`, `composer-*` or cursor-map model is recorded as
+- [x] AC1: A cut run with no recorded backend and a `grok-*`, `composer-*` or cursor-map model is recorded as
   `cursor`, also when its message says "resets"; one with `sonnet` or a `claude-*` model is `claude`, also
   when its message has Cursor's wording. This holds live and in the backfill.
-- [ ] AC2: A recorded backend wins over the model, and with no model or an unknown one the wording decides as
+- [x] AC2: A recorded backend wins over the model, and with no model or an unknown one the wording decides as
   before.
-- [ ] AC3: "It resets in 5 days" gives a `reset_at` 5 days after the cut, a backfilled period's `until` is that
+- [x] AC3: "It resets in 5 days" gives a `reset_at` 5 days after the cut, a backfilled period's `until` is that
   time, and `persona_gate.reset_at` still returns None for it.
-- [ ] AC4: A file without the marker, holding the wrong `claude:weekly` period, ends up with a `cursor:weekly`
+- [x] AC4: A file without the marker, holding the wrong `claude:weekly` period, ends up with a `cursor:weekly`
   period and no `claude` one for those runs; its old content is in `usage-limits.jsonl.before-rebuild`.
-- [ ] AC5: The rebuild leaves every live period as it was, lists no run in two periods, keeps a backfilled
+- [x] AC5: The rebuild leaves every live period as it was, lists no run in two periods, keeps a backfilled
   period whose events are gone, and keeps a `resumed_at` of an unchanged backend.
-- [ ] AC6: The rebuild runs once, emits no event, and a failed one leaves the file unchanged, is journalled,
+- [x] AC6: The rebuild runs once, emits no event, and a failed one leaves the file unchanged, is journalled,
   lets the cut being noted be recorded and is tried again.
 - [ ] (post-merge) The real record holds the 2026-11-10 wall as `cursor:weekly`. Check: after the runner has
   ticked on the merged code, read `usage-limits.jsonl` in the agentic data directory; it starts with the marker
@@ -152,6 +152,38 @@ For the 2026-11-10 wall this gives one `cursor:weekly` period from 2026-11-10 to
 - **Regression guard:** `tests/test_usage_limit_waits.py` and `tests/test_thrash_brakes.py` pass; the project's
   gates pass.
 
+### Test record (2026-12-29)
+
+`uv run pytest -q tests/test_usage_limits.py tests/test_usage_limit_waits.py tests/test_thrash_brakes.py`:
+232 passed. `python3 tools/test_tiers.py --check`: exit 0. The affected tests were left to gating.
+
+All tests named here are in `tests/test_usage_limits.py`.
+
+- AC1: `tests/test_usage_limits.py::test_the_backend_of_a_cut_run` (live and backfill),
+  `::test_a_cursor_map_that_fails_to_load_leaves_the_catalog`
+- AC2: `::test_the_backend_of_a_cut_run`, `::test_the_backfill_reads_a_missing_or_unreadable_run_record_as_empty`
+- AC3: `::test_a_reset_in_days_is_named_but_holds_no_pause`, `::test_a_named_time_comes_before_a_count_of_days`,
+  `::test_a_reset_in_days_ends_the_backfilled_period_and_is_kept_live`
+- AC4: `::test_the_rebuild_corrects_the_backend_and_keeps_the_old_file`
+- AC5: `::test_the_rebuild_corrects_the_backend_and_keeps_the_old_file`,
+  `::test_a_resume_after_until_leaves_the_rebuilt_end_at_until`, `::test_a_live_period_wins_its_id_over_a_rebuilt_one`
+- AC6: `::test_the_rebuild_runs_once`, `::test_a_failed_rebuild_leaves_the_file_and_is_tried_again`,
+  `::test_a_cut_is_recorded_when_its_rebuild_fails_and_the_next_rebuild_keeps_it`,
+  `::test_an_empty_old_file_gets_the_marker_and_a_kept_copy_is_not_overwritten`
+
+### As shipped
+
+As designed, with these details:
+
+- A recorded model id starting `grok-` or `composer-` is `cursor` also when neither the cursor map nor the
+  catalog lists it, as AC1 says.
+- The cursor map's ids include those of its `alias_map`. A project's own `.nw/cursor_map.yaml` is not read.
+- The count in "resets in N days" is read up to 999.
+- A rebuilt period that gets a `resumed_at` has its `recovery` computed up to that time.
+- The old file is copied through a `.part` file, so a failed copy is not taken for the kept one.
+- `test_the_first_queue_tick_writes_the_file_even_when_empty` now expects the marker line instead of an
+  empty file, because the Design puts that line in every file the new code writes.
+
 ## Rollout / migration
 
 The first tick on the merged code rebuilds the file. To go back, copy `usage-limits.jsonl.before-rebuild` over
@@ -164,10 +196,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

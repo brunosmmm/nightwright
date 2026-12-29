@@ -70,6 +70,8 @@ _RESET_EPOCH_RE = re.compile(r"limit reached\|(\d{10})\b", re.IGNORECASE)
 # what only the claude CLI says; "hit your usage limit" is Cursor's too
 _CLAUDE_LIMIT_RE = re.compile(r"claude|\bresets\b|\b(?:session|weekly|\d+[- ]hour) limit\b",
                               re.IGNORECASE)
+# "resets in 5 days" (Cursor); the provider rounds the count (SPEC-0878)
+_RESET_DAYS_RE = re.compile(r"\bresets in ([1-9]\d{0,2}) days?\b", re.IGNORECASE)
 RESET_MARGIN_S = 60                 # the account may open a moment after the time it names
 MAX_RESET_WAIT_S = 6 * 3600         # a reset further out (a weekly limit) is polled instead
 LIMIT_MESSAGE_MAX = 300             # the CLI's limit message is one short line, not a report
@@ -243,7 +245,7 @@ def reset_at(result, now=None) -> float | None:
 
 def named_reset(msg: str, now_e: float) -> float | None:
     """The reset time (epoch) a limit message names, None when it names none. A clock time is
-    the next one after `now_e` (less `RESET_MARGIN_S`)."""
+    the next one after `now_e` (less `RESET_MARGIN_S`); "in N days" counts from `now_e`."""
     epoch, clock = _RESET_EPOCH_RE.search(msg), _RESET_CLOCK_RE.search(msg)
     if epoch:
         at = float(epoch.group(1))
@@ -261,6 +263,8 @@ def named_reset(msg: str, now_e: float) -> float | None:
         at = day.timestamp()
         if at + RESET_MARGIN_S <= now_e:
             at = (day + dt.timedelta(days=1)).timestamp()
+    elif days := _RESET_DAYS_RE.search(msg):
+        at = now_e + int(days.group(1)) * 86400
     else:
         return None
     return at
