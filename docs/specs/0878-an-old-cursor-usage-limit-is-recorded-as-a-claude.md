@@ -2,9 +2,10 @@
 id: SPEC-0878
 title: "An old Cursor usage limit is no longer recorded as a Claude one"
 short_title: "Old Cursor limit recorded as Claude"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2185
 parent: SPEC-0865
 kind: feature
