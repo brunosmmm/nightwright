@@ -2,10 +2,11 @@
 id: SPEC-0971
 title: Top line says only 'update pending' instead of 'stale code'
 short_title: "Top line says 'update pending'"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2323
 parent: none
 ---
