@@ -2,10 +2,11 @@
 id: SPEC-0965
 title: Write and keep a story of what finished in a period
 short_title: "Stories of what finished in a period"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2261
 parent: none
 depends_on: [SPEC-0906, SPEC-0961]
