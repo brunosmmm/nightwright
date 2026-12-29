@@ -225,7 +225,7 @@ there yet when the user manager starts has the unit but no sampler until its nex
 
 ## Split remainders
 
-- Restart sampling on a box with neither cron nor lingering — a box whose user does not linger and that has no `crontab` command, refuses it or runs no cron daemon is still sampled again only from its next job; where only the daemon is missing, `nw workers check` does not say so. (needs: this)
+- IDEA-2347 — Restart sampling on a box with neither cron nor lingering — a box whose user does not linger and that has no `crontab` command, refuses it or runs no cron daemon is still sampled again only from its next job; where only the daemon is missing, `nw workers check` does not say so. (needs: this)
 
 ## Definition of done
 
