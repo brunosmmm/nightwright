@@ -783,12 +783,14 @@ def _review_findings(cfg, st: dict, overridden: bool = True) -> tuple[list, list
             raise
         from . import review_set as RS                # SPEC-0966: the declaration broke
         profile = RS.recorded_profile(st)
-    valid = {p: stored[p] for p in Q.reviewers_of(profile, st)
+    from . import review_set as RS
+    valid = {p: stored[p] for p in RS.judged(st, profile)
              if isinstance(stored.get(p), dict)}
     human_waived, attested = Q.human_overrides_of(st) if overridden else ((), ())
     tri = Q.triage_reviews(valid, profile, human_waived=human_waived, attested=attested)
     unmet = []
-    for v in valid.values():
+    skip = RS.advisory(profile)                                   # SPEC-0966
+    for v in (v for p, v in valid.items() if p not in skip):
         for e in v.get("ac_assessment") or []:
             if isinstance(e, dict) and e.get("met") is False and e.get("ac") \
                     and not e.get("post_merge") \

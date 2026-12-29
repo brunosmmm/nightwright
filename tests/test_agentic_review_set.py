@@ -283,5 +283,38 @@ def test_export_and_legacy_review_history_count_a_recorded_reviewer():
               {"type": "note", "seq": 4, "author": "queue", "text": "review score 0/80 fix"}]
     stats = CE._reviewer_stats(events)
     assert (stats["reviewer_findings"], stats["reviewer_blocking"]) == (1, 1)
+    rows = CE.finding_rows({"campaign": "C", "spec_id": "SPEC-1"}, events)
+    assert [(r["persona"], r["severity"]) for r in rows] == [(name, "must_fix")]
     assert CP.review_outcomes(events)[0]["must_fix"] == 1
     assert CP.review_outcomes(events[1:])[0]["must_fix"] == 0      # not recorded: not counted
+
+
+@pytest.mark.parametrize("order", [(CONF, BOARD), (BOARD, CONF)])
+def test_a_required_must_fix_raises_an_advisory_security_major(order):
+    found = {CONF: _v("pass", _f("must_fix")),
+             BOARD: _v("pass", _f("major", category="security"))}
+    tri = Q.triage_reviews({p: found[p] for p in order}, _profile(order, required=False))
+    assert [(f["severity"], f["security_block"]) for f in tri["blocking"]] == [("must_fix", True)]
+
+
+def test_an_added_conformance_reviewer_is_still_read_in_a_later_loop():
+    profile = _profile((BOARD,), required=False)
+    state = _state(1, review_set=_set([CONF, BOARD], [BOARD], loop=0))
+    assert PR.reviewers_of(profile, state) == [BOARD]
+    assert RS.judged(state, profile) == [CONF, BOARD]
+    state["review_set"]["dropped"] = [CONF]
+    assert RS.judged(state, profile) == [BOARD]
+    assert RS.judged(_state(review_set=_set([CONF], [BOARD])), profile) == [CONF]
+    assert RS.judged(_state(), profile) == [BOARD]
+
+
+def test_divergence_takes_the_advisory_set_in_force_at_each_finding():
+    def head(*advisory):
+        return {"type": "review.set", "personas": [CONF, BOARD], "advisory": list(advisory)}
+
+    def found(title):
+        return {"type": "finding", "persona": BOARD, "severity": "major", "title": title}
+
+    fix = {"type": "transition", "to": "IMPLEMENTING", "reason": "review_fix"}
+    events = [head(BOARD), found("advisory"), fix, head(), found("required"), fix]
+    assert [[f.title for f in r.findings] for r in DV.rounds(events)] == [[], ["required"]]

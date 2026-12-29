@@ -214,7 +214,7 @@ def acs_of(cfg, state) -> list:
         return []
 
 
-def input_doc(cfg, state, verdicts: dict, changed=None) -> dict:
+def input_doc(cfg, state, verdicts: dict, changed=None, skip=()) -> dict:
     """The collator's input (the `collator_input` prompt value, as JSON)."""
     items = []
     for f in inputs(verdicts):
@@ -225,15 +225,16 @@ def input_doc(cfg, state, verdicts: dict, changed=None) -> dict:
         items.append(g)
     changed = sorted(diff_files(cfg, state) if changed is None else changed)
     return {"loop": PK.loop_of(state), "acs": acs_of(cfg, state), "changed_files": changed,
-            "unmet_acs": unmet_acs(verdicts), "findings": items}
+            "unmet_acs": unmet_acs({p: v for p, v in verdicts.items() if p not in skip}),
+            "findings": items}
 
 
-def collator_values(cfg, state, verdicts: dict) -> dict:
+def collator_values(cfg, state, verdicts: dict, skip=()) -> dict:
     """The collator's prompt values: `collator_input` (JSON, with this loop's packet `ac_map`
     or null) and `packet_path`."""
     current = PK.current_ok(state)
     pkt = PK.load(cfg, state) if current else None
-    doc = {**input_doc(cfg, state, verdicts), "ac_map": (pkt or {}).get("ac_map")}
+    doc = {**input_doc(cfg, state, verdicts, skip=skip), "ac_map": (pkt or {}).get("ac_map")}
     packet = str(PK.path_of(cfg, state)) if current else "(no packet this loop)"
     return {"collator_input": json.dumps(doc, indent=2, ensure_ascii=False),
             "packet_path": packet}

@@ -143,10 +143,12 @@ def rounds(records) -> list[Round]:
     out: list[Round] = []
     findings: list[Finding] = []
     gate, env = None, False
-    reviewers, advisory = set(RS.names(records)), RS.advisory_names(records)
+    reviewers, advisory = set(RS.names(records)), RS.advisory_names(records[:cut])
     for rec in records[cut:]:
         t = rec.get("type")
-        if t == "finding":
+        if t == "review.set":                                          # SPEC-0966
+            advisory = RS.advisory_names([rec])
+        elif t == "finding":
             persona, severity = rec.get("persona"), rec.get("severity")
             # `_record_run` writes a reviewer's JSON as-is: only strings can be looked up
             if isinstance(persona, str) and isinstance(severity, str) \

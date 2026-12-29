@@ -2,6 +2,7 @@
 not end in `_reviewer`, and `board_reviewer`), run by the queue with scripted personas."""
 import io
 import json
+import re
 import shutil
 
 import pytest
@@ -11,11 +12,13 @@ from rich.text import Text
 from nightwright.agentic import artifacts as AR
 from nightwright.agentic import campaign_export as CE
 from nightwright.agentic import collator as CO
+from nightwright.agentic import cost_policy as CP
 from nightwright.agentic import divergence as DV
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import flow as FL
 from nightwright.agentic import history as H
 from nightwright.agentic import personas as PS
+from nightwright.agentic import profiles as PR
 from nightwright.agentic import queue as Q
 from nightwright.agentic import review_set as RS
 from nightwright.agentic import runproc as RP
@@ -28,7 +31,7 @@ from nightwright.tui import campaign_overview as CV
 from test_agentic_adopt import (adopt_journal, die, run_ends, start_impl, tick_until, until,  # noqa: F401
                                 world)
 from test_agentic_e2e import (_git, _git_env, _write, added, impl_done, make_cfg, make_repo,  # noqa: F401
-                              review, script)
+                              review, run_cli, script)
 from test_agentic_reviewers import PersonaRunner, drive
 
 pytestmark = pytest.mark.integration
@@ -332,6 +335,39 @@ def test_a_restart_adopts_the_open_declared_reviewer_run(world, monkeypatch, ext
         "board_reviewer") == 1
 
 
+def test_an_advisory_unmet_ac_does_not_reach_the_collator(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    declare(repo, extra="required: false\n")
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    cfg["agentic"]["lean"] = {"packet": True, "collator": True}
+    cid = added(cfg, monkeypatch)
+    minor = {"severity": "minor", "title": "a name", "detail": "d", "suggested_fix": "f",
+             "files": ["feature.txt"], "ac": "feature.txt exists"}
+    rec = {"id": f"{CONF}#0", "merged": [], "tie": "diff:feature.txt", "scope": "in",
+           "reason": "changed lines", "severity": "minor"}
+    seen, collate = [], CO.collate
+
+    def spy(*a, **kw):
+        seen.append(list(kw["unmet"]))
+        return collate(*a, **kw)
+
+    monkeypatch.setattr(CO, "collate", spy)
+    unmet = [{"ac": "only the board says so", "met": False, "evidence": "e"}]
+    runner = Recording({
+        "implementer": [impl_done()], BOARD: [board(ac_assessment=unmet)],
+        CONF: [review(findings=[minor])],
+        "review_marshal": [{"persona": "review_marshal", "verdict": {"ac_map": []},
+                            "cost_usd": 0.01}],
+        CO.NAME: [{"persona": CO.NAME, "verdict": {"collated": [rec]}, "cost_usd": 0.02}],
+        "review_triager": [{"persona": "review_triager", "verdict": {"sort": []},
+                            "cost_usd": 0.1}]})
+    drive(cfg, runner, ticks=30)
+    assert S.read_state(cfg, cid)["state"] == "MERGED"
+    assert seen == [[]]                                                                  # AC8
+    prompt = next(r.prompt for r in runner.requests if r.persona == CO.NAME)
+    assert "only the board says so" not in prompt
+
+
 def test_a_pending_collation_runs_after_the_drop(tmp_path, monkeypatch):
     repo = make_repo(tmp_path)
     declare(repo, extra="required: false\n")
@@ -388,6 +424,21 @@ def test_escalation_findings_include_a_declared_reviewer_even_once_broken(tmp_pa
     del st["review_set"]                     # nothing recorded to stand in: the error stays
     with pytest.raises(ValueError, match="unknown reviewer persona"):
         titles()
+
+
+def test_escalations_leave_out_advisory_unmet_acs_even_once_broken(tmp_path):
+    repo = make_repo(tmp_path)
+    declare(repo, extra="required: false\n")
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    st = _review_state(repo, "trace too thin")
+    st["review_set"]["advisory"] = [BOARD]
+    st["last_review"]["verdicts"][BOARD]["ac_assessment"] = [{"ac": "width", "met": False}]
+    assert ESC._review_findings(cfg, st)[1] == []                                        # AC8
+    (repo / ".nw" / "personas" / f"{BOARD}.yaml").unlink()
+    findings, unmet, _ = ESC._review_findings(cfg, st)
+    assert unmet == [] and [f["title"] for f in findings] == ["trace too thin"]
+    assert not Q.triage_reviews({BOARD: st["last_review"]["verdicts"][BOARD]},
+                                RS.recorded_profile(st))["blocking"]
 
 
 def test_loop_max_and_the_merge_preview_read_the_project_profile(tmp_path):
@@ -454,3 +505,52 @@ def test_the_views_list_the_review_set_and_group_a_declared_reviewer(tmp_path, m
         console.print(item)
     assert [sorted(r["persona"] for r in g) for g in groups[-1] if len(g) > 1] == \
         [sorted([CONF, BOARD])]
+
+
+@pytest.mark.parametrize("category", ["other", "security"])
+def test_advisory_findings_are_not_major_or_must_fix_in_the_score_history(
+        tmp_path, monkeypatch, category):
+    cfg, cid, _ = campaign(tmp_path, monkeypatch, extra="required: false\n")
+    found = [{"severity": sev, "title": f"a {sev}", "detail": "d", "suggested_fix": "f",
+              "files": ["feature.txt"], "ac": "feature.txt exists"}
+             for sev in ("major", "must_fix")]
+    first = board(verdict="fix", findings=found, fix_brief="b")
+    for f in first["verdict"]["findings"]:
+        f["category"] = category
+    runner = Recording({"implementer": [impl_done(), impl_done(content="again\n")],
+                        CONF: [review(), review()], BOARD: [first, board()]})
+    drive(cfg, runner)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "MERGED", st
+    outcome = ledger(cfg, cid, "review_outcome")[0]
+    counts = (1, 1) if category == "security" else (0, 0)          # security blocks count
+    assert (outcome["major"], outcome["must_fix"]) == counts                             # AC8
+    if category == "other":
+        assert outcome["outcome"] == "pass" and st["last_review"]["must_fix"] == 0
+        assert st["last_review"]["findings"] == 2                      # still listed
+
+
+def test_a_partial_profile_override_reserves_the_merged_budget(tmp_path):
+    repo = make_repo(tmp_path)
+    declare(repo, review_block=f"personas:\n  {BOARD}: {{model: opus}}\n")
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    profile = PR.resolve_profile(cfg, "balanced", project_root=str(repo))
+    merged = PR.persona_settings(profile, BOARD)
+    row = CP.reserve_rows({}, profile, CP.settings(cfg))[BOARD]
+    assert merged["model"] == "opus" and merged["max_budget_usd"] > 0
+    assert row["budget_usd"] == row["reserve_usd"] == merged["max_budget_usd"]           # AC3
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_the_cost_reserves_line_names_the_builtins_and_declared_reviewers(
+        tmp_path, monkeypatch, declared):
+    repo = make_repo(tmp_path)
+    if declared:
+        declare(repo)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    cid = added(cfg, monkeypatch)
+    res = run_cli(cfg, monkeypatch, ["queue", "cost-policy", "explain", cid])
+    assert res.exit_code == 0, res.output
+    line = res.output.split("reserves:")[1].split("reviews:")[0]
+    assert re.findall(r"([a-z_]+)\s+\$", line) == [                                        # AC10
+        "implementer", CONF, "adversarial_reviewer", *([BOARD] if declared else [])]

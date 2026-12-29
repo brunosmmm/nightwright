@@ -11,6 +11,7 @@ from click.testing import CliRunner
 import waits
 from test_agentic_e2e import (_git, added, impl_done, make_cfg, make_repo, review, script,
                               write_review)
+from test_agentic_declared_reviewers_queue_integration import declare
 from nightwright.agentic import cost_policy as CPOL
 from nightwright.agentic import decisions as DEC
 from nightwright.agentic import escalations as ESC
@@ -2005,3 +2006,18 @@ def test_a_park_with_a_triager_sort_waives_only_what_blocks():                  
     waived = {f["title"] for f in out["waived"]}
     assert "n0" in waived and not waived & {"n1", "n2"}      # `later` stays later
     assert json.dumps(st, sort_keys=True) == before
+
+
+def test_waiving_does_not_count_an_advisory_reviewers_major(waiver_world):
+    cfg, cid, worktree, spec_rel, _cap = waiver_world
+    st = S.read_state(cfg, cid)
+    declare(Path(st["repo"]["root"]), name="board_check", extra="required: false\n",
+            reviewers=(CONF, TEST, ADV, "board_check"), commit=False)
+    st["last_review"]["verdicts"]["board_check"] = _rv("pass", _f("major", "advice"))
+    S.write_state(cfg, cid, st)
+    _reviewed(cfg, cid)
+    res = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert res.exit_code == 0, res.output
+    outcome = S.read_ledger(cfg, cid, types=["review_outcome"])[-1]
+    assert (outcome["major"], outcome["must_fix"]) == (0, 0)
+    assert [f["title"] for f in S.read_state(cfg, cid)["last_review"]["advisory"]] == ["advice"]

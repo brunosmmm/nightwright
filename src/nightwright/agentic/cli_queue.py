@@ -3544,9 +3544,8 @@ def _attach_cost_policy(queue_group):
                 + f": spent ${r['spent_usd']:.2f} cap ${float(r['cap_usd'] or 0):.2f} base "
                 f"${float(r['base_cap_usd'] or 0):.2f} ceiling ${float(r['ceiling_usd'] or 0):.2f}",
                 highlight=False)
-            declared = sorted(set(r["reserves"]) - {"implementer", *RVS.names()})    # SPEC-0966
             used = [p for p in ("implementer", "conformance_reviewer", "adversarial_reviewer",
-                                *declared) if p in r["reserves"]]
+                                *r["declared_reviewers"]) if p in r["reserves"]]  # SPEC-0966
             console.print("  reserves: " + ", ".join(
                 f"{p} ${r['reserves'][p]['reserve_usd']:.2f}/{r['reserves'][p]['budget_usd']:.2f}"
                 f" (n={r['reserves'][p]['samples']})" for p in used), highlight=False)

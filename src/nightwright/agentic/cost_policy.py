@@ -242,12 +242,15 @@ def refresh(cfg, *, write: bool = True, now=None) -> dict:
 
 def reserve_rows(stats: dict | None, profile: dict, sett: dict) -> dict:
     """`{persona: {reserve_usd, budget_usd, samples, median_usd}}` for every persona of
-    `profile`: `clamp(median × multiplier, floor_usd, max_budget_usd)` over the newest `window`
+    `profile`, declared reviewers with their merged settings (SPEC-0966): `clamp(median × multiplier, floor_usd, max_budget_usd)` over the newest `window`
     runs of the persona's (persona, model), or `max_budget_usd` below `min_samples`."""
     r = sett["reserve"]
     runs = (stats or {}).get("runs") or {}
     out = {}
-    for persona, ps in ((profile or {}).get("personas") or {}).items():
+    personas = dict((profile or {}).get("personas") or {})
+    for name, d in ((profile or {}).get("declared_reviewers") or {}).items():
+        personas[name] = d.get("settings")        # a partial override alone would reserve 0
+    for persona, ps in personas.items():
         budget = float((ps or {}).get("max_budget_usd") or 0.0)
         costs = [c for c in runs.get(key(persona, (ps or {}).get("model")), [])
                  if _num(c, lambda v: v > 0)][-r["window"]:]
@@ -553,6 +556,7 @@ def explain(cfg, campaigns=(), *, at_seq=None) -> dict:
             "cap_usd": cost.get("cap_usd"), "base_cap_usd": base_cap(profile),
             "ceiling_usd": ceil,
             "reserves": rrows,
+            "declared_reviewers": list(profile.get("declared_reviewers") or {}),  # SPEC-0966
             "review_outcomes": review_outcomes(ledger)[-5:],
             "converging": conv, "converging_why": why,
             "next_step": step.kind if not blocked else f"park cost_cap ({step.persona})",

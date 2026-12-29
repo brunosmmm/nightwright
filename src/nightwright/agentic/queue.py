@@ -1235,7 +1235,7 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
                 # SPEC-0966: a required reporter's severity beats an advisory one's
                 new, had = p not in skip, any(x not in skip for x in m["personas"])
                 if (new and not had and not m.get("security_block")) or (
-                        (new == had or r.get("security_block"))
+                        (new or not had or r.get("security_block"))
                         and rank[r["severity"]] < rank[m["severity"]]):   # strictly higher wins
                     m.update(id=r["id"], severity=r["severity"], detail=r["detail"],
                              ac=r["ac"], category=r["category"])
@@ -1397,6 +1397,14 @@ def needs_triager(result: dict, profile: dict) -> bool:
     `review.triager` on, whenever nothing blocks (`hard`) and unsorted `minor`/`nit` findings
     survive, whatever the score."""
     return bool(triager_enabled(profile) and not result["hard"] and result["unsorted"])
+
+
+def _counted(findings, profile) -> list:
+    """SPEC-0966: the triaged findings whose `major` / `must_fix` count in `review_outcome` and
+    `last_review`: not those only advisory reviewers reported (security blocks count)."""
+    skip = RS.advisory(profile)
+    return [f for f in findings
+            if f.get("security_block") or not set(f["personas"]) <= skip]
 
 
 def decide_reviews(state: dict, profile: dict, valid: dict, failed=(), waived=(),
@@ -3767,7 +3775,8 @@ def _prepare_run(ctx: _Ctx, state: dict, persona: str, step: Step | None = None)
     if persona == "review_triager":     # its input carries the verdicts already (SPEC-0206)
         previous, extra = [], {"triage_input": _triage_input(state, profile)}
     elif persona == CO.NAME:            # SPEC-0555: its input carries the verdicts
-        previous, extra = [], CO.collator_values(cfg, state, _valid_verdicts(state, profile))
+        previous, extra = [], CO.collator_values(
+            cfg, state, _valid_verdicts(state, profile), skip=RS.advisory(profile))
     elif persona == "spec_writer":
         previous, extra = [], _prepare_spec_write(ctx, state)
     elif persona == "spec_reviewer":    # SPEC-0214: the campaign's own invariant and context
@@ -7396,9 +7405,10 @@ def _route_reviews(ctx, state, profile, counters, row, events, finish):
             lr["triage"] = "skipped"
             events.append(("note", {"text": "triager skipped: cost cap", "author": "queue"}))
         surviving = tri["blocking"] + tri["advisory"]
+        counted = _counted(surviving, profile)
         lr.update(
             verdict=tri["outcome"], score=tri["score"], findings=len(surviving),
-            must_fix=sum(1 for f in surviving if f["severity"] == "must_fix"),
+            must_fix=sum(1 for f in counted if f["severity"] == "must_fix"),
             waived=lr.get("waived") or [], advisory=tri["advisory"], loop=counters["loops"])
         lr["later"] = _later_findings(tri, profile)
         if not lr["later"]:
@@ -7407,8 +7417,8 @@ def _route_reviews(ctx, state, profile, counters, row, events, finish):
         events.append(("review_outcome", {                  # SPEC-0422: the score history
             "loop": counters["loops"], "score": tri["score"], "pass_score": c["pass_score"],
             "outcome": tri["outcome"],
-            "major": sum(1 for f in surviving if f["severity"] == "major"),
-            "must_fix": sum(1 for f in surviving if f["severity"] == "must_fix"),
+            "major": sum(1 for f in counted if f["severity"] == "major"),
+            "must_fix": sum(1 for f in counted if f["severity"] == "must_fix"),
             **({"demoted": len(tri.get("basis_demoted") or []),
                 "outside_delta": len(tri.get("basis_outside_delta") or [])}
                if PK.on(state) else {}),
@@ -10453,7 +10463,9 @@ def _collation_done(ctx, state, profile, valid, verdict, run_id, events) -> None
     items = CO.inputs(valid)
     changed = CO.diff_files(cfg, state)
     records, stats = CO.collate(
-        verdict, items, changed=changed, unmet=CO.unmet_acs(valid),
+        verdict, items, changed=changed,
+        unmet=CO.unmet_acs({p: v for p, v in valid.items()     # SPEC-0966
+                            if p not in RS.advisory(profile)}),
         ac_ids={a["id"] for a in CO.acs_of(cfg, state)},
         worktree=(state.get("repo") or {}).get("worktree"))
     CO.write(cfg, state, CO.document(state, loop, "done", records, items, stats=stats,
@@ -15515,7 +15527,8 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots, landed) -> dict:
             surviving = tri["blocking"] + tri["advisory"]
             lr["advisory"] = tri["advisory"]
             lr["findings"] = len(surviving)
-            lr["must_fix"] = sum(1 for f in surviving if f["severity"] == "must_fix")
+            counted = _counted(surviving, profile)
+            lr["must_fix"] = sum(1 for f in counted if f["severity"] == "must_fix")
             lr["verdict"] = "pass"
             loop_n = int((st.get("counters") or {}).get("loops") or 0)
             pass_score = review_params(profile)[0]
@@ -15537,7 +15550,7 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots, landed) -> dict:
             plan["extra_events"] = [
                 ("review_outcome", {"loop": loop_n, "score": pre_score, "pass_score": pass_score,
                                     "outcome": "pass", "must_fix": lr["must_fix"],
-                                    "major": sum(1 for f in surviving
+                                    "major": sum(1 for f in counted
                                                  if f["severity"] == "major")}),
                 ("note", {"text": _WAIVER_LEDGER_NOTE, "author": "queue"}),
                 *deep_events,

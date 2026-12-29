@@ -30,8 +30,10 @@ def advisory(profile) -> set:
 
 
 def advisory_names(events) -> set:
-    """`advisory`, as the `review.set` events of a ledger recorded it."""
-    return {p for e in events if e.get("type") == "review.set" for p in e.get("advisory") or []}
+    """`advisory`, as the last `review.set` event of `events` recorded it: the set in force for
+    what the ledger records next."""
+    last = next((e for e in reversed(list(events)) if e.get("type") == "review.set"), {})
+    return set(last.get("advisory") or [])
 
 
 def _loop(state) -> int:
@@ -59,8 +61,22 @@ def recorded_profile(state) -> dict:
     """What `reviewers_of` needs of a profile that no longer resolves, from the recorded set."""
     listed = list((state.get("review_set") or {}).get("listed") or [])
     declared = set(state.get("reviewer_names") or [])
+    skip = set((state.get("review_set") or {}).get("advisory") or [])
     return {"reviewers": listed, "personas": {},
-            "declared_reviewers": {n: {} for n in listed if n in declared}}
+            "declared_reviewers": {n: {"required": n not in skip}
+                                   for n in listed if n in declared}}
+
+
+def judged(state, profile) -> list:
+    """The reviewers whose stored verdicts are read back: `reviewers_of`, plus those of the last
+    recorded set once the loop moved on (an added conformance reviewer is not listed)."""
+    from .profiles import reviewers_of
+    out = reviewers_of(profile, state)
+    rs = (state or {}).get("review_set")
+    if current(state, profile) is not None or not isinstance(rs, dict):
+        return out
+    gone = set(rs.get("dropped") or [])
+    return [p for p in rs.get("personas") or [] if p not in out and p not in gone] + out
 
 
 def dropped(state) -> list:
@@ -130,8 +146,10 @@ def ensure(cfg, state, profile) -> None:
     if not declared or current(state, profile) is not None:
         return
     personas, left_out, note = select(state, profile)
+    skip = advisory(profile)
     rs = {"loop": _loop(state), "listed": list(profile.get("reviewers") or []),
-          "personas": personas, "left_out": left_out, "dropped": [], "note": note}
+          "personas": personas, "left_out": left_out, "dropped": [], "note": note,
+          "advisory": [p for p in personas if p in skip]}
     cid = state["id"]
     with store.item_lock(cfg, cid):
         on_disk = store.read_state(cfg, cid)
@@ -141,10 +159,9 @@ def ensure(cfg, state, profile) -> None:
         seen += [p for p in personas if p in declared and p not in seen]
         for doc in (on_disk, state):
             doc["review_set"], doc["reviewer_names"] = rs, seen
-        skip = advisory(profile)
         store.append_event(cfg, cid, "review.set", {
             "loop": rs["loop"], "personas": personas, "left_out": left_out,
-            "advisory": [p for p in personas if p in skip], "note": note})
+            "advisory": rs["advisory"], "note": note})
         store.write_state(cfg, cid, on_disk)
 
 

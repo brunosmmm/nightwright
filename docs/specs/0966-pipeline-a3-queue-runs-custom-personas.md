@@ -249,7 +249,8 @@ Below, `S` is `test_agentic_review_set.py`, `Q` is
 - AC3: S::test_persona_settings_of_a_declared_reviewer,
   Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them,
   S::test_export_and_legacy_review_history_count_a_recorded_reviewer,
-  Q::test_loop_max_and_the_merge_preview_read_the_project_profile
+  Q::test_loop_max_and_the_merge_preview_read_the_project_profile,
+  Q::test_a_partial_profile_override_reserves_the_merged_budget
 - AC4: Q::test_a_finding_of_a_required_reviewer_routes_and_counts,
   Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them
 - AC5: Q::test_a_restart_adopts_the_open_declared_reviewer_run
@@ -274,13 +275,21 @@ Below, `S` is `test_agentic_review_set.py`, `Q` is
   S::test_an_advisory_security_major_shared_with_a_lesser_required_finding_blocks,
   Q::test_a_pending_triage_runs_after_the_drop,
   Q::test_a_pending_collation_runs_after_the_drop,
-  Q::test_a_restart_adopts_the_open_declared_reviewer_run
+  Q::test_a_restart_adopts_the_open_declared_reviewer_run,
+  Q::test_advisory_findings_are_not_major_or_must_fix_in_the_score_history,
+  `test_advisory_waiver.py::test_waiving_does_not_count_an_advisory_reviewers_major`,
+  Q::test_an_advisory_unmet_ac_does_not_reach_the_collator,
+  Q::test_escalations_leave_out_advisory_unmet_acs_even_once_broken,
+  S::test_a_required_must_fix_raises_an_advisory_security_major,
+  S::test_divergence_takes_the_advisory_set_in_force_at_each_finding,
+  S::test_an_added_conformance_reviewer_is_still_read_in_a_later_loop (also AC7)
 - AC9: Q::test_a_broken_declaration_parks_and_resumes,
   Q::test_a_load_failure_keeps_the_sibling_verdicts,
   Q::test_a_load_failure_of_the_only_reviewer_parks_config_invalid,
   Q::test_a_profile_gone_at_harvest_keeps_the_verdicts,
   Q::test_escalation_findings_include_a_declared_reviewer_even_once_broken
-- AC10: Q::test_a_campaign_without_declared_reviewers_records_no_set
+- AC10: Q::test_a_campaign_without_declared_reviewers_records_no_set,
+  Q::test_the_cost_reserves_line_names_the_builtins_and_declared_reviewers
 - AC11: D::test_check_no_longer_says_declared_reviewers_are_not_run
 
 ### As shipped (2026-12-29)
@@ -300,6 +309,16 @@ As designed, with these details:
   and adds the campaign's `reviewer_names` and the names of its `review.set` events.
 - `history.py`, `escalations.py` and the merge preview now pass the project root. The slot-count
   lookups (`slots_for` and the config check) still do not; they read no reviewers.
+- The `major` and `must_fix` counts of `review_outcome` and `last_review` leave out findings that
+  only advisory reviewers reported, security blocks excepted. The findings stay listed.
+- An advisory reviewer's unmet ACs reach neither the collator nor an escalation. `review_set`
+  also stores the set's advisory names, so this holds when the declaration no longer resolves.
+  Divergence reads the advisory names of the `review.set` event in force at each finding.
+- Escalations and the dashboard's code review still read a conformance reviewer that was added to
+  the set, after the loop counter has moved on.
+- `queue cost-policy explain` reserves the merged budget of a declared reviewer, and its
+  `reserves` line names the implementer, the two builtin reviewers it named before and the
+  profile's declared reviewers. Each campaign row carries `declared_reviewers`.
 
 ## Rollout / migration
 
