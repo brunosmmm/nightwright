@@ -52,7 +52,8 @@ green runs took 275 to 341 s, mostly near 300 s, for about 2,690 passed tests, u
   in `test_dashboard_page_logic.py`, `test_pi_exec_js.py`, `test_redmain_area.py` and
   `test_guard_registry.py` are among the slowest, each slow case taking about 27 to 57 s. One
   `select()` call took 29 s on the laptop under cProfile: about 9 s in `_tree_roots`, which passes
-  over every node of every module four times, and about 11 s in `ast.walk`.
+  over every node of every module four times, and about 11 s in `ast.walk`. The 29 s is under
+  cProfile; time without a profiler was not measured.
 - The rest is spread over many agentic queue tests of 1 to 3 s each.
 
 ### 120 s is not reachable by this change
@@ -79,9 +80,10 @@ CPU-seconds or less, which the selector speed-up alone does not do.
 ## Decision
 
 The integration command gets `--maxschedchunk=1`, and the selector's tree scan is made faster
-without changing what it selects. The new target is 240 s for the close gate on 20 cpus: about 20%
-under today's 300 s. The close gate has 19 workers, against 15 in the 261 s run, and the margin
-allows for the other suites' load and for the suite growing.
+without changing what it selects. The new target is 270 s for the close gate on 20 cpus:
+10% under today's 300 s and below the fastest recent green run (275 s). Scaling the single 261 s run
+by the close gate's load (300 / 322) gives about 243 s; the margin covers that run being one sample,
+the other suites' load and the suite growing.
 
 `--maxschedchunk=1` is chosen over `--dist worksteal`: both removed most of the spread loss in one
 run each, but work stealing put a whole module on one worker and broke its 20 s budget. Its extra
@@ -97,8 +99,8 @@ CPU (about 7% over the default in one run) is accepted.
   - `_tree_roots` first returns an empty set for a module that holds no call that can scan a tree
     (`glob`, `rglob`, `iterdir`, `walk`, `scandir`, `listdir`), and its fixed-point passes run only
     over the binding nodes (`Assign`, `For`, `comprehension`), collected once, in the same order.
-  - `Index.__init__` keeps one traversal per module; it may use a cheaper traversal than
-    `ast.walk` if it yields the same nodes in the same order.
+  - `Index.__init__` keeps one traversal per module; it replaces `ast.walk` with a cheaper
+    traversal that yields the same nodes in the same order.
   - `select`, `import_graph`, `Index` and the command line keep their signatures and results.
     No cache on disk and no cache shared between processes.
 - **Same results:** before and after, on the same tree, compare for every module the forward
@@ -120,16 +122,16 @@ CPU (about 7% over the default in one run) is accepted.
 - [ ] The `pytest-integration` gate and the `integration` cadence job run the same command, which
       contains `--maxschedchunk=1`; their `retry_cmd`, resources and timeouts are unchanged.
 - [ ] One `affected_tests.select(<repo>, ["src/nightwright/agentic/cli_workers.py"])` call takes at
-      most 70% of the time it took before the change (median of three, same machine and tree, no
+      most 80% of the time it took before the change (median of three, same machine and tree, no
       profiler).
 - [ ] For every module of the tree, the old and new tool give equal forward imports,
       `tree_roots`, `guard`, `consts` and `pathparts`.
 - [ ] No test is removed, skipped, deselected or moved to another tier, and no test's assertion,
       time budget or timeout is loosened.
-- [ ] (post-merge) The `integration` close gate takes at most 240 s on 20 cpus. Check: in
+- [ ] (post-merge) The `integration` close gate takes at most 270 s on 20 cpus. Check: in
       `~/.local/share/nightwright/agentic/campaigns/*/gates/*-pytest-integration.json`, take the
       first three green runs with `resources.request.cpus` 20 whose `cmd` contains
-      `--maxschedchunk=1`, and compare the median `duration_s` with 240. For a run with more than
+      `--maxschedchunk=1`, and compare the median `duration_s` with 270. For a run with more than
       2,900 passed tests, first multiply its `duration_s` by 2,700 and divide by its passed count.
       Fewer than three such runs means not happened yet.
 
