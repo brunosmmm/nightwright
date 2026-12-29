@@ -78,6 +78,12 @@ def _cfg(tmp_path):
     }, org
 
 
+async def _startup_loaded(pilot, app):
+    """Wait for the reload that on_mount schedules (SPEC-0879)."""
+    assert await pilot_until(
+        pilot, lambda: app._org_signature is not None and not app._reload_in_flight)
+
+
 # --- org_files_mtime_signature (no Textual) ---------------------------------------------
 
 def test_signature_stable_when_nothing_changes(tmp_path):
@@ -161,7 +167,7 @@ def test_poll_picks_up_external_new_idea_without_keypress(tmp_path, monkeypatch)
     async def drive():
         app = IdeaDesk(cfg)
         async with app.run_test(size=(100, 30)) as pilot:
-            await pilot.pause()
+            await _startup_loaded(pilot, app)
             assert not any(r.id == "IDEA-003" for r, _t in app._pairs)
 
             CliRunner().invoke(cli, ["idea", "added externally while desk is open"])
@@ -184,7 +190,7 @@ def test_poll_is_a_noop_when_nothing_changed(tmp_path, monkeypatch):
     async def drive():
         app = IdeaDesk(cfg)
         async with app.run_test(size=(100, 30)) as pilot:
-            await pilot.pause()
+            await _startup_loaded(pilot, app)
             app.set_hint("")
             await app._check_external_changes()
             await pilot.pause()
@@ -239,7 +245,7 @@ def test_poll_reload_does_not_block_the_event_loop(tmp_path, monkeypatch):
     async def drive():
         app = IdeaDesk(cfg)
         async with app.run_test(size=(100, 30)) as pilot:
-            await pilot.pause()
+            await _startup_loaded(pilot, app)
             CliRunner().invoke(cli, ["idea", "added while a slow reload runs"])
             monkeypatch.setattr(M, "load_board", slow_load_rows)
 
@@ -276,7 +282,7 @@ def test_concurrent_poll_ticks_only_run_one_reload(tmp_path, monkeypatch):
     async def drive():
         app = IdeaDesk(cfg)
         async with app.run_test(size=(100, 30)) as pilot:
-            await pilot.pause()
+            await _startup_loaded(pilot, app)
             CliRunner().invoke(cli, ["idea", "second external change"])
             monkeypatch.setattr(M, "load_board", counting_load_rows)
 
@@ -306,7 +312,7 @@ def test_manual_reload_does_not_block_the_event_loop(tmp_path, monkeypatch):
     async def drive():
         app = IdeaDesk(cfg)
         async with app.run_test(size=(100, 30)) as pilot:
-            await pilot.pause()
+            await _startup_loaded(pilot, app)
             monkeypatch.setattr(M, "load_board", slow_load_rows)
 
             task = asyncio.create_task(app._reload_async())
@@ -340,7 +346,42 @@ def test_overlapping_reload_async_coalesces(tmp_path, monkeypatch):
     async def drive():
         app = IdeaDesk(cfg)
         async with app.run_test(size=(100, 30)) as pilot:
-            await pilot.pause()
+            await _startup_loaded(pilot, app)
+            monkeypatch.setattr(M, "load_board", counting_load_rows)
+
+            t1 = asyncio.create_task(app._reload_async())
+            await asyncio.sleep(0.01)
+            t2 = asyncio.create_task(app._reload_async())
+            await t1
+            await t2
+            assert len(calls) == 1
+
+    asyncio.run(drive())
+
+
+def test_overlapping_reload_async_waits_out_a_slow_startup_load(tmp_path, monkeypatch):
+    """SPEC-0879: a startup reload slower than one pause must not swallow the test's own calls."""
+    from nightwright import ideas_board as M  # SPEC-0495: the board load is the reparse
+    from nightwright.tui.app import IdeaDesk
+
+    cfg = _seed(tmp_path, monkeypatch)
+    real_load_rows = M.load_board
+    calls = []
+
+    def slow_startup_load_rows(*args, **kwargs):
+        time.sleep(0.5)     # only makes the startup slow; no assertion depends on its length
+        return real_load_rows(*args, **kwargs)
+
+    def counting_load_rows(*args, **kwargs):
+        calls.append(1)
+        time.sleep(0.1)
+        return real_load_rows(*args, **kwargs)
+
+    async def drive():
+        monkeypatch.setattr(M, "load_board", slow_startup_load_rows)
+        app = IdeaDesk(cfg)
+        async with app.run_test(size=(100, 30)) as pilot:
+            await _startup_loaded(pilot, app)
             monkeypatch.setattr(M, "load_board", counting_load_rows)
 
             t1 = asyncio.create_task(app._reload_async())

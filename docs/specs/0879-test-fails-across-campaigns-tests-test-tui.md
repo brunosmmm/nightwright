@@ -2,7 +2,7 @@
 id: SPEC-0879
 title: The terminal app's reload and poll tests wait for the startup reload before they act
 short_title: "Fix the flaky TUI reload and poll tests"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -100,7 +100,7 @@ fixes the test for it. The expected counts stay `== 1`; they are not relaxed.
 
 ## Acceptance criteria
 
-- [ ] `test_overlapping_reload_async_coalesces`,
+- [x] `test_overlapping_reload_async_coalesces`,
       `test_manual_reload_does_not_block_the_event_loop`,
       `test_concurrent_poll_ticks_only_run_one_reload`,
       `test_poll_reload_does_not_block_the_event_loop`,
@@ -108,12 +108,12 @@ fixes the test for it. The expected counts stay `== 1`; they are not relaxed.
       `test_poll_is_a_noop_when_nothing_changed` each wait through `_startup_loaded` in place of their
       single post-mount pause, before they patch the load, change the org files, set the hint or
       start a reload or poll.
-- [ ] `test_overlapping_reload_async_waits_out_a_slow_startup_load` exists, delays the startup load,
+- [x] `test_overlapping_reload_async_waits_out_a_slow_startup_load` exists, delays the startup load,
       and asserts that two overlapping reloads call the load exactly once.
-- [ ] The new test fails with `0 == 1` when its `_startup_loaded` call is replaced by
+- [x] The new test fails with `0 == 1` when its `_startup_loaded` call is replaced by
       `await pilot.pause()`, and passes with the call in place.
-- [ ] No assertion of the existing tests is removed or weakened.
-- [ ] No file under `src/` changes.
+- [x] No assertion of the existing tests is removed or weakened.
+- [x] No file under `src/` changes.
 
 ## Test plan
 
@@ -126,6 +126,24 @@ fixes the test for it. The expected counts stay `== 1`; they are not relaxed.
 - **Regression guard:** the other tests of `tests/test_tui_resilience.py` still pass; the project's
   gates pass.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_tui_resilience.py`: 12 passed.
+- `python3 tools/test_tiers.py --check`: exit 0; the module keeps its one `tui` marker.
+- Manual: with the new test's `_startup_loaded` call replaced by `await pilot.pause()`,
+  `uv run pytest -q tests/test_tui_resilience.py -k slow_startup` failed with `assert 0 == 1`; with
+  the call restored it passed (1 passed).
+- Extra, temporary and not committed: with the startup load of every test that calls
+  `_startup_loaded` delayed by 0.8 s, the module passed (12 passed).
+- AC1: the six tests named in the criterion, in `tests/test_tui_resilience.py`, each call
+  `_startup_loaded`.
+- AC2, AC3:
+  `tests/test_tui_resilience.py::test_overlapping_reload_async_waits_out_a_slow_startup_load`
+  (and the manual check above).
+- AC4, AC5: by the diff: the only test lines removed are the six single pauses, and nothing under
+  `src/` changed.
+- The affected tests and the no-regressions check were left to gating.
+
 ## Rollout / migration
 
 None: the change is to tests only.
@@ -136,11 +154,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
