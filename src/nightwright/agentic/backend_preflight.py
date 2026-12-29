@@ -31,6 +31,7 @@ _ENV_FAULT_RE = re.compile(
     r"node not found on PATH|pi_exec\.mjs missing(?: at \S+)?|"
     r"sign in to [a-z0-9_-]+ again|model [a-z0-9_-]+/\S+ refused by the account|"
     r"anthropic in Pi needs an API key")
+_PI_ONLY_RE = re.compile(r"sign in to |model [a-z0-9_-]+/|anthropic in Pi ")   # SPEC-0891
 _VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+-]*$")
 _NOTED: set = set()
 _NOTED_LOCK = threading.Lock()
@@ -331,7 +332,10 @@ def env_fault(result) -> str | None:
     if result is None or not getattr(result, "is_error", False) \
             or getattr(result, "interrupted", False):
         return None
-    return env_fault_text(getattr(result, "result_text", "") or "")
+    fault = env_fault_text(getattr(result, "result_text", "") or "")
+    if fault and _PI_ONLY_RE.match(fault) and getattr(result, "backend", None) not in (None, "pi"):
+        return None                             # another backend's text is not a Pi fault
+    return fault
 
 
 def fault_kind(error: str) -> str:
@@ -376,11 +380,13 @@ def _question(kind: str, error: str, cfg) -> tuple[str, list, list]:
     return q, opts, facts
 
 
-def note_fault(cfg, kind: str, error: str, *, where: str = "tick") -> dict | None:
+def note_fault(cfg, kind: str, error: str, *, where: str = "tick",
+               local: bool = True) -> dict | None:
     """Journal the fault once per process and file one escalation while none is open for
-    `kind`. Returns the new escalation record, else None. Never raises."""
+    `kind`. Returns the new escalation record, else None. Never raises.
+    `local=False` (a worker's run): its sign-in says nothing about this host's (SPEC-0891)."""
     key = (kind, error)
-    if kind == "pi" and where == "run":
+    if kind == "pi" and where == "run" and local:
         from . import pi_ask
         pi_ask.remember(error)
     with _NOTED_LOCK:

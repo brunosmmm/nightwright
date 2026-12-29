@@ -489,6 +489,7 @@ class Gate:
         from . import backend_preflight as BP
         from . import pi_map as PM
         checks: list[tuple[str, list[str]]] = []
+        known: dict[str, str] = {}      # SPEC-0891: persona -> its refused model / dead sign-in
         if personas:
             for persona in personas:
                 try:
@@ -498,10 +499,10 @@ class Gate:
                 if kind in ("cursor", "pi"):
                     checks.append((kind, list(providers or ())))
                 if kind == "pi":             # SPEC-0891: a known refused model holds the step
-                    known = BP.cached_model_fault(self.cfg, state, persona)
-                    if known:
-                        BP.note_fault(self.cfg, "pi", known, where="gate")
-                        return known
+                    hit = BP.cached_model_fault(self.cfg, state, persona)
+                    if hit:
+                        BP.note_fault(self.cfg, "pi", hit, where="gate")
+                        known[persona] = hit
         else:
             try:
                 from .runner import resolve_runner
@@ -519,7 +520,7 @@ class Gate:
                         checks.append((kind, providers))
                 except (ValueError, OSError):      # e.g. an unknown model set
                     return None
-        fault = None
+        fault = next(iter(known.values()), None)    # a worker may still take the step
         for kind, providers in checks:
             key = (kind, tuple(providers or ()))
             if key not in self._backend:
@@ -545,7 +546,8 @@ class Gate:
                         except (ValueError, OSError):
                             continue
                         key = (pk, tuple(providers or ()))
-                        if pk in ("cursor", "pi") and self._backend.get(key) is not None:
+                        if persona in known or (
+                                pk in ("cursor", "pi") and self._backend.get(key) is not None):
                             failing.append(persona)
                     if failing:
                         staged: dict = {}

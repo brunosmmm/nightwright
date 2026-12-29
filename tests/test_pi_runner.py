@@ -780,8 +780,12 @@ def test_provider_billing_and_usage_reach_the_run_record(tmp_path, sent):      #
                                         duration_s=1.0, **parsed), "2026-01-01T00:00:00Z")
     rec = json.loads((req.run_dir / "run.json").read_text())
     assert {k: rec[k] for k in R.PI_KEYS} == sent
-    claude = R.parse_result(json.dumps({k: v for k, v in line.items() if k not in sent}), {},
-                            exit_code=0)
-    R.write_run_record(req, R.RunResult(exit_code=0, timed_out=False, interrupted=False,
-                                        duration_s=1.0, **claude), "2026-01-01T00:00:00Z")
+    killed = R.RunResult(exit_code=-9, timed_out=True, interrupted=False, duration_s=1.0,
+                         is_error=True, cost_usd=None)          # no result line at all
+    R.write_run_record(req, killed, "2026-01-01T00:00:00Z")
+    rec = json.loads((req.run_dir / "run.json").read_text())
+    assert {k: rec[k] for k in R.PI_KEYS} == {"provider": "openai", "billing": None,
+                                              "plan": None, "plan_usage": None}
+    R.write_run_record(_req(tmp_path, pi_provider=None, pi_id=None), killed,
+                       "2026-01-01T00:00:00Z")                          # another backend
     assert not set(R.PI_KEYS) & set(json.loads((req.run_dir / "run.json").read_text()))

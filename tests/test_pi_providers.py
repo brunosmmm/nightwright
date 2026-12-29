@@ -2,11 +2,13 @@
 import json
 import os
 import subprocess
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from nightwright import org_write as OW
 from nightwright.agentic import backend_preflight as BP
 from nightwright.agentic import pi_ask, pi_consent
 from nightwright.agentic import personas as PS
@@ -20,6 +22,7 @@ from nightwright.agentic.persona_gate import Gate
 from nightwright.agentic.profiles import resolve_profile
 from test_agentic_e2e import added, make_cfg, make_repo, run_cli, script
 from test_agentic_personas import _cfg, _project_cfg, _state
+from waits import WAIT_S
 
 pytestmark = pytest.mark.fast
 
@@ -112,12 +115,15 @@ def test_a_bad_consent_shape_is_a_config_error(raw):
 
 
 def test_the_backstop_refuses_at_every_launch(tmp_path, monkeypatch):
+    looked = []                         # dispatch past the backstop looks for a worker
+    monkeypatch.setattr(RPS, "persona_workers", lambda *a: looked.append(a) or [])
     cfg = _cfg(tmp_path)
     rd = tmp_path / "runs" / "001"
     rd.mkdir(parents=True)
 
     def req(provider, project):
-        return SimpleNamespace(pi_provider=provider, pi_id="m", project=project, run_dir=rd)
+        return SimpleNamespace(pi_provider=provider, pi_id="m", project=project, run_dir=rd,
+                               persona="implementer")
 
     assert pi_consent.refusal(cfg, req("anthropic", None)) is None
     assert "no known project" in pi_consent.refusal(cfg, req("openai", None))
@@ -127,8 +133,11 @@ def test_the_backstop_refuses_at_every_launch(tmp_path, monkeypatch):
                              R.PiRunner())
     assert isinstance(held, R.PreflightHeldRunner) and "not permitted" in held.error
     assert RPS.dispatch(cfg, {"id": "c"}, "implement", req("openai", "Meta-Tools")) is None
+    assert looked == []
     cfg["agentic"]["pi_consent"] = OK
     assert pi_consent.refusal(cfg, req("openai", "Meta-Tools")) is None
+    assert RPS.dispatch(cfg, {"id": "c"}, "implement", req("openai", "Meta-Tools")) is None
+    assert len(looked) == 1
 
 
 def test_no_gate_holds_an_item_for_an_unpermitted_provider(tmp_path, monkeypatch):
@@ -216,6 +225,17 @@ def test_spec_review_uses_the_live_items_pinned_set(tmp_path, monkeypatch):
                               "created_at": "2026-01-01T00:00:00Z"})
     _review(cfg, spec)
     assert seen[-1][1].model == "openai/gpt-6.2-sol"
+    job = tmp_path / "job"                              # the queue's review job
+    job.mkdir()
+    (job / "claimed.json").write_text(json.dumps({
+        "schema": RJOB.SCHEMA, "kind": next(iter(RJOB.KINDS)), "spec_path": str(spec),
+        "spec_id": "SPEC-0001"}))
+    before = len(seen)
+    RJOB.run_job(cfg, job)
+    assert len(seen) == before + 1 and seen[-1][1].model == "openai/gpt-6.2-sol"
+    S.write_state(cfg, "c1", {**S.read_state(cfg, "c1"), "state": "ABANDONED"})
+    _review(cfg, spec)                                  # a finished item pins nothing
+    assert seen[-1][1].pi_provider is None
 
 
 # ---- the item's model set -----------------------------------------------------------------
@@ -254,6 +274,46 @@ def test_add_and_backend_pin_the_set_on_one_item(tmp_path, monkeypatch):
     r = backend("--model-set", "default")
     assert r.exit_code == 0 and "model_set" not in S.read_state(cfg, cid)
     assert config.read_text() == "agentic: {}\n" and "model_set" not in cfg["agentic"]
+
+
+@pytest.mark.parametrize("terminal", sorted(S.TERMINAL_STATES))
+def test_a_finished_item_refuses_a_model_set(tmp_path, monkeypatch, terminal):
+    repo = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    cid = added(cfg, monkeypatch, "SPEC-0001")
+    plan = Q.plan_model_set(cfg, cid, "gpt")            # planned while the item was live
+    S.write_state(cfg, cid, {**S.read_state(cfg, cid), "state": terminal})
+    with pytest.raises(ValueError, match="only a non-terminal campaign"):
+        Q.apply_model_set(cfg, plan)                    # the re-check under the lock
+    r = run_cli(cfg, monkeypatch, ["queue", "backend", cid, "--model-set", "gpt"])   # dry run
+    assert r.exit_code != 0 and "only a non-terminal campaign" in r.output
+    assert "model_set" not in S.read_state(cfg, cid)
+
+
+def test_an_empty_set_name_is_refused(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    r = run_cli(cfg, monkeypatch, ["queue", "add", "SPEC-0001", "--model-set", "", "--yes"])
+    assert r.exit_code != 0 and "needs a set name" in r.output
+    assert S.list_campaigns(cfg) == []
+    cid = added(cfg, monkeypatch, "SPEC-0001", "--runner", "claude")
+    r = run_cli(cfg, monkeypatch, ["queue", "backend", cid, "--model-set", "", "--yes"])
+    assert r.exit_code != 0 and "needs a set name" in r.output
+    st = S.read_state(cfg, cid)
+    assert st["runner"] == "claude" and "model_set" not in st
+
+
+@pytest.mark.parametrize("extra", [[], ["SPEC-0001", "--skip-invalid"]], ids=["single", "batch"])
+def test_an_idea_add_pins_the_set(tmp_path, monkeypatch, extra):
+    repo = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    iid = OW.add_idea(cfg, "Build the widget", project="Meta-Tools")[2]
+    r = run_cli(cfg, monkeypatch, ["queue", "add", iid, *extra, "--model-set", "gpt",
+                                   "--yes"])
+    assert r.exit_code == 0, r.output
+    pinned = {st["id"].rsplit("-", 2)[0]: st.get("model_set") for st in S.list_campaigns(cfg)}
+    assert pinned[iid] == "gpt" and set(pinned.values()) == {"gpt"}
+    assert len(pinned) == (2 if extra else 1)
 
 
 def test_an_invalid_set_is_refused(tmp_path):
@@ -322,6 +382,35 @@ def test_model_check_forgets_on_a_new_sign_in_and_survives_a_broken_child(auth, 
     assert pi_ask.model_fault([], auth, run=boom) is None
 
 
+def test_model_check_answers_survive_a_token_refresh_during_the_ask(auth, tmp_path):
+    calls = []
+    plain = _asker({"openai/a": "answered", "openai/b": "refused"}, calls)
+
+    def refreshing(argv, **kw):
+        os.utime(tmp_path / "auth.json", ns=(len(calls) + 1, len(calls) + 1))
+        return plain(argv, **kw)
+
+    assert pi_ask.model_fault(["openai/a"], auth, run=refreshing) is None
+    assert pi_ask.model_fault(["openai/a", "openai/b"], auth, run=refreshing)
+    assert pi_ask.cached_fault(["openai/b"], auth) == "model openai/b refused by the account"
+    assert pi_ask.model_fault(["openai/a"], auth, run=refreshing) is None
+    assert calls == [["openai/a"], ["openai/b"]]
+
+
+def test_the_cache_is_readable_while_the_account_is_asked(auth):
+    seen = []
+
+    def run(argv, **kw):
+        other = threading.Thread(
+            target=lambda: seen.append(pi_ask.cached_fault(["openai/a"], auth)), daemon=True)
+        other.start()
+        other.join(WAIT_S)
+        return subprocess.CompletedProcess(argv, 0, '{"openai/a": "answered"}', "")
+
+    assert pi_ask.model_fault(["openai/a"], auth, run=run) is None
+    assert seen == [None]
+
+
 def test_the_spawn_asks_set_models_and_its_own(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
     cfg["agentic"].update({"model_set": "gpt", "pi_consent": OK})
@@ -353,6 +442,64 @@ def test_a_run_fault_holds_the_next_gate(tmp_path, monkeypatch):
     BP.note_fault(cfg, "pi", "sign in to openai again", where="run")
     assert Gate(cfg, [st["id"]]).backend_fault(
         st, ("implementer",), remote_ok=False) == "sign in to openai again"
+
+
+@pytest.mark.parametrize("worker, held", [(None, "sign in to openai again"), ("box", None)])
+def test_only_a_local_runs_sign_in_fault_is_remembered(tmp_path, monkeypatch, worker, held):
+    repo = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    added(cfg, monkeypatch, "SPEC-0001")
+    ran = []
+
+    def run(self, req, **kw):
+        ran.append(req.persona)
+        return R.RunResult(exit_code=1, timed_out=False, interrupted=False, duration_s=1.0,
+                           is_error=True, cost_usd=None, worker=worker,
+                           result_text="sign in to openai again")
+
+    monkeypatch.setattr(R.FakeRunner, "run", run)
+    run_cli(cfg, monkeypatch, ["queue", "run", "--max-ticks", "3"])   # it would retry for ever
+    assert ran
+    assert pi_ask.cached_fault(["openai/a"]) == held
+
+
+def test_another_backends_text_is_not_a_pi_fault():
+    def result(backend, text):
+        return R.RunResult(exit_code=1, timed_out=False, interrupted=False, duration_s=1.0,
+                           is_error=True, cost_usd=None, backend=backend, result_text=text)
+
+    for text in ("sign in to openai again", "model openai/a refused by the account",
+                 "anthropic in Pi needs an API key"):
+        assert BP.env_fault(result("claude", text)) is None
+        assert BP.env_fault(result("pi", text)) == text
+        assert BP.env_fault(result(None, text)) == text
+    assert BP.env_fault(result("claude", "node not found on PATH")) == "node not found on PATH"
+
+
+def test_a_worker_may_take_a_step_whose_model_this_host_cannot_use(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    cfg["agentic"].update({"model_set": "gpt", "pi_consent": OK})
+    monkeypatch.setattr(BP, "check", lambda *a, **k: None)
+    monkeypatch.setattr("nightwright.agentic.project.project_config",
+                        lambda c, p: {"_root": str(tmp_path)})
+    st = _state(tmp_path)
+    BP.note_fault(cfg, "pi", "sign in to openai again", where="run")
+
+    def fault(**kw):
+        return Gate(cfg, [st["id"]]).backend_fault(st, ("conformance_reviewer",), **kw)
+
+    monkeypatch.setattr(RPS, "persona_workers", lambda *a: [])
+    assert fault() == "sign in to openai again"
+    monkeypatch.setattr(RPS, "persona_workers", lambda *a: [{"name": "box"}])
+    assert fault() is None
+    assert fault(remote_ok=False) == "sign in to openai again"
+    review = SimpleNamespace(kind="review", personas=("conformance_reviewer",))
+    asked, free = [], [True]
+    monkeypatch.setattr(RPS, "_probe_request", lambda *a: "req")
+    monkeypatch.setattr(RPS, "can_dispatch", lambda *a, **k: asked.append(a) or free[0])
+    assert fault(step=review) is None and len(asked) == 1
+    free[0] = False
+    assert fault(step=review) == "sign in to openai again"
 
 
 def test_a_batch_add_pins_the_set_on_every_item(tmp_path, monkeypatch):

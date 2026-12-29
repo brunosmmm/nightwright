@@ -4126,7 +4126,8 @@ def _do_write_spec(ctx: _Ctx, state: dict, step: Step, run_id: str, req,
             res.interrupted = True
             env_interrupt = True
             if getattr(ctx, "cfg", None) is not None:
-                BP.note_fault(ctx.cfg, BP.fault_kind(fault), fault, where="run")
+                BP.note_fault(ctx.cfg, BP.fault_kind(fault), fault, where="run",
+                              local=not rr.worker)
         elif rr.interrupted:
             res.interrupted = True
             if BP.env_fault_text(getattr(rr, "result_text", "") or ""):
@@ -4307,7 +4308,8 @@ def _do_spec_review(ctx: _Ctx, state: dict, step: Step, run_id: str, req,
                 res.interrupted = True
                 env_interrupt = True
                 if getattr(ctx, "cfg", None) is not None:
-                    BP.note_fault(ctx.cfg, BP.fault_kind(fault), fault, where="run")
+                    BP.note_fault(ctx.cfg, BP.fault_kind(fault), fault, where="run",
+                                  local=not res.run_result.worker)
             elif res.run_result is not None and res.run_result.interrupted:
                 res.interrupted = True
                 if BP.env_fault_text(getattr(res.run_result, "result_text", "") or ""):
@@ -4491,7 +4493,8 @@ def _do_persona(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: fl
                               cost_usd=0.0 if outcome.cost_usd is None else outcome.cost_usd)
             detachable = True
             if cfg is not None:
-                BP.note_fault(cfg, BP.fault_kind(fault), fault, where="run")
+                BP.note_fault(cfg, BP.fault_kind(fault), fault, where="run",
+                              local=not outcome.worker)
         res.run_result = outcome
         res.interrupted = bool(outcome.interrupted) if detachable else ctx.stop.is_set()
         # an adopted run a human moved past (parked, abandoned) is recorded, never committed
@@ -4798,7 +4801,8 @@ def _do_resolve(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: fl
                 res.interrupted = True
                 env_interrupt = True
                 if getattr(ctx, "cfg", None) is not None:
-                    BP.note_fault(ctx.cfg, BP.fault_kind(fault), fault, where="run")
+                    BP.note_fault(ctx.cfg, BP.fault_kind(fault), fault, where="run",
+                                  local=not rr.worker)
             elif rr.interrupted:
                 res.interrupted = True
                 if BP.env_fault_text(getattr(rr, "result_text", "") or ""):
@@ -14397,6 +14401,8 @@ def plan_model_set(cfg, campaign, name, *, by="human") -> dict:
     if st.get("state") in TERMINAL_STATES:
         raise ValueError(f"{campaign} is {st.get('state')}; only a non-terminal campaign "
                          "can change its model set")
+    if not name:
+        raise ValueError("--model-set needs a set name, or `default` to clear it")
     new = None if name == "default" else name
     warnings = check_model_set_pin(cfg, new, st.get("project")) if new else []
     return {"campaign": campaign, "state": st.get("state"), "from": st.get("model_set"),

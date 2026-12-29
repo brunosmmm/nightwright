@@ -235,6 +235,10 @@ Ran `uv run pytest -q` on `tests/test_pi_providers.py`, `test_model_sets.py`, `t
   `::test_a_batch_add_pins_the_set_on_every_item`, `::test_spec_review_uses_the_live_items_pinned_set`
   Also `::test_the_pin_warnings_stay_out_of_json` and
   `tests/test_completion.py::test_model_set_options_complete_the_known_sets`.
+  After the review: `::test_an_idea_add_pins_the_set` (an idea, alone and in a batch),
+  `::test_a_finished_item_refuses_a_model_set` (the plan and the re-check under the lock),
+  `::test_an_empty_set_name_is_refused`; the review job and a finished item's pin are in
+  `::test_spec_review_uses_the_live_items_pinned_set`
 - AC12: `tests/test_pi_runner.py::test_provider_billing_and_usage_reach_the_run_record`; `tests/js/pi_exec.test.js`
   "usage headers reach the result, without the credential"
 
@@ -262,6 +266,13 @@ Manual verification with a working `openai` account sign-in (no project content 
 - One run in an empty directory (`gpt-5.6-luna`, prompt "Reply with {}"): success, `provider` `openai`, `billing`
   `account`, `plan` and `plan_usage` null; the `after_provider_response` hook fired with status 200.
 
+After the review (same day), more tests in `tests/test_pi_providers.py`:
+`test_only_a_local_runs_sign_in_fault_is_remembered`, `test_a_worker_may_take_a_step_whose_model_this_host_cannot_use`,
+`test_another_backends_text_is_not_a_pi_fault`, `test_model_check_answers_survive_a_token_refresh_during_the_ask`,
+`test_the_cache_is_readable_while_the_account_is_asked`; the backstop test now shows that a refused request never looks
+for a worker. `test_pi_runner.py::test_provider_billing_and_usage_reach_the_run_record` now covers a killed run, and
+takes its "another backend" case from a request with no Pi provider (it used a Pi request with no result keys).
+
 ### As shipped (2026-12-29)
 
 - The `openai` ChatGPT sign-in sends no `x-codex-primary-*` / `x-codex-secondary-*` headers (seen in a real response), so
@@ -274,7 +285,13 @@ Manual verification with a working `openai` account sign-in (no project content 
   gate holds the step without another request. A model the SDK does not list is `unknown`.
 - `nw spec review` makes no separate model check: its run fails with the fault text.
 - `ANTHROPIC_OAUTH_TOKEN` counts as a credential in the preflight, so the fault names the missing API key.
-- `NW_AGENTIC_RUNNER=pi` does not put a run that was kept on `claude` back on Pi.
+- `NW_AGENTIC_RUNNER=pi` sends no run that resolved to `claude` to Pi: one kept there for lack of permission, or one a
+  set binds there (its request names no Pi provider).
+- A fault from a worker's run is journaled and escalated but not cached: it says nothing about this host's sign-in.
+- A fault cached on this host does not hold a step a persona worker can take.
+- The three Pi fault texts count only on a Pi run (or a result that names no backend).
+- A Pi run that ends without a result line (killed, timed out) records its `provider`; the other three keys are null.
+- `--model-set` with an empty name is refused.
 - The runner's start-up check and `nw doctor` still probe a host set's providers without looking at permissions; they warn
   and hold no item.
 

@@ -1571,8 +1571,10 @@ def _print_model_set_warnings(warnings) -> None:
 
 def _pin_model_set(cfg, plan: dict, name, as_json: bool) -> None:
     """SPEC-0891: put `--model-set` on an add plan, printing its permission warnings."""
-    if not name:
+    if name is None:
         return
+    if not name:
+        raise ValueError("--model-set needs a set name")
     warnings = Q.check_model_set_pin(cfg, name, plan.get("project"))
     if warnings:
         plan["model_set_warnings"] = warnings

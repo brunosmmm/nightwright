@@ -566,8 +566,9 @@ def write_run_record(req: RunRequest, result: RunResult, started_at: str) -> Run
         "backend": req.backend or req.runner or ("pi" if req.pi_provider else "claude"),  # SPEC-0867
         "files": {"prompt": "prompt.md", "raw": "result.json", "stderr": "stderr.log"},
     }
-    if req.pi_provider and result.pi:                            # SPEC-0891
-        rec.update({k: result.pi.get(k) for k in PI_KEYS})
+    if req.pi_provider:                                          # SPEC-0891
+        # a killed or timed-out run sends no result line: the provider is still known
+        rec.update({k: (result.pi or {"provider": req.pi_provider}).get(k) for k in PI_KEYS})
     if req.tier:                                                 # SPEC-0553
         rec["tier"] = req.tier
     if req.effort_clamped_from:                                  # SPEC-0557
@@ -1293,7 +1294,8 @@ class FakeRunner:
 
 
 def select_runner(cfg, runner=None) -> PersonaRunner:
-    """Construct the persona backend. `runner` is an already-resolved kind; env still wins.
+    """Construct the persona backend. `runner` is an already-resolved kind; env still wins,
+    except `pi` over a resolved `claude`: that request names no Pi provider (SPEC-0891).
     `NW_AGENTIC_RUNNER` / `agentic.runner` == "fake" ⇒ FakeRunner(script); `cursor` ⇒
     CursorRunner; else ClaudeRunner."""
     agentic = (cfg or {}).get("agentic") or {}

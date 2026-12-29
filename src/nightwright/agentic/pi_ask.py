@@ -18,7 +18,8 @@ from . import runproc as RP
 TTL_S = {"answered": 24 * 3600, "refused": 3600, "signin": 3600}
 TIMEOUT_S = 30.0
 _CACHE: dict[tuple, tuple[str, float]] = {}
-_LOCK = threading.Lock()
+_LOCK = threading.Lock()         # the cache; never held across the request
+_ASK_LOCK = threading.Lock()     # one request at a time
 _REFUSED_RE = re.compile(r"model (\S+/\S+) refused by the account")
 _SIGNIN_RE = re.compile(r"sign in to ([a-z0-9_-]+) again")
 
@@ -90,11 +91,14 @@ def model_fault(specs, environ=None, *, run=None) -> str | None:
     """The fault of `specs`, asking the account for those not answered recently. An `unknown`
     answer (network, rate limit, timeout, no result) holds nothing."""
     specs = list(dict.fromkeys(specs))
-    with _LOCK:
-        mtime, now = _auth_mtime(environ), time.monotonic()
-        need = [s for s in specs if _get(s, mtime, now) is None]
-        if need and _fault(specs, mtime, now) is None:
-            answers = _call(need, environ, run)
+    with _ASK_LOCK:
+        with _LOCK:
+            mtime, now = _auth_mtime(environ), time.monotonic()
+            need = [s for s in specs if _get(s, mtime, now) is None]
+            if not need or _fault(specs, mtime, now) is not None:
+                return _fault(specs, mtime, now)
+        answers = _call(need, environ, run)
+        with _LOCK:
             mtime, now = _auth_mtime(environ), time.monotonic()    # a refresh rewrites auth.json
             for spec in specs:
                 if spec in need:
@@ -103,7 +107,7 @@ def model_fault(specs, environ=None, *, run=None) -> str | None:
                     for (old, _), (result, until) in list(_CACHE.items()):
                         if old == spec and until > now:
                             _CACHE[(spec, mtime)] = (result, until)
-        return _fault(specs, mtime, now)
+            return _fault(specs, mtime, now)
 
 
 def remember(error: str, environ=None) -> None:
