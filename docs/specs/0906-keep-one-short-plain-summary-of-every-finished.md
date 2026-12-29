@@ -264,7 +264,9 @@ Built to the Design, with these choices where it left room:
 - An item with no recorded merged commit, or nothing readable, is `failed` with 0 attempts.
 - `write --json` has schema `nw.item_summaries.write.v1`. The list JSON gets a `problems` key only
   when the settings are invalid.
-- `_records.yaml` also names the day's spend on `Item summary`.
+- `_records.yaml` has no `Item summary` record, link or place of its own, unlike Map changes. The
+  list holds at most 24 records (SPEC-0808) and SPEC-0901's `Dry project note`, merged first, took
+  the last place. What a summary stores, and the day's spend, are three fields of `Queue item`.
 - `Item summaries` also has a place in the map's `Agent runs` view, where it shows because it uses
   `Launcher`; without one an arrow there crossed a box.
 
