@@ -532,8 +532,11 @@ class IdeaDesk(App):
         self._org_signature = org_files_mtime_signature(self.cfg)
 
     async def _reload_async(self, *, keep_id: str | None = None) -> None:
-        """Load off-thread, then paint on the event-loop thread (SPEC-0129/0134)."""
-        if self._reload_in_flight:
+        """Load off-thread, then paint on the event-loop thread (SPEC-0129/0134).
+
+        A closing app paints nothing (SPEC-0877): `is_running` is false before Textual removes
+        the first widget."""
+        if self._reload_in_flight or not self.is_running:
             return
         self._reload_in_flight = True
         try:
@@ -542,9 +545,13 @@ class IdeaDesk(App):
             try:
                 board, hits = await loop.run_in_executor(None, self._load)
             except (ValueError, OSError) as e:
+                if not self.is_running:
+                    return
                 self._adopt(B.Board(), [])
                 self.set_hint(f"load failed: {e}")
                 self.paint(keep_id=keep_id)
+                return
+            if not self.is_running:             # the app closed during the load
                 return
             self._adopt(board, hits)
             self.paint(keep_id=keep_id)
@@ -570,10 +577,13 @@ class IdeaDesk(App):
     async def _search_async(self, query: str) -> None:
         loop = asyncio.get_running_loop()
         try:
-            hits = await loop.run_in_executor(None, self._load_hits, query)
+            hits, failed = await loop.run_in_executor(None, self._load_hits, query), ""
         except (ValueError, OSError) as e:
-            hits = []
-            self.set_hint(f"search failed: {e}")
+            hits, failed = [], f"search failed: {e}"
+        if not self.is_running:             # the app closed during the search (SPEC-0877)
+            return
+        if failed:
+            self.set_hint(failed)
         if query != self.query:             # a newer query (or Esc) overtook this one
             return
         self._hits = hits

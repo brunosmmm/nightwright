@@ -9,13 +9,15 @@ import asyncio
 import html
 import os
 import re
+import threading
 import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from click.testing import CliRunner
-from waits import pilot_until
+from waits import WAIT_S, pilot_until
 
+from nightwright import ideas_board as B
 from nightwright import org as O
 from nightwright.cli import cli
 import pytest
@@ -347,5 +349,108 @@ def test_overlapping_reload_async_coalesces(tmp_path, monkeypatch):
             await t1
             await t2
             assert len(calls) == 1
+
+    asyncio.run(drive())
+
+
+# --- SPEC-0877: a load that ends after the app closed paints nothing ----------------------
+
+def _finish_after_close(tmp_path, monkeypatch, loader, start, outcome):
+    """Hold `app.<loader>` in its thread, close the app, then let it end with `outcome` (a value
+    to return, or an exception to raise). Returns what was painted or hinted afterwards."""
+    from nightwright.tui.app import IdeaDesk
+
+    cfg = _seed(tmp_path, monkeypatch)
+    started, release = threading.Event(), threading.Event()
+    recorded = []
+
+    def held(*args):
+        started.set()
+        assert release.wait(WAIT_S)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    async def drive():
+        app = IdeaDesk(cfg)
+        async with app.run_test(size=(100, 30)) as pilot:
+            assert await pilot_until(pilot, lambda: app._pairs and not app._reload_in_flight)
+            setattr(app, loader, held)
+            task = asyncio.create_task(start(app))
+            assert await pilot_until(pilot, started.is_set)
+        app.paint = lambda **kwargs: recorded.append(("paint", kwargs))
+        app.set_hint = lambda text: recorded.append(("set_hint", text))
+        release.set()
+        await task                          # raises if the late paint did
+        assert app._reload_in_flight is False
+
+    asyncio.run(drive())
+    return recorded
+
+
+@pytest.mark.parametrize("outcome", [(B.Board(), []), ValueError("bad filter")],
+                         ids=["returns", "raises"])
+def test_board_load_ending_after_close_paints_nothing(tmp_path, monkeypatch, outcome):
+    assert _finish_after_close(tmp_path, monkeypatch, "_load",
+                               lambda app: app._reload_async(), outcome) == []
+
+
+@pytest.mark.parametrize("outcome", [[], ValueError("bad filter")], ids=["returns", "raises"])
+def test_search_ending_after_close_paints_nothing(tmp_path, monkeypatch, outcome):
+    # the query is still the current one, so the overtaken-query check does not hide a paint
+    assert _finish_after_close(tmp_path, monkeypatch, "_load_hits",
+                               lambda app: app._search_async(app.query), outcome) == []
+
+
+def test_reload_starting_after_close_does_not_load(tmp_path, monkeypatch):
+    from nightwright.tui.app import IdeaDesk
+
+    cfg = _seed(tmp_path, monkeypatch)
+    calls = []
+
+    async def drive():
+        app = IdeaDesk(cfg)
+        async with app.run_test(size=(100, 30)) as pilot:
+            assert await pilot_until(pilot, lambda: app._pairs and not app._reload_in_flight)
+        app._load = lambda: calls.append(1) or (B.Board(), [])
+        await app._reload_async()
+        assert app._reload_in_flight is False
+
+    asyncio.run(drive())
+    assert calls == []
+
+
+def _raise_bad_filter(*args):
+    raise ValueError("bad filter")
+
+
+def test_failures_still_reach_the_hint_while_the_app_runs(tmp_path, monkeypatch):
+    """SPEC-0877 moved these behind the `is_running` check; a running app still shows them."""
+    from nightwright.tui.app import IdeaDesk
+
+    cfg = _seed(tmp_path, monkeypatch)
+
+    async def drive():
+        app = IdeaDesk(cfg)
+        async with app.run_test(size=(100, 30)) as pilot:
+            assert await pilot_until(pilot, lambda: app._pairs and not app._reload_in_flight)
+            hints, paints = [], []
+            app.set_hint = hints.append
+            app.paint = lambda **kwargs: paints.append(kwargs)
+            app._load_hits = _raise_bad_filter
+
+            app._hits = ["stale"]
+            await app._search_async("overtaken")       # not the current query: hint only
+            assert hints == ["search failed: bad filter"]
+            assert app._hits == ["stale"] and paints == []
+
+            await app._search_async(app.query)
+            assert hints == ["search failed: bad filter"] * 2
+            assert app._hits == [] and len(paints) == 1
+
+            app._load = _raise_bad_filter
+            await app._reload_async()
+            assert hints[-1] == "load failed: bad filter"
+            assert app._pairs == [] and len(paints) == 2
 
     asyncio.run(drive())

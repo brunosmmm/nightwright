@@ -2,7 +2,7 @@
 id: SPEC-0877
 title: A board load that ends after the terminal app closes paints nothing
 short_title: "No paint after the terminal app closes"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -94,15 +94,15 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] A `_reload_async` whose load returns after the app has closed raises nothing, calls neither
+- [x] A `_reload_async` whose load returns after the app has closed raises nothing, calls neither
       `paint` nor `set_hint`, and leaves `_reload_in_flight` false.
-- [ ] The same holds when that load raises `ValueError` after the app has closed.
-- [ ] A `_reload_async` that starts after the app has closed raises nothing and does not load.
-- [ ] A `_search_async` whose search returns, or raises `ValueError`, after the app has closed
+- [x] The same holds when that load raises `ValueError` after the app has closed.
+- [x] A `_reload_async` that starts after the app has closed raises nothing and does not load.
+- [x] A `_search_async` whose search returns, or raises `ValueError`, after the app has closed
       raises nothing and calls neither `paint` nor `set_hint`.
-- [ ] While the app runs, board loads and searches paint as before: the tests of
+- [x] While the app runs, board loads and searches paint as before: the tests of
       `tests/test_tui_resilience.py` and `tests/test_tui_search.py` pass.
-- [ ] `tests/test_tui_fixture_harness.py` passes, with no change to that file.
+- [x] `tests/test_tui_fixture_harness.py` passes, with no change to that file.
 
 ## Test plan
 
@@ -125,6 +125,25 @@ picture: none
 - **Manual verification:** none; the held load reproduces the window.
 - **Regression guard:** the existing tests in the three files, and the queue's gates.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q -n 4 tests/test_tui_resilience.py tests/test_tui_search.py tests/test_tui_fixture_harness.py`:
+  43 passed. `tests/test_tui_fixture_harness.py` is unchanged.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- With the change to `app.py` taken out, the five `*_after_close*` cases failed.
+- The affected tests were left to gating.
+
+Tests per criterion, all in `tests/test_tui_resilience.py` unless named:
+
+- AC1: `tests/test_tui_resilience.py::test_board_load_ending_after_close_paints_nothing[returns]`
+- AC2: `tests/test_tui_resilience.py::test_board_load_ending_after_close_paints_nothing[raises]`
+- AC3: `tests/test_tui_resilience.py::test_reload_starting_after_close_does_not_load`
+- AC4: `tests/test_tui_resilience.py::test_search_ending_after_close_paints_nothing[returns]` and `[raises]`
+- AC5: the tests of `tests/test_tui_resilience.py` and `tests/test_tui_search.py`, among them
+  `tests/test_tui_resilience.py::test_failures_still_reach_the_hint_while_the_app_runs` (added:
+  the failure hints, and a failed search that a newer query overtook, while the app runs)
+- AC6: `tests/test_tui_fixture_harness.py`
+
 ## Rollout / migration
 
 None. No stored data or setting changes.
@@ -135,11 +154,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
