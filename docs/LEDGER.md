@@ -554,7 +554,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0973](./specs/0973-visits-the-main-page-line-and-the-story-page.md) | Visits, the main-page line and the story page | feature | proposed | — | 2026-12-29 |
+| [SPEC-0973](./specs/0973-visits-the-main-page-line-and-the-story-page.md) | The story page: what finished and what went wrong | feature | proposed | — | 2026-12-29 |
 
 ## Done
 
