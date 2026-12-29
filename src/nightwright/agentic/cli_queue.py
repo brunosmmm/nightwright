@@ -1563,6 +1563,12 @@ def _print_link_warnings(warnings) -> None:
         console.print(Text(f"! {w}", style="yellow"), highlight=False)
 
 
+def _print_model_set_warnings(warnings) -> None:
+    """SPEC-0891: the providers a pinned set names that the project has not permitted."""
+    for w in warnings:
+        console.print(Text(f"warning: {w}", style="yellow"), highlight=False, soft_wrap=True)
+
+
 def _pin_model_set(cfg, plan: dict, name, as_json: bool) -> None:
     """SPEC-0891: put `--model-set` on an add plan, printing its permission warnings."""
     if not name:
@@ -1570,8 +1576,8 @@ def _pin_model_set(cfg, plan: dict, name, as_json: bool) -> None:
     warnings = Q.check_model_set_pin(cfg, name, plan.get("project"))
     if warnings:
         plan["model_set_warnings"] = warnings
-    for w in () if as_json else warnings:
-        click.echo(f"warning: {w}", err=True)
+    if not as_json:
+        _print_model_set_warnings(warnings)
     plan["model_set"] = name
 
 
@@ -1886,6 +1892,7 @@ def attach(queue_group):
     @click.option("--runner", "runner", default=None, type=click.Choice(["claude", "cursor", "pi"]),
                   help="pin this campaign to claude, cursor, or pi (omit = follow host/project)")
     @click.option("--model-set", "model_set", default=None, metavar="NAME",
+                  shell_complete=C.complete_model_set,
                   help="SPEC-0891: run this campaign on this model set (not with --runner)")
     @click.option("--lean", "lean", is_flag=True,
                   help="SPEC-0558: run this campaign with every lean flag on (tiers, packet, "
@@ -2352,6 +2359,7 @@ def attach(queue_group):
     @click.argument("target", shell_complete=C.complete_campaign_id)
     @click.argument("runner", required=False, type=click.Choice(["cursor", "claude", "pi", "default"]))
     @click.option("--model-set", "model_set", default=None, metavar="NAME",
+                  shell_complete=C.complete_model_set,
                   help="SPEC-0891: pin this model set on the campaign (`default` clears it)")
     @click.option("--host", is_flag=True,
                   help="write user agentic.runner (in-flight: the loop reloads)")
@@ -2376,8 +2384,8 @@ def attach(queue_group):
                     Q.apply_model_set(cfg, plan)
             except ValueError as e:
                 raise click.ClickException(str(e))
-            for w in () if as_json else plan["warnings"]:
-                click.echo(f"warning: {w}", err=True)
+            if not as_json:
+                _print_model_set_warnings(plan["warnings"])
             if as_json:
                 _dump_json({"schema": "nw.queue.backend.v1", "parts": [{"scope": target, **plan}],
                             "written": bool(do_write)})

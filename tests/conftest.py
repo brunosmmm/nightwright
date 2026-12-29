@@ -96,6 +96,15 @@ def _queue_links_not_required(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _pi_answers_forgotten():
+    """SPEC-0891: the model check's answers are process-wide; a fault one test's run reports
+    must not hold a later test's gate."""
+    ask = sys.modules.get("nightwright.agentic.pi_ask")
+    if ask is not None:
+        ask.reset()
+
+
+@pytest.fixture(autouse=True)
 def _gates_not_stopping():
     """IDEA-1727: `gates.terminate_all()` stops every later gate of the process until `reset()`. A
     test that leaves it set would fail each later test on its xdist worker that runs a gate."""

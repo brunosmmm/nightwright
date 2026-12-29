@@ -454,6 +454,16 @@ def complete_profile(ctx, param, incomplete):
 
 
 @_soft
+def complete_model_set(ctx, param, incomplete):
+    """Model set names (SPEC-0891): builtin, user and cwd-project; `queue backend` also
+    takes `default`."""
+    from .agentic.model_sets import known_model_sets
+    names = known_model_sets(_cfg_from_ctx(ctx), project_root=Path.cwd())
+    extra = ["default"] if ctx.info_name == "backend" else []
+    return _items([*names, *extra], incomplete)
+
+
+@_soft
 def complete_persona(ctx, param, incomplete):
     """Persona names: builtin, user-declared and the project's declared ones (SPEC-0371)."""
     from .agentic import persona_defs as PD

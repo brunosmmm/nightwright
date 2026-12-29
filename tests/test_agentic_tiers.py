@@ -231,6 +231,7 @@ def _fields(req):
 def test_flag_off_is_byte_identical(env, persona, backend, profile):
     """Every persona, every backend, a model set and a non-default profile: an absent
     `state.lean` and a pinned all-off one give today's request, field for field."""
+    backend = {**backend, "pi_consent": PI["pi_consent"]}    # SPEC-0891: Pi rows stay on Pi
     today = _fields(_req(env, persona, cfg_extra=backend, profile=profile))
     for lean in ({}, dict(ON, tiers=False)):
         assert _fields(_req(env, persona, lean=lean, cfg_extra=backend,

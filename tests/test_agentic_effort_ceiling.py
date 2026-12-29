@@ -151,7 +151,8 @@ def env(tmp_path, monkeypatch):
 
 def _req(env, persona, *, agentic=None, profile=None, lean=None):
     cfg, root, state, tmp = env
-    cfg = {**cfg, "agentic": {**cfg["agentic"], **(agentic or {})}}
+    consent = {"pi_consent": {state["project"]: ["openai"]}}      # SPEC-0891: Pi rows stay on Pi
+    cfg = {**cfg, "agentic": {**consent, **cfg["agentic"], **(agentic or {})}}
     st = dict(state)
     if lean:
         st["lean"] = {"tiers": True, "packet": False, "collator": False, "sessions": False}

@@ -476,3 +476,13 @@ def test_exempt_covers_context_cases(monkeypatch):
 def test_required_shell_complete_registry_nonempty():
     assert "selector" in C.REQUIRED_SHELL_COMPLETE_NAMES
     assert "outbound_id" in C.REQUIRED_SHELL_COMPLETE_NAMES
+
+
+def test_model_set_options_complete_the_known_sets():                 # SPEC-0891
+    for name in ("add", "backend"):
+        command = cli.commands["queue"].commands[name]
+        [option] = [p for p in command.params if p.name == "model_set"]
+        assert option._custom_shell_complete is C.complete_model_set
+        got = [i.value for i in C.complete_model_set(click.Context(command, info_name=name),
+                                                     option, "")]
+        assert "gpt" in got and ("default" in got) == (name == "backend")

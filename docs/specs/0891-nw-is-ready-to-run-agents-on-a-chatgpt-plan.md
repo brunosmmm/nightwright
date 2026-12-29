@@ -216,6 +216,8 @@ Ran `uv run pytest -q` on `tests/test_pi_providers.py`, `test_model_sets.py`, `t
 - AC2: `tests/test_agentic_tiers.py::test_deep_and_park_judge_under_gpt_use_an_accepted_openai_model`,
   `::test_builtin_pi_rows_name_no_refused_model`, `::test_a_tier_row_of_a_provider_the_set_does_not_name_is_ignored`
 - AC3: `tests/test_pi_providers.py::test_without_consent_the_set_builds_claude_and_one_ledger_step`
+  Also `::test_a_refused_set_run_with_tiers_on_takes_the_claude_row` and
+  `tests/test_park_judge.py::test_an_unpermitted_set_model_on_pi_takes_the_claude_row`.
 - AC4: `tests/test_pi_providers.py::test_spec_review_without_consent_runs_on_claude`
 - AC5: `tests/test_pi_providers.py::test_a_project_file_grants_nothing`
 - AC6: `tests/test_pi_providers.py::test_the_backstop_refuses_at_every_launch`, `::test_spec_review_backstop`,
@@ -231,6 +233,8 @@ Ran `uv run pytest -q` on `tests/test_pi_providers.py`, `test_model_sets.py`, `t
 - AC10: `tests/test_pi_providers.py::test_model_check_results_and_cache`
 - AC11: `tests/test_pi_providers.py::test_add_and_backend_pin_the_set_on_one_item`,
   `::test_a_batch_add_pins_the_set_on_every_item`, `::test_spec_review_uses_the_live_items_pinned_set`
+  Also `::test_the_pin_warnings_stay_out_of_json` and
+  `tests/test_completion.py::test_model_set_options_complete_the_known_sets`.
 - AC12: `tests/test_pi_runner.py::test_provider_billing_and_usage_reach_the_run_record`; `tests/js/pi_exec.test.js`
   "usage headers reach the result, without the credential"
 
@@ -238,6 +242,16 @@ Changed existing tests, and why: `gpt-5.6-sol` expectations became `gpt-6.2-sol`
 an `openai` request now list `pi_consent` and a project (Permission); in `pi_exec.test.js` the fakes whose `getAuth`
 always threw now answer the sign-in call and throw afterwards (sign-in resolves with `getAuth`), and the `--probe`
 missing-credential test counts `completeSimple` calls instead of `getAuth` calls for "no model request".
+
+After the first gate (same day): `test_agentic_effort_ceiling.py` failed because its `park_judge` request on `pi` had no
+permission. Its `_req` helper now grants `openai`, for every backend, so the `gpt` row of its ceiling matrix also stays on
+Pi. For the same reason `test_park_judge.py::test_a_set_model_without_a_provider_on_pi` and
+`test_agentic_tiers.py::test_flag_off_is_byte_identical` (it passed, but on `claude`) grant it; no assertion changed.
+`tests/conftest.py` now clears the model check's cached answers before each test. The same pass added shell completion for
+`--model-set` and moved the pin warnings to the console (SPEC-0185 guard). Run after that: the files above with
+`test_agentic_effort_ceiling.py`, `test_park_judge.py`, `test_completion.py`, `test_rich_output_guard.py`,
+`test_daily_main_check.py`, `test_system_timeline.py` and the `tree_guard` tests: all pass. The affected selection was not
+run here (SPEC-0645).
 
 Manual verification with a working `openai` account sign-in (no project content sent):
 

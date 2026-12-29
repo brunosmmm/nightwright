@@ -409,11 +409,24 @@ def test_a_set_model_without_a_provider_on_pi(world, monkeypatch, model, want):
     world.configure({"mode": "suggest", "model": model})
     world.cfg["agentic"]["runner"] = "pi"
     st = world.park()
+    world.cfg["agentic"]["pi_consent"] = {st["project"]: ["openai"]}            # SPEC-0891
     req = PS.build_request(world.cfg, PR.resolve_profile(world.cfg, "balanced"),
                            P.load_project_config(world.root / ".nw" / "project.yaml"), st,
                            "park_judge", run_dir=world.tmp / "runs" / "001-park_judge")
     want = want or R.map_pi_model("opus", req.effort, world.cfg)["model"]
     assert req.model == want and f"{req.pi_provider}/{req.pi_id}" == want
+
+
+def test_an_unpermitted_set_model_on_pi_takes_the_claude_row(world, monkeypatch):   # SPEC-0891
+    monkeypatch.delenv("NW_AGENTIC_RUNNER", raising=False)
+    world.configure({"mode": "suggest", "model": "openai/gpt-x"})
+    world.cfg["agentic"]["runner"] = "pi"
+    st = world.park()
+    req = PS.build_request(world.cfg, PR.resolve_profile(world.cfg, "balanced"),
+                           P.load_project_config(world.root / ".nw" / "project.yaml"), st,
+                           "park_judge", run_dir=world.tmp / "runs" / "001-park_judge")
+    assert (req.runner, req.pi_provider) == ("claude", None)
+    assert req.model == T.tier_model(world.cfg, "claude", "deep")["model"]
 
 
 # ---- the verdict check ------------------------------------------------------------------------

@@ -184,7 +184,8 @@ RUN_KEYS = ("schema", "campaign", "run_id", "persona", "model", "effort", "max_b
             "usage", "session_id", "verdict_ok", "verdict", "files")
 GATE_KEYS = ("schema", "name", "cmd", "cwd", "required", "ok", "exit_code", "timed_out",
              "timeout_s", "started_at", "duration_s", "log", "error")
-RUNNER_KINDS = {"start": ("pid", "argv", "interval_s"),
+RUNNER_KINDS = {"model_set_changed": ("campaign", "from", "to"),        # SPEC-0891
+                "start": ("pid", "argv", "interval_s"),
                 "tick": ("tick", "steps", "admitted", "errors"),
                 "stop": ("ticks", "reason"),
                 "crash": ("ticks", "error"),

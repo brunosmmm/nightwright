@@ -418,3 +418,27 @@ def test_the_preflight_plan_follows_the_permission_and_the_tier_row(tmp_path, mo
     assert BP.spawn_plan(cfg, st, "test_reviewer") == (
         "pi", ["openai"], ["openai/gpt-6.2-sol"])
     assert BP.spawn_backend(cfg, st, "test_reviewer") == ("pi", ["openai"])
+
+
+@pytest.mark.parametrize("persona, state, tier", [
+    ("conformance_reviewer", {}, "judge"),
+    ("adversarial_reviewer", {"deep_close": {"status": "pending"}}, "deep")])
+def test_a_refused_set_run_with_tiers_on_takes_the_claude_row(tmp_path, persona, state, tier):
+    from nightwright.agentic import tiers as T
+    cfg = _cfg(tmp_path)
+    cfg["agentic"]["model_set"] = "gpt"
+    req = _build(cfg, _state(tmp_path, lean={"tiers": True}, **state), tmp_path, persona)
+    row = T.tier_model(cfg, "claude", tier)
+    assert (req.runner, req.tier, req.model) == ("claude", tier, row["model"])
+
+
+def test_the_pin_warnings_stay_out_of_json(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    r = run_cli(cfg, monkeypatch, ["queue", "add", "SPEC-0001", "--model-set", "gpt"])
+    assert "warning: provider openai is not permitted" in r.output and S.list_campaigns(cfg) == []
+    cid = added(cfg, monkeypatch, "SPEC-0001", "--model-set", "gpt")        # parses the JSON
+    r = run_cli(cfg, monkeypatch, ["queue", "backend", cid, "--model-set", "gpt", "--yes",
+                                   "--json"])
+    [part] = json.loads(r.output)["parts"]
+    assert part["to"] == "gpt" and "openai" in part["warnings"][0]
