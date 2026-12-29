@@ -222,6 +222,9 @@ Built as designed. Points the Design leaves open or words differently:
 - `idea_care.view` takes `proposals=False` for `undo` and shell completion, which do not need them.
 - The older care tests run with `daily_sorts: 0`, since sort runs now come before unmarked care
   checks.
+- After the rebase onto SPEC-0888 and SPEC-0894: `idea care accept` and `reject` are listed as
+  guarded commands of the conductor's role, and the Ideas page reads `idea_care.view` with
+  `proposals=False`.
 
 ## Alternatives considered
 
