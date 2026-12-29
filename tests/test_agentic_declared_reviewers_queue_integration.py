@@ -254,8 +254,11 @@ def test_a_broken_declaration_parks_and_resumes(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("profile_breaks", [False, True])
-def test_a_load_failure_keeps_the_sibling_verdicts(tmp_path, monkeypatch, profile_breaks):
+@pytest.mark.parametrize("stale", [False, True])
+def test_a_load_failure_keeps_the_sibling_verdicts(tmp_path, monkeypatch, profile_breaks, stale):
     cfg, cid, repo = campaign(tmp_path, monkeypatch)
+    if stale:                       # a runner behind the code holds other config errors
+        monkeypatch.setattr(Q._Ctx, "hold_config", lambda *a: True)
     real = PS.get_persona
 
     def get_persona(name, *a, **kw):
@@ -533,13 +536,17 @@ def test_advisory_findings_are_not_major_or_must_fix_in_the_score_history(
 
 def test_a_partial_profile_override_reserves_the_merged_budget(tmp_path):
     repo = make_repo(tmp_path)
-    declare(repo, review_block=f"personas:\n  {BOARD}: {{model: opus}}\n")
+    declare(repo, extra="max_budget_usd: 2.5\n",
+            review_block=f"personas:\n  {BOARD}: {{model: opus}}\n")
     cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
     profile = PR.resolve_profile(cfg, "balanced", project_root=str(repo))
     merged = PR.persona_settings(profile, BOARD)
     row = CP.reserve_rows({}, profile, CP.settings(cfg))[BOARD]
     assert merged["model"] == "opus" and merged["max_budget_usd"] > 0
-    assert row["budget_usd"] == row["reserve_usd"] == merged["max_budget_usd"]           # AC3
+    assert row["budget_usd"] == row["reserve_usd"] == merged["max_budget_usd"] == 2.5    # AC3
+    state = {"cost": {"cap_usd": 2.0, "total_usd": 0.0}}
+    reserves = CP.reserves(cfg, profile, stats={})
+    assert Q._cap_blocks(state, profile, BOARD, reserves=reserves)[1] == 2.5
 
 
 @pytest.mark.parametrize("declared", [True, False])

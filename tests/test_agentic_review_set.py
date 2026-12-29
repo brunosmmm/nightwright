@@ -10,6 +10,7 @@ from nightwright.agentic import packet as PK
 from nightwright.agentic import profiles as PR
 from nightwright.agentic import queue as Q
 from nightwright.agentic import review_set as RS
+from nightwright.agentic import sessions as SS
 from nightwright.agentic import store as S
 
 pytestmark = pytest.mark.fast
@@ -325,3 +326,39 @@ def test_divergence_takes_the_advisory_set_in_force_at_each_finding():
     fix = {"type": "transition", "to": "IMPLEMENTING", "reason": "review_fix"}
     events = [head(BOARD), found("advisory"), fix, head(), found("required"), fix]
     assert [[f.title for f in r.findings] for r in DV.rounds(events)] == [[], ["required"]]
+
+
+def test_a_recorded_reviewer_gets_the_lean_session_behaviour_of_a_reviewer(monkeypatch, tmp_path):
+    name = "board_check"                      # no `_reviewer` suffix: only the record says so
+    state = _state(1, reviewer_names=[name],
+                   lean={"sessions": True, "packet": True, "collator": True})
+    (tmp_path / "packet-loop-1.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "findings-loop-1.json").write_text(
+        '{"collated": [{"severity": "major", "title": "too thin"}]}', encoding="utf-8")
+    monkeypatch.setattr(S, "campaign_dir", lambda *a: tmp_path)
+    note = SS.history_note({}, state, name)
+    assert "too thin" in note and "packet-loop-" not in note and str(tmp_path) not in note
+    assert "packet-loop-1.json" in SS.history_note({}, state, "implementer")     # names files
+
+    monkeypatch.setattr(SS, "check", lambda *a, **kw: ({"session_id": "s1"}, None))
+    monkeypatch.setattr(SS, "continuation", lambda *a: "continue")
+
+    def shaped(mode):
+        return SS.shape({}, state, name, {"review_mode": mode}, "review it", backend="fake",
+                        model="sonnet", tier=None)
+
+    full, delta = shaped("full"), shaped("delta")
+    assert full["persist_session"] and "resume_session" not in full
+    assert full["prompt"].startswith("review it")
+    assert (delta["resume_session"], delta["prompt"]) == ("s1", "continue")
+
+
+@pytest.mark.parametrize("persona", [CONF, "board_check"])
+def test_a_recorded_reviewer_sees_the_same_earlier_runs_as_a_builtin_one(monkeypatch, persona):
+    ends = [{"type": "run.end", "run_id": f"{n:03d}-x", "persona": p}
+            for n, p in enumerate(["implementer", CONF, "board_check", CONF, "board_check"], 1)]
+    monkeypatch.setattr(S, "read_ledger",
+                        lambda *a, tail=None, **kw: ends[-tail:] if tail else list(ends))
+    state = _state(reviewer_names=["board_check"], last_review={"entry_run": 3})
+    # runs 4 and 5 are this review's own pass-through
+    assert [e["run_id"] for e in Q._previous_runs({}, state, persona)] == ["002-x", "003-x"]

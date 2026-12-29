@@ -251,7 +251,9 @@ Below, `S` is `test_agentic_review_set.py`, `Q` is
   S::test_export_and_legacy_review_history_count_a_recorded_reviewer,
   Q::test_loop_max_and_the_merge_preview_read_the_project_profile,
   Q::test_a_partial_profile_override_reserves_the_merged_budget
-- AC4: S::test_a_reviewer_without_an_earlier_verdict_reads_the_whole_diff,
+- AC4: S::test_a_recorded_reviewer_gets_the_lean_session_behaviour_of_a_reviewer,
+  S::test_a_recorded_reviewer_sees_the_same_earlier_runs_as_a_builtin_one,
+  S::test_a_reviewer_without_an_earlier_verdict_reads_the_whole_diff,
   Q::test_later_reviews_stay_delta_except_for_a_reviewer_without_an_earlier_verdict,
   Q::test_a_finding_of_a_required_reviewer_routes_and_counts,
   Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them
@@ -324,6 +326,23 @@ As designed, with these details:
 - `queue cost-policy explain` reserves the merged budget of a declared reviewer, and its
   `reserves` line names the implementer, the two builtin reviewers it named before and the
   profile's declared reviewers. Each campaign row carries `declared_reviewers`.
+
+The work added a module with its own job and a new stored record, so the picture is:
+
+```nw-picture
+part: Queue
+pictures:
+  - type: design change
+    title: Project reviewers get a recorded review set in each loop
+    inside: Queue
+    parts:
+      - {name: Queue steps, mark: changed, says: "Run the reviewers the set names", file: src/nightwright/agentic/queue.py}
+      - {name: Review set, mark: new, says: "Picks them, if the profile lists a project reviewer", file: src/nightwright/agentic/review_set.py}
+      - {name: Queue item record, mark: changed, says: "Keeps the set and the reviewer names seen"}
+    links:
+      - [Queue steps, Review set, asks each loop]
+      - [Review set, Queue item record, writes the set]
+```
 
 ## Rollout / migration
 
