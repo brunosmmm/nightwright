@@ -80,6 +80,8 @@ its saved documents, and reachable by both listeners and HTTPS through the share
 - It sets two private keys in `cfg` (`config_diff` already ignores `_*`):
   `_config_stamp`, a hash of the applied file's bytes (the same for the same content across
   processes), and `_config_state`, the load error and the restart list.
+- After a reload that applies or fails, it calls `expire()` on the shared snapshot cache, which
+  also expires the roadmap and ideas caches.
 - `view()`: a shallow copy of `cfg` taken under the lock. Every document build, its watermark and
   its stamp use one view, so one build never mixes old and new settings.
 - It prints one line to stderr (the journal) per applied change (the changed keys from
@@ -96,13 +98,16 @@ the serve loop's 1 s tick.
 - `snapshot.watermark` and the ideas watermark include `_config_stamp` and `_config_state`; the
   roadmap cache uses the same.
 - Every cache that holds a built document or a value derived from settings (snapshot, roadmap,
-  ideas, the encoded bodies and any reader cache beside them) is expired after a reload.
+  ideas, the encoded bodies and any reader cache beside them) is expired after a reload. The
+  implementer makes any of them that `SnapshotCache.expire()` does not reach expire with it.
 - A document records the stamp of the view it was built with. One whose stamp differs from the
   current stamp is treated as no document: `get()`, `peek()`, `held()`, the ideas view and an open
   stream never hand it out, and a request waits for the new build or answers as before a first
   build (`Loading`).
 - `LastDoc` saves the document's stamp and `load()` returns None for another stamp, a record with
   no stamp included.
+- The ideas build file (`ideas.py`, restored by `IdeasCache._restore`) records the stamp of the view
+  its build process was given. A file with another stamp, or with none, is not restored.
 - A load error changes `_config_state` and not the stamp: the documents built with the previous
   settings stay valid and are rebuilt to carry the notice.
 
@@ -111,7 +116,8 @@ the serve loop's 1 s tick.
 These are read again after a reload: `refresh_s` and `max_stale_s` (all caches and the hub),
 `tail_poll_s`, `max_clients`, `tailnet_recheck_s`, `notify.interval_s`, and `allowed_logins`. A
 changed `allowed_logins` clears the whois gate's cached verdicts, so a removed login loses access at
-its next request or stream heartbeat. A value given to a constructor explicitly (test seams) stays.
+its next request or stream heartbeat. A lookup already running when the list changes does not
+store its verdict. A value given to a constructor explicitly (test seams) stays.
 The implementer searches `agentic/dashboard/` for any other copy and treats it the same way.
 
 ### Settings that need a restart
@@ -154,7 +160,19 @@ every `nw` command today; the page is where that case is named.
 
 ```nw-picture
 part: Dashboard
-picture: none
+pictures:
+  - type: design change
+    title: The dashboard rereads its settings file when it changes
+    inside: Dashboard
+    parts:
+      - {name: Web server, mark: changed, says: Checks for a change before each request, file: src/nightwright/agentic/dashboard/server.py}
+      - {name: Settings reload, mark: new, says: Keeps the last settings that load, file: src/nightwright/agentic/dashboard/livecfg.py}
+      - {name: Page caches, mark: changed, says: Never serve a page built with old settings, file: src/nightwright/agentic/dashboard/snapshot.py}
+      - {name: Queue, mark: changed, says: Shares its load and check of the file, file: src/nightwright/agentic/queue.py}
+    links:
+      - [Web server, Settings reload, asks to check]
+      - [Settings reload, Queue, loads with]
+      - [Settings reload, Page caches, expires]
 ```
 
 ## Alternatives considered
@@ -169,10 +187,12 @@ picture: none
 ## Acceptance criteria
 
 - [ ] After `config.yaml` changes under a running dashboard (for example `develops_nw: true` added),
-      the next snapshot, roadmap and ideas requests reflect it, with no restart, also when the
-      change is made within `refresh_s` of the last build.
+      the next snapshot, roadmap and ideas requests answer with the new settings or `Loading`, never
+      with the old ones, and answer with the new settings once their build has ended, with no
+      restart, also when the change is made within `refresh_s` of the last build.
 - [ ] No document with another settings stamp is served: not from a cache, not on an open stream and
-      not from a file saved by an earlier server process.
+      not from a file saved by an earlier server process (the `LastDoc` files and the ideas build
+      file).
 - [ ] A changed file that does not parse, does not validate, is empty or was removed leaves the
       previous settings in use; `health.config.load_error` names it, and it clears when the file
       loads again.
@@ -192,13 +212,15 @@ picture: none
 
 - **`tests/test_dashboard_config_reload.py`** (new, one module-level
   `pytestmark = pytest.mark.fast`), in an isolated config and data dir with an in-process server on
-  loopback and injected clocks: a change shows in the next snapshot, roadmap and ideas answers
-  within `refresh_s`; old-stamp documents are refused by `get()`, `peek()`, `held()`, the ideas view
-  and `LastDoc.load()`; invalid, empty and removed files keep the old values and set and then clear
-  `load_error`; no file at start, then created; an edit before construction; each value copied at
-  construction, the gate's verdict cache included; each row of the restart table, set and reverted;
-  a `server.json` record carrying `config`, and `lifecycle.status` turning it into problems and
-  warnings.
+  loopback and injected clocks: after a change made within `refresh_s` of the last build, snapshot,
+  roadmap and ideas answers are never old, and show the change once the build ends; old-stamp
+  documents are refused by `get()`, `peek()`, `held()`, the ideas view, `LastDoc.load()` and the
+  restore of the ideas build file (`IdeasCache._restore`, a file with no stamp included); invalid,
+  empty and removed files keep the old values and set and then clear `load_error`; no file at start,
+  then created; an edit before construction; each value copied at construction, the gate's verdict
+  cache included (also a lookup running during the change); each row of the restart table, set and
+  reverted; a `server.json` record carrying `config`, and `lifecycle.status` turning it into
+  problems and warnings.
 - **`tests/test_dashboard_layout.py`** (extended): the health line and status panel words with a
   load error, with restart entries and with neither, at phone width.
 - **`tests/test_agentic_config_reload.py`** (run; extended only if the shared function needs it):
@@ -211,7 +233,8 @@ picture: none
 ## Rollout / migration
 
 Nothing to migrate. The dashboard restarts onto the new code after the merge. Documents saved by the
-previous server have no stamp, so the first pages after that restart wait for a fresh build once.
+previous server, the ideas build file included, have no stamp, so the first pages after that restart
+wait for a fresh build once.
 
 ## Split remainders
 
