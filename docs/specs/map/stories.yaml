@@ -1,8 +1,13 @@
 name: Stories
-does: Tells what finished in a period, from the item summaries
+does: "Tells what finished in a period, and from nw's records what went wrong"
 in: Queue
 uses:
   Item summaries: reads
   Launcher: starts a call
+  System timeline: reads
+  Questions: reads
+  History: reads
+  Queue: reads campaigns
 owns:
   - src/nightwright/agentic/stories.py
+  - src/nightwright/agentic/story_facts.py

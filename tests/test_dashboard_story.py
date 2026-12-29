@@ -1,13 +1,17 @@
 """SPEC-0965: `GET /api/story`, `POST /api/story/visit|write|hide` and the phone button's visit."""
+import datetime as dt
 import json
 import time
+from pathlib import Path
 
 import pytest
 
 import waits
+from nightwright import project_colors as PC
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import metered as M
 from nightwright.agentic import stories as ST
+from nightwright.agentic import system_timeline as TL
 from nightwright.agentic.dashboard import ntfy_buttons as NB
 from push_support import cfg_for
 
@@ -114,6 +118,49 @@ def test_the_three_states_with_the_items(env, srv):
     assert project["story"]["stories"][0]["items"] == [one, two]
     assert srv.post("/api/story/write", {"project": "P", "period": "week"}) == (
         200, {"ok": True, "writing": False})
+
+
+def test_the_get_carries_what_went_wrong_and_still_records_and_calls_nothing(env, srv):
+    env.item(1, days=0.1)
+    env.item(2, days=0.1, project="Q")
+    now = time.time()
+    ago, until = (dt.datetime.fromtimestamp(now - s, dt.timezone.utc).isoformat(timespec="seconds")
+                  for s in (2 * HOUR, HOUR))
+    TL.log_path(env.cfg).parent.mkdir(parents=True, exist_ok=True)
+    TL._append(env.cfg, [TL._record("backend", "limited", ago, end=until, backend="claude",
+                                    source="test")])
+    ESC._write(env.cfg, {"id": "ESC-0001", "status": "answered", "project": "Q",
+                         "answer": {"auto": True}, "answered_at": until})
+    doc = get(srv)
+    week = doc["periods"]["week"]
+    assert abs(dt.datetime.fromisoformat(week["to"]).timestamp() - now) < 60
+    assert week["pauses"] == [[ago, until]]
+    slots = PC.slots(env.cfg, ["P", "Q"], save=False)
+    assert slots["P"] != slots["Q"]
+    assert {name: p["slot"] for name, p in week["projects"].items()} == slots
+    sentence = {"text": "The Claude usage limit stopped work once. Work went on by itself.",
+                "spans": [[ago, until]]}
+    assert [p["wrong"] for p in week["projects"].values()] == [[sentence], [sentence]]
+    assert [p["decided_auto"] for p in week["projects"].values()] == [0, 1]
+    assert ST.visits(env.cfg) == {} and env.requests == []
+    assert not (Path(env.cfg["data_dir"]) / PC.FILE).exists()
+
+
+def test_each_period_is_served_when_the_timeline_cannot_be_read(env, srv, monkeypatch):
+    env.item(1, days=0.1)
+    absent(env)
+
+    def broken(*args, **kw):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(TL, "periods", broken)
+    periods = get(srv)["periods"]
+    assert sorted(periods) == ["away", "week"]
+    for period in periods.values():
+        project = period["projects"]["P"]
+        assert (project["wrong"], project["decided_auto"], project["slot"]) == (
+            None, 0, PC.slots(env.cfg, ["P"], save=False)["P"])
+        assert period["pauses"] == [] and period["to"] and len(project["items"]) == 1
 
 
 def test_the_line_needs_an_absence_and_enough_items_over_all_projects(env, srv):

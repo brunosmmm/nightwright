@@ -19,7 +19,8 @@
 - SPEC-0799: `POST /api/order/<result id>/plan|apply` (`suggestion_actions`), audited.
 - SPEC-0802: `POST /api/queue-order/plan|apply` (`queue_order_actions`), audited.
 - SPEC-0894: `POST /api/care/<IDEA-n>/plan|apply` (`care_actions`), audited.
-- SPEC-0965: `GET /api/story` and `POST /api/story/visit|write|hide` (`..stories`).
+- SPEC-0965: `GET /api/story` and `POST /api/story/visit|write|hide` (`..stories`); the GET adds
+  each project's color slot (SPEC-0970).
 - SPEC-0614: `GET /api/flow/aggregate`, the flow across campaigns (`aggregate.py`, lazy).
 - SPEC-0430: `GET /api/campaigns/<cid>` and the live run tail `GET /api/campaigns/<cid>/tail`.
 - SPEC-0432: the default bind `auto[:PORT]`, one process with a loopback listener (mode `local`)
@@ -48,6 +49,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from ... import project_colors as PC
 from .. import stories as STORY
 from . import answers as ANS
 from . import assets as AS
@@ -571,6 +573,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         nostore = [("Cache-Control", "no-store")]
         try:
             doc = STORY.document(self.server.cfg)
+            found = [kv for period in doc["periods"].values() for kv in period["projects"].items()]
+            slots = PC.slots(self.server.cfg, sorted({name for name, _ in found}), save=False)
+            for name, project in found:          # SPEC-0970: the project's color
+                project["slot"] = slots[name]
         except Exception as e:                  # noqa: BLE001 - keep serving
             return self._send(500, {"error": f"{type(e).__name__}: {e}"}, headers=nostore)
         self._send(200, doc, headers=nostore)

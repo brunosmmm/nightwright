@@ -23,6 +23,7 @@ from . import persona_gate as PG
 from . import queue as Q
 from . import runner as R
 from . import store
+from . import story_facts as SF
 from . import usage_limits as UL
 
 PERSONA = "story-writer"
@@ -268,15 +269,20 @@ def document(cfg, now=None) -> dict:
     record = visits(cfg)
     away = record.get("away")
     periods = {}
-    for period, (since, _start, projects) in collect(cfg, now).items():
+    collected = collect(cfg, now)
+    facts = SF.facts(cfg, {period: (start, list(projects))
+                           for period, (_since, start, projects) in collected.items()}, now)
+    for period, (since, _start, projects) in collected.items():
         out = {}
         for project, items in sorted(projects.items()):
             busy = running(cfg, project, period) is not None    # before the file is read
             doc = kept(cfg, project, period, since)
             story = served(doc, items) if doc and doc.get("status") == "ok" else None
             out[project] = {"items": items, "single": len(items) == 1, "story": story,
-                            "state": "writing" if busy else "ready" if story else "none"}
-        periods[period] = {"from": since, "projects": out}
+                            "state": "writing" if busy else "ready" if story else "none",
+                            **facts[period]["projects"][project]}
+        periods[period] = {"from": since, "to": _iso(now), "pauses": facts[period]["pauses"],
+                           "projects": out}
     count = sum(len(p["items"])
                 for p in periods.get(AWAY, {}).get("projects", {}).values())
     show = bool(away) and count >= settings["min_items"] and record.get("hidden") != away["from"]

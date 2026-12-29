@@ -578,7 +578,9 @@ def test_own_map_loads_and_holds_the_named_parts():
                             "Resource meter", "Idea care", "Usage levels", "Dry project watch",
                             "Item summaries", "Stories"}
     assert by_name["Stories"]["in"] == "Queue"                                    # SPEC-0965
-    assert by_name["Stories"]["uses"] == {"Item summaries": "reads", "Launcher": "starts a call"}
+    assert by_name["Stories"]["uses"] == {                                        # SPEC-0970
+        "Item summaries": "reads", "Launcher": "starts a call", "System timeline": "reads",
+        "Questions": "reads", "History": "reads", "Queue": "reads campaigns"}
     assert by_name["Dashboard"]["uses"]["Stories"] == "reads and asks"
     assert by_name["Dry project watch"]["in"] == "Queue"                          # SPEC-0901
     assert by_name["Usage levels"]["in"] == "Queue"

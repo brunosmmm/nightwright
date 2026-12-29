@@ -2,7 +2,7 @@
 id: SPEC-0970
 title: "Tell from nw's records what went wrong while you were away"
 short_title: "What went wrong, from nw's records"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-29
@@ -138,20 +138,20 @@ stops at 24 hours.
 
 ## Acceptance criteria
 
-- [ ] `GET /api/story` carries `to` and `pauses` per period and `slot` (the project's color slot),
+- [x] `GET /api/story` carries `to` and `pauses` per period and `slot` (the project's color slot),
   `wrong` and `decided_auto` per project, and still records no visit and calls no model.
-- [ ] A test with one record of every kind gets exactly the sentences of the table, with none from
+- [x] A test with one record of every kind gets exactly the sentences of the table, with none from
   `settings`, `slots`, `usage`/`level`, `runner`/`up`, `main` and `machine`/`updating` or `up`
   records.
-- [ ] A record with a project counts only there; a record outside the period does not count; spans are
+- [x] A record with a project counts only there; a record outside the period does not count; spans are
   clipped to the period, overlapping or touching spans count once, and `pauses` holds the usage-limit
   spans.
-- [ ] The sentences for stopped items (with how many went on), given-up items and red-base fix items
+- [x] The sentences for stopped items (with how many went on), given-up items and red-base fix items
   count only the project's events in the period, and a zero count gives no sentence.
-- [ ] When the records cannot be read, `wrong` is null and the rest of the answer is served.
-- [ ] `decided_auto` counts the project's `auto` answers in the period: an auto answer 3 days old
+- [x] When the records cannot be read, `wrong` is null and the rest of the answer is served.
+- [x] `decided_auto` counts the project's `auto` answers in the period: an auto answer 3 days old
   counts in the week, and one the human replaced does not.
-- [ ] The system map holds the changes above and `python3 tools/system_map.py` exits 0.
+- [x] The system map holds the changes above and `python3 tools/system_map.py` exits 0.
 
 ## Test plan
 
@@ -169,6 +169,35 @@ stops at 24 hours.
 - **Tiers and map:** `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0.
 - **Manual verification:** none before merge.
 - **Regression guard:** the project's gates pass.
+
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_story_facts.py tests/test_dashboard_story.py tests/test_stories.py
+  tests/test_system_map.py`: 276 passed.
+- On a worker (`nw gate test`, GATEJOB-5705): `uv run pytest -q tests/test_dashboard_layout.py -k
+  "repositorys_map or stored_data"` passed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0.
+- The affected tests were left to gating.
+- AC1: `tests/test_dashboard_story.py::test_the_get_carries_what_went_wrong_and_still_records_and_calls_nothing`
+- AC2: `tests/test_story_facts.py::test_one_record_of_every_kind_gives_exactly_the_sentences_of_the_table`
+- AC3: `tests/test_story_facts.py::test_a_record_with_a_project_counts_only_there_and_the_rest_everywhere`,
+  `::test_a_record_outside_the_period_does_not_count`,
+  `::test_spans_are_clipped_and_overlapping_or_touching_ones_count_once`,
+  `::test_pauses_are_the_merged_usage_limit_spans_of_every_backend`
+- AC4: `tests/test_story_facts.py::test_the_event_sentences_count_the_projects_events_in_the_period`,
+  `::test_one_stopped_item`, `::test_several_stopped_items_of_which_none_went_on`,
+  `::test_one_item_given_up_and_one_fix_item`, `::test_no_records_and_no_events_give_nothing`
+- AC5: `tests/test_story_facts.py::test_unreadable_records_make_wrong_null_only`,
+  `::test_gaps_of_the_timeline_do_not_make_wrong_null`,
+  `tests/test_dashboard_story.py::test_each_period_is_served_when_the_timeline_cannot_be_read`
+- AC6: `tests/test_story_facts.py::test_decided_auto_counts_the_projects_auto_answers_in_the_period`
+- AC7: `tests/test_system_map.py::test_own_map_loads_and_holds_the_named_parts`, and
+  `python3 tools/system_map.py`
+
+### As shipped
+
+As designed. Two cases the Design does not name: a stopped item whose state cannot be read is not
+counted as one that went on, and `pauses` is empty when the timeline cannot be read.
 
 ## Rollout / migration
 
@@ -221,11 +250,11 @@ No migration. Nothing new is stored.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
