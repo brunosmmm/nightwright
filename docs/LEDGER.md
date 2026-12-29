@@ -499,7 +499,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0878](./specs/0878-an-old-cursor-usage-limit-is-recorded-as-a-claude.md) An old Cursor usage limit is no longer recorded as a Claude one — done
   - [x] [SPEC-0880](./specs/0880-a-timeline-of-the-system-s-state-apart-from-the.md) A timeline of the system's state, apart from the work items — done
   - [x] [SPEC-0881](./specs/0881-the-conductor-s-watch-survives-a-usage-limit-and.md) The conductor's watch survives a usage limit and an nw restart — done
-  - [x] [SPEC-0882](./specs/0882-a-weekly-limit-s-reset-date-is-not-understood.md) A weekly limit's reset date is understood — done (pending post-merge: AC9)
+  - [x] [SPEC-0882](./specs/0882-a-weekly-limit-s-reset-date-is-not-understood.md) A weekly limit's reset date is understood — done
   - [x] [SPEC-0883](./specs/0883-a-project-session-is-not-told-when-a-usage-limit.md) A project session is told when a usage limit starts or ends — done
   - [x] [SPEC-0884](./specs/0884-measure-what-agents-and-tests-use-on-each-machine.md) Measure what agents and tests use on each machine, without slowing it — done (pending post-merge: AC12)
   - [x] [SPEC-0887](./specs/0887-low-temporary-space-stops-new-work-and-the.md) Low temporary space stops new work, and nw says so — done
@@ -1349,7 +1349,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0879](./specs/0879-test-fails-across-campaigns-tests-test-tui.md) | The terminal app's reload and poll tests wait for the startup reload before they act | feature | done | — | 2026-12-29 |
 | [SPEC-0880](./specs/0880-a-timeline-of-the-system-s-state-apart-from-the.md) | A timeline of the system's state, apart from the work items | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0881](./specs/0881-the-conductor-s-watch-survives-a-usage-limit-and.md) | The conductor's watch survives a usage limit and an nw restart | feature | done | M9: agentic workflow | 2026-12-29 |
-| [SPEC-0882](./specs/0882-a-weekly-limit-s-reset-date-is-not-understood.md) | A weekly limit's reset date is understood | feature | done (pending post-merge: AC9) | — | 2026-12-29 |
+| [SPEC-0882](./specs/0882-a-weekly-limit-s-reset-date-is-not-understood.md) | A weekly limit's reset date is understood | feature | done | — | 2026-12-29 |
 | [SPEC-0883](./specs/0883-a-project-session-is-not-told-when-a-usage-limit.md) | A project session is told when a usage limit starts or ends | feature | done | — | 2026-12-29 |
 | [SPEC-0884](./specs/0884-measure-what-agents-and-tests-use-on-each-machine.md) | Measure what agents and tests use on each machine, without slowing it | feature | done (pending post-merge: AC12) | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0885](./specs/0885-keep-the-open-ideas-sorted-and-clean-by-themselves.md) | Keep the open ideas sorted and clean by themselves | feature | done | — | 2026-12-29 |

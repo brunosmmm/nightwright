@@ -138,7 +138,7 @@ The implementer adds any further distinct message it finds there.
       `usage-limits.jsonl.before-rebuild-2`, an existing `.before-rebuild` is untouched and no event is emitted.
 - [x] AC7: Every message of the wording table gives its expected kind, backend and reset.
 - [x] AC8: A clock time without a date, an epoch and "resets in N days" pause as before.
-- [ ] (post-merge) The real record holds the 2026-11-05 limit until its reset. Check: after the runner has ticked on
+- [x] (post-merge) The real record holds the 2026-11-05 limit until its reset. Check: after the runner has ticked on
       the merged code, read `usage-limits.jsonl` in the agentic data directory; it starts with `{"rebuild": 2}`, and
       the `claude:weekly` period starting 2026-11-05 has `reset_at` and `end` of 2026-11-09T00:00:00-05:00. While the
       first line is not `{"rebuild": 2}` there is nothing to judge.
@@ -181,11 +181,11 @@ None.
 
 ## Post-merge checks
 
-- AC9 — pending — IDEA-2219-20261229-d77f — after the runner has ticked on the merged code, read `usage-limits.jsonl` in the agentic data directory; it starts with `{"rebuild": 2}`, and the `claude:weekly` period starting 2026-11-05 has `reset_at` and `end` of 2026-11-09T00:00:00-05:00. While the first line is not `{"rebuild": 2}` there is nothing to judge.
+- AC9 — passed 2026-12-29 — IDEA-2219-20261229-d77f — after the runner has ticked on the merged code, read `usage-limits.jsonl` in the agentic data directory; it starts with `{"rebuild": 2}`, and the `claude:weekly` period starting 2026-11-05 has `reset_at` and `end` of 2026-11-09T00:00:00-05:00. While the first line is not `{"rebuild": 2}` there is nothing to judge. — evidence: I read /home/bruno/.local/share/nightwright/agentic/usage-limits.jsonl. Line 1 is exactly {"rebuild": 2}. Line 3 is the period id "claude:weekly:2026-11-05T16:14:13-05:00" (backend claude, kind weekly, start 2026-11-05T16:14:13-05:00). It has reset_at "2026-11-09T00:00:00-05:00", until "2026-11-09T00:00:00-05:00" and end "2026-11-09T00:00:00-05:00".
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; the named test files pass.
 - [x] No regressions (the queue's gates).
 - [x] Spec body updated to match what shipped.
