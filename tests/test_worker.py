@@ -1118,9 +1118,12 @@ def test_info_json_keys(wenv):
     assert r.returncode == 0, r.stderr
     rec = json.loads(r.stdout)
     # `features` since SPEC-0340 (`["async"]`: submit/attach/poll/cancel/jobs)
+    # SPEC-0890: `metering` always, and `user` only to name the account that does not linger
     assert set(rec) == {"schema", "protocol", "features", "version", "git_sha", "build_id",
                         "data_dir", "git", "uv", "free_bytes",
-                        "executor", "capacity"}             # SPEC-0503, SPEC-0508
+                        "executor", "capacity",                 # SPEC-0503, SPEC-0508
+                        "metering",
+                        *(["user"] if rec.get("metering") == "no_linger" else [])}
     assert rec["schema"] == "nw.worker.info.v1" and rec["protocol"] == "nw.job.v1"
     assert rec["data_dir"] == wenv["NW_DATA_DIR"] and isinstance(rec["free_bytes"], int)
 
