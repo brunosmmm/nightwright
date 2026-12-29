@@ -789,3 +789,18 @@ def test_a_record_with_neither_percent_nor_reset_is_skipped(cfg):
         "pi/chatgpt:0m": {**base, "percent": 5, "reset_at": None},     # no such window
         "pi/claude:five_hour": {**base, "percent": 5, "reset_at": None}}}), encoding="utf-8")
     assert [(b, w) for b, w, _ in UV.records(cfg, when(NOW))] == [("pi/claude", "five_hour")]
+
+
+def test_the_first_percent_of_a_window_and_the_forecasts_keys_survive_a_report(cfg, tmp_path):
+    """SPEC-0900"""
+    note(cfg, tmp_path, event(at(1, 0), five=0.40))
+    note(cfg, tmp_path, event(at(0, 30), five=0.20), name="002-implementer")   # read late
+    doc = UV.load(cfg)
+    doc.update(holds=[{"id": "h", "end": "x"}], rates={"claude:five_hour": [1.5]})
+    UV.levels_path(cfg).write_text(json.dumps(doc), encoding="utf-8")
+    note(cfg, tmp_path, event(at(1, 20), five=0.60), name="003-implementer")
+    doc = UV.load(cfg)
+    rec = doc["levels"]["claude:five_hour"]
+    assert (rec["first_percent"], rec["percent"]) == (20.0, 60.0)
+    assert doc["holds"] == [{"id": "h", "end": "x"}]
+    assert doc["rates"] == {"claude:five_hour": [1.5]}

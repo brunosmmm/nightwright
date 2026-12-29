@@ -595,7 +595,9 @@ def test_adopted_trimmed_fan_out_keeps_its_held_members(e2e):
     cfg, cid, repo, runner = e2e({})
     ctx = Q._Ctx(cfg)
     st = S.read_state(cfg, cid)
-    assert Q._adopted_held(ctx, st, (A,)) == ()                       # no cap: as before
+    assert Q._adopted_held(ctx, st, (A,)) == (B,)          # SPEC-0900: the usage hold is on
+    cfg["agentic"]["usage_hold"] = False
+    assert Q._adopted_held(ctx, st, (A,)) == ()            # no cap and no usage hold: as before
     _cap(cfg, 1)
     assert Q._adopted_held(ctx, st, (A,)) == (B,)
     assert Q._adopted_held(ctx, st, (A, B)) == ()

@@ -62,6 +62,7 @@ from . import cadence as CAD
 from . import close as CL
 from . import collator as CO
 from . import sessions as SS
+from . import usage_forecast as UF
 from . import usage_limits as UL
 from . import cost_policy as CP
 from . import decisions as DEC
@@ -225,7 +226,8 @@ class Step:
     combined: dict | None = None
     by: str | None = None                  # SPEC-0232: who requested a deferred park
     budget: float | None = None            # SPEC-0302: the run a `cost_cap` park blocked
-    held: tuple = ()                       # SPEC-0345: fan-out members the persona cap held
+    held: tuple = ()                       # SPEC-0345: fan-out members the gate held
+    held_why: str = "persona_cap"          # SPEC-0900: or `usage_forecast`
 
 
 def _resolver_allowance(project_cfg: dict | None, profile: dict) -> float:
@@ -3718,6 +3720,7 @@ def _hold_local_backend_before_prepare(pgate, state: dict, persona: str, step: S
         if step is None or step.kind not in ("write_spec", "resolve"):
             return False
         pgate.release_campaign_reservations(state["id"], (persona,))
+    pgate.release_admit_charge(state["id"])
     pgate._hold(state["id"], "backend_unavailable")
     return True
 
@@ -7193,9 +7196,11 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
         for p in failed:
             by[p] = by.get(p, 0) + 1
             counters["review_retries"] = int(counters.get("review_retries", 0)) + 1
-        events.append(("note", {"text": f"persona cap: {', '.join(res.step.held)} "
-                                        "wait for a free persona slot", "author": "queue"}))
-        return finish("REVIEWING", "persona_cap")
+        why = f"persona cap: {', '.join(res.step.held)} wait for a free persona slot"
+        if res.step.held_why == "usage_forecast":                       # SPEC-0900
+            why = f"usage limit: {', '.join(res.step.held)} wait for room under the usage limit"
+        events.append(("note", {"text": why, "author": "queue"}))
+        return finish("REVIEWING", res.step.held_why)
     if _usage_holds_review(res.reviews, state, profile):
         for r in res.reviews:
             _usage_paused(cfg, r.run_result)
@@ -9595,7 +9600,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     ctx._slot_reservations = pgate._slot_reservations
     ctx._pgate = pgate
     drain_slots = _DrainSlots(ctx, pool)
-    for st in live:
+    # SPEC-0900: planned in admission order, so the gate's room goes to earlier steps first
+    for st in sorted(live, key=admission_key):
         ctx.progress()
         if st.get("state") not in ACTIVE_STATES or st["id"] in admitted_ids \
                 or st["id"] in flying:
@@ -9707,10 +9713,12 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         if step.kind == "spec_review":
             pre = _spec_review_precheck(ctx, st, step)
             if pre is not None:
+                pgate.release_admit_charge(st["id"])
                 report.steps.append(_apply(ctx, st, pre))
                 continue
             fault = pgate.backend_fault(st, ("spec_reviewer",), remote_ok=False)
             if fault is not None:
+                pgate.release_admit_charge(st["id"])
                 pgate._hold(st["id"], "backend_unavailable")
                 continue
         if step.kind in PG.GATED_KINDS and _hold_local_backend_before_prepare(
@@ -9733,7 +9741,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             PA.auto_apply(cfg, flying | held)
         except Exception as e:           # noqa: BLE001 — never let it cost the tick
             journal(cfg, "park_judge_apply_failed", error=f"{type(e).__name__}: {e}")
-        for st in store.list_campaigns(cfg, state="PARKED"):
+        for st in sorted(store.list_campaigns(cfg, state="PARKED"), key=admission_key):
             ctx.progress()
             if st["id"] not in flying:
                 try:
@@ -9745,7 +9753,9 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     submitted = {p[0]["id"] for p in pending_agent}
     for st in busy:                 # SPEC-0664: held by the dispatch gate with no run
         hold = pgate.holds.get(st["id"])
-        if hold and st["id"] not in submitted and hold.get("held_by") in _HOLD_WAITS:
+        if hold and st["id"] not in submitted and hold.get("held_by") == "usage_forecast":
+            _match_wait(found, st, "usage_limit", hold["backend"])      # SPEC-0900
+        elif hold and st["id"] not in submitted and hold.get("held_by") in _HOLD_WAITS:
             period = None
             if hold["held_by"] == "usage_pause":        # SPEC-0872
                 period = WT.holding_period(WT.load_periods(cfg), dt.datetime.now().astimezone())
@@ -9917,9 +9927,10 @@ def _close_stale(cfg, cid: str, ev: dict, ctx: _Ctx) -> str:
 
 def _adopted_held(ctx: _Ctx, snap: dict, personas: tuple) -> tuple:
     """SPEC-0345: the reviewers an adopted fan-out's members leave out while `max_personas` is
-    set (the cap trimmed it): pending reviewers without a valid verdict. They were held, not
-    failed, so applying the adopted members charges them no retry. () without a cap."""
-    if PG.max_personas(ctx.cfg) is None or "review_triager" in personas \
+    set or the usage hold is on (the gate trimmed it): pending reviewers without a valid verdict. They were held, not
+    failed, so applying the adopted members charges them no retry. () without either."""
+    if (PG.max_personas(ctx.cfg) is None and not UF.hold_on(ctx.cfg)) \
+            or "review_triager" in personas \
             or PK.MARSHAL in personas or CO.NAME in personas:
         return ()
     try:
@@ -9928,6 +9939,15 @@ def _adopted_held(ctx: _Ctx, snap: dict, personas: tuple) -> tuple:
         return ()
     valid = _valid_verdicts(snap, prof)
     return tuple(p for p in reviewers_of(prof) if p not in personas and p not in valid)
+
+
+def _adopted_why(cfg, cid: str) -> str:
+    """SPEC-0900: what held an adopted fan-out: the forecast, unless a cap is set and the last
+    tick's holds do not name the forecast."""
+    entry = PG.read_holds(cfg).get(cid) or {}
+    if PG.max_personas(cfg) is None or entry.get("held_by") == "usage_forecast":
+        return "usage_forecast"
+    return "persona_cap"
 
 
 def _adopt(cfg, ctx: _Ctx, pool: StepPool, report: TickReport) -> None:
@@ -9993,7 +10013,8 @@ def _adopt(cfg, ctx: _Ctx, pool: StepPool, report: TickReport) -> None:
             personas = tuple(e["persona"] for e in members)
             group = fl.group = _ReviewGroup(snap, Step(
                 "review", persona=personas[0], personas=personas,
-                held=_adopted_held(ctx, snap, personas)))
+                held=_adopted_held(ctx, snap, personas),
+                held_why=_adopted_why(cfg, cid)))
         for ev in members:
             rid, persona = ev["run_id"], ev["persona"]
             rd = store.runs_dir(cfg, cid) / rid
@@ -10789,6 +10810,9 @@ def validate_runner_cfg(cfg: dict, campaigns=()) -> None:
     workers_cfg = agentic.get("workers")
     if isinstance(workers_cfg, dict):                         # SPEC-0345
         PG.check_max_personas(workers_cfg.get("max_personas"))
+    if "usage_hold" in agentic and not isinstance(agentic["usage_hold"], bool):   # SPEC-0900
+        raise ValueError(f"agentic.usage_hold must be true or false, "
+                         f"got {agentic['usage_hold']!r}")
     if agentic.get("runner") not in (None, "claude", "fake", "cursor", "pi"):
         raise ValueError(f"unknown agentic.runner {agentic['runner']!r} "
                          f"(expected claude, cursor, pi or fake)")

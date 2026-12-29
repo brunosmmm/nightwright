@@ -5,7 +5,8 @@ SDK tells them into `provider_limits` lines. `<agentic>/usage-levels.json` (`nw.
 written under `usage-levels.lock`) keeps the latest level per `backend:window`, the points of the
 last 24 hours for the pace, and the read offset of each followed stream. Only reads streams nw
 already has: no model call or request is made. Reading never fails a run or a tick; a failure is
-journalled. Nothing here holds or changes a run."""
+journalled. Nothing here holds or changes a run; `usage_forecast` (SPEC-0900) reads the levels to
+do that, and keeps its `holds` and `rates` in the same file."""
 from __future__ import annotations
 
 import contextlib
@@ -72,7 +73,7 @@ def _lock(cfg):
 
 
 def load(cfg) -> dict:
-    """`{schema, levels, offsets}`; empty when the file is missing or unreadable."""
+    """`{schema, levels, offsets, holds, rates}`; empty when the file is missing or unreadable."""
     try:
         doc = json.loads(levels_path(cfg).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -80,7 +81,9 @@ def load(cfg) -> dict:
     doc = doc if isinstance(doc, dict) else {}
     return {"schema": SCHEMA,
             "levels": doc["levels"] if isinstance(doc.get("levels"), dict) else {},
-            "offsets": doc["offsets"] if isinstance(doc.get("offsets"), dict) else {}}
+            "offsets": doc["offsets"] if isinstance(doc.get("offsets"), dict) else {},
+            "holds": doc["holds"] if isinstance(doc.get("holds"), list) else [],
+            "rates": doc["rates"] if isinstance(doc.get("rates"), dict) else {}}
 
 
 def _journal(cfg, error: Exception) -> None:
@@ -242,9 +245,10 @@ def parse_line(line: bytes, mtime: float) -> list[dict]:
     return out
 
 
-def _apply(levels: dict, backend: str, report: dict) -> None:
+def _apply(levels: dict, backend: str, report: dict) -> dict | None:
     """Keep `report`: the newest one wins, a new reset time starts a new window. A level without
-    a reset time starts again after `KEEP_S` without a report."""
+    a reset time starts again after `KEEP_S` without a report. Returns the record of the window
+    it took the place of."""
     key = f"{backend}:{report['window']}"
     old, at, reset = levels.get(key), report["at"], report["reset_at"]
     percent = report["percent"]
@@ -257,15 +261,17 @@ def _apply(levels: dict, backend: str, report: dict) -> None:
             or (reset is None and at - old.get("reported_at", 0) >= KEEP_S):
         if old is not None and at < old.get("reported_at", 0):
             return                              # an older window, read late
-        levels[key] = {**latest, "reset_at": reset, "first_at": at,
+        levels[key] = {**latest, "reset_at": reset, "first_at": at, "first_percent": percent,
                        "points": [] if percent is None else [[at, percent]]}
-        return
+        return old
     if reset is None and old.get("reported_at", 0) - at >= KEEP_S:
         return                                  # a run of the level before this one, read late
     rec = dict(old)
     if at >= rec["reported_at"]:
         rec.update(latest)
     if reset is not None:                       # without one, `first_at` names the record
+        if at < rec["first_at"]:
+            rec["first_percent"] = percent
         rec["first_at"] = min(rec["first_at"], at)
     points = {int(t // POINT_S): [t, p] for t, p in rec["points"]}
     slot = int(at // POINT_S)
@@ -286,7 +292,8 @@ def _backend(run_dir: Path) -> str:
         return "claude"
 
 
-def _read(levels: dict, run_dir: Path, offset: int = 0, *, whole: bool = False) -> int:
+def _read(levels: dict, run_dir: Path, offset: int = 0, *, whole: bool = False,
+          closed: list | None = None) -> int:
     """Apply the reports of `run_dir`'s stream after `offset`; the offset after the last complete
     line. `whole` reads a finished stream, its last line also when no newline ends it."""
     try:
@@ -306,7 +313,9 @@ def _read(levels: dict, run_dir: Path, offset: int = 0, *, whole: bool = False) 
                 _apply(levels, report["backend"], report)
                 continue
             backend = backend or _backend(run_dir)
-            _apply(levels, backend, report)
+            old = _apply(levels, backend, report)
+            if old is not None and closed is not None:
+                closed.append((backend, report["window"], old))
     return offset + end
 
 
@@ -314,6 +323,13 @@ def _save(cfg, doc: dict, before: str) -> None:
     text = json.dumps(doc, sort_keys=True)
     if text != before:
         _atomic_write(levels_path(cfg), text, encoding="utf-8")
+
+
+def _observe(cfg, doc: dict, closed: list) -> None:
+    """SPEC-0900: learn from the windows that ended (never raises)."""
+    if closed:
+        from . import usage_forecast as UF      # late: it imports this module
+        UF.observe(cfg, doc, closed)
 
 
 def note_run(cfg, run_dir) -> None:
@@ -325,7 +341,9 @@ def note_run(cfg, run_dir) -> None:
         with _lock(cfg):
             doc = load(cfg)
             before = json.dumps(doc, sort_keys=True)
-            _read(doc["levels"], run_dir, whole=True)
+            closed: list = []
+            _read(doc["levels"], run_dir, whole=True, closed=closed)
+            _observe(cfg, doc, closed)
             _save(cfg, doc, before)
     except Exception as e:                      # noqa: BLE001 - never fails a run
         _journal(cfg, e)
@@ -341,18 +359,19 @@ def follow(cfg, run_dirs) -> None:
         with _lock(cfg):
             doc = load(cfg)
             before = json.dumps(doc, sort_keys=True)
-            old, offsets = doc["offsets"], {}
+            old, offsets, closed = doc["offsets"], {}, []
             for run_dir in run_dirs:
                 key = str(run_dir)
                 offset = old.get(key)
                 offset = offset if isinstance(offset, int) and offset >= 0 else 0
                 try:
-                    offset = _read(doc["levels"], run_dir, offset)
+                    offset = _read(doc["levels"], run_dir, offset, closed=closed)
                 except Exception as e:          # noqa: BLE001
                     _journal(cfg, e)
                 if offset:
                     offsets[key] = offset
             doc["offsets"] = offsets
+            _observe(cfg, doc, closed)
             _save(cfg, doc, before)
     except Exception as e:                      # noqa: BLE001 - never fails a tick
         _journal(cfg, e)
@@ -419,6 +438,8 @@ def view(cfg, now=None) -> list[dict]:
     """The levels whose window has not reset (`records` has the rest of the rule), with their words, in the configured time zone."""
     now = (now or dt.datetime.now().astimezone()).astimezone(cfg.get("_tz"))
     now_e, out = now.timestamp(), []
+    from . import usage_forecast as UF          # late: it imports this module
+    holds = UF.current_holds(cfg, now_e)
 
     def local(epoch):
         return dt.datetime.fromtimestamp(epoch, now.tzinfo)
@@ -471,6 +492,10 @@ def view(cfg, now=None) -> list[dict]:
                               if backend.startswith("pi/") else
                               f"More slots would not get more done: at this pace the {limit} "
                               f"is reached before it resets.")
+        if held := holds.get((backend, window)):        # SPEC-0900
+            advice = (f"{held} step{'' if held == 1 else 's'} held: not expected to fit under "
+                      f"the {limit}, which resets {resets}. More slots would not start the held "
+                      f"steps sooner.")
         out.append({
             "backend": backend, "label": label, "window": window, "percent": percent,
             "reset_at": reset and reset.isoformat(timespec="seconds"),

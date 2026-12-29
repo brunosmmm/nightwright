@@ -368,7 +368,7 @@ def _usage_levels(cfg, sync: _Sync, now: dt.datetime) -> None:
             level=None if rec["percent"] is None else int(rec["percent"])))
     levels = UV.load(cfg)["levels"]
     for rec in sync.open():
-        if rec.get("kind") != "usage":
+        if rec.get("kind") != "usage" or rec.get("what") != "level":
             continue
         key, _, mark = str(rec["id"]).rpartition(":")
         newer = seen.get(key)
@@ -383,6 +383,26 @@ def _usage_levels(cfg, sync: _Sync, now: dt.datetime) -> None:
             if isinstance(last, (int, float)) and last + UV.KEEP_S <= now_e:
                 sync.end(rec, at(last + UV.KEEP_S))
 
+
+def _usage_holds(cfg, sync: _Sync, now: dt.datetime) -> None:
+    """SPEC-0900: one `usage` / `held` record per held period. An open one no tick has seen for
+    `HOLDS_FRESH_S` ends where it was last seen."""
+    from . import persona_gate as PG
+    from . import usage_levels as UV
+    for p in UV.load(cfg)["holds"]:
+        start, seen = H._parse_ts(p.get("start")), H._parse_ts(p.get("seen_at"))
+        if not start or not seen or p.get("window") not in UV.LIMIT_NAMES:
+            continue
+        end = p.get("end")
+        if end is None and (now - seen).total_seconds() > PG.HOLDS_FRESH_S:
+            end = p["seen_at"]
+        sync.put(_record(
+            "usage", "held", p["start"], id=str(p["id"]), end=end, source="usage_holds",
+            backend=p.get("backend"), why=UV.LIMIT_NAMES[p["window"]],
+            refs=p.get("campaigns") or []))
+
+
+# ---- sampling: files and kernel counters only -------------------------------------------------
 
 def _disk(path) -> tuple | None:
     """`(free bytes, total bytes)` of the filesystem of `path`; None when it cannot be read."""
@@ -584,6 +604,7 @@ def sync(cfg, sample: dict | None = None, now: dt.datetime | None = None) -> lis
             _usage_limits(cfg, work)
             state["limits"] = signature
         _usage_levels(cfg, work, now)                   # SPEC-0893
+        _usage_holds(cfg, work, now)                    # SPEC-0900
         sampled = H._parse_ts(state.get("sampled_at"))
         if sample is not None and (sampled is None
                                    or (now - sampled).total_seconds() >= SAMPLE_S):
@@ -630,6 +651,8 @@ def _explains(rec: dict):
     """`(cause, detail, project) -> bool` for the waits this period explains, or None."""
     kind, what = rec["kind"], rec["what"]
     if kind == "backend" and not str(rec.get("why")).startswith("model limit"):
+        return lambda c, d, p: c == "usage_limit" and d == rec.get("backend")
+    if kind == "usage" and what == "held":
         return lambda c, d, p: c == "usage_limit" and d == rec.get("backend")
     if kind == "runner" and what in ("draining", "stopped"):
         return lambda c, d, p: c == "runner_restart" or (c, d) == ("other", "runner_not_running")

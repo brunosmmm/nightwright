@@ -2,7 +2,7 @@
 id: SPEC-0900
 title: "Hold campaign runs that are not expected to fit under the limit"
 short_title: "Hold runs that will not fit"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -198,29 +198,29 @@ A failure of the forecast is journalled and the step is not held by it.
 
 ## Acceptance criteria
 
-- [ ] A finished local run and a finished remote run (both collect paths) each add one line to the server's
+- [x] A finished local run and a finished remote run (both collect paths) each add one line to the server's
       `usage-runs.jsonl`; a second collect adds none, and a run without cost, interrupted or cut by a usage
       limit adds none.
-- [ ] A persona's estimate is the 80th percentile of its lines from 10 values on, and the default under 10.
-- [ ] The rate is the default until enough windows have ended, then their 80th percentile, kept between half
+- [x] A persona's estimate is the 80th percentile of its lines from 10 values on, and the default under 10.
+- [x] The rate is the default until enough windows have ended, then their 80th percentile, kept between half
       and twice the default.
-- [ ] A step starts when level plus live, admitted and new expected use is at most 99 in both windows, and is
+- [x] A step starts when level plus live, admitted and new expected use is at most 99 in both windows, and is
       held otherwise; the part of a run's expected use after a window's reset does not count.
-- [ ] In one tick an earlier step is asked first (earlier means higher priority, or older at the same
+- [x] In one tick an earlier step is asked first (earlier means higher priority, or older at the same
       priority), a later smaller step that fits starts when an earlier one is held, and the admitted ones count
       against the later ones.
-- [ ] A review fan-out is trimmed to the reviewers that fit; the held ones run later without a retry charged,
+- [x] A review fan-out is trimmed to the reviewers that fit; the held ones run later without a retry charged,
       also after a restart, and the note names the usage limit.
-- [ ] The spec review of the tick is held by the same rule, and so is the park judge.
-- [ ] Nothing is held by the forecast with overage allowed, with `agentic.usage_hold: false`, or for a backend
+- [x] The spec review of the tick is held by the same rule, and so is the park judge.
+- [x] Nothing is held by the forecast with overage allowed, with `agentic.usage_hold: false`, or for a backend
       without a level; the key defaults to on and a non-boolean value is rejected.
-- [ ] With only the weekly window holding, nothing live and a report over 60 minutes old, exactly one step
+- [x] With only the weekly window holding, nothing live and a report over 60 minutes old, exactly one step
       starts.
-- [ ] A held campaign shows `held_by: usage_forecast`, records a `usage_limit` wait of its backend and is not
+- [x] A held campaign shows `held_by: usage_forecast`, records a `usage_limit` wait of its backend and is not
       reported as stuck.
-- [ ] The timeline has one `usage` / `held` period per stretch of holding on a backend and window, and it
+- [x] The timeline has one `usage` / `held` period per stretch of holding on a backend and window, and it
       carries the cost of the `usage_limit` waits inside it.
-- [ ] `nw queue list`, its JSON and the status strip's lines say how many steps are held and that more slots
+- [x] `nw queue list`, its JSON and the status strip's lines say how many steps are held and that more slots
       would not start them sooner; without a held step they say nothing of it, also after a runner stopped
       while holding (`HOLDS_FRESH_S` after its last tick).
 
@@ -248,6 +248,56 @@ A failure of the forecast is journalled and the step is not held by it.
   `tests/test_campaign_limit.py` pass. An existing test that starts runs has no level record, so nothing in it
   is held. The project's gates pass.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q -n 4` on `tests/test_usage_forecast.py`, `tests/test_usage_levels.py`,
+  `tests/test_system_timeline.py`, `tests/test_order_late.py`, `tests/test_system_map.py` and the
+  regression guards `tests/test_usage_limits.py`, `tests/test_usage_limit_waits.py`,
+  `tests/test_campaign_limit.py`: 745 passed. After the last additions `tests/test_usage_forecast.py`
+  alone: 75 passed.
+- Final tree: `tests/test_usage_forecast.py`, `tests/test_remote_persona_limits.py` (changed),
+  `tests/test_park_judge.py`, `tests/test_waits_tick_integration.py`, `tests/test_usage_levels.py`: 307 passed.
+- `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py` pass.
+- The affected tests are left to gating.
+- Manual: the estimate over 4,868 `run.json` files of the last week gave 80th percentile costs of $1.52 for
+  the implementer (Context: $1.42), $0.72 for the spec writer ($0.69), $0.69 for the conflict resolver
+  ($0.69) and at most $0.69 for the others ($0.64; the adversarial reviewer). Durations: 858 s implementer,
+  844 s conflict resolver, 167 s spec writer, at most 180 s for the others.
+
+Criteria (`tests/test_usage_forecast.py` unless another file is named):
+
+- AC1: `test_a_local_run_adds_one_line_and_a_second_collect_none`, `test_a_remote_done_frame_adds_one_line`,
+  `test_an_applied_remote_run_adds_one_line_without_a_duration`, `test_runs_that_add_no_line`
+- AC2: `test_an_estimate_is_the_80th_percentile_from_ten_values_on`, `test_the_defaults`
+- AC3: `test_the_rate`, `test_an_ended_window_leaves_an_observation`,
+  `test_a_window_ending_in_a_stream_teaches_the_rate`
+- AC4: `test_a_step_starts_at_99_percent_at_most`, `test_either_window_holds`,
+  `test_use_after_a_near_reset_does_not_count`, `test_live_runs_count_spec_reviews_included`,
+  `test_admitted_steps_count_until_given_back`
+- AC5: `test_the_tick_gives_the_room_to_the_earlier_campaign`,
+  `test_a_later_smaller_step_starts_when_an_earlier_one_is_held`
+- AC6: `test_a_fan_out_is_trimmed_in_profile_order`, `test_a_held_reviewer_runs_later_without_a_retry`,
+  `test_an_adopted_fan_out_keeps_the_members_the_forecast_held`, `test_why_an_adopted_fan_out_was_held`
+- AC7: `test_the_spec_review_is_held_by_the_same_rule`, `test_the_park_judge_is_held`
+- AC8: `test_nothing_is_held_when_off`, `test_the_config_key`
+- AC9: `test_the_probe`
+- AC10: `test_held_by`, `test_the_tick_gives_the_room_to_the_earlier_campaign`
+- AC11: `test_one_period_per_stretch_of_holding`,
+  `tests/test_system_timeline.py::test_held_periods_are_recorded_end_after_a_stopped_runner_and_carry_their_cost`
+- AC12: `test_the_view_says_how_many_steps_are_held_while_a_period_is_current`, `test_queue_list_says_it`
+
+### As shipped (2026-12-29)
+
+Built to the Design, with these points:
+
+- A live remote run has no `request.json` on the server until it ends; its backend is then the one configured
+  for it (`backend_preflight.spawn_backend`).
+- `persona_gate.live_runs` is the listing; `live_persona_runs` counts it without the spec reviews.
+- A step held before its run is prepared (the local backend check, the spec review's precheck) also gives its
+  cap units and points back.
+- `tests/test_remote_persona_limits.py` asserted that an adopted fan-out holds nothing without a cap. The usage
+  hold is on by default now, so it asserts the held member, and nothing with `agentic.usage_hold: false`.
+
 ## Rollout / migration
 
 No data moves. The hold starts working once a Claude run has reported a level; estimates use the defaults
@@ -259,11 +309,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

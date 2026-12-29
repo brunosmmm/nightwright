@@ -743,11 +743,15 @@ def collect(req: RunRequest, cfg=None) -> RunResult:
         if ex.get("error"):
             parsed["result_text"] = _tail(str(ex["error"]))
     resources = (ex or {}).get("resources")                     # SPEC-0884
-    return write_run_record(req, RunResult(
+    result = write_run_record(req, RunResult(
         exit_code=code, timed_out=timed_out, interrupted=interrupted,
         resources=resources if isinstance(resources, dict) else None,
         duration_s=round(duration, 3), raw_path=run_dir / "result.json",
         **session_cost(req, parsed)), started_at)
+    if cfg is not None:
+        from . import usage_forecast as UF
+        UF.note_run(cfg, req, result)                           # SPEC-0900
+    return result
 
 
 def _error_result(req: RunRequest, text: str, started_at: str, duration: float) -> RunResult:

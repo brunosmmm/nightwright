@@ -22,6 +22,7 @@ from nightwright.agentic import quiet
 from nightwright.agentic import redmain as RM
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
+from nightwright.agentic import usage_forecast as UF
 from nightwright.agentic import usage_limits as UL
 from nightwright.cli import cli
 
@@ -966,6 +967,16 @@ def test_a_usage_limit_is_the_reason_in_place_of_stalled(env):
     action = late[0]["action"]
     assert "wait for the reset" in action and "never switch backends or raise a cap" in action
     assert not [e for e in events if "suggest" in e["type"]]
+
+
+@pytest.mark.parametrize("seen,in_force", [(15, True), (1, False)])
+def test_a_current_held_period_counts_as_the_limit_in_force(env, seen, in_force):
+    """SPEC-0900: no limit period holds; the forecast held a step, `seen` minutes after T0."""
+    cid = env.work()
+    env.log(cid, "wait", cause="usage_limit", detail="claude")
+    UF.note_holds(env.cfg, {("claude", "five_hour"): {cid}},
+                  (T0 + dt.timedelta(minutes=seen)).timestamp())
+    assert (env.reasons(20) == ["usage_limit"]) is in_force
 
 
 def test_a_usage_limit_goes_before_a_campaign_slot(env):

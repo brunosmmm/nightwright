@@ -1185,3 +1185,22 @@ def test_periods_ends_what_a_stopped_runner_left_open_and_writes_nothing(cfg, mo
         r["id"] for r in sorted(found, key=lambda r: r["start"])]
     assert all(set(p) - set(r) == {"waiting_h", "cost_h"} for p, r in zip(
         doc["periods"], sorted(found, key=lambda r: r["start"])))
+
+
+def test_held_periods_are_recorded_end_after_a_stopped_runner_and_carry_their_cost(cfg):
+    """SPEC-0900"""
+    from nightwright.agentic import usage_forecast as UF
+    held = {("claude", "five_hour"): {"c2", "c1"}}
+    for m in (0, 5):
+        UF.note_holds(cfg, held, at(m).timestamp())
+    ST.sync(cfg, now=at(6))
+    [rec] = of(cfg, "usage", what="held")
+    assert (rec["backend"], rec["why"], rec["refs"], rec["end"]) \
+        == ("claude", "5-hour limit", ["c1", "c2"], None)
+    ST.sync(cfg, now=at(16))                       # no tick saw it for over ten minutes
+    [rec] = of(cfg, "usage", what="held")
+    assert rec["end"] == ts(5)
+    campaign(cfg, "c1", "P", (1, "usage_limit", "claude"), (4, "campaign_slot", None))
+    [period] = [p for p in ST.report(cfg, since=at(0), until=at(20), now=at(20))["periods"]
+                if p["what"] == "held"]
+    assert period["cost_h"] == pytest.approx(0.05)

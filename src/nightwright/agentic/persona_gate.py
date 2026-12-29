@@ -12,6 +12,9 @@
 - **Holds.** The tick records which campaigns the gate held (`persona-holds.json`, stamped
   `at` on every tick with a hold); the stuck detectors skip them, and only them, while the
   stamp is fresh (`HOLDS_FRESH_S`), and `nw queue list` / `status` shows `held_by`.
+- **Usage forecast.** SPEC-0900: a step, the spec review included, is also held when it is not
+  expected to fit under its backend's usage limits (`usage_forecast.Fit`), with or without a
+  cap; a reviewer fan-out is trimmed to the reviewers that fit.
 - **Affinity.** `state.remote_affinity` (+ `remote_affinity_at`): the worker the campaign's first
   remote persona run went to. Persona runs and gate runs prefer it while it is not full and not
   failing; a `worker_job_lost` for the campaign on it clears it."""
@@ -418,20 +421,25 @@ def _ttl_s(cfg) -> float:
 
 
 def live_persona_runs(cfg, campaign_ids, now=None) -> int:
-    """Live campaign persona runs: the open runs (`run.start` without `run.end`) of the given
-    campaigns plus the live `kind: persona` remote job records, each `(campaign, run_id)` once.
-    Spec-review runs are not counted. A run or record past its deadline is not counted, so one
-    that never gets its `run.end` or final state (a coordinator crash, a worker unregistered
-    mid-job) cannot hold a cap slot forever: an open run's deadline is its start plus its
-    `timeout_s` (absent: the longest job timeout) plus the worker TTL, a remote record's is its
-    `deadline_at` (absent: `submitted_at` plus the longest job timeout plus the TTL). By then
-    the run is killed by its timeout or the job is lost. A persona job lost to the run's local
-    re-run (a `worker_job_lost` naming its `run_id`) restarts the run's clock at the loss: the
-    re-run gets a full timeout of its own."""
+    """The runs of `live_runs` the cap counts: all but the spec reviews."""
+    return sum(1 for r in live_runs(cfg, campaign_ids, now) if r[2] not in UNGATED_PERSONAS)
+
+
+def live_runs(cfg, campaign_ids, now=None) -> list[tuple]:
+    """`(campaign, run_id, persona, started)` of the live campaign persona runs: the open runs
+    (`run.start` without `run.end`) of the given campaigns plus the live `kind: persona` remote
+    job records, each `(campaign, run_id)` once. `started` is an epoch, None when unknown. A run
+    or record past its deadline is not listed, so one that never gets its `run.end` or final
+    state (a coordinator crash, a worker unregistered mid-job) cannot hold a cap slot forever:
+    an open run's deadline is its start plus its `timeout_s` (absent: the longest job timeout)
+    plus the worker TTL, a remote record's is its `deadline_at` (absent: `submitted_at` plus the
+    longest job timeout plus the TTL). By then the run is killed by its timeout or the job is
+    lost. A persona job lost to the run's local re-run (a `worker_job_lost` naming its `run_id`)
+    restarts the run's clock at the loss: the re-run gets a full timeout of its own."""
     from . import remote_gates as RG
     from . import remote_jobs as RJ
     t, ttl = _now_epoch(now), _ttl_s(cfg)
-    seen = set()
+    seen: dict = {}
     for cid in campaign_ids:
         starts, ended, restarted = {}, set(), {}
         for ev in store.read_ledger(cfg, cid, types=["run.start", "run.end", "worker_job_lost"]):
@@ -442,7 +450,7 @@ def live_persona_runs(cfg, campaign_ids, now=None) -> int:
             elif ev.get("run_id") is not None:
                 restarted[ev["run_id"]] = ev.get("ts")
         for rid, ev in starts.items():
-            if rid in ended or ev.get("persona") in UNGATED_PERSONAS:
+            if rid in ended:
                 continue
             t0, limit = _epoch(ev.get("ts")), ev.get("timeout_s")
             lost = _epoch(restarted.get(rid))
@@ -451,17 +459,19 @@ def live_persona_runs(cfg, campaign_ids, now=None) -> int:
             if not isinstance(limit, (int, float)) or isinstance(limit, bool) or limit <= 0:
                 limit = RG.MAX_JOB_TIMEOUT_S
             if t0 is None or t <= t0 + limit + ttl:
-                seen.add((cid, rid))
+                seen[(cid, rid)] = (ev.get("persona"), t0)
     for rec in RJ.live(cfg):
-        if rec.get("kind") != "persona" or rec.get("persona") in UNGATED_PERSONAS:
+        if rec.get("kind") != "persona":
             continue
         deadline = RJ.epoch(rec.get("deadline_at"))
         if deadline is None:
             sub = RJ.epoch(rec.get("submitted_at"))
             deadline = None if sub is None else sub + RG.MAX_JOB_TIMEOUT_S + ttl
         if deadline is None or t <= deadline:
-            seen.add((rec.get("campaign"), rec.get("run_id") or rec.get("job_id")))
-    return len(seen)
+            seen.setdefault((rec.get("campaign"), rec.get("run_id") or rec.get("job_id")),
+                            (rec.get("persona"),
+                             RJ.epoch(rec.get("started_at") or rec.get("submitted_at"))))
+    return [(*key, *value) for key, value in seen.items()]
 
 
 class Gate:
@@ -481,6 +491,7 @@ class Gate:
         self._backend: dict = {}               # SPEC-0484/0486: (kind, providers) -> error | None
         self._slot_reservations: dict = {}     # (campaign, persona) -> worker slot probe hold
         self._admit_units: dict[str, int] = {}   # campaign -> persona-cap units charged at admit
+        self._fit_arg = None                     # SPEC-0900: `usage_forecast.Fit`, when asked
 
     def backend_fault(self, state: dict, personas=(), *, remote_ok: bool = True,
                       step=None) -> str | None:
@@ -576,7 +587,10 @@ class Gate:
         return fault
 
     def release_admit_charge(self, cid: str) -> None:
-        """Return persona-cap units admit charged when prepare will not run the step (SPEC-0486)."""
+        """Return persona-cap units admit charged when prepare will not run the step (SPEC-0486),
+        and the step's points of the usage forecast."""
+        if self._fit_arg is not None:
+            self._fit_arg.release(cid)
         units = self._admit_units.pop(cid, 0)
         if units:
             self.taken = max(0, self.taken - units)
@@ -597,16 +611,34 @@ class Gate:
             self._live = live_persona_runs(self.cfg, self.ids, self.now)
         return self._live
 
-    def _hold(self, cid, why: str, waiting=()) -> None:
-        self.holds[cid] = {"held_by": why, **({"waiting": list(waiting)} if waiting else {})}
+    def _hold(self, cid, why: str, waiting=(), **where) -> None:
+        self.holds[cid] = {"held_by": why, **({"waiting": list(waiting)} if waiting else {}),
+                           **where}
+
+    def _fit(self, state: dict, persona: str) -> tuple | None:
+        """SPEC-0900: the `(backend, window)` that holds a run of `persona`, None when it fits.
+        A failing forecast is journalled and holds nothing."""
+        try:
+            from . import usage_forecast as UF      # late: it imports this module
+            if self._fit_arg is None:
+                self._fit_arg = UF.Fit(self.cfg, self.ids, self.now)
+            return self._fit_arg.admit(state, persona)
+        except Exception as e:                      # noqa: BLE001
+            from . import usage_levels as ULV
+            ULV._journal(self.cfg, e)
+            return None
 
     def usage_holds(self, state: dict) -> bool:
         """Hold a step outside `GATED_KINDS` (the spec review) while the account is out of
-        usage (SPEC-0756)."""
-        if self.usage_until is None or _read_json(usage_path(self.cfg)).get("every") is not True:
-            return False
-        self._hold(state["id"], "usage_pause")
-        return True
+        usage (SPEC-0756), or when its review is not expected to fit (SPEC-0900)."""
+        if self.usage_until is not None \
+                and _read_json(usage_path(self.cfg)).get("every") is True:
+            self._hold(state["id"], "usage_pause")
+            return True
+        full = self._fit(state, "spec_reviewer")
+        if full is not None:
+            self._hold(state["id"], "usage_forecast", backend=full[0], window=full[1])
+        return full is not None
 
     def admit(self, state: dict, step):
         from dataclasses import replace
@@ -623,21 +655,42 @@ class Gate:
         if self.backend_fault(state, step_personas, remote_ok=remote_ok, step=step) is not None:
             self._hold(cid, "backend_unavailable")
             return None
-        if self.cap is None:
-            return step
-        room = self.cap - self.live() - self.taken
         personas = step_personas if step.kind == "review" else ()
-        if room <= 0:
-            self.release_campaign_reservations(cid, step_personas)
-            self._hold(cid, "persona_cap", personas)
-            return None
-        if len(personas) > room:
-            self.release_campaign_reservations(cid, personas[room:])
-            step = replace(step, personas=personas[:room], held=personas[room:])
-            self._hold(cid, "persona_cap", personas[room:])
-        units = max(1, min(len(personas), room))
-        self.taken += units
-        self._admit_units[cid] = units
+        room, capped = None, ()
+        if self.cap is not None:
+            room = self.cap - self.live() - self.taken
+            if room <= 0:
+                self.release_campaign_reservations(cid, step_personas)
+                self._hold(cid, "persona_cap", personas)
+                return None
+            if len(personas) > room:
+                self.release_campaign_reservations(cid, personas[room:])
+                personas, capped = personas[:room], personas[room:]
+        # SPEC-0900: then the forecast, a fan-out reviewer by reviewer in profile order
+        fits, full = [], {}
+        for persona in personas or step_personas:
+            where = self._fit(state, persona)
+            if where is None:
+                fits.append(persona)
+            else:
+                full[persona] = where
+        if full:
+            self.release_campaign_reservations(cid, tuple(full))
+            backend, window = next(iter(full.values()))
+            waiting = tuple(p for p in step_personas if p in full or p in capped)
+            self._hold(cid, "usage_forecast", waiting if step.kind == "review" else (),
+                       backend=backend, window=window)
+            if not fits:
+                return None
+            step = replace(step, persona=fits[0], personas=tuple(fits), held=waiting,
+                           held_why="usage_forecast")
+        elif capped:
+            step = replace(step, personas=personas, held=capped)
+            self._hold(cid, "persona_cap", capped)
+        if room is not None:
+            units = max(1, len(fits) if personas else 1)
+            self.taken += units
+            self._admit_units[cid] = units
         return step
 
     def release_slot_reservations(self) -> None:
@@ -648,6 +701,12 @@ class Gate:
     def flush(self) -> None:
         """Write the tick's holds, stamped `at` (the tick's time): rewritten on every tick that
         holds something, so `read_holds` can tell a live runner's holds from a dead one's."""
+        from . import usage_forecast as UF
+        held: dict = {}                             # SPEC-0900: the held periods
+        for cid, h in self.holds.items():
+            if h["held_by"] == "usage_forecast":
+                held.setdefault((h["backend"], h["window"]), set()).add(cid)
+        UF.note_holds(self.cfg, held, self.now)
         p = holds_path(self.cfg)
         old = _read_json(p).get("holds") or {}
         if not self.holds and not old:
@@ -689,6 +748,8 @@ def held_by(cfg, state: dict, now=None, holds=None, *, cap_mute_max_s=None) -> s
         return "rate_limit"
     if entry.get("held_by") == "backend_unavailable":       # SPEC-0484: the escalation covers it
         return "backend_unavailable"
+    if entry.get("held_by") == "usage_forecast":            # SPEC-0900
+        return "usage_forecast"
     if entry.get("held_by") == "persona_cap":
         since = _epoch(entry.get("since"))
         if cap_mute_max_s is not None and since is not None \

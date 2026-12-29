@@ -24,6 +24,7 @@ from . import queue as Q
 from . import redmain as RM
 from . import split_parts as SPL
 from . import store
+from . import usage_forecast as UF
 from . import waits as WT
 
 STALL_S = 900
@@ -438,12 +439,16 @@ class _Order:
         return cause if cause in WT.CAUSES else "other"
 
     def _limit(self, st) -> str | None:
-        """SPEC-0872: the backend of the `usage_limit` wait in force while its period holds."""
+        """SPEC-0872: the backend of the `usage_limit` wait in force while its period holds, or
+        while the forecast holds a step on it (SPEC-0900)."""
         wait = (WT.in_force(self.run.ledger(st["id"])) or {}) if st else {}
         if wait.get("cause") != "usage_limit":
             return None
         backend = wait.get("detail")
-        return backend if WT.holding_period(self.run.periods, self.run.now, {backend}) else None
+        if WT.holding_period(self.run.periods, self.run.now, {backend}):
+            return backend
+        held = UF.current_holds(self.run.cfg, self.run.now)
+        return backend if any(b == backend for b, _ in held) else None
 
     def reasons(self, v: dict, past: bool) -> list[tuple[str, str, str]]:
         """`(reason, subject, cause)` of a late part that does not progress: the first match."""

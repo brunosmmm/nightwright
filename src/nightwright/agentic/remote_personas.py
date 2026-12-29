@@ -38,6 +38,7 @@ from . import remote_jobs as RJ
 from . import runner as R
 from . import runproc as RP
 from . import store
+from . import usage_forecast as UF
 from . import usage_levels as ULV
 from . import workers as WK
 from . import worker as W
@@ -899,6 +900,7 @@ def _applied(rr: R.RemoteRunner, req, hooks, job_id: str):
         exit_code=0, timed_out=False, interrupted=False, duration_s=0.0,
         raw_path=run_dir / "result.json", worker=rr.worker["name"], **parsed),
         cur.get("started_at") or store.now_iso())
+    UF.note_run(rr.cfg, req, result)                                 # SPEC-0900
     RJ.update(rr.cfg, job_id, state="done")
     RJ.path(rr.cfg, job_id).unlink(missing_ok=True)
     return result
@@ -968,6 +970,7 @@ def _finish(rr: R.RemoteRunner, req, hooks, rec: dict, frame: dict):
                                          result_text=f"write-back: {reason}",
                                          writeback_failed=True, saved_refs=tuple(saved))
     result = R.write_run_record(req, result, cur.get("started_at") or store.now_iso())
+    UF.note_run(cfg, req, result)                                    # SPEC-0900
     RJ.update(cfg, job_id, state="done")
     RJ.path(cfg, job_id).unlink(missing_ok=True)
     return result
