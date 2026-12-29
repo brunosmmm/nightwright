@@ -3,6 +3,8 @@ import datetime as dt
 import io
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -305,8 +307,37 @@ def test_every_command_is_guarded_or_open():
     assert (CR.GUARDED | CR.OPEN) - found == set()
     assert not CR.GUARDED & CR.OPEN
     assert {"queue conductor-take", "queue runner-job", "mailbox wake",
-            "queue conductor-guard"} <= CR.OPEN
+            "queue conductor-guard", "projects config", "hosts check"} <= CR.OPEN
     assert {"queue events", "queue run", "mailbox follow", "queue merge"} <= CR.GUARDED
+
+
+def test_commands_are_wrapped_once_and_the_guard_loads_nothing():
+    code = """
+import sys, click
+from nightwright.cli import cli, projects_group
+from nightwright.agentic import conductor_role as CR
+
+def wraps(cmd):
+    n, f = 0, cmd.callback
+    while f is not None:
+        n += f.__code__.co_name == "checked" and f.__code__.co_filename == CR.__file__
+        f = getattr(f, "__wrapped__", None)
+    return n
+
+assert "nightwright.agentic.queue" not in sys.modules
+idea = cli.commands["idea"]
+assert wraps(cli.commands["add"]) == 1 and wraps(idea.commands["capture"]) == 1
+assert "nightwright.agentic.queue" not in sys.modules
+ctx = click.Context(cli)
+queue = cli.get_command(ctx, "queue")
+assert "nightwright.agentic.queue" in sys.modules
+config = projects_group.get_command(ctx, "config")
+CR.guard(cli)
+assert wraps(queue.commands["park"]) == 1 and wraps(queue.commands["list"]) == 0
+assert wraps(cli.commands["add"]) == 1 and wraps(idea.commands["capture"]) == 1
+assert wraps(projects_group.commands["init"]) == 1 and wraps(config) == 0
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 # ---- followers ------------------------------------------------------------------------------

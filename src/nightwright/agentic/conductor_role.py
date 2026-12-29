@@ -240,7 +240,7 @@ GUARDED = _paths("""
     gate: run test cancel
     gate cadence: run
     herdr: watch
-    hosts: add enrol unenrol rm on off check
+    hosts: add enrol unenrol rm on off
     idea: after backfill-stamps capture clock-in clock-out close epic explore kind log mark-explored
     idea: normalize-logs normalize-questions priority project publish questions reopen retitle
     idea: spec-link state summary tags workstream
@@ -249,7 +249,7 @@ GUARDED = _paths("""
     links: repair restore
     mailbox: send follow
     order: add file act drop
-    projects: add config init rename
+    projects: add init rename
     queue: abandon add after amend apply-judgement backend conductor-launch decision disk-clean
     queue: escalate events gates gc install main-dirty-apply merge park prioritize restart
     queue: resume run steward-launch stop sweep-prs tick undo-judgement uninstall waive-advisory
@@ -278,7 +278,7 @@ OPEN = _paths("""
     gate: _exec list logs stats status
     gate cadence: status
     herdr: status
-    hosts: list
+    hosts: check list
     idea: search show
     idea ext: lint list show
     ideas: list
@@ -287,7 +287,7 @@ OPEN = _paths("""
     order: status
     personas: list show validate
     profiles: check list show
-    projects: list waits
+    projects: config list waits
     queue: auto-decisions backlog conduct-status conductor-brief conductor-cost conductor-guard
     queue: decisions
     queue: conductor-take flaky followers forecast gate-slots graph list main-dirty-plan
@@ -307,12 +307,16 @@ OPEN = _paths("""
 """)
 
 
-def leaves(group, prefix=()):
-    """`(path, command)` of every leaf command under `group`."""
-    for name, cmd in group.commands.items():
+def leaves(group, prefix=(), *, loaded_only=False):
+    """`(path, command)` of every leaf command under `group`. `loaded_only` lists only the
+    commands already in the tables, without running a lazy table's loader (SPEC-0687)."""
+    commands = group.commands
+    items = list(dict.items(commands)) if loaded_only and isinstance(commands, dict) \
+        else commands.items()
+    for name, cmd in items:
         path = (*prefix, name)
         if isinstance(cmd, click.Group):
-            yield from leaves(cmd, path)
+            yield from leaves(cmd, path, loaded_only=loaded_only)
         else:
             yield " ".join(path), cmd
 
@@ -344,11 +348,13 @@ def _checked(path, callback):
             except Refused as e:
                 raise click.ClickException(str(e))
         return callback(*args, **kwargs)
+    checked.conductor_checked = True
     return checked
 
 
 def guard(root) -> None:
-    """Attach the check to every guarded leaf of the built command tree."""
-    for path, cmd in leaves(root):
-        if path in GUARDED:
+    """Attach the check to every guarded leaf that is in the tree, once each. It loads nothing:
+    whatever loads commands later calls this again."""
+    for path, cmd in leaves(root, loaded_only=True):
+        if path in GUARDED and not getattr(cmd.callback, "conductor_checked", False):
             cmd.callback = _checked(path, cmd.callback)

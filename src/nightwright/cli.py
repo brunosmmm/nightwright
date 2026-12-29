@@ -3675,6 +3675,8 @@ def _load_agentic():
         from .agentic.cli import register
 
         register(cli, projects_group)
+        from .agentic import conductor_role
+        conductor_role.guard(cli)       # SPEC-0888: before any lookup returns a new command
     except BaseException:
         _agentic_registered = False
         raise
@@ -3690,7 +3692,7 @@ cli.add_command(backlog_group)
 
 from .agentic import conductor_role  # noqa: E402
 
-conductor_role.guard(cli)           # SPEC-0888: after the command tree is built
+conductor_role.guard(cli)           # SPEC-0888: what is defined so far; `_load_agentic` the rest
 
 if _IS_CLI and _GC_WAS_ENABLED:
     gc.freeze()         # SPEC-0698: the imported objects live as long as the process

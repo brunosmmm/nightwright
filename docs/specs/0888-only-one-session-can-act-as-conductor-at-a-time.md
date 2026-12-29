@@ -186,6 +186,9 @@ Built as designed, with these details:
   conductor` and `mailbox send --from conductor` are checked.
 - `take` takes `events.lock` before the conductor's cursor lock. `events.sync` takes them in that
   order, so the other order could deadlock.
+- The guard is attached at import to the commands defined so far, and again when the agentic
+  commands are first looked up, so it does not load them at startup (SPEC-0687). `projects config`
+  and `hosts check` only read, so they are open.
 - A follower restarted on new code after a takeover prints `role_lost` and exits 0.
 - A follower of an agent session with no session id, started while the role was free, exits with
   `role_lost` once someone takes it.
@@ -251,7 +254,7 @@ Built as designed, with these details:
 
 ### Test record (2026-12-29)
 
-Ran `tests/test_conductor_role.py` (38 passed), `tests/test_system_map.py`,
+Ran `tests/test_conductor_role.py` (39 passed), `tests/test_system_map.py`,
 `tests/test_conductor_liveness.py`, `tests/test_conductor_presence.py`,
 `tests/test_conductor_wake.py`, `tests/test_events_follow_reload_e2e.py`,
 `tests/test_agentic_event_scope.py`, `tests/test_agentic_events.py` and the skill, quiet, mailbox,
@@ -264,6 +267,10 @@ recorded its session as `take`, and failed when the record could not be written.
 `tests/test_cli_startup.py`, `tests/test_agentic_detach.py`,
 `tests/test_agentic_queue_restart.py`, `tests/test_agentic_reexec.py`, `tests/test_herdr.py` and
 `tests/test_runner_jobs.py` with the files above: all passed.
+
+After the second gate, fixed: attaching the guard at import loaded every agentic command. Then ran
+`tests/test_speed_caches.py`, `tests/test_cli_startup.py`, `tests/test_conductor_role.py` and the
+other conductor, map and output-guard files: all passed.
 
 Names below are in `tests/test_conductor_role.py` unless another file is given.
 
@@ -283,7 +290,8 @@ Names below are in `tests/test_conductor_role.py` unless another file is given.
 - AC10: `test_the_old_follower_leaves_and_the_new_one_gets_what_was_not_acked`,
   `test_a_lost_role_leaves_the_held_digest_to_the_new_holder`
 - AC11: `test_take_reports_the_follower_that_keeps_the_reader_lock`
-- AC12: `test_every_command_is_guarded_or_open`
+- AC12: `test_every_command_is_guarded_or_open`,
+  `test_commands_are_wrapped_once_and_the_guard_loads_nothing`
 - AC13: `test_brief_and_status_show_the_holder`
 - AC14: `test_the_skill_says_how_to_take_and_lose_the_role`
 - AC15: `tests/test_system_map.py` (the pinned stored records)
