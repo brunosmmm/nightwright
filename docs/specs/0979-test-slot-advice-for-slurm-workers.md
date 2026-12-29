@@ -178,7 +178,10 @@ Applying writes the worker's `slots` as for any worker.
   The affected tests were left to gating.
 - AC1: `tests/test_remote_worker_metering.py::test_a_worker_gate_event_says_where_and_when_the_job_ran`,
   `::test_the_event_of_a_job_slurm_ended_says_where_and_when_it_ran`,
-  `::test_without_a_named_host_the_event_says_nothing_of_where`.
+  `::test_without_a_named_host_the_event_says_nothing_of_where`,
+  `tests/test_remote_gates.py::test_remote_run_matches_a_local_one`. That test now expects the four new keys on
+  top of the local golden's: the same exact key comparison, and the local golden is unchanged.
+  `uv run pytest -q -m remote tests/test_remote_gates.py` passes.
 - AC2: `tests/test_tuning_store.py::test_facts_of_a_slurm_worker`,
   `::test_facts_of_workers_persona_runs_holds_and_low_disk`.
 - AC3: `tests/test_tuning.py::test_slurm_needs_ten_jobs_only_where_one_more_slot_is_judged`.

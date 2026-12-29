@@ -155,7 +155,10 @@ def test_remote_run_matches_a_local_one(world, remote):
     (ev,) = world.ledger(["gate"])
     assert ev["worker"] == "box"
     local = json.loads(GOLDEN.read_text())["payload"]
-    assert set(G.as_payload(run)) - {"worker", "changed"} == set(local)
+    # SPEC-0979: where and when the job ran, only on a worker's run
+    where = {"worker_wait_s", "worker_host", "worker_started_at", "worker_ended_at"}
+    assert where <= set(G.as_payload(run)) and where <= set(ev)
+    assert set(G.as_payload(run)) - {"worker", "changed"} - where == set(local)
     assert set(ev["results"][0]) == set(local["results"][0])
     assert remote.record()["cooldown_until"] is None            # a success writes no registry
 
