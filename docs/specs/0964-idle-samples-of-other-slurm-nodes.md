@@ -2,7 +2,7 @@
 id: SPEC-0964
 title: "Idle samples of other Slurm nodes"
 short_title: "Sample idle Slurm nodes"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -268,6 +268,10 @@ its idle sampler replaces itself with the new code. `NW_IDLE_SAMPLES=0` turns it
 ## Split remainders
 
 - IDEA-2312 — Idle samples after a worker restarts or stays without jobs — node samples also stop while no idle sampler runs on the reached host, after its restart or 14 days without a job. (needs: none)
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-2313-20261229-41bd — after the workers are updated and a second job started at least twenty minutes after the first one ended, `nw system timeline --since <update time> --json` has at least one node under `workers.<name>.nodes` and `workers.<name>.monitor.share` under 0.001; until then, or with no other node in the cluster, there is no data.
 
 ## Definition of done
 
