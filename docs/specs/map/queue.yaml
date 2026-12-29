@@ -16,6 +16,7 @@ uses:
   Usage levels: follows and reads
   Dry project watch: runs
   Item summaries: starts
+  Setting advice: recomputes
 owns:
   - src/nightwright/agentic/queue.py
   - src/nightwright/agentic/queue_jobs.py

@@ -1,0 +1,9 @@
+name: Setting advice
+does: Advises on slot and memory settings from measured use
+in: Queue
+uses:
+  History: reads
+  Tests: reads and sets slots
+owns:
+  - src/nightwright/agentic/tuning*.py
+  - src/nightwright/agentic/config_edit.py

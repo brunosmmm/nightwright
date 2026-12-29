@@ -38,7 +38,8 @@ SOURCES: tuple[tuple[str, tuple[str, ...], str], ...] = (
                          "machine-samples-*.jsonl", "machine-state-*.json",
                          "machine-job-*", "machine-sampler-*.lock",
                          "machine-restart-*", "slurm-nodes.jsonl",
-                         "slurm-nodes-*.jsonl", "slurm-nodes-state.json"), "files"),
+                         "slurm-nodes-*.jsonl", "slurm-nodes-state.json",
+                         "tuning.json", "tuning.lock"), "files"),
     ("mailbox", ("mailbox/**",), "inbox files"),
     ("other", ("*",), "files"),
 )
@@ -52,6 +53,7 @@ _FIRST_PART = {
     "runner.log": "runner-logs", "conductor": "decisions", "mailbox": "mailbox",
     "system-timeline.jsonl": "system-timeline", "system-timeline.state.json": "system-timeline",
     "system-timeline.lock": "system-timeline", "machine-samples.jsonl": "system-timeline",
+    "tuning.json": "system-timeline", "tuning.lock": "system-timeline",
 }
 
 

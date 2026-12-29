@@ -55,9 +55,9 @@ records:
   - name: Skill load note
     where: one file per session
     fields: [skill, "its text, as a fingerprint", "its plugin, if it has one"]
-  - name: Work suggestion
+  - name: Suggestion
     where: data folder
-    fields: [verdict and evidence, "hidden until, and by whom", spend today]
+    fields: [verdict and evidence, setting advised and its promised gain, "hidden or dismissed, and by whom", applied change and its later check, spend today]
   - name: Idea care note
     where: data folder
     fields: [marks and flags, offers and proposals, last base seen, projects corrected]
@@ -88,11 +88,11 @@ links:
   - [Queue item, Test result, has many]
   - [Queue item, Main check, may leave]
   - [Step, Event, some become]
-  - [Idea, Work suggestion, may be offered as]
+  - [Idea, Suggestion, may be offered as]
   - [Question, Phone answer code, has many]
   - [Conductor role, Event, changes become]
 rows:
-  - [Idea, Spec, Queue item, Work suggestion]
+  - [Idea, Spec, Queue item, Suggestion]
   - [Question, Agent run, Step, Test result]
   - [Main check, Refused sign-in, Usage limit, Event]
   - [Skill load note, Phone set-up, Phone answer code]

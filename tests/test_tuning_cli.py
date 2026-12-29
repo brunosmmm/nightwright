@@ -1,0 +1,55 @@
+"""SPEC-0974: `nw system suggest` and its apply, undo and dismiss."""
+import json
+
+import pytest
+
+from nightwright.agentic import tuning_store as TS
+from test_agentic_e2e import run_cli
+from tuning_world import CONFIG, cfg_for, record_use
+
+pytestmark = pytest.mark.fast
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    cfg = cfg_for(tmp_path)
+    record_use(cfg)
+    return cfg
+
+
+def nw(cfg, monkeypatch, *args):
+    return run_cli(cfg, monkeypatch, ["system", "suggest", *args])
+
+
+def test_suggest_apply_and_undo(cfg, tmp_path, monkeypatch):
+    out = nw(cfg, monkeypatch)
+    assert out.exit_code == 0, out.output
+    rid, = TS.load(cfg)["records"]                     # the dashboard shows what was printed
+    assert f"{rid}  Test slots: 2 to 3." in out.output and "evidence:" in out.output
+    assert "agent slots: not enough data: 0 of 5 days" in out.output
+    assert TS.view(cfg)["lines"][0]["id"] == rid
+    assert (tmp_path / "dotfiles.yaml").read_text() == CONFIG
+    doc = json.loads(nw(cfg, monkeypatch, "--json").output)
+    assert doc["schema"] == "nw.tuning.v1" and doc["applied"] == []
+    assert [f["id"] for f in doc["findings"] if f["kind"] == "recommend"] == [rid]
+
+    assert nw(cfg, monkeypatch, "apply", rid).exit_code != 0             # --by is required
+    out = nw(cfg, monkeypatch, "apply", rid, "--by", "me")
+    assert out.exit_code == 0 and f"{rid} applied: test slots is 3" in out.output, out.output
+    assert "slots: 3    # two" in (tmp_path / "dotfiles.yaml").read_text()
+    out = nw(cfg, monkeypatch)
+    assert f"{rid}  test slots applied" in out.output and "2 to 3; checked 7 days" in out.output
+    out = nw(cfg, monkeypatch, "undo", rid, "--by", "me")
+    assert out.exit_code == 0 and f"{rid} undone: test slots is 2" in out.output
+    assert (tmp_path / "dotfiles.yaml").read_text() == CONFIG
+    out = nw(cfg, monkeypatch, "undo", rid, "--by", "me")
+    assert out.exit_code == 1 and "undone, not applied" in out.output
+
+
+def test_dismiss(cfg, tmp_path, monkeypatch):
+    nw(cfg, monkeypatch)
+    rid, = TS.load(cfg)["records"]
+    out = nw(cfg, monkeypatch, "dismiss", rid, "--by", "me")
+    assert out.exit_code == 0 and "dismissed" in out.output
+    assert "dismissed until" in nw(cfg, monkeypatch).output
+    assert (tmp_path / "dotfiles.yaml").read_text() == CONFIG

@@ -27,6 +27,63 @@ def _line(text: str) -> None:
     console.print(text, markup=False, highlight=False, soft_wrap=True)
 
 
+@system_group.group("suggest", invoke_without_command=True)
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def system_suggest(ctx, as_json):
+    """Advice on slot and memory settings from measured use (SPEC-0974)."""
+    if ctx.invoked_subcommand:
+        return
+    from . import tuning as T
+    from . import tuning_store as TS
+    doc = TS.recompute(ctx.obj)
+    applied = [r for r in doc["records"].values() if r["status"] == "applied"]
+    if as_json:
+        _dump_json({"schema": doc["schema"], "computed_at": doc["computed_at"],
+                    "findings": doc["findings"], "applied": applied})
+        return
+    for row in doc["findings"]:
+        if row["kind"] == "recommend":
+            _line(f"{row['id']}  {T.recommendation_text(row)}")
+            _line(f"    evidence: {T.evidence_text(row)}")
+        else:
+            word = {"not_enough_data": "not enough data", "no_change": "no change",
+                    "not_measured": "", "no_limit": "", "limit": "usage limits", "no_room": "no room"}
+            said = word[row["kind"]]
+            _line(f"{T.label(row)}: {said + ': ' if said else ''}{row['reason']}")
+    for rec in applied:
+        _line(f"{rec['id']}  {T.label(rec)} applied {_clock(rec['applied_at'])} by {rec['by']}: "
+              f"{T.value(rec['setting'], rec['from'])} to {T.value(rec['setting'], rec['to'])}; "
+              f"{T.check_text(rec.get('check'))}")
+
+
+def _act(cfg, verb: str, rid: str, by: str) -> None:
+    from . import tuning as T
+    from . import tuning_store as TS
+    try:
+        rec = getattr(TS, verb)(cfg, rid, by)
+    except TS.Refused as e:
+        raise click.ClickException(str(e))
+    now = {"apply": rec["to"], "undo": rec["from"], "dismiss": rec["from"]}[verb]
+    done = {"apply": "applied", "undo": "undone", "dismiss": "dismissed"}[verb]
+    _line(f"{rid} {done}: {T.label(rec)} is {T.value(rec['setting'], now)}")
+
+
+def _action(verb: str, text: str):
+    @system_suggest.command(verb, help=text)
+    @click.argument("rid", metavar="ID")
+    @click.option("--by", required=True, help="who is doing this")
+    @click.pass_obj
+    def command(cfg, rid, by):
+        _act(cfg, verb, rid, by)
+    return command
+
+
+_action("apply", "Write the recommended value.")
+_action("undo", "Restore the value from before an apply.")
+_action("dismiss", "Do not offer this again for 14 days.")
+
+
 def _machine_parts(machine: dict) -> list:
     parts = []
     if machine["mem_available_mb"] is not None:

@@ -34,7 +34,7 @@ SCHEMA = "nw.dashboard.v1"
 TOP_KEYS = ("schema", "generated_at", "rev", "health", "totals", "slots", "gate_pools",
             "active", "needs_you", "conductor_handling", "waiting", "backlog", "delivered",
             "recent_events", "inbox", "flow_definition", "gate_slots", "spec_reviews", "main", "project_slots",
-            "forecast", "waits_today", "ordering", "first_step", "work", "usage", "dry")
+            "forecast", "waits_today", "ordering", "first_step", "work", "usage", "dry", "tuning")
 RECENT_TYPES = ("merged", "handed_off", "abandoned", "run_failed", "parked", "resumed",
                 "escalation", "escalation_answered", "escalation_withdrawn", "runner_dead",
                 "lease_stale", "cost_warning", "worker_failed")
@@ -580,10 +580,17 @@ def _build(cfg, now) -> dict:
         "work": _safe(WS.section, cfg),                              # SPEC-0870
         "usage": _safe(ULV.view, cfg, now),                          # SPEC-0893
         "dry": _safe(_dry, cfg),                                     # SPEC-0901
+        "tuning": _safe(_tuning, cfg, now),                          # SPEC-0974
     }
     doc = ID.annotate(cfg, doc)                     # SPEC-0692
     doc["rev"] = compute_rev(doc)
     return doc
+
+
+def _tuning(cfg, now=None) -> dict:
+    """SPEC-0974: the setting advice as the store has it; computes and writes nothing."""
+    from .. import tuning_store as TUS
+    return TUS.view(cfg, now)
 
 
 def _temp(cfg, now=None) -> dict | None:

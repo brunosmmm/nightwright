@@ -141,7 +141,7 @@ function errorList(snap) {
   var h = snap.health || {}, inbox = snap.inbox || {};
   return [h.runner, h.conductor, h.stewards, h.temp, develops(snap) ? h.herdr_watch : null, snap.totals, snap.slots, snap.gate_pools,
     snap.gate_slots, snap.spec_reviews, snap.main, snap.waits_today, snap.active, snap.needs_you, snap.conductor_handling,
-    snap.waiting, snap.backlog, snap.delivered, snap.ordering, snap.usage, snap.dry, inbox.escalations,
+    snap.waiting, snap.backlog, snap.delivered, snap.ordering, snap.usage, snap.dry, snap.tuning, inbox.escalations,
     inbox.parks].filter(isErr);
 }
 
@@ -608,7 +608,8 @@ function previewModel(key, view) {
 /* ---- drawing ---- */
 
 /* h: {doc, env, serverNow, forms(entry, auto), flash(), navigate(hash), retry(),
-   suggest(id, form) -> Promise of {ok, error}, reorder(body) -> the same, refetch()} */
+   suggest(id, form) -> Promise of {ok, error}, reorder(body) and tune(id, form) -> the same,
+   refetch()} */
 function createHome(h) {
   var doc = h.doc, env = h.env;
   var view = null, last = { conn: "none", gone: {}, sinceMs: null };
@@ -1630,7 +1631,7 @@ function createHome(h) {
         kv(view.cards.filter(function (c) { return c.kind === "active"; }).slice(0, 12).map(function (c) {
           return [steps(c), c.identity ? el("span", "sm hd", who(c.identity, c.id, "", true)) : el("span", "el sm", c.id),
                   el("span", "sm", c.say)];
-        })), foot(btn("btn", "Flow across campaigns", goto("#/flow")))];
+        }))].concat(tuningLines(), foot(btn("btn", "Flow across campaigns", goto("#/flow"))));
     },
     gates: function () {
       var pools = pooled(), s = view.snap;
@@ -1850,6 +1851,25 @@ function createHome(h) {
   function applyRows() {
     var inbox = view.snap.inbox || {};
     return list(inbox.awaiting_apply);
+  }
+  /* SPEC-0974: the setting advice, inside the slots' own area: one line each, with its actions */
+  function tuningLines() {
+    var t = view.snap.tuning;
+    if (!t || isErr(t)) return [];
+    if (t.note) return [el("div", "mu note", t.note)];
+    var words = { apply: "Apply", dismiss: "Dismiss", undo: "Undo" };
+    return list(t.lines).map(function (line) {
+      var said = el("div", "mu note");
+      var row = [el("span", "", line.text), line.evidence ? el("div", "sm mu", line.evidence) : null];
+      list(line.actions).forEach(function (form) {
+        row.push(btn("btn", words[form], function () {
+          h.tune(line.id, form).then(function (res) {
+            if (res.ok) h.refetch(); else said.textContent = res.error;
+          });
+        }));
+      });
+      return el("div", "r sm tuning", row.concat(said));
+    });
   }
   function pooled() {
     var s = view.snap, pools = s.gate_pools && !isErr(s.gate_pools) ? s.gate_pools : null;

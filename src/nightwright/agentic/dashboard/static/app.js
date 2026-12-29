@@ -132,7 +132,7 @@ function errorSections(snap) {
   var cands = [["stewards", h.stewards]];
   if (noticeLib().develops(snap)) cands.push(["herdr watch", h.herdr_watch]);
   ["totals", "slots", "gate_pools", "gate_slots", "spec_reviews", "main", "active", "needs_you", "conductor_handling", "waiting",
-    "backlog", "delivered", "recent_events"].forEach(function (k) { cands.push([k, snap[k]]); });
+    "backlog", "delivered", "recent_events", "tuning"].forEach(function (k) { cands.push([k, snap[k]]); });
   cands.push(["inbox.escalations", inbox.escalations], ["inbox.parks", inbox.parks]);
   return cands.filter(function (c) { return isErr(c[1]); }).map(function (c) { return c[0]; });
 }
@@ -307,6 +307,7 @@ function createApp(env) {
     retry: function () { onOnline(); },
     suggest: function (id, form) { return answerSuggestion(id, form); },
     reorder: function (body) { return reorderQueue(body); },
+    tune: function (id, form) { return tuneSetting(id, form); },
     suggestWork: function (key, step, form, token) { return workAction(key, step, form, token); },
     addControl: function (entry, onApplied, onBusy) { return workControl(entry, onApplied, onBusy); },
     covered: function () { return onStory; },
@@ -630,6 +631,19 @@ function createApp(env) {
       var r = await post("/api/queue-order/plan", body);
       if (r.status !== 200) return r;
       return post("/api/queue-order/apply", Object.assign({ plan_token: r.body.plan_token }, body));
+    }
+    var r = await both();
+    if (badCsrf(r) && await refreshCsrf()) r = await both();
+    return r.status === 200 ? { ok: true } : { ok: false, error: r.body.error || refusalText(r) };
+  }
+
+  /* SPEC-0974: apply, dismiss or undo setting advice: the plan, then the apply with its token */
+  async function tuneSetting(id, form) {
+    var path = "/api/tuning/" + encodeURIComponent(id);
+    async function both() {
+      var r = await post(path + "/plan", { form: form });
+      if (r.status !== 200) return r;
+      return post(path + "/apply", { form: form, plan_token: r.body.plan_token });
     }
     var r = await both();
     if (badCsrf(r) && await refreshCsrf()) r = await both();

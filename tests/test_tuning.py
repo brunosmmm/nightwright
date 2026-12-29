@@ -1,0 +1,306 @@
+"""SPEC-0974: the setting advice rules on built facts."""
+import datetime as dt
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from nightwright.agentic import tuning as T
+from nightwright.agentic import tuning_store as TS
+
+pytestmark = pytest.mark.fast
+
+NOW = dt.datetime(2026, 12, 29, 20, tzinfo=ZoneInfo("UTC"))
+H = dt.timedelta(hours=1)
+
+
+def at(day, hour):
+    """`hour` o'clock, `day` days before NOW's date."""
+    return dt.datetime(2026, 12, 29, tzinfo=ZoneInfo("UTC")) - dt.timedelta(days=day) + hour * H
+
+
+def sample(day, hour, **kw):
+    return {"at": at(day, hour), "span_s": 3600, "agents": 1, "tests": 1,
+            "mem_available_mb": 8000, "cpu_busy": 0.5, "cpu_stall": 0.0, "mem_stall": 0.0,
+            "io_stall": 0.0, **kw}
+
+
+def run(n=0, day=2, hour=10, **kw):
+    base = dict(id=f"c{n}:r", kind="persona", start=at(day, hour), end=at(day, hour + 1),
+                peak_mb=2000.0, role="implementer", model="m1", backend="claude", cost=1.0)
+    return T.Run(**{**base, **kw})
+
+
+def facts(days=6, current=2, setting="agent_slots", **kw):
+    """`days` days, each full from 10:00 to 16:00; two items wait 6 h and 1 h of it."""
+    base = dict(
+        setting=setting, machine="local", current=current,
+        periods=[(at(d, 10), at(d, 16), True, current) for d in range(1, days + 1)],
+        samples=[sample(d, h) for d in range(1, days + 1) for h in range(10, 16)],
+        waits=[("a", at(1, 10), at(1, 13)), ("a", at(2, 10), at(2, 13)),
+               ("b", at(1, 10), at(1, 11))],
+        runs=[run()], top=10 ** 6)
+    return T.Slots(**{**base, **kw})
+
+
+def one(f):
+    return T.finding(f, NOW)
+
+
+def test_one_more_slot_with_baseline_and_promised_reduction():
+    row = one(facts())
+    assert (row["kind"], row["from"], row["to"], row["quantity"]) == \
+        ("recommend", 2, 3, "waiting_hours")
+    assert row["baseline"] == pytest.approx(6 * 7 / 6, abs=1e-3)        # 6 h of waiting over 6 days
+    assert row["gain"] == pytest.approx(5 * 7 / 6, abs=1e-3)            # exactly one item waited 5 h
+    assert row["evidence"]["items"] == 2 and row["evidence"]["waiting_hours"] == 6.0
+    text = T.recommendation_text(row)
+    assert "2 items waited 6.0 hours" in text and "5.8 fewer hours" in text and "per week" in text
+    assert "7 hours" not in text                              # never added up over items
+    evidence = T.evidence_text(row)
+    assert "lowest free memory 8000 MB" in evidence and "0 kills, 0 stalls" in evidence
+
+
+def test_below_the_minimum_says_what_there_is_and_what_is_needed():
+    f = facts(days=2)
+    row = one(f)
+    assert row["kind"] == "not_enough_data" and row["reason"] == "2 of 5 days, 12 of 20 hours"
+    idle = facts(samples=[sample(d, h, agents=0) for d in range(1, 7) for h in range(10, 16)])
+    assert one(idle)["reason"] == "6 of 5 days, 0 of 20 hours"
+    few = T.Memory(current=4000, ram_mb=32000, runs=[run(n, limit_mb=4000) for n in range(29)])
+    assert one(few)["reason"] == "29 of 30 runs"
+    other = T.Memory(current=4000, ram_mb=32000, runs=[run(n, limit_mb=8000) for n in range(40)])
+    assert one(other)["reason"] == "0 of 30 runs"
+
+
+def test_data_at_another_value_does_not_count():
+    old = [(at(d, 10), at(d, 16), True, 2) for d in range(1, 7)]
+    assert one(facts(current=3, periods=old))["reason"] == "0 of 5 days, 0 of 20 hours"
+    # days 7 to 9 ran with another value: their waits, limit holds and stalls are not seen
+    new = [(at(d, 10), at(d, 16), True, 3) for d in range(1, 7)]
+    f = facts(current=3, periods=new + [(at(d, 10), at(d, 16), True, 2) for d in (7, 8, 9)],
+              samples=[sample(d, h, mem_stall=0.5 if d > 6 else 0.0)
+                       for d in range(1, 10) for h in range(10, 16)],
+              waits=[("a", at(d, 10), at(d, 16)) for d in (7, 8, 9)],
+              limited=[("a", at(d, 10), at(d, 16)) for d in (7, 8, 9)],
+              runs=[run()] + [run(n, day=7 + n, timed_out=True) for n in range(3)])
+    row = one(f)
+    assert row["kind"] == "no_change" and "waited 0.0 hours" in row["reason"]
+    assert row["evidence"]["stalls"] == 0
+
+
+def samples_with(**kw):
+    return [sample(d, h, **kw) for d in range(1, 7) for h in range(10, 16)]
+
+
+@pytest.mark.parametrize("change, kind, word", [
+    (dict(waits=[("a", at(1, 10), at(1, 13))]), "no_change", "under 4"),
+    (dict(samples=samples_with(mem_available_mb=2400)), "no_room", "free memory"),
+    (dict(samples=samples_with(cpu_busy=0.75)), "no_room", "cpu"),
+    (dict(samples=samples_with(mem_stall=0.05)), "no_room", "memory (stalls)"),
+    (dict(samples=samples_with(io_stall=0.20)), "no_room", "io"),
+    (dict(runs=[run(), run(1, oom_kills=1)]), "no_change", "1 memory kills"),
+    (dict(runs=[run(), run(1, timed_out=True)],
+          samples=samples_with() + [sample(2, 10, mem_stall=0.11)]), "no_change", "1 stalls"),
+    (dict(low=[(at(1, 11), at(1, 12))]), "no_change", "disk or temporary"),
+    (dict(runs=[]), "not_enough_data", "no peak memory"),
+])
+def test_one_more_slot_needs_every_condition(change, kind, word):
+    row = one(facts(**change))
+    assert row["kind"] == kind and word in row["reason"], row
+
+
+def test_the_boundary_of_free_memory_and_the_most_test_slots():
+    assert one(facts(samples=samples_with(mem_available_mb=2500)))["kind"] == "recommend"
+    row = one(facts(setting="test_slots", current=16, top=16))
+    assert row["kind"] == "no_change" and "most" in row["reason"]
+
+
+def test_usage_limits_as_the_cause():
+    limited = [("x", at(3, 10), at(3, 16)), ("y", at(3, 10), at(3, 12))]
+    f = facts(limited=limited, limits=[(at(3, 10), at(3, 16))],
+              limited_backends={"claude": [(at(3, 10), at(3, 16))]},
+              costs=[run(cost=3.0), run(1, role="reviewer", model="m2", cost=1.0),
+                     run(2, role="other", backend="cursor", cost=50.0)])
+    row = one(f)
+    assert row["kind"] == "limit"                      # 6 h held, 6 h of slot waiting: a tie
+    assert "held 2 items for 6.0 hours" in row["reason"]
+    assert "only reach the limit sooner" in row["reason"]
+    assert "implementer on m1, 75% of its run cost" in row["reason"]
+    assert one(facts(limited=limited[1:]))["kind"] == "recommend"          # under 4 h
+    less = facts(limited=[("x", at(3, 10), at(3, 15))])
+    assert one(less)["kind"] == "recommend"            # 5 h held is less than 6 h of waiting
+
+
+def test_waiting_during_a_usage_limit_is_taken_out_for_agents_only():
+    limits = [(at(1, 10), at(1, 13)), (at(2, 10), at(2, 13))]
+    assert one(facts(limits=limits))["evidence"]["waiting_hours"] == 0.0
+    assert one(facts(limits=limits, setting="test_slots"))["evidence"]["waiting_hours"] == 6.0
+    free = [(at(d, 10), at(d, 16), False, 2) for d in range(1, 7)]
+    assert one(facts(periods=free, setting="test_slots"))["evidence"]["waiting_hours"] == 0.0
+
+
+def test_kills_and_stalls_give_one_fewer_slot_never_below_one():
+    runs = [run(), run(1, oom_kills=1), run(2, oom_kills=1), run(3, timed_out=True)]
+    samples = samples_with() + [sample(2, 10, io_stall=0.4)]
+    row = one(facts(runs=runs, samples=samples))
+    assert (row["kind"], row["to"], row["quantity"]) == ("recommend", 1, "bad_events")
+    assert row["baseline"] == row["gain"] == pytest.approx(3 * 7 / 6, abs=1e-3)
+    assert one(facts(runs=runs[:3], samples=samples))["kind"] == "no_change"       # only 2
+    assert one(facts(current=1, runs=runs, samples=samples))["kind"] != "recommend"
+    # own-limit kills say nothing about the machine
+    own = [run(n, oom="out of memory: killed at the local memory limit (x)") for n in range(3)]
+    assert one(facts(runs=own))["kind"] == "recommend" and one(facts(runs=own))["to"] == 3
+
+
+def test_pressure_while_full_gives_one_fewer_slot():
+    pressed = samples_with()
+    for s in pressed[:4]:                          # 4 h of 36 h full: 11 percent
+        s["cpu_stall"] = 0.5
+    row = one(facts(samples=pressed))
+    assert (row["kind"], row["to"], row["gain"]) == ("recommend", 1, 0)
+    assert "no reduction" in T.recommendation_text(row)
+    pressed[3]["cpu_stall"] = 0.0                  # 3 h: 8 percent
+    assert one(facts(samples=pressed))["to"] == 3
+
+
+def test_test_slots_are_judged_per_machine():
+    box = facts(setting="test_slots", machine="box")
+    assert (one(box)["kind"], one(box)["machine"]) == ("recommend", "box")
+    assert "Test slots on box" in T.recommendation_text(one(box))
+    slurm = facts(setting="test_slots", machine="slurm", measured=False)
+    assert one(slurm)["reason"] == "not measured on this machine"
+
+
+OWN = "out of memory: killed at the local memory limit (8 GB)"
+
+
+@pytest.mark.parametrize("kw, kind", [
+    (dict(), None),
+    (dict(oom=OWN), "own"),
+    (dict(oom="out of memory: killed because the machine ran out at 8 GB", limit_mb=8000,
+          peak_mb=7999), "machine"),
+    (dict(oom_kills=1, limit_mb=4000, peak_mb=3800), "own"),        # no message: 95 percent
+    (dict(oom_kills=1, limit_mb=4000, peak_mb=3799), "machine"),
+    (dict(oom_kills=1, limit_mb=4000, peak_mb=None), "machine"),
+    (dict(oom_kills=1), "machine"),
+    (dict(oom="out of memory: ended by the kernel's OOM killer, under its limit (x)",
+          limit_mb=4000, peak_mb=3900), "own"),
+    (dict(infra="oom"), "machine"),
+])
+def test_every_kill_shape_is_classified(kw, kind):
+    assert T.kill_kind(run(**kw)) == kind
+
+
+def memory(own=0, machine=0, current=4000, ram=32000, peak=1000.0):
+    runs = [run(n, day=1 + n % 6, limit_mb=current, peak_mb=peak) for n in range(30)]
+    runs += [run(100 + n, limit_mb=current, peak_mb=peak, oom=OWN) for n in range(own)]
+    runs += [run(200 + n, limit_mb=current, peak_mb=peak, oom_kills=1) for n in range(machine)]
+    return T.Memory(current=current, ram_mb=ram, runs=runs)
+
+
+def test_a_higher_memory_limit_within_the_cap():
+    row = one(memory(own=3))
+    assert (row["kind"], row["from"], row["to"], row["quantity"]) == \
+        ("recommend", 4000, 5000, "own_kills")
+    assert row["baseline"] == row["gain"] == pytest.approx(3 * 7 / 6, abs=1e-3)
+    assert one(memory(own=3, current=4100))["to"] == 5500            # rounded up to 500
+    assert one(memory(own=3, ram=6000))["to"] == 4500                # 75 percent of RAM
+    assert one(memory(own=3, ram=5000))["kind"] == "no_change"       # already over the cap
+    assert one(memory(own=2))["kind"] == "no_change"
+    row = one(memory(own=3, machine=2))                     # no raise; rule 5 lowers instead
+    assert (row["to"], row["quantity"]) == (1500, "machine_kills")
+    assert one(memory(own=3, machine=2, peak=2700.0))["kind"] == "no_change"
+
+
+def test_a_lower_memory_limit_when_the_machine_ran_out():
+    row = one(memory(machine=2))
+    assert (row["kind"], row["to"], row["quantity"]) == ("recommend", 1500, "machine_kills")
+    assert one(memory(machine=1))["kind"] == "no_change"
+    assert one(memory(machine=2, peak=2700.0))["kind"] == "no_change"    # 1.5 x peak not below
+    assert one(T.Memory(current=None, ram_mb=32000))["reason"] == "no limit set"
+
+
+def applied(**kw):
+    return {"from": 2, "to": 3, "quantity": "waiting_hours", "baseline": 7.0, "gain": 4.0, **kw}
+
+
+def test_the_later_check():
+    since = at(10, 0)
+    quiet = facts(current=3, waits=[])
+    got = T.check(applied(), quiet, since, NOW)
+    assert got == {"status": "held", "baseline": 7.0, "gain": 4.0, "measured": 0.0, "final": True}
+    # 6 h over 6 days is 7.0 a week: it fell by 0, below half of 4
+    got = T.check(applied(), facts(current=3), since, NOW)
+    assert (got["status"], got["measured"]) == ("not held", 7.0)
+    assert T.check(applied(baseline=9.0), facts(current=3), since, NOW)["status"] == "held"
+    assert T.check(applied(), quiet, at(6, 0), NOW) is None            # under 7 days
+    assert T.check(applied(), facts(current=4), at(1, 0), NOW)["status"] == "void"
+    assert T.check(applied(), None, since, NOW)["status"] == "void"
+    short = T.check(applied(), facts(current=3, days=2), since, NOW)
+    assert (short["status"], short["final"]) == ("not enough data", False)
+    assert T.check(applied(), facts(current=3, days=2), at(28, 0), NOW)["final"]
+    nothing = T.check(applied(gain=0), quiet, since, NOW)
+    assert (nothing["status"], nothing["measured"]) == ("not enough data", 0.0)
+    for c in (got, short):
+        assert "baseline 7.0, promised reduction 4.0" in T.check_text(c)
+
+
+def test_the_later_check_of_a_memory_change():
+    rec = {"from": 4000, "to": 5000, "quantity": "own_kills", "baseline": 3.5, "gain": 3.5}
+    got = T.check(rec, memory(current=5000), at(10, 0), NOW)
+    assert (got["status"], got["measured"]) == ("held", 0.0)
+    assert T.check(rec, memory(own=5, current=5000), at(10, 0), NOW)["status"] == "not held"
+
+
+def test_a_dismissed_recommendation_stays_quiet_for_14_days_and_old_ones_go():
+    doc = {}
+    TS.reconcile(doc, [facts()], NOW)
+    (rid, rec), = doc["records"].items()
+    TS.reconcile(doc, [facts()], NOW)
+    assert list(doc["records"]) == [rid]                        # the same one, not a second
+    rec.update(status="dismissed", dismissed_at=NOW.isoformat())
+    TS.reconcile(doc, [facts()], NOW)
+    assert doc["findings"][0]["kind"] == "no_change" and list(doc["records"]) == [rid]
+    assert "dismissed until" in doc["findings"][0]["reason"]
+    rec["dismissed_at"] = (NOW - dt.timedelta(days=15)).isoformat()
+    TS.reconcile(doc, [facts()], NOW)
+    assert doc["findings"][0]["kind"] == "recommend" and len(doc["records"]) == 2
+    open_id = doc["findings"][0]["id"]
+    TS.reconcile(doc, [facts(waits=[])], NOW)
+    assert doc["records"][open_id]["status"] == "expired"
+    TS.reconcile(doc, [facts(waits=[])], NOW + dt.timedelta(days=91))
+    assert doc["records"] == {}
+
+
+def test_an_applied_record_is_checked_once_final():
+    doc = {}
+    TS.reconcile(doc, [facts()], NOW)
+    (rid, rec), = doc["records"].items()
+    rec.update(status="applied", applied_at=at(10, 0).isoformat())
+    TS.reconcile(doc, [facts(current=3, waits=[])], NOW)
+    assert doc["records"][rid]["check"]["status"] == "held"
+    TS.reconcile(doc, [facts(current=2)], NOW)                 # final: not computed again
+    assert doc["records"][rid]["check"]["status"] == "held"
+
+
+def test_what_is_not_known_is_said():
+    never_full = [(at(d, 10), at(d, 16), False, 2) for d in range(1, 7)]
+    assert one(facts(periods=never_full))["reason"] == "no machine sample while the pool was full"
+    limited = [("x", at(3, 10), at(3, 16))]
+    assert "no run cost is recorded" in one(facts(limited=limited))["reason"]
+    assert one(memory(own=3, ram=None))["kind"] == "no_change"              # no cap, no raise
+
+
+def test_low_disk_and_kills_outside_the_counted_periods_do_not_block():
+    outside = facts(low=[(at(8, 10), at(8, 11))],
+                    runs=[run()] + [run(n, day=8, oom_kills=1) for n in range(1, 4)])
+    assert one(outside)["kind"] == "recommend" and one(outside)["evidence"]["kills"] == 0
+
+
+def test_a_memory_recommendation_names_its_evidence_and_weekly_gain():
+    row = one(memory(own=3))
+    evidence = T.evidence_text(row)
+    assert "3 items had a run killed for memory" in evidence
+    assert "33 runs, peak 1000 MB" in evidence and "3 kills at the limit" in evidence
+    text = T.recommendation_text(row)
+    assert "4000 MB to 5000 MB" in text and "3.5 fewer kills at the limit per week" in text

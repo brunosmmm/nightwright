@@ -9501,6 +9501,9 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     _suggest_tick(cfg, pool)                        # SPEC-0829
     from . import item_summaries
     item_summaries.on_tick(cfg, pool, draining)     # SPEC-0961
+    if not draining:                                # SPEC-0974: hourly, computes and never applies
+        from . import tuning_store
+        tuning_store.on_tick(cfg, pool)
     flying = pool.ids()
     agent = pool.slot_flights()                  # SPEC-0772: the flights that hold a slot
     window = draining and pool.restart_window_open()             # SPEC-0678: asked once a tick

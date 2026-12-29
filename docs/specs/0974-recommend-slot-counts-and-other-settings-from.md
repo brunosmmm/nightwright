@@ -2,7 +2,7 @@
 id: SPEC-0974
 title: "Recommend slot counts and other settings from measured use"
 short_title: "Setting advice"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -219,28 +219,28 @@ reduction is 0, it reads `not enough data`, and after 28 days that becomes final
 
 ## Acceptance criteria
 
-- [ ] AC1: Below a setting's minimum, the output says `not enough data` with the counts had and needed, and
+- [x] AC1: Below a setting's minimum, the output says `not enough data` with the counts had and needed, and
       offers nothing for it. Data recorded at another value of the setting does not count.
-- [ ] AC2: One more agent slot is offered only when slot waiting, machine room, no kill or stall and no low
+- [x] AC2: One more agent slot is offered only when slot waiting, machine room, no kill or stall and no low
       disk or temporary space all hold; failing any one of them, it is not offered.
-- [ ] AC3: When time held by usage limits is at least the slot waiting, no increase of agent slots is offered,
+- [x] AC3: When time held by usage limits is at least the slot waiting, no increase of agent slots is offered,
       and the output says more slots would only reach the limit sooner and names the costliest role and model.
-- [ ] AC4: Repeated machine-ran-out kills or stalls under pressure give one fewer slot, never below 1.
-- [ ] AC5: Test slots are judged per machine, local and worker, and an unmeasured machine says so.
-- [ ] AC6: Runs killed at their own limit give a higher memory limit within the cap; a machine that ran out
+- [x] AC4: Repeated machine-ran-out kills or stalls under pressure give one fewer slot, never below 1.
+- [x] AC5: Test slots are judged per machine, local and worker, and an unmeasured machine says so.
+- [x] AC6: Runs killed at their own limit give a higher memory limit within the cap; a machine that ran out
       with room below the limit gives a lower one. Every recorded kill shape, with or without a message, is
       classified as one or the other.
-- [ ] AC7: Every recommendation names its evidence and its expected gain per week, with items and hours and no
+- [x] AC7: Every recommendation names its evidence and its expected gain per week, with items and hours and no
       hours added up over items.
-- [ ] AC8: Computing, the runner and reading the dashboard never write a setting. Apply writes exactly the one
+- [x] AC8: Computing, the runner and reading the dashboard never write a setting. Apply writes exactly the one
       value, adding any missing parent mappings, and keeps every other byte of `config.yaml`; undo restores
       the previous value, or removes the key and the parents apply created; both refuse when the value changed
       meanwhile.
-- [ ] AC9: The later check reports `held`, `not held`, `void` or `not enough data` with the baseline, promised
+- [x] AC9: The later check reports `held`, `not held`, `void` or `not enough data` with the baseline, promised
       reduction and measured numbers, by the formula in Design.
-- [ ] AC10: `nw system suggest` and the home page's slot area show the same records, and the dashboard's Apply,
+- [x] AC10: `nw system suggest` and the home page's slot area show the same records, and the dashboard's Apply,
       Dismiss and Undo do what the commands do and reject an unauthenticated request.
-- [ ] AC11: A dismissed recommendation does not return for 14 days; a failing recompute does not fail the tick.
+- [x] AC11: A dismissed recommendation does not return for 14 days; a failing recompute does not fail the tick.
 
 ## Test plan
 
@@ -263,6 +263,65 @@ reduction is 0, it reads `not enough data`, and after 28 days that becomes final
 - **Manual verification:** none.
 - **Regression guard:** the project's gates pass; `python3 tools/spec_lint.py` exits 0 (map included).
 
+### Test record (2026-12-29)
+
+`uv run pytest -q tests/test_tuning.py tests/test_tuning_store.py tests/test_tuning_cli.py
+tests/test_dashboard_tuning.py tests/test_temp_space_notice.py` passed; `tests/test_dashboard_home_data.py`
+and `tests/test_dashboard_snapshot.py` passed with the new snapshot section. `python3 tools/test_tiers.py
+--check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py` exit 0. The affected tests were left
+to gating.
+
+- AC1: tests/test_tuning.py::test_below_the_minimum_says_what_there_is_and_what_is_needed, ::test_data_at_another_value_does_not_count
+- AC2: tests/test_tuning.py::test_one_more_slot_needs_every_condition, ::test_low_disk_and_kills_outside_the_counted_periods_do_not_block
+- AC3: tests/test_tuning.py::test_usage_limits_as_the_cause
+- AC4: tests/test_tuning.py::test_kills_and_stalls_give_one_fewer_slot_never_below_one, ::test_pressure_while_full_gives_one_fewer_slot
+- AC5: tests/test_tuning.py::test_test_slots_are_judged_per_machine; tests/test_tuning_store.py::test_facts_of_workers_persona_runs_holds_and_low_disk
+- AC6: tests/test_tuning.py::test_a_higher_memory_limit_within_the_cap, ::test_a_lower_memory_limit_when_the_machine_ran_out, ::test_every_kill_shape_is_classified
+- AC7: tests/test_tuning.py::test_one_more_slot_with_baseline_and_promised_reduction, ::test_a_memory_recommendation_names_its_evidence_and_weekly_gain
+- AC8: tests/test_tuning_store.py::test_computing_writes_no_setting, ::test_the_runner_computes_without_writing_a_setting, ::test_apply_and_undo_keep_every_other_byte, ::test_apply_and_undo_with_missing_parents, ::test_refusals_when_the_value_changed_meanwhile; tests/test_dashboard_tuning.py::test_the_snapshot_reads_the_store_and_writes_nothing
+- AC9: tests/test_tuning.py::test_the_later_check, ::test_the_later_check_of_a_memory_change, ::test_an_applied_record_is_checked_once_final
+- AC10: tests/test_tuning_cli.py::test_suggest_apply_and_undo, ::test_dismiss; tests/test_dashboard_tuning.py::test_apply_and_undo_from_the_dashboard, ::test_an_unauthenticated_or_unconfirmed_request_changes_nothing, ::test_the_home_page_draws_the_lines_inside_the_slot_area
+- AC11: tests/test_tuning.py::test_a_dismissed_recommendation_stays_quiet_for_14_days_and_old_ones_go; tests/test_tuning_store.py::test_a_recompute_that_raises_leaves_the_queue_tick_running
+
+### As shipped
+
+- Facts are collected in `agentic/tuning_facts.py`; `tuning.py` stays pure. Persona facts come from the
+  ledger's `run.end` events (the same numbers as `run.json`) and gate facts from its `gate` events. The few
+  numbers per run are kept in `tuning.json` under `cache`.
+- nw records no separate "stopped as stuck" mark on a run, so a stall is a run with `timed_out` and a
+  pressured sample during it.
+- An agent slot is sized by persona runs on the runner's machine; persona runs on a worker do not count.
+- `run_memory` `from` and `to` are in MB and apply writes `<N>M`; undo restores the stored text.
+  Test slot waiting is not reduced by usage limits.
+- The recompute and apply read the settings from `config.yaml` again, so a process that has not reloaded
+  does not call an applied change `void`. Apply checks that the written value took effect and takes it back
+  when another profile layer overrides it.
+- A parent mapping written on one line (`agentic: {…}`) is not extended: apply prints the line to add.
+- The home page draws the lines for all three settings in the slots panel, which opens from the slots figure
+  in the top line.
+- `tuning.json` is counted under the system timeline's group in the data usage report.
+
+```nw-picture
+part: Queue
+pictures:
+  - type: design change
+    title: nw advises on slot and memory settings, and a person applies it
+    inside: Queue
+    parts:
+      - {name: Queue, mark: changed, says: Has the advice recomputed at most hourly}
+      - {name: Setting advice, mark: new, says: Compares waiting with what was left, file: tuning.py}
+      - {name: History, says: "Holds waits, full slots, limits and use"}
+      - {name: Tests, says: "Holds the workers and their test slots"}
+      - {name: Dashboard, mark: changed, says: "Shows advice by the slots; a tap applies it"}
+      - {name: Command line and terminal app, mark: changed, says: "Shows, applies and undoes advice"}
+    links:
+      - [Queue, Setting advice, recomputes]
+      - [Setting advice, History, reads]
+      - [Setting advice, Tests, reads and sets slots]
+      - [Dashboard, Setting advice, reads and applies]
+      - [Command line and terminal app, Setting advice, reads and applies]
+```
+
 ## Rollout / migration
 
 No migration. `tuning.json` is created at the first recompute. Until enough data exists at the current values,
@@ -275,11 +334,11 @@ every setting reads `not enough data`.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

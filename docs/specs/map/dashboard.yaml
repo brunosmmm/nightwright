@@ -9,6 +9,7 @@ uses:
   Idea care: reads and answers
   Work suggestions: reads and hides
   Merging: reads main status
+  Setting advice: reads and applies
   Private /tmp: reads the pause note
   Usage levels: reads
   Dry project watch: reads notices

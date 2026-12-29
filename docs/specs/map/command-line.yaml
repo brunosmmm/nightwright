@@ -7,6 +7,7 @@ uses:
   Item summaries: reads and asks
   Tests: starts a test job
   Merging: reads main status
+  Setting advice: reads and applies
 owns:
   - src/nightwright/cli.py
   - src/nightwright/__main__.py

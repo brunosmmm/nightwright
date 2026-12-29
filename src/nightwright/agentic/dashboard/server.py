@@ -18,6 +18,7 @@
 - SPEC-0712: `POST /api/ideas/<IDEA-n>/plan|apply` (`idea_actions`), audited.
 - SPEC-0799: `POST /api/order/<result id>/plan|apply` (`suggestion_actions`), audited.
 - SPEC-0802: `POST /api/queue-order/plan|apply` (`queue_order_actions`), audited.
+- SPEC-0974: `POST /api/tuning/<id>/plan|apply` (`tuning_actions`), audited.
 - SPEC-0894: `POST /api/care/<IDEA-n>/plan|apply` (`care_actions`), audited.
 - SPEC-0965: `GET /api/story` and `POST /api/story/visit|write|hide` (`..stories`); the GET adds
   each project's color slot (SPEC-0970).
@@ -79,6 +80,7 @@ _ACT_ROUTE = re.compile(r"^/api/campaigns/([^/]+)/(plan|apply)$")      # SPEC-06
 _ROAD_ROUTE = re.compile(r"^/api/roadmap/([^/]+)/(plan|apply)$")       # SPEC-0637
 _ORDER_ROUTE = re.compile(r"^/api/order/([0-9a-f]{12})/(plan|apply)$")    # SPEC-0799
 _QUEUE_ORDER_ROUTE = re.compile(r"^/api/queue-order/(plan|apply)$")    # SPEC-0802
+_TUNING_ROUTE = re.compile(r"^/api/tuning/(tn-[0-9a-f]{8})/(plan|apply)$")   # SPEC-0974
 _SUGGEST_ROUTE = re.compile(r"^/api/suggest/([A-Za-z0-9._-]{1,80})/(plan|apply)$")  # SPEC-0870
 _IDEA_ROUTE = re.compile(r"^/api/ideas/(IDEA-\d+)/(plan|apply)$")     # SPEC-0712
 _CARE_ROUTE = re.compile(r"^/api/care/(IDEA-\d+)/(plan|apply)$")     # SPEC-0894
@@ -367,6 +369,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._refuse(405, "method_not_allowed", "method not allowed",
                                     headers=[("Allow", "POST")])
             return self._post_answer("queue", m.group(1), n, body, queue_order=True)
+        m = _TUNING_ROUTE.match(path)
+        if m:
+            if method != "POST":
+                return self._refuse(405, "method_not_allowed", "method not allowed",
+                                    headers=[("Allow", "POST")])
+            return self._post_answer(m.group(1), m.group(2), n, body, tuning=True)
         m = _IDEA_ROUTE.match(path)
         if m:
             if method != "POST":
@@ -651,7 +659,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._send(200, {"ok": True}, headers=nostore)
 
     def _post_answer(self, target, action, n, raw, *, campaign=False, roadmap=False,
-                     idea=False, order=False, queue_order=False, work=False, care=False):
+                     idea=False, order=False, queue_order=False, work=False, care=False,
+                     tuning=False):
         """One checked write: an escalation's plan / answer, (`campaign`, SPEC-0629) a parked
         campaign's plan / apply, (`roadmap`, SPEC-0637) a roadmap row's, (`idea`,
         SPEC-0712) an idea's, (`order`, SPEC-0799) an order suggestion's, or (`queue_order`,
@@ -663,6 +672,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                {"idea_id": target[:40]} if idea or care else
                {"suggestion_id": target} if order else
                {} if queue_order else
+               {"suggestion_id": target[:40]} if tuning else
                {"suggestion_id": target[:40]} if work else {"esc_id": target[:40]})
         ok, body = self._checked_body(n, raw, tag)
         if not ok:
@@ -686,6 +696,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         elif queue_order:
             from . import queue_order_actions as QA
             fn = QA.plan if action == "plan" else QA.apply
+        elif tuning:
+            from . import tuning_actions as TA
+            fn = TA.plan if action == "plan" else TA.apply
         elif care:
             from . import care_actions as CA
             fn = CA.plan if action == "plan" else CA.apply
@@ -703,7 +716,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         try:
             out = fn(srv.cfg, target, body, self._who, srv.csrf)
         except ANS.Refusal as r:
-            if order or queue_order:            # SPEC-0799: the refusal may have moved the record
+            if order or queue_order or tuning:  # SPEC-0799: the refusal may have moved the record
                 expire()
             AU.audit(srv.cfg, **base, result=r.result, status=r.status,
                      detail=r.body.get("error"))
