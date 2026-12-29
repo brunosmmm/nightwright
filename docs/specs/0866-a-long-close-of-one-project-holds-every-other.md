@@ -34,24 +34,19 @@ resolvers and spec writers survive a restart. A close still holds it:
 **Goals**
 - A restart never waits for a close's gate run on a server.
 - What the close does after its gates (base check, merge, push) starts only in the new runner, once.
-- While a close must hold the restart, a merge of another repository that is expected to finish
-  sooner may still go.
-- A restart wait caused by a close names the expected end.
 
 **Non-goals**
 - Closes whose gates run on the coordinator (no worker, `close_on_worker` off, or the local fall-back
   after a worker failure): they still hold the restart.
 - A runner that cannot detach runs: unchanged.
 - Making close gates shorter, or changing which tests a close runs.
-- An expected end for restart blockers that are not closes (resolver, spec review, local gate).
 
 ## Decision
 
 A close whose gates run on a server is detached like a loop gate. The old runner leaves the job
 running and does nothing more for that close. The new runner runs the close step again from the start;
 its worktree phase finds the live job, attaches to it instead of submitting one, and only then goes on
-to the finish phase. While a close still holds a restart, a draining tick also starts closes of other
-repositories that are expected to end before the hold does. The restart wait shows that expected end.
+to the finish phase.
 
 ```nw-picture
 part: Queue
@@ -62,7 +57,7 @@ pictures:
     steps:
       - {from: Old runner, to: Test server, says: starts the close's tests}
       - {at: Old runner, says: a merge brings new nw code}
-      - {at: Old runner, says: "leaves the tests running, merges nothing", mark: new}
+      - {at: Old runner, says: "leaves the tests running, does not merge that work", mark: new}
       - {from: Old runner, to: New runner, says: restarts as}
       - {from: New runner, to: Test server, says: follows the same test run, mark: new}
       - {at: New runner, says: "after the tests pass, checks main and merges", mark: new}
@@ -114,57 +109,38 @@ repository:
 
 `_do_prepare_close` and `prepare_close` then run as usual, with these differences:
 
-1. Before the first git step, uncommitted changes to paths in the submitted gates' `writes:` lists are
-   restored to `HEAD`.
-2. The early red-base check is skipped; `finish_close` makes its own check as today.
+1. Before the first git step, and only in a worktree nightwright created (not a merge request, or
+   `merge.own_worktree`), uncommitted changes to paths in the submitted gates' `writes:` lists are
+   restored to `HEAD` (a new untracked file there is removed). In a requester's own worktree nothing
+   is restored or deleted; a dirty tree parks `worktree_dirty` as today and the job is cancelled.
+2. Both early red-base checks (`_do_prepare_close` and `prepare_close`) are skipped; `finish_close`
+   makes its own check as today.
 3. The record is adopted only if the rebased `HEAD` is its `head`, the base is its `target_sha`,
    `remote_gates.adoptable` holds and, for policy `merge`, it has a `bind`. Then `run_all` gets
    `adopt=record`, the record's seq, gate definitions, `reused`, `pre_head` and `events`, and
    `remote_gates.adopt` passes the record's `bind` to `_follow`.
 4. Otherwise the job is cancelled, a note names why, and the gates run as a new close run. If git
-   cannot say (`adoptable` returns `None`), the step is deferred to the next tick and the job is left
-   live.
+   cannot say (`adoptable` returns `None`), the step is deferred to the next tick without counting a
+   close attempt, and the job is left live.
 5. A job that is lost, or whose worker is gone, is handled as a lost job inside a close run is today.
+
+When the adopting worktree phase ends for any other reason before the record is adopted (merge policy,
+spec guard, spec DoD, split check, dirty worktree, rebase conflict, not-docs-only, regenerate failure,
+fix-forward weakening, or an error), the job is cancelled with a note naming why. Only a deferral
+because git cannot say, and a new detach, leave it live.
 
 Follow-up filing runs again in the new runner; it already skips keys it filed, as on any close retry.
 A second restart detaches the adopted close the same way. A close record of a campaign whose state is
-neither `CLOSING` nor `PARKED` is cancelled at the next tick.
-
-### Expected end
-
-`close_duration_s(cfg, project)` is the median `duration_s` of the `gate` events named by the
-`gates_seq` of the project's 10 newest `close` events, or `None` when there is none. The runner
-computes it at most once per project per drain.
-
-A blocking close is expected to end at its start plus that value. The start is the close record's
-submit time, or for a coordinator close the time the pool started the step. `_restart_blockers` rows
-of kind `close` carry `until`, and `restart_wait_text` renders
-`waiting for the runner restart, blocked by the close of X (expected until 21:05)`, with
-`, overdue` after the time once it has passed, or `(end unknown)`. The same rows go into the lease's
-`draining` info.
-
-### Shorter merges during a hold
-
-In a draining tick, a `close` step starts instead of being deferred only if all hold:
-
-- the SPEC-0678 window is open and a close is among the blockers;
-- its repository has no running close and no live close record;
-- its expected duration is at most the time left until the latest expected end of the blocking
-  closes. A `--docs-only` merge counts as 0. An unknown duration or an unknown end does not qualify,
-  except for a `--docs-only` merge;
-- if it runs gates, a gate slot is free for it at once (`drain_slots.take`, the close's side).
-
-Every other close stays deferred. A started one is an ordinary close: if it is still attached to a
-server when the hold ends, it is claimed like any other.
+neither `CLOSING` nor `PARKED` is cancelled at the next tick. A `PARKED` campaign keeps its record: a
+park from outside the close step (`nw queue park`) is a pause, and a resume to `CLOSING` can still use
+the result, under the checks of step 3. A park raised by the adopting phase has already cancelled it.
 
 ## Alternatives considered
 
 - **Save the whole `PreparedClose` and run only the finish phase in the new runner** - it needs a
   second path into `_apply`; the worktree phase is already safe to redo.
-- **Start every close in a draining tick, since a remote one can be detached** - a close that falls
-  back to the coordinator would lengthen the hold with no bound on it.
-- **Merge the holding repository's shorter closes first** - they would move the base and make the long
-  close run its gates again.
+- **Keep the job of a close whose worktree phase parks** - nobody follows it, and it holds a gate
+  slot on the server until a resume or an abandon.
 
 ## Acceptance criteria
 
@@ -176,18 +152,16 @@ server when the hold ends, it is claimed like any other.
       once, with one gate event and one close attempt counted; also after two restarts.
 - [ ] The adopted run of a `merge` close is bound to the merged commit, and a merge request keeps its
       `commits_since_request`.
-- [ ] A changed base, `HEAD` or tree cancels the old job and runs the gates anew; nothing is merged on
-      the old result. A red base that arose meanwhile holds the merge in `finish_close`.
-- [ ] A file a gate `writes:` left changed in the worktree does not stop adoption.
+- [ ] A changed base, `HEAD` or tree cancels the old job and runs the gates anew, and every other exit
+      of an adopting worktree phase before adoption (a rebase conflict included) cancels it too;
+      nothing is merged on the old result. A red base that arose meanwhile holds the merge in
+      `finish_close`.
+- [ ] A file a gate `writes:` left changed in a worktree nightwright created does not stop adoption;
+      in a requester's worktree no file is reverted.
 - [ ] No other close of that repository starts before the adopted one, also one that entered
       `CLOSING` earlier.
 - [ ] `nw queue stop` and `nw queue restart` leave a remote close job running and adoptable.
 - [ ] A live close record of a campaign that is neither `CLOSING` nor `PARKED` is cancelled.
-- [ ] While a close holds the restart, a close of another repository that is expected to end sooner
-      starts and merges; a longer one, one with unknown duration and one of the holding repository
-      stay deferred.
-- [ ] The restart wait of a deferred campaign names the holding close and its expected end, `overdue`
-      or `end unknown`.
 - [ ] (post-merge) A live restart leaves a remote close running. Check: a `stop` record of
       `runner.jsonl` with reason `code_changed` lists a close under `detached`, and that campaign then
       reaches `MERGED` with one close gate run.
@@ -198,10 +172,10 @@ server when the hold ends, it is claimed like any other.
   `pytestmark = pytest.mark.remote`, using a loopback worker and a real git repository: claim during
   the attach and during the slot wait, `done` after the claim, adoption to a merge and push (counting
   submits, merges and gate events), two restarts, bind and `commits_since_request`, moved base and
-  changed tree, red base, `writes:` files, train order, stop and `nw queue restart`, and the cancel of
-  a stranded record.
-- The same file covers the draining tick (shorter, longer, unknown, docs-only, same repository, no
-  free slot), `close_duration_s` and the wait text.
+  changed tree, a moved base that conflicts and another non-adopting exit (both cancel the job), red
+  base, `writes:` files in a nightwright worktree, an adopted requester's worktree with an uncommitted
+  edit (kept, `worktree_dirty`, job cancelled), train order, stop and `nw queue restart`, a parked
+  campaign keeping its record and the cancel of a stranded record.
 - Extended or kept green: `tests/test_agentic_reexec.py`, `tests/test_remote_gates_detached.py`,
   `tests/test_agentic_close.py`, `tests/test_agentic_close_train.py`,
   `tests/test_agentic_close_inflight.py`, `tests/test_agentic_drain_signal.py`.
@@ -215,7 +189,13 @@ such a close holds the last old runner as before.
 
 ## Split remainders
 
-None.
+- While a close holds a restart, shorter merges may go and the wait names its expected end — For
+  closes that still hold the restart: `close_duration_s` (median duration of the project's newest
+  close gate runs); `until` on close blocker rows, in `restart_wait_text` (expected end, overdue or
+  end unknown) and in the lease `draining` info; and a draining tick that starts a close of another
+  repository which has no running or live close, finds a gate slot free and is expected to end before
+  the holding close. A `--docs-only` merge qualifies also when the hold's end is unknown or overdue.
+  (needs: this)
 
 ## Definition of done
 
