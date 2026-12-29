@@ -45,7 +45,8 @@ def workers_group():
                                        upgrade the worker to this checkout's build (SPEC-0385)
     nw workers update NAME --when-idle drain; the queue reconciles live jobs against the worker,
                                        then updates once idle (SPEC-0386, SPEC-0534)
-    nw workers rm NAME                 unregister (held slots are untouched)
+    nw workers rm NAME                 unregister (held slots are untouched) and end the
+                                       worker's idle sampling (SPEC-0963)
     nw workers config NAME get [KEY]   read allowlisted host config keys (SPEC-0538)
     nw workers config NAME set KEY VALUE
                                        record desired executor and write agentic.workers.executor
@@ -586,11 +587,19 @@ def _jobs_on(cfg, name) -> int:
 @click.argument("name")
 @click.pass_obj
 def workers_rm(cfg, name):
-    """Unregister a worker. Held slots are untouched."""
+    """Unregister a worker. Held slots are untouched. First `nw worker idle-off` ends its idle
+    sampling (SPEC-0963); the record is removed also when that fails."""
+    failed = WK.idle_off(cfg, _find(_load_or_fail(cfg), name))
+
     def fn(records):
         records.remove(_find(records, name))
     _update(cfg, fn)
     _say(f"{name}: removed")
+    if failed:
+        _say(f"{name}: warning: could not end its idle sampling ({failed}); the box may go on "
+             "sampling itself. On it, remove the `nightwright idle samples` line with "
+             "`crontab -e` and the `machine-sampler-*.lock` file in the data directory's "
+             "`agentic/`.", "yellow")
 
 
 def _workers_config_record(cfg, name):

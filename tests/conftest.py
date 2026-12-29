@@ -175,6 +175,13 @@ def _no_idle_sampler(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_crontab(monkeypatch):
+    """SPEC-0963: no test reads or writes a real crontab; the tests of the restart line name a
+    stand-in."""
+    monkeypatch.setenv("NW_CRONTAB", "")
+
+
+@pytest.fixture(autouse=True)
 def _no_background_scout(monkeypatch):
     """SPEC-0824: `scout.auto` is on by default, so a tick of a runner in this process would start
     a model call in a thread nobody waits for, which outlives its test.

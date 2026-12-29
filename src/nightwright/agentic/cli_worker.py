@@ -35,6 +35,7 @@ def worker_group():
     nw worker config-set get executor
     nw worker config-set set executor local
     nw worker config-set set executor slurm
+    nw worker idle-off                 end this box's idle sampling (SPEC-0963)
     nw worker slurm-check [--json]     can this user run Slurm jobs (SPEC-0510)
     nw worker slurm-jobs --json        this worker's live nw Slurm jobs (SPEC-0512)
     nw worker slurm-ctl VERB JOB [ARG] hold|release|top|requeue|cancel|nice|class
@@ -321,11 +322,22 @@ def worker_update(cfg, force):
     raise SystemExit(WU.update(cfg, force, sys.stdin.buffer, sys.stdout.buffer))
 
 
+@worker_group.command("idle-off")
+@click.pass_obj
+def worker_idle_off(cfg):
+    """SPEC-0963: remove the `nightwright idle samples` crontab line and end the idle sampler
+    of this host; the rows stay. A later job puts both back."""
+    from . import worker_samples as WS
+    if not WS.idle_off(cfg):
+        raise click.ClickException("could not end idle sampling: the crontab or the sampler's "
+                                   "lock file could not be changed")
+
+
 @worker_group.command("ssh-command")
 def worker_ssh_command():
     """The SSH forced command: exec `nw worker
     <info|have|gc|submit|attach|poll|cancel|jobs|claude-check|cursor-check|update|
-    slurm-check|slurm-jobs|slurm-ctl|config-set>` from SSH_ORIGINAL_COMMAND, refuse
+    slurm-check|slurm-jobs|slurm-ctl|config-set|idle-off>` from SSH_ORIGINAL_COMMAND, refuse
     anything else (exit 2).
 
     Allowed `config-set` shapes: `config-set get`, `config-set get executor`,

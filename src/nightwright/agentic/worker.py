@@ -67,7 +67,7 @@ EXIT_REFUSED = 2
 UPDATING_ERROR = "worker updating"
 SSH_SUBCOMMANDS = ("info", "have", "gc", "submit", "attach", "poll", "cancel", "jobs",
                    "claude-check", "cursor-check", "pi-check", "update", "slurm-check",
-                   "slurm-jobs", "slurm-ctl", "config-set")
+                   "slurm-jobs", "slurm-ctl", "config-set", "idle-off")
 # when this interpreter started (SPEC-0369): a claim that began before an install did is the old
 # code, and must not run against the venv that install replaced
 PROCESS_STARTED = time.time()
@@ -1569,7 +1569,9 @@ def info(cfg) -> dict:
     executor = EX.configured(cfg)
     features = ["async", "persona", "update", SEL.FEATURE]
     from . import local_memory as LM
-    extra = {"metering": LM.worker_metering(executor)}              # SPEC-0890
+    from . import worker_samples as WS
+    extra = {"metering": LM.worker_metering(executor),              # SPEC-0890
+             "idle_restart": WS.idle_restart(cfg)}                  # SPEC-0963
     if extra["metering"] == "no_linger":
         extra["user"] = LM.user_name()
     if executor in EX.known():
@@ -1692,8 +1694,9 @@ def check_ssh_command(original: str | None) -> list[str]:
     `cursor-check`; SPEC-0465's `pi-check`; SPEC-0369's `update [--force]`; SPEC-0510's
     `slurm-check [--json]`; SPEC-0512's `slurm-jobs [--json]`,
     `slurm-ctl (hold|release|top|requeue|cancel) <job>`, `slurm-ctl nice <job> <0..10000>`,
-    `slurm-ctl class <job> (campaign|gatejob|persona|bulk)`; and SPEC-0538's
-    `config-set get [executor]`, `config-set set executor (local|slurm)`."""
+    `slurm-ctl class <job> (campaign|gatejob|persona|bulk)`; SPEC-0538's
+    `config-set get [executor]`, `config-set set executor (local|slurm)`; and SPEC-0963's
+    `idle-off`."""
     if not original or not original.strip():
         raise ValueError("empty command")
     try:
@@ -1734,6 +1737,8 @@ def check_ssh_command(original: str | None) -> list[str]:
     elif sub == "config-set":                   # SPEC-0538
         ok = args in (["get"], ["get", "executor"],
                       ["set", "executor", "local"], ["set", "executor", "slurm"])
+    elif sub == "idle-off":                     # SPEC-0963
+        ok = args == []
     elif sub == "cancel":
         ok = len(args) == 1 and _job_arg(args[0])
     elif sub in ("attach", "poll"):

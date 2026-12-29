@@ -36,7 +36,8 @@ SOURCES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("system-timeline", ("system-timeline.jsonl", "system-timeline.state.json",
                          "system-timeline.lock", "machine-samples.jsonl",
                          "machine-samples-*.jsonl", "machine-state-*.json",
-                         "machine-job-*", "machine-sampler-*.lock"), "files"),
+                         "machine-job-*", "machine-sampler-*.lock",
+                         "machine-restart-*"), "files"),
     ("mailbox", ("mailbox/**",), "inbox files"),
     ("other", ("*",), "files"),
 )
@@ -69,7 +70,8 @@ def classify(parts: tuple[str, ...]) -> str:
                 return "streams" if len(parts) == 5 and parts[4] == "stream.jsonl" else "runs"
         return "campaigns"
     if parts[0].startswith(("machine-samples-", "machine-state-",       # SPEC-0890: per machine
-                            "machine-job-", "machine-sampler-")):       # SPEC-0907
+                            "machine-job-", "machine-sampler-",         # SPEC-0907
+                            "machine-restart-")):                       # SPEC-0963
         return "system-timeline"
     return _FIRST_PART.get(parts[0], "other")
 

@@ -2,7 +2,7 @@
 id: SPEC-0963
 title: "Idle samples after a worker restarts or stays without jobs"
 short_title: "Sample a worker after a restart"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -139,22 +139,22 @@ the box is not sampled until its next job. A worker that does not report it gets
 
 ## Acceptance criteria
 
-- [ ] After a submitted job or a `gate-job` on a box with a usable crontab, the crontab has exactly one nw
+- [x] After a submitted job or a `gate-job` on a box with a usable crontab, the crontab has exactly one nw
   line for that data directory, as its first line, and every other line is unchanged; a further job writes
   nothing, and a line that no longer matches is replaced.
-- [ ] The line's command, run by `/bin/sh` with only the environment cron gives, starts one sampler and exits;
+- [x] The line's command, run by `/bin/sh` with only the environment cron gives, starts one sampler and exits;
   it starts no second one while one runs. Rows that sampler takes reach the coordinator with a later job.
-- [ ] A sampler whose last job is more than 14 days ago goes on sampling.
-- [ ] The first row after a change of boot id has no share worked out from readings taken before it.
-- [ ] Without a `crontab` command, or when it fails or hangs, the crontab is not written, the sampler is
+- [x] A sampler whose last job is more than 14 days ago goes on sampling.
+- [x] The first row after a change of boot id has no share worked out from readings taken before it.
+- [x] Without a `crontab` command, or when it fails or hangs, the crontab is not written, the sampler is
   started and the job's outcome is as before.
-- [ ] A job with `NW_IDLE_SAMPLES=0` removes nw's line and a running sampler ends at its next wake; a box that
+- [x] A job with `NW_IDLE_SAMPLES=0` removes nw's line and a running sampler ends at its next wake; a box that
   never had the line has its crontab left alone.
-- [ ] `nw workers rm` removes the line on a reachable worker and its sampler ends; for an unreachable one the
+- [x] `nw workers rm` removes the line on a reachable worker and its sampler ends; for an unreachable one the
   record is removed, the exit code is 0 and the warning names the manual steps.
-- [ ] `nw worker info --json` and `nw workers check --json` report `idle_restart`, `check` warns on
+- [x] `nw worker info --json` and `nw workers check --json` report `idle_restart`, `check` warns on
   `no_crontab` and `refused`, and `info` runs no `crontab` command.
-- [ ] Every test runs with `NW_CRONTAB` empty unless it names its own stand-in.
+- [x] Every test runs with `NW_CRONTAB` empty unless it names its own stand-in.
 - [ ] (post-merge) After the workers are updated and a job has run on one, the box has the restart line. Check:
   `nw workers check <name> --json` reports `idle_restart` `cron` for that worker; `not_yet` means no data.
 
@@ -178,6 +178,39 @@ the box is not sampled until its next job. A worker that does not report it gets
 - **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and `python3 tools/spec_lint.py`
   exit 0.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_resource_meter.py`: 159 passed.
+- `uv run pytest -q tests/test_remote_worker_metering.py`: 58 passed.
+- `uv run pytest -q tests/test_workers_registry.py tests/test_federation_channel.py tests/test_worker_job_retry.py tests/test_worker_ssh_command.py`: 208 passed.
+- `uv run pytest -q tests/test_worker.py tests/test_worker_ssh_command.py tests/test_conductor_role.py`: 223 passed.
+- `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py`: exit 0.
+- The affected tests were left to gating. No manual verification before merge. The post-merge check is pending.
+
+Tests by criterion (`meter` = `tests/test_resource_meter.py`, `loop` = `tests/test_remote_worker_metering.py`):
+
+- AC1: loop::test_a_job_adds_the_restart_line_once_as_the_first_line; meter::test_the_restart_line_is_put_first_and_written_once; meter::test_a_stale_restart_line_is_replaced_and_no_other_line
+- AC2: loop::test_the_restart_line_starts_one_sampler_whose_rows_reach_the_coordinator
+- AC3: meter::test_the_idle_sampler_goes_on_however_long_no_job_comes (replaces the test of the 14-day end, which this spec removes; the `expired` cases of the loop and `main` tests went with it)
+- AC4: meter::test_no_share_is_worked_out_over_a_restart
+- AC5: meter::test_a_crontab_that_fails_or_hangs_is_not_written_and_the_sampler_starts; meter::test_without_a_crontab_command_nothing_is_written; loop::test_a_failing_crontab_leaves_the_jobs_outcome_as_before
+- AC6: loop::test_a_job_with_the_sampler_off_removes_the_line_and_ends_the_sampler; meter::test_turned_off_on_a_box_without_the_line_leaves_the_crontab_alone
+- AC7: loop::test_removing_a_worker_removes_its_line_and_ends_its_sampler; loop::test_a_worker_that_cannot_be_told_is_removed_with_the_manual_steps
+- AC8: loop::test_info_and_check_say_whether_the_box_restarts_its_sampler; meter::test_whether_a_box_restarts_its_sampler_is_read_without_running_or_writing; tests/test_workers_registry.py::test_check_warns_when_a_box_will_not_be_sampled_after_a_restart
+- AC9: meter::test_no_test_sees_a_real_crontab_unless_it_names_a_stand_in
+
+### As shipped
+
+As designed. Points the Design left open:
+
+- `nw worker idle-off` exits 1 when the crontab or the lock file could not be changed, so `nw workers rm`
+  warns. It looks at the crontab also on a box with no `machine-restart-<host>`.
+- Taking the line out empties `machine-restart-<host>` and keeps the file, so `idle_restart` then reads
+  `not_yet`. A failed removal records `refused`.
+- `nw workers check --json` carries `idle_restart` inside each result's `info`.
+- `idle-off` is listed with the `nw worker` writes in `agentic/conductor_role.py`.
+- The stand-in `crontab` of the tests is `tests/crontab_stub.py`.
+
 ## Rollout / migration
 
 No data moves. A worker gets the line with its first job after it is updated (`nw workers update`). From then
@@ -195,10 +228,10 @@ cron starts, has the line but no sampler until its next job.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -127,6 +127,14 @@ def sample(cfg, state: dict, given, now: dt.datetime, *, file: Path | None = Non
     return row
 
 
+def _boot_id() -> str | None:
+    """The kernel's id of this boot; None when it cannot be read."""
+    try:
+        return Path(RSM.PROC, "sys/kernel/random/boot_id").read_text().strip() or None
+    except (OSError, ValueError):
+        return None
+
+
 def box_sample(cfg, host: str, given, now: dt.datetime) -> dict | None:
     """SPEC-0890: a row of this worker box when one is due, however many jobs ask: the state
     file is held under a non-blocking `flock` and says when the last row was taken."""
@@ -148,6 +156,11 @@ def box_sample(cfg, host: str, given, now: dt.datetime) -> dict | None:
         last = H._parse_ts(state.get("machine_at"))
         if last and (now - last).total_seconds() > GAP_S:   # idle since: no share over that
             state.pop("machine_readings", None)
+        boot = _boot_id()
+        if boot:                                        # SPEC-0963: the counters started again
+            if state.get("boot_id") not in (None, boot):
+                state.pop("machine_readings", None)
+            state["boot_id"] = boot
 
         def counted():
             got = given() if callable(given) else given

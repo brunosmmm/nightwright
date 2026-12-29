@@ -516,7 +516,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0909](./specs/0909-system-page-temporary-space-counts-as-low-disk.md) System page: temporary space is not low disk, and a run in progress is no gap — done
   - [x] [SPEC-0910](./specs/0910-system-page-say-how-many-items-were-held-up-not.md) System page: say how many items were held up, not hours added up over items — done
   - [x] [SPEC-0911](./specs/0911-a-usage-limit-no-longer-reported-is-forgotten.md) A usage limit that reports no longer name is not shown and holds nothing — done
-  - [ ] [SPEC-0963](./specs/0963-idle-samples-after-a-worker-restarts-or-stays.md) Idle samples after a worker restarts or stays without jobs — accepted
+  - [ ] [SPEC-0963](./specs/0963-idle-samples-after-a-worker-restarts-or-stays.md) Idle samples after a worker restarts or stays without jobs — in-progress
 
 ## Active & planned
 
@@ -551,7 +551,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0963](./specs/0963-idle-samples-after-a-worker-restarts-or-stays.md) | Idle samples after a worker restarts or stays without jobs | feature | accepted | M9: agentic workflow | 2026-12-29 |
+| [SPEC-0963](./specs/0963-idle-samples-after-a-worker-restarts-or-stays.md) | Idle samples after a worker restarts or stays without jobs | feature | in-progress | M9: agentic workflow | 2026-12-29 |
 
 ## Done
 

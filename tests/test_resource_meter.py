@@ -5,6 +5,7 @@ import datetime as dt
 import fcntl
 import json
 import os
+import shlex
 import shutil
 import signal
 import socket
@@ -17,6 +18,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from click.testing import CliRunner
+from crontab_stub import Crontab
 from waits import until
 
 from nightwright.agentic import gate_cgroup as GC
@@ -35,6 +38,7 @@ from nightwright.agentic import runs as RN
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
 from nightwright.agentic import worker_samples as WS
+from nightwright.cli import cli
 
 pytestmark = pytest.mark.fast
 
@@ -1145,11 +1149,18 @@ def held_lock(cfg):
     os.close(fd)
 
 
-def test_the_idle_sampler_ends_after_14_days_without_a_job(cfg, proc, held_lock):
-    day = 86400
-    assert held_lock.wake(after(14 * day)) is None
-    assert held_lock.wake(after(14 * day + 1)) == "expired"
-    assert len(box(cfg, WS.host_name())) == 1
+def test_the_idle_sampler_goes_on_however_long_no_job_comes(cfg, proc):
+    """SPEC-0963: the last job was more than 14 days ago, by the lock file and by the clock."""
+    sampler_lock(cfg, age=dt.timedelta(days=15))
+    stop, wakes = threading.Event(), []
+
+    def clock():
+        wakes.append(1)
+        if len(wakes) == 3:
+            stop.set()
+        return after(len(wakes) * 40 * 86400)
+    assert WS.idle(cfg, clock=clock, wake_s=0, stop=stop) == "stopped"
+    assert len(box(cfg, WS.host_name())) >= 1 and len(wakes) == 3
 
 
 @pytest.mark.parametrize("how", ["removed", "replaced"])
@@ -1222,7 +1233,7 @@ def test_an_idle_sampler_without_a_lock_file_starts_nothing(cfg):
 
 
 @pytest.mark.parametrize("why,fails,code,ran", [("changed", False, 0, 1), ("changed", True, 1, 1),
-                                                ("expired", False, 0, 0)])
+                                                ("gone", False, 0, 0)])
 def test_changed_code_replaces_the_sampler_with_a_new_process_of_it(monkeypatch, why, fails,
                                                                     code, ran):
     calls = []
@@ -1324,7 +1335,7 @@ def test_real_idle_sample_is_within_its_budget(cfg, held_lock, monkeypatch):
     assert rows >= 95 and share < 0.001                 # fewer only under pressure
 
 
-@pytest.mark.parametrize("why", ["expired", "gone", "removed", "changed"])
+@pytest.mark.parametrize("why", ["gone", "removed", "changed"])
 def test_the_idle_loop_ends_with_the_reason_a_wake_gives(cfg, proc, monkeypatch, why):
     path = sampler_lock(cfg, age=dt.timedelta(0))
     stop, wakes = threading.Event(), []
@@ -1342,7 +1353,7 @@ def test_the_idle_loop_ends_with_the_reason_a_wake_gives(cfg, proc, monkeypatch,
         elif why == "changed":
             monkeypatch.setattr(WS, "_stamp", lambda: ("touched",))
             monkeypatch.setattr(WS.buildid, "local", lambda: "b1:new")
-        return after(15 * 86400 if why == "expired" else 120)
+        return after(120)
     assert WS.idle(cfg, clock=clock, wake_s=0, stop=stop) == why
     assert len(wakes) == 2
 
@@ -1435,3 +1446,230 @@ def test_the_sampler_is_spawned_detached_with_the_jobs_directories(monkeypatch, 
         ("/data/nw", config_dir or "/inherited")
     assert kw["start_new_session"] and kw["cwd"] == "/" and "pass_fds" not in kw
     assert {kw["stdin"], kw["stdout"], kw["stderr"]} == {subprocess.DEVNULL}
+
+
+# ---- SPEC-0963: the restart line ----------------------------------------------------------------
+
+@pytest.fixture
+def crontab(tmp_path, monkeypatch):
+    return Crontab(tmp_path, monkeypatch)
+
+
+def restart_outcome(cfg) -> str:
+    return WS.restart_path(cfg, WS.host_name()).read_text()
+
+
+def wanted(cfg) -> str:
+    return (f"@reboot cd / && NW_DATA_DIR={cfg['data_dir']} {sys.executable} -m {WS.MODULE} "
+            f"--start >/dev/null 2>&1 # nightwright idle samples {cfg['data_dir']}")
+
+
+USERS = b"SHELL=/bin/fish\nPATH=/opt\n# a note  \n\n5 * * * * echo \xff\t50\\% \n"
+
+
+@pytest.mark.parametrize("before", [None, b"", USERS], ids=["missing", "empty", "filled"])
+def test_the_restart_line_is_put_first_and_written_once(cfg, spawned, crontab, before):
+    if before is not None:
+        crontab.put(before)
+    WS.ensure_idle(cfg, 2)
+    assert crontab.text() == wanted(cfg).encode() + b"\n" + (before or b"")
+    assert restart_outcome(cfg) == "cron" and crontab.calls() == ["-l C", "- C"]
+    WS.ensure_idle(cfg, 2)
+    assert crontab.writes() == 1 and spawned == [1, 1]
+    assert WS.idle_restart(cfg) == "cron"
+
+
+def test_a_stale_restart_line_is_replaced_and_no_other_line(cfg, spawned, crontab):
+    mark = f"# nightwright idle samples {cfg['data_dir']}"
+    other = "@reboot /old/python # nightwright idle samples /another/data"
+    commented = f"#@reboot /old/python {mark}"
+    crontab.put(f"MAILTO=a\n@reboot /old/python {mark}\n{other}\n{commented}\n"
+                f"@reboot /older {mark}\n".encode())
+    WS.ensure_idle(cfg, 2)
+    assert crontab.lines() == [wanted(cfg), "MAILTO=a", other, commented]
+
+
+def test_a_table_without_a_last_line_break_gets_one(cfg, spawned, crontab):
+    crontab.put(b"1 2 3 4 5 true")
+    WS.ensure_idle(cfg, 2)
+    assert crontab.text() == wanted(cfg).encode() + b"\n1 2 3 4 5 true\n"
+
+
+def test_the_restart_line_quotes_its_paths_and_escapes_percent(tmp_path, spawned, crontab,
+                                                               monkeypatch):
+    data, config = tmp_path / "a dir 100%", tmp_path / "it's"
+    cfg = {"data_dir": str(data), "config_dir": str(config)}
+    monkeypatch.setattr(sys, "executable", "/opt/py 3/python")
+    line = WS.restart_line(cfg).decode()
+    assert "%" not in line.replace("\\%", "")
+    command, mark = line.removeprefix("@reboot ").replace("\\%", "%").split(" # ")
+    assert mark == f"nightwright idle samples {data}"
+    words = shlex.split(command)
+    assert words[:7] == ["cd", "/", "&&", f"NW_DATA_DIR={data}", f"NW_CONFIG_DIR={config}",
+                         "/opt/py 3/python", "-m"]
+    assert words[7:9] == [WS.MODULE, "--start"]
+    WS.ensure_idle(cfg, 2)
+    WS.ensure_idle(cfg, 2)
+    assert crontab.lines() == [line] and crontab.writes() == 1
+
+
+@pytest.mark.parametrize("key", ["data_dir", "config_dir", "python"])
+def test_a_path_with_a_line_break_gives_no_line(tmp_path, spawned, crontab, monkeypatch, key):
+    cfg = {"data_dir": str(tmp_path / ("a\nb" if key == "data_dir" else "d"))}
+    if key == "config_dir":
+        cfg["config_dir"] = str(tmp_path / "c\rd")
+    if key == "python":
+        monkeypatch.setattr(sys, "executable", "/opt/py\n/python")
+    assert WS.restart_line(cfg) is None
+    WS.ensure_idle(cfg, 2)
+    assert crontab.calls() == [] and restart_outcome(cfg) == "refused" and spawned == [1]
+
+
+@pytest.mark.parametrize("snippet", [
+    'echo "you are not allowed to use this program" >&2; exit 1',
+    'if [ "$1" = - ]; then exit 1; fi',
+    'exec sleep 30'], ids=["list", "write", "hangs"])
+def test_a_crontab_that_fails_or_hangs_is_not_written_and_the_sampler_starts(
+        cfg, spawned, crontab, monkeypatch, snippet):
+    monkeypatch.setattr(WS, "CRONTAB_TIMEOUT_S", 0.5)
+    crontab.put(b"MAILTO=a\n")
+    crontab.mode(snippet)
+    began = time.monotonic()
+    WS.ensure_idle(cfg, 2)
+    assert time.monotonic() - began < 20
+    assert crontab.text() == b"MAILTO=a\n" and restart_outcome(cfg) == "refused"
+    assert spawned == [1] and WS.idle_restart(cfg) == "refused"
+
+
+@pytest.mark.parametrize("named", ["", "/nowhere/crontab"])
+def test_without_a_crontab_command_nothing_is_written(cfg, spawned, monkeypatch, named):
+    monkeypatch.setenv(WS.CRONTAB_ENV, named)
+    ran = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: ran.append(a))
+    WS.ensure_idle(cfg, 2)
+    assert ran == [] and spawned == [1]
+    assert not WS.restart_path(cfg, WS.host_name()).exists()
+    assert WS.idle_restart(cfg) == "no_crontab" and WS.idle_off(cfg)
+
+
+def test_the_crontab_command_is_the_one_on_path_unless_one_is_named(monkeypatch):
+    monkeypatch.delenv(WS.CRONTAB_ENV)
+    monkeypatch.setattr(WS.shutil, "which", lambda name: f"/found/{name}")
+    assert WS.crontab_command() == "/found/crontab"
+
+
+def test_turned_off_removes_the_line_and_the_lock_file(cfg, spawned, crontab, monkeypatch):
+    crontab.put(b"MAILTO=a\n")
+    WS.ensure_idle(cfg, 2)
+    monkeypatch.setenv(WS.OFF_ENV, "0")
+    assert WS.idle_restart(cfg) == "off"
+    WS.ensure_idle(cfg, 2)
+    assert crontab.text() == b"MAILTO=a\n" and spawned == [1]
+    assert not WS.lock_path(cfg, WS.host_name()).exists()
+    monkeypatch.delenv(WS.OFF_ENV)
+    assert WS.idle_restart(cfg) == "not_yet"
+    WS.ensure_idle(cfg, 2)                              # a later job puts both back
+    assert crontab.lines() == [wanted(cfg), "MAILTO=a"]
+    assert WS.lock_path(cfg, WS.host_name()).exists()
+
+
+def test_turned_off_on_a_box_without_the_line_leaves_the_crontab_alone(cfg, crontab,
+                                                                       monkeypatch):
+    monkeypatch.setenv(WS.OFF_ENV, "0")
+    lock = sampler_lock(cfg)
+    WS.ensure_idle(cfg, 2)
+    assert crontab.calls() == [] and not lock.exists()
+
+
+def test_idle_off_removes_both_and_keeps_the_rows(cfg, spawned, crontab):
+    WS.ensure_idle(cfg, 2)
+    file = MH.named_path(cfg, WS.host_name())
+    file.write_text("kept\n")
+    assert WS.idle_off(cfg) and WS.idle_off(cfg)        # the second finds nothing to do
+    assert crontab.text() == b"" and crontab.writes() == 2
+    assert not WS.lock_path(cfg, WS.host_name()).exists() and file.read_text() == "kept\n"
+
+
+def test_idle_off_says_when_the_line_stays_and_still_removes_the_lock(cfg, spawned, crontab):
+    WS.ensure_idle(cfg, 2)
+    crontab.mode('if [ "$1" = - ]; then exit 1; fi')
+    assert not WS.idle_off(cfg)
+    assert not WS.lock_path(cfg, WS.host_name()).exists() and crontab.lines() == [wanted(cfg)]
+
+
+def test_the_worker_idle_off_command_fails_when_it_could_not(cfg, spawned, crontab, monkeypatch):
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    WS.ensure_idle(cfg, 2)
+    crontab.mode('exit 1')
+    failed = CliRunner().invoke(cli, ["worker", "idle-off"])
+    assert failed.exit_code == 1 and "could not end idle sampling" in failed.output
+    (crontab.dir / "mode").unlink()
+    done = CliRunner().invoke(cli, ["worker", "idle-off"])
+    assert done.exit_code == 0, done.output
+    assert crontab.text() == b""
+
+
+def test_whether_a_box_restarts_its_sampler_is_read_without_running_or_writing(
+        cfg, crontab, monkeypatch):
+    def forbidden(*a, **kw):
+        raise AssertionError("not allowed")
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.delenv(WS.OFF_ENV)
+    assert WS.idle_restart(cfg) == "not_yet"
+    path = WS.restart_path(cfg, WS.host_name())
+    assert not path.exists()
+    for text, said in (("cron", "cron"), ("refused", "refused"), ("", "not_yet"),
+                       ("torn", "not_yet")):
+        path.write_text(text)
+        assert WS.idle_restart(cfg) == said
+
+
+def test_start_starts_a_sampler_only_beside_a_lock_file(cfg, spawned, monkeypatch):
+    monkeypatch.setattr("nightwright.config.load_config", lambda: cfg)
+    monkeypatch.setattr(WS, "idle", lambda *a, **kw: pytest.fail("--start samples nothing"))
+    assert WS.main(["--start"]) == 0 and spawned == []
+    sampler_lock(cfg)
+    assert WS.main(["--start"]) == 0 and spawned == [1]
+
+
+@pytest.mark.parametrize("then,shares", [("boot-b\n", False), ("boot-a\n", True), (None, True)],
+                         ids=["another", "same", "unreadable"])
+def test_no_share_is_worked_out_over_a_restart(cfg, proc, then, shares):
+    boot = proc / "sys" / "kernel" / "random" / "boot_id"
+    boot.parent.mkdir(parents=True)
+    boot.write_text("boot-a\n")
+    MH.box_sample(cfg, "node1", GIVEN, after(0))
+    if then is None:
+        boot.unlink()
+    else:
+        boot.write_text(then)
+    machine(proc, busy=500, idle=1300, stall=9_000_000)     # counters that did not go back
+    MH.box_sample(cfg, "node1", GIVEN, after(60))
+    _, row = box(cfg)
+    assert ("cpu_busy" in row) is shares and ("io_stall" in row) is shares
+    machine(proc, busy=900, idle=1700, stall=18_000_000)
+    MH.box_sample(cfg, "node1", GIVEN, after(120))
+    assert box(cfg)[-1]["cpu_busy"] == 0.5                  # the next row has shares again
+
+
+def test_no_test_sees_a_real_crontab_unless_it_names_a_stand_in():
+    assert os.environ[WS.CRONTAB_ENV] == "" and WS.crontab_command() is None
+
+
+def test_the_crontab_is_read_and_written_only_under_the_hosts_lock(cfg, spawned, crontab):
+    path = WS.restart_path(cfg, WS.host_name())
+    with open(path, "a") as other:                      # another job is at the crontab
+        fcntl.flock(other, fcntl.LOCK_EX)
+        job = threading.Thread(target=WS.ensure_idle, args=(cfg, 2))
+        job.start()
+        job.join(0.5)
+        assert job.is_alive() and crontab.calls() == []
+        fcntl.flock(other, fcntl.LOCK_UN)
+    job.join(30)
+    assert not job.is_alive() and crontab.lines() == [wanted(cfg)] and spawned == [1]
+
+
+def test_idle_off_says_when_the_lock_file_stays(cfg, crontab):
+    WS.lock_path(cfg, WS.host_name()).mkdir(parents=True)   # cannot be unlinked
+    assert not WS.idle_off(cfg)

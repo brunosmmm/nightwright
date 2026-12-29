@@ -1123,7 +1123,7 @@ def test_info_json_keys(wenv):
     assert set(rec) == {"schema", "protocol", "features", "version", "git_sha", "build_id",
                         "data_dir", "git", "uv", "free_bytes", "total_bytes",
                         "executor", "capacity",                 # SPEC-0503, SPEC-0508
-                        "metering",
+                        "metering", "idle_restart",             # SPEC-0963
                         *(["user"] if rec.get("metering") == "no_linger" else [])}
     assert rec["schema"] == "nw.worker.info.v1" and rec["protocol"] == "nw.job.v1"
     assert rec["data_dir"] == wenv["NW_DATA_DIR"] and isinstance(rec["free_bytes"], int)

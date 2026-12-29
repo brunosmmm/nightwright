@@ -221,7 +221,8 @@ def test_gate_pools_local_only_without_a_registry(cfg):
 
 # ---- the CLI --------------------------------------------------------------------------------
 
-def test_add_list_off_on_rm_cycle(cfg, invoke):
+def test_add_list_off_on_rm_cycle(cfg, invoke, monkeypatch):
+    monkeypatch.setattr(WK, "idle_off", lambda cfg, rec: None)     # SPEC-0963: no real ssh
     res = invoke("add", "box", "--ssh", "me@box", "--slots", "2", "--no-check")
     assert res.exit_code == 0, res.output
     raw = json.loads(WK.path(cfg).read_text())
@@ -538,3 +539,44 @@ def test_the_pull_worker_commands_are_gone(cfg, monkeypatch, args, said):
     monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
     r = CliRunner().invoke(cli, args)
     assert r.exit_code == 2 and said in r.output, r.output
+
+
+# ---- SPEC-0963: ending a removed worker's idle sampling --------------------------------------
+
+def test_idle_off_runs_the_workers_command_over_its_ssh(cfg, tmp_path):
+    seen = tmp_path / "seen"
+    ssh = _script(tmp_path, "ssh", f'echo "$@" > {seen}')
+    assert WK.idle_off(cfg, _w("box", ssh_argv=[ssh], nw="/opt/nw")) is None
+    assert seen.read_text() == "me@box /opt/nw worker idle-off\n"
+
+
+@pytest.mark.parametrize("how,said", [("hangs", "timed out after 0.5s"),
+                                      ("no_ssh", "ssh failed to start"),
+                                      ("silent", "exit 255")])
+def test_idle_off_says_why_it_did_not_work(cfg, tmp_path, monkeypatch, how, said):
+    monkeypatch.setattr(WK, "IDLE_OFF_TIMEOUT_S", 0.5)
+    ssh = str(tmp_path / "nowhere") if how == "no_ssh" else \
+        _script(tmp_path, "ssh", "exec sleep 30" if how == "hangs" else "exit 255")
+    assert said in WK.idle_off(cfg, _w("box", ssh_argv=[ssh]))
+
+
+def test_idle_off_says_when_the_ssh_socket_directory_is_unusable(cfg, monkeypatch):
+    def boom(cfg, w):
+        raise OSError("read-only")
+    monkeypatch.setattr(WK, "ensure_record_ssh_dir", boom)
+    assert "read-only" in WK.idle_off(cfg, _w("box"))
+
+
+@pytest.mark.parametrize("restart,warns", [("no_crontab", 1), ("refused", 1), ("cron", 0),
+                                           ("off", 0), ("not_yet", 0), (None, 0)])
+def test_check_warns_when_a_box_will_not_be_sampled_after_a_restart(cfg, tmp_path, restart,
+                                                                    warns):
+    info = {"protocol": "nw.job.v1", "git": "git version 2", "features": ["async"],
+            **({"idle_restart": restart} if restart else {})}
+    ssh = _script(tmp_path, "ssh", f"echo '{json.dumps(info)}'")
+    _seed(cfg, _w("box", ssh_argv=[ssh]))
+    res = WK.check(cfg, WK.load(cfg)[0])
+    got = [x for x in res["warnings"] if "not sampled until its next job" in x]
+    assert res["ok"] and len(got) == warns
+    assert not got or restart in got[0]
+

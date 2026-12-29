@@ -18,6 +18,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
+from crontab_stub import Crontab
 from waits import until
 
 from nightwright.agentic import data_usage as DU
@@ -35,6 +37,7 @@ from nightwright.agentic import worker as W
 from nightwright.agentic import worker_job as WJ
 from nightwright.agentic import worker_samples as WS
 from nightwright.agentic import workers as WK
+from nightwright.cli import cli
 
 from remote_support import (CID, VERDICT, Remote, _gate, _req, _script, _short_runtime_dir,
                             _world)
@@ -454,7 +457,8 @@ def test_local_tests_are_the_held_slots_under_the_limit(tmp_path):
 
 def test_the_new_files_are_counted_with_the_timeline():
     for name in ("machine-samples-box.jsonl", "machine-samples-node1.jsonl",
-                 "machine-state-node1.json", "machine-job-node1", "machine-sampler-node1.lock"):
+                 "machine-state-node1.json", "machine-job-node1", "machine-sampler-node1.lock",
+                 "machine-restart-node1"):
         assert DU.classify((name,)) == "system-timeline"
 
 
@@ -791,3 +795,179 @@ def test_no_idle_row_while_submit_is_still_reading_the_bundle(tmp_path, monkeypa
     sample(390)                                             # the claim is gone again
     rows = MH.read(cfg, MH.named_path(cfg, host))
     assert [r.get("idle", False) for r in rows] == [False, False, False, True]
+
+
+# ---- SPEC-0963: the restart line ----------------------------------------------------------------
+
+@pytest.fixture
+def crontab(tmp_path, monkeypatch):
+    return Crontab(tmp_path, monkeypatch)
+
+
+def quick_wakes(fake) -> None:
+    """The idle samplers a job starts wake every 50 ms, not every 120 s."""
+    with open(fake.dir / "sitecustomize.py", "a") as f:
+        f.write("import threading\n_wait = threading.Event.wait\n"
+                "threading.Event.wait = lambda self, timeout=None: "
+                "_wait(self, 0.05 if timeout == 120.5 else timeout)\n")
+
+
+def restart_lines(crontab) -> list:
+    return [ln for ln in crontab.lines() if "# nightwright idle samples " in ln]
+
+
+def run_as_cron(line: str) -> None:
+    """The line's command as cron runs it: `/bin/sh`, and only cron's environment."""
+    command = line.removeprefix("@reboot ").replace("\\%", "%")
+    env = {"HOME": os.environ["HOME"], "LOGNAME": USER, "PATH": "/usr/bin:/bin",
+           "SHELL": "/bin/sh"}
+    subprocess.run(["/bin/sh", "-c", command], env=env, cwd="/", check=True, timeout=60)
+
+
+def one_sampler(cfg, samplers) -> int:
+    lock = WS.lock_path(cfg, WS.host_name())
+    assert until(lambda: held_by_someone(lock) and len(samplers()) == 1)
+    (pid,) = samplers()
+    return pid
+
+
+def end(pid: int, samplers) -> None:
+    os.kill(pid, signal.SIGKILL)
+    assert until(lambda: pid not in samplers())
+
+
+@pytest.mark.parametrize("path", ["submit", "gate-job"])
+def test_a_job_adds_the_restart_line_once_as_the_first_line(tmp_path, fake, samplers, crontab,
+                                                            path):
+    crontab.put(b"MAILTO=someone\n0 1 * * * true\n")
+    if path == "submit":
+        w, r, _ = remote_gates_run(tmp_path, [_gate("ok", "true")])
+    else:
+        w = _world(tmp_path)
+        r = Remote(w)
+        gate_job(tmp_path, w, r, "J-1")
+    lines = crontab.lines()
+    assert lines[1:] == ["MAILTO=someone", "0 1 * * * true"] and restart_lines(crontab) == lines[:1]
+    assert f"NW_DATA_DIR={r.wdata} " in lines[0] and f"NW_CONFIG_DIR={r.wcfgdir} " in lines[0]
+    assert sys.executable in lines[0]
+    gate_job(tmp_path, w, r, "J-2")
+    assert crontab.lines() == lines and crontab.writes() == 1
+
+
+def test_the_restart_line_starts_one_sampler_whose_rows_reach_the_coordinator(
+        tmp_path, fake, samplers, crontab):
+    w, r, _ = remote_gates_run(tmp_path, [_gate("ok", "true")])
+    (line,) = restart_lines(crontab)
+    end(one_sampler(r.wcfg, samplers), samplers)            # the box restarts
+    host = WS.host_name()
+    box, kept = MH.named_path(r.wcfg, host), MH.named_path(w.cfg, "box")
+    newest = dt.datetime.fromisoformat(MH.read(w.cfg, kept)[-1]["at"])
+    (S.agentic_dir(r.wcfg) / f"machine-state-{host}.json").unlink()     # a row is due at once
+    assert until(lambda: dt.datetime.now().astimezone().replace(microsecond=0) > newest)
+    count = len(MH.read(r.wcfg, box))
+    run_as_cron(line)
+    pid = one_sampler(r.wcfg, samplers)
+    assert_detached(pid)
+    run_as_cron(line)                                       # starts no second one
+    assert until(lambda: samplers() == [pid])
+    assert until(lambda: len(MH.read(r.wcfg, box)) == count + 1)
+    taken = MH.read(r.wcfg, box)[-1]["at"]
+    project = {"project": "demo", "base": "main", "gates": [_gate("ok", "true")]}
+    assert RG.run("box", project, w.state, w.cfg, 2, "test").run is not None
+    assert [x["at"] for x in MH.read(w.cfg, kept)].count(taken) == 1
+
+
+def test_a_failing_crontab_leaves_the_jobs_outcome_as_before(tmp_path, fake, samplers, crontab):
+    crontab.put(b"MAILTO=someone\n")
+    crontab.mode("echo 'not allowed' >&2; exit 1")
+    w, r, run = remote_gates_run(tmp_path, [_gate("ok", "echo hi"),
+                                            _gate("bad", "exit 3", required=False)])
+    got = results(run)
+    assert got["ok"].ok and got["bad"].exit_code == 3 and r.frames()[-1]["machine"]
+    assert crontab.text() == b"MAILTO=someone\n" and crontab.calls()
+    one_sampler(r.wcfg, samplers)
+
+
+def test_a_job_with_the_sampler_off_removes_the_line_and_ends_the_sampler(
+        tmp_path, fake, samplers, crontab, monkeypatch):
+    quick_wakes(fake)
+    crontab.put(b"MAILTO=someone\n")
+    w, r, _ = remote_gates_run(tmp_path, [_gate("ok", "true")])
+    one_sampler(r.wcfg, samplers)
+    assert restart_lines(crontab)
+    monkeypatch.setenv(WS.OFF_ENV, "0")
+    gate_job(tmp_path, w, r, "J-2")
+    assert crontab.text() == b"MAILTO=someone\n"
+    assert until(lambda: samplers() == [])
+    assert not WS.lock_path(r.wcfg, WS.host_name()).exists()
+
+
+def test_removing_a_worker_removes_its_line_and_ends_its_sampler(tmp_path, fake, samplers,
+                                                                 crontab, monkeypatch):
+    quick_wakes(fake)
+    crontab.put(b"MAILTO=someone\n")
+    w, r, _ = remote_gates_run(tmp_path, [_gate("ok", "true")])
+    one_sampler(r.wcfg, samplers)
+    box = MH.named_path(r.wcfg, WS.host_name())
+    rows = MH.read(r.wcfg, box)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: w.cfg)
+    got = CliRunner().invoke(cli, ["workers", "rm", "box"])
+    assert got.exit_code == 0 and "box: removed" in got.output, got.output
+    assert "warning" not in got.output and WK.load(w.cfg) == []
+    assert crontab.text() == b"MAILTO=someone\n"
+    assert until(lambda: samplers() == [])
+    assert MH.read(r.wcfg, box)[:len(rows)] == rows
+
+
+@pytest.mark.parametrize("how", ["unreachable", "no_command"])
+def test_a_worker_that_cannot_be_told_is_removed_with_the_manual_steps(tmp_path, monkeypatch,
+                                                                      how):
+    w = _world(tmp_path)
+    r = Remote(w)
+    old = _script(tmp_path / "ssh-old", "echo \"refused: subcommand 'idle-off' is not allowed\" "
+                                        ">&2\nexit 2")
+    r.register(ssh=r.variants["unreachable"] if how == "unreachable" else old)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: w.cfg)
+    got = CliRunner().invoke(cli, ["workers", "rm", "box"])
+    assert got.exit_code == 0 and WK.load(w.cfg) == [], got.output
+    said = " ".join(got.output.split())
+    for words in ("may go on sampling itself", "`nightwright idle samples` line",
+                  "`crontab -e`", "`machine-sampler-*.lock`", "`agentic/`",
+                  "connect: refused" if how == "unreachable" else "not allowed"):
+        assert words in said
+
+
+def test_idle_off_passes_the_ssh_command_check_and_takes_no_arguments():
+    assert W.check_ssh_command("nw worker idle-off") == ["idle-off"]
+    for bad in ("nw worker idle-off x", "nw worker idle-off --force"):
+        with pytest.raises(ValueError):
+            W.check_ssh_command(bad)
+
+
+def test_info_and_check_say_whether_the_box_restarts_its_sampler(tmp_path, fake, samplers,
+                                                                 crontab, monkeypatch):
+    w = _world(tmp_path)
+    r = Remote(w)
+    r.register()
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: w.cfg)
+
+    def said() -> tuple:
+        calls = crontab.calls()
+        got = CliRunner().invoke(cli, ["workers", "check", "box", "--json"])
+        (res,) = json.loads(got.output)
+        assert crontab.calls() == calls                     # `info` runs no `crontab`
+        warned = [x for x in res["warnings"] if "not sampled until its next job" in x]
+        return res["info"]["idle_restart"], len(warned)
+
+    assert said() == ("not_yet", 0)
+    gate_job(tmp_path, w, r, "J-1")
+    assert said() == ("cron", 0)
+    crontab.mode("exit 1")
+    gate_job(tmp_path, w, r, "J-2")
+    assert said() == ("refused", 1)
+    with monkeypatch.context() as m:
+        m.setenv(WS.CRONTAB_ENV, "")
+        assert said() == ("no_crontab", 1)
+    monkeypatch.setenv(WS.OFF_ENV, "0")
+    assert said() == ("off", 0)
+

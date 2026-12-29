@@ -8,13 +8,18 @@ coordinator does not hold yet.
 SPEC-0907: the box goes on being sampled between jobs. `ensure_idle` leaves one idle sampler
 (`python -m nightwright.agentic.worker_samples`, in a session of its own) per host and data
 directory; it holds `machine-sampler-<host>.lock`. Nothing here lists processes, a sample starts
-none, and nothing here fails a job."""
+none, and nothing here fails a job.
+
+SPEC-0963: an `@reboot` line in the worker user's crontab starts that sampler again after the box
+restarts, and the sampler goes on however long no job comes."""
 from __future__ import annotations
 
 import datetime as dt
 import fcntl
 import os
 import re
+import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -37,10 +42,12 @@ AFTER_ROWS_MAX = 5000               # SPEC-0907: rows of a `done` frame after `m
 AFTER_HOSTS_MAX = MH.HELD_HOSTS_MAX
 _JOIN_S = 10.0
 IDLE_S = 120.0
-IDLE_KEEP = dt.timedelta(days=14)   # without a job, the idle sampler ends
 OFF_ENV = "NW_IDLE_SAMPLES"
 MODULE = "nightwright.agentic.worker_samples"
 _LOCK_TRIES, _LOCK_RETRY_S = 5, 0.05
+CRONTAB_ENV = "NW_CRONTAB"
+CRONTAB_TIMEOUT_S = 10.0
+_MARK = "# nightwright idle samples "     # SPEC-0963: ends nw's crontab line, with the data dir
 
 
 def host_name() -> str:
@@ -163,13 +170,16 @@ def start(cfg, executor: str, payload: dict) -> Sampler | None:
 def ensure_idle(cfg, slots: int | None, *, keep: bool = False) -> None:
     """A job came to this host: say so in the idle sampler's lock file, with the job's slot
     limit (None: the host's own; with `keep`, a persona job, the value already there stays),
-    and start the sampler when nobody holds the file. Never raises."""
+    and start the sampler when nobody holds the file. SPEC-0963: the restart line is made sure
+    of first; with the sampler turned off, both are ended instead. Never raises."""
     try:
         if os.environ.get(OFF_ENV) == "0":
+            _turn_off(cfg, host_name())
             return
         from . import gate_slots
         host = host_name()
         MH.mark_job(cfg, host)                  # the claim and spool are job time too
+        _set_restart(cfg, host, on=True)
         fd = os.open(lock_path(cfg, host), os.O_RDWR | os.O_CREAT, 0o644)
         try:
             os.utime(fd)
@@ -195,6 +205,132 @@ def _spawn(cfg) -> None:
     subprocess.Popen([sys.executable, "-m", MODULE], env=env, cwd="/",
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+# ---- SPEC-0963: the restart line -------------------------------------------------------------
+
+def restart_path(cfg, host: str) -> Path:
+    """Held while the crontab is read and written; its text is the last outcome."""
+    return store.agentic_dir(cfg) / f"machine-restart-{host}"
+
+
+def crontab_command() -> str | None:
+    """`NW_CRONTAB` when set (empty: none), else `crontab` from `PATH`; None when there is no
+    such command."""
+    given = os.environ.get(CRONTAB_ENV)
+    if given is None:
+        return shutil.which("crontab")
+    return shutil.which(given) if given else None
+
+
+def _cron_escape(text: str) -> bytes:
+    return os.fsencode(text.replace("%", "\\%"))  # cron reads a bare `%` as a line break
+
+
+def _mark(cfg) -> bytes:
+    """What ends nw's line for this data directory."""
+    return _cron_escape(_MARK + str(cfg["data_dir"]))
+
+
+def restart_line(cfg) -> bytes | None:
+    """nw's crontab line; None for a path that one line cannot hold."""
+    env = {"NW_DATA_DIR": str(cfg["data_dir"])}
+    if cfg.get("config_dir"):
+        env["NW_CONFIG_DIR"] = str(cfg["config_dir"])
+    if any(c in path for path in (sys.executable, *env.values()) for c in "\r\n"):
+        return None
+    words = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
+    command = (f"@reboot cd / && {words} {shlex.quote(sys.executable)} -m {MODULE} --start"
+               " >/dev/null 2>&1 ")
+    return _cron_escape(command) + _mark(cfg)
+
+
+def _rewrite(command: str, mark: bytes, line: bytes | None) -> bool:
+    """Make `line` (None: no line) the one line in the crontab that ends with `mark`, as its
+    first line; every other line stays byte for byte. False when the crontab could not be read
+    or written; it is written only when its text differs."""
+    opts = {"env": {**os.environ, "LC_ALL": "C"}, "capture_output": True,
+            "timeout": CRONTAB_TIMEOUT_S}
+    got = subprocess.run([command, "-l"], stdin=subprocess.DEVNULL, **opts)
+    if got.returncode == 0:
+        text = got.stdout
+    elif b"no crontab for" in got.stderr:
+        text = b""
+    else:
+        return False
+    lines = [ln for ln in text.split(b"\n")
+             if not (ln.startswith(b"@reboot ") and ln.endswith(mark))]
+    if line is not None:
+        lines.insert(0, line)
+    new = b"\n".join(lines)
+    if new and not new.endswith(b"\n"):
+        new += b"\n"
+    if new == text:
+        return True
+    return subprocess.run([command, "-"], input=new, **opts).returncode == 0
+
+
+def _set_restart(cfg, host: str, *, on: bool) -> bool:
+    """Put nw's line in the user's crontab (`on`) or take it out, under the host's `flock`, and
+    keep the outcome. False when that could not be done; True too where there is no `crontab`
+    command, so nothing to do. Never raises."""
+    try:
+        command = crontab_command()
+        if command is None:
+            return True
+        path = restart_path(cfg, host)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            done = False
+            try:
+                line = restart_line(cfg) if on else None
+                if line is not None or not on:
+                    done = _rewrite(command, _mark(cfg), line)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            data = b"refused" if not done else b"cron" if on else b""
+            os.pwrite(fd, data, 0)
+            os.ftruncate(fd, len(data))
+            return done
+        finally:
+            os.close(fd)                        # drops the flock
+    except Exception:                           # noqa: BLE001 — never fails a job
+        return False
+
+
+def _turn_off(cfg, host: str) -> None:
+    """Remove the host's lock file, so a running sampler ends at its next wake, and nw's line
+    where this box ever had one."""
+    lock_path(cfg, host).unlink(missing_ok=True)
+    if restart_path(cfg, host).exists():
+        _set_restart(cfg, host, on=False)
+
+
+def idle_off(cfg) -> bool:
+    """`nw worker idle-off`: end this host's idle sampler and remove the restart line; the rows
+    stay. False when either could not be done. Never raises."""
+    try:
+        host = host_name()
+        lock_path(cfg, host).unlink(missing_ok=True)
+        return _set_restart(cfg, host, on=False)
+    except Exception:                           # noqa: BLE001 — reported as not done
+        return False
+
+
+def idle_restart(cfg) -> str:
+    """Whether this box starts its sampler after a restart, read without running or writing
+    anything: `off`, `no_crontab`, the last outcome (`cron`, `refused`), else `not_yet`."""
+    if os.environ.get(OFF_ENV) == "0":
+        return "off"
+    if crontab_command() is None:
+        return "no_crontab"
+    try:
+        last = restart_path(cfg, host_name()).read_text(encoding="ascii", errors="replace")
+    except OSError:
+        last = ""
+    return last if last in ("cron", "refused") else "not_yet"
 
 
 def _hold(path: Path) -> int | None:
@@ -258,8 +394,7 @@ class _Idle:
 
     def wake(self, now: dt.datetime) -> str | None:
         """One wake: why the sampler ends (`gone`: no data directory, `removed`: no lock file,
-        `expired`: no job for 14 days, `changed`: other code is installed), else None after
-        sampling the box."""
+        `changed`: other code is installed), else None after sampling the box."""
         if not Path(self.cfg["data_dir"]).is_dir():
             return "gone"
         held = os.fstat(self.fd)
@@ -268,8 +403,6 @@ class _Idle:
                 return "removed"
         except OSError:
             return "removed"
-        if now.timestamp() - held.st_mtime > IDLE_KEEP.total_seconds():
-            return "expired"
         try:
             if self._changed():
                 return "changed"
@@ -305,8 +438,13 @@ def idle(cfg, *, clock=None, wake_s: float = IDLE_S, stop: threading.Event | Non
         os.close(fd)                            # drops the flock
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     from ..config import load_config
+    if "--start" in (sys.argv[1:] if argv is None else argv):   # SPEC-0963: the crontab line
+        cfg = load_config()
+        if lock_path(cfg, host_name()).exists():
+            _spawn(cfg)
+        return 0
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     # half a second over: a wake a hair early would miss a row that is 120 s apart under pressure
     if idle(load_config(), wake_s=IDLE_S + 0.5) == "changed":
