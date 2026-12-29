@@ -130,9 +130,15 @@ def _follow_scope(cfg, reader, project, all_projects):
     return None, None
 
 
-def _note(scope) -> None:
+def _note(scope, types, campaign=None) -> None:
     line = scope.narrowed_note() if scope is not None else None
     if line:
+        R.note(line)
+    if CS.every_scope(os.environ):          # a post-merge command check: no line at all
+        return
+    line = CS.never_shown_note(types, project=scope.project if scope is not None else None,
+                               campaign=campaign)
+    if line:                                # SPEC-0883: for scripts too
         R.note(line)
 
 
@@ -209,8 +215,9 @@ def attach(queue_group):
                      as_text, from_start, poll_s, no_code_watch, check_restart, show_all, ack):
         """The queue's alert stream: parks, merges, failed runs, watchdog signals, mail.
 
-        A session sees its project's events and the health events; --all-projects is for the
-        conductor and for a caller that is not an agent (SPEC-0863).
+        A session sees its project's events and the health events (runner, watchdog and usage
+        limits); --all-projects is for the conductor and for a caller that is not an agent
+        (SPEC-0863).
 
         \b
         nw queue events --tail 20                       recent history
@@ -246,7 +253,7 @@ def attach(queue_group):
                 raise click.UsageError("--follow without --for has no cursor: --tail and --ack "
                                        "do not apply")
             scope = None if campaign else _scope(cfg, project, all_projects)
-            _note(scope)
+            _note(scope, types, campaign)
             try:
                 E.watch(cfg, only_campaign if campaign else CS.View(cfg, scope), since=since,
                         from_start=from_start, as_json=not as_text, poll_s=poll_s,
@@ -257,7 +264,7 @@ def attach(queue_group):
             return
         if do_follow:
             accept, scope = _follow_scope(cfg, reader, project, all_projects)
-            _note(scope)
+            _note(scope, types)
             sup = _herdr_supervisor(cfg) if reader == "conductor" else None
             conductor = reader == "conductor"
             result = None
@@ -290,7 +297,7 @@ def attach(queue_group):
                                                 last=None if keep else tail)
         if keep:                                    # filtered before --tail
             evs = [e for e in evs if keep(e)]
-        _note(scope)
+        _note(scope, types, campaign)
         if tail:
             evs = evs[-tail:]
         if as_text:

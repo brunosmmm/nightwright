@@ -225,7 +225,8 @@ def test_a_vanished_directory_is_no_project(world, monkeypatch):
     "runner_dead", "lease_stale", "runner_journal_silent", "runner_draining",
     "runner_config_invalid", "temp_pressure", "private_tmp_off", "worker_drained",
     "worker_updated", "worker_update_failed", "host_unreachable", "host_reachable",
-    "host_cursor_reset", "code_changed", "code_reloaded"])
+    "host_cursor_reset", "code_changed", "code_reloaded", "usage_limit_started",
+    "usage_limit_ended"])
 def test_health_types_are_in_every_view(world, etype):
     view = CS.View(world.cfg, CS.Scope(project="Alpha"))
     assert etype in E.EVENT_TYPES
@@ -555,6 +556,156 @@ def test_another_reader_is_scoped_and_its_cursor_moves_on(world, monkeypatch, on
     E.cursor_set(world.cfg, "helper", 0)
     assert sorted(_lines(_follow("helper"))) == sorted(VIEW_A)
     assert E.cursor_get(world.cfg, "helper") == 11
+
+
+# ---- usage limits, and types a view never shows (SPEC-0883) -------------------------------
+
+LIMITS = ["limit-start", "limit-end"]
+
+
+def _limits(cfg):
+    """Both usage limit events and a `temp_pressure`, none with a project."""
+    data = {k: None for k in E.EVENT_TYPES["usage_limit_ended"]}
+    E.append(cfg, "usage_limit_started", by="limit-start", data=data)
+    E.append(cfg, "usage_limit_ended", by="limit-end", data=data)
+    E.append(cfg, "temp_pressure", by="temp",
+             data={k: None for k in E.EVENT_TYPES["temp_pressure"]})
+
+
+@pytest.mark.parametrize("types", [
+    (), ("usage_limit_started", "usage_limit_ended", "temp_pressure")])
+def test_a_project_view_holds_usage_limits_and_temp_pressure(world, monkeypatch, once, types):
+    _limits(world.cfg)
+    monkeypatch.setenv("NW_MAILBOX_ADDR", "steward:Alpha")
+    flags = [a for t in types for a in ("--type", t)]
+    r = _run("queue", "events", *flags)
+    assert _bys(r) == [*LIMITS, "temp"]
+    assert "never shows" not in r.stderr
+    r = _run("queue", "events", "--follow", "--from-start", "--no-code-watch", *flags)
+    assert _lines(r) == [*LIMITS, "temp"]
+    assert "never shows" not in r.stderr
+
+
+def test_a_scoped_reader_receives_both_usage_limit_events(world, monkeypatch, once):
+    _limits(world.cfg)
+    monkeypatch.setenv("NW_MAILBOX_ADDR", "steward:Alpha")
+    E.cursor_set(world.cfg, "helper", 0)
+    r = _follow("helper", "--type", "usage_limit_started", "--type", "usage_limit_ended")
+    assert _lines(r) == LIMITS and "never shows" not in r.stderr
+
+
+def test_a_campaign_view_holds_no_usage_limit_event(world, once):
+    _limits(world.cfg)
+    E.append(world.cfg, "admitted", campaign=world.a, by="mine")
+    assert _history("--campaign", world.a) == ["mine"]
+    assert _watch("--campaign", world.a) == ["mine"]
+
+
+def _never(result):
+    return [ln for ln in result.stderr.splitlines() if "never shows" in ln]
+
+
+def test_a_type_a_project_view_never_shows_is_said_to_a_script(world):
+    _seed(world)
+    r = _run("queue", "events", "--project", "Alpha", "--type", "conductor_ping",
+             "--type", "admitted")
+    assert _bys(r) == ["a-key", "a-campaign"]               # not an agent, no terminal
+    assert r.stderr.splitlines() == [
+        "--type conductor_ping: project Alpha's view never shows it (only --all-projects does, "
+        "for the conductor or a caller that is not an agent)"]
+
+
+def test_the_line_follows_the_narrowed_line(world, monkeypatch):
+    monkeypatch.setenv("NW_MAILBOX_ADDR", "steward:Alpha")
+    r = _run("queue", "events", "--type", "conductor_ping")
+    lines = r.stderr.splitlines()
+    assert len(lines) == 2 and "showing project Alpha only" in lines[0]
+    assert "never shows it" in lines[1]
+
+
+@pytest.mark.parametrize("types, line", [
+    (("usage_limit_started", "temp_pressure"),
+     "--type usage_limit_started, temp_pressure: --campaign never shows them "
+     "(it shows that campaign's events only)"),
+    (("worker_update_failed", "gate_job"),
+     "--type worker_update_failed, gate_job: --campaign never shows them "
+     "(it shows that campaign's events only)"),
+    (("admitted", "usage_limit_started", "usage_limit_started"),
+     "--type usage_limit_started: --campaign never shows it "
+     "(it shows that campaign's events only)")])
+def test_a_campaign_view_names_the_types_it_never_shows(world, once, types, line):
+    flags = [a for t in types for a in ("--type", t)]
+    for extra in ((), ("--follow", "--no-code-watch")):
+        r = _run("queue", "events", "--campaign", world.a, *flags, *extra)
+        assert r.exit_code == 0, r.output
+        assert r.stderr.splitlines() == [line]
+
+
+def test_a_project_view_says_host_mail_rejected_is_never_shown(world):
+    r = _run("queue", "events", "--project", "Alpha", "--type", "host_mail_rejected")
+    assert r.exit_code == 0 and "--type host_mail_rejected:" in r.stderr
+    assert len(_never(r)) == 1
+
+
+@pytest.mark.parametrize("view, etype", [
+    *(("project", t) for t in sorted(CS.NEVER_IN_PROJECT)),
+    *(("campaign", t) for t in sorted(CS.NEVER_IN_CAMPAIGN))])
+def test_every_type_a_view_never_shows_gets_the_line(world, view, etype):
+    assert etype in E.EVENT_TYPES
+    flags = ("--project", "Alpha") if view == "project" else ("--campaign", world.a)
+    r = _run("queue", "events", *flags, "--type", etype)
+    assert r.exit_code == 0, r.output
+    assert len(_never(r)) == 1 and f"--type {etype}:" in r.stderr
+    if view == "project":
+        assert etype not in CS.HEALTH_TYPES
+
+
+def test_the_never_shown_sets():
+    assert CS.NEVER_IN_PROJECT == {
+        "conductor_ping", "conductor_unresponsive", "orders_unconfirmed", "host_mail_rejected"}
+    assert CS.NEVER_IN_CAMPAIGN - CS.NEVER_IN_PROJECT == set("""runner_dead lease_stale
+        runner_journal_silent runner_draining runner_config_invalid temp_pressure private_tmp_off
+        usage_limit_started usage_limit_ended worker_drained worker_updated worker_update_failed
+        host_unreachable host_reachable host_cursor_reset launch_stale sentinel cadence gate_job
+        red_main red_main_cleared red_main_fix_opened order_live""".split())
+    assert CS.NEVER_IN_PROJECT <= CS.NEVER_IN_CAMPAIGN
+
+
+@pytest.mark.parametrize("reader", [(), ("--for", "helper", "--all")])
+def test_a_watch_prints_the_line_once(world, monkeypatch, reader):
+    monkeypatch.setenv("NW_MAILBOX_ADDR", "steward:Alpha")
+    watch, follow, passes = E.watch, E.follow, []
+
+    def twice():
+        passes.append(1)
+        return len(passes) > 1
+
+    monkeypatch.setattr(E, "watch", lambda *a, **kw: watch(*a, stop=twice, **kw))
+    monkeypatch.setattr(E, "follow", lambda *a, **kw: follow(*a, stop=twice, **kw))
+    r = _run("queue", "events", "--follow", *reader, "--no-code-watch", "--poll", "0",
+             "--type", "conductor_ping")
+    assert r.exit_code == 0, r.output
+    assert len(passes) > 1 and len(_never(r)) == 1
+
+
+def test_no_line_where_the_view_can_show_the_types(world, monkeypatch, once):
+    ping = ("--type", "conductor_ping")
+    for flags in (("--all-projects",), ()):                 # not an agent, outside a checkout
+        for extra in ((), ("--follow", "--no-code-watch")):
+            r = _run("queue", "events", *flags, *ping, *extra)
+            assert r.exit_code == 0 and r.stderr == "", r.output
+    r = _follow("conductor", *ping)
+    assert r.exit_code == 0 and r.stderr == "", r.output
+    r = _run("queue", "events", "--project", "Alpha")       # no --type
+    assert r.exit_code == 0 and r.stderr == ""
+    r = _run("queue", "events", "--project", "Alpha", "--type", "usage_limit_started",
+             "--type", "temp_pressure")
+    assert r.exit_code == 0 and r.stderr == ""
+    env = PC._command_env(world.cfg, world.tmp / "checktmp")
+    for flags in (("--project", "Alpha"), ("--campaign", world.a)):
+        for extra in ((), ("--follow", "--no-code-watch")):
+            r = _run("queue", "events", *flags, *ping, *extra, env=env)
+            assert r.exit_code == 0 and r.stderr == "", r.output
 
 
 # ---- escalations list ---------------------------------------------------------------------

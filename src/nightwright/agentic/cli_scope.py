@@ -15,12 +15,25 @@ from pathlib import Path
 AGENT_VARS = ("CLAUDECODE", "CURSOR_AGENT", "CLAUDE_CODE_SESSION_ID", "CURSOR_CONVERSATION_ID",
               "PI_SESSION_ID", "NW_PERSONA", "NW_PERSONA_RUN", "NW_CAMPAIGN", "NW_RUN_ID")
 
-# runner and watchdog health: in every project's view, whatever their project
+# runner, watchdog and usage limit health: in every project's view, whatever their project
 HEALTH_TYPES = frozenset((
     "runner_dead", "lease_stale", "runner_journal_silent", "runner_draining",
     "runner_config_invalid", "temp_pressure", "private_tmp_off", "worker_drained",
     "worker_updated", "worker_update_failed", "host_unreachable", "host_reachable",
-    "host_cursor_reset", "code_changed", "code_reloaded"))
+    "host_cursor_reset", "code_changed", "code_reloaded", "usage_limit_started",
+    "usage_limit_ended"))
+
+# SPEC-0883: types nw never writes with what the view needs, so `--type` cannot get them there.
+# A project view needs a project, a campaign, an escalation or a steward sender; `--campaign`
+# needs a campaign. The `code_*` and digest lines a follower makes itself are left out.
+NEVER_IN_PROJECT = frozenset((
+    "conductor_ping", "conductor_unresponsive", "orders_unconfirmed", "host_mail_rejected"))
+NEVER_IN_CAMPAIGN = NEVER_IN_PROJECT | frozenset((
+    "runner_dead", "lease_stale", "runner_journal_silent", "runner_draining",
+    "runner_config_invalid", "temp_pressure", "private_tmp_off", "usage_limit_started",
+    "usage_limit_ended", "worker_drained", "worker_updated", "worker_update_failed",
+    "host_unreachable", "host_reachable", "host_cursor_reset", "launch_stale", "sentinel",
+    "cadence", "gate_job", "red_main", "red_main_cleared", "red_main_fix_opened", "order_live"))
 
 _STEWARD = "steward:"
 _CAMPAIGN_HINT = "`nw queue events --campaign ID` reads one campaign, whatever its project."
@@ -165,6 +178,24 @@ def resolve(cfg, *, project=None, all_projects=False, env=None, cwd=None) -> Sco
         raise ValueError("this session belongs to no registered project: name one with "
                          f"--project NAME. {_CAMPAIGN_HINT}")
     return scoped(None)
+
+
+def never_shown_note(types, *, project=None, campaign=None) -> str | None:
+    """The stderr line naming the `--type` values that the `--campaign` view, else the view of
+    `project`, can never hold. None when there is none, or when the view is every project."""
+    if campaign:
+        never, view = NEVER_IN_CAMPAIGN, "--campaign"
+        why = "it shows that campaign's events only"
+    elif project:
+        never, view = NEVER_IN_PROJECT, f"project {project}'s view"
+        why = "only --all-projects does, for the conductor or a caller that is not an agent"
+    else:
+        return None
+    named = [t for t in dict.fromkeys(types) if t in never]
+    if not named:
+        return None
+    them = "it" if len(named) == 1 else "them"
+    return f"--type {', '.join(named)}: {view} never shows {them} ({why})"
 
 
 def shows_record(scope: Scope, rec: dict) -> bool:

@@ -2,7 +2,7 @@
 id: SPEC-0883
 title: "A project session is told when a usage limit starts or ends"
 short_title: "Usage limits reach a project's watch"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-29
@@ -117,21 +117,21 @@ do not change.
 
 ## Acceptance criteria
 
-- [ ] `usage_limit_started` and `usage_limit_ended` without a project are in a project view, in
+- [x] `usage_limit_started` and `usage_limit_ended` without a project are in a project view, in
       history and in the helper watch, both without `--type` and when asked for by `--type`.
-- [ ] A scoped `--follow --for NAME` reader receives both (with quiet mode off).
-- [ ] `temp_pressure` without a project is in a project view.
-- [ ] A `--campaign` view holds neither usage limit event.
-- [ ] In a project view, `--type conductor_ping` prints one stderr line naming the type and
+- [x] A scoped `--follow --for NAME` reader receives both (with quiet mode off).
+- [x] `temp_pressure` without a project is in a project view.
+- [x] A `--campaign` view holds neither usage limit event.
+- [x] In a project view, `--type conductor_ping` prints one stderr line naming the type and
       `--all-projects`, also for a caller that is not an agent and has no terminal; other types
       asked for in the same command are still printed on stdout, and the exit code is 0.
-- [ ] With `--campaign`, `--type usage_limit_started --type temp_pressure` prints one stderr line
+- [x] With `--campaign`, `--type usage_limit_started --type temp_pressure` prints one stderr line
       naming both.
-- [ ] In a project view `--type host_mail_rejected` prints the line; with `--campaign`,
+- [x] In a project view `--type host_mail_rejected` prints the line; with `--campaign`,
       `--type worker_update_failed --type gate_job` prints one line naming both.
-- [ ] Every member of both sets is a type in `EVENT_TYPES` and gets the line in its view.
-- [ ] The helper watch and a scoped `--follow --for NAME` print that line once.
-- [ ] No such line is printed in an all-projects view, for `--follow --for conductor`, in a
+- [x] Every member of both sets is a type in `EVENT_TYPES` and gets the line in its view.
+- [x] The helper watch and a scoped `--follow --for NAME` print that line once.
+- [x] No such line is printed in an all-projects view, for `--follow --for conductor`, in a
       post-merge command environment, without `--type`, or for a type the view can show
       (`usage_limit_started` and `temp_pressure` in a project view).
 
@@ -145,6 +145,25 @@ do not change.
 - **Regression guard:** run `tests/test_agentic_events.py`. `python3 tools/test_tiers.py --check`
   and `python3 tools/spec_lint.py` exit 0. The project's gates pass.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_agentic_event_scope.py tests/test_agentic_events.py`: 211 passed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- The affected tests and the other gates were left to gating.
+
+Tests by criterion, in the order of the list above, all in `tests/test_agentic_event_scope.py`:
+
+- AC1: `::test_a_project_view_holds_usage_limits_and_temp_pressure`, `::test_health_types_are_in_every_view`
+- AC2: `::test_a_scoped_reader_receives_both_usage_limit_events`
+- AC3: `::test_a_project_view_holds_usage_limits_and_temp_pressure`
+- AC4: `::test_a_campaign_view_holds_no_usage_limit_event`
+- AC5: `::test_a_type_a_project_view_never_shows_is_said_to_a_script`
+- AC6: `::test_a_campaign_view_names_the_types_it_never_shows`
+- AC7: `::test_a_project_view_says_host_mail_rejected_is_never_shown`, `::test_a_campaign_view_names_the_types_it_never_shows`
+- AC8: `::test_every_type_a_view_never_shows_gets_the_line`, `::test_the_never_shown_sets`
+- AC9: `::test_a_watch_prints_the_line_once`
+- AC10: `::test_no_line_where_the_view_can_show_the_types`
+
 ## Rollout / migration
 
 No data moves. A running watch exits with `code_changed` after the merge, and its owner arms it
@@ -156,11 +175,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
