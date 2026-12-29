@@ -61,6 +61,9 @@ picture: none
 `conformance_reviewer`, `adversarial_reviewer`) name `openai/gpt-6.2-sol`, the model of the same-work review test. The
 others stay. This amends the model list of SPEC-0466.
 
+`agentic/tier_map.yaml`: the `pi.judge` row names `openai/gpt-6.2-sol` instead of `openai/gpt-5.6-sol`. The park judge and
+every tiered run on a plain Pi runner take these rows.
+
 A run bound to Pi by a model set keeps the set's providers. A tier row (`agentic/tiers.py` `tier_model`, also used by the
 park judge) whose provider the set does not name is ignored, and the persona's set model is used.
 
@@ -77,14 +80,17 @@ agentic:
 It is read from the merged host config only, never from a project's `.nw/` files, which an agent can edit in its worktree. A
 bad shape is a config error like the other `agentic` checks.
 
-One routing function decides the backend of a run, used by `personas.build_request` and `backend_preflight.spawn_backend`.
+One routing function decides the backend of a run, used by `personas.build_request`, `backend_preflight.spawn_backend` and
+`spec_review.run_spec_review` (`nw spec review`, also when the queue's runner runs it as a review job). For a spec review the
+project is the registered project of the spec's root (a campaign worktree counts as its repository's project; for an outbox
+spec, its `target_project`); if none is found, the run has no project.
 When the result is Pi with a provider other than `anthropic`, and `pi_consent[<project>]` does not list that provider, the
 run is built for `claude` instead: the profile's alias, or the Claude tier row where tiers are on. A run with no project is
-treated the same. The item's ledger gets one `pi_not_permitted` step per item and provider, naming the setting to add. The
+treated the same. A run that belongs to an item gets one step in its ledger: `pi_not_permitted`, once per item and provider, naming the setting to add. The
 run is an ordinary Claude run, not a fault.
 
-As a backstop, the coordinator refuses to launch a `PiRunner` request, locally or on a worker, whose provider is not
-`anthropic` and not permitted for its project.
+As a backstop, every place that launches a `PiRunner` request (the coordinator, the worker dispatch, `run_spec_review`)
+refuses one whose provider is not `anthropic` and not permitted for its project; a request with no known project is refused.
 
 ### Sign-in
 
@@ -123,7 +129,9 @@ together with a runner. Setting a runner pin clears the item's set, and the reve
 names a provider the project has no permission for.
 
 `resolve_model_set` takes the item's state: the item's set wins over `agentic.model_set`. Every reader of the set uses it
-(`build_request`, `spawn_backend`, `pi_map.probe_providers`, `runner.pi_needed`, `runner.cursor_needed`).
+(`build_request`, `spawn_backend`, `spec_review.run_spec_review`, `pi_map.probe_providers`, `runner.pi_needed`,
+`runner.cursor_needed`). A spec review uses the set pinned on the live item of that project and spec, also in the queue's
+review job; with no such item it uses `agentic.model_set`.
 `NW_AGENTIC_RUNNER` behaves as before.
 
 ### Record
@@ -156,9 +164,12 @@ usage are recorded as today. A run on another backend has none of the four keys.
 ## Acceptance criteria
 
 - [ ] The `gpt` set loads and names no `gpt-5.6-sol`; its three strong reviewers name `openai/gpt-6.2-sol`.
-- [ ] With tiers on, a deep-tier or park-judge run under the `gpt` set uses an `openai` model.
+- [ ] With tiers on, a deep-tier or park-judge run under the `gpt` set uses an `openai` model other than `gpt-5.6-sol`, and
+      no `pi` row of the built-in tier map names `gpt-5.6-sol`.
 - [ ] With `pi_consent` empty, an item on the `gpt` set builds `claude` requests only and its ledger has one
       `pi_not_permitted` step; with `openai` listed for its project the same item builds `pi` requests.
+- [ ] With `pi_consent` empty, `nw spec review` and the queue's review job under the `gpt` set run on `claude` and launch
+      no `pi_exec.mjs`.
 - [ ] A `pi_consent` in a project's `.nw/` files grants nothing.
 - [ ] A Pi request for a provider that is neither `anthropic` nor permitted is not launched.
 - [ ] An `anthropic` run in Pi with an account sign-in, `ANTHROPIC_OAUTH_TOKEN` or an `sk-ant-oat` token is refused before
@@ -169,7 +180,8 @@ usage are recorded as today. A run on another backend has none of the four keys.
       is spent and the item is not failed.
 - [ ] An `unknown` model check result holds nothing, and a cached `answered` result causes no second request within 24 h.
 - [ ] `nw queue add --model-set gpt` and `nw queue backend <campaign> --model-set gpt` pin the set on that item only, leave
-      `config.yaml` unchanged, and refuse an unknown name or a runner given with it.
+      `config.yaml` unchanged, and refuse an unknown name or a runner given with it. A spec review of that item's spec, by
+      `nw spec review` or the queue's review job, uses the pinned set.
 - [ ] A Pi run record holds `provider`, `billing`, `plan` and `plan_usage`, with percentages when the response sends them and
       null when it does not; it holds no credential value.
 
@@ -177,9 +189,11 @@ usage are recorded as today. A run on another backend has none of the four keys.
 
 - **Automated tests:**
   - `tests/test_model_sets.py`: the new `gpt` models; the item's set over the host set; tier rows of another provider ignored.
+  - `tests/test_agentic_tiers.py`: the new `pi.judge` row.
   - `tests/test_pi_providers.py` (new, `pytestmark = pytest.mark.fast`): permission routing with and without consent, a
     project-file consent ignored, the launch backstop, the ledger step written once, `--model-set` on `add` and `backend`,
-    the model check's cache and each result, with a fake `--ask`.
+    the model check's cache and each result, with a fake `--ask`; `run_spec_review`, direct and through
+    `runner_jobs.run_job`: `claude` and no `pi_exec.mjs` without consent, the backstop, and the item's pinned set.
   - `tests/test_backend_preflight_extend.py`: the three fault texts are environment faults of kind `pi`; the `anthropic`
     credential cases; no retry spent.
   - `tests/test_pi_exec_js.py`: with a fake SDK, `getAuth` failure, the `anthropic` refusals with no model request, `--ask`
