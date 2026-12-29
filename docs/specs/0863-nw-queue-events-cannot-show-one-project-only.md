@@ -1,0 +1,234 @@
+---
+id: SPEC-0863
+title: "nw queue events is scoped to the session's project"
+short_title: "Queue events scoped by project"
+status: proposed
+owner: user
+kind: feature
+created: 2026-12-28
+source_idea: IDEA-2146
+parent: none
+---
+
+## Context
+
+`nw queue events` (`src/nightwright/agentic/cli_conduct.py`) returns every project's events to
+any caller. It has no project filter and does not know who asks. A steward has its own mailbox,
+but a session that helps a project without being its running steward has no scoped watch. It
+polled `nw queue events --since` with a hand-written filter, and boardwright's questions reached
+a Meta-Tools session. `--follow` also needs `--for NAME`, a reader with a cursor and an exclusive
+lock, so it does not suit several helper sessions.
+
+This change stops mistakes. It is not a security boundary: the files are readable by the same
+user.
+
+```nw-picture
+part: Command line and terminal app
+picture: none
+```
+
+## Goals / Non-goals
+
+**Goals**
+
+- `nw queue events` and `nw escalations list` show one project by default.
+- One command gives a helper session a long-running watch of its project.
+- The conductor and a human can still see everything, by asking.
+- The dashboard, the terminal app, the watchdog and scripts keep working.
+
+**Non-goals**
+
+- Access control. Any process of this user can still read the files or set the variables.
+- `nw queue conduct-status`, `nw queue list`, `nw queue watch`, `nw campaign …`,
+  `nw mailbox …` and `nw escalations show`: status and addressed reads, unchanged.
+- Resume conflicts between the conductor and another session. The idea reports that the second
+  resume was refused, which is right.
+
+## Decision
+
+The two commands resolve the caller's scope. A session has one project: the project of its
+steward address, else the registered project of its checkout. It sees that project's events plus
+runner and watchdog health, and naming another project is refused with the reason. All projects
+need `--all-projects`, which only the conductor and a non-agent caller get. Naming one campaign
+with `--campaign` gives that campaign's events, whatever its project. The helper watch is
+`nw queue events --follow` without `--for`: no cursor, no lock.
+
+The filter is in the command layer only. The dashboard, the terminal app, the watchdog and
+federation read the log in-process and do not change.
+
+## Design
+
+### Who is asking (`src/nightwright/agentic/cli_scope.py`, new)
+
+- **Address:** `NW_MAILBOX_ADDR` when it is `conductor` or `steward:<P>`, else the reader that
+  `CLAUDE_CODE_SESSION_ID` is registered as (`cli_campaign._session_reader`).
+- **Session project:** `<P>` of a steward address; otherwise the registered project whose root
+  is the main working tree of the current directory's repository (a linked or campaign worktree
+  counts as its repository). Move this lookup out of `chat_question_guard._project` into a
+  shared function that both use. Outside a repository, or in an unregistered one, there is none.
+- **Agent session:** any of `CLAUDECODE`, `CURSOR_AGENT`, `CLAUDE_CODE_SESSION_ID`,
+  `NW_PERSONA`, `NW_PERSONA_RUN`, `NW_CAMPAIGN`, `NW_RUN_ID` is set, or there is a `conductor`
+  or `steward:` address. Every other caller counts as a human (terminal, pipe or script).
+
+### Which scope (`events` history, `events --follow`, `escalations list`)
+
+Both commands get `--project NAME` and `--all-projects` (together: usage error; an unregistered
+name: error).
+
+| Call | Conductor | Agent with a project | Agent without one | Not an agent |
+|---|---|---|---|---|
+| no flag | its checkout's project; without one, error naming the flags | that project | error: name one with `--project` | its checkout's project; without one, all (as before) |
+| `--project P` | P | P only if it is its own, else refused | P | P |
+| `--all-projects` | all | refused | refused | all |
+
+A refusal exits non-zero, prints nothing on stdout and says which project the session belongs to,
+why, and that `--campaign ID` reads one campaign.
+
+`events --campaign CID` replaces the project scope: it returns that campaign's events only, for
+any caller, in history and in the reader-less watch. That is how the asker of work in another
+project (a repair of jerome asked for by Meta-Tools) follows it.
+
+When the result is narrowed to a project and the caller is an agent session or stderr is a
+terminal, one stderr line names the project and `--all-projects`. Scripts and post-merge command
+checks get no extra output. stdout formats do not change.
+
+### Which events belong to a project
+
+An event's project is the first of: its `project` key; the `project` of its campaign's state;
+the `project` of its escalation record (`data.escalation_id`); for a `message`, the `<P>` of a
+`steward:<P>` sender or recipient. `nw mailbox send` of a message without a campaign sets the
+event's `project` from such an address, so a recipient counts for new events.
+
+A project view holds the events of that project plus the health types, whatever their project:
+`runner_dead`, `lease_stale`, `runner_journal_silent`, `runner_draining`,
+`runner_config_invalid`, `temp_pressure`, `private_tmp_off`, `worker_drained`, `worker_updated`,
+`worker_update_failed`, `host_unreachable`, `host_reachable`, `host_cursor_reset`,
+`code_changed`, `code_reloaded`. Health events may mention another project's campaign ids.
+Every other event without a project (`conductor_ping`, `conductor_unresponsive` and the like)
+is only in the all-projects view. `--campaign` applies no health events.
+
+The project filter and `--campaign` apply before `--tail`, so `--tail N` returns the last N
+events of the view.
+
+### The helper watch
+
+`nw queue events --follow` (no `--for`) is today a usage error. It becomes the watch:
+
+- one line per event (JSON, or `--text`), for the resolved scope; `--type`, `--campaign`,
+  `--project` and `--all-projects` apply;
+- starts at now; `--since ID` starts after ID (to re-arm without a gap); `--from-start` replays;
+- no reader name, cursor, lock, quiet digest or session registration, so any number run beside
+  the steward and the conductor;
+- exits with the `code_changed` line, or when its parent goes away, as other followers do;
+- `--tail` and `--ack` are usage errors.
+
+### `--follow --for NAME`
+
+`--for conductor` is the conductor's watch and is itself the explicit request for all projects,
+so armed conductors keep working. It is refused for a session with a `steward:` address. A
+session known only by its checkout may use it: a hand-started conductor is exactly that until
+its first follow registers it. Any other reader name is scoped by the table; its cursor moves
+past events outside the scope. `--campaign` with `--for` is a usage error. `--ack` without
+`--follow` is unchanged.
+
+### `nw escalations list`
+
+The same table picks the records by their `project`. A session with a `steward:` address also
+sees records it asked (`by` or `askers` holds its address), so answers to questions about another
+project still reach it. Records with no project are otherwise only in the all-projects view.
+The stderr line also says how many records of this listing the scope hid.
+
+### Skills and wiring
+
+- `skills/nw-steward/SKILL.md` and `skills/nw-orient/SKILL.md` name
+  `nw queue events --follow --text` as a project session's watch, `--campaign` for work asked of
+  another project, and say not to poll `nw queue events --since`.
+- `skills/nw-conduct/SKILL.md` arms its Monitor before its first history or escalation read (the
+  follow registers the session), puts `--all-projects` on `nw queue events` history reads and
+  `nw escalations list`, and names the helper watch for non-conductor sessions. A runner that
+  sets no session id prefixes those reads with `NW_MAILBOX_ADDR=conductor`.
+- `completion.py` classifies the new options.
+
+## Alternatives considered
+
+- **A filter option only, all projects by default** — the mistake stays possible.
+- **A new command `nw queue follow-project`** — `nw queue watch` already means the dashboard
+  view, and `events --follow` already is the stream.
+- **A reader name per helper session** — cursors and locks to manage for a watch that needs
+  neither.
+- **Refuse `--campaign` of another project unless nw recorded who asked** — no such record
+  exists for every case, and naming one campaign is already deliberate.
+- **Filter in `events.read_since`** — would change the dashboard, watchdog and federation.
+
+## Acceptance criteria
+
+- [ ] For an agent session with `NW_MAILBOX_ADDR=steward:A`, one registered as `steward:A`, and
+      one with only a checkout of A (a linked worktree included), history and the watch return
+      A's events and the health events, and no event of project B nor a `conductor_ping`.
+- [ ] A steward address wins over the checkout's project.
+- [ ] An event without a `project` key is assigned by its campaign, its escalation record or its
+      steward address, and a new campaign-less message to `steward:A` carries `project` A.
+- [ ] Such a session is refused `--project B` and `--all-projects`, in history, the watch and
+      `escalations list`: non-zero exit, empty stdout, the reason on stderr.
+- [ ] An agent session with no project gets an error naming `--project`; `--project A` then
+      works.
+- [ ] A conductor session and a non-agent caller get every project with `--all-projects`.
+- [ ] A non-agent caller outside any project gets every project without a flag; inside a
+      project's checkout it gets that project, with no stderr line when stderr is not a
+      terminal.
+- [ ] `--campaign` of a campaign of B, from a session of A, returns that campaign's events only,
+      in history and in the watch.
+- [ ] `--tail N` returns the last N events of the scoped view.
+- [ ] Two reader-less watches run at once while another process holds the `conductor` reader
+      lock; each prints one line per event of its scope, and no cursor, lock or session row is
+      written by them.
+- [ ] The watch starts at now, `--since ID` starts after ID, and `--tail` or `--ack` with it is
+      a usage error.
+- [ ] `--follow --for conductor` delivers every project as before and is refused for a steward
+      address; another reader name is scoped.
+- [ ] `escalations list` follows the same scope, keeps records the steward asked about another
+      project, and reports the number hidden.
+- [ ] The three skills name the commands described under *Skills and wiring*, and nw-steward and
+      nw-orient say not to poll the raw stream.
+
+## Test plan
+
+- **Automated tests:** new `tests/test_agentic_event_scope.py`, with
+  `pytestmark = pytest.mark.fast`. It registers two temporary projects with git checkouts (one
+  with a linked worktree), writes events and escalation records for both plus health and
+  project-less ones, and drives the commands through `CliRunner` with the environment and
+  current directory of each caller in the table. It covers every acceptance criterion but the
+  last; the watch cases use `follow`'s `max_events` / `stop` hooks and `tests/waits.py`.
+- The skill criterion: assertions in the same module that the three `SKILL.md` files hold the
+  command strings.
+- **Regression guard:** run `tests/test_agentic_events.py`, `tests/test_agentic_quiet.py`,
+  `tests/test_agentic_escalations_cli.py`, `tests/test_agentic_escalation_timeout.py`,
+  `tests/test_herdr_autowatch.py`, `tests/test_identity_documents.py`,
+  `tests/test_dashboard_inbox.py`, `tests/test_skill_note.py`,
+  `tests/test_unmerged_spec_names.py` and `tests/test_work_names_messages.py`. Where one of them
+  relied on unscoped output while setting an agent variable, it passes `--all-projects` as the
+  conductor or clears the variable.
+- `python3 tools/test_tiers.py --check` exits 0, and `python3 tools/spec_lint.py` exits 0.
+- The project's gates pass.
+
+## Rollout / migration
+
+No data moves. A conductor or steward that is already running picks up the new skills when its
+follower reports `code_changed`; until it adds `--all-projects`, a conductor's history reads are
+narrowed and the stderr line says so. Its armed `--follow --for conductor` is unaffected.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; the named tests pass; the project's gates pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
