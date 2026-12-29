@@ -253,6 +253,9 @@ Pi. For the same reason `test_park_judge.py::test_a_set_model_without_a_provider
 `test_daily_main_check.py`, `test_system_timeline.py` and the `tree_guard` tests: all pass. The affected selection was not
 run here (SPEC-0645).
 
+After the second gate: `test_system_map.py::test_the_repositorys_own_list_of_records` expected the old `Agent run`
+fields; it now also lists `provider, billing and plan use` (Map changes). All of `tests/test_system_map.py` passes.
+
 Manual verification with a working `openai` account sign-in (no project content sent):
 
 - `pi_exec.mjs --ask`: `gpt-5.6-luna` answered, `gpt-6.1-terra` answered, `gpt-6.2-sol` answered, `gpt-5.6-sol` refused.
