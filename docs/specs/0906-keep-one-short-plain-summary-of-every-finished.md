@@ -275,7 +275,7 @@ catches up the last 7 days in batches under the daily limit.
 
 ## Split remainders
 
-- Summarize newly merged items automatically — the long-running runner's tick (`on_tick`) starts the call in a daemon thread that never delays the tick and takes no agent slot, at most one call a minute, for items merged in the last 7 days; a 15-minute wait after a failed call; an `agentic.item_summaries.auto` setting; the same usage holds, daily limit and cost record; the map link `Queue` uses `Item summaries` (needs: this)
+- IDEA-2302 — Summarize newly merged items automatically — the long-running runner's tick (`on_tick`) starts the call in a daemon thread that never delays the tick and takes no agent slot, at most one call a minute, for items merged in the last 7 days; a 15-minute wait after a failed call; an `agentic.item_summaries.auto` setting; the same usage holds, daily limit and cost record; the map link `Queue` uses `Item summaries` (needs: this)
 
 ## Post-merge checks
 
