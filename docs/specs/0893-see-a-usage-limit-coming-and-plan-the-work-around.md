@@ -176,7 +176,7 @@ Cursor and Pi wrappers read none, so no level is shown for them.
 - [x] The advice line appears when the limit will be reached at least 10 minutes before the reset, and not
       otherwise or with overage allowed.
 - [x] The timeline shows one `usage` record per backend, window and reset time with its latest percent.
-- [ ] (post-merge) The running queue carries a Claude level once a run has reported one.
+- [x] (post-merge) The running queue carries a Claude level once a run has reported one.
       Check: command `nw queue list --json` expects value `usage.0.backend` equals `claude`.
 
 ## Test plan
@@ -282,11 +282,11 @@ No data moves. Levels start with the first run the new code reads; until then no
 
 ## Post-merge checks
 
-- AC9 — pending — IDEA-2182-20261228-5a55 — command `nw queue list --json` expects value `usage.0.backend` equals `claude`.
+- AC9 — passed 2026-12-29 — IDEA-2182-20261228-5a55 — command `nw queue list --json` expects value `usage.0.backend` equals `claude`. — evidence: `nw queue list --json` exit 0, expected value `usage.0.backend` equals `claude`; output: { "schema": "nw.queue.v1", "lease": { "held": true, "pid": 4150735, "host": "bruno-yoga9i", "started_at": "2026-12-27T07:26:54-05:00", "heartbeat_at": "2026-12-29T10:35:12-05:00", "heartbeat_age_s": 2.0, "ttl_s": 120, "stale": false, "draining": null, "con
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.

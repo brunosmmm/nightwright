@@ -506,7 +506,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0888](./specs/0888-only-one-session-can-act-as-conductor-at-a-time.md) Only one session can act as conductor at a time — done
   - [x] [SPEC-0890](./specs/0890-measuring-on-worker-boxes-beyond-their-jobs.md) Measure worker boxes and the runs on a worker without Slurm — done (pending post-merge: AC12, AC13)
   - [x] [SPEC-0891](./specs/0891-nw-is-ready-to-run-agents-on-a-chatgpt-plan.md) nw is ready to run agents on a ChatGPT plan through Pi — done
-  - [x] [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) Show how close Claude's usage limits are and when they will be reached — done (pending post-merge: AC9)
+  - [x] [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) Show how close Claude's usage limits are and when they will be reached — done
   - [x] [SPEC-0899](./specs/0899-read-the-usage-level-cursor-and-pi-report.md) Read the usage level Cursor and Pi report — done
   - [x] [SPEC-0900](./specs/0900-hold-campaign-runs-that-are-not-expected-to-fit.md) Hold campaign runs that are not expected to fit under the limit — done
   - [x] [SPEC-0902](./specs/0902-alerts-caused-by-a-usage-limit-are-held-and.md) Alerts caused by a usage limit are held, and routine conductor steps need no model — done
@@ -1360,7 +1360,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0890](./specs/0890-measuring-on-worker-boxes-beyond-their-jobs.md) | Measure worker boxes and the runs on a worker without Slurm | feature | done (pending post-merge: AC12, AC13) | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0891](./specs/0891-nw-is-ready-to-run-agents-on-a-chatgpt-plan.md) | nw is ready to run agents on a ChatGPT plan through Pi | feature | done | — | 2026-12-29 |
 | [SPEC-0892](./specs/0892-a-change-to-a-queued-item-is-not-overwritten.md) | A change to a queued item is not overwritten by the runner | feature | done | — | 2026-12-29 |
-| [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) | Show how close Claude's usage limits are and when they will be reached | feature | done (pending post-merge: AC9) | M9: agentic workflow | 2026-12-29 |
+| [SPEC-0893](./specs/0893-see-a-usage-limit-coming-and-plan-the-work-around.md) | Show how close Claude's usage limits are and when they will be reached | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0894](./specs/0894-ideas-page-shows-what-nw-did.md) | Ideas page shows what nw did | feature | done | — | 2026-12-29 |
 | [SPEC-0895](./specs/0895-idea-care-flags-ideas-as-done-because-of-a-spec.md) | Idea care does not take another idea's spec for an idea's own because the number was reused | feature | done (pending post-merge: AC11) | — | 2026-12-29 |
 | [SPEC-0896](./specs/0896-propose-project-epic-and-duplicates-for-ideas.md) | Propose project, epic and duplicates for ideas that lack them | feature | done | — | 2026-12-29 |
