@@ -2,9 +2,10 @@
 id: SPEC-0908
 title: "Pipeline A2b: profiles accept a project's declared reviewers"
 short_title: Profiles accept declared reviewers
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 milestone: "M9: agentic workflow"
 kind: feature
 parent: SPEC-0348
