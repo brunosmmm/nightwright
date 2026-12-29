@@ -85,7 +85,14 @@ class _View:
 
     @cached_property
     def sourced(self) -> set:
-        return {SM.link_value(s.fm, "source_idea") for s in self.index.specs.values()}
+        """The open ideas a spec was written from, not only from their number (SPEC-0895)."""
+        carriers, out = IC._carriers(self.cfg), set()
+        for (project, sid), spec in self.index.specs.items():
+            iid = SM.link_value(spec.fm, "source_idea")
+            if iid in self.ideas and IC._written_from(self.ideas[iid], carriers, sid,
+                                                      spec.fm.get("created"), project):
+                out.add(iid)
+        return out
 
     @cached_property
     def live(self) -> tuple[set, set]:

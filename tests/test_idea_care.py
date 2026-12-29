@@ -1281,6 +1281,6 @@ def test_flags_are_listed_with_titles_and_one_row_per_group(tmp_path):
     text = CliRunner().invoke(care_group, [], obj=cfg).output
     assert f"  {same[0]}, {rest}  duplicate: [red]Same[/red] title\n" in text
     assert f"  {done}  spec-done (SPEC-0003): [bold]built[/bold] already\n" in text
-    assert text.count("duplicate:") == 1
+    assert text.split("\nFlags:\n")[1].count("duplicate:") == 1     # proposals are listed apart
     shown = json.loads(CliRunner().invoke(care_group, ["--json"], obj=cfg).output)
     assert shown["schema"] == IC.LIST_SCHEMA and shown["flags"] == IC.view(cfg)["flags"]

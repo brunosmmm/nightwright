@@ -225,6 +225,8 @@ Built as designed. Points the Design leaves open or words differently:
 - After the rebase onto SPEC-0888 and SPEC-0894: `idea care accept` and `reject` are listed as
   guarded commands of the conductor's role, and the Ideas page reads `idea_care.view` with
   `proposals=False`.
+- After the rebase onto SPEC-0895: "a spec names it as `source_idea`" (Design §2 and §3) holds only
+  when that spec was written from this very idea (`specs.source_of`), not merely from its number.
 
 ## Alternatives considered
 

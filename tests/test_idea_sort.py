@@ -21,7 +21,7 @@ from nightwright.agentic.cli_idea_care import care_group
 
 from suggest_support import PROJECT, idea, make_env, now, spec
 from test_agentic_e2e import _git, _write
-from test_idea_care import age, live_campaign, log, prop, task
+from test_idea_care import age, born, live_campaign, log, prop, task
 
 pytestmark = pytest.mark.fast
 
@@ -106,14 +106,14 @@ def test_due_ideas_and_asked_fields(tmp_path):
     plain = idea(cfg, "plain idea")
     none = idea(cfg, "no epic wanted")
     OW.set_property(cfg, task(cfg, none), "EPIC", "none")
-    sourced = idea(cfg, "has a spec")
+    sourced = born(cfg, idea(cfg, "has a spec"))
     spec(repo, "0006", extra=f"source_idea: {sourced}\n")
     idea(cfg, "a check idea", origin=IO.postmerge_check("c1", "AC1"))
     idea(cfg, "elsewhere", project="Unsuggested")
     live_campaign(cfg, idea(cfg, "running"))
-    assert due(cfg) == [bare, plain, none, sourced]     # no project, no epic, the rest
-    age(cfg, sourced, "CREATED")
-    assert due(cfg) == [bare, plain, sourced, none]     # oldest first within each
+    assert due(cfg) == [bare, plain, sourced, none]     # no project, no epic, the rest
+    age(cfg, none, "CREATED")
+    assert due(cfg) == [bare, plain, none, sourced]     # oldest first within each
 
     assert asked(cfg, bare)[0] == ["project", "duplicate_of"]
     fields_, shown, prompt = asked(cfg, plain)
@@ -124,6 +124,14 @@ def test_due_ideas_and_asked_fields(tmp_path):
     assert asked(cfg, none)[0] == asked(cfg, sourced)[0] == ["duplicate_of"]
     _f, shown, prompt = asked(cfg, bare)
     assert shown["project"] == {PROJECT} and "Spec 0005" in prompt
+
+
+def test_a_spec_of_a_reused_number_is_not_the_ideas_spec(tmp_path):
+    repo, cfg = env(tmp_path)
+    epic(repo, "0005")
+    reused = born(cfg, idea(cfg, "number used before"), "2026-10-02")
+    spec(repo, "0006", extra=f"source_idea: {reused}\n")     # written before the idea existed
+    assert asked(cfg, reused)[0] == ["epic", "duplicate_of"]
 
 
 # ---- proposals without a model ----------------------------------------------------------------
@@ -166,6 +174,7 @@ def test_the_duplicate_stands_on_the_idea_that_can_be_closed(tmp_path, why):
 
     def hold(iid, num):
         if why == "spec":
+            born(cfg, iid)
             spec(repo, num, extra=f"source_idea: {iid}\n")
         elif why == "campaign":
             folder = store.campaigns_dir(cfg) / iid
@@ -466,6 +475,7 @@ def test_a_stale_duplicate_changes_nothing(tmp_path, later):
     if later == "spec":
         OW.set_property(cfg, task(cfg, dup), "SPEC", "SPEC-0009")
     elif later == "source":
+        born(cfg, dup)
         spec(repo, "0006", extra=f"source_idea: {dup}\n")
     elif later == "campaign":
         live_campaign(cfg, dup)
@@ -553,6 +563,7 @@ def test_a_stale_epic_proposal(tmp_path, later):
     elif later == "other":
         epic(repo, "0006", names=[iid])
     else:
+        born(cfg, iid)
         spec(repo, "0007", extra=f"source_idea: {iid}\n")
     before = prop(cfg, iid, "EPIC")
     with pytest.raises(ValueError, match="no longer stands"):
