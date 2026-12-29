@@ -554,7 +554,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0973](./specs/0973-visits-the-main-page-line-and-the-story-page.md) | The story page: what finished and what went wrong | feature | in-progress | — | 2026-12-29 |
 
 ## Done
 
@@ -1397,6 +1396,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0970](./specs/0970-show-what-happened-while-you-were-away-the-main.md) | Tell from nw's records what went wrong while you were away | feature | done | — | 2026-12-29 |
 | [SPEC-0971](./specs/0971-top-line-says-only-update-pending-instead-of.md) | Top line says only 'update pending' instead of 'stale code' | feature | done | — | 2026-12-29 |
 | [SPEC-0972](./specs/0972-restart-sampling-on-a-box-with-neither-cron-nor.md) | Restart sampling on a box with neither cron nor lingering | feature | done | M9: agentic workflow | 2026-12-29 |
+| [SPEC-0973](./specs/0973-visits-the-main-page-line-and-the-story-page.md) | The story page: what finished and what went wrong | feature | done (pending post-merge: AC10) | — | 2026-12-29 |
 
 ## Superseded / rejected
 

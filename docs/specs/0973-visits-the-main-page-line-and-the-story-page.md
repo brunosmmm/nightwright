@@ -2,7 +2,7 @@
 id: SPEC-0973
 title: "The story page: what finished and what went wrong"
 short_title: "While you were away: the story page"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-29
@@ -292,6 +292,10 @@ part records visits, "Since you left" is there only when an absence was recorded
   Picture texts: the visit is reported only when due ("A due visit is reported before the page reads
   and asks for stories"), writing starts only if needed and limits allow, and the line is shown only
   after an absence ("One row per project after you were away").
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-2349-20261229-5913 — read the kept story file of `Meta-Tools` (`stories.story_path`) with the summaries of the items it names; each story's items belong together, and no sentence presents a problem an item fixed as something that went wrong in the period. No kept story written by Sonnet yet is no data, not a failure.
 
 ## Definition of done
 
