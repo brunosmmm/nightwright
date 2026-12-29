@@ -609,7 +609,10 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     interrupted = False
     cut_hit = False
     from . import local_memory as LM            # SPEC-0721: a local gate's own memory limit
-    argv, scope = LM.wrap(["/bin/sh", "-c", cmd], gate.get(LM.KEY), child_env, policy="kill",
+    bus = gate.get(LM.BUS_KEY)                  # SPEC-0890: a metered gate of a worker job
+    argv, scope = LM.wrap(["/bin/sh", "-c", cmd], gate.get(LM.KEY), child_env,
+                          policy="continue" if bus else "kill",
+                          **({"runtime_dir": bus} if bus else {}),
                           **({"meter": True} if gate.get(LM.METER_KEY) and not gate.get(LM.KEY)
                              else {}))
     scope_meter = None
@@ -624,7 +627,8 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
                     interrupted = True
                     error = "not started: the run was cut"
                 else:
-                    proc = _MeteredPopen(argv, cwd=str(cwd), env=child_env,
+                    proc = _MeteredPopen(argv, cwd=str(cwd),
+                                         env=LM.bus_env(child_env, bus) if scope else child_env,
                                          stdout=log, stderr=subprocess.STDOUT,
                                          start_new_session=True)
                     t_wall = time.time()
@@ -658,7 +662,11 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     scoped = scope_meter.finish(duration) if scope_meter else None
     oom = None                                  # SPEC-0721
     if scope and exit_code in LM.SIGKILLED and not timed_out and not interrupted:
-        oom = LM.oom_error(scope, gate.get(LM.KEY))
+        if bus:                                 # SPEC-0890: `continue` leaves the unit clean
+            at = LM.bus_env(os.environ, bus)
+            oom = LM.oom_error(scope, None, env=at) or LM.oom_logged(scope, None, env=at)
+        else:
+            oom = LM.oom_error(scope, gate.get(LM.KEY))
         error = oom or error
     ok = proc is not None and exit_code == 0 and not timed_out and not cut_hit
     summary = None

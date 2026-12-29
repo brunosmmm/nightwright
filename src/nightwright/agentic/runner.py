@@ -808,6 +808,7 @@ class ClaudeRunner:
 
     detachable = True
     cfg = None                  # SPEC-0893: set by `select_runner`, for `collect`
+    worker_bus: str | None = None   # SPEC-0890: set by a worker job that may measure its run
 
     def __init__(self, spawn_timeout_s: float = 30.0, stream: bool = True,
                  memory_limit: dict | None = None):
@@ -844,6 +845,8 @@ class ClaudeRunner:
                     launch["measure"] = {"cgroup": str(job)}
                 elif _CHILD_BASE.get() is None and LM.metered():    # else: this machine's scope
                     launch["measure"] = True
+                elif self.worker_bus:               # SPEC-0890: a worker job's scope
+                    launch["measure"], launch["runtime_dir"] = True, self.worker_bus
                 if _CHILD_BASE.get() is not None:
                     launch["base_env"] = child
                 else:                               # local runs only

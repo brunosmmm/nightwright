@@ -31,6 +31,7 @@ from pathlib import Path
 from . import gate_selection as SEL
 from . import gate_slots
 from . import gates as G
+from . import machine_history as MH
 from . import project as P
 from . import remote_jobs as RJ
 from . import store
@@ -1489,6 +1490,7 @@ class _Job:
             self.results.append(_take_gate(frame, self.gates_dir, self.seq, self.names,
                                            write=n > self.cursor))
         elif kind == "done":
+            MH.keep_rows(self.cfg, self.worker["name"], frame.get("machine"))    # SPEC-0890
             out = self._done(frame, n)
         elif kind == "slot_wait" and isinstance(frame.get("reason"), str):
             # SPEC-0510: a job Slurm keeps PENDING; its reason is live on the job record

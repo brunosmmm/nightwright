@@ -615,8 +615,12 @@ def main(argv=None) -> int:
                 def in_scope(command):
                     nonlocal unit
                     lim = launch.get("memory_limit")
+                    bus = launch.get("runtime_dir")             # SPEC-0890: a worker's
                     argv, unit = LM.wrap(command, lim, env, policy="continue",
+                                         **({"runtime_dir": bus} if bus else {}),
                                          **({"meter": True} if measure is True and not lim else {}))
+                    if unit and bus:        # `kw` is unpacked after this call returns
+                        kw["env"] = LM.bus_env(env, bus)
                     return argv
                 kw = {"stdin": stdin, "stdout": out, "stderr": err, "cwd": launch.get("cwd"),
                       "env": env, "process_group": 0}
@@ -730,7 +734,10 @@ def _resources(launch, unit, meter, job_meter, wall_s: float, sigkilled: bool) -
         used = (meter.finish(wall_s) if meter else
                 job_meter.end(wall_s) if job_meter else None)
         lim = launch.get("memory_limit")
-        oom = (LM.oom_error(unit, lim) or LM.oom_logged(unit, lim)) if sigkilled and unit else None
+        bus = launch.get("runtime_dir")
+        at = {"env": LM.bus_env(os.environ, bus)} if bus else {}
+        oom = (LM.oom_error(unit, lim, **at) or LM.oom_logged(unit, lim, **at)) \
+            if sigkilled and unit else None
         if oom:
             used = {**(used or {}), "oom_kills": max((used or {}).get("oom_kills") or 0, 1)}
         if not used and not oom:

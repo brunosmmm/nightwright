@@ -4,5 +4,6 @@ in: Agent runs
 uses:
   Test server: sends
   Usage levels: hands reports
+  System timeline: records samples with
 owns:
   - src/nightwright/agentic/remote_personas.py

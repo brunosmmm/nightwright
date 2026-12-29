@@ -2,6 +2,7 @@
 directories, except the `real` tests, which start scopes in the user's systemd manager (skipped
 without one and cgroup v2) and never allocate more than 300 MB."""
 import datetime as dt
+import fcntl
 import json
 import os
 import signal
@@ -28,6 +29,7 @@ from nightwright.agentic import runproc as RP
 from nightwright.agentic import runs as RN
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
+from nightwright.agentic import worker_samples as WS
 
 pytestmark = pytest.mark.fast
 
@@ -814,3 +816,139 @@ def test_real_agent_killed_at_its_limit_is_recorded(real, tmp_path):
     assert ex["killed_by"] == "external"
     assert ex["resources"]["used"]["oom_kills"] >= 1, ex["resources"]
     assert failed_units() == ""
+
+
+# ---- SPEC-0890: a worker box ---------------------------------------------------------------------
+
+def box(cfg, host="node1"):
+    return MH.read(cfg, MH.named_path(cfg, host))
+
+
+def after(seconds):
+    return NOW + dt.timedelta(seconds=seconds)
+
+
+GIVEN = {"agents": 1, "tests": 2}
+
+
+def test_jobs_sharing_a_box_give_one_row_per_interval(cfg, proc):
+    asked = []
+    given = lambda: asked.append(1) or GIVEN            # noqa: E731
+    for second in (0, 1, 29, 30, 31, 59, 60):           # two jobs, waking in turn
+        for _job in range(2):
+            MH.box_sample(cfg, "node1", given, after(second))
+    rows = box(cfg)
+    assert [r["at"] for r in rows] == [after(s).isoformat() for s in (0, 30, 60)]
+    assert len(asked) == 3                              # counted only for a due row
+    assert {(r["host"], r["agents"], r["tests"], r["mem_available_mb"]) for r in rows} == \
+        {("node1", 1, 2, 4096)}
+    assert [r["span_s"] for r in rows] == [0, 30, 30]
+
+
+def test_a_box_under_pressure_is_sampled_every_two_minutes(cfg, proc):
+    machine(proc, avg=(90, 0, 0))
+    for second in (0, 30, 90, 119, 120):
+        MH.box_sample(cfg, "node1", GIVEN, after(second))
+    assert [r["at"] for r in box(cfg)] == [after(s).isoformat() for s in (0, 120)]
+
+
+def test_a_reading_older_than_300_s_is_dropped(cfg, proc):
+    MH.box_sample(cfg, "node1", GIVEN, after(0))
+    machine(proc, busy=500, idle=1300, stall=9_000_000)
+    MH.box_sample(cfg, "node1", GIVEN, after(300))
+    machine(proc, busy=900, idle=1700, stall=18_000_000)
+    MH.box_sample(cfg, "node1", GIVEN, after(601))
+    _, kept, idle = box(cfg)
+    assert kept["span_s"] == 300 and kept["cpu_busy"] == 0.5 and "io_stall" in kept
+    assert idle["span_s"] == 0 and idle["mem_available_mb"] == 4096
+    assert not set(MH.SHARES) & set(idle)
+
+
+def test_a_held_state_file_skips_the_sample(cfg, proc):
+    directory = S.agentic_dir(cfg)
+    directory.mkdir(parents=True, exist_ok=True)
+    with open(directory / "machine-state-node1.json", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert MH.box_sample(cfg, "node1", GIVEN, NOW) is None
+    assert MH.box_sample(cfg, "node1", GIVEN, NOW)["host"] == "node1"
+    (directory / "machine-state-node1.json").write_text("torn{")
+    assert MH.box_sample(cfg, "node1", GIVEN, after(30))["span_s"] == 0
+
+
+def frame_row(second, host="node1", **kw):
+    return {"schema": MH.SCHEMA, "at": after(second).isoformat(timespec="seconds"),
+            "host": host, "span_s": 30, "n": 1, "mem_available_mb": 100, "agents": 0,
+            "tests": 1, "cpu_busy": 0.5, "cost_ms": 1.0, **kw}
+
+
+def test_the_coordinator_keeps_each_row_once(cfg):
+    rows = [frame_row(0), frame_row(0, "node2"), frame_row(30)]
+    MH.keep_rows(cfg, "box", rows, now=NOW)
+    MH.keep_rows(cfg, "box", rows + [frame_row(60)], now=NOW)
+    got = MH.read(cfg, MH.named_path(cfg, "box"))
+    assert [(r["host"], r["at"]) for r in got] == [
+        (r["host"], r["at"]) for r in (rows[0], rows[1], rows[2], frame_row(60))]
+    assert {r["worker"] for r in got} == {"box"} and MH.read(cfg) == []
+
+
+@pytest.mark.parametrize("rows", [None, [], "rows", {}, [1, {}],
+                                  [frame_row(0, at="nonsense")], [frame_row(0, host=None)],
+                                  [frame_row(0, mem_available_mb="lots")],
+                                  [frame_row(0, peak=[1])]])
+def test_a_frame_without_usable_rows_changes_nothing(cfg, rows):
+    MH.keep_rows(cfg, "box", rows, now=NOW)
+    assert not MH.named_path(cfg, "box").exists()
+
+
+def test_kept_rows_merge_by_age_and_hosts_stay_apart(cfg):
+    day = 86400
+    old = [frame_row(-2 * day + s, host, cpu_busy=b, worker="box")
+           for s, b in ((0, 0.2), (30, 0.4)) for host in ("node1", "node2")]
+    MH.keep_rows(cfg, "box", old, now=NOW)
+    got = MH.read(cfg, MH.named_path(cfg, "box"))
+    assert [(r["host"], r["worker"], r["n"], r["cpu_busy"]) for r in got] == [
+        ("node1", "box", 2, 0.3), ("node2", "box", 2, 0.3)]
+    MH.keep_rows(cfg, "box", old, now=NOW)              # replayed: held inside merged rows
+    assert MH.read(cfg, MH.named_path(cfg, "box")) == got
+
+
+def test_the_kept_file_stays_under_its_cap(cfg, monkeypatch):
+    monkeypatch.setattr(MH, "MAX_BYTES", 4000)
+    monkeypatch.setattr(MH, "TARGET_BYTES", 3000)
+    MH.keep_rows(cfg, "box", [frame_row(-s) for s in range(100)], now=NOW)
+    file = MH.named_path(cfg, "box")
+    assert file.stat().st_size <= 3000
+    assert MH.read(cfg, file)[-1]["at"] == frame_row(0)["at"]       # the oldest went
+
+
+def test_a_box_sample_starts_nothing_and_lists_no_process(cfg, proc, monkeypatch):
+    def forbidden(*a, **k):
+        raise AssertionError("not allowed")
+    for name in ("Popen", "run"):
+        monkeypatch.setattr(subprocess, name, forbidden)
+    real_scandir, listed = os.scandir, []
+    monkeypatch.setattr(os, "scandir", lambda p=".": listed.append(str(p)) or real_scandir(p))
+    real_listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda p=".": listed.append(str(p)) or real_listdir(p))
+    row = MH.box_sample(cfg, "node1", lambda: WS.counts(cfg, "local", 2), NOW)
+    assert row["tests"] == 0
+    assert not [p for p in listed if p.startswith((str(proc), "/proc"))]
+
+
+def test_real_sampling_thread_is_within_its_budget(cfg, monkeypatch):
+    """100 due samples, each counting this box's jobs, and the wake-ups between them (6 per
+    30 s row), in this thread's cpu time."""
+    if not Path("/proc/meminfo").exists():
+        pytest.skip("no /proc")
+    monkeypatch.setattr(RSM, "PROC", "/proc")
+    sampler = WS.start(cfg, "local", {})
+    sampler.stop()
+    start = dt.datetime.now().astimezone() + dt.timedelta(hours=1)
+    began, rows = time.thread_time(), 0
+    for wake in range(600):                 # 100 rows of 6 wake-ups
+        at = start + dt.timedelta(seconds=wake * WS.WAKE_S)
+        row = MH.box_sample(cfg, sampler.host, lambda: WS.counts(cfg, "local", 2), at)
+        rows += bool(row)
+    share = (time.thread_time() - began) / (600 * WS.WAKE_S)
+    print(f"sampling thread: {share:.6%} of one cpu over {rows} rows")
+    assert rows >= 25 and share < 0.001

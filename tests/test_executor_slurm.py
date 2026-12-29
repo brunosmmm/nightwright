@@ -292,6 +292,19 @@ def test_a_gate_job_runs_inside_slurm_with_the_allocation_sizing_it(src, tmp_pat
     assert _state(cfg, job) == "done" and _read(job / "result.json")["attempt"] == 1
 
 
+def test_a_slurm_gate_job_returns_box_rows_that_count_it(src, tmp_path, wenv, fake):
+    """SPEC-0890: Slurm takes no gate slot, yet the running gate job is one test in its host's
+    row, and the `done` frame carries the row."""
+    h, data = _bundle_job(src, tmp_path, [_gate("hello", "true")])
+    cfg = _cfg(wenv)
+    assert _submit(cfg, h, data)[0] == 0
+    job, jid = _job_dir(wenv, h["job_id"]), fake.ids()[0]
+    assert fake.run(jid) == 0
+    (row,) = _frames(job)[-1]["machine"]
+    assert (row["tests"], row["agents"]) == (1, 0) and row["host"]
+    assert _read(job / "proc.json")["host"]
+
+
 def test_a_gate_inside_slurm_sees_the_job_s_slurm_keys_and_the_granted_cpus(src, tmp_path, wenv,
                                                                            fake):
     """GATEJOB-1701 / Slurm job 179: a 3-cpu request granted 4 (CR_Core rounds up to whole

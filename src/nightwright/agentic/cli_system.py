@@ -27,11 +27,7 @@ def _line(text: str) -> None:
     console.print(text, markup=False, highlight=False, soft_wrap=True)
 
 
-def _print_machine(machine: dict, monitor: dict) -> None:
-    """SPEC-0884: the window's machine summary and what sampling it took."""
-    if not machine["rows"]:
-        _line("machine: no samples")
-        return
+def _machine_parts(machine: dict) -> list:
     parts = []
     if machine["mem_available_mb"] is not None:
         parts.append(f"lowest available memory {machine['mem_available_mb']} MB")
@@ -42,7 +38,24 @@ def _print_machine(machine: dict, monitor: dict) -> None:
     for key in ("agents", "tests"):
         if machine[key] is not None:
             parts.append(f"most {key} {machine[key]}")
-    _line("machine: " + ", ".join(parts))
+    return parts
+
+
+def _print_workers(workers: dict) -> None:
+    """SPEC-0890: one line per worker box with samples in the window."""
+    for name, w in workers.items():
+        parts = [f"{w['rows']} samples", *_machine_parts(w["machine"])]
+        if w["monitor"]["share"] is not None:
+            parts.append(f"monitor {w['monitor']['share']:.4%} of one cpu")
+        _line(f"worker {name}: " + ", ".join(parts))
+
+
+def _print_machine(machine: dict, monitor: dict) -> None:
+    """SPEC-0884: the window's machine summary and what sampling it took."""
+    if not machine["rows"]:
+        _line("machine: no samples")
+        return
+    _line("machine: " + ", ".join(_machine_parts(machine)))
     if monitor["share"] is not None:
         _line(f"monitor: {monitor['cpu_s']:.3f} s cpu over {monitor['span_s']:.0f} s "
               f"({monitor['share']:.4%} of one cpu)")
@@ -69,6 +82,7 @@ def _print(doc: dict) -> None:
             parts.append(f"cost {p['cost_h']:.2f} h")
         _line("  ".join(x for x in parts if x))
     _print_machine(doc["machine"], doc["monitor"])
+    _print_workers(doc["workers"])
     _line("waiting by cause:")
     for cause, hours in doc["causes"].items():
         _line(f"  {WT.CAUSES.get(cause, cause)}  {hours:.2f} h")

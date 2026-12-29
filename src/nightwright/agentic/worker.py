@@ -712,6 +712,8 @@ class _Frames:
         # the reader writes the one Slurm's end state calls for
         self.mute_final = False
 
+    sampler = None          # SPEC-0890: the job's `worker_samples.Sampler`
+
     def emit(self, type_, **payload) -> None:
         if self.mute_final and type_ in ("done", "error"):
             return
@@ -721,6 +723,8 @@ class _Frames:
         if type_ == "done" and rec.get("interrupted") and self.log is not None \
                 and (self.log.parent / "cancel").exists():
             rec["cancel_requested"] = True
+        if type_ == "done" and self.sampler is not None and (rows := self.sampler.rows()):
+            rec["machine"] = rows               # SPEC-0890: this box's rows of the job's time
         if self.log is not None:                # SPEC-0340: a claimed job's frames are numbered
             self.n += 1
             rec["n"] = self.n
@@ -1130,6 +1134,8 @@ def _gate_job_local(cfg, stdin, stdout) -> int:
                 _write_job_json(job / "job.json", job_rec)
             stop.check()
 
+            from . import worker_samples as WS      # SPEC-0890
+            frames.sampler = WS.start(cfg, "local", payload)
             state["stage"] = "checkout"
             _checkout(cfg, h, job, stdin, stop)
 
@@ -1157,6 +1163,8 @@ def _gate_job_local(cfg, stdin, stdout) -> int:
             print(f"nw worker: cleanup after done failed: {e}", file=sys.stderr)
         return 0
     finally:
+        if frames.sampler is not None:
+            frames.sampler.stop()
         for sig, handler in old_handlers.items():
             signal.signal(sig, handler)
 
@@ -1238,6 +1246,10 @@ def _run_gates(cfg, h: dict, job: Path, frames: _Frames, cancel: threading.Event
         env.update(sizing)
         gates = [{**g, GR.REQUEST_KEY: per_gate[g["name"]]} if g["name"] in per_gate else g
                  for g in payload["gates"]]     # SPEC-0504: the coordinator's request
+        from . import local_memory as LM
+        if LM.worker_metering(ex.name) == "scope":                      # SPEC-0890
+            mark = {LM.METER_KEY: True, LM.BUS_KEY: LM.runtime_dir()}
+            gates = [{**g, **mark} for g in gates]
         steps = GG.steps(gates)
         grouped = any(len(s) > 1 for s in steps)
         # SPEC-0714: what a parallel group shares; without Slurm no more than the machine has
@@ -1550,7 +1562,10 @@ def info(cfg) -> dict:
     # SPEC-0503: the executor this host's config names (`executor:<name>` only when known)
     executor = EX.configured(cfg)
     features = ["async", "persona", "update", SEL.FEATURE]
-    extra = {}
+    from . import local_memory as LM
+    extra = {"metering": LM.worker_metering(executor)}              # SPEC-0890
+    if extra["metering"] == "no_linger":
+        extra["user"] = LM.user_name()
     if executor in EX.known():
         features.append(f"executor:{executor}")
         # SPEC-0513: a job of this executor never ends on a lapsed lease (Slurm bounds it)

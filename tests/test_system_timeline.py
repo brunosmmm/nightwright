@@ -1081,3 +1081,36 @@ def test_the_cli_prints_a_usage_record_with_its_percent(cfg, capsys):
     CY._print(ST.report(cfg, since=at(0), until=at(60), now=at(60)))
     [line] = [x for x in capsys.readouterr().out.splitlines() if "usage level" in x]
     assert "claude" in line and "5-hour limit" in line and "42%" in line
+
+
+def test_worker_boxes_have_their_own_summaries(cfg, monkeypatch):
+    """SPEC-0890: `workers` in the report and the command; the runner's `machine` and `monitor`
+    stay about its own machine."""
+    now = dt.datetime.now().astimezone()
+
+    def row(minutes, **kw):
+        return {"schema": MH.SCHEMA, "at": (now - dt.timedelta(minutes=minutes)).isoformat(),
+                "span_s": 30, "n": 1, "mem_available_mb": 900, "agents": 0, "tests": 1,
+                "cpu_busy": 0.5, "cost_ms": 3.0, **kw}
+    empty = ST.report(cfg)
+    assert empty["workers"] == {}
+    MH.keep_rows(cfg, "box", [row(1, host="n1"), row(2, host="n2", mem_available_mb=50, tests=3),
+                              row(3 * 24 * 60, host="n1")])
+    MH.keep_rows(cfg, "other", [row(1, host="n3", span_s=0)])
+    MH.named_path(cfg, "n9").write_text(json.dumps(row(1, host="n9")) + "\n")  # a box's own file
+    got = ST.report(cfg)
+    assert (got["machine"], got["monitor"]) == (empty["machine"], empty["monitor"])
+    assert list(got["workers"]) == ["box", "other"]
+    box = got["workers"]["box"]
+    assert box["rows"] == 2 and box["machine"]["mem_available_mb"] == 50
+    assert box["machine"]["tests"] == 3 and box["monitor"]["share"] == pytest.approx(0.0001)
+    assert got["workers"]["other"]["monitor"]["share"] is None
+    cfg = {**cfg, "config_dir": cfg["data_dir"]}
+    out = run_cli(cfg, monkeypatch, ["system", "timeline"])
+    assert out.exit_code == 0, out.output
+    (line,) = [ln for ln in out.output.splitlines() if ln.startswith("worker box:")]
+    assert "2 samples" in line and "most tests 3" in line and "monitor 0.0100%" in line
+    out = run_cli(cfg, monkeypatch, ["system", "timeline", "--json"])
+    assert json.loads(out.output)["workers"]["box"]["rows"] == 2
+    (counted,) = [r for r in DU.usage(cfg)["sources"] if r["id"] == "system-timeline"]
+    assert counted["files"] >= 4        # box, other, n9 and the timeline's own

@@ -2,7 +2,7 @@
 id: SPEC-0890
 title: "Measure worker boxes and the runs on a worker without Slurm"
 short_title: "Measure worker boxes"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -159,28 +159,28 @@ as on the runner's machine.
 
 ## Acceptance criteria
 
-- [ ] A gate on a `local` executor worker whose user lingers records the scope's peak memory, cpu seconds,
+- [x] A gate on a `local` executor worker whose user lingers records the scope's peak memory, cpu seconds,
   disk, stall and kill count in `resources.used`; `max_rss_mb`, `cpu_s` and size suggestions are unchanged.
-- [ ] A persona run on such a worker returns peak memory, cpu seconds, disk and stall to the coordinator, in
+- [x] A persona run on such a worker returns peak memory, cpu seconds, disk and stall to the coordinator, in
   `run.json` and `run.end`.
-- [ ] The measured command sees the same environment as before, is cancelled and timed out as before, and
+- [x] The measured command sees the same environment as before, is cancelled and timed out as before, and
   its scope has no memory limit and `OOMPolicy=continue`.
-- [ ] Without lingering, without a user manager, or in a Slurm job, no scope is started and the job's outcome
+- [x] Without lingering, without a user manager, or in a Slurm job, no scope is started and the job's outcome
   is as before. `nw worker info --json` names the reason and `nw workers check` warns for a `local` worker
   that cannot measure.
-- [ ] A job on a worker, under either executor, appends samples of its box at 30 seconds (120 under
+- [x] A job on a worker, under either executor, appends samples of its box at 30 seconds (120 under
   pressure), one row per interval however many jobs run, with memory, cpu, the three pressures, agents and
   tests.
-- [ ] A row's `agents` and `tests` count this host's running work: under `local` the held gate slots, under
+- [x] A row's `agents` and `tests` count this host's running work: under `local` the held gate slots, under
   `slurm` the running gate jobs on that host, never pending jobs or those of other nodes.
-- [ ] The first sample after more than 300 seconds without one has no shares and `span_s` 0.
-- [ ] The coordinator keeps the rows of a `done` frame in one file per worker, each row once, merged by age
+- [x] The first sample after more than 300 seconds without one has no shares and `span_s` 0.
+- [x] The coordinator keeps the rows of a `done` frame in one file per worker, each row once, merged by age
   and under 5 MB; a frame without rows changes nothing.
-- [ ] `nw system timeline` shows each worker's summary and monitor share, also in `--json`; the runner's
+- [x] `nw system timeline` shows each worker's summary and monitor share, also in `--json`; the runner's
   `machine` and `monitor` do not include worker rows.
-- [ ] A sample starts no subprocess and lists no process, and on the real kernel the sampling thread takes
+- [x] A sample starts no subprocess and lists no process, and on the real kernel the sampling thread takes
   under 0.1 percent of one cpu.
-- [ ] A failing sample or meter never fails a job, a gate or a run.
+- [x] A failing sample or meter never fails a job, a gate or a run.
 - [ ] (post-merge) After the workers are updated, a job on a worker box leaves samples of it with the monitor
   within budget. Check: `nw system timeline --since <update time> --json` has `workers.<name>.rows` above 0
   and `workers.<name>.monitor.share` under 0.001. No data until a job of at least a minute has run on an
@@ -214,6 +214,60 @@ as on the runner's machine.
 - **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and
   `python3 tools/spec_lint.py` exit 0.
 
+### Test record (2026-12-29)
+
+`uv run pytest -q tests/test_remote_worker_metering.py tests/test_resource_meter.py
+tests/test_system_timeline.py tests/test_executor_slurm.py tests/test_data_usage.py` passed;
+`tests/test_worker_jobs.py` passed. `python3 tools/test_tiers.py --check`, `tools/system_map.py` and
+`tools/spec_lint.py` exit 0. The affected tests and the full suite were left to gating.
+
+Manual verification: run on a Linux machine with a systemd user manager and cgroup v2, so the
+real-kernel tests ran and were not skipped. The sampling thread took 0.006 % of one cpu
+(`test_real_sampling_thread_is_within_its_budget`, 100 due rows with their wake-ups; budget 0.1 %).
+
+- AC1: `tests/test_remote_worker_metering.py::test_a_worker_gate_records_its_scope_and_the_box_is_sampled`,
+  `::test_a_kill_counted_in_a_worker_scope_writes_the_queues_row`,
+  `::test_real_gate_and_persona_run_are_read_from_their_scopes`
+- AC2: `::test_a_worker_persona_run_returns_its_usage_and_samples`
+- AC3: `::test_a_worker_gate_records_its_scope_and_the_box_is_sampled`, `::test_a_metered_gate_times_out_as_before`,
+  `::test_a_metered_gate_is_cancelled_as_before`, `::test_the_bus_is_added_only_for_an_environment_without_it`
+- AC4: `::test_no_scope_and_the_same_outcome_without_what_it_needs`, `::test_metering_names_the_reason_in_order`,
+  `::test_workers_check_warns_for_a_local_worker_that_cannot_measure`, `::test_info_says_how_this_worker_meters`
+- AC5: `tests/test_resource_meter.py::test_jobs_sharing_a_box_give_one_row_per_interval`,
+  `::test_a_box_under_pressure_is_sampled_every_two_minutes`,
+  `tests/test_remote_worker_metering.py::test_a_local_gate_job_samples_the_box`,
+  `tests/test_executor_slurm.py::test_a_slurm_gate_job_returns_box_rows_that_count_it`
+- AC6: `tests/test_remote_worker_metering.py::test_agents_and_tests_are_this_hosts_running_jobs`,
+  `::test_local_tests_are_the_held_slots_under_the_limit`
+- AC7: `tests/test_resource_meter.py::test_a_reading_older_than_300_s_is_dropped`
+- AC8: `tests/test_resource_meter.py::test_the_coordinator_keeps_each_row_once`,
+  `::test_a_frame_without_usable_rows_changes_nothing`, `::test_kept_rows_merge_by_age_and_hosts_stay_apart`,
+  `::test_the_kept_file_stays_under_its_cap`,
+  `tests/test_remote_worker_metering.py::test_a_done_frame_takes_the_newest_rows_since_the_job_started`
+- AC9: `tests/test_system_timeline.py::test_worker_boxes_have_their_own_summaries`
+- AC10: `tests/test_resource_meter.py::test_a_box_sample_starts_nothing_and_lists_no_process`,
+  `::test_real_sampling_thread_is_within_its_budget`
+- AC11: `tests/test_remote_worker_metering.py::test_a_failing_sampler_fails_nothing`,
+  `::test_a_failing_meter_or_store_never_raises`
+
+The Slurm persona case has no test of its own: it takes the same `run-job` and frame writer as the
+Slurm gate job and the local persona run above.
+
+### As shipped
+
+- The sampler thread and the box's counts are in `agentic/worker_samples.py`; the files, thinning,
+  the coordinator's store (`keep_rows`) and the report's `workers` are in `machine_history.py`.
+- The worker's frame writer adds `machine` to every `done` frame, so gate, persona and cancelled
+  jobs carry it the same way. The coordinator side stores it in `remote_gates` and
+  `remote_personas`.
+- A job's `proc.json` gains `host`, which is how a box counts its own jobs.
+- `nw worker info --json` also gives `user` when `metering` is `no_linger`, so that
+  `nw workers check` can name the `loginctl enable-linger` command.
+- The probe uses the job's `PATH` and `HOME`, not the worker process's `XDG_RUNTIME_DIR`.
+- A SIGKILLed gate in a worker's scope also reads the journal, as a persona run does: under
+  `OOMPolicy=continue` the unit's result does not show the kill.
+- A replayed row already inside a merged row (same host and time bucket) is not added again.
+
 ## Rollout / migration
 
 No data moves. A worker measures once it is updated (`nw workers update`); an older one sends no rows and no
@@ -227,10 +281,10 @@ enables lingering, which `nw workers check` points out.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

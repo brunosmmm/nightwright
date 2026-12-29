@@ -33,6 +33,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import gitops
+from . import machine_history as MH
 from . import remote_jobs as RJ
 from . import runner as R
 from . import runproc as RP
@@ -160,6 +161,11 @@ def run_job(cfg, h: dict, job: Path, frames, cancel: threading.Event) -> None:
         # SPEC-0389: an infrastructure failure, not a persona verdict (no $ estimate charged)
         raise FileNotFoundError(2, "claude not found on PATH or in the standard install dirs",
                                 "claude")
+    from . import executors as EX
+    from . import local_memory as LM
+    if isinstance(runner, R.ClaudeRunner) \
+            and LM.worker_metering(EX.for_job(cfg, job).name) == "scope":     # SPEC-0890
+        runner.worker_bus = LM.runtime_dir()
     frames.emit("started", slot_wait_s=0.0)
     started_at, t0 = store.now_iso(), time.monotonic()
     box: dict = {}
@@ -921,6 +927,7 @@ def _finish(rr: R.RemoteRunner, req, hooks, rec: dict, frame: dict):
     if hooks is not None and not hooks.enter_collect():
         RJ.update(cfg, job_id, state="detached")
         return R.DETACHED
+    MH.keep_rows(cfg, rr.worker["name"], frame.get("machine"))      # SPEC-0890
     run_dir = Path(req.run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     for name, data in (frame.get("files") or {}).items():

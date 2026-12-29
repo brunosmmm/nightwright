@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -1037,6 +1038,8 @@ def run_job(cfg, job: Path, proc: dict) -> int:
                      daemon=True).start()
     threading.Thread(target=_watch, args=(job, cancel, stop, ex.lease_cancels),
                      daemon=True).start()
+    from . import worker_samples as WS      # SPEC-0890: samples of this box while the job runs
+    frames.sampler = WS.start(cfg, ex.name, h.get("payload") or {})
     stage, state, extra = "checkout", "error", {}
     G.set_spawn_hook(_gate_recorder(job, proc))     # SPEC-0831: before any gate can start
     try:
@@ -1068,6 +1071,8 @@ def run_job(cfg, job: Path, proc: dict) -> int:
                  **W.error_detail(cfg, e, job)}
     finally:
         G.set_spawn_hook(None)
+        if frames.sampler is not None:
+            frames.sampler.stop()
     if outside.is_set():
         return _await_slurm_end(stop)
     if extra:
@@ -1184,7 +1189,8 @@ def main(argv=None) -> int:
     me = os.getpid()
     proc = {"pid": me, "pgid": os.getpgid(0), "start_ticks": runproc.start_ticks(me),
             "started_ts": time.time(), "started_mono": time.monotonic(), "boot": _boot(),
-            "started_at": now_iso(), "gates": [], "attempt": attempt}
+            "started_at": now_iso(), "gates": [], "attempt": attempt,
+            "host": socket.gethostname()}       # SPEC-0890: whose job this box counts
     old = runproc.read_json(job / "proc.json")
     if attempt > 1 and old is not None and (old.get("attempt") or 1) < attempt:
         # an earlier attempt's claim: we hold `job.lock`, which that process held until it

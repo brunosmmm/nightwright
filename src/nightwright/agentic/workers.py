@@ -919,6 +919,11 @@ def _check(cfg, w: dict, out: dict) -> bool:
     if not (isinstance(feats, list) and "async" in feats):
         out["warnings"].append("info lacks the `async` feature: this worker gets no gates; "
                                "upgrade nightwright on the worker")
+    metering = info.get("metering")     # SPEC-0890: an older worker says nothing
+    if info.get("executor") == "local" and metering in ("no_linger", "no_user_manager"):
+        fix = (f"; on the worker run `loginctl enable-linger {info.get('user') or '<user>'}`"
+               if metering == "no_linger" else "")
+        out["warnings"].append(f"gates and persona runs there are not measured ({metering}){fix}")
     if not identity_ok(w.get("identity")):
         return False
     err, unbound = _forced_probe(w)        # even after another error: say which key ran it

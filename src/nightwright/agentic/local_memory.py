@@ -5,20 +5,26 @@ with `MemoryMax` and `MemorySwapMax`, so a runaway process is killed by its own 
 filling RAM and swap. `systemd-run --scope` moves itself into the scope and then execs the command:
 pid, session, process group, environment and rusage are those of a plain start. Without a usable
 systemd user manager (`usable`) the command starts plainly, without a limit. Worker jobs never get
-one here: Slurm limits them."""
+one here: Slurm limits them. SPEC-0890: a worker without Slurm whose user lingers gets a scope
+without a limit, to be measured in (`worker_metering`)."""
 from __future__ import annotations
 
 import os
+import pwd
 import re
 import shutil
 import subprocess
 import threading
 import time
 import uuid
+from pathlib import Path
 
 KEY = "_memory_limit"               # on a gate dict: `{ram_mb, swap_mb}`, set by `limited`
 METER_KEY = "_meter"                # SPEC-0884: on a gate dict of this machine, to measure it
 OFF_ENV = "NW_LOCAL_MEMORY_OFF"     # tests: no scope whatever the config says
+BUS_KEY = "_runtime_dir"            # SPEC-0890: on a metered gate dict of a worker job
+LINGER_DIR = "/var/lib/systemd/linger"
+RUNTIME_ROOT = "/run/user"
 DEFAULT_SHARE = 0.5
 SWAP_SHARE = 0.25                   # of the RAM limit, on top of it
 MIN_MB = 64
@@ -80,6 +86,43 @@ def limited(gate: dict, cfg) -> dict:
     return {**gate, METER_KEY: True} if metered() else gate
 
 
+def runtime_dir() -> str:
+    """Where this user's systemd manager is reached from."""
+    return f"{RUNTIME_ROOT}/{os.getuid()}"
+
+
+def bus_env(env, bus: str | None):
+    """`env` with `XDG_RUNTIME_DIR` set to `bus` where it lacks it (SPEC-0890)."""
+    return {**env, "XDG_RUNTIME_DIR": bus} if bus and "XDG_RUNTIME_DIR" not in env else env
+
+
+def user_name() -> str | None:
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except (KeyError, OSError):
+        return None
+
+
+def worker_metering(executor: str) -> str:
+    """SPEC-0890: whether a job of this worker can meter its runs, and why not: `slurm`, `off`,
+    `no_linger`, `no_user_manager` or `scope`, checked in that order. Without lingering the user
+    manager stops with the SSH session and would take a running scope with it. Never raises."""
+    if executor == "slurm" or os.environ.get("SLURM_JOB_ID"):
+        return "slurm"
+    if os.environ.get(OFF_ENV):
+        return "off"
+    try:
+        user = user_name()
+        if not user or not (Path(LINGER_DIR) / user).exists():
+            return "no_linger"
+        bus = runtime_dir()
+        # the job's commands see PATH and HOME of this process, not its `XDG_RUNTIME_DIR`
+        own = {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}
+        return "scope" if Path(bus).is_dir() and usable(bus_env(own, bus)) else "no_user_manager"
+    except Exception:                               # noqa: BLE001 — never fails a job
+        return "no_user_manager"
+
+
 def describe(lim: dict) -> str:
     return (f"{lim['ram_mb'] / 1024:.1f} GB of RAM plus {lim['swap_mb'] / 1024:.1f} GB of swap, "
             f"{SETTING}")
@@ -124,18 +167,24 @@ def usable(env=None) -> bool:
         return ok
 
 
-def wrap(command: list, lim: dict | None, env, *, policy: str,
-         meter: bool = False) -> tuple[list, str | None]:
+def wrap(command: list, lim: dict | None, env, *, policy: str, meter: bool = False,
+         runtime_dir: str | None = None) -> tuple[list, str | None]:
     """`(argv, scope unit)` that runs `command` under `lim`; `(command, None)` when there is no
     limit (and nothing to `meter`, SPEC-0884) or no scope can be had. `policy` is what an OOM kill does to the rest of the scope:
-    `kill` ends all of it, `continue` leaves it running."""
-    if not (lim or meter) or not usable(env):
+    `kill` ends all of it, `continue` leaves it running. `runtime_dir` (SPEC-0890, a worker): the
+    user bus of an `env` that may lack `XDG_RUNTIME_DIR`. The caller then starts the returned
+    argv with `bus_env(env, runtime_dir)`, and the command is started without the variable."""
+    bus = bus_env(env, runtime_dir) if runtime_dir else env
+    if not (lim or meter) or not usable(bus):
         return command, None
+    if bus is not env:
+        command = [_binary("env") or "/usr/bin/env", "-u", "XDG_RUNTIME_DIR", *command]
     unit = f"nw-local-{uuid.uuid4().hex[:12]}.scope"
     return _argv(_binary("systemd-run"), lim, policy, unit, command), unit
 
 
-def oom_error(unit: str, lim: dict | None, *, wait_s: float = RESULT_WAIT_S) -> str | None:
+def oom_error(unit: str, lim: dict | None, *, wait_s: float = RESULT_WAIT_S,
+              env=None) -> str | None:
     """Why the OOM killer ended scope `unit`, or None when it did not. For a scope whose command
     was SIGKILLed. A failed scope stays loaded with its result until it is reset, done here."""
     systemctl = _binary("systemctl")
@@ -144,7 +193,7 @@ def oom_error(unit: str, lim: dict | None, *, wait_s: float = RESULT_WAIT_S) -> 
 
     def ctl(*args):
         return subprocess.run([systemctl, "--user", *args], stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=PROBE_TIMEOUT_S)
+                              capture_output=True, text=True, timeout=PROBE_TIMEOUT_S, env=env)
     end = time.monotonic() + wait_s
     try:
         while True:                 # systemd may learn of the kill just after we reaped the command
@@ -169,7 +218,8 @@ def oom_error(unit: str, lim: dict | None, *, wait_s: float = RESULT_WAIT_S) -> 
     return f"out of memory: killed at the local memory limit ({describe(lim)})"
 
 
-def oom_logged(unit: str, lim: dict | None, *, wait_s: float = LOG_WAIT_S) -> str | None:
+def oom_logged(unit: str, lim: dict | None, *, wait_s: float = LOG_WAIT_S,
+               env=None) -> str | None:
     """SPEC-0884: what systemd logged about scope `unit`, or None without an OOM kill. Under
     `OOMPolicy=continue` the unit's result stays clean and an emptied scope is gone, so
     `oom_error` cannot see the kill; this line is what is left of it."""
@@ -182,7 +232,7 @@ def oom_logged(unit: str, lim: dict | None, *, wait_s: float = LOG_WAIT_S) -> st
             out = subprocess.run(
                 [journalctl, "--quiet", "--no-pager", "--output=cat", f"--user-unit={unit}"],
                 stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                timeout=PROBE_TIMEOUT_S).stdout
+                timeout=PROBE_TIMEOUT_S, env=env).stdout
         except (OSError, subprocess.SubprocessError):
             return None
         if "OOM killer" in out:

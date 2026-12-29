@@ -694,6 +694,7 @@ def report(cfg, *, since=None, until=None, now=None, scope=None) -> dict:
     machine, monitor = MH.summary(cfg, since=since, until=end)          # SPEC-0884
     return {"schema": REPORT_SCHEMA, "since": _iso(since), "until": _iso(end), "periods": periods,
             "machine": machine, "monitor": monitor,
+            "workers": MH.workers(cfg, since=since, until=end),         # SPEC-0890
             "causes": {c: _hours(s) for c, s in sorted(causes.items(), key=lambda x: -x[1])},
             "items": [{"campaign": c, "project": p, "cause": cause, "detail": detail,
                        "hours": _hours(s)}

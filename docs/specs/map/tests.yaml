@@ -4,6 +4,7 @@ uses:
   Test server: sends jobs
   Remote git: fetches through
   Resource meter: measures with
+  System timeline: records samples with
 owns:
   - src/nightwright/agentic/gates.py
   - src/nightwright/agentic/gate_*.py
