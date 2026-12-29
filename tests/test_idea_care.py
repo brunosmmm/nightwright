@@ -1,5 +1,6 @@
 """SPEC-0885: the open ideas are marked, flagged, closed on clear proof and recorded."""
 
+import datetime as dt
 import json
 
 import click
@@ -29,6 +30,7 @@ pytestmark = pytest.mark.fast
 
 QUOTE = "def the_built_behavior():"
 OLD = "[2020-01-01 Wed 00:00]"
+OLD_MARK = "2020-01-01T00:00:00+00:00"
 
 
 @pytest.fixture(autouse=True)
@@ -85,7 +87,7 @@ def view_ids(cfg, key):
     return [row["idea"] for row in IC.view(cfg)[key]]
 
 
-def checked(cfg, repo, iid, verdict="already_built", **change):
+def checked(cfg, repo, iid, verdict="already_built", at=None, **change):
     """A stored check of `iid`, reported as `suggest.check` does."""
     base = C.base_for(cfg, PROJECT)
     cand = IC._candidate(cfg, iid, task(cfg, iid), PROJECT, S.spec_index(cfg))
@@ -93,6 +95,8 @@ def checked(cfg, repo, iid, verdict="already_built", **change):
     raw.update(all_parts=True, code=[{"path": "src/pkg/thing.py", "line": 2, "text": QUOTE}])
     raw.update(change)
     stored = C.judge({k: v for k, v in raw.items() if v is not None}, base, cand["spec_id"])
+    if at:
+        stored["at"] = at
     IC.note_check(cfg, cand, stored, base, run="run-1", model="sonnet")
     return cand
 
@@ -170,9 +174,10 @@ def test_generated_ideas_closed_by_rule(tmp_path):
     unticked = leftover("bbb", "- [x] one\n- [ ] two")
     overflow = leftover("ccc", "- [x] one\n- +3 more findings not listed (see it)")
     empty = leftover("ddd", "nothing listed")
+    partly = leftover("eee", "- [X] a\n- [-] b")
     IC.run_rules(cfg)
     assert [is_open(cfg, i) for i in (passed, check_failed, ticked)] == [False] * 3
-    assert all(is_open(cfg, i) for i in (failed, pending, handled, unticked, overflow, empty))
+    assert all(is_open(cfg, i) for i in (failed, pending, handled, unticked, overflow, empty, partly))
     assert task(cfg, ticked).state == "DROPPED"
     assert prop(cfg, ticked, "CLOSE_REASON").startswith("Closed by nw on ")
     assert prop(cfg, ticked, "NW_CLOSED").split(" | ")[1] == "rule leftovers-settled"
@@ -185,14 +190,22 @@ def test_generated_ideas_closed_by_rule(tmp_path):
     assert not is_open(cfg, unticked)
 
 
-@pytest.mark.parametrize("case", ["auto_close", "live", "question", "kept"])
-def test_rule_close_held_back(tmp_path, case):
+@pytest.mark.parametrize("case", ["auto_close", "live", "live-spec", "question", "question-spec",
+                                  "kept"])
+def test_rule_close_held_back(tmp_path, monkeypatch, case):
+    from nightwright.agentic import escalations as ESC
     _repo, cfg = env(tmp_path)
     iid = idea(cfg, "done", origin=IO.review_leftover("aaa"), summary="- [x] one")
     if case == "auto_close":
         cfg["agentic"]["idea_care"] = {"auto_close": False}
     elif case == "live":
         live_campaign(cfg, iid)
+    elif case in ("live-spec", "question-spec"):
+        OW.set_property(cfg, task(cfg, iid), "SPEC", "SPEC-0009")
+        if case == "live-spec":
+            live_campaign(cfg, spec_id="SPEC-0009")
+        else:
+            monkeypatch.setattr(ESC, "list_all", lambda *a, **k: [{"spec_id": "SPEC-0009"}])
     elif case == "question":
         EX.add_question(cfg, iid, "which?")
     else:
@@ -204,11 +217,11 @@ def test_rule_close_held_back(tmp_path, case):
                                                        == "leftovers-settled")
 
 
-def live_campaign(cfg, iid):
+def live_campaign(cfg, iid=None, **state):
     folder = store.campaigns_dir(cfg) / "live"
     folder.mkdir(parents=True)
     folder.joinpath("state.json").write_text(json.dumps(
-        {"id": "live", "state": "QUEUED", "idea": {"id": iid}}))
+        {"id": "live", "state": "QUEUED", "idea": {"id": iid}, **state}))
 
 
 def test_duplicate_and_spec_done_flags(tmp_path):
@@ -378,7 +391,7 @@ def test_accepted_spec_candidate_and_group_check_never_close(tmp_path):
     ids = [idea(cfg, f"m{n}", origin=IO.review_leftover(f"t{n}"), summary="- [ ] x")
            for n in range(3)]
     with IC._edit(cfg) as doc:
-        doc["marks"].update({i: {"at": "1", "causes": []} for i in ids})
+        doc["marks"].update({i: {"at": OLD_MARK, "causes": []} for i in ids})
     group = {"members": [{"id": i, "heading": task(cfg, i).heading,
                           "summary": EX.idea_summary_text(cfg, task(cfg, i))} for i in ids]}
     rows = [{"id": i, **proof, "verdict": v}
@@ -408,6 +421,8 @@ def test_candidate_order_limit_and_freshness(tmp_path):
     stale = idea(cfg, "stale")
     stale_older = idea(cfg, "stale, checked longer ago")
     fresh = idea(cfg, "fresh")
+    covered = idea(cfg, "checked since its mark")
+    lapsed = idea(cfg, "checked since its mark, then changed")
     idea(cfg, "a check idea", origin=IO.postmerge_check("c1", "AC1"))
     live_campaign(cfg, idea(cfg, "live"))
     base = C.base_for(cfg, PROJECT)
@@ -419,15 +434,18 @@ def test_candidate_order_limit_and_freshness(tmp_path):
 
     checks = {stale: entry(stale, text="old", at="2026-01-05"), fresh: entry(fresh),
               stale_older: entry(stale_older, text="old", at="2026-01-03"),
-              marked_new: entry(marked_new), marked_old: entry(marked_old)}
+              marked_new: entry(marked_new), marked_old: entry(marked_old),
+              covered: entry(covered), lapsed: entry(lapsed, text="old", at="2026-01-06")}
     with IC._edit(cfg) as doc:
-        doc["marks"] = {marked_new: {"at": "2"}, marked_old: {"at": "1"}}
+        doc["marks"] = {i: {"at": f"2026-{day}T00:00:00+00:00"} for i, day in (
+            (marked_new, "02-02"), (marked_old, "02-01"), (covered, "01-01"), (lapsed, "01-01"))}
     order = []
     while picked := IC.next_candidate(cfg, [], checks, now()):
         iid = picked[0]["idea_id"]
         order.append(iid)
         checks[iid] = {"failed": now().date().isoformat()}          # not retried the same day
-    assert order == [marked_old, marked_new, unchecked_older, unchecked, stale_older, stale]
+    assert order == [lapsed, marked_old, marked_new, unchecked_older, unchecked, stale_older,
+                     stale]
     cfg["agentic"]["idea_care"] = {"daily_checks": 1}
     assert IC.next_candidate(cfg, [], {}, now())
     IC.count_check(cfg, now().date().isoformat())
@@ -961,3 +979,93 @@ def test_one_ideas_failure_costs_no_other_and_is_tried_again(tmp_path, monkeypat
     assert log(cfg, bad).count("flagged duplicate.") == 1
     assert log(cfg, good).count("flagged duplicate.") == 1
     assert IC.load(cfg)["bases"][PROJECT] == C.base_for(cfg, PROJECT).sha
+
+
+def care_checks(cfg):
+    """Every check care asks for, one after another, against suggest's candidates and cache."""
+    done, settings = [], S.settings_for(cfg)[0]
+    while picked := IC.next_candidate(cfg, S.candidates(cfg, settings, now()),
+                                      S.load(cfg)["checks"], now()):
+        cand, base, kind = picked
+        done.append(cand["idea_id"])
+        assert len(done) < 5, done
+        S.check(cfg, settings, kind, cand, base, now())
+    return done
+
+
+@pytest.mark.parametrize("source", ["none", "another"])
+def test_each_idea_linked_to_a_spec_it_did_not_source_is_checked_once(tmp_path, source):
+    built = answer("already_built", built_by=["SPEC-0003"])
+    built["verdict"].update(all_parts=True,
+                            code=[{"path": "src/pkg/thing.py", "line": 2, "text": QUOTE}])
+    repo, cfg = env(tmp_path, [built] * 3)
+    no_accepted_spec(repo)
+    spec(repo, "0003", status="done")
+    owner = idea(cfg, "the owner") if source == "another" else None
+    spec(repo, "0009", extra=f"source_idea: {owner}\n" if owner else "")
+    linked = [idea(cfg, name, state="SPECCED") for name in ("b", "c")]
+    for iid in linked:
+        OW.set_property(cfg, task(cfg, iid), "SPEC", "SPEC-0009")
+    with IC._edit(cfg) as doc:
+        doc["marks"] = {i: {"at": OLD_MARK, "causes": []} for i in linked}
+    done = care_checks(cfg)
+    assert done[:2] == linked and done[2:] == ([owner] if owner else [])
+    assert IC.load(cfg)["marks"] == {}
+    for iid in done:
+        assert log(cfg, iid).count("checked on") == 1
+        assert is_open(cfg, iid) and iid in IC.load(cfg)["offers"]  # a proof, and still open
+    # suggest has left only a spec that no idea is the source of: no idea is asked about again
+    again = S.check_next(cfg)
+    assert (again and again["candidate"]) == (None if owner else "SPEC-0009")
+    assert S.check_next(cfg) is None
+    assert all(log(cfg, i).count("checked on") == 1 for i in done)
+
+
+def test_a_mark_added_during_a_check_stays(tmp_path):
+    repo, cfg = env(tmp_path)
+    iid = idea(cfg, "x")
+    started = (now() - dt.timedelta(minutes=5)).isoformat(timespec="seconds")
+    later = (now() + dt.timedelta(minutes=5)).isoformat(timespec="seconds")
+
+    def mark(*causes):
+        IC._mark(cfg, iid, task(cfg, iid), list(causes), "abc")
+
+    def check(at):
+        checked(cfg, repo, iid, "still_wanted", at=at)
+        return iid in IC.load(cfg)["marks"]
+
+    mark("SPEC-0003")
+    assert check(started) and not check(later)
+    with IC._edit(cfg) as doc:
+        doc["marks"][iid] = {"at": OLD_MARK, "causes": ["SPEC-0003"]}
+    mark("SPEC-0004")                                               # a later cause, during a check
+    assert check(started)
+    with IC._edit(cfg) as doc:
+        doc["marks"][iid] = {"at": OLD_MARK, "causes": ["SPEC-0004"]}
+    mark("SPEC-0004")                                               # nothing new
+    assert not check(started)
+
+
+def test_a_check_idea_is_flagged_spec_done_but_never_marked(tmp_path):
+    repo, cfg = env(tmp_path)
+    idea(cfg, "there before")
+    IC.run_rules(cfg)                                               # the first pass marks nothing
+    spec(repo, "0003", status="done")
+    checks_it = idea(cfg, "check", origin=IO.postmerge_check("c1", "AC1"))
+    plain = idea(cfg, "plain")
+    for iid in (checks_it, plain):
+        OW.set_property(cfg, task(cfg, iid), "SPEC", "SPEC-0003")
+    IC.run_rules(cfg)
+    doc = IC.load(cfg)
+    assert [doc["flags"][i]["spec-done"] for i in (checks_it, plain)] == ["SPEC-0003"] * 2
+    assert list(doc["marks"]) == [plain]
+
+
+def test_only_a_settled_idea_is_read_again(tmp_path, monkeypatch):
+    _repo, cfg = env(tmp_path)
+    idea(cfg, "open one", origin=IO.review_leftover("a"), summary="- [ ] x")
+    settled = idea(cfg, "settled", origin=IO.review_leftover("b"), summary="- [x] x")
+    real, read = IC._find_open, []
+    monkeypatch.setattr(IC, "_find_open", lambda c, i: read.append(i) or real(c, i))
+    IC.run_rules(cfg)
+    assert read == [settled] and not is_open(cfg, settled)

@@ -39,7 +39,7 @@ EVERY_S = 60
 BY_NW = "nw, not a person:"
 BY_WORD = "nw, at a person's word:"
 CHECK_CLASSES = (IO.POSTMERGE_CHECK, IO.CHECK_FAILED)
-_TICK_RE = re.compile(r"^\s*- \[([ Xx])\] ")
+_TICK_RE = re.compile(r"^\s*- \[([ Xx-])\] ")
 _ENTRY_RE = re.compile(r"(?m)^(?=\*{3,} )")
 _CLOSED_BY_RE = re.compile(r"^Closed by nw on \d{4}-\d{2}-\d{2}: ")
 
@@ -443,9 +443,21 @@ def _mark(cfg, iid: str, task, causes: list, sha: str) -> None:
                pin=(task.file, task.heading),
                reason=f"newly done work touches what this idea names: {', '.join(causes)}")
     with _edit(cfg) as doc:
-        mark = doc["marks"].setdefault(
-            iid, {"at": dt.datetime.now().astimezone().isoformat(), "causes": []})
-        mark["causes"] += [c for c in causes if c not in mark["causes"]]
+        stamp = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+        mark = doc["marks"].setdefault(iid, {"at": stamp, "causes": []})
+        new = [c for c in causes if c not in mark["causes"]]
+        if new:
+            mark["causes"] += new
+            mark["last"] = stamp
+
+
+def _when(text: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(text).astimezone()
+
+
+def _newer(mark: dict, at: str) -> bool:
+    """Whether `mark` got its newest cause after `at`, when a check was made."""
+    return _when(mark.get("last") or mark["at"]) > _when(at)
 
 
 def _settled(cfg, base: C.Base, iid: str, task) -> tuple | None:
@@ -480,7 +492,7 @@ def _settled(cfg, base: C.Base, iid: str, task) -> tuple | None:
     if origin.cls == IO.REVIEW_LEFTOVER:
         lines = EX.idea_summary_text(cfg, task).splitlines()
         ticks = [m.group(1) for m in map(_TICK_RE.match, lines) if m]
-        if ticks and " " not in ticks and not any(
+        if ticks and all(t in "Xx" for t in ticks) and not any(
                 FU._OVERFLOW_RE.match(line.strip()) for line in lines):
             return ("leftovers-settled", "drop", "every review finding it lists is ticked",
                     [f"{len(ticks)} findings ticked"])
@@ -538,7 +550,8 @@ def _flag_one(cfg, iid: str, task, kinds: dict, known: dict, sha: str, first: bo
                   else f"the spec work it asks for is done: {ref}")
         record(cfg, iid, f"flagged {kind}", by="rule flags", sha=sha, evidence=[ref],
                reason=reason, pin=(task.file, task.heading))
-        if kind == "spec-done" and not first:
+        if kind == "spec-done" and not first \
+                and IO.class_of(task.properties.get(IO.PROPERTY)) not in CHECK_CLASSES:
             _mark(cfg, iid, task, [ref], sha)
 
 
@@ -565,6 +578,11 @@ def _mark_named(cfg, iid: str, task, terms: list, sha: str) -> None:
         _mark(cfg, iid, task, causes, sha)
 
 
+def _look(cfg, base: C.Base, iid: str, task, settled: list) -> None:
+    if _settled(cfg, base, iid, task) is not None:
+        settled.append(iid)
+
+
 def _close_if_settled(cfg, settings: dict, base: C.Base, iid: str) -> None:
     task = _find_open(cfg, iid)
     if task is not None:
@@ -580,8 +598,12 @@ def _project_pass(cfg, settings: dict, base: C.Base, old: str | None, ideas: dic
     done = [_attempt(cfg, _mark_named, cfg, iid, task, terms, base.sha)
             for iid, task in ideas.items() if terms]
     done.append(_flag(cfg, ideas, specs, base.sha, old is None))
-    done += [_attempt(cfg, _close_if_settled, cfg, settings, base, iid)
-             for iid, task in ideas.items() if task.properties.get(IO.PROPERTY)]
+    # read once after the writes above; only a settled idea has them all read again
+    ORG.invalidate_tasks_cache()
+    settled: list = []
+    done += [_attempt(cfg, _look, cfg, base, _iid(t), t, settled)
+             for t in _open_ideas(cfg) if _iid(t) in ideas and t.properties.get(IO.PROPERTY)]
+    done += [_attempt(cfg, _close_if_settled, cfg, settings, base, iid) for iid in settled]
     return all(done)
 
 
@@ -658,11 +680,20 @@ def on_tick(cfg, pool) -> None:
 
 # ---- the agent pass (§5, §6) ------------------------------------------------------------------
 
-def _candidate(cfg, iid: str, task, project: str, specs: dict) -> dict:
-    """The candidate SPEC-0829 would check for this idea: same key and text."""
+def _accepted_specs(iid: str, task, specs: dict) -> tuple[list, list]:
+    """`(sourced, linked)`: the accepted specs written from the idea, its `:SPEC:` one first, and
+    the accepted spec its `:SPEC:` names."""
     linked = (task.properties.get("SPEC") or "").strip()
-    sid = linked if (specs.get(linked) or {}).get("status") == "accepted" else next(
-        (s for s, v in specs.items() if v["idea"] == iid and v["status"] == "accepted"), None)
+    accepted = {s for s, v in specs.items() if v["status"] == "accepted"}
+    sourced = sorted((s for s in accepted if specs[s]["idea"] == iid), key=lambda s: s != linked)
+    return sourced, [linked] if linked in accepted else []
+
+
+def _candidate(cfg, iid: str, task, project: str, specs: dict) -> dict:
+    """The candidate SPEC-0829 would check for this idea: same key and text. That of an accepted
+    spec only for the idea it was written from; any other idea has its own, so that the result and
+    the cache entry are its."""
+    sid = next(iter(_accepted_specs(iid, task, specs)[0]), None)
     return {"key": sid or iid, "spec_id": sid, "idea_id": iid, "project": project,
             "heading": task.heading,
             "title": str(specs[sid]["fm"].get("title") or "") if sid else task.heading,
@@ -712,7 +743,7 @@ def next_candidate(cfg, cands: list, checks: dict, now: dt.datetime) -> tuple | 
         if iid in live_ideas or (task.properties.get("SPEC") or "").strip() in live_specs:
             continue
         cand = _candidate(cfg, iid, task, project, specs)
-        cand = {**by_key.get(cand["key"], cand), "heading": task.heading}
+        cand = by_key.get(cand["key"], cand)
         own = checks.get(cand["key"]) or {}
         if own.get("failed") == today:
             continue
@@ -720,17 +751,18 @@ def next_candidate(cfg, cands: list, checks: dict, now: dt.datetime) -> tuple | 
         found += [(c.get("at") or "", c, by_key.get(key)) for key, c in groups
                   if any(row["id"] == iid for row in c["members"])]
         mark = doc["marks"].get(iid)
-        if mark:
+        at, check, checked_as = max(found, key=lambda f: f[0]) if found else ("", None, None)
+        if mark and not (at and not _newer(mark, at)):
             rank = (0, mark["at"])
         elif not found:
             created = S._CREATED_RE.search(str(task.properties.get("CREATED") or ""))
             rank = (1, created.group(0) if created else "9999")
         else:
-            at, check, checked_as = max(found, key=lambda f: f[0])
             here = base_of(project)
             if here is None or (checked_as and S.fresh(check, checked_as, here[0])):
                 continue
-            rank = (2, at)
+            # a check newer than the mark covers it; no longer fresh, the mark still counts
+            rank = (0, mark["at"]) if mark else (2, at)
         rows.append((rank, iid, cand))
     for _rank, _id, cand in sorted(rows, key=lambda r: r[:2]):
         if here := base_of(cand["project"]):
@@ -767,13 +799,15 @@ def note_check(cfg, cand: dict, stored: dict, base: C.Base, *, run: str, model: 
         return
     for iid, row, heading, summary, closable in asked:
         try:
-            _apply(cfg, settings, iid, row, heading, summary, base, by, closable)
+            _apply(cfg, settings, iid, row, heading, summary, base, by, closable,
+                   stored.get("at"))
         except Exception as e:                  # noqa: BLE001 — one idea never costs the rest
             _failed(cfg, e)
 
 
 def _apply(cfg, settings: dict, iid: str, row: dict, heading, summary: str, base: C.Base,
-           by: str, closable: bool) -> None:
+           by: str, closable: bool, at: str | None) -> None:
+    from . import suggest as S
     with OW.org_write_lock(cfg):
         task = _find_open(cfg, iid)
         if task is None:
@@ -781,14 +815,14 @@ def _apply(cfg, settings: dict, iid: str, row: dict, heading, summary: str, base
         if (heading is not None and task.heading != heading) \
                 or EX.idea_summary_text(cfg, task) != summary:
             return                              # changed during the check: the mark stays
-        with _edit(cfg) as doc:
-            doc["marks"].pop(iid, None)
         verdict, code = row["verdict"], row.get("code") or []
         label = verdict.replace("_", " ")
         specs = [r for r in row.get("built_by") or [] if C._SPEC_ID_RE.fullmatch(r)]
         evidence = [*(row.get("built_by") or []), *(f"{c['path']}:{c['line']}" for c in code)]
         reason = row.get("evidence") or ""
         kept = is_kept(cfg, task)
+        # an idea with an accepted spec is never closed by itself, whatever it was checked as
+        closable = closable and not any(_accepted_specs(iid, task, S.spec_index(cfg)))
         if (closable and settings["auto_close"] and not kept
                 and verdict == "already_built" and row.get("all_parts") is True
                 and specs and _proof_holds(base, code)
@@ -805,6 +839,9 @@ def _apply(cfg, settings: dict, iid: str, row: dict, heading, summary: str, base
             offer = None if kept or verdict == "still_wanted" else {
                 "verdict": verdict, "evidence": reason, "text": _text_hash(task, summary)}
         with _edit(cfg) as doc:
+            mark = doc["marks"].get(iid)
+            if mark and not (at and _newer(mark, at)):  # one added during the check stays
+                doc["marks"].pop(iid, None)
             if offer:
                 doc["offers"][iid] = offer
             else:

@@ -397,11 +397,15 @@ parameters complete in the shell. All names below are in `tests/test_idea_care.p
 - AC1: `test_marks_from_a_newly_done_spec`, `test_two_open_ideas_with_one_id_do_not_stop_the_pass`,
   `test_an_id_a_closed_idea_carries_too_is_marked_and_offered_not_closed`,
   `test_one_ideas_failure_costs_no_other_and_is_tried_again`
-- AC2: `test_generated_ideas_closed_by_rule`, `test_no_line_leaves_a_check_idea_and_the_tick_is_throttled`
-- AC3: `test_duplicate_and_spec_done_flags`
+- AC2: `test_generated_ideas_closed_by_rule`, `test_no_line_leaves_a_check_idea_and_the_tick_is_throttled`,
+  `test_only_a_settled_idea_is_read_again`
+- AC3: `test_duplicate_and_spec_done_flags`, `test_a_check_idea_is_flagged_spec_done_but_never_marked`
 - AC4: `test_candidate_order_limit_and_freshness`, `test_suggest_runs_care_when_it_has_nothing`,
-  `test_suggest_goes_first_and_the_spend_limit_holds`, `test_proof_bounds_open_escalation_and_busy`
+  `test_suggest_goes_first_and_the_spend_limit_holds`, `test_proof_bounds_open_escalation_and_busy`,
+  `test_each_idea_linked_to_a_spec_it_did_not_source_is_checked_once`,
+  `test_a_mark_added_during_a_check_stays`
 - AC5: `test_group_entry_counts_for_its_members`,
+  `test_each_idea_linked_to_a_spec_it_did_not_source_is_checked_once`,
   `test_accepted_spec_candidate_and_group_check_never_close`
 - AC6: `test_clear_proof_closes`, `test_each_condition_holds_the_close`, `test_offers_are_dropped`,
   `test_proof_bounds_open_escalation_and_busy`
@@ -419,7 +423,7 @@ parameters complete in the shell. All names below are in `tests/test_idea_care.p
 - AC10: `test_list_undo_keep`, `test_reopened_by_another_route_is_never_closed_again`,
   `test_other_reopen_routes_keep_the_idea`
 - AC11: `test_close_records_who_decided`
-- AC12: `test_rule_close_held_back`, `test_each_condition_holds_the_close`,
+- AC12: `test_rule_close_held_back` (also the campaign or question found through the `:SPEC:`), `test_each_condition_holds_the_close`,
   `test_settings_store_and_tick`, `test_disabled_care_writes_nothing_from_a_check`
 
 ### As shipped (2026-12-29)
@@ -436,6 +440,14 @@ Built to Design, with these choices and differences:
 - `postmerge-settled` closes as `RESEARCHED` (like `postmerge-passed`), `leftovers-settled` as
   `DROPPED`.
 - A `deferred: IDEA-N` split remainder line names an idea too (§6.5).
+- §5 gives an idea with an accepted spec that spec's candidate. That holds for the idea the spec
+  was written from (`source_idea`). An idea that only links to it with `:SPEC:` is checked as
+  SPEC-0829 lists it, keyed by its own id, so its result, record and cache entry are its own. It is
+  still never closed by itself, and nor is any idea with an accepted spec, however it was checked.
+- A mark counts until a check made after its newest cause. A cause added while a check runs keeps
+  the mark, and a check newer than the mark is not repeated while it is fresh.
+- A partly ticked item (`- [-]`) keeps a review follow-up open. An idea of class `postmerge-check`
+  or `check-failed` is flagged `spec-done` but not marked.
 - Marks, flags, offers and checks are kept by id, so both passes leave alone two open ideas that
   carry the same `:ID:`. An open idea whose `:ID:` a closed idea also carries is marked, flagged
   and checked; a close goes by id, so it is offered instead.
