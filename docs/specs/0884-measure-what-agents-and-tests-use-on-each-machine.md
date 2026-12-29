@@ -80,12 +80,14 @@ One shape for persona runs and gates, `resources.used`:
 
 | key | meaning | kernel file of the cgroup |
 |---|---|---|
-| `max_rss_mb` | peak memory | `memory.peak` |
-| `cpu_s` | cpu seconds | `cpu.stat` `usage_usec` |
+| `max_rss_mb` | peak memory (persona runs, server gates; a local gate keeps `wait4`) | `memory.peak` |
+| `cpu_s` | cpu seconds (persona runs, server gates; a local gate keeps `wait4`) | `cpu.stat` `usage_usec` |
+| `scope_peak_mb` | peak memory of a local gate's scope | `memory.peak` |
+| `scope_cpu_s` | cpu seconds of a local gate's scope | `cpu.stat` `usage_usec` |
 | `disk_read_mb`, `disk_write_mb` | disk traffic | `io.stat` `rbytes`, `wbytes` |
 | `stall_s` `{cpu, memory, io}` | time stalled | `some total=` of `cpu.pressure`, `memory.pressure`, `io.pressure` |
 | `oom_kills` | processes killed for memory | `memory.events` `oom_kill` |
-| `wall_s`, `rss_scope` | as today; a local scope is `local_scope` | |
+| `wall_s`, `rss_scope` | as today; a persona run read from a local scope is `local_scope` | |
 | `monitor_cpu_ms` | cpu time the meter itself took (`time.thread_time`) | |
 
 A key whose file is missing or unreadable is absent, never zero. `io.stat` lines of stacked devices (a
@@ -102,17 +104,25 @@ command that ends before the first reading has no scope numbers.
 `MemoryMax` or `MemorySwapMax` (`local_memory.wrap(..., meter=True)`). Without a usable systemd user manager,
 or with `NW_LOCAL_MEMORY_OFF`, the command starts plainly and nothing is measured.
 
-**Persona runs.** The launcher writes into `launch.json` what to measure: the job cgroup's directory inside a
-Slurm job (`gate_cgroup.job_cgroup`), else the run's scope. The wrapper (`runproc.py`) reads it in its wait
+Only runs on the runner's own machine get a metered scope, marked where `local_memory.limited` and the
+launcher's local branch set the limit today. A worker or Slurm job never does, since a user scope would leave
+the job's cgroup. Such a scope keeps the same `OOMPolicy`. `oom_error` accepts no limit: its message then says
+the machine ran out and names no limit, it still resets the failed unit, and `resources.limit` is absent. For
+a gate without a limit the message goes into its tail and `resources.oom`, and `infra` is not set: the queue
+reads an `oom` gate without a limit as a worker's and would raise its memory request. The gate's outcome and
+the queue's next step stay as today.
+
+**Persona runs.** The launcher writes into `launch.json` that the run is to be measured, and inside a Slurm
+job the job cgroup's directory (`gate_cgroup.job_cgroup`). Otherwise the wrapper (`runproc.py`) keeps the unit
+name that `local_memory.wrap` returns and finds the scope's directory as above. The wrapper reads in its wait
 loop and writes `resources` into `exit.json`, so a runner restart loses nothing. `collect` carries it into
 `RunResult.resources` and `run.json`; a server's persona job returns it in its result, and the coordinator
 keeps it the same way. The `run.end` event gains `resources`, `project`, `backend` and `model` (it already has
 `persona`), and `nw campaign runs` / `run` show them. A run whose wrapper vanished has no usage.
 
-**Local gates.** `gates.run_gate` reads in its wait loop. `cpu_s` and `max_rss_mb` are the larger of the
-`wait4` and the scope value; the scope adds the other keys. Over retries, peak memory is the maximum and the
-rest add up. Readers that size requests treat `local_scope` as they treat `max_process`, so no suggestion
-changes.
+**Local gates.** `gates.run_gate` reads in its wait loop. `max_rss_mb`, `cpu_s` and `rss_scope` stay the
+`wait4` values, so no size suggestion changes. The scope adds `scope_peak_mb`, `scope_cpu_s`, `disk_read_mb`,
+`disk_write_mb`, `stall_s` and `oom_kills`. Over retries `scope_peak_mb` is the maximum and the rest add up.
 
 **Server gates.** `gate_cgroup.Meter` keeps SPEC-0514's `cpu_s`, `max_rss_mb` and `rss_scope` and adds the
 disk and stall differences between `begin` and `end` and the `oom_kills` difference, with the same readers.
@@ -146,13 +156,13 @@ and their maximum under `peak`. The file is capped at 5 MB, oldest rows first. I
 
 ### Memory kills
 
-When the queue records a persona run or a campaign gate result with `oom_kills` above 0 (or a gate with
-`infra: "oom"`), it writes one `oom_kill` row to `runner.jsonl`: campaign, project, machine, what
+When the queue records a persona run or a campaign gate result with `oom_kills` above 0 or with
+`resources.oom` set (or a gate with `infra: "oom"`), it writes one `oom_kill` row to `runner.jsonl`: campaign, project, machine, what
 (`persona NAME` or `gate NAME`), count and message.
 
 A local persona agent that is itself SIGKILLed, not by nw, may take its scope with it before a reading. The
-wrapper then asks `local_memory.oom_error` once; its text is kept as `resources.oom` and counts as at least
-one kill. This is one `systemctl` call for a killed run, not part of sampling. Gates already do this.
+wrapper then asks `local_memory.oom_error` once, with the run's limit or none; its text is kept as
+`resources.oom` and counts as at least one kill. This is one `systemctl` call for a killed run, not part of sampling. Gates already do this.
 
 ### In the timeline
 
@@ -163,7 +173,8 @@ one kill. This is one `systemctl` call for a killed run, not part of sampling. G
 
 - `machine`: `rows`, and a summary with the lowest available memory, the mean and peak of `cpu_busy` and each
   stall, and the most agents and tests at once.
-- `monitor`: `{cpu_s, span_s, share}` of the machine sampler, from `cost_ms` and `span_s`.
+- `monitor`: `{cpu_s, span_s, share}` of the machine sampler, from `cost_ms` and `span_s`. `share` is
+  `cpu_s / span_s`, a fraction of one cpu (0.001 is 0.1 percent).
 
 `nw system timeline` prints the summary and the monitor share; kills show among the periods. Periods and
 samples are read by every session, as in SPEC-0880.
@@ -191,12 +202,14 @@ samples are read by every session, as in SPEC-0880.
 - [ ] A persona run in a measured cgroup ends with peak memory, cpu seconds, disk read and written and stall
   time in `run.json` and `run.end`, with persona, project, backend and model. A missing kernel file leaves
   only its key out.
-- [ ] A local gate records the same keys in `resources.used`, over retries too, and size suggestions are
-  unchanged.
+- [ ] A local gate records the scope's peak memory, cpu seconds, disk and stall in `resources.used`, over
+  retries too; `max_rss_mb`, `cpu_s` and the size suggestions are unchanged.
 - [ ] A gate in a Slurm job keeps SPEC-0514's numbers and adds disk and stall from the same job cgroup; a
-  persona run on a server returns its usage to the coordinator.
+  persona run in a Slurm job on a server returns its usage to the coordinator.
 - [ ] With a real user manager, a local run is read from its own scope, with the limit and with
-  `local_memory_max: off`. Without one it runs as before and records no usage.
+  `local_memory_max: off`. Without one it runs as before and records no usage. A worker or Slurm job gets no
+  metered scope. A SIGKILLed gate or persona run in a scope without a limit ends without an error from the
+  meter, names no limit, and leaves no failed unit.
 - [ ] The runner appends a machine sample with memory, cpu, the three pressures, agents and tests, at 30
   seconds and at 120 under pressure; a run is read at 5 seconds and at 20 under pressure.
 - [ ] A sample or reading starts no subprocess and lists no process. On the real kernel, the sampler and four
@@ -208,9 +221,9 @@ samples are read by every session, as in SPEC-0880.
 - [ ] A failing meter or sample never fails a run, a gate or a tick.
 - [ ] The map holds the new part and record.
 - [ ] (post-merge) On the main machine, over a time with four agents running, the monitor stays under 0.1
-  percent of one cpu. Check: add `monitor.share` of `nw system timeline --since <start> --json` to the
-  `resources.used.monitor_cpu_ms` / `duration_s` of the four runs (`nw campaign show`, `nw campaign export
-  --stdout`); the sum is under 0.001. No data until four agents have run at once.
+  percent of one cpu. Check: add `monitor.share` of `nw system timeline --since <start> --json` to
+  `resources.used.monitor_cpu_ms` / 1000 / `duration_s` of each of the four runs (`nw campaign show`,
+  `nw campaign export --stdout`); the sum is under 0.001. No data until four agents have run at once.
 
 ## Test plan
 
@@ -218,7 +231,10 @@ samples are read by every session, as in SPEC-0880.
   - `tests/test_resource_meter.py` (new, `pytestmark = pytest.mark.fast`), with fake cgroup and `/proc`
     directories: each key and a missing file; stacked disks; the reading intervals and the pressure
     thresholds; the wrapper writing `resources` and its path to `run.json`, `run.end` and `nw campaign runs`;
-    a server persona result; local gate and retry merging; the job meter's new keys; the machine sample,
+    a server persona result; local gate and retry merging, with `max_rss_mb`, `cpu_s` and the `gate_stats`
+    suggestions unchanged by a larger scope value; a SIGKILLed gate and persona run in a scope without a limit
+    (no `infra`, no `resources.limit`, the unit reset); no scope for a gate or persona run on a worker or in a
+    Slurm job; the job meter's new keys; the machine sample,
     shares and reboot; thinning and the cap; the kill row, for a self-killed agent too; a raising meter; no
     subprocess and no directory listing of `/proc`. With a real user manager and cgroup v2 (skipped
     elsewhere): a scope read with and without a limit, and the live budget, which starts four scopes, times
@@ -241,7 +257,7 @@ updated (`nw workers update`); an older one sends none. Older run records have n
 
 ## Split remainders
 
-- Measuring on worker boxes beyond their jobs — machine samples of each worker box, and usage of gates on a worker that runs without Slurm; this spec samples only the runner's machine and measures server work only through its Slurm job. (needs: this)
+- Measuring on worker boxes beyond their jobs — machine samples of each worker box, and usage of gates and persona runs on a worker that runs without Slurm; this spec samples only the runner's machine and measures server work only through its Slurm job. (needs: this)
 
 ## Definition of done
 
