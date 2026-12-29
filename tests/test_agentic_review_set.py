@@ -3,6 +3,8 @@ import dataclasses
 
 import pytest
 
+from nightwright.agentic import campaign_export as CE
+from nightwright.agentic import cost_policy as CP
 from nightwright.agentic import divergence as DV
 from nightwright.agentic import packet as PK
 from nightwright.agentic import profiles as PR
@@ -240,3 +242,46 @@ def test_an_adopted_run_without_a_request_takes_the_declared_schema(monkeypatch,
     monkeypatch.setattr(Q.PS, "get_persona", get_persona)
     req = Q._adopt_request(tmp_path, {"persona": BOARD}, "/repo")
     assert req.json_schema == {"title": "board"} and asked == [(BOARD, "/repo")]
+
+
+@pytest.mark.parametrize("order", [(CONF, "adversarial_reviewer", BOARD),
+                                   (CONF, BOARD, "adversarial_reviewer")])
+def test_a_major_shared_with_an_advisory_reviewer_is_still_adversarial_only(order):
+    found = {CONF: _v(), BOARD: _v("pass", _f("major")),
+             "adversarial_reviewer": _v("fix", _f("major"))}
+    tri = Q.triage_reviews({p: found[p] for p in order}, _profile(order, required=False))
+    assert (tri["outcome"], tri["score"], tri["blocking"]) == ("pass", 100, [])
+    assert [f["title"] for f in tri["advisory"]] == ["boom"]
+
+
+@pytest.mark.parametrize("severity", ["nit", "minor"])
+@pytest.mark.parametrize("order", [(CONF, BOARD), (BOARD, CONF)])
+def test_an_advisory_security_major_shared_with_a_lesser_required_finding_blocks(order, severity):
+    found = {CONF: _v("pass", _f(severity)), BOARD: _v("pass", _f("major", category="security"))}
+    tri = Q.triage_reviews({p: found[p] for p in order}, _profile(order, required=False))
+    assert tri["outcome"] == "fix"
+    assert [(f["severity"], f["security_block"]) for f in tri["blocking"]] == [("major", True)]
+
+
+def test_ensure_writes_nothing_for_a_campaign_moved_since_it_was_read(tree, tmp_path):
+    cfg = {"data_dir": str(tmp_path), "config_dir": str(tmp_path)}
+    S.campaign_dir(cfg, "C").mkdir(parents=True)
+    S.write_state(cfg, "C", _state(state="PARKED"))
+    state = _state()                                        # the tick's older REVIEWING copy
+    RS.ensure(cfg, state, _profile())
+    assert "review_set" not in state and "review_set" not in S.read_state(cfg, "C")
+    assert S.read_ledger(cfg, "C", types=["review.set"]) == []
+
+
+def test_export_and_legacy_review_history_count_a_recorded_reviewer():
+    name = "board_check"
+    head = {"type": "review.set", "seq": 1, "personas": [CONF, name], "advisory": []}
+    events = [head,
+              {"type": "run.end", "seq": 2, "persona": name, "verdict_ok": True},
+              {"type": "finding", "seq": 3, "persona": name, "severity": "must_fix",
+               "title": "t", "files": []},
+              {"type": "note", "seq": 4, "author": "queue", "text": "review score 0/80 fix"}]
+    stats = CE._reviewer_stats(events)
+    assert (stats["reviewer_findings"], stats["reviewer_blocking"]) == (1, 1)
+    assert CP.review_outcomes(events)[0]["must_fix"] == 1
+    assert CP.review_outcomes(events[1:])[0]["must_fix"] == 0      # not recorded: not counted

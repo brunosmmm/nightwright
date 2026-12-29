@@ -247,18 +247,22 @@ Below, `S` is `test_agentic_review_set.py`, `Q` is
 - AC2: S::test_triage_of_a_required_declared_reviewer_equals_a_builtin_one,
   Q::test_a_finding_of_a_required_reviewer_routes_and_counts
 - AC3: S::test_persona_settings_of_a_declared_reviewer,
-  Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them
+  Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them,
+  S::test_export_and_legacy_review_history_count_a_recorded_reviewer,
+  Q::test_loop_max_and_the_merge_preview_read_the_project_profile
 - AC4: Q::test_a_finding_of_a_required_reviewer_routes_and_counts,
   Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them
 - AC5: Q::test_a_restart_adopts_the_open_declared_reviewer_run
 - AC6: Q::test_the_queue_runs_the_listed_reviewers_and_every_reader_knows_them,
   S::test_names_from_state_and_events_include_any_recorded_name,
   `test_campaign_timeline.py::test_the_builder_starts_from_the_recorded_reviewers`,
-  `test_campaign_timeline.py::test_builtin_reviewers_match_the_persona_registry`
+  `test_campaign_timeline.py::test_builtin_reviewers_match_the_persona_registry`,
+  Q::test_the_views_list_the_review_set_and_group_a_declared_reviewer
 - AC7: S::test_when_selects_with_paths_and_labels_as_and,
   S::test_failing_changed_files_selects_the_paths_reviewer_and_notes_it,
   S::test_a_set_without_a_required_reviewer_gets_the_conformance_reviewer,
   S::test_a_set_is_kept_in_its_loop_and_rebuilt_in_the_next,
+  S::test_ensure_writes_nothing_for_a_campaign_moved_since_it_was_read,
   Q::test_when_reads_the_branch_and_the_spec_tags
 - AC8: S::test_an_advisory_reviewer_never_causes_a_fix,
   S::test_an_advisory_brief_stays_out_of_the_fix_brief,
@@ -266,12 +270,16 @@ Below, `S` is `test_agentic_review_set.py`, `Q` is
   S::test_advisory_findings_do_not_count_for_divergence_but_security_ones_do,
   Q::test_an_advisory_reviewer_neither_loops_nor_parks,
   Q::test_a_held_fan_out_drops_an_advisory_reviewer,
+  S::test_a_major_shared_with_an_advisory_reviewer_is_still_adversarial_only,
+  S::test_an_advisory_security_major_shared_with_a_lesser_required_finding_blocks,
   Q::test_a_pending_triage_runs_after_the_drop,
+  Q::test_a_pending_collation_runs_after_the_drop,
   Q::test_a_restart_adopts_the_open_declared_reviewer_run
 - AC9: Q::test_a_broken_declaration_parks_and_resumes,
   Q::test_a_load_failure_keeps_the_sibling_verdicts,
   Q::test_a_load_failure_of_the_only_reviewer_parks_config_invalid,
-  Q::test_a_profile_gone_at_harvest_keeps_the_verdicts
+  Q::test_a_profile_gone_at_harvest_keeps_the_verdicts,
+  Q::test_escalation_findings_include_a_declared_reviewer_even_once_broken
 - AC10: Q::test_a_campaign_without_declared_reviewers_records_no_set
 - AC11: D::test_check_no_longer_says_declared_reviewers_are_not_run
 

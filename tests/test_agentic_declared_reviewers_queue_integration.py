@@ -1,14 +1,18 @@
 """SPEC-0966: campaigns whose profile lists a declared reviewer (`board_check`, a name that does
 not end in `_reviewer`, and `board_reviewer`), run by the queue with scripted personas."""
+import io
 import json
 import shutil
 
 import pytest
+from rich.console import Console
+from rich.text import Text
 
 from nightwright.agentic import artifacts as AR
 from nightwright.agentic import campaign_export as CE
 from nightwright.agentic import collator as CO
 from nightwright.agentic import divergence as DV
+from nightwright.agentic import escalations as ESC
 from nightwright.agentic import flow as FL
 from nightwright.agentic import history as H
 from nightwright.agentic import personas as PS
@@ -19,10 +23,11 @@ from nightwright.agentic import sessions as SS
 from nightwright.agentic import store as S
 from nightwright.agentic import timeline as TL
 from nightwright.agentic import waits as W
+from nightwright.tui import agentic_model as AM
 from nightwright.tui import campaign_overview as CV
 from test_agentic_adopt import (adopt_journal, die, run_ends, start_impl, tick_until, until,  # noqa: F401
                                 world)
-from test_agentic_e2e import (_git, _git_env, added, impl_done, make_cfg, make_repo,  # noqa: F401
+from test_agentic_e2e import (_git, _git_env, _write, added, impl_done, make_cfg, make_repo,  # noqa: F401
                               review, script)
 from test_agentic_reviewers import PersonaRunner, drive
 
@@ -325,3 +330,127 @@ def test_a_restart_adopts_the_open_declared_reviewer_run(world, monkeypatch, ext
     assert {r["status"].startswith("stale") for r in adopted} == {False}
     assert [e["persona"] for e in ledger(cfg, world.cid, "run.start")].count(
         "board_reviewer") == 1
+
+
+def test_a_pending_collation_runs_after_the_drop(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    declare(repo, extra="required: false\n")
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    cfg["agentic"]["lean"] = {"packet": True, "collator": True}     # pinned by `queue add`
+    cid = added(cfg, monkeypatch)
+    bad = {"persona": BOARD, "exit_code": 1, "cost_usd": 0.1}
+    minor = {"severity": "minor", "title": "a name", "detail": "d", "suggested_fix": "f",
+             "files": ["feature.txt"], "ac": "feature.txt exists"}
+    rec = {"id": f"{CONF}#0", "merged": [], "tie": "diff:feature.txt", "scope": "in",
+           "reason": "changed lines", "severity": "minor"}
+    runner = Recording({
+        "implementer": [impl_done()], BOARD: [bad, bad], CONF: [review(findings=[minor])],
+        "review_marshal": [{"persona": "review_marshal", "verdict": {"ac_map": []},
+                            "cost_usd": 0.01}],
+        CO.NAME: [{"persona": CO.NAME, "verdict": {"collated": [rec]}, "cost_usd": 0.02}],
+        "review_triager": [{"persona": "review_triager", "verdict": {"sort": []},
+                            "cost_usd": 0.1}]})
+    drive(cfg, runner, ticks=30)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "MERGED", st                                                   # AC8
+    started = personas_started(cfg, cid)
+    assert started.count(BOARD) == 2 and started.count(CO.NAME) == 1
+    assert started.index(CO.NAME) > max(i for i, p in enumerate(started) if p == BOARD)
+    assert [e["status"] for e in ledger(cfg, cid, "findings_collated")] == ["done"]
+    # AC4: the export gives the sibling's finding its collation scope
+    rows = CE.finding_rows({"campaign": cid, "spec_id": st["spec_id"]}, S.read_ledger(cfg, cid))
+    assert [r["scope"] for r in rows if r["persona"] == CONF] == ["in"]
+
+
+def _review_state(repo, *titles):
+    finding = {"severity": "must_fix", "title": titles[0], "files": ["feature.txt"]}
+    return {"id": "C", "state": "PARKED", "repo": {"root": str(repo)}, "counters": {"loops": 0},
+            "reviewer_names": [BOARD],
+            "review_set": {"loop": 0, "listed": [CONF, BOARD], "personas": [CONF, BOARD],
+                           "left_out": [], "dropped": [], "note": None},
+            "last_review": {"verdicts": {
+                CONF: {"verdict": "pass", "findings": [], "loop": 0},
+                BOARD: {"verdict": "fix", "findings": [finding], "loop": 0}}}}
+
+
+def test_escalation_findings_include_a_declared_reviewer_even_once_broken(tmp_path):
+    repo = make_repo(tmp_path)
+    declare(repo)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    st = _review_state(repo, "trace too thin")
+
+    def titles():
+        return [f["title"] for f in ESC._review_findings(cfg, st)[0]]
+
+    assert titles() == ["trace too thin"]                                                # AC9
+    (repo / ".nw" / "personas" / f"{BOARD}.yaml").unlink()
+    assert titles() == ["trace too thin"]
+    del st["review_set"]                     # nothing recorded to stand in: the error stays
+    with pytest.raises(ValueError, match="unknown reviewer persona"):
+        titles()
+
+
+def test_loop_max_and_the_merge_preview_read_the_project_profile(tmp_path):
+    repo = make_repo(tmp_path)
+    declare(repo, review_block="loop_max: 7\ncampaign_cap_usd: 42\n")
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    assert H.loop_max(cfg, {"repo": {"root": str(repo)}}) == 7
+    _git(repo, "checkout", "-q", "-b", "fix/typo")
+    _write(repo, "feature.txt", "hello\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "typo")
+    _git(repo, "checkout", "-q", "main")
+    plan = Q.plan_merge(cfg, "fix/typo", project="Meta-Tools")
+    assert plan["cap_usd"] == 42
+
+
+def _chips(payload, cid):
+    """The review chips of campaign `cid`, wherever its row sits in the payload."""
+    found, todo = [], [payload]
+    while todo:
+        item = todo.pop()
+        if isinstance(item, dict):
+            if item.get("id", item.get("campaign")) == cid and item.get("reviews"):
+                found.append([c["persona"] for c in item["reviews"]])
+            todo += item.values()
+        elif isinstance(item, list):
+            todo += item
+    return found
+
+
+def test_the_views_list_the_review_set_and_group_a_declared_reviewer(tmp_path, monkeypatch):
+    """An advisory-only profile: the set holds a reviewer the profile does not list."""
+    cfg, cid, repo = campaign(tmp_path, monkeypatch, extra="required: false\n",
+                              reviewers=(BOARD,))
+    seen = []
+
+    class Watching(Recording):
+        def run(self, req):
+            if req.persona == BOARD:
+                seen.extend(_chips(Q.dashboard_payload(cfg), cid))
+            return super().run(req)
+
+    drive(cfg, Watching({"implementer": [impl_done()], CONF: [review()], BOARD: [board()]}))
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "MERGED", st
+    assert seen and all(chips == [CONF, BOARD] for chips in seen), seen                  # AC6
+
+    st["last_review"]["verdicts"][CONF].update(verdict="fix", findings=[
+        {"severity": "must_fix", "title": "added reviewer finding", "files": ["feature.txt"]}])
+    st["last_review"]["verdict"] = "fix"
+    out = Text()
+    AM._code_review(out, cfg, st)
+    assert "added reviewer finding" in out.plain
+
+    groups = []
+    real = CV._run_groups
+    monkeypatch.setattr(CV, "_run_groups",
+                        lambda *a: groups.append(real(*a)) or groups[-1])
+    history = H.campaign_history(cfg, cid, now=H.dt.datetime.now(H.dt.timezone.utc))
+    for row in history["runs"]:                 # zero-length fake runs fall in no state visit
+        row["phase"] = "implement" if row["persona"] == "implementer" else "review"
+    console = Console(width=200, file=io.StringIO())
+    for item in CV.Overview(history, state=st).renderables(200):
+        console.print(item)
+    assert [sorted(r["persona"] for r in g) for g in groups[-1] if len(g) > 1] == \
+        [sorted([CONF, BOARD])]
