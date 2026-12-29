@@ -217,7 +217,7 @@ remove the option.
 
 ## Split remainders
 
-- Cut the CPU cost of the integration tests toward 120 s on 24 cpus — measure again after this change and lower the per-test cost of the agentic queue and spec tests (repository and fixture setup, subprocess starts) and the collection time, without dropping or weakening tests (needs: this)
+- IDEA-2396 — Cut the CPU cost of the integration tests toward 120 s on 24 cpus — measure again after this change and lower the per-test cost of the agentic queue and spec tests (repository and fixture setup, subprocess starts) and the collection time, without dropping or weakening tests (needs: this)
 
 ## Post-merge checks
 
