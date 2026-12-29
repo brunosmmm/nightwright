@@ -401,7 +401,7 @@ Your context is not the record; the files are. `nw queue conductor-brief` shows
   `nw escalations list` with `NW_MAILBOX_ADDR=conductor`. Start every command with `nw`, with no `cd … &&`
   in front (SPEC-0320).
 - **Every project (SPEC-0863):** `nw queue events` and `nw escalations list` show one project
-  unless told otherwise, so put `--all-projects` on your `nw queue events` history reads and on
+  by default, so put `--all-projects` on your `nw queue events` history reads and on
   `nw escalations list`. Leave it out with `--campaign <id>`, which reads that campaign whatever
   its project. A session that is not the conductor watches its project with
   `nw queue events --follow --text` (`--campaign <id>` for work it asked of another project) and

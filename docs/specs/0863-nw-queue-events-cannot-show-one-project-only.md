@@ -281,6 +281,12 @@ regression guard above, `tests/test_completion.py`, `tests/test_skills.py`,
 worktree was narrowed to Meta-Tools, and `--all-projects` was refused. The affected tests are left
 to gating.
 
+After the first gate run: `uv run pytest -q -n 6` on the 46 test files that read the nw-conduct,
+nw-steward or nw-orient skill (the new module, `tests/test_skills.py` and
+`tests/test_agentic_conductor_guard.py` among them) reported one failure in
+`tests/test_steward_questions.py`, fixed above; that file, the new module, `tests/test_skills.py`
+and the guard file then passed.
+
 ### As shipped
 
 - **Steward mail is new in the event log.** Only mail to the conductor was mirrored, so a message
@@ -301,8 +307,9 @@ to gating.
 - Tests: `tests/conftest.py` also clears `CURSOR_AGENT`, `NW_CAMPAIGN` and `NW_RUN_ID`. In
   `tests/test_agentic_events.py` the assertion that `--follow` without `--for` is a usage error now
   uses `--follow --ack`, because the Decision makes the former the helper watch. One conductor
-  read in `tests/test_agentic_escalations_cli.py` passes `--all-projects`, and three test helpers
-  run from their temporary directory so a checkout does not narrow their reads.
+  read in `tests/test_agentic_escalations_cli.py` and one in `tests/test_steward_questions.py`
+  pass `--all-projects`, and three test helpers run from their temporary directory so a checkout
+  does not narrow their reads.
 
 ## Rollout / migration
 

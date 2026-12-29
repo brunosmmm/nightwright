@@ -546,7 +546,8 @@ def test_show_and_list_name_every_campaign(cfg):
     run = CliRunner(env={"COLUMNS": "200"})
     shown = run.invoke(escalations_group, ["show", rec["id"]], obj=cfg)
     assert f"campaigns: {a}, {b}" in shown.output, shown.output
-    listed = run.invoke(escalations_group, ["list"], obj=cfg).output
+    # SPEC-0863: from a checkout the list is that project's, and these records are Demo's
+    listed = run.invoke(escalations_group, ["list", "--all-projects"], obj=cfg).output
     assert a in listed and b in listed
 
 
