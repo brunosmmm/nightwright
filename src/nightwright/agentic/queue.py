@@ -2333,6 +2333,8 @@ def _record_backlog(cfg, st: dict, ready: bool, blocked_by: list) -> None:
     if "ready" in cur and cur["ready"] == ready and list(cur.get("blocked_by") or []) == blocked_by:
         return
     with store.item_lock(cfg, st["id"]):
+        if _waits_changed(cfg, st):
+            return                  # SPEC-0892: judged on waits edited since; the next tick judges
         st["backlog"] = {"ready": ready, "blocked_by": blocked_by, "since": store.now_iso()}
         store.append_event(cfg, st["id"], "backlog", {"ready": ready, "blocked_by": blocked_by})
         for text in _part_notices(cfg, st) if ready else ():            # SPEC-0744
@@ -2340,9 +2342,33 @@ def _record_backlog(cfg, st: dict, ready: bool, blocked_by: list) -> None:
         _write_snapshot(cfg, st["id"], st)
 
 
+# SPEC-0892: what only a command sets on a stored campaign (`nw queue after`, `prioritize`,
+# `backend`, `park`), never a tick; a tick's write takes them from disk
+EDITED_KEYS = ("park_requested", "after", "after_removed", "ordered", "priority", "priority_set",
+               "runner")
+
+
+def _keep_edits(on_disk: dict, state: dict) -> None:
+    """Take the edited fields of `state`, which a tick read earlier, from `on_disk`."""
+    for key in EDITED_KEYS:
+        if key in on_disk:
+            state[key] = on_disk[key]
+        else:
+            state.pop(key, None)
+
+
+def _waits_changed(cfg, state: dict) -> bool:
+    """The `after` list was edited since the tick read `state`. Call under the item lock."""
+    try:
+        return store.read_state(cfg, state["id"]).get("after") != state.get("after")
+    except ValueError:
+        return False                                    # nothing stored
+
+
 def _write_snapshot(cfg, cid: str, state: dict) -> bool:
-    """Write a tick's snapshot without losing a request made since it was read (SPEC-0631 §3):
-    nothing when the campaign's `state` moved on disk, else `park_requested` comes from disk."""
+    """Write a tick's snapshot without losing an edit made since it was read (SPEC-0631 §3,
+    SPEC-0892): nothing when the campaign's `state` moved on disk, else `EDITED_KEYS` come
+    from disk."""
     with store.item_lock(cfg, cid):
         try:
             on_disk = store.read_state(cfg, cid)
@@ -2350,19 +2376,21 @@ def _write_snapshot(cfg, cid: str, state: dict) -> bool:
             on_disk = state                             # nothing stored to lose
         if on_disk.get("state") != state.get("state"):
             return False
-        if "park_requested" in on_disk:
-            state["park_requested"] = on_disk["park_requested"]
-        else:
-            state.pop("park_requested", None)
+        _keep_edits(on_disk, state)
         store.write_state(cfg, cid, state)
     return True
 
 
 def _moved_since(cfg, state: dict) -> bool:
-    """A state-changing tick write of `state` is stale: the campaign's `state` or its pending
-    park request changed on disk (SPEC-0631 §3). Call under the item lock."""
+    """A state-changing tick write of `state` is stale: the campaign's `state`, its pending park
+    request (SPEC-0631 §3) or its waits (SPEC-0892) changed on disk. When it is not stale, the
+    other `EDITED_KEYS` are taken from disk, for the write that follows. Call under the item
+    lock."""
     on_disk = store.read_state(cfg, state["id"])
-    return any(on_disk.get(k) != state.get(k) for k in ("state", "park_requested"))
+    if any(on_disk.get(k) != state.get(k) for k in ("state", "park_requested", "after")):
+        return True
+    _keep_edits(on_disk, state)
+    return False
 
 
 # ---- state helpers -------------------------------------------------------------------------
