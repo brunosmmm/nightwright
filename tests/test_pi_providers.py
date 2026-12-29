@@ -10,6 +10,7 @@ import pytest
 
 from nightwright import org_write as OW
 from nightwright.agentic import backend_preflight as BP
+from nightwright.agentic import gitops as git
 from nightwright.agentic import pi_ask, pi_consent
 from nightwright.agentic import personas as PS
 from nightwright.agentic import queue as Q
@@ -17,6 +18,7 @@ from nightwright.agentic import remote_personas as RPS
 from nightwright.agentic import runner as R
 from nightwright.agentic import runner_jobs as RJOB
 from nightwright.agentic import spec_review as SR
+from nightwright.agentic import spec_write as SW
 from nightwright.agentic import store as S
 from nightwright.agentic.persona_gate import Gate
 from nightwright.agentic.profiles import resolve_profile
@@ -460,6 +462,43 @@ def test_only_a_local_runs_sign_in_fault_is_remembered(tmp_path, monkeypatch, wo
     monkeypatch.setattr(R.FakeRunner, "run", run)
     run_cli(cfg, monkeypatch, ["queue", "run", "--max-ticks", "3"])   # it would retry for ever
     assert ran
+    assert pi_ask.cached_fault(["openai/a"]) == held
+
+
+@pytest.mark.parametrize("worker, held", [(None, "sign in to openai again"), ("box", None)])
+@pytest.mark.parametrize("site", ["spec_review", "write_spec", "resolve"])
+def test_the_other_run_steps_remember_only_a_local_sign_in_fault(
+        tmp_path, monkeypatch, site, worker, held):
+    wt = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, wt, script(tmp_path, []))
+    monkeypatch.setattr(SW, "rollback", lambda *a, **k: None)
+    monkeypatch.setattr(git, "restore_branch", lambda *a, **k: None)
+    (wt / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+    (wt / "docs" / "specs" / "x.md").write_text("---\nid: SPEC-0002\n---\n")
+
+    class Runner:
+        detachable = False
+
+        def run(self, req, hooks=None):
+            return R.RunResult(1, False, False, 0.1, True, None, worker=worker,
+                               result_text="sign in to openai again")
+
+    ctx = SimpleNamespace(cfg=cfg, runner=Runner(), stop=threading.Event(),
+                          runner_for=lambda st, kind=None: Runner(), project=lambda st: {})
+    persona, state, do = {
+        "spec_review": ("spec_reviewer", "SPEC_REVIEW", Q._do_spec_review),
+        "write_spec": ("spec_writer", "SPEC_WRITING", Q._do_write_spec),
+        "resolve": ("conflict_resolver", "CLOSING", Q._do_resolve)}[site]
+    head = git.rev_parse(wt)
+    st = {"id": "c1", "state": state,
+          "repo": {"worktree": str(wt), "branch": git.current_branch(wt)},
+          "spec": {"rel_path": "docs/specs/x.md", "id": "SPEC-0002"},
+          "spec_write": {"mode": "write", "number": 2, "path": "docs/specs/x.md",
+                         "head_before": head, "untracked_before": []},
+          "closing": {"resolve": {"pre_head": head, "target_sha": head, "fork": False}}}
+    req = SimpleNamespace(run_dir=tmp_path / "r", persona=persona, runner=None, pi_provider=None)
+    res = do(ctx, st, Q.Step(site, persona=persona), "001-x", req, 1.0)
+    assert res.interrupted and res.run_result.worker == worker
     assert pi_ask.cached_fault(["openai/a"]) == held
 
 

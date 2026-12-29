@@ -235,7 +235,7 @@ Ran `uv run pytest -q` on `tests/test_pi_providers.py`, `test_model_sets.py`, `t
   `::test_a_batch_add_pins_the_set_on_every_item`, `::test_spec_review_uses_the_live_items_pinned_set`
   Also `::test_the_pin_warnings_stay_out_of_json` and
   `tests/test_completion.py::test_model_set_options_complete_the_known_sets`.
-  After the review: `::test_an_idea_add_pins_the_set` (an idea, alone and in a batch),
+  After the review, in `tests/test_pi_providers.py`: `::test_an_idea_add_pins_the_set` (an idea, alone and in a batch),
   `::test_a_finished_item_refuses_a_model_set` (the plan and the re-check under the lock),
   `::test_an_empty_set_name_is_refused`; the review job and a finished item's pin are in
   `::test_spec_review_uses_the_live_items_pinned_set`
@@ -272,6 +272,8 @@ After the review (same day), more tests in `tests/test_pi_providers.py`:
 `test_the_cache_is_readable_while_the_account_is_asked`; the backstop test now shows that a refused request never looks
 for a worker. `test_pi_runner.py::test_provider_billing_and_usage_reach_the_run_record` now covers a killed run, and
 takes its "another backend" case from a request with no Pi provider (it used a Pi request with no result keys).
+`test_the_other_run_steps_remember_only_a_local_sign_in_fault` covers the worker case at the spec review, spec
+writing and conflict resolver steps; `test_only_a_local_runs_sign_in_fault_is_remembered` covers the persona step.
 
 ### As shipped (2026-12-29)
 
