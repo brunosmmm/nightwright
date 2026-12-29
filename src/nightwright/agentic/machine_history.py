@@ -5,7 +5,10 @@ its lock: one row per sample, merged by age into 5-minute and hourly rows, cappe
 
 SPEC-0890: a worker box keeps `machine-samples-<host>.jsonl` while jobs run on it
 (`box_sample`), and the coordinator keeps what their `done` frames bring back in
-`machine-samples-<worker>.jsonl` (`keep_rows`)."""
+`machine-samples-<worker>.jsonl` (`keep_rows`).
+
+SPEC-0907: an idle sampler goes on between jobs. A row whose whole interval had no nw job on the
+box carries `idle`; `machine-job-<host>`'s time says when a job last ran there (`mark_job`)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -29,6 +32,7 @@ THIN_S = 3600
 MAX_BYTES = 5 * 1024 * 1024
 TARGET_BYTES = 4 * 1024 * 1024
 SHARES = ("cpu_busy", "cpu_stall", "mem_stall", "io_stall")
+HELD_HOSTS_MAX = 64                 # SPEC-0907: hosts of one worker named in `machine_after`
 
 
 def path(cfg) -> Path:
@@ -38,6 +42,29 @@ def path(cfg) -> Path:
 def named_path(cfg, name: str) -> Path:
     """The samples of a box, by its host name, or of a worker, by its registry name."""
     return store.agentic_dir(cfg) / f"machine-samples-{name}.jsonl"
+
+
+def job_mark(cfg, host: str) -> Path:
+    return store.agentic_dir(cfg) / f"machine-job-{host}"
+
+
+def mark_job(cfg, host: str) -> None:
+    """SPEC-0907: a job runs on this host now."""
+    mark = job_mark(cfg, host)
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.touch()
+    now = time.time()                       # finer than the clock the kernel stamps files with
+    os.utime(mark, (now, now))
+
+
+def _job_since(cfg, host: str, since: dt.datetime) -> bool:
+    """Whether a job ran on this host at or after `since`."""
+    try:
+        return job_mark(cfg, host).stat().st_mtime >= since.timestamp()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True                         # unknown: not idle
 
 
 def read(cfg, file: Path | None = None) -> list:
@@ -89,7 +116,8 @@ def sample(cfg, state: dict, given, now: dt.datetime, *, file: Path | None = Non
         given = given()
     row = {"schema": SCHEMA, "at": now.isoformat(timespec="seconds"), "span_s": round(span, 1),
            "n": 1, **values, "agents": given.get("agents"), "tests": _tests(cfg, given),
-           **({"host": host} if host else {})}
+           **({"host": host} if host else {}),
+           **({"idle": True} if given.get("idle") else {})}
     thinned = H._parse_ts(state.get("thinned_at"))
     if thinned is None or (now - thinned).total_seconds() >= THIN_S:
         thin(cfg, now, file)
@@ -120,7 +148,17 @@ def box_sample(cfg, host: str, given, now: dt.datetime) -> dict | None:
         last = H._parse_ts(state.get("machine_at"))
         if last and (now - last).total_seconds() > GAP_S:   # idle since: no share over that
             state.pop("machine_readings", None)
-        row = sample(cfg, state, given, now, file=named_path(cfg, host), host=host, began=began)
+
+        def counted():
+            got = given() if callable(given) else given
+            # SPEC-0907: the counts say this instant; the shares cover all since `last`
+            # a `last` ahead of `now` (the clock went back) bounds no interval
+            idle = (last is not None and last <= now and got.get("agents") == 0 and got.get("tests") == 0
+                    and not got.get("busy") and not _job_since(cfg, host, last))
+            return {**got, "idle": idle}
+
+        row = sample(cfg, state, counted, now, file=named_path(cfg, host), host=host,
+                     began=began)
         if row:
             data = json.dumps(state).encode("utf-8")
             os.pwrite(fd, data, 0)
@@ -143,6 +181,18 @@ def _valid(row) -> bool:
             and all(map(_number, peak.values()))
             and all(_number(row.get(k)) for k in
                     ("span_s", "n", "mem_available_mb", "agents", "tests", "cost_ms", *SHARES)))
+
+
+def held(cfg, worker: str) -> dict:
+    """SPEC-0907: `{host: at}`, the newest row held for each host of a worker (the
+    `HELD_HOSTS_MAX` hosts heard from last)."""
+    newest: dict = {}
+    for row in read(cfg, named_path(cfg, worker)):
+        host, at = row.get("host"), H._parse_ts(row["at"])
+        if isinstance(host, str) and (host not in newest or at > newest[host][0]):
+            newest[host] = (at, row["at"])
+    last = sorted(newest, key=lambda h: newest[h][0], reverse=True)[:HELD_HOSTS_MAX]
+    return {host: newest[host][1] for host in sorted(last)}
 
 
 def keep_rows(cfg, worker: str, rows, *, now: dt.datetime | None = None) -> None:
@@ -209,6 +259,8 @@ def _merge(rows: list) -> dict:
             peak[key] = max((r.get("peak") or {}).get(key, r[key]) for r in have)
     out["peak"] = peak
     out["cost_ms"] = round(sum(r.get("cost_ms") or 0 for r in rows), 3)
+    if all(r.get("idle") is True for r in rows):
+        out["idle"] = True
     out.update({k: rows[0][k] for k in ("host", "worker") if k in rows[0]})
     return out
 
@@ -246,7 +298,8 @@ def summary(cfg, *, since: dt.datetime, until: dt.datetime) -> tuple:
 
 
 def workers(cfg, *, since: dt.datetime, until: dt.datetime) -> dict:
-    """SPEC-0890: `{worker: {rows, machine, monitor}}` of each worker with rows in the window."""
+    """SPEC-0890: `{worker: {rows, machine, monitor, idle}}` of each worker with rows in the
+    window. SPEC-0907: `idle` is `{rows, machine}` over the rows marked idle, or None."""
     found: dict = {}
     for file in store.agentic_dir(cfg).glob("machine-samples-*.jsonl"):
         for r in read(cfg, file):
@@ -255,7 +308,10 @@ def workers(cfg, *, since: dt.datetime, until: dt.datetime) -> dict:
     out = {}
     for name in sorted(found):
         machine, monitor = _summed(found[name])
-        out[name] = {"rows": len(found[name]), "machine": machine, "monitor": monitor}
+        quiet = [r for r in found[name] if r.get("idle") is True]
+        out[name] = {"rows": len(found[name]), "machine": machine, "monitor": monitor,
+                     "idle": {"rows": len(quiet), "machine": _summed(quiet)[0]}
+                     if quiet else None}
     return out
 
 

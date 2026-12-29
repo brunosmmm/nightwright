@@ -1135,6 +1135,7 @@ def _gate_job_local(cfg, stdin, stdout) -> int:
             stop.check()
 
             from . import worker_samples as WS      # SPEC-0890
+            WS.ensure_idle(cfg, payload.get("host_slots"))      # SPEC-0907
             frames.sampler = WS.start(cfg, "local", payload)
             state["stage"] = "checkout"
             _checkout(cfg, h, job, stdin, stop)

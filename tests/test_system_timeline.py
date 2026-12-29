@@ -1216,3 +1216,35 @@ def test_each_backend_and_window_has_its_own_held_period_and_an_ended_one_keeps_
     ST.sync(cfg, now=at(5))                        # a later sync leaves the open one open
     assert sorted((r["why"], r["end"]) for r in of(cfg, "usage", what="held")) \
         == [("5-hour limit", ts(3)), ("weekly limit", None)]
+
+
+def test_a_workers_idle_summary_covers_only_the_rows_marked_idle(cfg, monkeypatch):
+    """SPEC-0907: `workers.<name>.idle`; a row without the mark is not idle, zero counts or not."""
+    now = dt.datetime.now().astimezone()
+
+    def row(minutes, host="n1", **kw):
+        return {"schema": MH.SCHEMA, "at": (now - dt.timedelta(minutes=minutes)).isoformat(),
+                "host": host, "span_s": 120, "n": 1, "mem_available_mb": 900, "agents": 0,
+                "tests": 0, "cpu_busy": 0.9, "cost_ms": 3.0, **kw}
+    MH.keep_rows(cfg, "box", [row(1, mem_available_mb=10), row(2, idle=True, cpu_busy=0.2),
+                              row(3, idle=True, cpu_busy=0.4, mem_available_mb=500),
+                              row(4, idle=False, cpu_busy=1.0, mem_available_mb=20)])
+    MH.keep_rows(cfg, "old", [row(1, host="n2")])
+    got = ST.report(cfg)["workers"]
+    idle = got["box"]["idle"]
+    assert (idle["rows"], idle["machine"]["rows"], idle["machine"]["mem_available_mb"]) == \
+        (2, 2, 500)
+    assert idle["machine"]["cpu_busy"] == {"mean": pytest.approx(0.3), "peak": 0.4}
+    assert got["box"]["rows"] == 4 and got["box"]["machine"]["mem_available_mb"] == 10
+    assert got["box"]["machine"]["cpu_busy"]["peak"] == 1.0
+    assert got["box"]["monitor"]["span_s"] == 480
+    assert got["old"]["idle"] is None
+    cfg = {**cfg, "config_dir": cfg["data_dir"]}
+    out = run_cli(cfg, monkeypatch, ["system", "timeline"])
+    assert out.exit_code == 0, out.output
+    lines = {ln.split(":")[0]: ln for ln in out.output.splitlines() if ln.startswith("worker ")}
+    assert "idle (2 samples, cpu busy 30%, lowest available memory 500 MB)" in lines["worker box"]
+    assert "idle" not in lines["worker old"]
+    out = run_cli(cfg, monkeypatch, ["system", "timeline", "--json"])
+    doc = json.loads(out.output)["workers"]
+    assert doc["box"]["idle"]["rows"] == 2 and doc["old"]["idle"] is None

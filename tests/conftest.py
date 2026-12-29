@@ -168,6 +168,13 @@ def _no_local_memory_scope(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_idle_sampler(monkeypatch):
+    """SPEC-0907: no test's job leaves a sampler running after it; the tests of the sampler
+    unset this."""
+    monkeypatch.setenv("NW_IDLE_SAMPLES", "0")
+
+
+@pytest.fixture(autouse=True)
 def _no_background_scout(monkeypatch):
     """SPEC-0824: `scout.auto` is on by default, so a tick of a runner in this process would start
     a model call in a thread nobody waits for, which outlives its test.

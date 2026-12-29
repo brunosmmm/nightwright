@@ -3,7 +3,9 @@
 The worker processes get a fake linger directory, runtime directory, cgroup root and
 `systemd-run`, put in place by a `sitecustomize` on their `PYTHONPATH`. The `real` test uses the
 user's systemd manager instead (skipped without one and cgroup v2)."""
+import contextlib
 import datetime as dt
+import fcntl
 import json
 import os
 import signal
@@ -15,6 +17,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+from waits import until
 
 from nightwright.agentic import data_usage as DU
 from nightwright.agentic import gates as G
@@ -405,6 +408,14 @@ def job(cfg, name, kind, *, host=None, pid=None, done=False):
         (d / "result.json").write_text("{}")
 
 
+def test_a_gate_job_without_a_slot_is_counted_as_busy_only(tmp_path):
+    import socket
+    cfg = {"data_dir": str(tmp_path)}
+    assert WS.counts(cfg, "local", 2) == {"agents": 0, "tests": 0}
+    job(cfg, "gate-here", "gate", host=socket.gethostname())
+    assert WS.counts(cfg, "local", 2) == {"agents": 0, "tests": 0, "busy": True}
+
+
 @pytest.mark.parametrize("executor,agents,tests", [("slurm", 1, 1), ("local", 1, 0)])
 def test_agents_and_tests_are_this_hosts_running_jobs(tmp_path, executor, agents, tests):
     import socket
@@ -424,7 +435,7 @@ def test_agents_and_tests_are_this_hosts_running_jobs(tmp_path, executor, agents
         record = W.jobs_dir(cfg) / f"{kind}-reused" / "proc.json"
         proc = json.loads(record.read_text())
         record.write_text(json.dumps({**proc, "start_ticks": proc["start_ticks"] + 1}))
-    assert WS.counts(cfg, executor, 2) == {"agents": agents, "tests": tests}
+    assert WS.counts(cfg, executor, 2) == {"agents": agents, "tests": tests, "busy": True}
 
 
 def test_local_tests_are_the_held_slots_under_the_limit(tmp_path):
@@ -442,7 +453,7 @@ def test_local_tests_are_the_held_slots_under_the_limit(tmp_path):
 
 def test_the_new_files_are_counted_with_the_timeline():
     for name in ("machine-samples-box.jsonl", "machine-samples-node1.jsonl",
-                 "machine-state-node1.json"):
+                 "machine-state-node1.json", "machine-job-node1", "machine-sampler-node1.lock"):
         assert DU.classify((name,)) == "system-timeline"
 
 
@@ -489,3 +500,264 @@ def test_real_gate_and_persona_run_are_read_from_their_scopes(tmp_path, real, mo
     got = persona(w)
     assert not got.is_error, got.result_text
     assert got.resources["used"]["max_rss_mb"] > 20 and got.resources["used"]["cpu_s"] > 0
+
+
+# ---- SPEC-0907: the box between jobs ---------------------------------------------------------------
+
+def samplers_under(tmp: Path) -> list:
+    """The pids of the idle samplers whose data directory is under `tmp`."""
+    found, under = [], f"NW_DATA_DIR={tmp}/".encode()
+    for d in Path("/proc").glob("[0-9]*"):
+        try:
+            cmd = (d / "cmdline").read_bytes().split(b"\0")
+            env = (d / "environ").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if WS.MODULE.encode() in cmd and any(e.startswith(under) for e in env):
+            found.append(int(d.name))
+    return found
+
+
+@pytest.fixture
+def samplers(tmp_path, monkeypatch):
+    """Idle samplers on; every one a test started is ended after it."""
+    if not Path("/proc/self/environ").exists():
+        pytest.skip("no /proc")
+    monkeypatch.delenv(WS.OFF_ENV)
+    yield lambda: samplers_under(tmp_path)
+    for pid in samplers_under(tmp_path):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+    until(lambda: not samplers_under(tmp_path))
+
+
+def held_by_someone(path: Path) -> bool:
+    if not path.exists():
+        return False
+    with open(path) as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return True
+    return False
+
+
+def gate_job(tmp_path, w, r, job_id):
+    bundle = tmp_path / f"{job_id}.bundle"
+    project = {"project": "demo", "base": "main", "gates": [_gate("ok", "true")]}
+    key, sha, base_sha, have, size = RG.cut({"name": "box", "ssh_argv": [r.ssh], "ssh": "me@box",
+                                             "nw": "nw"}, project, w.state, w.cfg, job_id, bundle)
+    h = RG._header(project, w.state, w.cfg, 1, job_id, key, sha, base_sha, have, size)
+    env = {**os.environ, "NW_DATA_DIR": str(r.wdata), "NW_CONFIG_DIR": str(r.wcfgdir),
+           "NW_WORKER_FINISH_GC": "0"}
+    p = subprocess.run([sys.executable, "-m", "nightwright", "worker", "gate-job"], env=env,
+                       capture_output=True,
+                       input=json.dumps(h).encode() + b"\n" + bundle.read_bytes())
+    frames = [json.loads(ln) for ln in p.stdout.splitlines()]
+    assert p.returncode == 0 and frames[-1]["type"] == "done", (p.stdout, p.stderr)
+    return frames
+
+
+def assert_detached(pid: int) -> None:
+    assert os.getsid(pid) == pid
+    links = {}
+    for fd in Path(f"/proc/{pid}/fd").iterdir():
+        with contextlib.suppress(OSError):
+            links[int(fd.name)] = os.readlink(fd)
+    assert [links[n] for n in (0, 1, 2)] == ["/dev/null"] * 3
+    assert not [t for t in links.values()
+                if t.startswith(("pipe:", "socket:")) or t.endswith("job.lock")]
+
+
+def test_one_idle_sampler_outlives_a_submitted_job(tmp_path, fake, samplers):
+    w, r, run = remote_gates_run(tmp_path, [_gate("ok", "true")])
+    lock = WS.lock_path(r.wcfg, WS.host_name())
+    assert until(lambda: held_by_someone(lock) and len(samplers()) == 1)
+    (pid,) = samplers()
+    assert_detached(pid)
+    stamp = lock.stat().st_mtime_ns
+    project = {"project": "demo", "base": "main", "gates": [_gate("ok", "true")]}
+    assert RG.run("box", project, w.state, w.cfg, 2, "test").run is not None
+    assert samplers() == [pid] and lock.stat().st_mtime_ns > stamp
+    assert int(lock.read_text()) == r.record()["slots"]
+
+
+def test_one_idle_sampler_outlives_a_gate_job(tmp_path, fake, samplers):
+    w = _world(tmp_path)
+    r = Remote(w)
+    gate_job(tmp_path, w, r, "J-1")
+    lock = WS.lock_path(r.wcfg, WS.host_name())
+    assert until(lambda: held_by_someone(lock) and len(samplers()) == 1)
+    (pid,) = samplers()
+    assert_detached(pid)
+    assert int(lock.read_text()) >= 1
+    gate_job(tmp_path, w, r, "J-2")
+    assert samplers() == [pid]
+
+
+def test_a_row_taken_while_a_gate_job_is_in_checkout_is_not_idle(tmp_path, fake):
+    (fake.dir / "sitecustomize.py").write_text(
+        (fake.dir / "sitecustomize.py").read_text()
+        + "import datetime as dt, time\n"
+          "from nightwright.agentic import machine_history as MH, worker as W\n"
+          "from nightwright.agentic import worker_samples as WS\n"
+          "WS.WAKE_S = 0.05\n"
+          "_checkout = W._checkout\n"
+          "def checkout(cfg, *a, **kw):\n"
+          "    time.sleep(0.5)\n"
+          "    later = dt.datetime.now().astimezone() + dt.timedelta(seconds=130)\n"
+          "    MH.box_sample(cfg, WS.host_name(), lambda: WS.counts(cfg, 'local', 2), later)\n"
+          "    return _checkout(cfg, *a, **kw)\n"
+          "W._checkout = checkout\n")
+    w = _world(tmp_path)
+    r = Remote(w)
+    rows = gate_job(tmp_path, w, r, "J-1")[-1]["machine"]
+    first = dt.datetime.fromisoformat(rows[0]["at"])
+    during = [x for x in rows
+              if dt.datetime.fromisoformat(x["at"]) - first >= dt.timedelta(seconds=100)]
+    assert during and during[0]["agents"] == during[0]["tests"] == 0
+    assert not any("idle" in x for x in rows)
+
+
+@pytest.mark.parametrize("how", ["off", "fails"])
+def test_without_an_idle_sampler_the_job_ends_as_before(tmp_path, fake, samplers, monkeypatch,
+                                                        how):
+    if how == "off":
+        monkeypatch.setenv(WS.OFF_ENV, "0")
+    else:
+        (fake.dir / "sitecustomize.py").write_text(
+            (fake.dir / "sitecustomize.py").read_text()
+            + "from nightwright.agentic import worker_samples as WS\n"
+              "def boom(cfg): raise OSError('no fork')\n"
+              "WS._spawn = boom\n")
+    w, r, run = remote_gates_run(tmp_path, [_gate("ok", "echo hi"),
+                                            _gate("bad", "exit 3", required=False)])
+    got = results(run)
+    assert got["ok"].ok and got["bad"].exit_code == 3 and r.frames()[-1]["machine"]
+    assert samplers() == []
+
+
+def test_idle_rows_come_back_with_a_later_job_and_are_kept_once(tmp_path, fake, monkeypatch):
+    w, r, run = remote_gates_run(tmp_path, [_gate("ok", "true")])
+    host, project = WS.host_name(), {"project": "demo", "base": "main",
+                                     "gates": [_gate("ok", "true")]}
+    box, kept = MH.named_path(r.wcfg, host), MH.named_path(w.cfg, "box")
+    newest = dt.datetime.fromisoformat(MH.read(w.cfg, kept)[-1]["at"])
+
+    def while_idle(seconds) -> str:
+        at = (newest + dt.timedelta(seconds=seconds)).isoformat()
+        with open(box, "a") as f:
+            f.write(json.dumps({"schema": MH.SCHEMA, "at": at, "host": host, "span_s": 120,
+                                "n": 1, "agents": 0, "tests": 0, "idle": True}) + "\n")
+        return at
+
+    def job(seq) -> list:
+        assert RG.run("box", project, w.state, w.cfg, seq, "test").run is not None
+        return [x["at"] for x in r.frames(seq)[-1]["machine"]]
+
+    def held(at) -> int:
+        return [x["at"] for x in MH.read(w.cfg, kept)].count(at)
+
+    first, second = while_idle(120), while_idle(240)
+    assert {first, second} <= set(job(2))
+    assert held(first) == held(second) == 1
+    header = json.loads((r.wdata / "agentic" / "worker" / "jobs" / f"{CID}-gate-002-a1"
+                         / "header.json").read_text())
+    assert header["payload"]["machine_after"] == {host: newest.isoformat()}
+    third = while_idle(360)
+    with monkeypatch.context() as lost:                 # a frame that is not delivered
+        lost.setattr(MH, "keep_rows", lambda *a, **kw: None)
+        sent = job(3)
+    assert third in sent and not {first, second} & set(sent) and held(third) == 0
+    assert third in job(4)
+    assert held(third) == held(first) == 1
+    report = MH.workers(w.cfg, since=newest - dt.timedelta(hours=1),
+                        until=newest + dt.timedelta(hours=1))
+    assert report["box"]["idle"]["rows"] == 3
+
+
+def test_a_persona_job_keeps_the_slot_limit_and_its_header_names_what_is_held(
+        tmp_path, fake, samplers, monkeypatch):
+    w = claude_world(tmp_path, fake, monkeypatch, tmp_path / "penv")
+    at = (dt.datetime.now().astimezone() - dt.timedelta(hours=1)).isoformat()   # kept 90 days
+    MH.keep_rows(w.cfg, "box", [{"host": "n1", "at": at}])
+    monkeypatch.setattr(MH, "keep_rows", lambda *a, **kw: None)
+    lock = WS.lock_path({"data_dir": str(tmp_path / "w" / "wdata")}, WS.host_name())
+    lock.parent.mkdir(parents=True)
+    lock.write_text("7")                                    # an earlier gate job's limit
+    got = persona(w)
+    assert not got.is_error, got.result_text
+    assert lock.read_text() == "7"                          # a persona job keeps it
+    assert until(lambda: held_by_someone(lock) and len(samplers()) == 1)
+    (header,) = (tmp_path).rglob("worker/jobs/*/header.json")
+    assert json.loads(header.read_text())["payload"]["machine_after"] == {"n1": at}
+
+
+T0 = dt.datetime(2026, 1, 1, 12, 0).astimezone()
+
+
+def at(seconds) -> str:
+    return (T0 + dt.timedelta(seconds=seconds)).isoformat()
+
+
+def box_rows(cfg, host, seconds) -> None:
+    file = MH.named_path(cfg, host)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("".join(json.dumps({"host": host, "at": at(s)}) + "\n" for s in seconds))
+
+
+def test_a_slurm_job_also_returns_the_rows_of_the_host_that_was_reached(tmp_path, monkeypatch):
+    cfg = {"data_dir": str(tmp_path)}
+    monkeypatch.setattr(WS, "host_name", lambda: "compute")
+    monkeypatch.setattr(MH, "box_sample", lambda *a: None)
+    box_rows(cfg, "login", (0, 30, 60))
+    box_rows(cfg, "compute", (45,))
+    box_rows(cfg, "unsampled", (90,))                       # no sampler's lock file
+    WS.lock_path(cfg, "login").write_text("2")
+    payload = {"machine_after": {"login": at(0)}}
+    got = WS.start(cfg, "slurm", payload).rows()
+    assert [(x["host"], x["at"]) for x in got] == [
+        ("login", at(30)), ("compute", at(45)), ("login", at(60))]
+    monkeypatch.setattr(WS, "AFTER_ROWS_MAX", 2)
+    assert [x["at"] for x in WS.start(cfg, "slurm", payload).rows()] == [at(45), at(60)]
+
+
+@pytest.mark.parametrize("payload", [
+    {}, {"machine_after": None}, {"machine_after": []}, {"machine_after": "now"},
+    {"machine_after": {"n": 5}}, {"machine_after": {"n": "nonsense"}},
+    {"machine_after": {"n": None}},
+    {"machine_after": {f"n{i}": at(0) for i in range(65)}}])
+def test_without_a_usable_machine_after_the_frame_is_as_before(tmp_path, monkeypatch, payload):
+    cfg = {"data_dir": str(tmp_path)}
+    monkeypatch.setattr(MH, "box_sample", lambda *a: None)
+    sampler = WS.start(cfg, "local", payload)
+    sampler.stop()
+    since = int((sampler.since - T0).total_seconds())
+    box_rows(cfg, sampler.host, (since - 60, since + 30))
+    box_rows(cfg, "login", (since + 30,))
+    WS.lock_path(cfg, "login").write_text("2")
+    assert [(x["host"], x["at"]) for x in sampler.rows()] == [(sampler.host, at(since + 30))]
+
+
+def test_an_empty_machine_after_of_64_or_fewer_takes_every_row(tmp_path, monkeypatch):
+    cfg = {"data_dir": str(tmp_path)}
+    monkeypatch.setattr(MH, "box_sample", lambda *a: None)
+    box_rows(cfg, WS.host_name(), (0, 30))
+    for payload in ({"machine_after": {}},
+                    {"machine_after": {f"n{i}": at(0) for i in range(64)}}):
+        assert [x["at"] for x in WS.start(cfg, "local", payload).rows()] == [at(0), at(30)]
+
+
+def test_headers_that_differ_only_in_machine_after_are_the_same_job(tmp_path):
+    w = _world(tmp_path)
+
+    def header(after, seq=1):
+        return RG._header({"gates": []}, w.state, w.cfg, seq, "J-1", "k", "0" * 40, "0" * 40, [],
+                          0, machine_after=after)
+    one, two = header({}), header({"n1": at(0)})
+    assert one["payload"]["machine_after"] == {} != two["payload"]["machine_after"]
+    assert WJ.header_digest(one) == WJ.header_digest(two)
+    old = {**one, "payload": {k: v for k, v in one["payload"].items() if k != "machine_after"}}
+    assert WJ.header_digest(old) == WJ.header_digest(two)       # an older coordinator's
+    assert WJ.header_digest(header({}, seq=2)) != WJ.header_digest(one)
+    assert two["payload"]["machine_after"] == {"n1": at(0)}     # the digest changes nothing

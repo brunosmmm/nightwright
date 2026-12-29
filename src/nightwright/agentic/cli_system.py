@@ -42,11 +42,20 @@ def _machine_parts(machine: dict) -> list:
 
 
 def _print_workers(workers: dict) -> None:
-    """SPEC-0890: one line per worker box with samples in the window."""
+    """SPEC-0890: one line per worker box with samples in the window. SPEC-0907: with what the
+    box did while no nw job ran on it."""
     for name, w in workers.items():
         parts = [f"{w['rows']} samples", *_machine_parts(w["machine"])]
         if w["monitor"]["share"] is not None:
             parts.append(f"monitor {w['monitor']['share']:.4%} of one cpu")
+        if w["idle"]:
+            busy, low = w["idle"]["machine"]["cpu_busy"], w["idle"]["machine"]["mem_available_mb"]
+            quiet = [f"{w['idle']['rows']} samples"]
+            if busy:
+                quiet.append(f"cpu busy {busy['mean']:.0%}")
+            if low is not None:
+                quiet.append(f"lowest available memory {low} MB")
+            parts.append(f"idle ({', '.join(quiet)})")
         _line(f"worker {name}: " + ", ".join(parts))
 
 

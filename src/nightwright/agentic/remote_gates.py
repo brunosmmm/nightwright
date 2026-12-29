@@ -377,7 +377,8 @@ def prepare(worker: dict, project_cfg: dict, campaign_state: dict, cfg, seq: int
     bind = bind_of(campaign_state["repo"]["worktree"], sha, build_id) if bind_commit else None
     return _header(project_cfg, campaign_state, cfg, seq, job_id, key, sha, base_sha, have, size,
                    host_slots=worker.get("slots"), bind=bind,
-                   green=SEL.worker_env(campaign_state, worker))
+                   green=SEL.worker_env(campaign_state, worker),
+                   machine_after=MH.held(cfg, worker["name"]))
 
 
 def cut(worker: dict, project_cfg: dict, campaign_state: dict, cfg, job_id: str, bundle: Path,
@@ -431,7 +432,8 @@ def cut(worker: dict, project_cfg: dict, campaign_state: dict, cfg, job_id: str,
 
 def _header(project_cfg: dict, campaign_state: dict, cfg, seq: int, job_id: str, key: str,
             sha: str, base_sha: str, have: list, size: int, host_slots=None,
-            bind: dict | None = None, green: dict | None = None) -> dict:
+            bind: dict | None = None, green: dict | None = None,
+            machine_after: dict | None = None) -> dict:
     """The `nw.job.v1` header (SPEC-0336). The gate list drops the coordinator-only keys
     (`_COORDINATOR_ONLY`): `remote`, and `reuse_from` (SPEC-0376), whose reuse decision the
     close made before dispatch and whose loop gate a close-tier list never carries.
@@ -440,7 +442,8 @@ def _header(project_cfg: dict, campaign_state: dict, cfg, seq: int, job_id: str,
     `payload.bind`, and the header then omits `writes_ok`: files the gates write would make the
     merged tree differ from the gated one, so that run takes the `tree` failure.
     SPEC-0685: `green` is `gate_selection.worker_env`; its commit needs nothing more in the
-    bundle, being an ancestor of the commit under test."""
+    bundle, being an ancestor of the commit under test. SPEC-0907: `machine_after` (the worker's
+    `machine_history.held`) is `payload.machine_after`."""
     from .events import settings as events_settings
     cid = campaign_state["id"]
     base_name = (campaign_state.get("repo") or {}).get("base") or "main"
@@ -455,6 +458,7 @@ def _header(project_cfg: dict, campaign_state: dict, cfg, seq: int, job_id: str,
     from . import gate_resources as GR          # SPEC-0504: the job's request
     payload["resources"] = GR.job_request(project_cfg.get("gates") or [], cfg)
     payload["job_class"] = job_class(campaign_state)      # SPEC-0511
+    payload["machine_after"] = machine_after or {}        # SPEC-0907
     if campaign_state.get("mem_boost"):         # SPEC-0515: the re-gate after an OOM kill
         from .queue import suggested_mem_mb     # (the worker clamps it to the node)
         payload["resources"]["mem_mb"] = suggested_mem_mb(payload["resources"]["mem_mb"])

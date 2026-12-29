@@ -70,7 +70,11 @@ def settings(cfg) -> dict:
 
 
 def header_digest(h: dict) -> str:
-    """sha256 of the whole header as received, in its sorted compact JSON form."""
+    """sha256 of the whole header as received, in its sorted compact JSON form. SPEC-0907:
+    without `payload.machine_after`, which is newer in a header built again for the same job."""
+    payload = h.get("payload")
+    if isinstance(payload, dict) and "machine_after" in payload:
+        h = {**h, "payload": {k: v for k, v in payload.items() if k != "machine_after"}}
     text = json.dumps(h, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -725,6 +729,9 @@ def submit(cfg, stdin, stdout) -> int:
                     frames.log = job / "frames.jsonl"
                 except OSError as e:                # a full disk: un-claimed, no traceback
                     claim_error = f"could not claim job {h['job_id']}: {e}"
+    if existing is None and claim_error is None:            # SPEC-0907: claimed
+        from . import worker_samples as WS
+        WS.ensure_idle(cfg, h["payload"].get("host_slots"), keep=h["kind"] == "persona")
     if existing is not None or claim_error is not None:     # outside jobs_lock
         _drain(stdin, h["bundle_bytes"])        # the client's upload, so it never hits EPIPE
         if reclaim_error is not None or claim_error is not None:

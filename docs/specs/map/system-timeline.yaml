@@ -7,3 +7,4 @@ uses:
 owns:
   - src/nightwright/agentic/system_timeline.py
   - src/nightwright/agentic/machine_history.py
+  - src/nightwright/agentic/worker_samples.py

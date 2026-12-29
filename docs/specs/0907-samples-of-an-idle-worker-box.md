@@ -2,7 +2,7 @@
 id: SPEC-0907
 title: "Samples of an idle worker box"
 short_title: "Sample idle worker boxes"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -149,26 +149,26 @@ lowest available memory to each worker's line, and `--json` carries `idle`.
 
 ## Acceptance criteria
 
-- [ ] After a submitted job or a `gate-job` has ended and its SSH session is over, one idle sampler runs on
+- [x] After a submitted job or a `gate-job` has ended and its SSH session is over, one idle sampler runs on
   that host; further jobs start no second one.
-- [ ] While no job runs it appends a row about every 120 seconds with memory, cpu, the three pressures,
+- [x] While no job runs it appends a row about every 120 seconds with memory, cpu, the three pressures,
   `agents` 0, `tests` 0 and a `span_s` above 0 from the second row on; with a job running there is still one
   row per interval.
-- [ ] A row carries `idle: true` only when its whole interval had no nw job on that host: not one taken while a
+- [x] A row carries `idle: true` only when its whole interval had no nw job on that host: not one taken while a
   `gate-job` is in checkout or waits for a slot, not the first after a job ends, not one whose interval held a
   job between two samples; a merged row carries it only when all its rows do.
-- [ ] It exits after 14 days without a job and when its data directory is gone, and after its installed code
+- [x] It exits after 14 days without a job and when its data directory is gone, and after its installed code
   changes it goes on as a new process of that code.
-- [ ] `NW_IDLE_SAMPLES=0` starts none, and a sampler that cannot start or sample leaves the job's outcome as
+- [x] `NW_IDLE_SAMPLES=0` starts none, and a sampler that cannot start or sample leaves the job's outcome as
   before.
-- [ ] A later job's `done` frame carries the rows taken while no job ran, and the coordinator keeps each once;
+- [x] A later job's `done` frame carries the rows taken while no job ran, and the coordinator keeps each once;
   after a frame that was not delivered, the next one carries those rows again.
-- [ ] Under Slurm, a job whose work runs on another host also returns the rows of the host that was reached.
-- [ ] A header without a usable `machine_after` gives the frame SPEC-0890 gives, and two headers that differ
+- [x] Under Slurm, a job whose work runs on another host also returns the rows of the host that was reached.
+- [x] A header without a usable `machine_after` gives the frame SPEC-0890 gives, and two headers that differ
   only in `machine_after` are the same job.
-- [ ] `nw system timeline` shows each worker's idle summary, also in `--json`, computed only over rows whose
+- [x] `nw system timeline` shows each worker's idle summary, also in `--json`, computed only over rows whose
   whole interval had no nw job on that host.
-- [ ] A sample of the idle sampler starts no subprocess and lists no process, and on the real kernel it takes
+- [x] A sample of the idle sampler starts no subprocess and lists no process, and on the real kernel it takes
   under 0.1 percent of one cpu.
 - [ ] (post-merge) After the workers are updated, a later job brings back idle samples of a worker box, with
   the monitor within budget. Check: `nw system timeline --since <update time> --json` has
@@ -200,11 +200,78 @@ lowest available memory to each worker's line, and `--json` carries `idle`.
 - **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and `python3 tools/spec_lint.py`
   exit 0.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_resource_meter.py tests/test_system_timeline.py
+  tests/test_remote_worker_metering.py`: 245 passed. `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py`
+  and `python3 tools/spec_lint.py` exit 0. The affected tests were left to gating.
+- Manual, on Linux with the real-kernel tests not skipped (`-k real` over the two metering files: 9 passed):
+  the idle sampler took 0.0056% of one cpu (100 samples against 120 s each), a job's sampling thread 0.011%.
+
+Tests by criterion (`R` = `tests/test_remote_worker_metering.py`, `M` = `tests/test_resource_meter.py`):
+
+- AC1: `R::test_one_idle_sampler_outlives_a_submitted_job`, `R::test_one_idle_sampler_outlives_a_gate_job`
+- AC2: `M::test_the_idle_loop_gives_idle_rows_with_spans_and_zero_counts`,
+  `M::test_the_idle_sampler_shares_the_interval_with_a_jobs_sampler`
+- AC3: `M::test_no_idle_row_while_a_job_holds_no_slot_or_just_after_it`,
+  `R::test_a_row_taken_while_a_gate_job_is_in_checkout_is_not_idle`,
+  `M::test_a_merged_row_is_idle_only_when_all_of_its_rows_are`
+- AC4: `M::test_the_idle_sampler_ends_after_14_days_without_a_job`,
+  `M::test_the_idle_sampler_ends_when_the_data_directory_is_gone`,
+  `M::test_the_idle_sampler_ends_when_its_lock_file_is_gone`,
+  `M::test_the_idle_sampler_ends_when_another_build_is_installed`,
+  `M::test_changed_code_replaces_the_sampler_with_a_new_process_of_it`
+- AC5: `R::test_without_an_idle_sampler_the_job_ends_as_before`, `M::test_ensure_idle_does_nothing_when_off`,
+  `M::test_a_sampler_that_cannot_start_raises_nothing`,
+  `M::test_a_failed_sample_or_build_check_does_not_end_the_sampler`
+- AC6: `R::test_idle_rows_come_back_with_a_later_job_and_are_kept_once`
+- AC7: `R::test_a_slurm_job_also_returns_the_rows_of_the_host_that_was_reached`
+- AC8: `R::test_without_a_usable_machine_after_the_frame_is_as_before`,
+  `R::test_headers_that_differ_only_in_machine_after_are_the_same_job`
+- AC9: `tests/test_system_timeline.py::test_a_workers_idle_summary_covers_only_the_rows_marked_idle`
+- AC10: `M::test_the_idle_sample_starts_nothing_and_lists_no_process`,
+  `M::test_real_idle_sample_is_within_its_budget`
+
 ## Rollout / migration
 
 No data moves. A worker starts its idle sampler with the first job after it is updated
 (`nw workers update`). The process stays on the box, which other users may see, for up to 14 days after its
 last job; `NW_IDLE_SAMPLES=0` turns it off.
+
+### As shipped (2026-12-29)
+
+- **Code changes.** The sampler compares the installed build id (`buildid.local()`) with the one it started
+  with, so an update of any file it runs replaces it. The id is worked out again only when a `stat` of the
+  package's files differs, and not while a worker update runs, so a sample starts no subprocess.
+- **Ending it.** It also ends when its lock file is removed or replaced. `NW_IDLE_SAMPLES=0` starts no new one
+  and no longer refreshes the lock file; removing `machine-sampler-<host>.lock` (in the data directory's
+  `agentic/`) ends a running one at its next wake.
+- **Lock file.** `ensure_idle(cfg, slots, keep=True)` is the persona job's call; it writes the host's
+  `agentic.gates.slots` when the file is empty. It probes with a shared `flock`, and a new sampler retries for a
+  moment, so a probe does not end it.
+- **Idle mark.** `ensure_idle` also touches `machine-job-<host>`, so a claim and its upload are job time. A row
+  is not idle when the previous row is ahead of the clock (the clock was set back).
+- **Merged rows.** A row is sent when its own `at` is newer than the named time. Once the worker has merged
+  later rows into a row the coordinator already holds, up to one merged interval (at most an hour) just after
+  the named time does not reach the coordinator.
+- The idle wake is 120.5 s, so that a wake is never a hair short of the 120 s spacing under pressure.
+  `machine_after` names at most the 64 hosts heard from last. `nw data usage` counts the two new files with the
+  system timeline.
+
+```nw-picture
+part: History
+pictures:
+  - type: order of events
+    title: A worker box goes on sampling itself after an nw job has ended
+    actors: [Runner, Worker job, Idle sampler]
+    steps:
+      - {from: Runner, to: Worker job, says: says how far its history reaches, mark: new}
+      - {from: Worker job, to: Idle sampler, says: starts it if none is running, mark: new}
+      - {at: Worker job, says: does its work and ends}
+      - {at: Idle sampler, says: "samples every 2 min, up to 14 days with no job", mark: new}
+      - {from: Runner, to: Worker job, says: starts a later job}
+      - {from: Worker job, to: Runner, says: returns the rows the runner does not hold yet, mark: changed}
+```
 
 ## Split remainders
 
@@ -214,10 +281,10 @@ last job; `NW_IDLE_SAMPLES=0` turns it off.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

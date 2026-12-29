@@ -5,9 +5,11 @@ import datetime as dt
 import fcntl
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -985,3 +987,335 @@ def test_real_sampling_thread_is_within_its_budget(cfg, monkeypatch):
     rows = len(box(cfg, sampler.host)) - before
     print(f"sampling thread: {share:.6%} of one cpu over {rows} rows")
     assert rows >= 25 and share < 0.001
+
+
+# ---- SPEC-0907: a box between jobs ----------------------------------------------------------------
+
+def quiet(cfg, host="node1"):
+    return [r.get("idle", False) for r in box(cfg, host)]
+
+
+def marked(cfg, second, host="node1"):
+    """A job ran on the box at `after(second)`."""
+    MH.mark_job(cfg, host)
+    stamp = after(second).timestamp()
+    os.utime(MH.job_mark(cfg, host), (stamp, stamp))
+
+
+NOBODY = {"agents": 0, "tests": 0}
+
+
+def sampler_lock(cfg, text="2", *, host=None, age=None):
+    path = WS.lock_path(cfg, host or WS.host_name())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    if age is not None:
+        stamp = (NOW - age).timestamp()
+        os.utime(path, (stamp, stamp))
+    return path
+
+
+def idle_loop(cfg, seconds, proc=None):
+    """`WS.idle` over the given clock: one wake per entry, then it is stopped. With `proc`, the
+    machine's counters grow with the clock."""
+    stop, times = threading.Event(), list(seconds)
+
+    def clock():
+        second = times.pop(0)
+        if proc:
+            machine(proc, busy=100 + second, idle=900 + second, stall=second * 100_000)
+        if not times:
+            stop.set()
+        return after(second)
+    return WS.idle(cfg, clock=clock, wake_s=0, stop=stop)
+
+
+def test_the_idle_loop_gives_idle_rows_with_spans_and_zero_counts(cfg, proc):
+    sampler_lock(cfg)
+    assert idle_loop(cfg, [0, 120, 240], proc) == "stopped"
+    rows = box(cfg, WS.host_name())
+    assert [r["span_s"] for r in rows] == [0, 120, 120]
+    assert {(r["agents"], r["tests"], r["mem_available_mb"]) for r in rows} == {(0, 0, 4096)}
+    assert all("cost_ms" in r for r in rows)
+    assert [(r["cpu_busy"], r["cpu_stall"], r["mem_stall"], r["io_stall"]) for r in rows[1:]] \
+        == [(0.5, 0.1, 0.1, 0.1)] * 2
+    assert quiet(cfg, WS.host_name()) == [False, True, True]    # nothing before the first
+
+
+def test_the_idle_sampler_shares_the_interval_with_a_jobs_sampler(cfg, proc):
+    sampler_lock(cfg)
+    host = WS.host_name()
+    MH.box_sample(cfg, host, {"agents": 1, "tests": 0}, after(0))
+    idle_loop(cfg, [10])                                        # not due: a job just sampled
+    idle_loop(cfg, [120])
+    MH.box_sample(cfg, host, {"agents": 1, "tests": 0}, after(130))
+    assert [r["at"] for r in box(cfg, host)] == [after(s).isoformat() for s in (0, 120)]
+
+
+def test_no_idle_row_while_a_job_holds_no_slot_or_just_after_it(cfg, proc):
+    """A `gate-job` in checkout: both counts are 0, its sampler touches the mark."""
+    MH.box_sample(cfg, "node1", NOBODY, after(0))
+    MH.box_sample(cfg, "node1", NOBODY, after(120))             # idle
+    marked(cfg, 150)                                            # checkout, or waiting
+    MH.box_sample(cfg, "node1", NOBODY, after(160))
+    marked(cfg, 200)                                            # it ends
+    MH.box_sample(cfg, "node1", NOBODY, after(280))             # the first row after it
+    MH.box_sample(cfg, "node1", NOBODY, after(400))
+    marked(cfg, 450)                                            # a job between two samples
+    MH.box_sample(cfg, "node1", NOBODY, after(520))
+    MH.box_sample(cfg, "node1", NOBODY, after(640))
+    assert quiet(cfg) == [False, True, False, False, True, False, True]
+
+
+@pytest.mark.parametrize("given", [{"agents": 1, "tests": 0}, {"agents": 0, "tests": 1},
+                                   {"agents": 0, "tests": 0, "busy": True},
+                                   {"agents": None, "tests": 0}])
+def test_a_row_with_a_job_counted_or_alive_is_not_idle(cfg, proc, given):
+    MH.box_sample(cfg, "node1", NOBODY, after(0))
+    MH.box_sample(cfg, "node1", given, after(120))
+    assert quiet(cfg) == [False, False]
+
+
+def test_a_clock_set_back_gives_no_idle_row(cfg, proc):
+    MH.box_sample(cfg, "node1", NOBODY, after(120))
+    MH.box_sample(cfg, "node1", NOBODY, after(0))
+    assert quiet(cfg) == [False, False]
+
+
+def test_a_mark_that_cannot_be_read_gives_no_idle_row(cfg, proc, monkeypatch):
+    MH.box_sample(cfg, "node1", NOBODY, after(0))
+    monkeypatch.setattr(MH, "job_mark", lambda cfg, host: Path("/proc/self/mem/x"))
+    MH.box_sample(cfg, "node1", NOBODY, after(120))
+    assert quiet(cfg) == [False, False]
+
+
+def test_a_jobs_sampler_marks_its_start_its_wakes_and_its_stop(cfg, monkeypatch):
+    seen = []
+    monkeypatch.setattr(WS, "WAKE_S", 0.01)
+    monkeypatch.setattr(MH, "mark_job", lambda cfg, host: seen.append("mark"))
+    monkeypatch.setattr(MH, "box_sample", lambda *a: seen.append("sample"))
+    sampler = WS.start(cfg, "local", {})
+    try:
+        assert until(lambda: seen.count("sample") >= 3)
+    finally:
+        sampler.stop()
+    assert seen[:4] == ["mark", "sample", "mark", "sample"] and seen[-1] == "mark"
+
+
+def test_the_mark_has_the_time_of_now(cfg):
+    before = time.time()
+    MH.mark_job(cfg, "node1")
+    assert before - 0.001 <= MH.job_mark(cfg, "node1").stat().st_mtime <= time.time() + 0.001
+
+
+def test_a_merged_row_is_idle_only_when_all_of_its_rows_are(cfg):
+    day = 86400
+    rows = [frame_row(-2 * day + s, host, worker="box", **({"idle": True} if idle else {}))
+            for host, pair in (("node1", (True, True)), ("node2", (True, False)))
+            for s, idle in zip((0, 30), pair)]
+    MH.keep_rows(cfg, "box", rows, now=NOW)
+    got = MH.read(cfg, MH.named_path(cfg, "box"))
+    assert [(r["host"], r["n"], r.get("idle")) for r in got] == [
+        ("node1", 2, True), ("node2", 2, None)]
+
+
+@pytest.mark.parametrize("payload,tests", [("1", 1), ("4", 3), ("", 2), ("lots", 2)])
+def test_the_idle_sampler_counts_under_the_lock_files_slot_limit(cfg, proc, payload, tests):
+    from nightwright.agentic import gate_slots
+    cfg = {**cfg, "agentic": {"gates": {"slots": 2}}}
+    sampler_lock(cfg, payload)
+    fds = [gate_slots._lock_slot(cfg, None, n) for n in range(3)]
+    try:
+        idle_loop(cfg, [0])
+    finally:
+        for fd in fds:
+            os.close(fd)
+    (row,) = box(cfg, WS.host_name())
+    assert row["tests"] == tests
+
+
+@pytest.fixture
+def held_lock(cfg):
+    """The idle sampler's state over a held lock file, the job 14 days before `NOW` at most."""
+    Path(cfg["data_dir"]).mkdir(parents=True, exist_ok=True)
+    sampler_lock(cfg, age=dt.timedelta(0))
+    fd = WS._hold(WS.lock_path(cfg, WS.host_name()))
+    yield WS._Idle(cfg, WS.host_name(), fd)
+    os.close(fd)
+
+
+def test_the_idle_sampler_ends_after_14_days_without_a_job(cfg, proc, held_lock):
+    day = 86400
+    assert held_lock.wake(after(14 * day)) is None
+    assert held_lock.wake(after(14 * day + 1)) == "expired"
+    assert len(box(cfg, WS.host_name())) == 1
+
+
+@pytest.mark.parametrize("how", ["removed", "replaced"])
+def test_the_idle_sampler_ends_when_its_lock_file_is_gone(cfg, proc, held_lock, how):
+    path = WS.lock_path(cfg, WS.host_name())
+    other = path.with_name("other")
+    other.write_text("2")
+    os.replace(other, path) if how == "replaced" else path.unlink()
+    assert held_lock.wake(NOW) == "removed"
+    assert box(cfg, WS.host_name()) == []
+
+
+def test_the_idle_sampler_ends_when_the_data_directory_is_gone(cfg, proc, held_lock):
+    shutil.rmtree(cfg["data_dir"])
+    assert held_lock.wake(NOW) == "gone"
+    assert not Path(cfg["data_dir"]).exists()
+
+
+def test_the_idle_sampler_ends_when_another_build_is_installed(cfg, proc, held_lock,
+                                                               monkeypatch):
+    asked = []
+    monkeypatch.setattr(WS.buildid, "local", lambda: asked.append(1) or "b1:new")
+    assert held_lock.wake(after(0)) is None and asked == []         # no file changed
+    monkeypatch.setattr(WS, "_stamp", lambda: ("touched",))
+    marker = S.agentic_dir(cfg) / "worker" / "updating"
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    assert held_lock.wake(after(120)) is None and asked == []       # mid-update
+    marker.unlink()
+    assert held_lock.wake(after(240)) == "changed"
+
+
+def test_touched_files_of_the_same_build_end_nothing(cfg, proc, held_lock, monkeypatch):
+    asked = []
+    monkeypatch.setattr(WS.buildid, "local", lambda: asked.append(1) or held_lock.build)
+    monkeypatch.setattr(WS, "_stamp", lambda: ("touched",))
+    assert held_lock.wake(after(0)) is None and held_lock.wake(after(120)) is None
+    assert asked == [1]
+
+
+def test_a_failed_sample_or_build_check_does_not_end_the_sampler(cfg, held_lock, monkeypatch):
+    def boom(*a, **kw):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(MH, "box_sample", boom)
+    monkeypatch.setattr(WS, "_stamp", boom)
+    assert held_lock.wake(NOW) is None
+
+
+def test_only_one_idle_sampler_holds_a_host(cfg, held_lock):
+    assert WS.idle(cfg) == "held"
+
+
+def test_a_jobs_probe_of_the_lock_does_not_end_a_new_sampler(cfg):
+    path = sampler_lock(cfg)
+    with open(path) as probe:
+        fcntl.flock(probe, fcntl.LOCK_SH)
+        release = threading.Timer(0.07, fcntl.flock, (probe, fcntl.LOCK_UN))
+        release.start()
+        fd = WS._hold(path)
+        release.join()
+    assert fd is not None
+    os.close(fd)
+
+
+def test_an_idle_sampler_without_a_lock_file_starts_nothing(cfg):
+    assert WS.idle(cfg) == "held"
+    assert not WS.lock_path(cfg, WS.host_name()).exists()
+
+
+@pytest.mark.parametrize("why,fails,code,ran", [("changed", False, 0, 1), ("changed", True, 1, 1),
+                                                ("expired", False, 0, 0)])
+def test_changed_code_replaces_the_sampler_with_a_new_process_of_it(monkeypatch, why, fails,
+                                                                    code, ran):
+    calls = []
+
+    def execv(*a):
+        calls.append(a)
+        if fails:
+            raise OSError("no interpreter")
+    every = []
+    monkeypatch.setattr(WS, "idle", lambda cfg, **kw: every.append(kw["wake_s"]) or why)
+    monkeypatch.setattr(os, "execv", execv)
+    monkeypatch.setattr(WS.signal, "signal", lambda *a: None)
+    assert WS.main() == code
+    assert calls == [(sys.executable, [sys.executable, "-m", WS.MODULE])] * ran
+    assert every == [pytest.approx(120, abs=1)]
+
+
+@pytest.fixture
+def spawned(monkeypatch):
+    calls = []
+    monkeypatch.delenv(WS.OFF_ENV, raising=False)
+    monkeypatch.setattr(WS, "_spawn", lambda cfg: calls.append(1))
+    return calls
+
+
+def test_ensure_idle_writes_the_slot_limit_and_refreshes_the_lock(cfg, spawned):
+    cfg = {**cfg, "agentic": {"gates": {"slots": 3}}}
+    path = WS.lock_path(cfg, WS.host_name())
+    WS.ensure_idle(cfg, None, keep=True)                # a persona job comes first
+    assert path.read_text() == "3"
+    WS.ensure_idle(cfg, 12)
+    os.utime(path, (0, 0))
+    before = time.time()
+    WS.ensure_idle(cfg, None, keep=True)
+    assert path.read_text() == "12" and path.stat().st_mtime >= before - 1
+    WS.ensure_idle(cfg, None)                           # a gate job without `host_slots`
+    assert path.read_text() == "3" and len(spawned) == 4
+    assert MH.job_mark(cfg, WS.host_name()).exists()
+
+
+def test_ensure_idle_starts_none_beside_a_running_one(cfg, spawned, held_lock):
+    WS.ensure_idle(cfg, 5)
+    assert spawned == []
+    assert WS.lock_path(cfg, WS.host_name()).read_text() == "5"
+
+
+def test_ensure_idle_does_nothing_when_off(cfg, spawned, monkeypatch):
+    monkeypatch.setenv(WS.OFF_ENV, "0")
+    WS.ensure_idle(cfg, 2)
+    assert spawned == [] and not WS.lock_path(cfg, WS.host_name()).exists()
+
+
+def test_a_sampler_that_cannot_start_raises_nothing(cfg, spawned, monkeypatch):
+    def boom(cfg):
+        raise OSError("no fork")
+    monkeypatch.setattr(WS, "_spawn", boom)
+    WS.ensure_idle(cfg, 2)
+    WS.ensure_idle({"data_dir": "/proc/nope"}, 2)
+
+
+def test_held_is_the_newest_row_of_each_host(cfg, monkeypatch):
+    assert MH.held(cfg, "box") == {}
+    MH.keep_rows(cfg, "box", [frame_row(60), frame_row(0), frame_row(30, "node2")], now=NOW)
+    MH.keep_rows(cfg, "other", [frame_row(90)], now=NOW)
+    assert MH.held(cfg, "box") == {"node1": frame_row(60)["at"], "node2": frame_row(30)["at"]}
+    monkeypatch.setattr(MH, "HELD_HOSTS_MAX", 1)
+    assert MH.held(cfg, "box") == {"node1": frame_row(60)["at"]}    # the newest heard from
+
+
+def test_the_idle_sample_starts_nothing_and_lists_no_process(cfg, proc, held_lock, monkeypatch):
+    def forbidden(*a, **k):
+        raise AssertionError("not allowed")
+    for name in ("Popen", "run"):
+        monkeypatch.setattr(subprocess, name, forbidden)
+    real_scandir, listed = os.scandir, []
+    monkeypatch.setattr(os, "scandir", lambda p=".": listed.append(str(p)) or real_scandir(p))
+    real_listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda p=".": listed.append(str(p)) or real_listdir(p))
+    failed = []
+    monkeypatch.setattr(MH, "box_sample",
+                        lambda *a, _real=MH.box_sample: failed.append(_real(*a)))
+    assert held_lock.wake(NOW) is None
+    assert failed[0]["tests"] == 0                      # a row was taken
+    assert not [p for p in listed if p.startswith((str(proc), "/proc"))]
+
+
+def test_real_idle_sample_is_within_its_budget(cfg, held_lock, monkeypatch):
+    """100 due wakes of the idle sampler, in cpu time, against the 120 s between them."""
+    if not Path("/proc/meminfo").exists():
+        pytest.skip("no /proc")
+    monkeypatch.setattr(RSM, "PROC", "/proc")
+    start = dt.datetime.now().astimezone()
+    began = time.thread_time()
+    for wake in range(100):
+        assert held_lock.wake(start + dt.timedelta(seconds=wake * WS.IDLE_S)) is None
+    share = (time.thread_time() - began) / (100 * WS.IDLE_S)
+    rows = len(box(cfg, WS.host_name()))
+    print(f"idle sampler: {share:.6%} of one cpu over {rows} rows")
+    assert rows >= 95 and share < 0.001                 # fewer only under pressure
