@@ -189,6 +189,8 @@ Built to Design. Points the Design leaves open:
   `tests/test_worker_ssh_command.py`, `tests/test_workers_registry.py`, `tests/test_worker_jobs.py`,
   `tests/test_conductor_role.py` and `tests/test_workers_update_schedule.py`: 591 passed.
 - `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py`: exit 0.
+- After the first gate run flagged a bare `join` in a new test: `uv run pytest -q tests/test_test_waits.py
+  tests/test_resource_meter.py`: 214 passed.
 - The affected tests and the no-regressions check are left to the queue's gates.
 - AC1: `tests/test_resource_meter.py::test_idle_on_starts_one_sampler_beside_a_lock_file_nobody_holds`,
   `::test_idle_on_starts_none_beside_a_running_sampler`,

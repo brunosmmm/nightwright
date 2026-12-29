@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import pytest
 from click.testing import CliRunner
 from crontab_stub import Crontab
-from waits import until
+from waits import join, until
 
 from nightwright.agentic import data_usage as DU
 from nightwright.agentic import executor_slurm as ES
@@ -2500,7 +2500,7 @@ def test_start_records_its_boot_only_under_the_hosts_lock(cfg, spawned, crontab,
         thread.start()
         thread.join(0.3)
         assert thread.is_alive() and booted(cfg)["ran"] is None
-    thread.join(30)
+    join(thread)
     assert booted(cfg) == {"line": "boot-a", "ran": "boot-b"}
 
 
