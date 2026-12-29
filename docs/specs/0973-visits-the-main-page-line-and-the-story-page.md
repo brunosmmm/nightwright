@@ -2,10 +2,11 @@
 id: SPEC-0973
 title: "The story page: what finished and what went wrong"
 short_title: "While you were away: the story page"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2349
 parent: none
 depends_on: [SPEC-0970]
