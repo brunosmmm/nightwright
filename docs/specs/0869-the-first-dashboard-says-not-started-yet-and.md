@@ -82,6 +82,8 @@ When `notStarted`:
 - The "Nothing is running" panel says "The runner has not started yet." and shows the command. The
   text "The next item starts within 20 seconds." and "A slot is free. It starts on the next pass."
   are not shown.
+- A queued row that would read "starts next" reads "runner not started", and its detail line reads
+  "The runner has not started yet." (`queueWaits` in `home.js` takes `notStarted` besides `dead`).
 
 The constant `RESTART` goes away: the panel and the copy button use `command`.
 
@@ -95,11 +97,15 @@ under SPEC-0861. The first matching row wins:
 |---|---|---|
 | no shown project | `project` | `nw projects add NAME --repo PATH --yes`, `nw projects init NAME --yes` |
 | no campaign of a shown project has ever existed, and no open idea belongs to a shown project | `idea` | `nw idea capture "TITLE" --project <first shown project>` |
-| no campaign of a shown project has ever existed | `queue` | `nw queue add <ID>` (the first such idea in `nw next` order; a dry run, `--yes` queues) |
+| no campaign of a shown project has ever existed | `queue` | for the first open idea of a shown project, in `nw next` order (see below) |
 | otherwise | `None` | |
 
-When the chosen idea's own next step is the after-export step, the `queue` stage shows that step
-instead. `text` is one short line ("Register a project", "Capture an idea", "Queue it").
+"Open idea" means a row of `collect_next_tasks` without filters, so an exported idea whose spec is
+accepted or in-progress counts (see *After export*). Stage `queue` shows `nw queue add <ID>` (a dry
+run, `--yes` queues) only for an idea with no `:SPEC:`. For an idea with a spec it shows that idea's
+own next step (`next_step_for_idea`), for example `nw spec export <SPEC>` or the after-export step.
+
+`text` is one short line ("Register a project", "Capture an idea", "Queue it").
 
 The snapshot carries `first_step`. Surfaces add `text` and `commands` only where they are already
 empty:
@@ -154,9 +160,12 @@ picture: none
 - [ ] With a `start` record or a lease file and no held lease, the stopped alarm shows as today.
 - [ ] The command shown is the one in the Design's table for stopped, hung with the unit and hung
       without it; no page holds a fixed restart command.
-- [ ] When not started, the runner panel, the "Nothing is running" panel and the shared header say
-      so and none promises that an item will start.
-- [ ] `first_step` returns each of the four rows for a home in that condition.
+- [ ] When not started, the runner panel, the "Nothing is running" panel, the queued rows with
+      their detail line and the shared header say so, and none says that an item starts next or will
+      start.
+- [ ] `first_step` returns each of the four rows for a home in that condition, stage `queue` shows
+      an idea's own next step when it has a spec, and a home whose only idea is exported and never
+      queued gets stage `queue` with the after-export step, not stage `idea`.
 - [ ] Empty home, ideas and roadmap pages show the first step's text and commands, and show today's
       text when it is `None`.
 - [ ] `nw next` without filters prints the `Next step:` line when there is a first step, also with
@@ -170,9 +179,11 @@ picture: none
 - **Automated tests:**
   - new `tests/test_first_run_steps.py` (`pytestmark = pytest.mark.fast`), in an isolated home:
     `ran` and `command` for each runner state (unit presence faked), the four `first_step` rows,
-    `nw next` output, and the export → `nw next` → idea facts → queued sequence;
+    stage `queue` for an idea without a spec, with a spec not yet exported and as the only, exported
+    idea, `nw next` output, and the export → `nw next` → idea facts → queued sequence;
   - `tests/js/page_logic.test.js` (run by `tests/test_dashboard_page_logic.py`): `troubleModel`
-    for never ran, stopped, hung and a missing `ran`; the runner panel and empty-home text;
+    for never ran, stopped, hung and a missing `ran`; the runner panel and empty-home text; a queued
+    row with a free slot when not started (label and detail line);
   - `tests/js/ideas.test.js`, run by its Python wrapper, and `tests/test_dashboard_roadmap.py`:
     the empty lines with and without `first_step`;
   - `tests/test_dashboard_snapshot.py`, `tests/test_workflow.py`, `tests/test_export.py`: updated
