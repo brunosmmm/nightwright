@@ -263,7 +263,7 @@ part records visits, "Since you left" is there only when an absence was recorded
 
 ## Split remainders
 
-- Visits and the main-page line — The second part, after the story page, built as the approved mockup
+- IDEA-2361 — Visits and the main-page line — The second part, after the story page, built as the approved mockup
   shows it (ESC-0151, "build it as shown"; commit `fe6d9673`, `docs/design/story-page`). (needs: this)
   Visits (`static/app.js`): `POST /api/story/visit` when the page loads, becomes visible, and on a
   trusted `pointerdown`, `keydown`, `wheel` or `touchstart` event; only while the document is visible
