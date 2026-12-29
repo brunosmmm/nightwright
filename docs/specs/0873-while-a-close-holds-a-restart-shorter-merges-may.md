@@ -60,7 +60,7 @@ pictures:
       - {from: Runner, to: Long merge, says: starts its tests on this machine}
       - {at: Runner, says: "new nw code arrives, so the restart waits"}
       - {at: Runner, says: says when the long merge should end, mark: new}
-      - {from: Runner, to: Short merge, says: "if a slot is free and it should end first, starts it", mark: new}
+      - {from: Runner, to: Short merge, says: "if docs-only, or ends first and a slot is free, starts it", mark: new}
       - {from: Short merge, to: Runner, says: is merged, mark: new}
       - {from: Long merge, to: Runner, says: is merged}
       - {at: Runner, says: restarts once no merge holds it}
@@ -100,7 +100,9 @@ after the submit makes its `until` too early, which lets fewer closes start.
 ### Which closes a draining tick starts
 
 In `_tick`, a `close` step that the drain defers today is instead judged further when a `close` entry
-of the restart set still blocks and the runner can detach runs. The **hold end** is the latest
+of the restart set still blocks and the runner can detach runs. A close behind a running close of its
+repository (SPEC-0750) is not one of these: it keeps its close-train wait and never shows
+`restart_wait`. The holding close's repository is always such a case. The **hold end** is the latest
 non-null `until` of those restart-set entries. Closes started during the drain are not in the restart
 set, so they never move it.
 
@@ -148,9 +150,12 @@ for it.
 - [ ] A draining tick starts a close of another repository that has no running or live close, finds a
       gate slot free and is expected to end before the holding close; it is journaled as
       `close_started_in_drain` and merges before the restart.
-- [ ] It does not start when the repository is the holder's or has a live close record, no gate slot
-      is free, it is not the head of its train, its duration is unknown, it would end at or after the
-      hold end, or the hold end is unknown or overdue. It then shows `restart_wait`.
+- [ ] A close of another repository does not start when its repository has a live close record, no
+      gate slot is free, it is not the head of its train, its duration is unknown, it would end at or
+      after the hold end, or the hold end is unknown or overdue. It then shows `restart_wait`. A close
+      behind a running close of its repository, the holding close's repository included, does not start
+      either: it waits behind it in the close train, as today (SPEC-0750), and shows no
+      `restart_wait`.
 - [ ] A `--docs-only` merge of another repository with no running or live close starts also when the
       hold end is unknown or overdue, and with no free gate slot.
 - [ ] A close started during the drain does not move the hold end: once the holding close has ended,
@@ -168,7 +173,8 @@ for it.
   - `until` on the rows and in the lease info, and `_drain_info`;
   - the three texts of `restart_wait_text` with a fixed `now`, and an unchanged non-close row;
   - a short close of another repository starts, is journaled and merges while the holder runs;
-  - one case for each reason not to start, and the docs-only cases;
+  - one case for each reason not to start, a close of the holder's repository keeping its
+    close-train wait without `restart_wait`, and the docs-only cases;
   - no further close after the holder ends, and the exec after the started close is done;
   - no close starts when only another kind blocks, or with a runner that cannot detach.
 - Kept green: `tests/test_agentic_reexec.py`, `tests/test_agentic_drain_signal.py`,
