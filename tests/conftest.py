@@ -366,6 +366,15 @@ def _no_background_work_suggestions(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_background_item_summaries(monkeypatch):
+    """SPEC-0961: a runner tick starts the item summaries in a daemon thread that nothing waits
+    for, so no test starts one. `test_item_summaries.py` overrides this and keeps the real
+    function."""
+    from nightwright.agentic import item_summaries
+    monkeypatch.setattr(item_summaries, "on_tick", lambda cfg, pool, draining=False: None)
+
+
+@pytest.fixture(autouse=True)
 def _own_ssh_dirs_removed(monkeypatch):
     """SPEC-0713: a data dir with a long path puts its ssh control folder in the real /tmp
     (`nw-ssh-<uid>-<hash>`). Remove the ones this test created, and only those."""

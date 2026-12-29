@@ -2,7 +2,7 @@
 id: SPEC-0961
 title: Summarize newly merged items automatically
 short_title: "Summaries of merged items, by itself"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -132,24 +132,24 @@ function.
 
 ## Acceptance criteria
 
-- [ ] A long-running runner tick stores summaries for items merged in the last 7 days that have
+- [x] A long-running runner tick stores summaries for items merged in the last 7 days that have
   none, with no command run; `ok` and `failed` records and older items are not sent.
-- [ ] `on_tick` returns while the model call is still running, and the call is not counted among
+- [x] `on_tick` returns while the model call is still running, and the call is not counted among
   the pool's agent slots.
-- [ ] No thread is started by a one-shot tick, while draining, with `auto: false`, with invalid
+- [x] No thread is started by a one-shot tick, while draining, with `auto: false`, with invalid
   settings, within 60 seconds of the last start, while the earlier thread is alive or while
   `item_summaries_call.lock` is held.
-- [ ] One pass makes at most one call, of at most 10 items of one project, the project of the
+- [x] One pass makes at most one call, of at most 10 items of one project, the project of the
   newest readable item; unreadable items do not stop later ones from being sent.
-- [ ] After a failed call, automatic or manual, or an error in a pass, no automatic call starts for
+- [x] After a failed call, automatic or manual, or an error in a pass, no automatic call starts for
   15 minutes, also after a runner restart; a manual `write` is not held by this wait.
-- [ ] An automatic pass calls no model during a rate-limit backoff, a usage pause, an open usage
+- [x] An automatic pass calls no model during a rate-limit backoff, a usage pause, an open usage
   limit covering Haiku, or when `daily_usd` would be passed. Its cost is added to the same daily
   spend and records, and its journal entry has `auto: true`.
-- [ ] `agentic.item_summaries.auto` defaults to `true`; a value that is not a boolean is reported
+- [x] `agentic.item_summaries.auto` defaults to `true`; a value that is not a boolean is reported
   as a problem; `write` works with `auto: false`.
-- [ ] `on_tick` never raises; a repeated identical error is journaled once.
-- [ ] The system map holds the link `Queue` uses `Item summaries` and `python3 tools/system_map.py`
+- [x] `on_tick` never raises; a repeated identical error is journaled once.
+- [x] The system map holds the link `Queue` uses `Item summaries` and `python3 tools/system_map.py`
   exits 0.
 - [ ] (post-merge) The running queue summarizes a newly merged item without anybody running
   `write`. Check: look in `nw queue events` for an `item_summaries` event with `auto` true and at
@@ -170,6 +170,50 @@ function.
 - **Manual verification:** none before merge; the running queue is the post-merge criterion.
 - **Regression guard:** the project's gates pass, including the drawing of the repository's map.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q -n 0 tests/test_item_summaries.py`: passed.
+- `uv run pytest -q -n 4 tests/test_system_map.py`: passed.
+- On a worker (GATEJOB-5665), `tests/test_dashboard_layout.py -k repositorys_map`: passed, so the
+  new arrow needs no `quiet` entry.
+- `python3 tools/system_map.py` and `python3 tools/test_tiers.py --check`: exit 0.
+- The affected tests and the suites were left to gating. No manual step before merge.
+
+Tests per criterion, all in `tests/test_item_summaries.py`:
+
+- AC1: `::test_a_runner_loop_stores_summaries_with_no_command`,
+  `::test_a_pass_sends_only_new_items_of_the_last_seven_days`
+- AC2: `::test_on_tick_returns_during_the_call_and_takes_no_agent_slot`
+- AC3: `::test_no_thread_for_a_one_shot_tick_a_drain_or_the_settings`,
+  `::test_no_thread_within_a_minute_of_the_last_one`,
+  `::test_no_thread_while_the_call_lock_is_held`, the earlier thread in
+  `::test_on_tick_returns_during_the_call_and_takes_no_agent_slot`, the wiring in
+  `::test_the_runner_tick_starts_one_unless_draining_or_one_shot`
+- AC4: `::test_a_pass_makes_one_call_of_ten_items_of_the_newest_items_project`,
+  `::test_unreadable_items_do_not_choose_the_project_or_stop_later_ones`
+- AC5: `::test_after_a_failed_call_no_automatic_call_for_fifteen_minutes`,
+  `::test_write_is_not_held_by_the_wait_and_its_reservation_keeps_it`,
+  `::test_an_error_after_a_paid_call_waits_and_is_journaled_once`
+- AC6: `::test_a_pass_calls_no_model_while_something_holds_it`,
+  `::test_an_automatic_call_shares_the_daily_spend_and_is_marked`
+- AC7: `::test_default_settings`, `::test_bad_settings_are_reported_and_nothing_is_called`,
+  `::test_auto_false_leaves_write_working`
+- AC8: `::test_on_tick_never_raises_and_journals_each_error_once`,
+  `::test_a_thread_that_cannot_start_frees_the_lock`,
+  `::test_a_pass_leaves_an_unreadable_spend_file_and_says_so_once`
+- AC9: `::test_the_map_says_the_queue_starts_the_item_summaries`
+
+In `::test_bad_settings_are_reported_and_nothing_is_called` the unknown-key case `auto` became
+`autos`, because `auto` is now a setting.
+
+### As shipped (2026-12-29)
+
+Built to the Design. Also:
+
+- `item_summaries` (SPEC-0906) and `item_summaries_failed` are listed in `schemas.RUNNER_KINDS`;
+  the first was missing.
+- `on_tick` reads the settings once and hands them to its thread.
+
 ## Rollout / migration
 
 No data migration. It is on once the runner restarts with this code. The first passes catch up the
@@ -183,10 +227,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

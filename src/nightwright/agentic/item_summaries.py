@@ -1,17 +1,22 @@
-"""SPEC-0906: one short plain summary per merged item, written on request. An item is a campaign in
-state `MERGED`. A cheap model, with every tool off, retells what nw already has about it; code
+"""SPEC-0906: one short plain summary per merged item, written on request and (SPEC-0961) by the
+long-running runner as items merge (`on_tick`). An item is a campaign in state `MERGED`. A cheap model, with every tool off, retells what nw already has about it; code
 checks the answer and keeps it once in `<campaign dir>/summary.json`.
 
-`<data_dir>/item_summaries.json` holds the spend per local day and `item_summaries.lock` guards
-its writes; `item_summaries_call.lock` is held, without waiting, for a whole `write`."""
+`<data_dir>/item_summaries.json` holds the spend per local day and the time of the last failure
+(`failed_at`), and `item_summaries.lock` guards its writes; `item_summaries_call.lock` is held,
+without waiting, for a whole `write` or automatic pass."""
 from __future__ import annotations
 
 import dataclasses
+import contextlib
 import datetime as dt
 import json
+import math
 import os
 import re
 import secrets
+import threading
+import time
 from pathlib import Path
 
 from .. import specmeta as SM
@@ -35,7 +40,7 @@ SPEND = "item_summaries.json"
 LOCK = "item_summaries.lock"
 CALL_LOCK = "item_summaries_call.lock"
 RUNS = "item_summaries_runs"
-DEFAULTS = {"model": "haiku", "daily_usd": 1.0, "call_usd": 0.10}
+DEFAULTS = {"model": "haiku", "daily_usd": 1.0, "call_usd": 0.10, "auto": True}
 
 SINCE_DAYS = 7
 BATCH = 10
@@ -43,6 +48,8 @@ ATTEMPTS = 2
 PART_CHARS = 2000
 STOP_DETAIL_CHARS, STOP_NOTE_CHARS = 300, 300
 TIMEOUT_S = 300
+START_EVERY_S = 60                  # SPEC-0961: at most one automatic pass a minute
+RETRY_AFTER_S = 15 * 60             # SPEC-0961: no automatic call this long after a failure
 WORDS = {"before": 20, "now": 25, "trouble": 25}
 FINISHED = "The item then finished and merged."
 
@@ -86,6 +93,10 @@ _CODE = (
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 _SPEC_SECTIONS = ("Context", "Decision", "As shipped")
 
+_last_start: dict = {}          # data dir -> monotonic time of the last thread
+_threads: dict = {}             # data dir -> that thread
+_errors: set = set()            # (data dir, error) already journaled
+
 
 # ---- settings ---------------------------------------------------------------------------------
 
@@ -107,7 +118,8 @@ def settings_for(cfg) -> tuple[dict | None, list[str]]:
     wanted = {"model": ("a model name", isinstance(out["model"], str) and out["model"].strip()),
               "daily_usd": ("an amount of 0 or more", number(out["daily_usd"])),
               "call_usd": ("an amount over 0",
-                           number(out["call_usd"]) and out["call_usd"] > 0)}
+                           number(out["call_usd"]) and out["call_usd"] > 0),
+              "auto": ("true or false", isinstance(out["auto"], bool))}
     problems = [f"{name}.{key}: unknown key; no summary is written"
                 for key in raw if key not in DEFAULTS]
     problems += [f"{name}.{key}: {out[key]!r} is not {what}; no summary is written"
@@ -462,9 +474,11 @@ def request(cfg, settings: dict, run_dir: Path, prompt: str) -> R.RunRequest:
         backend=os.environ.get("NW_AGENTIC_RUNNER") or "claude")     # SPEC-0867
 
 
-def call(cfg, settings: dict, project: str, batch: list[tuple[Item, dict]]) -> dict:
+def call(cfg, settings: dict, project: str, batch: list[tuple[Item, dict]], *,
+         auto: bool = False) -> dict:
     """One call for `batch`, its answers stored and the run journaled. `status` is `ok`, `failed`
-    (nothing stored, no attempt counted) or `limit` (no call: it would pass `daily_usd`)."""
+    (nothing stored, no attempt counted) or `limit` (no call: it would pass `daily_usd`). `auto`
+    marks the journal entry of a call the runner started."""
     today = dt.date.today().isoformat()                     # the local day
     out = {"project": project, "items": [item.id for item, _text in batch], "written": 0,
            "refused": 0, "cost_usd": None, "status": "limit", "error": None}
@@ -487,14 +501,110 @@ def call(cfg, settings: dict, project: str, batch: list[tuple[Item, dict]]) -> d
     with M.flock(cfg, LOCK):
         doc = _load_spend(cfg)
         M.settle(doc, settings["call_usd"], cost, today)
+        if out["error"]:
+            doc["failed_at"] = time.time()                  # SPEC-0961: automatic calls wait
         _save_spend(cfg, doc)
     out["cost_usd"] = settings["call_usd"] if cost is None else cost    # unknown: the whole call
     if answer is not None:
         out["written"], out["refused"] = _keep(cfg, batch, answer, model=settings["model"],
                                                run=run_id, share=out["cost_usd"] / len(batch))
     out["status"] = "failed" if out["error"] else "ok"
-    Q.journal(cfg, "item_summaries", **out)
+    Q.journal(cfg, "item_summaries", **out, **({"auto": True} if auto else {}))
     return out
+
+
+def _take_batch(cfg, waiting: list[Item], skipped: list[str]) -> list[tuple[Item, dict]]:
+    """Take items off the front of `waiting` until BATCH of one project can be sent, the project of
+    the first that can. An unreadable merge commit is added to `skipped`; an item with nothing to
+    send is stored `failed`; other projects' items are dropped once the project is chosen."""
+    batch = []
+    while waiting and len(batch) < BATCH:
+        item = waiting.pop(0)
+        if batch and item.project != batch[0][0].project:
+            continue
+        text = gather(cfg, item)
+        if text is None:
+            skipped.append(item.id)
+        elif text["problem"]:
+            item.record = _record(item, text, status="failed", problem=text["problem"])
+            _save_record(cfg, item.record)
+        else:
+            batch.append((item, text))
+    return batch
+
+
+# ---- the runner's automatic pass (SPEC-0961) --------------------------------------------------
+
+def _journal_failed(cfg, error: str) -> None:
+    """`item_summaries_failed`, once per distinct error text; never raises."""
+    with contextlib.suppress(Exception):
+        key = (str(cfg.get("data_dir")), error)
+        if key not in _errors:
+            Q.journal(cfg, "item_summaries_failed", error=error)
+            _errors.add(key)
+
+
+def _auto_pass(cfg, settings: dict) -> None:
+    """At most one call, for the newest merged items without a summary; nothing while a failure
+    wait, a usage limit or the daily limit holds."""
+    doc = _load_spend(cfg)
+    if time.time() - doc.get("failed_at", 0) < RETRY_AFTER_S:
+        return
+    today = dt.date.today().isoformat()
+    if held(cfg, settings["model"]) or round(
+            M.spent(doc, today) + settings["call_usd"], 6) > settings["daily_usd"]:
+        return
+    waiting = [i for i in items(cfg, since=SINCE_DAYS) if i.status not in ("ok", "failed")]
+    waiting.sort(key=lambda i: PG._epoch(i.merged_at) or 0, reverse=True)     # across projects
+    if batch := _take_batch(cfg, waiting, []):
+        call(cfg, settings, batch[0][0].project, batch, auto=True)
+
+
+def _background(cfg, settings: dict, lock: int) -> None:
+    try:
+        _auto_pass(cfg, settings)
+    except Exception as e:                      # noqa: BLE001 — never let it cost the runner
+        with contextlib.suppress(Exception):    # an unreadable spend file is left as it is
+            with M.flock(cfg, LOCK):
+                doc = _load_spend(cfg)
+                doc["failed_at"] = time.time()
+                _save_spend(cfg, doc)
+        _journal_failed(cfg, f"{type(e).__name__}: {e}")
+    finally:
+        M.release(lock)
+
+
+def on_tick(cfg, pool, draining: bool = False) -> threading.Thread | None:
+    """The long-running runner's tick: start one automatic pass in a daemon thread, at most one a
+    minute. Only cheap checks run here. Never raises."""
+    lock = None
+    try:
+        # a one-shot tick would not outlive the call, and a draining runner restarts soon
+        if not pool.runner_since or draining:
+            return None
+        settings, _problems = settings_for(cfg)
+        if settings is None or not settings["auto"]:
+            return None
+        data = str(cfg["data_dir"])
+        running = _threads.get(data)
+        if (running is not None and running.is_alive()) or (
+                time.monotonic() - _last_start.get(data, -math.inf) < START_EVERY_S):
+            return None
+        lock = M.acquire(cfg, CALL_LOCK, wait=False)
+        if lock is None:
+            return None
+        thread = threading.Thread(target=_background, args=(cfg, settings, lock),
+                                  daemon=True, name="nw-item-summaries")
+        thread.start()
+        lock = None                             # the thread's now
+        _last_start[data], _threads[data] = time.monotonic(), thread
+        return thread
+    except Exception as e:                      # noqa: BLE001 — never let it cost the tick
+        _journal_failed(cfg, f"{type(e).__name__}: {e}")
+        return None
+    finally:
+        if lock is not None:
+            M.release(lock)
 
 
 # ---- `nw queue summaries write` ---------------------------------------------------------------
@@ -530,17 +640,7 @@ def _write(cfg, settings: dict, found: list[Item], retry: bool, out: dict) -> No
             if why := held(cfg, settings["model"]):
                 out["stopped"] = why
                 return
-            batch = []
-            while waiting and len(batch) < BATCH:
-                item = waiting.pop(0)
-                text = gather(cfg, item)
-                if text is None:
-                    out["skipped"].append(item.id)
-                elif text["problem"]:
-                    item.record = _record(item, text, status="failed", problem=text["problem"])
-                    _save_record(cfg, item.record)
-                else:
-                    batch.append((item, text))
+            batch = _take_batch(cfg, waiting, out["skipped"])
             if not batch:
                 continue
             done = call(cfg, settings, project, batch)

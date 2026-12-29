@@ -15,6 +15,7 @@ uses:
   Private /tmp: asks who uses
   Usage levels: follows and reads
   Dry project watch: runs
+  Item summaries: starts
 owns:
   - src/nightwright/agentic/queue.py
   - src/nightwright/agentic/queue_jobs.py

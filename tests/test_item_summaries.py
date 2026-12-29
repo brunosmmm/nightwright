@@ -1,11 +1,16 @@
 """SPEC-0906: the short plain summaries of merged items — which items, what the model is given,
-what is kept, what it spends and `nw queue summaries`."""
+what is kept, what it spends and `nw queue summaries`. SPEC-0961: the runner writes them itself."""
 import datetime as dt
 import json
 import subprocess
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
 
 import click
 import pytest
+import yaml
 from click.testing import CliRunner
 
 from nightwright.agentic import cli_summaries as CS
@@ -14,11 +19,24 @@ from nightwright.agentic import metered as M
 from nightwright.agentic import persona_gate as PG
 from nightwright.agentic import queue as Q
 from nightwright.agentic import runner as R
+from nightwright.agentic import schemas as SCH
 from nightwright.agentic import store
 from nightwright.agentic import usage_limits as UL
 from nightwright.rules import INTERNAL_PROJECT
 
+import waits
+
 pytestmark = pytest.mark.fast
+
+POOL = SimpleNamespace(runner_since="start")
+
+
+@pytest.fixture(autouse=True)
+def _no_background_item_summaries(monkeypatch):
+    """Overrides the conftest stub: these tests keep the real `on_tick`, with a fresh process."""
+    monkeypatch.setattr(S, "_last_start", {})
+    monkeypatch.setattr(S, "_threads", {})
+    monkeypatch.setattr(S, "_errors", set())
 
 
 def git(repo, *args):
@@ -713,7 +731,8 @@ def test_only_one_write_calls_at_a_time(env):
 
 
 @pytest.mark.parametrize("raw, key", [
-    ({"auto": True}, "auto"), ({"model": ""}, "model"), ({"daily_usd": -1}, "daily_usd"),
+    ({"autos": True}, "autos"), ({"auto": "no"}, "auto"), ({"auto": 0}, "auto"),
+    ({"model": ""}, "model"), ({"daily_usd": -1}, "daily_usd"),
     ({"daily_usd": True}, "daily_usd"), ({"call_usd": 0}, "call_usd"),
     ({"call_usd": float("inf")}, "call_usd"), ("off", "not a mapping")])
 def test_bad_settings_are_reported_and_nothing_is_called(env, raw, key):
@@ -728,7 +747,8 @@ def test_bad_settings_are_reported_and_nothing_is_called(env, raw, key):
 
 
 def test_default_settings():
-    assert S.settings_for({}) == ({"model": "haiku", "daily_usd": 1.0, "call_usd": 0.10}, [])
+    assert S.settings_for({}) == (
+        {"model": "haiku", "daily_usd": 1.0, "call_usd": 0.10, "auto": True}, [])
     assert S.settings_for({"agentic": {"item_summaries": {"daily_usd": 0}}})[0]["daily_usd"] == 0
 
 
@@ -835,3 +855,285 @@ def test_write_command_passes_retry_project_and_since_on(env):
 def test_refused_options(env, args):
     env.add(1)
     assert invoke(env, *args).exit_code == 2 and env.requests == []
+
+
+# ---- SPEC-0961: the runner writes them itself ---------------------------------------------------
+
+def tick(env, pool=POOL, draining=False):
+    """One runner tick a minute or more after the last, and its pass, waited for."""
+    S._last_start.clear()
+    thread = S.on_tick(env.cfg, pool, draining)
+    if thread:
+        waits.join(thread)
+    return thread
+
+
+def journal(env, kind):
+    path = Q.runner_journal_path(env.cfg)
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return [r for r in rows if r["kind"] == kind]
+
+
+def age_failure(env, seconds):
+    doc = S._load_spend(env.cfg)
+    doc["failed_at"] = time.time() - seconds
+    S._save_spend(env.cfg, doc)
+
+
+def lock_is_free(env):
+    with M.flock(env.cfg, S.CALL_LOCK, wait=False) as lock:
+        return lock
+
+
+def test_a_runner_loop_stores_summaries_with_no_command(env):
+    one = env.add(1)
+    env.answer(said(one))
+    Q.run(env.cfg, max_ticks=1, poll_interval_s=0, reexec=False)
+    waits.join(S._threads[env.cfg["data_dir"]])
+    assert env.record(one)["status"] == "ok" and len(env.requests) == 1
+
+
+def test_a_pass_sends_only_new_items_of_the_last_seven_days(env):
+    done = env.add(1)
+    env.answer(said(done))
+    S.write(env.cfg)
+    failed = env.add(2, close={"mode": "merge", "merged_sha": None})
+    S.write(env.cfg)
+    old = env.add(3, days=8)
+    new = env.add(4, days=6)
+    env.answer(said(new))
+    assert tick(env)
+    assert [r["items"] for r in env.journal()] == [[done], [new]]
+    assert env.record(new)["status"] == "ok" and env.record(old) is None
+    assert env.record(failed)["status"] == "failed"
+    assert tick(env) and len(env.requests) == 2                  # nothing left: no call
+
+
+def test_on_tick_returns_during_the_call_and_takes_no_agent_slot(env, monkeypatch):
+    one = env.add(1)
+    env.answer(said(one))
+    entered, release = threading.Event(), threading.Event()
+    real = R.FakeRunner.run
+
+    def blocked(self, req, **kw):
+        entered.set()
+        release.wait(waits.WAIT_S)
+        return real(self, req, **kw)
+
+    monkeypatch.setattr(R.FakeRunner, "run", blocked)
+    pool = Q.StepPool()
+    pool.runner_since = "start"
+    thread = S.on_tick(env.cfg, pool)
+    try:
+        assert entered.wait(waits.WAIT_S) and thread.is_alive()
+        assert thread.daemon and thread.name == "nw-item-summaries"
+        assert not pool.ids() and not pool.slot_flights()
+        assert env.record(one) is None
+        assert S.write(env.cfg)["stopped"] == "another summary call is running"
+        S._last_start.clear()
+        assert S.on_tick(env.cfg, pool) is None                  # the earlier thread is alive
+    finally:
+        release.set()
+    waits.join(thread)
+    assert env.record(one)["status"] == "ok" and lock_is_free(env)
+
+
+@pytest.mark.parametrize("pool, draining, raw", [
+    (SimpleNamespace(runner_since=None), False, None), (POOL, True, None),
+    (POOL, False, {"auto": False}), (POOL, False, {"auto": "yes"}), (POOL, False, {"nope": 1})])
+def test_no_thread_for_a_one_shot_tick_a_drain_or_the_settings(env, pool, draining, raw):
+    env.add(1)
+    if raw is not None:
+        env.cfg["agentic"]["item_summaries"] = raw
+    assert tick(env, pool, draining) is None
+    assert S._threads == {} and env.requests == [] and journal(env, "item_summaries_failed") == []
+
+
+def test_auto_false_leaves_write_working(env):
+    env.cfg["agentic"]["item_summaries"] = {"auto": False}
+    one = env.add(1)
+    env.answer(said(one))
+    assert S.write(env.cfg)["written"] == 1
+
+
+def test_no_thread_within_a_minute_of_the_last_one(env):
+    first = S.on_tick(env.cfg, POOL)
+    waits.join(first)
+    data = env.cfg["data_dir"]
+    S._last_start[data] = time.monotonic() - S.START_EVERY_S + 5
+    assert S.on_tick(env.cfg, POOL) is None
+    S._last_start[data] = time.monotonic() - S.START_EVERY_S
+    second = S.on_tick(env.cfg, POOL)
+    assert second is not None and second is not first
+    waits.join(second)
+
+
+def test_no_thread_while_the_call_lock_is_held(env):
+    env.add(1)
+    with M.flock(env.cfg, S.CALL_LOCK):
+        assert tick(env) is None
+    assert env.requests == []
+
+
+def test_the_runner_tick_starts_one_unless_draining_or_one_shot(env):
+    Q.tick(env.cfg)                                             # no pool: a one-shot tick
+    pool = Q.StepPool()
+    pool.runner_since = "start"
+    Q.tick(env.cfg, pool=pool, draining=True)
+    assert S._threads == {}
+    Q.tick(env.cfg, pool=pool)
+    waits.join(S._threads[env.cfg["data_dir"]])
+
+
+def test_a_pass_makes_one_call_of_ten_items_of_the_newest_items_project(env):
+    ps = [env.add(n, days=2 + n / 100) for n in range(1, 13)]   # newest first
+    qs = [env.add(20, project="A", days=2.5), env.add(21, project="Z", days=1)]
+    env.answer(said(qs[1]))
+    assert tick(env)
+    assert [r["items"] for r in env.journal()] == [[qs[1]]]     # not the first project by name
+    env.answer(*[said(c) for c in ps[:10]])
+    assert tick(env)
+    assert env.journal()[-1]["items"] == ps[:10] and env.journal()[-1]["project"] == "P"
+    assert len(env.requests) == 2
+    assert env.record(ps[10]) is env.record(qs[0]) is None
+
+
+def test_unreadable_items_do_not_choose_the_project_or_stop_later_ones(env):
+    unfetched = env.add(1, project="U", days=0.1, close={"mode": "pr", "merged_sha": "0" * 40})
+    empty = env.add(2, project="E", days=0.2, close={"mode": "merge", "merged_sha": None})
+    one = env.add(3, days=1)
+    two = env.add(4, days=3)
+    env.answer(said(one), said(two))
+    assert tick(env)
+    assert [r["items"] for r in env.journal()] == [[one, two]]
+    assert env.record(unfetched) is None and env.record(empty)["status"] == "failed"
+    assert len(env.requests) == 1
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_after_a_failed_call_no_automatic_call_for_fifteen_minutes(env, manual):
+    one = env.add(1)
+    env.answer(exit_code=1)
+    started = time.time()
+    if manual:
+        assert S.write(env.cfg)["calls"][0]["status"] == "failed"
+    else:
+        assert tick(env)
+    assert started <= S._load_spend(env.cfg)["failed_at"] <= time.time()
+    env.answer(said(one))
+    for age in (0, S.RETRY_AFTER_S - 30):
+        age_failure(env, age)
+        assert tick(env)                        # a new process: only the document says so
+        assert len(env.requests) == 1 and env.record(one) is None
+    age_failure(env, S.RETRY_AFTER_S + 1)
+    assert tick(env)
+    assert env.record(one)["status"] == "ok" and S.RETRY_AFTER_S == 900
+
+
+def test_write_is_not_held_by_the_wait_and_its_reservation_keeps_it(env):
+    one = env.add(1)
+    age_failure(env, 0)
+    failed_at = S._load_spend(env.cfg)["failed_at"]
+    env.answer(said(one))
+    assert S.write(env.cfg)["written"] == 1
+    assert S._load_spend(env.cfg)["failed_at"] == failed_at
+
+
+def test_an_error_after_a_paid_call_waits_and_is_journaled_once(env, monkeypatch):
+    env.add(1)
+    env.answer()
+    env.answer()
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(S, "_keep", boom)
+    assert tick(env) and tick(env)
+    assert len(env.requests) == 1 and env.spent() == 0.02 and lock_is_free(env)
+    age_failure(env, S.RETRY_AFTER_S + 1)
+    assert tick(env)
+    assert len(env.requests) == 2
+    assert time.time() - S._load_spend(env.cfg)["failed_at"] < 60
+    row, = journal(env, "item_summaries_failed")
+    assert row["error"] == "OSError: disk full" and SCH.runner_problems(row) == []
+
+
+def test_a_pass_leaves_an_unreadable_spend_file_and_says_so_once(env):
+    env.add(1)
+    path = env.tmp / "data" / S.SPEND
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("{")
+    assert tick(env) and tick(env)
+    assert path.read_text() == "{" and env.requests == [] and lock_is_free(env)
+    row, = journal(env, "item_summaries_failed")
+    assert "spend unreadable" in row["error"]
+
+
+def test_on_tick_never_raises_and_journals_each_error_once(env, monkeypatch):
+    def fail(text):
+        def acquire(*args, **kwargs):
+            raise OSError(text)
+        monkeypatch.setattr(M, "acquire", acquire)
+
+    fail("one")
+    assert tick(env) is None and tick(env) is None
+    fail("two")
+    assert tick(env) is None
+    fail("one")
+    assert tick(env) is None
+    assert [r["error"] for r in journal(env, "item_summaries_failed")] == [
+        "OSError: one", "OSError: two"]
+
+    def no_journal(*args, **kwargs):
+        raise OSError("journal")
+
+    monkeypatch.setattr(Q, "journal", no_journal)
+    fail("three")
+    assert tick(env) is None
+
+
+def test_a_thread_that_cannot_start_frees_the_lock(env, monkeypatch):
+    def start(self):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as m:
+        m.setattr(threading.Thread, "start", start)
+        assert tick(env) is None
+    assert lock_is_free(env) and S._threads == {}
+    assert len(journal(env, "item_summaries_failed")) == 1
+
+
+@pytest.mark.parametrize("hold", [
+    lambda env: pause(PG.rate_limit_path, env), lambda env: pause(PG.usage_path, env),
+    lambda env: period(env), lambda env: period(env, kind="model", model="haiku"),
+    lambda env: env.cfg["agentic"].update(item_summaries={"daily_usd": 0.09})])
+def test_a_pass_calls_no_model_while_something_holds_it(env, hold):
+    one = env.add(1)
+    empty = env.add(2, close={"mode": "merge", "merged_sha": None})
+    hold(env)
+    env.answer(said(one))
+    assert tick(env)
+    assert env.requests == [] and env.journal() == []
+    assert env.record(one) is env.record(empty) is None and env.spent() == 0
+
+
+def test_an_automatic_call_shares_the_daily_spend_and_is_marked(env):
+    env.cfg["agentic"]["item_summaries"] = {"daily_usd": 0.18}
+    one = env.add(1)
+    env.answer(said(one), cost=0.08)
+    S.write(env.cfg)
+    two = env.add(2)
+    env.answer(said(two), cost=0.03)
+    assert tick(env)                                            # 0.08 + 0.10 fits exactly
+    manual, auto = env.journal()
+    assert "auto" not in manual and auto["auto"] is True
+    assert (auto["written"], auto["cost_usd"]) == (1, 0.03)
+    assert env.spent() == pytest.approx(0.11) and env.record(two)["cost_usd"] == 0.03
+    assert SCH.runner_problems(manual) == SCH.runner_problems(auto) == []
+    env.add(3)
+    assert tick(env) and len(env.requests) == 2                 # 0.11 + 0.10 passes 0.18
+
+
+def test_the_map_says_the_queue_starts_the_item_summaries():
+    path = Path(__file__).parents[1] / "docs" / "specs" / "map" / "queue.yaml"
+    assert yaml.safe_load(path.read_text())["uses"]["Item summaries"] == "starts"

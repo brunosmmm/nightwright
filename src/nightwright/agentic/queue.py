@@ -9389,6 +9389,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     ctx.progress()
     _refresh_ordering(cfg, pool, ctx.progress)      # SPEC-0751: before admission and any slot grant
     _suggest_tick(cfg, pool)                        # SPEC-0829
+    from . import item_summaries
+    item_summaries.on_tick(cfg, pool, draining)     # SPEC-0961
     flying = pool.ids()
     agent = pool.slot_flights()                  # SPEC-0772: the flights that hold a slot
     window = draining and pool.restart_window_open()             # SPEC-0678: asked once a tick
