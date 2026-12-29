@@ -20,6 +20,7 @@ from nightwright.agentic import resource_meter as RSM
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
 from nightwright.agentic import system_timeline as ST
+from nightwright.agentic import usage_levels as UV
 from nightwright.agentic import waits as WT
 from nightwright.agentic import workers as WK
 
@@ -1013,3 +1014,70 @@ def test_low_temp_is_one_period_from_pressure_to_none(cfg, monkeypatch):
     assert [(r["machine"], r["start"], r["end"], r["why"]) for r in got] == [
         ("local", ts(1), ts(3), "502 MB free in /tmp"),
         ("local", ts(4), ts(5), "9% of inodes free in /tmp")]
+
+
+# ---- SPEC-0893: usage levels ------------------------------------------------------------------
+
+def _levels(cfg, percent, *, reset, first=0, window="five_hour"):
+    UV.levels_path(cfg).write_text(json.dumps({"levels": {f"claude:{window}": {
+        "percent": percent, "reset_at": at(reset).timestamp(), "status": "allowed",
+        "reported_at": at(first).timestamp(), "first_at": at(first).timestamp(),
+        "overage": False, "points": []}}}), encoding="utf-8")
+
+
+def _usage(cfg):
+    return [r for r in ST._records(cfg)[0].values() if r["kind"] == "usage"]
+
+
+def test_usage_record_per_window_and_reset_with_its_latest_percent(cfg):
+    _levels(cfg, 35.4, reset=300)
+    ST.sync(cfg, now=at(1))
+    [rec] = _usage(cfg)
+    assert (rec["what"], rec["why"], rec["backend"], rec["level"]) == \
+        ("level", "5-hour limit", "claude", 35)
+    assert (rec["start"], rec["end"], rec["source"]) == (ST._iso(at(0)), None, "usage_levels")
+    written = ST.log_path(cfg).read_text()
+    _levels(cfg, 35.9, reset=300)                   # the same whole percent: nothing new
+    ST.sync(cfg, now=at(2))
+    assert ST.log_path(cfg).read_text() == written
+    _levels(cfg, 36, reset=300)
+    ST.sync(cfg, now=at(3))
+    assert [r["level"] for r in _usage(cfg)] == [36]
+    ST.sync(cfg, now=at(301))                       # the reset
+    [rec] = _usage(cfg)
+    assert rec["end"] == ST._iso(at(300))
+
+
+def test_a_new_window_ends_the_old_usage_record(cfg):
+    _levels(cfg, 90, reset=300)
+    ST.sync(cfg, now=at(1))
+    _levels(cfg, 2, reset=600, first=100)           # replaced before the old reset
+    ST.sync(cfg, now=at(101))
+    old_, new = sorted(_usage(cfg), key=lambda r: r["id"])
+    assert (old_["end"], old_["level"]) == (ST._iso(at(100)), 90)
+    assert (new["end"], new["level"]) == (None, 2)
+    _levels(cfg, 5, reset=900, first=50, window="seven_day")
+    ST.sync(cfg, now=at(102))
+    assert sorted(r["why"] for r in _usage(cfg) if r["end"] is None) == \
+        ["5-hour limit", "weekly limit"]
+
+
+def test_usage_records_explain_no_wait_and_other_records_have_no_level(cfg):
+    _levels(cfg, 100, reset=300)
+    campaign(cfg, "c1", "P", (0, "usage_limit", "claude"))
+    ST.sync(cfg, now=at(5))
+    ST._append(cfg, [ST._record("main", "failing", ts(0), source="events", project="P")])
+    doc = ST.report(cfg, since=at(0), until=at(60), now=at(60))
+    got = {p["kind"]: p for p in doc["periods"]}
+    assert got["usage"]["cost_h"] is None and got["usage"]["level"] == 100
+    assert got["main"]["level"] is None
+    assert ST._explains(got["usage"]) is None
+
+
+def test_the_cli_prints_a_usage_record_with_its_percent(cfg, capsys):
+    from nightwright.agentic import cli_system as CY
+    _levels(cfg, 42, reset=300)
+    ST.sync(cfg, now=at(1))
+    CY._print(ST.report(cfg, since=at(0), until=at(60), now=at(60)))
+    [line] = [x for x in capsys.readouterr().out.splitlines() if "usage level" in x]
+    assert "claude" in line and "5-hour limit" in line and "42%" in line

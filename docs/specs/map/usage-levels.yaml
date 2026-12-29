@@ -1,0 +1,5 @@
+name: Usage levels
+does: Keeps how much of each usage limit is used
+in: Queue
+owns:
+  - src/nightwright/agentic/usage_levels.py

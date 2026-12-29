@@ -66,11 +66,12 @@ def _iso(t: dt.datetime) -> str:
 
 def _record(kind: str, what: str, start: str, *, source: str, subject=(), id=None, end=None,
             why=None, machine=None, backend=None, project=None, held=None, in_use=None,
-            limit=None, pool=None, scope=None, refs=()) -> dict:
+            limit=None, pool=None, scope=None, refs=(), level=None) -> dict:
     return {"schema": SCHEMA, "id": id or ":".join([kind, what, *subject, start]), "kind": kind,
             "what": what, "start": start, "end": end, "why": why, "machine": machine,
             "backend": backend, "project": project, "held": held, "in_use": in_use,
-            "limit": limit, "pool": pool, "scope": scope, "refs": list(refs), "source": source}
+            "limit": limit, "pool": pool, "scope": scope, "refs": list(refs), "source": source,
+            "level": level}
 
 
 # ---- the log ----------------------------------------------------------------------------------
@@ -344,6 +345,34 @@ def _usage_limits(cfg, sync: _Sync) -> None:
             refs=sorted({r["campaign"] for r in p.get("cut_runs") or [] if r.get("campaign")})))
 
 
+def _usage_levels(cfg, sync: _Sync, now: dt.datetime) -> None:
+    """SPEC-0893: one `usage` record per backend, window and reset time, with its latest whole
+    percent. It ends at the reset, or when another window of the same limit takes its place."""
+    from . import usage_levels as UV
+
+    def at(epoch):
+        return _iso(dt.datetime.fromtimestamp(epoch, dt.timezone.utc))
+
+    seen = {}
+    for backend, window, rec in UV.records(cfg):
+        reset = int(rec["reset_at"])
+        rec_id = f"usage:{backend}:{window}:{reset}"
+        seen[rec_id.rpartition(":")[0]] = (rec_id, at(rec["first_at"]))
+        sync.put(_record(
+            "usage", "level", at(rec["first_at"]), id=rec_id, source="usage_levels",
+            end=at(reset) if reset <= now.timestamp() else None, backend=backend,
+            why=UV.LIMIT_NAMES[window], level=int(rec["percent"])))
+    for rec in sync.open():
+        if rec.get("kind") != "usage":
+            continue
+        key, _, reset = str(rec["id"]).rpartition(":")
+        newer = seen.get(key)
+        if int(reset) <= now.timestamp():
+            sync.end(rec, at(int(reset)))
+        elif newer and newer[0] != rec["id"]:
+            sync.end(rec, newer[1])
+
+
 # ---- sampling: files and kernel counters only -------------------------------------------------
 
 def _disk(path) -> tuple | None:
@@ -545,6 +574,7 @@ def sync(cfg, sample: dict | None = None, now: dt.datetime | None = None) -> lis
         if signature != state.get("limits"):
             _usage_limits(cfg, work)
             state["limits"] = signature
+        _usage_levels(cfg, work, now)                   # SPEC-0893
         sampled = H._parse_ts(state.get("sampled_at"))
         if sample is not None and (sampled is None
                                    or (now - sampled).total_seconds() >= SAMPLE_S):

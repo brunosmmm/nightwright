@@ -36,6 +36,7 @@ from . import remote_jobs as RJ
 from . import runner as R
 from . import runproc as RP
 from . import store
+from . import usage_levels as ULV
 from . import workers as WK
 from . import worker as W
 from .tmp_space import made_folder
@@ -874,6 +875,7 @@ def _applied(rr: R.RemoteRunner, req, hooks, job_id: str):
         return R.DETACHED
     cur = RJ.read(rr.cfg, job_id) or {}
     run_dir = Path(req.run_dir)
+    ULV.note_run(rr.cfg, run_dir)                                    # SPEC-0893
     parsed = R.session_cost(req, R.parse_result(RP.run_output(run_dir), req.json_schema,
                                                 exit_code=0))
     result = R.write_run_record(req, R.RunResult(
@@ -916,6 +918,7 @@ def _finish(rr: R.RemoteRunner, req, hooks, rec: dict, frame: dict):
                 (run_dir / name).write_bytes(_decode(data))
             except (OSError, ValueError, binascii.Error, EOFError, gzip.BadGzipFile):
                 pass
+    ULV.note_run(cfg, run_dir)                                       # SPEC-0893
     res = frame.get("result") if isinstance(frame.get("result"), dict) else {}
     cut = bool(frame.get("interrupted") or res.get("interrupted"))
     result = R.RunResult(

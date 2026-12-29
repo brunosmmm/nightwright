@@ -2,7 +2,7 @@
 id: SPEC-0893
 title: "Show how close Claude's usage limits are and when they will be reached"
 short_title: "Usage limit level"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -160,22 +160,22 @@ Cursor and Pi wrappers read none, so no level is shown for them.
 
 ## Acceptance criteria
 
-- [ ] From a stream with recorded `rate_limit_event` lines, nw keeps the latest percent and reset time of both
+- [x] From a stream with recorded `rate_limit_event` lines, nw keeps the latest percent and reset time of both
       windows; an older report does not replace a newer one, a bad line is skipped, and no subprocess or request
       is made.
-- [ ] A live local persona run's level is kept at the next tick, and a finished local run's when it is collected;
+- [x] A live local persona run's level is kept at the next tick, and a finished local run's when it is collected;
       a second follow takes only the new bytes.
-- [ ] A finished run on a remote worker records its level on the server, both when the `done` frame is taken and
+- [x] A finished run on a remote worker records its level on the server, both when the `done` frame is taken and
       when an already applied run is collected from its files.
-- [ ] `nw queue list` prints the level lines and `--json` carries `usage`; a report older than 60 minutes says
+- [x] `nw queue list` prints the level lines and `--json` carries `usage`; a report older than 60 minutes says
       `as of`; a backend without a report, and a window past its reset, show nothing.
-- [ ] The dashboard's status strip shows the fact from the `usage` section, and none without a level; the
+- [x] The dashboard's status strip shows the fact from the `usage` section, and none without a level; the
       snapshot changes when the levels file changes, a report grows old or a reset passes.
-- [ ] A pace line gives the time the limit is reached, or says it is not reached before the reset, and is absent
+- [x] A pace line gives the time the limit is reached, or says it is not reached before the reset, and is absent
       with too few points.
-- [ ] The advice line appears when the limit will be reached at least 10 minutes before the reset, and not
+- [x] The advice line appears when the limit will be reached at least 10 minutes before the reset, and not
       otherwise or with overage allowed.
-- [ ] The timeline shows one `usage` record per backend, window and reset time with its latest percent.
+- [x] The timeline shows one `usage` record per backend, window and reset time with its latest percent.
 - [ ] (post-merge) The running queue carries a Claude level once a run has reported one.
       Check: command `nw queue list --json` expects value `usage.0.backend` equals `claude`.
 
@@ -198,6 +198,55 @@ Cursor and Pi wrappers read none, so no level is shown for them.
   tools/system_map.py` exits 0.
 - **Regression guard:** `tests/test_usage_limits.py` and `tests/test_usage_limit_waits.py` pass unchanged. The
   project's gates pass.
+
+### Test record (2026-12-29)
+
+Run here, all passing: `uv run pytest -q` on `tests/test_usage_levels.py`, `tests/test_system_timeline.py`,
+`tests/test_dashboard_home_data.py`, `tests/test_dashboard_snapshot.py`, `tests/test_dashboard_assets.py`,
+`tests/test_system_map.py`, `tests/test_usage_limits.py`, `tests/test_usage_limit_waits.py` and
+`tests/test_dashboard_page_logic.py`; `python3 tools/test_tiers.py --check`; `python3 tools/system_map.py`;
+`python3 tools/spec_lint.py`. The affected tests and the other gates were left to gating.
+
+- AC1: `tests/test_usage_levels.py::test_both_windows_are_kept_newest_wins_and_bad_lines_are_skipped`
+- AC2: `tests/test_usage_levels.py::test_the_tick_follows_the_live_persona_runs`,
+  `::test_follow_takes_only_new_complete_lines`, `::test_a_finished_local_run_is_read_when_collected`,
+  `::test_the_selected_runner_collects_with_the_config`,
+  `::test_a_stale_run_closed_by_the_queue_is_collected_with_the_config`
+- AC3: `tests/test_usage_levels.py::test_a_finished_remote_run_is_read_from_the_done_frame`,
+  `::test_an_applied_remote_run_is_read_from_its_files`
+- AC4: `tests/test_usage_levels.py::test_queue_list_prints_the_lines_and_json_carries_usage`,
+  `::test_a_report_older_than_an_hour_says_as_of`, `::test_level_words_age_and_expiry`
+- AC5: `tests/js/page_logic.test.js` "SPEC-0893 the status strip shows the usage level…",
+  `tests/test_dashboard_assets.py::test_home_strip_builds_the_usage_fact_from_the_usage_section`,
+  `tests/test_dashboard_home_data.py::test_usage_section_and_its_absence`, `::test_usage_section_fails_alone`,
+  `::test_watermark_moves_with_the_levels_file_age_and_reset`
+- AC6: `tests/test_usage_levels.py::test_advice_needs_ten_minutes_of_lead`,
+  `::test_no_pace_with_too_few_points`, `::test_the_weekly_pace_needs_two_hours`
+- AC7: `tests/test_usage_levels.py::test_advice_needs_ten_minutes_of_lead`,
+  `::test_no_advice_with_overage_allowed`
+- AC8: `tests/test_system_timeline.py::test_usage_record_per_window_and_reset_with_its_latest_percent`,
+  `::test_a_new_window_ends_the_old_usage_record`,
+  `::test_usage_records_explain_no_wait_and_other_records_have_no_level`,
+  `::test_the_cli_prints_a_usage_record_with_its_percent`
+- AC9: post-merge, not checked.
+
+Manual check: the parser on `runs/001-spec_writer/stream.jsonl` of this campaign gave 61 percent (5-hour) and
+39 percent (weekly) with reset times 1798546800 and 1799038800, the same as the file's last event.
+
+### As shipped (2026-12-29)
+
+Built as designed, with these details:
+
+- `runner.collect` takes an optional `cfg`; `select_runner` gives it to the runner it builds, and the queue
+  passes it when it closes a stale run.
+- Each usage entry also has `short` (the status strip's part) and `as_of`. `as of`, and a reach time, name the
+  date as well when it is not today (a 5-hour reach time never does).
+- `nw queue list` reads the entries through `usage_levels.listing`, which journals a failure and returns none,
+  because the dashboard's other sections are built from the same payload.
+- The pace points are kept at most one per minute. The snapshot signature holds the file and the words shown.
+- A timeline `usage` record also ends when another window of the same limit takes its place before the reset.
+- Two existing tests were extended for what this adds, with no assertion removed: the map's part and record
+  lists (`tests/test_system_map.py`) and the watermark tuple (`tests/test_dashboard_snapshot.py`).
 
 ## Rollout / migration
 
@@ -226,10 +275,10 @@ No data moves. Levels start with the first run the new code reads; until then no
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

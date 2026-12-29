@@ -189,6 +189,7 @@ RUNNER_KINDS = {"start": ("pid", "argv", "interval_s"),
                 "crash": ("ticks", "error"),
                 "heartbeat_error": ("error",),
                 "system_timeline_failed": ("error",),                        # SPEC-0880
+                "usage_levels_failed": ("error",),                           # SPEC-0893
                 "oom_kill": ("campaign", "what", "count"),                   # SPEC-0884
                 "config_reloaded": ("scope", "path", "changed"),
                 "config_load_failed": ("scope", "path", "error"),

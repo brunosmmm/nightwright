@@ -14,6 +14,7 @@ from nightwright.agentic import queue as Q
 from nightwright.agentic import redmain as RM
 from nightwright.agentic import spec_review as SR
 from nightwright.agentic import store as S
+from nightwright.agentic import usage_levels as UV
 from nightwright.agentic import usage_limits as UL
 from nightwright.agentic import waits as WT
 from nightwright.agentic.dashboard import snapshot as SN
@@ -227,3 +228,45 @@ def test_waits_today_and_rows_name_a_usage_limit(cfg):
     assert ", until " in label and waits["limit_labels"] == {"claude": label}
     (row,) = [p for p in waits["projects"] if p["project"] == "P"]
     assert row["causes"]["usage_limit"] == row["limits"]["claude"]
+
+
+# ---- SPEC-0893: the usage section -------------------------------------------------------------
+
+def _level(cfg, percent=35.0, *, reported=NOW, reset=NOW + dt.timedelta(hours=2)):
+    UV.levels_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    UV.levels_path(cfg).write_text(json.dumps({"levels": {"claude:five_hour": {
+        "percent": percent, "reset_at": reset.timestamp(), "status": "allowed",
+        "reported_at": reported.timestamp(), "first_at": reported.timestamp(),
+        "overage": False, "points": []}}}), encoding="utf-8")
+
+
+def test_usage_section_and_its_absence(cfg):
+    assert "usage" in SN.TOP_KEYS and SN.build(cfg, now=NOW)["usage"] == []
+    _level(cfg)
+    [got] = SN.build(cfg, now=NOW)["usage"]
+    assert got == UV.view(cfg, NOW)[0] and got["percent"] == 35
+    assert got["short"].startswith("35% of 5-hour, resets")
+
+
+def test_usage_section_fails_alone(cfg, monkeypatch):
+    def boom(*a, **kw):
+        raise RuntimeError("no levels")
+    monkeypatch.setattr(UV, "view", boom)
+    doc = SN.build(cfg, now=NOW)
+    assert doc["usage"] == {"error": "RuntimeError: no levels"}
+    assert doc["main"]["red"] == [] and doc["backlog"]["rows"] == []
+
+
+def test_watermark_moves_with_the_levels_file_age_and_reset(cfg, monkeypatch):
+    real = dt.datetime.now().astimezone()
+    later, signature = [real], UV.signature
+    monkeypatch.setattr(UV, "signature", lambda c: signature(c, later[0]))
+    before = SN.watermark(cfg)
+    _level(cfg, reported=real, reset=real + dt.timedelta(hours=2))
+    fresh = SN.watermark(cfg)
+    assert fresh != before and SN.watermark(cfg) == fresh
+    later[0] = real + dt.timedelta(minutes=61)                  # the report grew old
+    old_ = SN.watermark(cfg)
+    assert old_ != fresh
+    later[0] = real + dt.timedelta(hours=3)                     # the reset passed
+    assert SN.watermark(cfg) != old_

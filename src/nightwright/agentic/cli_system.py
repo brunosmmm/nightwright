@@ -63,6 +63,8 @@ def _print(doc: dict) -> None:
             parts.append(f"{p['in_use']}/{p['limit']}")
         if p["why"]:
             parts.append(p["why"])
+        if p.get("level") is not None:                         # SPEC-0893
+            parts.append(f"{p['level']}%")
         if p["cost_h"] is not None:
             parts.append(f"cost {p['cost_h']:.2f} h")
         _line("  ".join(x for x in parts if x))

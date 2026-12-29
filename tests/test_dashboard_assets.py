@@ -288,6 +288,20 @@ def test_home_is_header_strip_alarm_grid_and_dock():
     assert html.index('src="/home.js" defer') < html.index('src="/app.js" defer')
 
 
+def test_home_strip_builds_the_usage_fact_from_the_usage_section():
+    """SPEC-0893: no fact without a level; the fact opens the panel with the full lines."""
+    js = shipped("home.js")
+    strip = js[js.index("function strip()"):js.index("function alarm()")]
+    assert 'else if (list(snap.usage).length) fact("usage:", "", usageWords(list(snap.usage)));' \
+        in strip
+    assert 'if (isErr(snap.usage)) fact("usage:", "", "usage unavailable");' in strip
+    words = js[js.index("function usageWords("):js.index("function needsOf(")]
+    assert "e.short" in words and "e.as_of" in words
+    panel = js[js.index("    usage: function () {"):js.index("    waits: function () {")]
+    assert all(field in panel for field in ("e.text", "e.pace", "e.advice"))
+    assert 'kind === "usage" && (isErr(snap.usage) || !list(snap.usage).length)' in js
+
+
 def test_phone_home_targets_are_44_px():
     assert declared("body.home.phone button")["min-height"] == "44px"
     assert declared("body.home.phone button")["min-width"] == "44px"

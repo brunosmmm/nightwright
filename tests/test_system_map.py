@@ -575,7 +575,8 @@ def test_own_map_loads_and_holds_the_named_parts():
              "Private /tmp", "Run folder"]
     assert set(by_name) == {*main, *outside, *inner, "Dependency cache", "Work suggestions",
                             "Post-merge checks", "Remote git", "System timeline",
-                            "Resource meter", "Idea care"}
+                            "Resource meter", "Idea care", "Usage levels"}
+    assert by_name["Usage levels"]["in"] == "Queue"
     assert by_name["Remote git"]["in"] == "Merging"
     assert by_name["Work suggestions"]["in"] == "Queue"
     assert by_name["Idea care"]["in"] == "Queue"
@@ -917,7 +918,8 @@ def test_the_repositorys_own_list_of_records():
     assert found["problems"] == []
     data = found["records"]
     assert [r["name"] for r in data["records"]] == [
-        "Idea", "Spec", "Queue item", "Question", "Agent run", "Usage limit", "System period",
+        "Idea", "Spec", "Queue item", "Question", "Agent run", "Usage limit", "Usage level",
+        "System period",
         "Machine sample", "Step", "Test result", "Past conflicts", "Main check", "Refused sign-in", "Phone subscription", "Phone channel", "Phone answer code",
         "Event", "Skill load note", "Work suggestion", "Idea care note", "Temp space note", "Conductor role"]
     assert data["title"] == "nightwright: what is stored"
@@ -932,6 +934,8 @@ def test_the_repositorys_own_list_of_records():
                                                "cost", "what it used"]),
         "Usage limit": ("usage limits file", ["backend and kind", "start and end", "reset time",
                                               "runs cut and when work resumed"]),
+        "Usage level": ("usage levels file", ["backend and limit",
+                                              "percent used and reset time"]),
         "System period": ("system timeline file", ["what and why", "start and end",
                                                    "machine, backend or project"]),
         "Machine sample": ("machine samples file", ["when", "memory, cpu and pressure",
@@ -964,6 +968,7 @@ def test_the_repositorys_own_list_of_records():
         ["Queue item", "Question", "may ask many"], ["Queue item", "Agent run", "has many"],
         ["Queue item", "Step", "has many"], ["Usage limit", "Agent run", "cut"],
         ["Usage limit", "System period", "is shown as"],
+        ["Usage level", "System period", "is shown as"],
         ["Queue item", "Test result", "has many"],
         ["Queue item", "Main check", "may leave"],
         ["Step", "Event", "some become"], ["Idea", "Work suggestion", "may be offered as"],
@@ -974,7 +979,7 @@ def test_the_repositorys_own_list_of_records():
                             ["Main check", "Refused sign-in", "Usage limit", "Event"],
                             ["Skill load note", "Phone subscription", "Phone channel",
                              "Phone answer code"],
-                            ["Temp space note", "Conductor role", "System period", "Machine sample"]]
+                            ["Temp space note", "Conductor role", "System period", "Machine sample"], ["", "", "Usage level"]]
 
 
 def test_the_schema_describes_the_list_of_records():

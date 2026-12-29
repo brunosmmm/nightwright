@@ -13,6 +13,7 @@ uses:
   History: records
   Remote git: fetches through
   Private /tmp: asks who uses
+  Usage levels: follows and reads
 owns:
   - src/nightwright/agentic/queue.py
   - src/nightwright/agentic/queue_jobs.py

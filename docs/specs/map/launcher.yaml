@@ -5,6 +5,7 @@ uses:
   Remote runs: or
   Run wrapper: starts
   "Private /tmp": sets up
+  Usage levels: hands reports
 owns:
   - src/nightwright/agentic/runner.py
   - src/nightwright/agentic/runner_jobs.py

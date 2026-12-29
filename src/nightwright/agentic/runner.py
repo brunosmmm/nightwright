@@ -694,10 +694,14 @@ def _read_text(path) -> str:
         return ""
 
 
-def collect(req: RunRequest) -> RunResult:
+def collect(req: RunRequest, cfg=None) -> RunResult:
     """Turn a finished (or vanished) run's files into the `RunResult` and `run.json`.
-    Idempotent: it only reads the run dir and rewrites `run.json`."""
+    Idempotent: it only reads the run dir and rewrites `run.json`. With `cfg`, the usage levels
+    the run reported are kept (SPEC-0893)."""
     run_dir = req.run_dir
+    if cfg is not None:
+        from . import usage_levels as ULV
+        ULV.note_run(cfg, run_dir)
     ex = RP.read_json(run_dir / "exit.json")
     started_at = (RP.read_json(run_dir / "request.json") or {}).get("started_at") or _now_iso()
     stdout, stderr = RP.run_output(run_dir), _read_text(run_dir / "stderr.log")
@@ -789,6 +793,7 @@ class ClaudeRunner:
     (it attaches when `proc.json` exists) and the run can outlive this process."""
 
     detachable = True
+    cfg = None                  # SPEC-0893: set by `select_runner`, for `collect`
 
     def __init__(self, spawn_timeout_s: float = 30.0, stream: bool = True,
                  memory_limit: dict | None = None):
@@ -916,7 +921,7 @@ class ClaudeRunner:
             if status in ("finished", "vanished"):
                 if hooks and not hooks.enter_collect():
                     return DETACHED
-                return collect(req)
+                return collect(req, self.cfg)
             if status == "orphan_group":            # the wrapper died, `claude` did not
                 seen_orphan = True
                 term_at, kill_at = self._orphan_duties(req, term_at, kill_at)
@@ -1290,10 +1295,9 @@ def select_runner(cfg, runner=None) -> PersonaRunner:
     stream = bool(agentic.get("stream_runs", True))
     from . import local_memory as LM
     lim = LM.limit(cfg)
-    if kind == "cursor":
-        return CursorRunner(timeout, stream=stream, memory_limit=lim)
-    if kind == "pi":
-        return PiRunner(timeout, stream=stream, memory_limit=lim)
-    if kind != "claude":
+    kinds = {"claude": ClaudeRunner, "cursor": CursorRunner, "pi": PiRunner}
+    if kind not in kinds:
         raise ValueError(f"unknown agentic.runner {kind!r} (expected claude, cursor, pi or fake)")
-    return ClaudeRunner(timeout, stream=stream, memory_limit=lim)
+    out = kinds[kind](timeout, stream=stream, memory_limit=lim)
+    out.cfg = cfg
+    return out

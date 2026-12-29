@@ -3,5 +3,6 @@ does: Send a run to a server
 in: Agent runs
 uses:
   Test server: sends
+  Usage levels: hands reports
 owns:
   - src/nightwright/agentic/remote_personas.py

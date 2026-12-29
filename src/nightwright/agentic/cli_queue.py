@@ -2068,6 +2068,10 @@ def attach(queue_group):
             return
         WN.Namer(cfg).annotate(payload["items"])
         console.print(_queue_table(payload))
+        for level in payload.get("usage") or []:                # SPEC-0893
+            for line in (level["text"], level["pace"], level["advice"]):
+                if line:
+                    console.print(Text(line), soft_wrap=True)
 
     # SPEC-0345: `nw queue status` is `nw queue list` (the items carry `held_by`)
     import copy

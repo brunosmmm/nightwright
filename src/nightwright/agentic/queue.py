@@ -8798,6 +8798,14 @@ def _temp_paused(cfg) -> bool:
     return bool(pressure)
 
 
+def _follow_usage(cfg, pool: StepPool) -> None:
+    """SPEC-0893: keep the usage levels the live persona runs report (`follow` never raises). A
+    remote run has no stream here until it ends."""
+    from . import usage_levels as ULV
+    ULV.follow(cfg, [store.runs_dir(cfg, cid) / rid
+                     for cid, fl in pool.flights.items() for rid, _ in fl.runs])
+
+
 def _record_forecasts(cfg, pool: StepPool) -> None:
     """SPEC-0740: only the runner loop records forecasts."""
     if pool.runner_since is None:
@@ -9775,6 +9783,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             if report.steps[-1].get("reason") != "base_moved":
                 break
             st = store.read_state(cfg, st["id"])
+    _follow_usage(cfg, pool)                     # SPEC-0893
     if not ctx.stop.is_set():                    # SPEC-0664; a stopping tick plans nothing
         _record_waits(cfg, pool, report, found)
         _record_forecasts(cfg, pool)
@@ -9874,7 +9883,7 @@ def _close_stale(cfg, cid: str, ev: dict, ctx: _Ctx) -> str:
     req = _adopt_request(rd, ev)
     budget = float(ev.get("max_budget_usd") or req.max_budget_usd or 0.0)
     if label in ("finished", "vanished"):
-        rr = collect(req)
+        rr = collect(req, cfg)
     else:
         if label in ("running", "orphan_group"):
             RP.terminate_run(rd)
@@ -11904,9 +11913,11 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
         for item in items:
             if item["campaign"] in deferred:
                 item["restart_wait"] = text
+    from . import usage_levels as ULV
     return {"schema": "nw.queue.v1", "lease": lease,
             "slots": slot_summary(cfg, listed, lease=lease, now=now, project=project),
             "items": items,
+            "usage": ULV.listing(cfg, now),                                  # SPEC-0893
             "personas": {"max_personas": PG.max_personas(cfg),                # SPEC-0345
                          "rate_limit": {"until": rl["until"], "backoff_s": rl["backoff_s"],
                                         "active": PG.backoff_until(cfg, now) is not None}}}

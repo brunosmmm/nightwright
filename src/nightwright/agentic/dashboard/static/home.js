@@ -133,7 +133,19 @@ function errorList(snap) {
   var h = snap.health || {}, inbox = snap.inbox || {};
   return [h.runner, h.conductor, h.stewards, h.temp, develops(snap) ? h.herdr_watch : null, snap.totals, snap.slots, snap.gate_pools,
     snap.gate_slots, snap.spec_reviews, snap.main, snap.waits_today, snap.active, snap.needs_you, snap.conductor_handling,
-    snap.waiting, snap.backlog, snap.delivered, snap.ordering, inbox.escalations, inbox.parks].filter(isErr);
+    snap.waiting, snap.backlog, snap.delivered, snap.ordering, snap.usage, inbox.escalations, inbox.parks].filter(isErr);
+}
+
+/* SPEC-0893: the status strip's usage fact: one part per window with a level */
+function usageWords(entries) {
+  var said = null, asOf = null;
+  var parts = entries.map(function (e) {
+    var name = e.backend === said ? "" : cap(e.backend) + " ";
+    said = e.backend;
+    asOf = asOf || e.as_of;
+    return name + e.short;
+  });
+  return parts.join(" \u00b7 ") + (asOf ? ", " + asOf : "");
 }
 
 function needsOf(snap, gone) {
@@ -560,6 +572,7 @@ function previewModel(key, view) {
     return entry ? { kind: kind, entry: entry } : { gone: true };
   }
   if (kind === "waits" && !snap.waits_today) return { gone: true };
+  if (kind === "usage" && (isErr(snap.usage) || !list(snap.usage).length)) return { gone: true };
   if (kind === "order" && (!snap.ordering || isErr(snap.ordering))) return { gone: true };
   if (kind === "mine" && !(snap.backlog && list(snap.backlog.moves).length)) return { gone: true };
   return { kind: kind, arg: id };
@@ -1519,6 +1532,14 @@ function createHome(h) {
         h4("Send-backs"), el("b", loops ? "rp" : "", loops === null ? "unavailable" : loops ? "\u21a9 " + loops : "None"),
         foot(campaignLink(d.campaign))];
     },
+    usage: function () {       /* SPEC-0893 */
+      var out = [h3("Usage limits")];
+      list(view.snap.usage).forEach(function (e) {
+        out.push(el("div", "", e.text), e.pace ? el("div", "sm mu", e.pace) : null,
+                 e.advice ? el("div", "sm wt", e.advice) : null);
+      });
+      return out.concat(foot());
+    },
     waits: function () {       /* SPEC-0794: today's time by project */
       var w = view.snap.waits_today, out = [h3("Where the time went today")];
       if (isErr(w)) return out.concat(el("div", "mu", "unavailable"), foot());
@@ -1812,6 +1833,8 @@ function createHome(h) {
         fact("gates:", "", el("span", "machines", machines));
       }
     }
+    if (isErr(snap.usage)) fact("usage:", "", "usage unavailable");
+    else if (list(snap.usage).length) fact("usage:", "", usageWords(list(snap.usage)));
     var w = snap.waits_today;              /* an older server's document has none */
     if (isErr(w)) fact("waits:", "", "held up unavailable");
     else if (w) fact("waits:", "", ["held up ", el("b", "", heldShare(w.projects) + "%")]);

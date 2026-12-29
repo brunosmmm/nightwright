@@ -7662,3 +7662,24 @@ test("SPEC-0875 a draining worker reads as finishing", async () => {
   assert.ok(t.text("h-pv").includes("w1 (finishing, takes no new work)"), t.text("h-pv"));
   assert.ok(!t.text("h-pv").includes("w2 (") && !/draining/.test(t.text("h-pv")), t.text("h-pv"));
 });
+
+test("SPEC-0893 the status strip shows the usage level, its panel the lines, and nothing without a level", async () => {
+  const usage = [
+    { backend: "claude", window: "five_hour", short: "35% of 5-hour, resets 2:20 am", as_of: "as of 1:05 am",
+      text: "Claude 35 percent of the 5-hour limit, resets 2:20 am", pace: "At this pace reached at 1:10 am",
+      advice: "More slots would not get more done" },
+    { backend: "claude", window: "seven_day", short: "week 40%", as_of: "as of 1:05 am",
+      text: "Claude 40 percent of the weekly limit, resets Jan 3, 9:00 pm", pace: null, advice: null }];
+  const t = await homePage(home({ usage }));
+  assert.ok(t.text("h-strip").includes("Claude 35% of 5-hour, resets 2:20 am \u00b7 week 40%, as of 1:05 am"),
+    t.text("h-strip"));
+  t.trigger("usage:", "h-strip").click();
+  for (const words of ["Claude 35 percent of the 5-hour limit", "At this pace reached at 1:10 am",
+    "More slots would not get more done", "Claude 40 percent of the weekly limit"]) {
+    assert.ok(t.text("h-pv").includes(words), words + " in " + t.text("h-pv"));
+  }
+  for (const none of [[], undefined]) {
+    const n = await homePage(home({ usage: none }));
+    assert.ok(!/5-hour|week \d|usage/.test(n.text("h-strip")), n.text("h-strip"));
+  }
+});
