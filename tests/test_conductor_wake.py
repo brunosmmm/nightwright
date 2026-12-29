@@ -241,6 +241,16 @@ def test_followed_with_nothing_unacked_is_done(stalled):
     assert wake.calls == []
 
 
+def test_followed_with_an_acked_wake_is_done(stalled):
+    ev = park(stalled)
+    E.cursor_note_pending(stalled, WHO, ev)
+    E.commit_ack(stalled, WHO, ev)
+    wake = Wake()
+    with E.reader_lock(stalled, WHO):
+        tick(stalled, 300, wake)
+    assert wake.calls == [] and W.load(stalled)["done"] is True
+
+
 def test_unfollowed_with_nothing_waiting_is_done(cfg):
     register(cfg)
     limit(cfg)
@@ -477,10 +487,11 @@ def test_a_safe_change_restarts_and_neither_prints_nor_holds_again(cfg, monkeypa
     assert [r["type"] for r in QT._read_deliveries(cfg, WHO)].count("code_reloaded") == 1
     assert E.reader_holder(cfg, WHO) is not None                # still held after the return
 
+    during = park(cfg)                                          # appended during the restart
     monkeypatch.setenv(E.RESUME_ENV, result.resume_value(WHO))
     changed(monkeypatch, None)
-    _, again = follow(cfg)
-    assert again == [] and E.RESUME_ENV not in os.environ
+    _, again = follow(cfg, [lambda: None])
+    assert [x["id"] for x in again] == [during] and E.RESUME_ENV not in os.environ
     held = [r for r in QT._read_deliveries(cfg, WHO) if r.get("action") == "hold"]
     assert len(held) == 2                                       # one per held event
     assert QT.Digest.load(cfg, WHO).pending["held"] == {"admitted": 2}
@@ -518,10 +529,14 @@ def test_an_unsafe_change_ends_the_follower(cfg, monkeypatch, change, preflight)
 
 
 def test_a_failing_execv_says_code_changed_and_exits_0(cfg, monkeypatch):
-    seen = []
+    seen, at_exec = [], []
 
     def execv(path, argv):
         seen.append(os.environ[E.RESUME_ENV])
+        fd = int(seen[-1].rsplit(":", 2)[1])
+        lock = os.stat(E.cursors_dir(cfg) / f"{WHO}.lock")
+        at_exec.append((os.get_inheritable(fd), os.path.samestat(os.fstat(fd), lock),
+                        E.reader_holder(cfg, WHO)))
         raise OSError("no")
 
     monkeypatch.setattr(CCD.os, "execv", execv)
@@ -534,6 +549,7 @@ def test_a_failing_execv_says_code_changed_and_exits_0(cfg, monkeypatch):
     types = [json.loads(x)["type"] for x in res.output.splitlines() if x.startswith("{")]
     assert types == ["code_reloaded", "code_changed"]
     assert seen[0].startswith(f"{WHO}:") and E.RESUME_ENV not in os.environ
+    assert at_exec == [(True, True, PID)]       # inherited, the reader's lock file, still locked
 
 
 @pytest.mark.parametrize("outcome, safe", [

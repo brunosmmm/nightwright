@@ -241,13 +241,17 @@ latest conductor follower is ever typed into. A refused second follower removes 
 - The affected tests were left to the queue's gates. herdr was a fake client in every test.
 - After the first gate, `_reexec` in `cli_conduct.py` was added to the raw-output allowlist (the
   Monitor reads that line, as for the mailbox follower's): `tests/test_rich_output_guard.py` passes.
+- After the review: `tests/test_conductor_wake.py`, 53 passed. The new AC2 assertion fails when
+  `os.set_inheritable` is removed from `_reexec`.
 
 Criteria (`W` = `tests/test_conductor_wake.py`, `E2E` = `tests/test_events_follow_reload_e2e.py`):
 
 - AC1: `E2E::test_restarts_in_place_then_exits_on_a_dependency_change`,
   `W::test_a_safe_change_restarts_and_neither_prints_nor_holds_again`
 - AC2: `E2E::test_restarts_in_place_then_exits_on_a_dependency_change`,
-  `W::test_reader_lock_adopts_only_the_readers_descriptor`
+  `W::test_reader_lock_adopts_only_the_readers_descriptor`,
+  `W::test_a_failing_execv_says_code_changed_and_exits_0` (at `execv`: still locked, on a
+  descriptor the new image inherits)
 - AC3: `E2E::test_restarts_in_place_then_exits_on_a_dependency_change`,
   `W::test_a_safe_change_restarts_and_neither_prints_nor_holds_again`,
   `W::test_a_restart_with_a_zero_cursor_keeps_the_digest`
@@ -261,7 +265,8 @@ Criteria (`W` = `tests/test_conductor_wake.py`, `E2E` = `tests/test_events_follo
   `W::test_the_runner_tick_runs_the_wake`
 - AC7: `W::test_later_polls_keep_the_first_unacked_wake`,
   `W::test_an_ack_during_a_poll_does_not_move_the_cursor_back`
-- AC8: `W::test_followed_with_nothing_unacked_is_done`, `W::test_no_live_session_is_done`,
+- AC8: `W::test_followed_with_nothing_unacked_is_done`,
+  `W::test_followed_with_an_acked_wake_is_done`, `W::test_no_live_session_is_done`,
   `W::test_still_covered_waits`, `W::test_older_than_six_hours_wakes_nobody`,
   `W::test_periods_that_did_not_cover_the_conductor`,
   `W::test_a_newer_follower_outside_herdr_clears_the_old_pane`
