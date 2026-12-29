@@ -276,6 +276,12 @@ After the first gate run: `tests/test_conductor_role.py` and `tests/test_system_
 fields, as `### Map changes` asks. A former conductor session is refused the three commands:
 tests/test_tuning_cli.py::test_a_former_conductor_cannot_change_a_setting.
 
+After the second gate run: `config_edit.py` reads YAML through the shared loader (`yamlio.safe_load`).
+`tests/test_incremental_reads.py`, the three tuning test files that touch it, and the source-scanning guard
+tests (`test_no_settings_writes`, `test_rich_output_guard`, `test_org_write_race`, `test_order_provenance`,
+`test_identity`, `test_git_net`, `test_history_cache`, `test_agentic_profiles`, `test_no_textual_skips`,
+`test_affected_tests`) pass.
+
 - AC1: tests/test_tuning.py::test_below_the_minimum_says_what_there_is_and_what_is_needed, ::test_data_at_another_value_does_not_count
 - AC2: tests/test_tuning.py::test_one_more_slot_needs_every_condition, ::test_low_disk_and_kills_outside_the_counted_periods_do_not_block
 - AC3: tests/test_tuning.py::test_usage_limits_as_the_cause

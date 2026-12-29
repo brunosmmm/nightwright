@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from .. import yamlio
+
 
 class Refused(Exception):
     pass
@@ -26,7 +28,7 @@ def _read(path: Path, keys, value) -> tuple:
     real = Path(os.path.realpath(path))
     try:
         text = real.read_bytes().decode("utf-8") if real.exists() else ""
-        return real, text, yaml.compose(text), yaml.safe_load(text)
+        return real, text, yaml.compose(text), yamlio.safe_load(text)
     except (OSError, UnicodeError, yaml.YAMLError) as e:
         _refuse(keys, value, f"it cannot be read: {type(e).__name__}")
 
@@ -69,7 +71,7 @@ def _write(real: Path, text: str) -> None:
 
 def _checked(real, new: str, expected, keys, value) -> None:
     try:
-        got = yaml.safe_load(new)
+        got = yamlio.safe_load(new)
     except yaml.YAMLError:
         got = object()
     if got != expected:
@@ -92,7 +94,7 @@ def set_key(path, keys: tuple, value: str) -> dict:
         if not isinstance(at[key], dict):
             _refuse(keys, value, f"{key} is not a mapping")
         at = at[key]
-    at[keys[-1]] = yaml.safe_load(value)
+    at[keys[-1]] = yamlio.safe_load(value)
     previous, created = None, []
     if len(found) == len(keys):
         node = found[-1][1]
