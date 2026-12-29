@@ -93,6 +93,7 @@ from .dates import parse_date, week_days
 from .history import snapshot
 from .meetings import ingest_meetings, refresh_meetings
 from .export import export_spec
+from .workflow import next_step_after_export
 from .export_schemes import available as available_schemes
 from .org_write import (IDEA_KINDS, add_idea, add_task, clock_in, clock_out, mark_done,
                         reindex_ideas, resolve_selector, set_idea_after, set_idea_epic, set_idea_kind,
@@ -2355,6 +2356,12 @@ def spec_export_cmd(cfg, outbound_id, scheme, emit, to, force, task_id):
     else:
         detail = "  ".join(f"[white]{p}[/]" for p in result)
     console.print(f"[green]✓[/] {outbound_id} exported  {detail}")
+    try:
+        hint = next_step_after_export(cfg, outbound_id)        # SPEC-0869
+    except Exception:                               # noqa: BLE001 - the export is written
+        hint = ""
+    if hint:
+        console.print(f"next: {hint}", markup=False, highlight=False, soft_wrap=True)
 
 
 @spec_group.command("lint")

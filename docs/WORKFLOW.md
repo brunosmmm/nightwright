@@ -79,7 +79,7 @@ COLUMNS=200 nw ideas | less -S    # piping: Rich falls back to 80 cols without C
 | Association | Where the spec lands | After `accepted` |
 |-------------|----------------------|------------------|
 | Meta-Tools / this repo (`:PROJECT:`, `--internal` or `default_project`) | `docs/specs/SPEC-NNNN` | `nw spec generate` → **PROMOTED** → implement here |
-| `:PROJECT:` with `outbox_targets` entry | `<data_dir>/outbox/<project>/…` | `nw spec export` → **EXPORTED** → implement in target (portable working copy); `pull-status`/`sweep` when portable `done` → **SHIPPED** |
+| `:PROJECT:` with `outbox_targets` entry | `<data_dir>/outbox/<project>/…` | `nw spec export` → **EXPORTED** → review, commit and push, then `nw queue add <SPEC>` (implemented in target, portable working copy); `pull-status`/`sweep` when portable `done` → **SHIPPED** |
 
 An idea with no `:PROJECT:` and no work yet has no project (SPEC-0849). Promoting, reserving or
 queueing it needs one: named in the command, or the `default_project` config key; otherwise the

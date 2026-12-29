@@ -355,6 +355,9 @@
         var name = BUCKETS.filter(function (b) { return b[0] === view.b; })[0][1].toLowerCase();
         rows = [el("li", "empty", view.q.trim()
           ? "No " + name + " idea has \u201c" + view.q + "\u201d. The numbers above show where it matches." : "No ideas here.")];
+        /* SPEC-0869: under the empty list, not under a search that found nothing */
+        var step = view.q.trim() || !opts.firstStep ? null : N.firstStep(doc, opts.firstStep());
+        if (step) add(rows[0], step);
       }
       put(ui.rows, rows);
     }
@@ -691,7 +694,10 @@
     }
     doc.addEventListener("keydown", onKey);
 
-    return { route: route, visibility: visibility };
+    /* SPEC-0869: the page's first step changed */
+    function repaint() { if (open) paint(); }
+
+    return { route: route, visibility: visibility, repaint: repaint };
   }
 
   var api = { createIdeas: createIdeas, offered: offered, epicEntry: epicEntry, model: model, listing: listing,

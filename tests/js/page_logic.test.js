@@ -792,7 +792,7 @@ async function openRoad(hash = "#/roadmap", road) {
     const { url, opts } = t.calls[t.calls.length - 1];
     if (url.startsWith("/api/roadmap")) return t.road(opts);
     if (url.startsWith("/api/campaigns/")) return resp(404, {});
-    return resp(200, snap({ rev: t.rev }), { etag: `"${t.rev}"`, date: httpDate(GEN) });
+    return resp(200, snap({ rev: t.rev, ...t.over }), { etag: `"${t.rev}"`, date: httpDate(GEN) });
   };
   for (let i = 0; i < 300; i += 1) t.script.push(answer);
   t.go = async (h) => { t.location.hash = h; t.app.route(); await settled(t); };
@@ -4561,18 +4561,18 @@ test("home trouble forms: runner preview alive and dead, stale lease, no heartbe
   assert.ok(alive.text("h-pv").includes("SPEC-6failed1m"), alive.text("h-pv"));
 
   const dead = (runner) => homePage(hsnap({ active: [item("A")], health: { ...h, runner } }));
-  const t = await dead({ lease: { held: false }, last_heartbeat_at: at(840) });
+  const t = await dead({ lease: { held: false }, last_heartbeat_at: at(840), command: "nw queue run --detach" });
   const copied = [], selected = [];
   t.env.copy = (text) => { copied.push(text); return true; };
   t.env.select = (node) => selected.push(node.textContent);
   t.trigger("runner:", "h-alarm").click();
-  assert.ok(t.text("h-pv").includes("systemctl --user restart nw-runner") && t.text("h-pv").includes("The runner stopped 14 minutes ago"));
+  assert.ok(t.text("h-pv").includes("nw queue run --detach") && t.text("h-pv").includes("The runner stopped 14 minutes ago"));
   buttons(t, "Copy the command")[0].click();
   assert.deepEqual([copied.length, buttons(t, "Copied").length], [1, 1]);
   t.env.copy = () => false;
   t.trigger("runner:", "h-strip").click();
   buttons(t, "Copy the command")[0].click();
-  assert.deepEqual(selected, ["systemctl --user restart nw-runner"]);
+  assert.deepEqual(selected, ["nw queue run --detach"]);
 
   const stale = await dead({ lease: { held: true, stale: true }, last_heartbeat_at: at(600) });
   assert.ok(stale.text("h-alarm").includes("has not answered for 10m"), stale.text("h-alarm"));
@@ -7146,4 +7146,145 @@ test("SPEC-0861: a main list with no project renders", async () => {
   assert.ok(t.text("h-strip").includes("main: no projects"), t.text("h-strip"));
   t.trigger("main:", "h-strip").click();
   assert.ok(t.text("h-pv").includes("No projects are registered."), t.text("h-pv"));
+});
+
+/* ---- SPEC-0869: not started yet, and a new user's next step ---- */
+
+const fsRunner = (over = {}) => ({ lease: { held: false }, ran: false, command: "nw queue run --detach",
+  last_heartbeat_at: null, ...over });
+const fsSnap = (runner, over = {}) => hsnap({ health: { ...hsnap().health, runner }, ...over });
+const fsQueued = { campaign: "Q1", position: 1, label: "SPEC-9", spec_id: "SPEC-9", spec_title: "Queued work",
+  project: "P", blocked_by: [], ready: true };
+const FS_STEP = { stage: "project", text: "Register a project",
+  commands: ["nw projects add NAME --repo PATH --yes", "nw projects init NAME --yes"] };
+const FS_PROMISE = /starts next|starts within|starts on the next|will start/i;
+
+test("SPEC-0869 troubleModel: never ran, stopped, hung and a missing ran", () => {
+  const t = (runner, over) => HOME.troubleModel(fsSnap(runner, over), "ok");
+  const never = t(fsRunner(), { backlog: { count: 1, rows: [fsQueued] } });
+  assert.deepEqual([never.dead, never.notStarted, never.dot, never.msg], [false, true, "g", "runner not started yet"]);
+  const red = t(fsRunner(), { main: { red: [{ project: "P" }] } });
+  assert.deepEqual([red.dot, red.msg], ["r", "runner not started yet, main red"]);
+  const parked = t(fsRunner(), { conductor_handling: [item("K")] });
+  assert.deepEqual([parked.dot, parked.msg], ["w", "runner not started yet, 1 parked"]);
+  for (const runner of [fsRunner({ ran: true }), fsRunner({ ran: undefined }),
+    { lease: { held: true, stale: true }, ran: false }]) {
+    const stopped = t(runner);
+    assert.deepEqual([stopped.dead, stopped.notStarted, stopped.dot, stopped.msg], [true, false, "r", "runner down"]);
+  }
+  assert.equal(t({ error: "OSError: x", ran: false }).notStarted, false);
+});
+
+test("SPEC-0869 page: not started raises no alarm, names the command and promises no start", async () => {
+  const t = await homePage(fsSnap(fsRunner(), { backlog: { count: 1, rows: [fsQueued] } }));
+  assert.equal(t.text("h-alarm"), "");
+  assert.ok(t.text("h-strip").includes("runner not started yet"), t.text("h-strip"));
+  assert.ok(!t.text("h-strip").includes("runner stopped"));
+  assert.ok(t.text("h-body").includes("The runner has not started yet."), t.text("h-body"));
+  assert.ok(t.text("h-body").includes("nw queue run --detach"));
+  assert.match(t.text("h-body"), /runner not started(?! yet)/);      // the queued row's own label
+  assert.doesNotMatch(t.text("h-body"), FS_PROMISE);
+  const copied = [];
+  t.env.copy = (text) => { copied.push(text); return true; };
+  t.trigger("runner:", "h-strip").click();
+  for (const words of ["Not started yet", "The queue starts nothing until the runner runs.", "Start it", "nw queue run --detach"]) {
+    assert.ok(t.text("h-pv").includes(words), words + " in " + t.text("h-pv"));
+  }
+  assert.ok(!t.text("h-pv").includes("stopped"));
+  buttons(t, "Copy the command")[0].click();
+  assert.deepEqual(copied, ["nw queue run --detach"]);
+  t.trigger("q:Q1").click();
+  assert.ok(t.text("h-pv").includes("The runner has not started yet."), t.text("h-pv"));
+  assert.doesNotMatch(t.text("h-pv"), FS_PROMISE);
+});
+
+test("SPEC-0869 page: a stopped and a hung runner keep the alarm and show the server's command", async () => {
+  for (const [runner, words] of [
+    [fsRunner({ ran: true }), "The runner is stopped"],
+    [{ lease: { held: true, stale: true }, ran: true, command: "nw queue restart --yes", last_heartbeat_at: at(600) }, "has not answered"]]) {
+    const t = await homePage(fsSnap(runner));
+    assert.ok(t.text("h-alarm").includes(words), t.text("h-alarm"));
+    t.trigger("runner:", "h-alarm").click();
+    assert.ok(t.text("h-pv").includes(runner.command) && t.text("h-pv").includes("Start it again"), t.text("h-pv"));
+  }
+  const older = await homePage(fsSnap({ lease: { held: false } }));     // no command: none is invented
+  older.trigger("runner:", "h-alarm").click();
+  assert.ok(!older.text("h-pv").includes("systemctl") && !older.text("h-pv").includes("Start it again"), older.text("h-pv"));
+});
+
+test("SPEC-0869 page: the empty queue shows the first step, and today's text without one", async () => {
+  const t = await homePage(hsnap({ first_step: FS_STEP }));
+  for (const words of ["Nothing is queued.", FS_STEP.text, ...FS_STEP.commands]) {
+    assert.ok(t.text("h-body").includes(words), words + " in " + t.text("h-body"));
+  }
+  assert.equal(t.cls("h-body", "first-step")[0].find((e) => e.tag === "code").length, 2);
+  assert.equal(t.cls("h-body", "first").length, 1, "the dock grows");
+  for (const first_step of [null, undefined, { error: "OSError: x" }]) {
+    const u = await homePage(hsnap({ first_step }));
+    assert.ok(u.text("h-body").includes("Nothing is queued."));
+    assert.equal(u.cls("h-body", "first-step").length + u.cls("h-body", "first").length, 0);
+  }
+  const busy = await homePage(hsnap({ first_step: FS_STEP, backlog: { count: 1, rows: [fsQueued] } }));
+  assert.equal(busy.cls("h-body", "first-step").length, 0, "only where the queue is empty");
+});
+
+test("SPEC-0869 shared header: not started is grey and says so, other problems keep their level", async () => {
+  const header = async (body) => {
+    const t = setup({ hash: "#/flow" });
+    for (let i = 0; i < 6; i += 1) t.script.push(ok(body, GEN + 5000));
+    t.app.start();
+    await settled(t);
+    return [t.text("reason"), ["grey", "green", "amber", "red"].filter((c) => inId(t, "dot").classList.contains(c))];
+  };
+  assert.deepEqual(await header(fsSnap(fsRunner())), ["runner not started yet", ["grey"]]);
+  assert.deepEqual(await header(fsSnap(fsRunner(), { conductor_handling: [item("K")] })),
+    ["runner not started yet, 1 parked", ["amber"]]);
+  assert.deepEqual(await header(fsSnap(fsRunner({ ran: true }))), ["runner down", ["red"]]);
+});
+
+test("SPEC-0869 roadmap: the first step under the empty line, and today's text without one", ROAD_SKIP, async () => {
+  const empty = (t) => ({ ...t.docs.doc, sections: [], projects: [{ name: "Meta-Tools", slot: 0 }], ideas: [], map: { items: [], epics: [] } });
+  for (const hash of ["#/roadmap", "#/roadmap/Meta-Tools"]) {
+    const t = await openRoad(hash);
+    t.over = { first_step: FS_STEP };                      // the snapshot changes after the road was painted
+    await redraw(t, empty(t));
+    const line = hash === "#/roadmap" ? "No unfinished work." : "Nothing running or queued.";
+    assert.ok(roadList(t).textContent.includes(line + FS_STEP.text + FS_STEP.commands.join("")), roadList(t).textContent);
+    assert.equal(byClass(roadList(t), "first-step").length, 1);
+    t.over = { first_step: null };
+    await t.bump("gone");
+    assert.ok(roadList(t).textContent.includes(line));
+    assert.equal(byClass(roadList(t), "first-step").length, 0);
+  }
+});
+
+test("SPEC-0869 roadmap: the box of projects with nothing running has the step under its heading", ROAD_SKIP, async () => {
+  const doc = ideasDoc();
+  const t = await openIdeas("#/roadmap", { ...doc, sections: [], map: { items: [], epics: [] },
+    ideas: doc.ideas.filter((i) => i.project === "quill") });
+  t.over = { first_step: FS_STEP };
+  await t.bump("step");
+  const bare = one(roadList(t), "road-bare");
+  assert.equal(bare.children[0].textContent, "Nothing running or queued");
+  assert.ok(bare.children[1].classList.contains("first-step"));
+  assert.equal(byClass(roadList(t), "first-step").length, 1, "said once");
+});
+
+test("SPEC-0869 ideas page: the app hands it the snapshot's first step, also when it arrives later", async () => {
+  const listDoc = { built_at: "2026-11-04T09:00:00", error: "none", restored: false, saved_at: "none", ideas: [],
+    specs: {}, project_slots: {}, projects: [{ key: "all", label: "All", new_recent: 0, built_recent: 0 }], activity: [] };
+  const t = setup({ hash: "#/ideas" });
+  let body = snap({ first_step: null });
+  const reply = () => (t.calls[t.calls.length - 1].url.startsWith("/api/ideas")
+    ? resp(200, listDoc, { etag: '"i"' }) : resp(200, body, { etag: `"${body.rev}"`, date: httpDate(GEN) }));
+  for (let i = 0; i < 40; i += 1) t.script.push(reply);
+  t.app.start();
+  await settled(t);
+  assert.ok(inId(t, "ideas").textContent.includes("No ideas here."), inId(t, "ideas").textContent);
+  assert.equal(byClass(inId(t, "ideas"), "first-step").length, 0);
+  body = snap({ rev: "r2", first_step: FS_STEP });
+  await t.app.poll();
+  await settled(t);
+  assert.ok(inId(t, "ideas").textContent.includes("No ideas here." + FS_STEP.text + FS_STEP.commands.join("")),
+    inId(t, "ideas").textContent);
 });

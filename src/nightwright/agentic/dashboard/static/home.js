@@ -19,7 +19,6 @@ var SW = { QUEUED: "queued", OPENING: "opened", SPEC_WRITING: "spec writing", SP
   IMPLEMENTING: "build", GATING: "tests", TRIAGING: "triage", REVIEWING: "review", CLOSING: "close",
   PARKED: "parked", WAITING: "waiting", DIVERGENCE_TRIAGE: "triage" };
 var SVG_NS = "http://www.w3.org/2000/svg";
-var RESTART = "systemctl --user restart nw-runner";
 
 function isErr(v) { return !!v && typeof v === "object" && !Array.isArray(v) && typeof v.error === "string"; }
 function list(v) { return Array.isArray(v) ? v : []; }
@@ -99,7 +98,9 @@ function troubleModel(snap, conn, needs) {
   }
   var h = snap.health || {}, runner = h.runner, cond = h.conductor;
   var lease = (runner && !isErr(runner) && runner.lease) || null;
-  var dead = !!runner && !isErr(runner) && (!lease || !lease.held || !!lease.stale);
+  /* SPEC-0869: a runner that never ran is not started yet, which is no alarm */
+  var notStarted = !!runner && !isErr(runner) && (!lease || !lease.held) && runner.ran === false;
+  var dead = !notStarted && !!runner && !isErr(runner) && (!lease || !lease.held || !!lease.stale);
   var red = snap.main && !isErr(snap.main) ? list(snap.main.red) : [];
   var conductorDown = !!cond && !isErr(cond) && !cond.pid && num(cond.cursor_age_s) !== null;
   var stewardDown = list(h.stewards).some(function (s) { return !s.pid && String(s.address).indexOf("steward") === 0; });
@@ -121,10 +122,12 @@ function troubleModel(snap, conn, needs) {
   if (develops(snap) && runner && runner.runner_code && runner.runner_code.stale) warn.push("stale code");
   if (errors) warn.push(counted(errors, "section") + " in error");
   var lost = conn === "stale" ? "stale" : conn === "error" ? "offline" : conn === "denied" ? "denied" : null;
-  return { dot: lost ? "g" : bad.length ? "r" : warn.length ? "w" : "ok",
+  return { dot: lost ? "g" : bad.length ? "r" : warn.length ? "w" : notStarted ? "g" : "ok",
            msg: lost ? (lost === "denied" ? "no access" : lost)
-             : bad.concat(warn, updating ? UPDATING : []).join(", ") || "all good",
-           lost: lost, loading: false, dead: dead, staleLease: !!(lease && lease.held && lease.stale),
+             : (notStarted ? ["runner not started yet"] : []).concat(bad, warn, updating ? UPDATING : [])
+               .join(", ") || "all good",
+           lost: lost, loading: false, dead: dead, notStarted: notStarted,
+           staleLease: !!(lease && lease.held && lease.stale),
            red: red, rechecking: rechecking, conductorDown: conductorDown, stewardDown: stewardDown, errors: errors };
 }
 
@@ -290,7 +293,7 @@ function waitTarget(ref, fallback, project) {
 
 /* one kind a queued row: the ids are the keys of its `identity.refs`; a row without `identity`
    (an older server) is matched by the words of its `blocked_by` strings */
-function queueWaits(snap, dead) {
+function queueWaits(snap, dead, notStarted) {
   var rows = snap.backlog && !isErr(snap.backlog) ? list(snap.backlog.rows) : [];
   rows = rows.slice().sort(function (a, b) { return a.position - b.position; });
   var inbox = snap.inbox || {};
@@ -337,7 +340,7 @@ function queueWaits(snap, dead) {
       out.kind = "why"; out.say = row.project + " has too much finished work to merge";
     } else if (free > 0) {
       free -= 1;
-      out.kind = "next"; out.say = dead ? "runner stopped" : "starts next";
+      out.kind = "next"; out.say = dead ? "runner stopped" : notStarted ? "runner not started" : "starts next";
     } else {
       out.kind = "slot"; out.say = "a free slot";
     }
@@ -354,7 +357,7 @@ function homeView(snap, opts) {
   var needs = needsOf(snap, opts.gone);
   var trouble = troubleModel(snap, opts.conn, needs.length);
   var cards = cardsOf(snap, { genMs: genMs, dead: trouble.dead, red: trouble.red, main: mainName(snap) });
-  var queue = queueWaits(snap, trouble.dead);
+  var queue = queueWaits(snap, trouble.dead, trouble.notStarted);
   cards.forEach(function (c) { c.behind = queue.filter(function (q) { return q.on === c.campaign; }); });
   var delivered = list(snap.delivered);
   var totals = snap.totals && !isErr(snap.totals) ? snap.totals : {};
@@ -1216,6 +1219,7 @@ function createHome(h) {
                    namesTarget(m.ahead) ? waitNodes(m.ahead, true, true) : ["waits for " + m.ahead.say]))];
       } else {
         waits = [el("div", "", q.kind === "next" ? (view.trouble.dead ? "The runner is stopped." :
+                 view.trouble.notStarted ? "The runner has not started yet." :
                  "A slot is free. It starts on the next pass.") : q.kind === "slot" ?
                  "All slots are busy. It is ready to start." : q.target ? waitNodes(q, true, true) : q.say)];
         if (q.target) waits[0].classList.add("wl");
@@ -1301,21 +1305,28 @@ function createHome(h) {
     },
     runner: function () {
       var i = runnerInfo(), t = view.trouble;
-      if (t.dead) {
-        var command = el("code", "", RESTART);
-        var copy = btn("btn", "Copy the command", function () {
-          function copied() { copy.textContent = "Copied"; }
-          function select() { if (env.select) env.select(command); }
-          var done = env.copy && env.copy(RESTART);
-          if (done && done.then) done.then(copied, select);
-          else if (done) copied();
-          else select();
-        });
-        return [h3(i.beat === null ? "The runner is stopped" : "", "bd"),
-                i.beat === null ? null : add(h3(null, "bd"), aged("", i.beat, t.staleLease ?
-                  "The runner has not answered for " : "The runner stopped ", t.staleLease ? "" : " ago", spelled)),
-                el("div", "", "Running steps are frozen where they were. The queue starts nothing."),
-                h4("Start it again"), command, foot(copy)].filter(function (n) { return n && n.textContent; });
+      if (t.dead || t.notStarted) {
+        /* SPEC-0869: the server names the command that works on this install */
+        var text = i.runner.command || null, command = null, copy = null;
+        if (text) {
+          command = el("code", "", text);
+          copy = btn("btn", "Copy the command", function () {
+            function copied() { copy.textContent = "Copied"; }
+            function select() { if (env.select) env.select(command); }
+            var done = env.copy && env.copy(text);
+            if (done && done.then) done.then(copied, select);
+            else if (done) copied();
+            else select();
+          });
+        }
+        var said = t.notStarted ?
+          [h3("Not started yet"), el("div", "", "The queue starts nothing until the runner runs.")] :
+          [h3(i.beat === null ? "The runner is stopped" : "", "bd"),
+           i.beat === null ? null : add(h3(null, "bd"), aged("", i.beat, t.staleLease ?
+             "The runner has not answered for " : "The runner stopped ", t.staleLease ? "" : " ago", spelled)),
+           el("div", "", "Running steps are frozen where they were. The queue starts nothing.")];
+        return said.concat(command ? [h4(t.notStarted ? "Start it" : "Start it again"), command, foot(copy)] :
+          [foot()]).filter(function (n) { return n && n.textContent; });
       }
       var cond = i.health.conductor, sts = i.health.stewards, code = i.runner.runner_code;
       var hw = i.health.herdr_watch;
@@ -1457,6 +1468,7 @@ function createHome(h) {
     facts.push(mainFact());
     if (isErr((snap.health || {}).runner)) fact("runner:", "", "runner unavailable");
     else if (t.dead) fact("runner:", "bad", el("b", "", "\u25a0 runner stopped"));
+    else if (t.notStarted) fact("runner:", "", el("b", "", "runner not started yet"));
     else fact("runner:", "", [el("span", "gd", "\u2713"), " runner"]);
     if (t.conductorDown) fact("runner:", "bad", el("b", "", "\u25a0 conductor down"));
     if (t.stewardDown) fact("runner:", "warn", el("b", "", "! steward down"));
@@ -1639,10 +1651,13 @@ function createHome(h) {
       return s;
     }
     function muted(text) { return el("span", "mu pad", text); }
-    var queue, done;
+    var queue, done, first = null;
     if (isErr(snap.backlog)) queue = muted("unavailable");
-    else if (!view.queue.length) queue = muted("Nothing is queued.");
-    else {
+    else if (!view.queue.length) {
+      /* SPEC-0869: a new user's empty queue names the next command */
+      first = N.firstStep(doc, snap.first_step);
+      queue = first ? el("div", "pad", [el("span", "mu", "Nothing is queued."), first]) : muted("Nothing is queued.");
+    } else {
       queue = el("div", "cols", view.queue.slice(0, L.queueShown).map(function (q) { return qRow(q, L.two); }));
       css(queue, "grid-template-rows", rowTracks(queue, L.rows, L.rowH, L.two));
       css(queue, "grid-auto-columns", "minmax(0,1fr)");
@@ -1655,7 +1670,7 @@ function createHome(h) {
     view.dock = { L: L, queue: queue, done: done };
     view.dock.panels = [panel("Queued", view.queue.length, L.queueMore, "list:q", "Queued", queue),
                         panel("Delivered today", view.delivered.length, L.doneMore, "list:d", "Delivered today", done)];
-    return el("div", "dock", view.dock.panels);
+    return el("div", first ? "dock first" : "dock", view.dock.panels);
   }
 
   function rowTracks(box, rows, height, two) {
@@ -1755,9 +1770,12 @@ function createHome(h) {
     var grid;
     if (lost.length && !n) grid = el("div", "panel none", lost.join(". "));
     else if (!n) {
-      grid = el("div", "panel none", [el("b", "", "Nothing is running"), el("span", "mu", view.trouble.dead ?
-        "The runner is stopped." : view.queue.length ? "The next item starts within 20 seconds." : "The queue is empty.")]);
-      css(grid, "height", "76px");
+      var unstarted = view.trouble.notStarted, command = unstarted && runnerInfo().runner.command;
+      grid = el("div", unstarted ? "panel none unstarted" : "panel none", [el("b", "", "Nothing is running"),
+        el("span", "mu", view.trouble.dead ? "The runner is stopped." : unstarted ? "The runner has not started yet." :
+           view.queue.length ? "The next item starts within 20 seconds." : "The queue is empty."),
+        command ? el("code", "", command) : null]);
+      css(grid, unstarted ? "min-height" : "height", "76px");
     } else if (ph) {
       grid = el("div", "grid", cards.map(function (c) { return el("div", "cell", card(c, "M")); }));
     } else if (n === 1) {

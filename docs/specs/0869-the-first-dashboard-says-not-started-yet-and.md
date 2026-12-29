@@ -2,7 +2,7 @@
 id: SPEC-0869
 title: "The first dashboard says not started yet and shows the next step"
 short_title: "First dashboard next step"
-status: accepted
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -156,24 +156,24 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] With no lease and no `start` record, the home data gives no alarm, `dead` false and "runner
+- [x] With no lease and no `start` record, the home data gives no alarm, `dead` false and "runner
       not started yet", also with items queued.
-- [ ] With a `start` record or a lease file and no held lease, the stopped alarm shows as today.
-- [ ] The command shown is the one in the Design's table for stopped, hung with the unit and hung
+- [x] With a `start` record or a lease file and no held lease, the stopped alarm shows as today.
+- [x] The command shown is the one in the Design's table for stopped, hung with the unit and hung
       without it; no page holds a fixed restart command.
-- [ ] When not started, the runner panel, the "Nothing is running" panel, the queued rows with
+- [x] When not started, the runner panel, the "Nothing is running" panel, the queued rows with
       their detail line and the shared header say so, and none says that an item starts next or will
       start.
-- [ ] `first_step` returns each of the four rows for a home in that condition, stage `queue` shows
+- [x] `first_step` returns each of the four rows for a home in that condition, stage `queue` shows
       an idea's own next step when it has a spec, and a home whose only idea is exported and never
       queued gets stage `queue` with the after-export step, not stage `idea`.
-- [ ] Empty home, ideas and roadmap pages show the first step's text and commands, and show today's
+- [x] Empty home, ideas and roadmap pages show the first step's text and commands, and show today's
       text when it is `None`.
-- [ ] `nw next` without filters prints the `Next step:` line when there is a first step, also with
+- [x] `nw next` without filters prints the `Next step:` line when there is a first step, also with
       no rows, and prints none with a filter, with `--json` or when there is none.
-- [ ] After `nw spec export`, the export output, `nw next` and the idea page data give the same
+- [x] After `nw spec export`, the export output, `nw next` and the idea page data give the same
       after-export hint, and it changes to `nw queue watch` once the item is queued.
-- [ ] At 390 px width the added lines are readable and the pages do not scroll sideways.
+- [x] At 390 px width the added lines are readable and the pages do not scroll sideways.
 
 ## Test plan
 
@@ -197,6 +197,73 @@ picture: none
 - **Regression guard:** the cases for a stopped and a hung runner keep the alarm; the project's
   gates pass.
 
+### Test record (2026-12-28)
+
+`NR` is `tests/test_first_run_steps.py`, `PL` is `tests/js/page_logic.test.js`.
+
+- AC1: `PL::SPEC-0869 troubleModel: never ran, stopped, hung and a missing ran`,
+  `PL::SPEC-0869 page: not started raises no alarm, names the command and promises no start`,
+  `NR::test_ran_needs_a_lease_file_or_a_start_record`
+- AC2: `NR::test_a_lease_file_alone_says_it_ran`, `NR::test_an_unreadable_journal_is_not_never_ran`,
+  `PL::SPEC-0869 page: a stopped and a hung runner keep the alarm and show the server's command`
+- AC3: `NR::test_the_command_for_each_runner_state` and the AC2 page test
+- AC4: the AC1 page test and
+  `PL::SPEC-0869 shared header: not started is grey and says so, other problems keep their level`
+- AC5: `NR::test_no_shown_project_names_add_and_init`,
+  `NR::test_a_project_without_a_config_names_init`,
+  `NR::test_a_project_without_a_repo_names_add_and_init`,
+  `NR::test_no_idea_of_a_shown_project_names_capture`, `NR::test_an_open_idea_names_queue_add`,
+  `NR::test_an_idea_with_a_spec_shows_its_own_next_step`,
+  `NR::test_an_exported_only_idea_is_still_open`,
+  `NR::test_any_campaign_of_a_shown_project_ends_the_first_steps`,
+  `NR::test_a_first_step_that_fails_is_a_section_error`
+- AC6: `PL::SPEC-0869 page: the empty queue shows the first step, and today's text without one`,
+  `tests/js/ideas.test.js::SPEC-0869: an empty list carries the first step, and today's text without one`,
+  `PL::SPEC-0869 ideas page: the app hands it the snapshot's first step, also when it arrives later`,
+  `PL::SPEC-0869 roadmap: the first step under the empty line, and today's text without one`,
+  `PL::SPEC-0869 roadmap: the box of projects with nothing running has the step under its heading`
+- AC7: `NR::test_next_prints_the_step_without_rows_and_with_them`,
+  `NR::test_next_prints_no_step_with_a_filter_or_json`,
+  `NR::test_next_prints_no_step_when_there_is_none_or_it_fails`
+- AC8: `NR::test_export_next_and_the_idea_page_give_the_same_step_until_queued`,
+  `NR::test_the_hint_by_spec_status_and_campaign`,
+  `NR::test_a_campaign_of_the_idea_counts_without_a_spec_id`,
+  `NR::test_next_filters_apply_to_exported_ideas_and_state_leaves_them_out`,
+  `NR::test_export_without_a_source_idea_prints_the_step_by_spec_id`,
+  `NR::test_an_export_stands_when_its_next_step_cannot_be_read`
+- AC9: `tests/test_dashboard_assets.py::test_first_step_commands_wrap_and_their_panels_grow` and the
+  manual check below
+
+Run and passing: `tests/test_first_run_steps.py`, `tests/test_dashboard_page_logic.py`,
+`tests/test_dashboard_roadmap.py`, `tests/test_dashboard_snapshot.py`, `tests/test_workflow.py`,
+`tests/test_export.py`, `tests/test_dashboard_assets.py`; `python3 tools/test_tiers.py --check`.
+In one parallel run `test_an_app_js_edit_selects_the_node_driving_tests[flow.js-drivers1]` hit its
+60 s subprocess timeout; run alone, all its cases passed. The affected tests and the browser layout
+tests were left to gating.
+
+Manual check: `nw serve --dashboard` on an isolated home, headless Chromium at 1280 px and 390 px,
+with no project and with one project and one idea. Home and roadmap showed the step, the ideas page
+showed it with no project (with one idea its list is not empty). No alarm, the header read "runner
+not started yet", commands were readable and no page scrolled sideways.
+
+### As shipped (2026-12-28)
+
+Differences from the Design, most from the spec review's findings:
+
+- Stage `queue` reads "Queue it (add --yes to write)" when its command is `nw queue add`, else
+  "Queue it".
+- Stage `project` also applies while no campaign has existed and no shown project has a
+  `.nw/project.yaml`: it names `nw projects init <NAME> --yes` ("Set up the project"), or `add` then
+  `init` when no shown project has a repo.
+- `in-progress` with a finished campaign gives `nw spec pull-status <SPEC>`, as `accepted` does.
+- `health.runner.ran` is null when the journal cannot be read, which counts as before.
+- The ideas page shows the step only under "No ideas here.", not under a search with no match. The
+  roadmap says it once, under its first empty line or the heading of the box.
+- A pass that reads hints (`one_other_repos`) also scans the campaigns only once.
+- The roadmap page's tests are in `tests/js/page_logic.test.js`, where its other page tests are.
+- The dashboard reads its config when it starts, as before: a project registered while it runs
+  changes the step after a restart.
+
 ## Rollout / migration
 
 No data moves. An install whose runner has run before keeps today's alarm when it is stopped.
@@ -207,11 +274,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

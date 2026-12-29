@@ -14,6 +14,7 @@ import time
 
 from ...render import warn
 from ...rules import develops_nw, project_shown
+from ...workflow import first_step
 from .. import escalations as ESC
 from .. import events as E
 from .. import gate_slots as GS
@@ -311,6 +312,41 @@ def _main_red(cfg) -> dict:
             "projects": [r for r in MS.statuses(cfg) if project_shown(cfg, r["project"])]}
 
 
+def _runner_ran(cfg) -> bool | None:
+    """SPEC-0869: whether a runner ever ran here: a lease file, or a `start` record in the
+    journal (a clean stop removes the lease). None when the journal cannot be read, which the
+    page takes as before."""
+    from .. import queue as Q
+    if L.lease_path(cfg).exists():
+        return True
+    try:
+        with Q.runner_journal_path(cfg).open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"start"' not in line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict) and rec.get("kind") == "start":
+                    return True
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return None
+    return False
+
+
+def _runner_command(lease) -> str:
+    """SPEC-0869: what starts the runner, or restarts a hung one, on this install."""
+    from .. import runner_unit as RU
+    if not (lease or {}).get("held"):
+        return "nw queue run --detach"          # goes through systemd when the unit is installed
+    if RU.installed():
+        return f"systemctl --user restart {RU.UNIT_NAME}"
+    return "nw queue restart --yes"
+
+
 def _spec_reviews(dp) -> list[dict]:
     """A running row carries no duration, so `rev` does not move with the clock."""
     return [{**r, "duration_s": None} if r.get("status") == "running" else r
@@ -420,6 +456,7 @@ def _build(cfg, now) -> dict:
         lease = dp.get("lease")
         return {"lease": lease, "runner_code": dp.get("runner_code"),
                 "draining": (lease or {}).get("draining"),
+                "ran": _runner_ran(cfg), "command": _runner_command(lease),      # SPEC-0869
                 "last_heartbeat_at": (L.read_lease(cfg) or {}).get("heartbeat_at")}
 
     forecast = FLOG.latest(cfg, now)        # SPEC-0740: read only, computes nothing
@@ -474,6 +511,7 @@ def _build(cfg, now) -> dict:
         "forecast": {k: forecast[k] for k in ("generated_at", "stale", "accuracy")},
         "waits_today": evidence if _failed(evidence) else _safe(WT.today, cfg, evidence, now),
         "ordering": _safe(_ordering, cfg),
+        "first_step": _safe(first_step, cfg),       # SPEC-0869
     }
     doc = ID.annotate(cfg, doc)                     # SPEC-0692
     doc["rev"] = compute_rev(doc)

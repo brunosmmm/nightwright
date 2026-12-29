@@ -225,18 +225,21 @@ function assess(snap, conn) {
   var h = snap.health || {};
   var runner = h.runner;
   var cond = h.conductor;
+  /* SPEC-0869: a runner that never ran is not down; the home page's `troubleModel` says so too */
+  var notStarted = !!runner && !isErr(runner) && !(runner.lease && runner.lease.held) && runner.ran === false;
   var red = [];
   if (isErr(runner)) red.push("runner error");
-  else if (!runner || !runner.lease || !runner.lease.held) red.push("runner down");
+  else if (!notStarted && (!runner || !runner.lease || !runner.lease.held)) red.push("runner down");
   if (isErr(cond)) red.push("conductor error");
   else if (cond && !cond.pid && num(cond.cursor_age_s) !== null) red.push("conductor down");  /* SPEC-0661 */
   var lib = noticeLib(), updating = lib.nwUpdating(snap);
   function said(level, words) {
-    return { level: level, reason: words.concat(updating ? lib.UPDATING : []).join(", ") };
+    return { level: level,
+             reason: (notStarted ? ["runner not started yet"] : []).concat(words, updating ? lib.UPDATING : []).join(", ") };
   }
   if (red.length) return said("red", red);
   var amber = [];
-  if (runner.lease.stale) amber.push("stale lease");
+  if (runner.lease && runner.lease.stale) amber.push("stale lease");
   if (runner.draining && !updating) amber.push("draining");
   if (lib.develops(snap) && runner.runner_code && runner.runner_code.stale) amber.push("stale code");
   /* SPEC-0618: a park shows whoever owns it; needs_you only when the inbox counts nothing */
@@ -247,6 +250,7 @@ function assess(snap, conn) {
   var errs = errorSections(snap);
   if (errs.length) amber.push(errs.length + " section" + (errs.length === 1 ? "" : "s") + " in error");
   if (amber.length) return said("amber", amber);
+  if (notStarted) return said("grey", []);
   return { level: "green", reason: updating ? lib.UPDATING : "all good" };
 }
 
@@ -297,6 +301,7 @@ function createApp(env) {
   var ideas = ideasLib.createIdeas({
     doc: doc, env: env,
     queueControl: function (id, onApplied) { return ideaQueueControl(id, onApplied); },
+    firstStep: function () { return st.snap && st.snap.first_step; },           /* SPEC-0869 */
     request: function (path, headers) {
       return bounded(path, { cache: "no-store", credentials: "same-origin", headers: headers }, READ_MS, readJson);
     }
@@ -963,10 +968,15 @@ function createApp(env) {
   function applySnapshot(body) {
     var rev = typeof body.rev === "string" ? body.rev : null;
     if (rev !== null && rev === st.rev && st.snap) return false;
+    var step = JSON.stringify((st.snap && st.snap.first_step) || null);
     st.snap = body;
     st.rev = rev;
     pruneGone(body);
     render();
+    if (step !== JSON.stringify(body.first_step || null)) {     /* SPEC-0869: the empty pages */
+      repaintRoad();
+      ideas.repaint();
+    }
     if (dv.cid) loadDrill();                 /* SPEC-0430: an open drilldown follows the queue */
     loadRoad("rev");                         /* SPEC-0635: as does an open roadmap */
     return true;
@@ -1813,7 +1823,7 @@ function createApp(env) {
   }
   function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
   /* a project's heading, lanes, "No dependencies" and "Epics to close" */
-  function paintProject(v, plan, lanes) {
+  function paintProject(v, plan, lanes, step) {
     var view = rd.view, section = view.sections.get(v.name);
     if (!section) {
       section = { box: el("div", "road-group"), head: el("h2", "road-group-head"),
@@ -1860,7 +1870,10 @@ function createApp(env) {
           .filter(Boolean).join(", ")), paintCards(lane, v.cards, plan)];
       }));
     }
-    if (!boxes.length) boxes.push(section.nothing);
+    if (!boxes.length) {
+      boxes.push(section.nothing);
+      if (step.node) { boxes.push(step.node); step.node = null; }
+    }
     var group = view.groups.get(v.name);          /* SPEC-0717: an open card keeps its group */
     if (v.ideas.length || (group && group.card)) boxes.push(paintIdeas(v.name, v.ideas));
     setKids(section.box, [section.head].concat(boxes));
@@ -2147,14 +2160,14 @@ function createApp(env) {
   }
 
   /* the one line for the projects with nothing but ideas */
-  function paintBare(model) {
+  function paintBare(model, step) {
     var view = rd.view;
     if (!view.bare) {
       view.bare = { box: el("div", "road-bare"), head: el("strong", "", "Nothing running or queued"),
                     entries: new Map() };
     }
     var bare = view.bare;
-    setKids(bare.box, [bare.head].concat(model.bare.map(function (v) {
+    setKids(bare.box, [bare.head].concat(step.node || [], model.bare.map(function (v) {
       var x = bare.entries.get(v.name);
       if (!x) {
         x = { box: el("span", "road-bare-project"), count: el("span", "muted"),
@@ -2170,6 +2183,16 @@ function createApp(env) {
       return x.box;
     })));
     return bare.box;
+  }
+
+  /* SPEC-0869: a new user's first step, made again only when it changes */
+  function roadStep() {
+    var view = rd.view, step = (st.snap && st.snap.first_step) || null, sig = JSON.stringify(step);
+    if (sig !== view.stepSig) {
+      view.stepSig = sig;
+      view.step = namesLib.firstStep(doc, step);
+    }
+    return view.step;
   }
 
   /* ---- SPEC-0706: the key, and the card of the block under the pointer or the focus ---- */
@@ -2296,8 +2319,10 @@ function createApp(env) {
       else setLine(view.empty, "No unfinished work.");
       nodes.push(view.empty);
     }
-    m.views.forEach(function (v) { nodes.push(paintProject(v, plan, lanes)); });
-    if (m.bare.length) nodes.push(paintBare(m));
+    var step = { node: roadStep() };      /* SPEC-0869: said once, under the first empty line */
+    if (!m.views.length && !m.bare.length && step.node) { nodes.push(step.node); step.node = null; }
+    m.views.forEach(function (v) { nodes.push(paintProject(v, plan, lanes, step)); });
+    if (m.bare.length) nodes.push(paintBare(m, step));
     nodes.push(view.last);
     view.lanes = lanes;
     view.order = plan.spots.map(function (x) {

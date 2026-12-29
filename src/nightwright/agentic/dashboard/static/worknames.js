@@ -27,6 +27,23 @@ function ideaLink(doc, id) {
   return a;
 }
 
+/* SPEC-0869: a new user's first step, its line and its commands; null without one (or for a
+   section in error) */
+function firstStep(doc, step) {
+  if (!step || typeof step.text !== "string" || !Array.isArray(step.commands)) return null;
+  var box = doc.createElement("div");
+  box.classList.add("first-step");
+  var line = doc.createElement("span");
+  line.textContent = step.text;
+  box.appendChild(line);
+  step.commands.forEach(function (c) {
+    var code = doc.createElement("code");
+    code.textContent = String(c);
+    box.appendChild(code);
+  });
+  return box;
+}
+
 /* the two parts in separate `nowrap` spans: a line breaks only between them. `link`: the idea
    part is a link; never pass it for a name inside another control */
 function nameNode(doc, identity, fallback, tag, link) {
@@ -138,7 +155,7 @@ function waitDur(s) {
 }
 
 var api = { has: has, workName: workName, nameNode: nameNode, tagNode: tagNode,
-            ideaLink: ideaLink,
+            ideaLink: ideaLink, firstStep: firstStep,
             waitCauses: waitCauses, waitDur: waitDur,
             landsText: landsText, noTimeText: noTimeText,
             changedText: changedText, pastText: pastText };

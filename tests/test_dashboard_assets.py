@@ -520,3 +520,12 @@ def test_everything_opened_is_in_the_pane():
     assert 'id="drill-notes"' in html
     assert app.count('button("All events"') == 1
     assert "timeShares" not in app and ".is-t1" not in shipped("app.css")
+
+
+def test_first_step_commands_wrap_and_their_panels_grow():
+    """SPEC-0869: a long command wraps on a narrow screen, and no fixed height cuts it off."""
+    code = declared(".first-step code")
+    assert (code["white-space"], code["overflow-wrap"], code["max-width"]) == ("pre-wrap", "anywhere", "100%")
+    assert declared("body.home .dock.first") == {"flex": "1 0 auto"}
+    assert declared("body.home .none.unstarted")["flex-wrap"] == "wrap"
+    assert declared(".road-bare > .first-step")["flex"] == "1 0 100%"

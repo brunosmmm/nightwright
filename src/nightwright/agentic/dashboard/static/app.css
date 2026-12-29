@@ -914,6 +914,16 @@ button.pane-all { flex: none; border: 0; background: none; padding: 0 0.25rem; m
   .it-nav button { min-width: 44px; }
 }
 
+/* ---- SPEC-0869: a new user's next step, under the lines of empty pages ---- */
+.first-step { display: flex; flex-direction: column; align-items: flex-start; gap: 0.3rem; margin-top: 0.4rem;
+              min-width: 0; max-width: 100%; color: var(--fg); }
+.first-step code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.9em; max-width: 100%;
+                   white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; background: var(--bg);
+                   border-radius: 4px; padding: 0.1rem 0.35rem; }
+.road-bare > .first-step { flex: 1 0 100%; margin-top: 0; }
+body.home .dock.first { flex: 1 0 auto; }
+body.home .none.unstarted { flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
+
 /* ---- SPEC-0661: the one-screen home page (docs/design/home-page-mockup.html) ---- */
 #h-pv, #h-veil { display: none; }
 body.home { font-size: 14px; line-height: 1.35; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }

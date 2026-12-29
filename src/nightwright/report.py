@@ -27,7 +27,7 @@ from .ingest import load_all_streams
 from .org import filter_tasks, join_time, load_tasks
 from .rules import load_mappings, load_overrides, resolve_facets, set_facets
 from .topics import JIRA_RE, RepoResolver
-from .workflow import one_other_repos
+from .workflow import exported_spec_open, first_step, one_other_repos
 
 
 def _dump_json(payload):
@@ -451,6 +451,11 @@ def collect_next_tasks(cfg, *, all_done=False, state=None, kind=None, tag=None,
     else:
         rows = filter_tasks(all_tasks, is_idea=True, done=False, state=state, tag=tag,
                             project=project, workstream=workstream, priority=priority)
+    if not all_done and state is None:
+        # SPEC-0869: an exported idea whose spec is still open has a next step
+        rows += [t for t in filter_tasks(all_tasks, is_idea=True, done=True, state="EXPORTED",
+                                         tag=tag, project=project, workstream=workstream,
+                                         priority=priority) if exported_spec_open(cfg, t)]
     if kind is not None:
         want = normalize_idea_kind(kind)
         rows = [t for t in rows if idea_kind(t) == want]
@@ -1482,8 +1487,11 @@ def next_ideas(cfg, *, all_done=False, as_json=False, plain=False, state=None, k
     if stale:
         console.print(f"[yellow]![/] {stale} idea(s) out of sync with their specs "
                       f"[dim]→ nw spec reconcile[/]")
+    filtered = any(v for _, v in filters)
     if not rows:
         console.print("[dim]no ideas need a next step[/]")
+        if not filtered:
+            _say_first_step(cfg)
         _say_left_out(left_out)
         return
     prows = [idea_row(cfg, tk) for tk in rows]
@@ -1508,7 +1516,20 @@ def next_ideas(cfg, *, all_done=False, as_json=False, plain=False, state=None, k
                   _clip(prow["next"], widths["next"]),
                   f"[{st}]{_clip(prow['heading'], budget)}[/]")
     console.print(t)
+    if not filtered:
+        _say_first_step(cfg)
     _say_left_out(left_out)
+
+
+def _say_first_step(cfg) -> None:
+    """SPEC-0869: the `Next step:` line of a new user. A step that cannot be read is left out."""
+    try:
+        step = first_step(cfg)
+    except Exception:                               # noqa: BLE001 - `nw next` still answers
+        return
+    if step:
+        console.print(f"Next step: {step['text']}: {', then '.join(step['commands'])}",
+                      markup=False, highlight=False, soft_wrap=True)
 
 
 def _agenda_buckets(tasks, days):

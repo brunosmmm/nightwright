@@ -193,7 +193,7 @@ function detail(id) {
   return found ? answer(200, { ...found, log: [] }) : answer(404, { error: "not found" });
 }
 
-function page(hash, respond) {
+function page(hash, respond, more) {
   const doc = new Document(["ideas"]);
   const clock = new Clock(NOW);
   const asked = [];
@@ -203,7 +203,7 @@ function page(hash, respond) {
   const reply = respond || ((p) => p.startsWith("/api/ideas/search")
     ? answer(200, { ids: ["IDEA-002"] }) : p.startsWith("/api/ideas/") ? detail(p.slice("/api/ideas/".length))
     : answer(200, listDoc(), { ETag: '"a"' }));
-  const ctl = IDEAS.createIdeas({ doc, env, request: async (p, h) => { asked.push([p, h]); return reply(p, h); } });
+  const ctl = IDEAS.createIdeas({ doc, env, ...more, request: async (p, h) => { asked.push([p, h]); return reply(p, h); } });
   const host = doc.byId.ideas;
   const by = (cls) => host.find((e) => e.classList.contains(cls));
   const one = (cls) => by(cls)[0];
@@ -1024,4 +1024,27 @@ test("a generated idea opened by its address ticks its class's box and is listed
       assert.deepEqual(boxes.map((b) => b.checked), [0, 1, 2].map((x) => x === k), id);
     }
   }
+});
+
+test("SPEC-0869: an empty list carries the first step, and today's text without one", async () => {
+  let step = { stage: "idea", text: "Capture an idea", commands: ['nw idea capture "TITLE" --project quill'] };
+  const none = () => answer(200, listDoc({ ideas: [] }), { ETag: '"e"' });
+  const p = page("#/ideas", none, { firstStep: () => step });
+  await p.go("#/ideas");
+  assert.equal(p.one("empty").textContent, "No ideas here." + step.text + step.commands[0]);
+  assert.equal(p.one("first-step").find((e) => e.tag === "code")[0].textContent, step.commands[0]);
+  step = null;
+  p.ctl.repaint();
+  assert.equal(p.one("empty").textContent, "No ideas here.");
+  step = { error: "OSError: x" };
+  p.ctl.repaint();
+  assert.equal(p.one("empty").textContent, "No ideas here.");
+
+  const plain = page("#/ideas", none);
+  await plain.go("#/ideas");
+  assert.equal(plain.one("empty").textContent, "No ideas here.");
+
+  const full = page("#/ideas", undefined, { firstStep: () => ({ text: "Queue it", commands: ["x"] }) });
+  await full.go("#/ideas");
+  assert.equal(full.one("first-step"), undefined, "only under the empty line");
 });

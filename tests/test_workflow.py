@@ -123,8 +123,8 @@ def test_next_outbound_export(tmp_path):
     assert next_step_for_idea(cfg, idea) == "nw spec export ACME-0001"
 
 
-def test_next_outbound_exported_implement(tmp_path):
-    """SPEC-0041: exported + accepted → implement in target, not nw tasks."""
+def test_next_outbound_exported_review_and_queue(tmp_path):
+    """SPEC-0041 / SPEC-0869: exported + accepted → review, commit, queue; not nw tasks."""
     cfg = _cfg(tmp_path)
     proj = Path(cfg["outbox_dir"]) / "acme"
     proj.mkdir()
@@ -137,7 +137,7 @@ def test_next_outbound_exported_implement(tmp_path):
     (proj / "PROVENANCE.md").write_text("exported ACME-0001\n", encoding="utf-8")
     idea = _idea(state="EXPORTED", is_done=True,
                  properties={"ID": "IDEA-001", "SPEC": "ACME-0001"})
-    assert next_step_for_idea(cfg, idea) == "implement in ~/work/acme"
+    assert next_step_for_idea(cfg, idea) == "review, commit and push, then nw queue add ACME-0001"
 
 
 def test_next_outbound_exported_pull_status(tmp_path):
