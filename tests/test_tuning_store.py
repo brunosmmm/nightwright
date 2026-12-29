@@ -11,6 +11,7 @@ from nightwright.agentic import config_edit as CE
 from nightwright.agentic import local_memory as LM
 from nightwright.agentic import machine_history as MH
 from nightwright.agentic import queue as Q
+from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
 from nightwright.agentic import system_timeline as ST
 from nightwright.agentic import tuning as T
@@ -218,6 +219,7 @@ def test_a_recompute_that_raises_leaves_the_queue_tick_running(tmp_path, monkeyp
         raise RuntimeError("boom")
     monkeypatch.setattr(TF, "collect", boom)
     Q.tick(cfg)
+    assert SC.RUNNER_KINDS["tuning_failed"] == ("error",)
     journal = (tmp_path / "data" / "agentic" / "runner.jsonl").read_text()
     assert "tuning_failed" in journal and "RuntimeError: boom" in journal
 

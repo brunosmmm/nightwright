@@ -271,6 +271,11 @@ and `tests/test_dashboard_snapshot.py` passed with the new snapshot section. `py
 --check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py` exit 0. The affected tests were left
 to gating.
 
+After the first gate run: `tests/test_conductor_role.py` and `tests/test_system_map.py` pass too.
+`test_system_map.py` now expects the part `Setting advice`, its uses and the record `Suggestion` with its new
+fields, as `### Map changes` asks. A former conductor session is refused the three commands:
+tests/test_tuning_cli.py::test_a_former_conductor_cannot_change_a_setting.
+
 - AC1: tests/test_tuning.py::test_below_the_minimum_says_what_there_is_and_what_is_needed, ::test_data_at_another_value_does_not_count
 - AC2: tests/test_tuning.py::test_one_more_slot_needs_every_condition, ::test_low_disk_and_kills_outside_the_counted_periods_do_not_block
 - AC3: tests/test_tuning.py::test_usage_limits_as_the_cause
@@ -300,6 +305,8 @@ to gating.
 - The home page draws the lines for all three settings in the slots panel, which opens from the slots figure
   in the top line.
 - `tuning.json` is counted under the system timeline's group in the data usage report.
+- `nw system suggest apply`, `undo` and `dismiss` are guarded commands of the conductor role (SPEC-0888).
+  A failed recompute writes a `tuning_failed` journal row, registered with the other runner rows.
 
 ```nw-picture
 part: Queue

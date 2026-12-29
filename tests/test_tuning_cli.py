@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from nightwright.agentic import conductor_role as CR
 from nightwright.agentic import tuning_store as TS
 from test_agentic_e2e import run_cli
 from tuning_world import CONFIG, cfg_for, record_use
@@ -53,3 +54,21 @@ def test_dismiss(cfg, tmp_path, monkeypatch):
     assert out.exit_code == 0 and "dismissed" in out.output
     assert "dismissed until" in nw(cfg, monkeypatch).output
     assert (tmp_path / "dotfiles.yaml").read_text() == CONFIG
+
+
+@pytest.mark.parametrize("verb", ["apply", "undo", "dismiss"])
+def test_a_former_conductor_cannot_change_a_setting(cfg, tmp_path, monkeypatch, verb):
+    nw(cfg, monkeypatch)
+    rid, = TS.load(cfg)["records"]
+    if verb == "undo":
+        TS.apply(cfg, rid, "me")
+    for key in (*CR.AGENT_VARS, *CR.SESSION_VARS, "HERDR_ENV", "HERDR_PANE_ID", "CLAUDE_PID"):
+        monkeypatch.delenv(key, raising=False)
+    for sid in ("old", "new"):
+        CR.take(cfg, {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": sid})
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "old")
+    before = (tmp_path / "dotfiles.yaml").read_text(), TS.path(cfg).read_bytes()
+    out = nw(cfg, monkeypatch, verb, rid, "--by", "me")
+    assert out.exit_code == 1 and "refused: the conductor role" in out.output, out.output
+    assert ((tmp_path / "dotfiles.yaml").read_text(), TS.path(cfg).read_bytes()) == before

@@ -576,7 +576,13 @@ def test_own_map_loads_and_holds_the_named_parts():
     assert set(by_name) == {*main, *outside, *inner, "Dependency cache", "Work suggestions",
                             "Post-merge checks", "Remote git", "System timeline",
                             "Resource meter", "Idea care", "Usage levels", "Dry project watch",
-                            "Item summaries", "Stories"}
+                            "Item summaries", "Stories", "Setting advice"}
+    assert by_name["Setting advice"]["in"] == "Queue"                             # SPEC-0974
+    assert by_name["Setting advice"]["uses"] == {"History": "reads",
+                                                 "Tests": "reads and sets slots"}
+    assert by_name["Queue"]["uses"]["Setting advice"] == "recomputes"
+    for name in ("Dashboard", "Command line and terminal app"):
+        assert by_name[name]["uses"]["Setting advice"] == "reads and applies"
     assert by_name["Stories"]["in"] == "Queue"                                    # SPEC-0965
     assert by_name["Stories"]["uses"] == {                                        # SPEC-0970
         "Item summaries": "reads", "Launcher": "starts a call", "System timeline": "reads",
@@ -933,7 +939,7 @@ def test_the_repositorys_own_list_of_records():
         "Idea", "Spec", "Queue item", "Question", "Agent run", "Usage limit", "Usage level",
         "System period",
         "Machine sample", "Step", "Test result", "Past conflicts", "Main check", "Refused sign-in", "Phone set-up", "Phone answer code",
-        "Event", "Skill load note", "Work suggestion", "Idea care note", "Temp space note", "Conductor role",
+        "Event", "Skill load note", "Suggestion", "Idea care note", "Temp space note", "Conductor role",
         "Dry project note", "Story"]
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
@@ -977,8 +983,10 @@ def test_the_repositorys_own_list_of_records():
         "Event": ("one stream for all items", ["what a person or agent should notice"]),
         "Skill load note": ("one file per session", ["skill", "its text, as a fingerprint",
                                                     "its plugin, if it has one"]),
-        "Work suggestion": ("data folder", ["verdict and evidence", "hidden until, and by whom",
-                                            "spend today"]),
+        "Suggestion": ("data folder", ["verdict and evidence",       # SPEC-0974: advice too
+                                       "setting advised and its promised gain",
+                                       "hidden or dismissed, and by whom",
+                                       "applied change and its later check", "spend today"]),
         "Idea care note": ("data folder", ["marks and flags", "offers and proposals",
                                            "last base seen", "projects corrected"]),
         "Temp space note": ("data folder", ["how much is free",
@@ -1002,10 +1010,10 @@ def test_the_repositorys_own_list_of_records():
         ["Agent run", "Usage level", "adds cost to"],
         ["Queue item", "Test result", "has many"],
         ["Queue item", "Main check", "may leave"],
-        ["Step", "Event", "some become"], ["Idea", "Work suggestion", "may be offered as"],
+        ["Step", "Event", "some become"], ["Idea", "Suggestion", "may be offered as"],
         ["Question", "Phone answer code", "has many"],
         ["Conductor role", "Event", "changes become"]]
-    assert data["rows"] == [["Idea", "Spec", "Queue item", "Work suggestion"],
+    assert data["rows"] == [["Idea", "Spec", "Queue item", "Suggestion"],
                             ["Question", "Agent run", "Step", "Test result"],
                             ["Main check", "Refused sign-in", "Usage limit", "Event"],
                             ["Skill load note", "Phone set-up", "Phone answer code"],

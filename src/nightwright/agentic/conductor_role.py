@@ -262,6 +262,7 @@ GUARDED = _paths("""
     queue suggest: cleanup hide unhide
     sheet: record
     skills: install
+    system suggest: apply dismiss undo
     spec: export generate new postmerge postmortem pull-clock pull-status reconcile release
     spec: reserve review seed-children status sweep fit-log
     worker: cancel config-set gc idle-off idle-on submit update slurm-ctl
