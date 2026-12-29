@@ -484,7 +484,7 @@ def test_a_safe_change_restarts_and_neither_prints_nor_holds_again(cfg, monkeypa
     changed(monkeypatch)
     result, lines = follow(cfg, preflight=lambda reader: reader == WHO)
     assert isinstance(result, E.Restart)
-    assert [x["type"] for x in lines] == ["parked", "code_reloaded"]
+    assert [x["type"] for x in lines] == ["parked"]      # SPEC-0902: no skill changed, no line
     assert result.printed_through == ids[1]
     assert [r["type"] for r in QT._read_deliveries(cfg, WHO)].count("code_reloaded") == 1
     assert E.reader_holder(cfg, WHO) is not None                # still held after the return
@@ -495,7 +495,8 @@ def test_a_safe_change_restarts_and_neither_prints_nor_holds_again(cfg, monkeypa
     _, again = follow(cfg, [lambda: None])
     assert [x["id"] for x in again] == [during] and E.RESUME_ENV not in os.environ
     held = [r for r in QT._read_deliveries(cfg, WHO) if r.get("action") == "hold"]
-    assert len(held) == 2                                       # one per held event
+    # one per held event, and one for the silent reload (SPEC-0902)
+    assert sorted(r["type"] for r in held) == ["admitted", "admitted", "code_reloaded"]
     assert QT.Digest.load(cfg, WHO).pending["held"] == {"admitted": 2}
     assert E.reader_holder(cfg, WHO) is None
 
@@ -543,7 +544,7 @@ def test_a_failing_execv_says_code_changed_and_exits_0(cfg, monkeypatch):
 
     monkeypatch.setattr(CCD.os, "execv", execv)
     monkeypatch.setattr(CCD, "_preflight", lambda reader: True)
-    changed(monkeypatch)
+    changed(monkeypatch, {**CHANGE, "skills_changed": ["nw-conduct"]})   # SPEC-0902: it prints
     group = click.Group()
     CCD.attach(group)
     res = CliRunner().invoke(group, ["events", "--follow", "--for", WHO], obj=cfg)

@@ -219,7 +219,8 @@ Ran with `uv run pytest`, all passing: `tests/test_limit_held_alerts.py`, `tests
 `tests/test_events_follow_reload_e2e.py`, `tests/test_agentic_conductor_guard.py`, `tests/test_skills.py`,
 `tests/test_agentic_config_reload.py`, `tests/test_agentic_event_scope.py`, `tests/test_agentic_quiet.py`,
 `tests/test_order_late.py`, `tests/test_agentic_events.py`, `tests/test_agentic_queue.py` and
-`tests/test_agentic_idea_link.py`. `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`
+`tests/test_agentic_idea_link.py`, and after the first gate run `tests/test_conductor_wake.py` and
+`tests/test_agentic_cost_estimate.py`. `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`
 exit 0. The affected tests were left to gating.
 
 - AC1: `tests/test_limit_held_alerts.py::test_alerts_of_a_holding_limit_are_held`,
@@ -260,6 +261,10 @@ Built to the Design and its picture, with these points:
   after the hold when no period of that backend has ended.
 - Three tests in `tests/test_skills.py` expected the restart commands in the `code_changed` row. They now expect
   them in the `runner_behind` row, because this spec removes the runner check from `code_changed`.
+- `tests/test_conductor_wake.py` expected a `code_reloaded` line for a reload that changes no skill. It now
+  expects none, and one more `hold` delivery row.
+- Two assertions in `tests/test_agentic_cost_estimate.py` looked for `est.`, which the rule name
+  `conductor_digest.reconcile` in `nw campaign show` also contains. They now look for the mark, ` est.`.
 - The dashboard's alert styling does not list `runner_behind` (Non-goal: the dashboard is unchanged).
 
 ## Rollout / migration

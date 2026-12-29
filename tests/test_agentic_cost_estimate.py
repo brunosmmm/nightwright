@@ -211,8 +211,8 @@ def test_campaign_show_has_no_estimate_mark_without_estimate(tmp_path, monkeypat
     cfg = make_cfg(tmp_path, repo, script(tmp_path, [impl_done(), review()]))
     cid = added(cfg, monkeypatch)
     run_cli(cfg, monkeypatch, ["queue", "run", "--until-idle", "--json-lines"])
-    assert "est." not in run_cli(cfg, monkeypatch, ["campaign", "show", cid]).output
+    assert " est." not in run_cli(cfg, monkeypatch, ["campaign", "show", cid]).output
     st = S.read_state(cfg, cid)
     st["cost"].pop("estimated_usd", None)                         # legacy state
     S.write_state(cfg, cid, st)
-    assert "est." not in run_cli(cfg, monkeypatch, ["campaign", "show", cid]).output
+    assert " est." not in run_cli(cfg, monkeypatch, ["campaign", "show", cid]).output
