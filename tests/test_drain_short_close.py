@@ -134,29 +134,29 @@ def test_close_duration_reads_the_most_recently_updated_campaigns_only(short, mo
 
 # ---- the expected end -------------------------------------------------------------------------
 
-def _until(short, cid="C-hold"):
+def _row_end(short, cid="C-hold"):
     return {r["campaign"]: r for r in Q._restart_blockers(short.pool)}[cid]["until"]
 
 
 def test_a_close_row_has_the_time_it_was_submitted_plus_the_estimate(short):
     short.hold(1000)
     started = dt.datetime.fromisoformat(short.pool.flights["C-hold"].started_at)
-    assert dt.datetime.fromisoformat(_until(short)) == started + dt.timedelta(seconds=1000)
+    assert dt.datetime.fromisoformat(_row_end(short)) == started + dt.timedelta(seconds=1000)
     assert short.pool.close_durations == {"holder": 1000}
     _runs(short.cfg, "holder", *[5] * 10, age_s=10)     # kept until the exec
-    assert dt.datetime.fromisoformat(_until(short)) == started + dt.timedelta(seconds=1000)
+    assert dt.datetime.fromisoformat(_row_end(short)) == started + dt.timedelta(seconds=1000)
 
 
 def test_a_close_row_of_unknown_duration_or_unreadable_config_has_no_end(short):
     short.hold(None)
-    assert _until(short) is None
+    assert _row_end(short) is None
     short.pool.close_durations.clear()
     _runs(short.cfg, "holder", 10, 10, 10)
     short.broken.add("holder")
     short.pool.flights["C-hold"].ctx._projects = {}
-    assert _until(short) is None and short.pool.close_durations == {}
+    assert _row_end(short) is None and short.pool.close_durations == {}
     short.broken.clear()
-    assert _until(short) is not None
+    assert _row_end(short) is not None
 
 
 def test_a_row_of_another_kind_has_no_until(short):
@@ -211,7 +211,7 @@ def test_a_shorter_close_of_another_repository_starts_and_is_journaled(short):
     assert short.report.restart_deferred == [] and short.waited("C-short") == []
     row, = short.started_in_drain()
     assert (row["campaign"], row["close_duration_s"], row["docs_only"]) == ("C-short", 10, False)
-    assert row["hold_until"] == _until(short)
+    assert row["hold_until"] == _row_end(short)
     assert not short.pool.flights["C-short"].done()
 
 

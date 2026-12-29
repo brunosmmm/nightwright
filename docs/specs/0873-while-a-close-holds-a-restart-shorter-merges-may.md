@@ -202,6 +202,10 @@ for it.
 `tests/test_agentic_watchdog_gaps.py`: 323 passed. `python3 tools/test_tiers.py --check` exits 0.
 `python3 tools/spec_lint.py` exits 0. The affected tests were left to gating.
 
+After the first gate, a test helper was renamed because its name tripped the private-wait-helper
+guard. `tests/test_drain_short_close.py` with `tests/test_test_waits.py`: 43 passed. The files with
+`tree_guard` tests, run with `-m tree_guard`: 486 passed.
+
 Tests below are in `tests/test_drain_short_close.py`.
 
 - AC1: `::test_a_started_close_merges_before_the_restart` (the loop's gate event has no `tier`).
