@@ -510,7 +510,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0863](./specs/0863-nw-queue-events-cannot-show-one-project-only.md) | nw queue events is scoped to the session's project | feature | proposed | — | 2026-12-28 |
+| [SPEC-0863](./specs/0863-nw-queue-events-cannot-show-one-project-only.md) | nw queue events is scoped to the session's project | feature | accepted | — | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
 
 ## Done

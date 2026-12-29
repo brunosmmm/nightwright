@@ -2,10 +2,11 @@
 id: SPEC-0863
 title: "nw queue events is scoped to the session's project"
 short_title: "Queue events scoped by project"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2146
 parent: none
 ---
