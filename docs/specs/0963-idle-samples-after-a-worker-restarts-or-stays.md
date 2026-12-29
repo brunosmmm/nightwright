@@ -2,9 +2,10 @@
 id: SPEC-0963
 title: "Idle samples after a worker restarts or stays without jobs"
 short_title: "Sample a worker after a restart"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2312
 parent: SPEC-0865
 kind: feature
