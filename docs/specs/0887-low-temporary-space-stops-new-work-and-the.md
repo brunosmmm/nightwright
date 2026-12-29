@@ -246,6 +246,12 @@ both still load without `orgparse` (the bare `python3` of the spec-lint gate rea
 The second gate run found the pinned list of stored records in `tests/test_system_map.py` without `Temp space note`;
 the test now expects it, as Map changes says. Ran `tests/test_system_map.py`: all passed.
 
+The third gate run found `tests/test_usage_limit_waits.py::test_each_kept_cause_stays` still listing
+`other`/`temp_pressure` as a cause that is read unchanged. This spec replaces it with `temp_space`, also for past records,
+so the case now lists `("temp_space", None)` and still checks that a usage limit does not replace it. The stored old record
+later in that file stays. Ran `tests/test_usage_limit_waits.py`: all passed. A search of `tests/` for other expectations
+of the old pair, the paused answer, the list of causes and the conductor skill's held events found none that is outdated.
+
 - AC1: `tests/test_waits_tick_integration.py::test_queued_rows[temp]`,
   `::test_a_limit_keeps_the_temp_space_wait_and_listings_name_it`,
   `tests/test_waits.py::test_low_temporary_space_is_a_cause_of_its_own`

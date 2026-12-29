@@ -94,7 +94,7 @@ def test_each_replaced_cause_is_the_limit_inside_the_period(cause, detail):
 
 
 @pytest.mark.parametrize("cause, detail", [
-    ("runner_restart", "draining"), ("dependency", "x"), ("other", "temp_pressure"),
+    ("runner_restart", "draining"), ("dependency", "x"), ("temp_space", None),
     ("other", "merge_pile"), ("other", "runner_not_running"), ("parked", "cost_cap"),
     ("merge_held", "red_base"), ("gate_slot", "exclusive"), ("other", "backend_unavailable")])
 def test_each_kept_cause_stays(cause, detail):
