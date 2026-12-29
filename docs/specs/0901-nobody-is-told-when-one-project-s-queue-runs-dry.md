@@ -50,7 +50,8 @@ The runner judges every recently worked project on its own. A project that stays
 gets one mail to its steward, with the current work suggestions. A project still dry 30 minutes after
 that mail gets one notice to the human: a mail to `human` (which raises the existing desktop and phone
 notice) and a line in the head of the home page's Queued panel. With no steward listening the human
-notice goes at once. `nw queue quiet PROJECT` exempts a project.
+notice goes at once. A question filed after the steward mail ends the notices for that dry period,
+also once it is answered. `nw queue quiet PROJECT` exempts a project.
 
 ```nw-picture
 part: Queue
@@ -68,17 +69,19 @@ pictures:
       - [Queue, Dry project watch, runs]
       - [Dry project watch, Work suggestions, asks]
       - [Dry project watch, Questions, reads and mails]
+      - [Dry project watch, Queue, reads backlog]
       - [Dashboard, Dry project watch, reads notices]
       - [Dashboard, Questions, reads mail]
   - type: order of events
     title: A steward hears first, and you only if the project stays dry
-    actors: [Queue, Steward, Human]
+    actors: [Dry project watch, Steward, Human]
     steps:
-      - {at: Queue, says: a project has been dry for 30 minutes, mark: new}
-      - {from: Queue, to: Steward, says: "mails once, with suggestions", mark: new}
-      - {at: Queue, says: if no steward listens it does not wait, mark: new}
-      - {at: Queue, says: if one listens it waits 30 more minutes, mark: new}
-      - {from: Queue, to: Human, says: "if still dry, sends one notice", mark: new}
+      - {at: Dry project watch, says: a project has been dry for 30 minutes, mark: new}
+      - {from: Dry project watch, to: Steward, says: "mails once, with suggestions", mark: new}
+      - {at: Dry project watch, says: if no steward listens it does not wait, mark: new}
+      - {at: Dry project watch, says: if one listens it waits 30 more minutes, mark: new}
+      - {at: Dry project watch, says: "if a question was filed by then, sends no more", mark: new}
+      - {from: Dry project watch, to: Human, says: "if still dry and none filed, sends one notice", mark: new}
 ```
 
 ## Design
@@ -105,9 +108,14 @@ The idea's wording "no queued, running or parked campaign, open real ideas or ac
 specs" is read as "no campaign, with open real ideas or accepted specs": the reported case had 45
 open ideas.
 
-A **dry period** is the unbroken stretch of evaluations in which `P` is dry. It starts at the first
-such evaluation and ends at the first one in which any condition is false. A later dry stretch is a
-new period with new notices, also when it follows an answered escalation.
+A **dry period** starts at the first evaluation in which `P` is dry. It ends only when `P` has a
+campaign outside the terminal states, has no work left, has no queue work in 30 days, or gets a quiet
+mark (conditions 1, 2, 3 and 5). A later dry stretch is a new period with new notices.
+
+An open escalation of `P` does not end a period: while one is open nothing is sent, and `since` stays.
+A period in which one was open after the steward mail, or in which one was created after it, sends no
+human notice and no further mail, also once it is answered: the human has the question. The period
+records this as `asked`. An escalation closed before the steward mail only delays that mail.
 
 ### 2. Settings
 
@@ -124,14 +132,14 @@ An invalid value is replaced by its default and reported once in the runner's lo
 
 `dry_projects.on_tick(cfg, now=None)` is called from `queue._suggest_tick`. It never raises. It
 evaluates at most once a minute, and computes the backlog only for projects that already pass
-conditions 1, 2, 4 and 5. `now` is the fake clock's entry point.
+conditions 1, 2 and 5 and have a period or no open escalation. `now` is the fake clock's entry point.
 
 The store is `<data_dir>/dry_projects.json`, read and written under `dry_projects.lock`, held across a
 pass so two runner processes cannot send twice:
 
 ```json
 {"schema": "nw.dry.v1", "evaluated_at": "…",
- "periods": {"boardwright": {"since": "…", "steward_at": null, "human_at": null}},
+ "periods": {"boardwright": {"since": "…", "steward_at": null, "human_at": null, "asked": false}},
  "quiet": {"gizmo": {"at": "…", "by": "human", "reason": "done for now"}}}
 ```
 
@@ -146,7 +154,8 @@ the entry's `action` when it is `close`) with the command `nw queue suggest --pr
 entries, or when the view raises, the list is left out. The mail is sent whether or not a follower is
 armed, so a later steward finds it.
 
-**Human notice.** It is due when `steward_at` is set, `human_at` is empty and either
+**Human notice.** It is due when `steward_at` is set, `human_at` is empty, `asked` is false, no
+escalation of `P` is open and either
 `now - steward_at >= human_after_min`, or no follower was armed for `mailbox:steward:P` at the steward
 mail. It is also due at once when `steward:P` is not a valid address (then `steward_at` is set without
 a mail). It is `mailbox.send(to="human", frm="conductor", kind="info", needs_reply=False)` without
@@ -154,9 +163,10 @@ a mail). It is `mailbox.send(to="human", frm="conductor", kind="info", needs_rep
 since TIME: nothing is queued and there is open work", whether a steward was listening, and the
 suggest command.
 
-The steward has "done something" when the period ends (work queued, a question filed, the project
-marked quiet). A chat line or a mail reply alone does not end it. A mark is set only after its send
-succeeds, so a failed send is retried at the next evaluation.
+The steward has "done something" when the period ends (work queued, the project marked quiet) or
+when it is `asked` (a question filed, answered or not). A chat line or a mail reply alone is neither.
+`steward_at` and `human_at` are set only after their send succeeds, so a failed send is retried at the
+next evaluation.
 
 ### 4. Exempt projects
 
@@ -193,14 +203,16 @@ No new area is added and nothing moves. The text goes away when the period ends.
 
 - `Dry project watch`: Tells the steward and you when a project's queue runs dry
   (new part, `in: Queue`, owns `src/nightwright/agentic/dry_projects.py`; uses Work suggestions,
-  Questions and Ideas and specs; the Queue runs it and the Dashboard reads it)
+  Questions, Ideas and specs, Queue and History; the Queue runs it and the Dashboard reads it)
 - `_records.yaml`: add the record `Dry project note`, where `data folder`, fields
   `[dry since and what was sent, "quiet mark, by whom and why"]`
 
 ## Alternatives considered
 
-- **An escalation record as the human notice** — it reads as a question that blocks, and it would
-  itself end the dry state.
+- **An escalation record as the human notice** — it reads as a question that blocks and waits for an
+  answer.
+- **Ending the dry period when an escalation opens** — an answer that queues nothing would start the
+  notices again, as often as the steward asks.
 - **A new source in the dashboard's watcher** — mail to `human` already gives one notice per channel
   without reminders.
 - **Judging the whole system's idleness** (SPEC-0829's clock) — misses one dry project while others
@@ -211,13 +223,18 @@ No new area is added and nothing moves. The text goes away when the period ends.
 
 - [ ] A project that meets §1 gets no mail before `after_min` minutes and exactly one steward mail at
       or after it, also while another project has running campaigns and no slot is free.
-- [ ] No period exists for a project with a queued, running or parked campaign, with an open
-      escalation, without work left (only generated follow-ups count as none), without queue work in
+- [ ] No period starts, and a running one ends, for a project with a queued, running or parked
+      campaign, without work left (only generated follow-ups count as none), without queue work in
       30 days, or with a quiet mark.
+- [ ] No period starts while an escalation of the project is open. One that opens later does not end
+      the period, and nothing is sent while it is open.
+- [ ] A steward's escalation that is answered with nothing queued leads to no further steward mail and
+      no human mail.
 - [ ] The steward mail lists the entries of `suggest.view` for that project when there are any and is
       still sent when there are none or the view raises.
 - [ ] With a listening steward, exactly one mail to `human` follows `human_after_min` minutes after
-      the steward mail if the project is still dry, and none if the period ended first.
+      the steward mail if the project is still dry and no escalation was open or created since that
+      mail, and none if the period ended first.
 - [ ] With no steward listening, the human mail is sent in the same evaluation as the steward mail.
 - [ ] Further ticks and a fresh process on the same data folder send nothing more in the same period.
 - [ ] A second dry period sends one new steward mail and, under the same rules, one new human mail.
@@ -238,6 +255,9 @@ No new area is added and nothing moves. The text goes away when the period ends.
   temporary data folder and a fake clock passed as `now`:
   - one dry project while another project's campaigns fill every slot;
   - each false condition of §1, including a quiet (paused) project and an open escalation;
+  - an escalation filed after the steward mail and answered with nothing queued: no further steward
+    mail and no human mail, however long the clock runs; also one created and answered between two
+    evaluations; one closed before the steward mail only delays it;
   - a listening steward (follower lock held): steward mail, then the human mail after the wait, and
     none when the period ended first;
   - no steward running: both mails in one evaluation;
