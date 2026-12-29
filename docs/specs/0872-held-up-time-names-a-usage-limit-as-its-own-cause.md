@@ -72,11 +72,29 @@ picture: none
 
 - The item's state (for `WAITING`: the state it resumes to; for `QUEUED`: `OPENING`) passes
   `queue.needs_claude`. `GATING` and a `CLOSING` with nothing to resolve do not.
-- In the tick, B comes from `backend_preflight.spawn_backend` for the persona or personas of that step.
-- In the derived reading, B is the `backend` of the item's first run that started at or after the moment,
-  else of its last run before it. A run record without one (older than SPEC-0867) falls back to
-  `spawn_backend` for the state's persona as configured now. For a past `WAITING` visit the resumed state
-  is that of the next visit; a past `CLOSING` visit counts only if a run started later in it.
+- One pure function, `waits.step_personas(state, profile)`, gives the personas of that state. The tick, the
+  forecast and the fallback of the derived reading use it:
+
+  | State | Personas |
+  |---|---|
+  | `SPEC_WRITING` | `spec_writer` |
+  | `SPEC_REVIEW` | `spec_reviewer` |
+  | `IMPLEMENTING` | `implementer` |
+  | `TRIAGING` (a gate's triage) | `gate_triager` |
+  | `REVIEWING` | the profile's reviewers (`profiles.reviewers_of`), also while the collator, the review triager or the marshal is the pending step |
+  | `DIVERGENCE_TRIAGE` | `divergence_triager` |
+  | `CLOSING` with a conflict to resolve | `conflict_resolver` |
+  | `OPENING`, and so `QUEUED` | `spec_writer` when `queue.has_no_spec`, else `implementer` |
+
+- In the tick, B is what `backend_preflight.spawn_backend` gives for each of these personas. With several
+  personas the step is limited when **any** of their backends has a holding period; of those, the period
+  that ends last names the backend. A persona for which `spawn_backend` raises counts as not limited.
+- In the derived reading, the backends are those of the runs that started at or after the moment in the same
+  state visit (for a `WAITING` or `QUEUED` visit: in the next visit that has runs), with the same any rule.
+  With no such run, as for a wait still open, or with run records that name no backend (older than
+  SPEC-0867), it uses the tick's way: `step_personas` and `spawn_backend` as configured now. For a past
+  `WAITING` visit the resumed state is that of the next visit; a past `CLOSING` visit counts only if a run
+  started later in it.
 
 **Replacement.** When a period of B holds, these become `usage_limit` with detail B: `campaign_slot`,
 `between_steps`, `not_recorded`, `other` / `rate_limited` and `other` / `persona_cap`. This applies also
@@ -128,7 +146,13 @@ No area is added, moved or resized: these are words and lines inside areas that 
 `reasons` gives `("usage_limit", backend, "usage_limit")` when the item's wait in force is `usage_limit` and
 the period still holds. It is checked after the person, dependency, merge and runner reasons and after
 `no_slot` for a gate slot, and before `no_slot` for a campaign slot, `past_forecast` and `stalled`. An item
-waiting for a gate slot stays `no_slot` (gate). `ACTIONS` and the reason table of
+waiting for a gate slot stays `no_slot` (gate).
+
+The same holds in `part()`, which does not call `reasons` for a part that counts as progressing: when such a
+part is past its forecast and its wait in force is `usage_limit` with a holding period, the row is
+`("usage_limit", backend, "usage_limit")` in place of `past_forecast`.
+
+`ACTIONS` and the reason table of
 `skills/nw-conduct/SKILL.md` gain: wait for the reset; never switch backends or raise a cap, a slot count or
 a priority. A limit produces no ordering suggestion.
 
@@ -158,13 +182,15 @@ a priority. A limit produces no ordering suggestion.
 - [ ] AC3: Each kept cause stays inside a period; outside a period, on another backend, on a step that is no
   agent run, and for a model's limit no cause changes, except for an item the usage pause holds.
 - [ ] AC4: The tick and the derived reading give the same cause for the same situation; the tick records
-  `usage_limit` for a usage pause hold and `other` / `rate_limited` for a short backoff outside a period.
+  `usage_limit` for a usage pause hold and `other` / `rate_limited` for a short backoff outside a period. Both
+  take the personas from `step_personas`, and a step with several is limited when any of their backends is.
 - [ ] AC5: A wait that spans a period's start or end is split there, and a closed campaign's cached segments
   are computed again when the periods change.
 - [ ] AC6: The held up hover, the run page, `nw campaign waits` and `nw queue list` show
   `usage limit (claude), until 4:20 pm` for a holding limit with a known reset, and no "until" without one.
-- [ ] AC7: `order_late` reports `usage_limit` in the stated place; an item waiting for a gate slot stays
-  `no_slot` (gate); a limit yields no ordering suggestion.
+- [ ] AC7: `order_late` reports `usage_limit` in the stated place, also in place of `past_forecast` for a
+  limited part that still counts as progressing; an item waiting for a gate slot stays `no_slot` (gate); a
+  limit yields no ordering suggestion.
 - [ ] AC8: Stage times contain no limit time; `build` lets no agent step of a limited backend start before
   the reset; ordering facts are the same with and without that hold.
 - [ ] AC9: On a fixture day with a usage limit, `other` is under 5 percent of held-up time.
@@ -176,11 +202,13 @@ a priority. A limit produces no ordering suggestion.
   - `tests/test_usage_limit_waits.py` (new, `pytestmark = pytest.mark.fast`): the rule for every replaced and
     kept cause, backends, a model's limit, a pause hold on another backend, old events and old runs without
     a backend, splitting at period bounds, the cache, labels with and without a reset, `print_waits`, and
-    the fixture day with `other` under 5 percent.
+    the fixture day with `other` under 5 percent. Also `step_personas` for every state of the table, several
+    personas with one limited backend, and a `spawn_backend` that raises.
   - `tests/test_waits.py`: updated for the new causes.
   - `tests/test_waits_tick_integration.py`: pause hold, short backoff, slot held by paused items, kept rows
     win, and tick and derived reading agree.
-  - `tests/test_order_late.py`: the reason's place, the gate slot case, no suggestion.
+  - `tests/test_order_late.py`: the reason's place, the gate slot case, no suggestion, and a limited item
+    past its forecast that is not yet stalled.
   - `tests/test_forecast.py`: stage times, the reset hold, ordering facts unchanged.
   - `tests/test_dashboard_home_data.py` and `tests/test_dashboard_page_logic.py`: `limits`, labels and the
     words of `waitCauses`.
