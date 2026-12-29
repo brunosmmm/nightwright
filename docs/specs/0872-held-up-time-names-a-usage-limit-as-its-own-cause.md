@@ -229,6 +229,9 @@ Run here and passing: `tests/test_usage_limit_waits.py` (new), `tests/test_waits
 --check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py` exit 0. The affected tests
 were left to gating.
 
+The first gate run failed on one stale expectation in `tests/test_dashboard_snapshot.py` (the keys of
+`waits_today`, which now has `limit_labels`); it is updated and the whole file passes.
+
 - AC1: `tests/test_usage_limit_waits.py::test_causes_and_old_details`
 - AC2: `tests/test_usage_limit_waits.py::test_each_replaced_cause_is_the_limit_inside_the_period`,
   `tests/test_waits_tick_integration.py::test_a_slot_held_by_paused_items_is_the_limit`

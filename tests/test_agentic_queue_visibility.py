@@ -990,5 +990,8 @@ def test_queue_list_names_the_usage_limit_in_place_of_the_pause(snap):
     text = _render(CQ._queue_table(payload, 250), 250)
     assert text.count(f"[{label}]") == 3 and "held: usage_pause" not in text
 
+    path.write_text(json.dumps({**rec, "backend": "cursor"}) + "\n")  # another backend's limit
+    assert set(labels().values()) == {None}
+
     path.write_text(json.dumps({**rec, "end": stamp(-1)}) + "\n")    # the period is over
     assert set(labels().values()) == {None}

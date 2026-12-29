@@ -227,6 +227,9 @@ def test_any_of_several_backends_and_a_spawn_that_raises(monkeypatch):
     monkeypatch.setattr(BP, "spawn_backend", lambda *a: (_ for _ in ()).throw(RuntimeError()))
     assert WT.next_backends({}, state("REVIEWING")) == set()
 
+    monkeypatch.setattr(PR, "resolve_profile", lambda *a, **k: (_ for _ in ()).throw(ValueError()))
+    assert WT.next_backends({}, state("IMPLEMENTING")) == set()      # no profile: not limited
+
 
 # ---- splitting, the cache, totals ------------------------------------------------------------
 

@@ -712,7 +712,7 @@ def test_a_build_that_exits_is_raised_as_an_error():
 
 def test_waits_today_is_a_section_that_fails_alone(fx, monkeypatch):
     doc = SN.build(fx["cfg"], now=fx["now"])
-    assert set(doc["waits_today"]) == {"day_start", "until", "projects"}
+    assert set(doc["waits_today"]) == {"day_start", "until", "projects", "limit_labels"}
     assert "waits_today" in SN.TOP_KEYS
 
     def boom(*a, **k):

@@ -786,6 +786,21 @@ def test_a_step_that_is_no_agent_run_ends_after_the_reset_and_the_stages_ahead(
     assert lands(cfg, "run") == (110, 110)           # 90 to the reset, 20 of review
     limit(cfg, monkeypatch, reset=5)                 # its own time is later than that
     assert lands(cfg, "run") == (35, 35)
+    limit(cfg, monkeypatch, backend="cursor")        # the review's backend is not limited
+    assert lands(cfg, "run") == (35, 35)
+
+
+def test_a_merge_request_has_no_review_ahead_to_hold(cfg, runner, monkeypatch):
+    history(cfg)
+    running(cfg, "run", "GATING", since=-5, kind="merge")
+
+    def floor():
+        (job,) = FC.jobs(cfg, at(0), limits=True)
+        return job["floor"], job.get("hold")
+
+    before = floor()
+    limit(cfg, monkeypatch)
+    assert floor() == before == (None, None)
 
 
 def test_a_step_with_no_agent_stage_ahead_is_not_held(cfg, runner, monkeypatch):
