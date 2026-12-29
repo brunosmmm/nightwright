@@ -271,6 +271,8 @@ def run(st, name, args):
     if name == "sinfo":
         if "version" in o:
             return 0, "slurm 26.05.5", ""
+        if "N" in o and "o" in o and st.get("nodes") is not None:       # SPEC-0964
+            return 0, "\n".join(st["nodes"]), ""
         return 0, "fake 12 31955 idle", ""
     if name == "sstat":
         return 0, "", ""
@@ -391,6 +393,10 @@ class SlurmFake:
     def as_user(self, user: str) -> None:
         """Jobs submitted from now on belong to `user` (default `nw`)."""
         self._edit(lambda st: st.__setitem__("user", user))
+
+    def nodes(self, *lines: str) -> None:
+        """`sinfo -N -o` lists these lines (SPEC-0964)."""
+        self._edit(lambda st: st.__setitem__("nodes", list(lines)))
 
     def heal(self, name: str) -> None:
         self._edit(lambda st: st["fail"].pop(name, None))

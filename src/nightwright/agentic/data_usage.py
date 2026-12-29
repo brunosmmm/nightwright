@@ -37,7 +37,8 @@ SOURCES: tuple[tuple[str, tuple[str, ...], str], ...] = (
                          "system-timeline.lock", "machine-samples.jsonl",
                          "machine-samples-*.jsonl", "machine-state-*.json",
                          "machine-job-*", "machine-sampler-*.lock",
-                         "machine-restart-*"), "files"),
+                         "machine-restart-*", "slurm-nodes.jsonl",
+                         "slurm-nodes-*.jsonl", "slurm-nodes-state.json"), "files"),
     ("mailbox", ("mailbox/**",), "inbox files"),
     ("other", ("*",), "files"),
 )
@@ -71,7 +72,8 @@ def classify(parts: tuple[str, ...]) -> str:
         return "campaigns"
     if parts[0].startswith(("machine-samples-", "machine-state-",       # SPEC-0890: per machine
                             "machine-job-", "machine-sampler-",         # SPEC-0907
-                            "machine-restart-")):                       # SPEC-0963
+                            "machine-restart-",                         # SPEC-0963
+                            "slurm-nodes")):                            # SPEC-0964
         return "system-timeline"
     return _FIRST_PART.get(parts[0], "other")
 

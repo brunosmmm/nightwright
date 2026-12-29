@@ -7,11 +7,14 @@ coordinator does not hold yet.
 
 SPEC-0907: the box goes on being sampled between jobs. `ensure_idle` leaves one idle sampler
 (`python -m nightwright.agentic.worker_samples`, in a session of its own) per host and data
-directory; it holds `machine-sampler-<host>.lock`. Nothing here lists processes, a sample starts
-none, and nothing here fails a job.
+directory; it holds `machine-sampler-<host>.lock`. Nothing here lists processes, a sample of the
+box starts none, and nothing here fails a job.
 
 SPEC-0963: an `@reboot` line in the worker user's crontab starts that sampler again after the box
 restarts, and the sampler goes on however long no job comes.
+
+SPEC-0964: under Slurm the idle sampler also has the other nodes sampled
+(`machine_history.node_sample`, its one subprocess), and `node_rows` gives a frame those rows.
 
 SPEC-0969: where the user lingers, a job also leaves an enabled systemd user unit that runs the
 sampler when the user manager starts. nw writes it itself and runs no `systemctl`."""
@@ -20,6 +23,7 @@ from __future__ import annotations
 import datetime as dt
 import fcntl
 import hashlib
+import itertools
 import os
 import re
 import shlex
@@ -43,6 +47,7 @@ from . import store
 WAKE_S = 5.0
 ROWS_MAX = 1000
 AFTER_ROWS_MAX = 5000               # SPEC-0907: rows of a `done` frame after `machine_after`
+NODE_ROWS_MAX = 5000                # SPEC-0964: node rows of a `done` frame, in whole samples
 AFTER_HOSTS_MAX = MH.HELD_HOSTS_MAX
 _JOIN_S = 10.0
 IDLE_S = 120.0
@@ -158,6 +163,29 @@ class Sampler:
                           if after is None or H._parse_ts(r["at"]) > after]
             found.sort(key=lambda r: H._parse_ts(r["at"]))
             return found[-AFTER_ROWS_MAX:]
+        except Exception:                       # noqa: BLE001 — never fails a job
+            return []
+
+    def node_rows(self) -> list:
+        """SPEC-0964: with `machine_after`, this data directory's node rows newer than the time
+        it names for them, oldest first: whole samples (rows of one `at`) up to `NODE_ROWS_MAX`
+        rows, and at least one sample. The rest comes with a later job."""
+        try:
+            if self.after is None:
+                return []
+            after = self.after.get(MH.HELD_NODES)
+            found = sorted(((H._parse_ts(r["at"]), r)
+                            for r in MH.read(self.cfg, MH.node_path(self.cfg))),
+                           key=lambda x: x[0])
+            out: list = []
+            for at, sample in itertools.groupby(found, key=lambda x: x[0]):
+                if after is not None and at <= after:
+                    continue
+                rows = [r for _, r in sample]
+                if out and len(out) + len(rows) > NODE_ROWS_MAX:
+                    break
+                out += rows
+            return out
         except Exception:                       # noqa: BLE001 — never fails a job
             return []
 
@@ -531,6 +559,12 @@ class _Idle:
             from . import executors as EX
             executor, slots = EX.configured(self.cfg), self._slots()
             MH.box_sample(self.cfg, self.host, lambda: counts(self.cfg, executor, slots), now)
+        except Exception:                       # noqa: BLE001 — a failed sample ends nothing
+            pass
+        try:
+            from . import executors as EX
+            if EX.configured(self.cfg) == "slurm":
+                MH.node_sample(self.cfg, self.host, now)        # SPEC-0964
         except Exception:                       # noqa: BLE001 — a failed sample ends nothing
             pass
         return None

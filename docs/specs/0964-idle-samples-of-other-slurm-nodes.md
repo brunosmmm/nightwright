@@ -2,7 +2,7 @@
 id: SPEC-0964
 title: "Idle samples of other Slurm nodes"
 short_title: "Sample idle Slurm nodes"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -133,6 +133,18 @@ carries `nodes`. `data_usage.py` counts the new files.
   "for a Slurm node: load, CPUs and free memory". The list is at its 24 records, and this is the same kind of
   record about another machine.
 
+### As shipped
+
+Built to the Design, with these points that it did not settle:
+
+- A merged node row also carries `until`, the time of its last sample. `keep_node_rows` treats a row of that
+  node and hour as held only up to `until`, so rows of the same hour that come with a later frame are added
+  to the merged row, not dropped. `"slurm:nodes"` in `held` is `until` for a merged row, else `at`.
+- An `asked_at` ahead of the clock makes a call due at once. That call writes no row and sets `asked_at` anew.
+- `nw system timeline` prints the node line of a worker before its machine line, and no machine line for a
+  worker with node rows only.
+- A `done` frame has no `slurm_nodes` key when there is no row to send.
+
 ## Alternatives considered
 
 - **A small Slurm job per node that samples it** — takes a CPU allocation that other users could have, shows in
@@ -147,23 +159,23 @@ carries `nodes`. `data_usage.py` counts the new files.
 
 ## Acceptance criteria
 
-- [ ] Under the `slurm` executor the idle sampler calls `sinfo` once per 600 seconds per data directory, also
+- [x] Under the `slurm` executor the idle sampler calls `sinfo` once per 600 seconds per data directory, also
   after a failed call, and under `local` never.
-- [ ] It writes one row per listed node with load, CPUs, allocated CPUs, free and total memory and state, once
+- [x] It writes one row per listed node with load, CPUs, allocated CPUs, free and total memory and state, once
   for a node in several partitions, with one `at` for the call.
-- [ ] It writes no row for its own host, for a node in a left-out state or without a numeric load, for a node
+- [x] It writes no row for its own host, for a node in a left-out state or without a numeric load, for a node
   on which an nw job ran since the previous call (by node name or node host name, with or without a domain),
   or on a call with no earlier one to compare with.
-- [ ] A failing, slow or unreadable `sinfo` adds no row, does not end the sampler and leaves jobs as before.
-- [ ] A later job's `done` frame carries the node rows the coordinator does not hold, the coordinator keeps
+- [x] A failing, slow or unreadable `sinfo` adds no row, does not end the sampler and leaves jobs as before.
+- [x] A later job's `done` frame carries the node rows the coordinator does not hold, the coordinator keeps
   each once, rows beyond the 5000 of one frame come with the next job, and an undelivered frame is made up.
-- [ ] Two headers that differ only in the held node time are the same job, and `machine_after` never has more
+- [x] Two headers that differ only in the held node time are the same job, and `machine_after` never has more
   than 64 entries.
-- [ ] Node rows older than 24 hours are merged per node and hour, and the node file keeps within the size and
+- [x] Node rows older than 24 hours are merged per node and hour, and the node file keeps within the size and
   age limits of the machine samples.
-- [ ] `nw system timeline` shows each worker's nodes, also in `--json`, keeps them out of the machine and idle
+- [x] `nw system timeline` shows each worker's nodes, also in `--json`, keeps them out of the machine and idle
   summaries, and counts their cost in the worker's monitor.
-- [ ] With an answer of 64 nodes, nw's own CPU time of a due node sample is under 0.1 percent of the
+- [x] With an answer of 64 nodes, nw's own CPU time of a due node sample is under 0.1 percent of the
   600 second interval.
 - [ ] (post-merge) On a real Slurm worker, a later job brings back rows of other nodes, with the monitor within
   budget. Check: after the workers are updated and a second job started at least twenty minutes after the first
@@ -193,6 +205,43 @@ carries `nodes`. `data_usage.py` counts the new files.
 - **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and `python3 tools/spec_lint.py`
   exit 0.
 
+### Test record (2026-12-29)
+
+Run on this computer, all passing:
+
+- `uv run pytest -q tests/test_resource_meter.py tests/test_system_timeline.py tests/test_system_map.py
+  tests/test_data_usage.py tests/test_dashboard_system_doc.py` (506 tests; then `tests/test_resource_meter.py`
+  again after two more tests, 201).
+- `uv run pytest -q tests/test_remote_worker_metering.py -k "node or machine_after or gate_job"` (19).
+- Last, on the final code: `tests/test_resource_meter.py`, `tests/test_remote_worker_metering.py`,
+  `tests/test_system_timeline.py` and `tests/test_system_map.py` in whole (531).
+- `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py`, `python3 tools/spec_lint.py`.
+
+The rest of the affected tests were left to gating. No real Slurm was used; that is the post-merge check.
+
+Tests by criterion (`rm` is `tests/test_resource_meter.py`, `rw` is `tests/test_remote_worker_metering.py`,
+`st` is `tests/test_system_timeline.py`):
+
+- AC1: `rm::test_sinfo_is_asked_once_per_600_seconds_and_data_directory`,
+  `rm::test_a_failed_call_also_counts_for_the_interval`, `rm::test_the_idle_sampler_asks_slurm_only_under_slurm`
+- AC2: `rm::test_a_node_row_holds_what_sinfo_says_once_per_node`
+- AC3: `rm::test_the_samplers_own_host_is_left_out`, `rm::test_a_node_whose_figures_are_old_is_left_out`,
+  `rm::test_a_node_without_a_numeric_load_is_left_out`,
+  `rm::test_a_node_with_a_job_since_the_last_asking_is_left_out`, `rm::test_a_clock_set_back_writes_no_node_row_once`
+- AC4: `rm::test_a_sinfo_that_fails_or_cannot_be_read_adds_no_row`,
+  `rm::test_a_missing_slow_or_broken_sinfo_ends_nothing`,
+  `rw::test_node_rows_come_back_with_a_later_gate_job_and_are_kept_once`
+- AC5: `rw::test_node_rows_come_back_with_a_later_gate_job_and_are_kept_once`,
+  `rw::test_node_rows_come_back_with_a_persona_job`,
+  `rw::test_node_rows_over_one_frames_limit_come_with_the_next_job`,
+  `rm::test_the_frames_node_rows_are_those_not_held_in_whole_samples`
+- AC6: `rw::test_headers_that_differ_only_in_the_held_node_time_are_the_same_job`,
+  `rm::test_held_names_the_newest_node_row_within_64_entries`
+- AC7: `rm::test_old_node_rows_merge_per_node_and_hour`, `rm::test_node_rows_are_thinned_hourly`,
+  `rm::test_the_node_file_stays_under_its_cap`
+- AC8: `st::test_a_workers_slurm_nodes_are_summed_apart_from_its_machine`
+- AC9: `rm::test_a_due_sample_of_64_nodes_is_within_its_budget`
+
 ## Rollout / migration
 
 No data moves. A Slurm worker starts asking with the first job after it is updated (`nw workers update`), when
@@ -205,10 +254,10 @@ its idle sampler replaces itself with the new code. `NW_IDLE_SAMPLES=0` turns it
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -728,8 +728,11 @@ class _Frames:
         if type_ == "done" and rec.get("interrupted") and self.log is not None \
                 and (self.log.parent / "cancel").exists():
             rec["cancel_requested"] = True
-        if type_ == "done" and self.sampler is not None and (rows := self.sampler.rows()):
-            rec["machine"] = rows               # SPEC-0890: this box's rows of the job's time
+        if type_ == "done" and self.sampler is not None:
+            if rows := self.sampler.rows():
+                rec["machine"] = rows           # SPEC-0890: this box's rows of the job's time
+            if nodes := self.sampler.node_rows():
+                rec["slurm_nodes"] = nodes      # SPEC-0964: the cluster's other nodes
         if self.log is not None:                # SPEC-0340: a claimed job's frames are numbered
             self.n += 1
             rec["n"] = self.n

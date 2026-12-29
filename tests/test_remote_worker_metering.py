@@ -24,6 +24,7 @@ from crontab_stub import Crontab
 from waits import until
 
 from nightwright.agentic import data_usage as DU
+from nightwright.agentic import executor_slurm as ES
 from nightwright.agentic import gates as G
 from nightwright.agentic import local_memory as LM
 from nightwright.agentic import machine_history as MH
@@ -42,6 +43,7 @@ from nightwright.cli import cli
 
 from remote_support import (CID, VERDICT, Remote, _gate, _req, _script, _short_runtime_dir,
                             _world)
+from slurm_fake import SlurmFake
 
 pytestmark = pytest.mark.remote
 
@@ -548,12 +550,14 @@ def held_by_someone(path: Path) -> bool:
     return False
 
 
-def gate_job(tmp_path, w, r, job_id):
+def gate_job(tmp_path, w, r, job_id, older=False):
     bundle = tmp_path / f"{job_id}.bundle"
     project = {"project": "demo", "base": "main", "gates": [_gate("ok", "true")]}
     key, sha, base_sha, have, size = RG.cut({"name": "box", "ssh_argv": [r.ssh], "ssh": "me@box",
                                              "nw": "nw"}, project, w.state, w.cfg, job_id, bundle)
     h = RG._header(project, w.state, w.cfg, 1, job_id, key, sha, base_sha, have, size)
+    if older:                                   # a coordinator before SPEC-0907
+        del h["payload"]["machine_after"]
     env = {**os.environ, "NW_DATA_DIR": str(r.wdata), "NW_CONFIG_DIR": str(r.wcfgdir),
            "NW_WORKER_FINISH_GC": "0"}
     p = subprocess.run([sys.executable, "-m", "nightwright", "worker", "gate-job"], env=env,
@@ -1077,3 +1081,150 @@ def test_idle_off_removes_the_workers_boot_unit(tmp_path, fake, samplers, linger
         assert said.startswith("exit 1:") and "could not end idle sampling" in said
     else:
         assert said is None and not os.path.lexists(unit)
+
+
+# ---- SPEC-0964: the other nodes of a Slurm cluster -------------------------------------------------
+
+def sinfo_line(node: str) -> str:
+    return f"{node}|{node}|idle|1.50|16|0/16/0/16|2000|64000"
+
+
+@pytest.fixture
+def cluster(tmp_path, monkeypatch):
+    """A fake Slurm with two nodes, whose submitted jobs a thread runs as they come."""
+    f = SlurmFake(tmp_path / "slurm").install(monkeypatch)
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    f.nodes(sinfo_line("n1"), sinfo_line("n2"))
+    ES.forget()
+    stop, ran = threading.Event(), set()
+
+    def run_jobs():
+        while not stop.wait(0.05):
+            for jid in f.ids():
+                if jid not in ran and f.job(jid)["state"] == "PENDING":
+                    ran.add(jid)
+                    f.run(jid)
+    thread = threading.Thread(target=run_jobs, daemon=True)
+    thread.start()
+    yield f
+    stop.set()
+    thread.join(60)
+    f.close()
+    ES.forget()
+
+
+def slurm_worker(wcfgdir: Path, wdata: Path) -> dict:
+    agentic = {"workers": {"min_free_gb": 0, "abort_free_gb": 0, "executor": "slurm"},
+               "slurm": {"cache_s": 0}}
+    (wcfgdir / "config.yaml").write_text(json.dumps({"agentic": agentic}))
+    return {"data_dir": str(wdata), "config_dir": str(wcfgdir), "agentic": agentic}
+
+
+def ask_slurm(wcfg, *minutes_ago) -> list:
+    """The idle sampler's node samples at these times; the `at` of each that wrote rows."""
+    now = dt.datetime.now().astimezone()
+    found = [MH.node_sample(wcfg, WS.host_name(), now - dt.timedelta(minutes=m))
+             for m in minutes_ago]
+    return [rows[0]["at"] for rows in found if rows]
+
+
+def node_keys(rows) -> list:
+    return [(x["node"], x["at"]) for x in rows]
+
+
+PROJECT = {"project": "demo", "base": "main", "gates": [_gate("ok", "true")]}
+
+
+def slurm_world(tmp_path):
+    w = _world(tmp_path)
+    r = Remote(w)
+    wcfg = slurm_worker(r.wcfgdir, r.wdata)
+    r.register()
+    S.child_tmp(w.cfg, CID, "test").mkdir(parents=True, exist_ok=True)
+
+    def job(seq) -> dict:
+        out = RG.run("box", PROJECT, w.state, w.cfg, seq, "test")
+        assert out.run is not None and results(out.run)["ok"].ok, out.failure
+        done = r.frames(seq)[-1]
+        assert done["type"] == "done"
+        return done
+
+    def kept() -> list:
+        return node_keys(MH.read(w.cfg, MH.node_path(w.cfg, "box")))
+    return w, r, wcfg, job, kept
+
+
+def test_node_rows_come_back_with_a_later_gate_job_and_are_kept_once(tmp_path, cluster,
+                                                                     monkeypatch):
+    w, r, wcfg, job, kept = slurm_world(tmp_path)
+    cluster.fail("sinfo", "slurm_load_node: Unable to contact slurm controller")
+    assert ask_slurm(wcfg, 70, 60) == []
+    assert "slurm_nodes" not in job(1) and kept() == []         # a failing sinfo: as before
+    cluster.heal("sinfo")
+    (first,) = ask_slurm(wcfg, 50)
+    one = [("n1", first), ("n2", first)]
+    assert node_keys(job(2)["slurm_nodes"]) == one and kept() == one
+    (second,) = ask_slurm(wcfg, 40)
+    two = [("n1", second), ("n2", second)]
+    with monkeypatch.context() as lost:                         # a frame that is not delivered
+        lost.setattr(MH, "keep_node_rows", lambda *a, **kw: None)
+        assert node_keys(job(3)["slurm_nodes"]) == two
+    header = json.loads((r.wdata / "agentic" / "worker" / "jobs" / f"{CID}-gate-003-a1"
+                         / "header.json").read_text())
+    assert header["payload"]["machine_after"]["slurm:nodes"] == first
+    assert kept() == one
+    assert node_keys(job(4)["slurm_nodes"]) == two and kept() == one + two
+    assert "slurm_nodes" not in job(5) and kept() == one + two
+    now = dt.datetime.now().astimezone()
+    report = MH.workers(w.cfg, since=now - dt.timedelta(hours=2), until=now)
+    assert {n: v["rows"] for n, v in report["box"]["nodes"].items()} == {"n1": 2, "n2": 2}
+
+
+def test_node_rows_over_one_frames_limit_come_with_the_next_job(tmp_path, cluster, monkeypatch):
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(
+        "from nightwright.agentic import worker_samples as WS\nWS.NODE_ROWS_MAX = 3\n")
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(
+        filter(None, [str(site), os.environ.get("PYTHONPATH")])))
+    w, r, wcfg, job, kept = slurm_world(tmp_path)
+    times = ask_slurm(wcfg, 70, 60, 50, 40)
+    assert len(times) == 3
+    every = [(n, at_) for at_ in times for n in ("n1", "n2")]
+    for seq in (1, 2, 3):                                       # one whole sample each
+        assert node_keys(job(seq)["slurm_nodes"]) == every[2 * seq - 2:2 * seq]
+        assert kept() == every[:2 * seq]
+
+
+def test_node_rows_come_back_with_a_persona_job(tmp_path, fake, cluster, monkeypatch):
+    w = claude_world(tmp_path, fake, monkeypatch, tmp_path / "penv")
+    wcfg = slurm_worker(w.tmp / "wcfgdir", w.tmp / "wdata")
+    (at_,) = ask_slurm(wcfg, 20, 10)
+    got = persona(w)
+    assert got.worker == "box" and not got.is_error, got.result_text
+    (frames,) = tmp_path.rglob("worker/jobs/*/frames.jsonl")
+    done = json.loads(frames.read_text().splitlines()[-1])
+    want = [("n1", at_), ("n2", at_)]
+    assert done["type"] == "done" and node_keys(done["slurm_nodes"]) == want
+    assert node_keys(MH.read(w.cfg, MH.node_path(w.cfg, "box"))) == want
+
+
+def test_a_coordinator_without_machine_after_gets_no_node_rows(tmp_path, fake):
+    w = _world(tmp_path)
+    r = Remote(w)
+    cfg = {"data_dir": str(r.wdata)}
+    MH.node_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    MH.node_path(cfg).write_text(json.dumps(
+        {"node": "n1", "at": dt.datetime.now().astimezone().isoformat(), "load": 1.0}) + "\n")
+    assert "slurm_nodes" not in gate_job(tmp_path, w, r, "J-old", older=True)[-1]
+    assert node_keys(gate_job(tmp_path, w, r, "J-new")[-1]["slurm_nodes"])[0][0] == "n1"
+
+
+def test_headers_that_differ_only_in_the_held_node_time_are_the_same_job(tmp_path):
+    w = _world(tmp_path)
+
+    def header(after):
+        return RG._header({"gates": []}, w.state, w.cfg, 1, "J-1", "k", "0" * 40, "0" * 40, [],
+                          0, machine_after=after)
+    one, two = header({"slurm:nodes": at(0)}), header({"slurm:nodes": at(600)})
+    assert WJ.header_digest(one) == WJ.header_digest(two) == WJ.header_digest(header({}))

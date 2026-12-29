@@ -23,6 +23,8 @@ from click.testing import CliRunner
 from crontab_stub import Crontab
 from waits import until
 
+from nightwright.agentic import data_usage as DU
+from nightwright.agentic import executor_slurm as ES
 from nightwright.agentic import gate_cgroup as GC
 from nightwright.agentic import gate_resources as GR
 from nightwright.agentic import gate_stats as GS
@@ -1876,3 +1878,345 @@ def test_idle_restart_says_unit_only_where_the_unit_is_the_way(cfg, spawned, cro
     unit.write_text("x")
     link.unlink()
     assert WS.idle_restart(cfg) == "refused"
+
+
+# ---- SPEC-0964: the other nodes of a Slurm cluster -------------------------------------------------
+
+def sinfo_line(node, *, hostname=None, state="idle", load="0.50", cpus=16, alloc=0, free=1000,
+               total=64000):
+    return f"{node}|{hostname or node}|{state}|{load}|{cpus}|{alloc}/{cpus - alloc}/0/{cpus}|" \
+           f"{free}|{total}"
+
+
+@pytest.fixture
+def sinfo(monkeypatch):
+    """A stubbed Slurm CLI: `.lines` is what it lists, `.fail` an exception or an exit code."""
+    box = SimpleNamespace(lines=[sinfo_line("n1")], fail=None, calls=[])
+
+    def run(sett, name, *args, **kw):
+        box.calls.append((name, *args))
+        if isinstance(box.fail, BaseException):
+            raise box.fail
+        return subprocess.CompletedProcess([name], box.fail or 0, "\n".join(box.lines) + "\n", "")
+    monkeypatch.setattr(ES, "_run", run)
+    return box
+
+
+def node_rows(cfg):
+    return MH.read(cfg, MH.node_path(cfg))
+
+
+def ask(cfg, *seconds, host="login"):
+    return [MH.node_sample(cfg, host, after(s)) for s in seconds]
+
+
+def test_sinfo_is_asked_once_per_600_seconds_and_data_directory(cfg, sinfo):
+    ask(cfg, 0, 120, 599)
+    ask(cfg, 300, host="other-login")               # one state file for the directory
+    assert len(sinfo.calls) == 1
+    ask(cfg, 600)
+    assert sinfo.calls == [("sinfo", "-N", "-h", "-o", "%N|%n|%T|%O|%c|%C|%e|%m")] * 2
+
+
+@pytest.mark.parametrize("fail", [ES.SlurmUnavailable("sinfo: timed out"), 1])
+def test_a_failed_call_also_counts_for_the_interval(cfg, sinfo, fail):
+    ask(cfg, 0)
+    sinfo.fail = fail
+    assert ask(cfg, 600, 720, 1199) == [[], [], []] and len(sinfo.calls) == 2
+    sinfo.fail = None
+    (got,) = ask(cfg, 1200)
+    assert [r["node"] for r in got] == ["n1"] and len(sinfo.calls) == 3
+
+
+@pytest.mark.parametrize("executor,calls", [("slurm", 1), ("local", 0), (None, 0)])
+def test_the_idle_sampler_asks_slurm_only_under_slurm(cfg, proc, sinfo, executor, calls):
+    sampler_lock(cfg, age=dt.timedelta(0))
+    fd = WS._hold(WS.lock_path(cfg, WS.host_name()))
+    try:
+        given = {**cfg, "agentic": {"workers": {"executor": executor}}}
+        assert WS._Idle(given, WS.host_name(), fd).wake(NOW) is None
+    finally:
+        os.close(fd)
+    assert len(sinfo.calls) == calls
+    assert len(box(cfg, WS.host_name())) == 1       # the box is sampled either way
+
+
+def test_a_locked_or_broken_state_file(cfg, sinfo):
+    state = S.agentic_dir(cfg) / "slurm-nodes-state.json"
+    state.write_text("")
+    with open(state) as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert ask(cfg, 0) == [[]] and sinfo.calls == []
+    for text in ("not json", "[1]", '{"asked_at": 5}'):
+        state.write_text(text)
+        assert ask(cfg, 0) == [[]]                  # asked, with nothing to compare with
+    assert len(sinfo.calls) == 3
+
+
+def test_a_node_row_holds_what_sinfo_says_once_per_node(cfg, sinfo):
+    sinfo.lines = [sinfo_line("n1", state="mixed", load="3.25", alloc=4, free=1200),
+                   sinfo_line("n1", state="mixed", load="3.25", alloc=4, free=1200),  # 2nd partition
+                   sinfo_line("n2", cpus=8, free="N/A")]
+    ask(cfg, 0)
+    assert node_rows(cfg) == []                     # nothing to compare with
+    ask(cfg, 600)
+    one, two = node_rows(cfg)
+    assert one.pop("cost_ms") > 0 and two["cost_ms"] == 0
+    assert one == {"schema": "nw.slurm_node.v1", "at": after(600).isoformat(timespec="seconds"),
+                   "node": "n1", "state": "mixed", "load": 3.25, "cpus": 16, "alloc_cpus": 4,
+                   "mem_free_mb": 1200, "mem_mb": 64000, "n": 1}
+    assert (two["node"], two["cpus"], two["mem_free_mb"], two["at"]) == ("n2", 8, None, one["at"])
+    assert MH.read(cfg) == [] and box(cfg, "login") == []       # apart from machine samples
+
+
+@pytest.mark.parametrize("state", ["idle*", "idle~", "idle#", "idle%", "down", "DOWN*",
+                                   "drained*", "down$", "unknown", "future"])
+def test_a_node_whose_figures_are_old_is_left_out(cfg, sinfo, state):
+    sinfo.lines = [sinfo_line("gone", state=state), sinfo_line("n1", state="drained")]
+    ask(cfg, 0, 600)
+    assert [r["node"] for r in node_rows(cfg)] == ["n1"]
+
+
+@pytest.mark.parametrize("load", ["N/A", "", "nan", "inf"])
+def test_a_node_without_a_numeric_load_is_left_out(cfg, sinfo, load):
+    sinfo.lines = [sinfo_line("gone", load=load), sinfo_line("n1")]
+    ask(cfg, 0, 600)
+    assert [r["node"] for r in node_rows(cfg)] == ["n1"]
+
+
+@pytest.mark.parametrize("host,name,hostname", [
+    ("login", "login", "x"), ("login", "x", "login"), ("login.site.org", "login", "x"),
+    ("login.site.org", "x", "login")])
+def test_the_samplers_own_host_is_left_out(cfg, sinfo, host, name, hostname):
+    sinfo.lines = [sinfo_line(name, hostname=hostname), sinfo_line("n1")]
+    ask(cfg, 0, 600, host=host)
+    assert [r["node"] for r in node_rows(cfg)] == ["n1"]
+
+
+@pytest.mark.parametrize("mark,second,left_out", [
+    ("gpu1", 100, True), ("gpu1.site.org", 100, True),          # node name, with a domain
+    ("gpu1-host", 100, True), ("gpu1-host.site.org", 100, True),    # node host name
+    ("gpu1", 0, True),                                          # not older than the last asking
+    ("gpu1", -1, False),                                        # older
+    ("gpu10", 100, False), ("gpu", 100, False)])
+def test_a_node_with_a_job_since_the_last_asking_is_left_out(cfg, sinfo, mark, second, left_out):
+    sinfo.lines = [sinfo_line("gpu1", hostname="gpu1-host"), sinfo_line("n2")]
+    ask(cfg, 0)
+    marked(cfg, second, host=mark)
+    ask(cfg, 600)
+    assert [r["node"] for r in node_rows(cfg)] == (["n2"] if left_out else ["gpu1", "n2"])
+
+
+def test_the_job_mark_counts_from_the_previous_call_only(cfg, sinfo):
+    ask(cfg, 0)
+    marked(cfg, 100, host="n1")
+    assert ask(cfg, 600) == [[]]
+    assert [r["node"] for r in ask(cfg, 1200)[0]] == ["n1"]
+
+
+def test_an_unreadable_job_mark_leaves_the_node_out(cfg, sinfo, monkeypatch):
+    ask(cfg, 0)
+    MH.mark_job(cfg, "n1")
+    monkeypatch.setattr(MH, "job_mark", lambda cfg, host: Path("/proc/self/mem/x"))
+    assert ask(cfg, 600) == [[]]
+
+
+def test_a_clock_set_back_writes_no_node_row_once(cfg, sinfo):
+    ask(cfg, 1200)
+    assert ask(cfg, 0) == [[]] and len(sinfo.calls) == 2
+    assert [r["node"] for r in ask(cfg, 600)[0]] == ["n1"]
+
+
+@pytest.mark.parametrize("fail,lines", [
+    (ES.SlurmUnavailable("sinfo: not found"), []), (2, [sinfo_line("n1")]),
+    (UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad"), []),
+    (None, []), (None, ["sinfo: error: something", "n1|n1|idle", "|||||||"])])
+def test_a_sinfo_that_fails_or_cannot_be_read_adds_no_row(cfg, sinfo, fail, lines):
+    ask(cfg, 0)
+    sinfo.fail, sinfo.lines = fail, lines
+    assert ask(cfg, 600) == [[]] and node_rows(cfg) == []
+
+
+@pytest.mark.parametrize("script", [None, "sleep 30", "printf '\\377\\376'", "exit 1"])
+def test_a_missing_slow_or_broken_sinfo_ends_nothing(cfg, proc, tmp_path, script):
+    """The real CLI call: its timeout, a missing program, bytes that are not text."""
+    bin_ = tmp_path / "slurm-bin"
+    bin_.mkdir()
+    if script:
+        (bin_ / "sinfo").write_text(f"#!/bin/sh\n{script}\n")
+        (bin_ / "sinfo").chmod(0o755)
+    cfg = {**cfg, "agentic": {"workers": {"executor": "slurm"},
+                              "slurm": {"bin_dir": str(bin_), "call_timeout_s": 0.3}}}
+    sampler_lock(cfg, age=dt.timedelta(0))
+    fd = WS._hold(WS.lock_path(cfg, WS.host_name()))
+    try:
+        state = WS._Idle(cfg, WS.host_name(), fd)
+        began = time.monotonic()
+        assert state.wake(after(0)) is None and state.wake(after(600)) is None
+        assert time.monotonic() - began < 20
+    finally:
+        os.close(fd)
+    assert node_rows(cfg) == [] and len(box(cfg, WS.host_name())) == 2
+    state = json.loads((S.agentic_dir(cfg) / "slurm-nodes-state.json").read_text())
+    assert state["asked_at"] == after(600).isoformat()
+
+
+def node_row(second, node="n1", load=1.0, **kw):
+    return {"schema": MH.NODE_SCHEMA, "at": after(second).isoformat(timespec="seconds"),
+            "node": node, "state": "idle", "load": load, "cpus": 16, "alloc_cpus": 0,
+            "mem_free_mb": 1000, "mem_mb": 64000, "n": 1, "cost_ms": 1.0, **kw}
+
+
+def write_node_rows(cfg, rows):
+    MH.node_path(cfg).write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+HOUR = -30 * 3600                       # an hour's start, more than 24 hours before `NOW`
+
+
+def test_old_node_rows_merge_per_node_and_hour(cfg, sinfo):
+    write_node_rows(cfg, [
+        node_row(-91 * 86400), node_row(HOUR, load=1.0, alloc_cpus=2, mem_free_mb=900),
+        node_row(HOUR, "n2"), node_row(HOUR + 600, load=4.0, state="mixed", mem_free_mb=100),
+        node_row(HOUR + 3600, load=2.0), node_row(-3600), node_row(-3000)])
+    ask(cfg, 0)                                                 # thins, hourly
+    got = node_rows(cfg)
+    assert [(r["node"], r["n"]) for r in got] == [("n1", 2), ("n2", 1), ("n1", 1), ("n1", 1),
+                                                  ("n1", 1)]
+    merged = got[0]
+    assert (merged["at"], merged["until"]) == (node_row(HOUR)["at"], node_row(HOUR + 600)["at"])
+    assert (merged["load"], merged["peak"], merged["state"]) == (2.5, {"load": 4.0}, "mixed")
+    assert (merged["alloc_cpus"], merged["mem_free_mb"], merged["cost_ms"]) == (2, 100, 2.0)
+
+
+def test_node_rows_are_thinned_hourly(cfg, sinfo):
+    ask(cfg, 0)
+    write_node_rows(cfg, [node_row(-91 * 86400)])
+    ask(cfg, 600)
+    assert len(node_rows(cfg)) == 2             # not yet: the old row is still there
+    ask(cfg, 3600)
+    assert node_row(-91 * 86400)["at"] not in [r["at"] for r in node_rows(cfg)]
+
+
+def test_the_node_file_stays_under_its_cap(cfg, sinfo, monkeypatch):
+    monkeypatch.setattr(MH, "MAX_BYTES", 2000)
+    monkeypatch.setattr(MH, "TARGET_BYTES", 1500)
+    ask(cfg, *range(0, 600 * 20, 600))
+    file = MH.node_path(cfg)
+    assert file.stat().st_size <= 2000
+    assert node_rows(cfg)[-1]["at"] == after(600 * 19).isoformat(timespec="seconds")
+    MH.keep_node_rows(cfg, "box", [node_row(-s) for s in range(100)], now=NOW)
+    kept = MH.node_path(cfg, "box")
+    assert kept.stat().st_size <= 1500 and MH.read(cfg, kept)[-1]["at"] == node_row(0)["at"]
+
+
+def test_a_due_sample_of_64_nodes_is_within_its_budget(cfg, sinfo):
+    sinfo.lines = [sinfo_line(f"node{i:02d}") for i in range(64)]
+    ask(cfg, 0)
+    began = time.thread_time()
+    (got,) = ask(cfg, 600)
+    used = time.thread_time() - began
+    assert len(got) == 64 and used < 0.001 * MH.NODE_S
+
+
+def test_the_coordinator_keeps_each_node_row_once(cfg):
+    rows = [node_row(0), node_row(0, "n2"), node_row(600)]
+    MH.keep_node_rows(cfg, "box", rows, now=NOW)
+    MH.keep_node_rows(cfg, "box", rows + [node_row(1200)], now=NOW)
+    got = MH.read(cfg, MH.node_path(cfg, "box"))
+    assert [(r["node"], r["at"], r["worker"]) for r in got] == [
+        (r["node"], r["at"], "box") for r in rows + [node_row(1200)]]
+    assert MH.read(cfg, MH.named_path(cfg, "box")) == []
+
+
+def test_kept_node_rows_replayed_inside_a_merged_hour_add_nothing_and_later_ones_join(cfg):
+    first = [node_row(HOUR, load=1.0), node_row(HOUR + 600, load=3.0)]
+    MH.keep_node_rows(cfg, "box", first, now=NOW)
+    file = MH.node_path(cfg, "box")
+    (merged,) = MH.read(cfg, file)
+    MH.keep_node_rows(cfg, "box", first, now=NOW)
+    assert MH.read(cfg, file) == [merged]
+    MH.keep_node_rows(cfg, "box", [node_row(HOUR + 1200, load=5.0)], now=NOW)  # a later frame
+    (got,) = MH.read(cfg, file)
+    assert (got["n"], got["load"], got["peak"]) == (3, 3.0, {"load": 5.0})
+    assert MH.held(cfg, "box") == {"slurm:nodes": after(HOUR + 1200).isoformat()}
+
+
+@pytest.mark.parametrize("rows", [
+    None, [], "rows", [1], [node_row(0, at="nonsense")], [node_row(0, node=None)],
+    [node_row(0, load=None)], [node_row(0, load="high")], [node_row(0, mem_free_mb="lots")],
+    [node_row(0, peak=[1])], [node_row(0, until="then")]])
+def test_a_frame_without_usable_node_rows_changes_nothing(cfg, rows):
+    MH.keep_node_rows(cfg, "box", rows, now=NOW)
+    assert not MH.node_path(cfg, "box").exists()
+
+
+def test_keeping_node_rows_never_raises(cfg, monkeypatch):
+    def boom(*a, **kw):
+        raise OSError("disk full")
+    monkeypatch.setattr(MH, "thin", boom)
+    MH.keep_node_rows(cfg, "box", [node_row(0)], now=NOW)
+
+
+def test_held_names_the_newest_node_row_within_64_entries(cfg):
+    MH.keep_rows(cfg, "box", [frame_row(i, f"h{i:02d}") for i in range(70)], now=NOW)
+    assert len(MH.held(cfg, "box")) == 64
+    MH.keep_node_rows(cfg, "box", [node_row(30), node_row(600)], now=NOW)
+    got = MH.held(cfg, "box")
+    assert len(got) == 64 and got.pop("slurm:nodes") == after(600).isoformat()
+    assert set(got) == {f"h{i:02d}" for i in range(7, 70)}
+    assert len(WS._after({"machine_after": MH.held(cfg, "box")})) == 64
+
+
+def frame_nodes(cfg, held):
+    sampler = WS.start(cfg, "slurm", {} if held is None else {"machine_after": held})
+    sampler.stop()
+    return [(r["node"], r["at"]) for r in sampler.node_rows()]
+
+
+def test_the_frames_node_rows_are_those_not_held_in_whole_samples(cfg, monkeypatch):
+    monkeypatch.setattr(MH, "box_sample", lambda *a: None)
+    assert frame_nodes(cfg, {}) == []                               # no node file
+    rows = [node_row(s, n) for s in (1200, 0, 600) for n in ("a", "b")]
+    write_node_rows(cfg, rows)
+    every = [(n, node_row(s)["at"]) for s in (0, 600, 1200) for n in ("a", "b")]
+    assert frame_nodes(cfg, {}) == every                            # oldest first
+    assert frame_nodes(cfg, {"slurm:nodes": after(600).isoformat()}) == every[4:]
+    assert frame_nodes(cfg, {"slurm:nodes": after(1200).isoformat()}) == []
+    assert frame_nodes(cfg, None) == []                             # an older coordinator
+    for limit, sent in ((6, 6), (5, 4), (4, 4), (3, 2), (1, 2)):    # at least one sample
+        monkeypatch.setattr(WS, "NODE_ROWS_MAX", limit)
+        assert frame_nodes(cfg, {}) == every[:sent]
+    assert frame_nodes(cfg, {"slurm:nodes": after(0).isoformat()}) == every[2:4]    # the rest
+
+
+def test_the_node_files_are_counted_with_the_timeline():
+    for name in ("slurm-nodes.jsonl", "slurm-nodes-box.jsonl", "slurm-nodes-state.json"):
+        assert DU.classify((name,)) == "system-timeline"
+
+
+def test_an_error_in_the_node_sample_or_node_rows_ends_nothing(cfg, proc, monkeypatch):
+    def boom(*a, **kw):
+        raise RuntimeError("boom")
+    sampler_lock(cfg, age=dt.timedelta(0))
+    fd = WS._hold(WS.lock_path(cfg, WS.host_name()))
+    monkeypatch.setattr(MH, "node_sample", boom)
+    try:
+        given = {**cfg, "agentic": {"workers": {"executor": "slurm"}}}
+        assert WS._Idle(given, WS.host_name(), fd).wake(NOW) is None
+    finally:
+        os.close(fd)
+    monkeypatch.setattr(MH, "box_sample", lambda *a: None)
+    sampler = WS.start(cfg, "slurm", {"machine_after": {}})
+    monkeypatch.setattr(MH, "read", boom)
+    sampler.stop()
+    assert sampler.node_rows() == [] and WS.NODE_ROWS_MAX == 5000
+
+
+def test_a_foreign_row_in_a_kept_node_file_is_not_summed(cfg):
+    file = MH.node_path(cfg, "box")
+    good = node_row(0, worker="box")
+    file.write_text("".join(json.dumps(r) + "\n" for r in (
+        good, {**good, "load": None}, {**good, "node": 5}, {**good, "worker": None})) + "torn")
+    got = MH.workers(cfg, since=after(-60), until=after(60))
+    assert got["box"]["nodes"]["n1"]["rows"] == 1

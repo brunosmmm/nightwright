@@ -1335,3 +1335,59 @@ def test_a_workers_idle_summary_covers_only_the_rows_marked_idle(cfg, monkeypatc
     out = run_cli(cfg, monkeypatch, ["system", "timeline", "--json"])
     doc = json.loads(out.output)["workers"]
     assert doc["box"]["idle"]["rows"] == 2 and doc["old"]["idle"] is None
+
+
+def test_a_workers_slurm_nodes_are_summed_apart_from_its_machine(cfg, monkeypatch):
+    """SPEC-0964: `workers.<name>.nodes`; their cost joins the worker's monitor."""
+    now = dt.datetime.now().astimezone()
+
+    def stamp(minutes):
+        return (now - dt.timedelta(minutes=minutes)).isoformat()
+
+    def row(minutes, **kw):
+        return {"schema": MH.SCHEMA, "at": stamp(minutes), "host": "n0", "span_s": 100, "n": 1,
+                "mem_available_mb": 900, "agents": 0, "tests": 0, "idle": True, "cpu_busy": 0.5,
+                "cost_ms": 3.0, **kw}
+
+    def node(minutes, name, load, **kw):
+        return {"schema": MH.NODE_SCHEMA, "at": stamp(minutes), "node": name, "state": "idle",
+                "load": load, "cpus": 8, "alloc_cpus": 0, "mem_free_mb": 5000, "mem_mb": 64000,
+                "n": 1, "cost_ms": 0, **kw}
+    MH.keep_rows(cfg, "box", [row(1)])
+    before = ST.report(cfg)
+    assert before["workers"]["box"]["nodes"] is None
+    rows = [node(1, "n1", 2.0, alloc_cpus=4, mem_free_mb=700, cost_ms=5.0), node(11, "n1", 6.0),
+            node(1, "n2", 1.0, mem_free_mb=None), node(3 * 24 * 60, "old", 99.0, cost_ms=9000.0)]
+    MH.keep_node_rows(cfg, "box", rows)
+    MH.keep_node_rows(cfg, "only", [node(1, "n3", 4.0, cost_ms=7.0)])
+    got = ST.report(cfg)
+    assert (got["machine"], got["monitor"]) == (before["machine"], before["monitor"])
+    box = got["workers"]["box"]
+    for key in ("rows", "machine", "idle"):
+        assert box[key] == before["workers"]["box"][key]
+    assert box["nodes"] == {
+        "n1": {"rows": 2, "cpus": 8, "load": {"mean": 4.0, "peak": 6.0}, "alloc_cpus": 4,
+               "mem_free_mb": 700},
+        "n2": {"rows": 1, "cpus": 8, "load": {"mean": 1.0, "peak": 1.0}, "alloc_cpus": 0,
+               "mem_free_mb": None}}
+    assert box["monitor"] == {"cpu_s": 0.008, "span_s": 100, "share": pytest.approx(0.00008)}
+    only = got["workers"]["only"]
+    assert (only["rows"], only["idle"], list(only["nodes"])) == (0, None, ["n3"])
+    assert only["monitor"] == {"cpu_s": 0.007, "span_s": 0, "share": None}
+    cfg = {**cfg, "config_dir": cfg["data_dir"]}
+    out = run_cli(cfg, monkeypatch, ["system", "timeline"])
+    assert out.exit_code == 0, out.output
+    lines = [ln for ln in out.output.splitlines() if ln.startswith("worker ")]
+    assert [ln.split(":")[0] for ln in lines] == ["worker box nodes", "worker box",
+                                                  "worker only nodes"]
+    assert lines[0] == ("worker box nodes: 2 nodes, highest load per cpu 0.75, "
+                        "lowest free memory 700 MB")
+    out = run_cli(cfg, monkeypatch, ["system", "timeline", "--json"])
+    assert json.loads(out.output)["workers"]["box"]["nodes"]["n1"]["load"]["peak"] == 6.0
+
+
+def test_node_lines_leave_out_what_no_node_says(capsys):
+    from nightwright.agentic import cli_system as CY
+    CY._print_nodes("box", {"n1": {"cpus": None, "load": {"mean": 1, "peak": 1},
+                                   "mem_free_mb": None}})
+    assert capsys.readouterr().out.strip() == "worker box nodes: 1 nodes"

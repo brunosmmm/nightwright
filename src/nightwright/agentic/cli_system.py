@@ -41,10 +41,25 @@ def _machine_parts(machine: dict) -> list:
     return parts
 
 
+def _print_nodes(name: str, nodes: dict) -> None:
+    parts = [f"{len(nodes)} nodes"]
+    loads = [n["load"]["peak"] / n["cpus"] for n in nodes.values() if n["cpus"]]
+    if loads:
+        parts.append(f"highest load per cpu {max(loads):.2f}")
+    free = [n["mem_free_mb"] for n in nodes.values() if n["mem_free_mb"] is not None]
+    if free:
+        parts.append(f"lowest free memory {min(free)} MB")
+    _line(f"worker {name} nodes: " + ", ".join(parts))
+
+
 def _print_workers(workers: dict) -> None:
     """SPEC-0890: one line per worker box with samples in the window. SPEC-0907: with what the
-    box did while no nw job ran on it."""
+    box did while no nw job ran on it. SPEC-0964: and one per worker with Slurm node rows."""
     for name, w in workers.items():
+        if w["nodes"]:
+            _print_nodes(name, w["nodes"])
+        if not w["rows"]:
+            continue
         parts = [f"{w['rows']} samples", *_machine_parts(w["machine"])]
         if w["monitor"]["share"] is not None:
             parts.append(f"monitor {w['monitor']['share']:.4%} of one cpu")

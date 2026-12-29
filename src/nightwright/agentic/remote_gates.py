@@ -1495,6 +1495,7 @@ class _Job:
                                            write=n > self.cursor))
         elif kind == "done":
             MH.keep_rows(self.cfg, self.worker["name"], frame.get("machine"))    # SPEC-0890
+            MH.keep_node_rows(self.cfg, self.worker["name"], frame.get("slurm_nodes"))  # SPEC-0964
             out = self._done(frame, n)
         elif kind == "slot_wait" and isinstance(frame.get("reason"), str):
             # SPEC-0510: a job Slurm keeps PENDING; its reason is live on the job record

@@ -931,6 +931,7 @@ def _finish(rr: R.RemoteRunner, req, hooks, rec: dict, frame: dict):
         RJ.update(cfg, job_id, state="detached")
         return R.DETACHED
     MH.keep_rows(cfg, rr.worker["name"], frame.get("machine"))      # SPEC-0890
+    MH.keep_node_rows(cfg, rr.worker["name"], frame.get("slurm_nodes"))     # SPEC-0964
     run_dir = Path(req.run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     for name, data in (frame.get("files") or {}).items():
