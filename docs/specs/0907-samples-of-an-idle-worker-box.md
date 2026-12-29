@@ -2,7 +2,7 @@
 id: SPEC-0907
 title: "Samples of an idle worker box"
 short_title: "Sample idle worker boxes"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -287,6 +287,10 @@ pictures:
 
 - Idle samples after a worker restarts or stays without jobs — samples of a worker box between its restart, or the end of 14 days without a job, and its next job; this needs something on the box that starts without a job. (needs: this)
 - Idle samples of other Slurm nodes — samples, while no nw job runs on them, of Slurm compute nodes other than the host nw reaches over SSH. (needs: this)
+
+## Post-merge checks
+
+- AC11 — pending — IDEA-2253-20261229-9fd5 — `nw system timeline --since <update time> --json` has `workers.<name>.idle.rows` of at least 3 and `workers.<name>.monitor.share` under 0.001. Read it after a second job that started at least ten minutes after the first one ended; until then there is no data.
 
 ## Definition of done
 
