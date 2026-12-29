@@ -3355,11 +3355,11 @@ def line_page(snapshot, tmp_path, monkeypatch, answers, script, **kw):
 def test_the_line_has_a_row_and_a_sentence_per_project(header_snapshot, tmp_path, monkeypatch):
     """SPEC-0975 AC5, AC6, AC7, AC8: an untouched page; the opening sentence appears by itself."""
     solo = bare(ITEMS[:1], "writing", slot=3)                    # now is empty: the title
-    away = {"Zed": told(ITEMS[1:3], state="writing", slot=1), "My Writing": bare(ITEMS[1:3], "writing"),
-            "Plain": bare([ITEMS[3], ITEMS[1]], slot=4), "Solo": solo}
-    done = {**away, "My Writing": told(ITEMS[1:3], slot=2), "Zed": told(ITEMS[1:3], state="writing", slot=1)}
-    more = {**done, "Zed": told(ITEMS[1:3], slot=1), "Solo": bare(ITEMS[1:3], slot=3)}   # a second item
-    w = lined({**away, "Zed": told(ITEMS[1:3], slot=1)})
+    away = {"Zed": told(ITEMS[1:3], state="writing", slot=0), "My Writing": bare(ITEMS[1:3], "writing", slot=1),
+            "Plain": bare([ITEMS[3], ITEMS[1]], slot=2), "Solo": solo}
+    done = {**away, "My Writing": told(ITEMS[1:3], slot=1), "Zed": told(ITEMS[1:3], state="writing", slot=0)}
+    more = {**done, "Zed": told(ITEMS[1:3], slot=0), "Solo": bare(ITEMS[1:3], slot=3)}   # a second item
+    w = lined({**away, "Zed": told(ITEMS[1:3], slot=0)})
     got = line_page(header_snapshot, tmp_path, monkeypatch, [lined(away), w, w, w, lined(done), lined(more)],
                     """out.shown = shown("#h-away");
                        out.order = $("#h-away").compareDocumentPosition($("#h-strip")) & 4;
@@ -3453,6 +3453,7 @@ setTimeout(function () {
     wide: d.scrollWidth - window.innerWidth, inner: main.scrollHeight - main.clientHeight,
     across: main.scrollWidth - main.clientWidth, box: rows.getBoundingClientRect().height,
     scrolls: rows.scrollHeight > rows.clientHeight, height: window.innerHeight,
+    below: rows.lastElementChild.getBoundingClientRect().bottom - rows.getBoundingClientRect().bottom,
     buttons: Array.from(line.querySelectorAll("button"), function (b) { return b.getBoundingClientRect().height; }) });
   var out = document.body.appendChild(document.createElement("pre"));    /* after measuring */
   out.id = "layout";
@@ -3464,8 +3465,8 @@ setTimeout(function () {
 
 @pytest.mark.parametrize("width,height", [(1280, 680), (1440, 900), (1920, 1080), (390, 844)])
 def test_the_line_adds_no_scroll_and_fits_a_phone(header_snapshot, tmp_path, width, height):
-    """SPEC-0975 AC10: eight projects, over crowded home pages."""
-    away = {f"Project-{n}-with-a-long-name": told(ITEMS, slot=n + 1) for n in range(8)}
+    """SPEC-0975 AC10, SPEC-0978 AC3, AC4: eight projects, over crowded home pages."""
+    away = {f"Project-{n}-with-a-long-name": told(ITEMS, slot=n) for n in range(8)}
     for n, needs, queued in ((0, 0, 0), (4, 2, 15), (12, 3, 15)):
         snap = crowded(header_snapshot, n, needs, queued)
         stub = page(snap, AWAY_MEASURE, story=("#/", [lined(away)], 100, 200))
@@ -3485,6 +3486,8 @@ def test_the_line_adds_no_scroll_and_fits_a_phone(header_snapshot, tmp_path, wid
             assert got["box"] <= min(144, got["height"] * 0.2) + 0.5 and got["scrolls"], (n, got)
         else:
             assert min(got["buttons"]) >= 43.5, (n, got)
+            assert got["box"] > min(144, got["height"] * 0.2) and not got["scrolls"], (n, got)
+            assert got["below"] <= 0.5, (n, got)
 
 
 def test_the_home_page_is_redrawn_when_the_line_comes_and_goes(header_snapshot, tmp_path, monkeypatch):
@@ -3498,6 +3501,46 @@ def test_the_home_page_is_redrawn_when_the_line_comes_and_goes(header_snapshot, 
                        $("#h-away .aw-hide").click(); await sleep(500); out.after = [shown("#h-away"), dock()];""")
     assert [got[k][0] for k in ("before", "line", "after")] == [False, True, False], got
     assert got["line"][1] != got["before"][1] and got["after"][1] == got["before"][1] and got["tall"] <= 0, got
+
+
+def test_each_line_name_has_its_projects_color(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0978 AC1: the server sends a story slot 0-7, and `project_slots` holds slot + 1."""
+    names = [f"P{n}" for n in range(8)]
+    snap = crowded(header_snapshot, 8, 0, 8)
+    snap["project_slots"] = {name: n + 1 for n, name in enumerate(names)}
+    for rows in (snap["active"], snap["backlog"]["rows"], snap["delivered"]):
+        for n, row in enumerate(rows):
+            row.update(project=names[n], identity={"project": names[n], "kind": "work",
+                                                   "idea_id": f"IDEA-{n}", "spec_id": f"SPEC-{n:04d}"})
+    away = {name: told(ITEMS, slot=n) for n, name in enumerate(names)}
+    got = line_page(snap, tmp_path, monkeypatch, [lined(away)],
+                    """await sleep(1500);
+                       var paint = function (n) { return getComputedStyle(n).backgroundColor; };
+                       out.line = all("#h-away .aw-pj").map(function (n) {
+                         return [n.textContent, n.className, paint(n)]; });
+                       out.tags = all(".pj").filter(function (n) { return !n.closest("#h-away"); }).map(function (n) {
+                         return [n.textContent, n.className, paint(n)]; });""", size=(1920, 1080))
+    tags = {name: (classes.split(), color) for name, classes, color in got["tags"]}
+    assert [row[0] for row in got["line"]] == names and set(names) <= set(tags), got
+    for n, (name, classes, color) in enumerate(got["line"]):
+        assert classes == f"aw-pj pj-s{n + 1}" and f"pj-s{n + 1}" in tags[name][0], (name, got)
+        assert color != "rgba(0, 0, 0, 0)" and color == tags[name][1], (name, got)
+    assert len({color for _, _, color in got["line"]}) == 8, got
+
+
+def test_a_line_name_without_a_slot_is_grey(header_snapshot, tmp_path, monkeypatch):
+    """SPEC-0978 AC2: `slot` absent, and `slot` null."""
+    absent = told(ITEMS)
+    del absent["slot"]
+    got = line_page(header_snapshot, tmp_path, monkeypatch,
+                    [lined({"Absent": absent, "Null": told(ITEMS, slot=None)})],
+                    """var probe = document.body.appendChild(document.createElement("i"));
+                       probe.style.background = "var(--grey)";
+                       out.grey = getComputedStyle(probe).backgroundColor;
+                       out.line = all("#h-away .aw-pj").map(function (n) {
+                         return [n.textContent, n.className, getComputedStyle(n).backgroundColor]; });""")
+    assert got["grey"] != "rgba(0, 0, 0, 0)", got
+    assert got["line"] == [[name, "aw-pj pj-none", got["grey"]] for name in ("Absent", "Null")], got
 
 
 def test_the_line_is_not_polled_while_another_page_is_on_show(header_snapshot, tmp_path, monkeypatch):

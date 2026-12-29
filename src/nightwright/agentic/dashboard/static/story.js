@@ -224,8 +224,9 @@ function createStory(h) {
   function lineRow(row) {
     var line = el("p", "aw-say", row.say);
     line.setAttribute("title", row.say);
+    var color = typeof row.slot === "number" ? "pj-s" + (row.slot + 1) : "pj-none";   /* slots are 0-7, .pj-sN 1-8 */
     return add(el("div", "aw"), [
-      el("span", "aw-pj pj-s" + row.slot, row.name), el("span", "aw-c", counted(row.count, "item")), line,
+      el("span", "aw-pj " + color, row.name), el("span", "aw-c", counted(row.count, "item")), line,
       button("aw-read", "away:read:" + row.name, "Read", function () {
         h.navigate("#/story/" + encodeURIComponent(row.name));
       })]);

@@ -2,7 +2,7 @@
 id: SPEC-0978
 title: "While you were away rows: the right project colors, and all rows on a phone"
 short_title: "Away line: name colors and phone rows"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -80,15 +80,15 @@ pushes the rest of the page down.
 
 ## Acceptance criteria
 
-- [ ] For every served slot from 0 to 7, the name in the away row has the class
+- [x] For every served slot from 0 to 7, the name in the away row has the class
       `pj-s<slot + 1>`, and its background color is visible and equals the background color of the
       same project's tag elsewhere on the home page. This includes the project in slot 0.
-- [ ] A row whose project has no slot shows its name on the grey background of a tag without a
+- [x] A row whose project has no slot shows its name on the grey background of a tag without a
       slot.
-- [ ] On a phone width with eight projects the rows box is not height-capped: all eight rows lie
+- [x] On a phone width with eight projects the rows box is not height-capped: all eight rows lie
       inside it, it has no inner scroll, the page has no horizontal scroll, and Read and Hide stay
       at least 44 px high.
-- [ ] On the desktop sizes the rows box is still at most `min(9rem, 20dvh)` high and scrolls
+- [x] On the desktop sizes the rows box is still at most `min(9rem, 20dvh)` high and scrolls
       inside itself, and the line adds no page scroll.
 
 ## Test plan
@@ -116,17 +116,33 @@ pushes the rest of the page down.
 - **Regression guard:** the other away line tests in the same file stay unchanged and pass, and
   the project's gates pass.
 
+### Test record (2026-12-29)
+
+On a worker (`nw gate test`, GATEJOB-5757):
+`uv run pytest -q -rs tests/test_dashboard_layout.py tests/test_dashboard_assets.py` passed, with a
+check that nothing was skipped. `python3 tools/test_tiers.py --check` exits 0 here. The affected
+tests were left to gating.
+
+All in `tests/test_dashboard_layout.py`:
+
+- AC1: `tests/test_dashboard_layout.py::test_each_line_name_has_its_projects_color` (also
+  `::test_the_line_has_a_row_and_a_sentence_per_project` for slot 0)
+- AC2: `tests/test_dashboard_layout.py::test_a_line_name_without_a_slot_is_grey`
+- AC3: `tests/test_dashboard_layout.py::test_the_line_adds_no_scroll_and_fits_a_phone[390-844]`
+- AC4: `tests/test_dashboard_layout.py::test_the_line_adds_no_scroll_and_fits_a_phone` (the three
+  desktop sizes)
+
 ## Split remainders
 
 None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named test files pass and the project's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named test files pass and the project's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status and date).
 
 ## Open questions
 
