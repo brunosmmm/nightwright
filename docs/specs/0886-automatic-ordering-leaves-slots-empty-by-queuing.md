@@ -2,9 +2,10 @@
 id: SPEC-0886
 title: "Automatic ordering does not leave slots empty for shared files alone"
 short_title: "No empty slots for shared files"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 source_idea: IDEA-2231
 parent: SPEC-0651
