@@ -247,6 +247,10 @@ Run: `tests/test_dashboard_work_suggestions.py`, `tests/test_queue_suggest.py`, 
 `tests/test_dashboard_layout.py` on a worker (pass), `python3 tools/test_tiers.py --check`. The
 affected tests are left to gating. No manual verification.
 
+After the first gate run, on a worker (all pass): the three failed tests, the files above, and the
+other dashboard, main-state, forecast and identity test files that count loads, forbid processes or
+writes, or read `app.css`.
+
 - AC1: `tests/test_dashboard_work_suggestions.py::test_section_lists_fields_and_identity_and_writes_nothing`,
   `::test_a_project_rejected_by_shown_is_dropped_before_ranking`,
   `tests/test_queue_suggest_integration.py` (clean-up command).
@@ -284,6 +288,12 @@ affected tests are left to gating. No manual verification.
 - After the user config changes, a computation reads its `agentic` settings again.
 - A wrong or expired confirm token is a 409, as on the roadmap route.
 - The order trigger's words changed in the existing page-logic tests.
+- `test_one_snapshot_loads_the_org_ideas_once` and `test_one_org_load_and_no_subprocess` replace
+  `work_suggestions._start` with a no-op, and wait for any thread an earlier test left running.
+  They measure the cost of the build itself; the background thread loads the ideas once more and
+  reads git, by design. Their assertions are unchanged.
+- The page's styles for the rows stand before the ideas-page block of `app.css`, which must stay
+  the file's ideas-only tail.
 
 ## Rollout / migration
 
