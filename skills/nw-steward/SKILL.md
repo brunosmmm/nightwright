@@ -46,10 +46,7 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    `--from steward:<Project>` on every `nw mailbox send`. Never prefix a command with
    `NW_MAILBOX_ADDR=…`: Claude Code does not strip it when matching allow rules, so the
    command falls through to the auto-mode classifier (SPEC-0320).
-2. **Catch up:** `nw mailbox list --to steward:<Project> --unanswered` and answer each (step 4).
-   Run `nw escalations list --unapplied` and carry out the ones that name you (see *Answered
-   escalations*). `nw campaign list --project <Project>` shows the project's campaigns.
-3. **Arm the Monitor** on `nw mailbox follow --to steward:<Project>` with the longest timeout
+2. **Arm the Monitor** on `nw mailbox follow --to steward:<Project>` with the longest timeout
    and a description like "mailbox steward:<Project>". Each stdout line is one
    `nw.message.v1` message and wakes you. The follower holds the reader lock for that
    address, so there is one steward per project. Re-arm on expiry (the cursor resumes).
@@ -63,6 +60,17 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    the Monitor at once**, with the same command. If `skills_changed` has `nw-steward`,
    re-invoke `/nw-steward` (re-read it); if it has `nw-orient`, re-read `/nw-orient` first.
    No report to the human.
+3. **Catch up:** `nw mailbox list --to steward:<Project> --unanswered` and answer each (step 4).
+   Run `nw escalations list --unapplied` and carry out the ones that name you (see *Answered
+   escalations*). `nw campaign list --project <Project>` shows the project's campaigns.
+   Catch up only after the Monitor is armed: the follow registers the session as
+   `steward:<Project>`, so the list also has the records you asked about another project
+   (SPEC-0863). A steward that is not Claude Code is not registered: prefix that read,
+   `NW_MAILBOX_ADDR=steward:<Project> nw escalations list --unapplied`.
+   **Queue events (SPEC-0863):** to watch your project's queue events, run
+   `nw queue events --follow --text` in a second Monitor (no reader name, cursor or lock); add
+   `--campaign <id>` for work you asked of another project. Do not poll
+   `nw queue events --since`.
 4. **Per question** (`kind` question, usually with a `campaign`): read
    `nw campaign show <id>`, `nw campaign log <id> --tail 30`, the spec, and — read-only —
    the code in the campaign's worktree. Decide what the project needs and reply:

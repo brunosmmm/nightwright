@@ -510,7 +510,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0863](./specs/0863-nw-queue-events-cannot-show-one-project-only.md) | nw queue events is scoped to the session's project | feature | accepted | — | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
 
 ## Done
@@ -1293,6 +1292,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0860](./specs/0860-main-status-says-checking-now-when-nothing-is.md) | Main status says 'checking now' only while a check really runs, and the strip counts it | feature | done | — | 2026-12-28 |
 | [SPEC-0861](./specs/0861-hide-nw-s-own-work-and-code-notices-unless-the.md) | Hide nw's own work and code notices unless the user develops nw | feature | done (pending post-merge: AC13) | — | 2026-12-28 |
 | [SPEC-0862](./specs/0862-machines-are-shown-by-name-never-as-laptop-or.md) | Machines are shown by name, never as laptop or local | feature | done | — | 2026-12-28 |
+| [SPEC-0863](./specs/0863-nw-queue-events-cannot-show-one-project-only.md) | nw queue events is scoped to the session's project | feature | done | — | 2026-12-28 |
 | [SPEC-0864](./specs/0864-listings-keep-generated-ideas-apart-and.md) | Listings keep generated ideas apart, and RESEARCHED ideas are not Open | feature | done | — | 2026-12-28 |
 | [SPEC-0868](./specs/0868-dashboard-tests-fail-with-304-when-a-refresh.md) | Dashboard server tests wait for a due refresh, so a slow build no longer fails them with 304 | feature | done | — | 2026-12-28 |
 

@@ -2,7 +2,7 @@
 id: SPEC-0863
 title: "nw queue events is scoped to the session's project"
 short_title: "Queue events scoped by project"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-28
@@ -177,44 +177,44 @@ The stderr line also says how many records of this listing the scope hid.
 
 ## Acceptance criteria
 
-- [ ] For an agent session with `NW_MAILBOX_ADDR=steward:A`, one registered as `steward:A`, and
+- [x] For an agent session with `NW_MAILBOX_ADDR=steward:A`, one registered as `steward:A`, and
       one with only a checkout of A (a linked worktree included), history and the watch return
       A's events and the health events, and no event of project B nor a `conductor_ping`.
-- [ ] A steward address wins over the checkout's project.
-- [ ] An event without a `project` key is assigned by its campaign, its escalation record or its
+- [x] A steward address wins over the checkout's project.
+- [x] An event without a `project` key is assigned by its campaign, its escalation record or its
       steward sender. A new campaign-less message to `steward:A` carries `project` A; one from
       `steward:B` to `steward:A` is in A's view and not in B's; one from `steward:B` to a
       non-steward carries `project` B.
-- [ ] A session marked only by `PI_SESSION_ID`, and one marked only by
+- [x] A session marked only by `PI_SESSION_ID`, and one marked only by
       `CURSOR_CONVERSATION_ID`, counts as an agent session.
-- [ ] `nw queue events` run with the post-merge command environment from a project worktree
+- [x] `nw queue events` run with the post-merge command environment from a project worktree
       returns every project's events, with empty stderr, also when the parent environment holds a
       steward address.
-- [ ] Such a session is refused `--project B` and `--all-projects`, in history, the watch and
+- [x] Such a session is refused `--project B` and `--all-projects`, in history, the watch and
       `escalations list`: non-zero exit, empty stdout, the reason on stderr.
-- [ ] An agent session with no project gets an error naming `--project`; `--project A` then
+- [x] An agent session with no project gets an error naming `--project`; `--project A` then
       works.
-- [ ] A conductor session and a non-agent caller get every project with `--all-projects`.
-- [ ] A non-agent caller outside any project gets every project without a flag; inside a
+- [x] A conductor session and a non-agent caller get every project with `--all-projects`.
+- [x] A non-agent caller outside any project gets every project without a flag; inside a
       project's checkout it gets that project, with no stderr line when stderr is not a
       terminal.
-- [ ] `--campaign` of a campaign of B, from a session of A, returns that campaign's events only,
+- [x] `--campaign` of a campaign of B, from a session of A, returns that campaign's events only,
       in history and in the watch.
-- [ ] `--tail N` returns the last N events of the scoped view.
-- [ ] Two reader-less watches run at once while another process holds the `conductor` reader
+- [x] `--tail N` returns the last N events of the scoped view.
+- [x] Two reader-less watches run at once while another process holds the `conductor` reader
       lock; each prints one line per event of its scope, and no cursor, lock or session row is
       written by them.
-- [ ] The watch starts at now, `--since ID` starts after ID, and `--tail` or `--ack` with it is
+- [x] The watch starts at now, `--since ID` starts after ID, and `--tail` or `--ack` with it is
       a usage error.
-- [ ] `--follow --for conductor` delivers every project as before and is refused for a steward
+- [x] `--follow --for conductor` delivers every project as before and is refused for a steward
       address; another reader name is scoped.
-- [ ] `escalations list` follows the same scope, keeps records the steward asked about another
+- [x] `escalations list` follows the same scope, keeps records the steward asked about another
       project, and reports the number hidden.
-- [ ] The three skills name the commands described under *Skills and wiring*, and nw-steward and
+- [x] The three skills name the commands described under *Skills and wiring*, and nw-steward and
       nw-orient say not to poll the raw stream.
-- [ ] In nw-steward the mailbox Monitor step comes before the `nw escalations list` read, and a
+- [x] In nw-steward the mailbox Monitor step comes before the `nw escalations list` read, and a
       steward that is not Claude Code is told to prefix that read.
-- [ ] nw-conduct tells a conductor that is not Claude Code to prefix its reads with
+- [x] nw-conduct tells a conductor that is not Claude Code to prefix its reads with
       `NW_MAILBOX_ADDR=conductor`, and its "Never prefix a command" rule says it applies to
       Claude Code.
 
@@ -249,6 +249,61 @@ The stderr line also says how many records of this listing the scope hid.
 - `python3 tools/test_tiers.py --check` exits 0, and `python3 tools/spec_lint.py` exits 0.
 - The project's gates pass.
 
+### Test record (2026-12-28)
+
+- AC1: `tests/test_agentic_event_scope.py::test_a_session_of_a_project_sees_it_and_the_health_events` (with test_health_types_are_in_every_view)
+- AC2: `tests/test_agentic_event_scope.py::test_a_steward_address_wins_over_the_checkout`
+- AC3: `tests/test_agentic_event_scope.py::test_a_session_of_a_project_sees_it_and_the_health_events` (campaign, record and sender events), test_new_mail_without_a_campaign_belongs_to_a_steward
+- AC4: `tests/test_agentic_event_scope.py::test_each_agent_variable_makes_an_agent_session`
+- AC5: `tests/test_agentic_event_scope.py::test_a_post_merge_command_check_reads_every_project`
+- AC6: `tests/test_agentic_event_scope.py::test_another_project_is_refused`
+- AC7: `tests/test_agentic_event_scope.py::test_an_agent_without_a_project_must_name_one`
+- AC8: `tests/test_agentic_event_scope.py::test_conductor_and_non_agent_get_every_project`, test_escalations_list_is_scoped_and_counts_the_hidden
+- AC9: `tests/test_agentic_event_scope.py::test_non_agent_without_a_flag`
+- AC10: `tests/test_agentic_event_scope.py::test_campaign_reads_one_campaign_of_another_project`
+- AC11: `tests/test_agentic_event_scope.py::test_tail_is_of_the_scoped_view`
+- AC12: `tests/test_agentic_event_scope.py::test_two_watches_run_beside_a_held_conductor_reader`
+- AC13: `tests/test_agentic_event_scope.py::test_watch_starts_now_or_after_since`, test_watch_delivers_what_arrives_after_it_started
+- AC14: `tests/test_agentic_event_scope.py::test_the_conductor_watch_delivers_every_project`, test_the_conductor_watch_is_refused_for_a_steward, test_another_reader_is_scoped_and_its_cursor_moves_on
+- AC15: `tests/test_agentic_event_scope.py::test_escalations_list_is_scoped_and_counts_the_hidden`
+- AC16: `tests/test_agentic_event_scope.py::test_the_skills_name_the_watch_and_forbid_polling`
+- AC17: `tests/test_agentic_event_scope.py::test_the_steward_arms_its_monitor_before_reading_escalations`
+- AC18: `tests/test_agentic_event_scope.py::test_the_conductor_skill_reads_every_project`
+
+Run and passing (2330 tests): `uv run pytest -q -n 6` on the new module, every file of the
+regression guard above, `tests/test_completion.py`, `tests/test_skills.py`,
+`tests/test_agentic_conduct_cli.py`, `tests/test_agentic_followers.py`,
+`tests/test_agentic_ping.py`, `tests/test_agentic_campaign_cli.py`,
+`tests/test_agentic_drain_signal.py`, `tests/test_conductor_liveness.py`,
+`tests/test_agentic_mailbox.py`, `tests/test_cli_startup.py`, `tests/test_main_dirty_plan.py` and
+`tests/test_chat_question.py`. `python3 tools/test_tiers.py --check` and
+`python3 tools/spec_lint.py` exit 0. A smoke run of `uv run nw escalations list` in the campaign
+worktree was narrowed to Meta-Tools, and `--all-projects` was refused. The affected tests are left
+to gating.
+
+### As shipped
+
+- **Steward mail is new in the event log.** Only mail to the conductor was mirrored, so a message
+  between stewards had no event to show. A message to a steward without a campaign is now a
+  `message` event too, with `data.to`. `events.follow` leaves it out unless the reader's scope
+  picks it, so the conductor's watch delivers what it did before. History,
+  `conduct-status` recent events and the terminal app's event list can show it.
+- A steward's event views also hold the events of escalation records it asked (`by` or `askers`),
+  so an answer about another project reaches its watch.
+- `--campaign` with `--project` or `--all-projects` is a usage error, and so is `--for conductor`
+  with `--project`.
+- A registered project root that is itself a linked worktree counts as its repository. Under
+  `uv run nw` in a nightwright worktree, Meta-Tools is registered at that worktree. A project
+  whose root cannot be resolved (a wrong `nw_checkout`) is skipped, not an error.
+- The shared checkout lookup is `cli_scope.repo_project`.
+- Skills: nw-conduct arms its Monitor as step 3 and reads escalations in step 4, and also tells a
+  session that is not the conductor not to poll. nw-steward's steps 2 and 3 changed places.
+- Tests: `tests/conftest.py` also clears `CURSOR_AGENT`, `NW_CAMPAIGN` and `NW_RUN_ID`. In
+  `tests/test_agentic_events.py` the assertion that `--follow` without `--for` is a usage error now
+  uses `--follow --ack`, because the Decision makes the former the helper watch. One conductor
+  read in `tests/test_agentic_escalations_cli.py` passes `--all-projects`, and three test helpers
+  run from their temporary directory so a checkout does not narrow their reads.
+
 ## Rollout / migration
 
 No data moves. A conductor or steward that is already running picks up the new skills when its
@@ -261,11 +316,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass; the project's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass; the project's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

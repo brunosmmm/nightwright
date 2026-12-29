@@ -612,7 +612,8 @@ def test_cli_events_history_and_conduct_status(tmp_path, monkeypatch):
     assert st["schema"] == "nw.conduct.status.v1"
     assert st["counts"]["parked"] == 1
     assert st["parked"][0]["park"]["reason"] == "cost_cap"
-    r = CliRunner().invoke(cli, ["queue", "events", "--follow"])
+    # SPEC-0863: without --for, --follow is the helper watch, which has no cursor to ack
+    r = CliRunner().invoke(cli, ["queue", "events", "--follow", "--ack", "1"])
     assert r.exit_code != 0 and "--for" in r.output
 
 

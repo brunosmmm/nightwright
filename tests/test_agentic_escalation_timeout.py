@@ -326,6 +326,8 @@ def test_brief_rows_carry_topic_due_and_auto_applied(tmp_path, monkeypatch):
 
 def run(cfg, monkeypatch, *args):
     monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    # SPEC-0863: from a checkout the list is that project's; read from outside every one
+    monkeypatch.chdir(cfg["specs_dir"])
     return CliRunner().invoke(cli, list(args))
 
 

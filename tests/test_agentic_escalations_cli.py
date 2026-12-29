@@ -15,6 +15,8 @@ pytestmark = pytest.mark.fast
 
 def run(cfg, monkeypatch, *args):
     monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    # SPEC-0863: from a checkout the list is that project's; read from outside every one
+    monkeypatch.chdir(cfg["specs_dir"])
     return CliRunner().invoke(cli, list(args))
 
 
@@ -499,7 +501,8 @@ def test_a_parked_campaign_answer_is_shown_listed_and_applied(tmp_path, monkeypa
     assert ESC.read(cfg, "ESC-0001")["apply"]["applied_by"] == "conductor"
     out = _ok(cfg, monkeypatch, "escalations", "show", "ESC-0001")
     assert "applied by conductor at " in out and "not yet applied" not in out
-    assert "ESC-0001" not in _ok(cfg, monkeypatch, "escalations", "list", "--unapplied")
+    assert "ESC-0001" not in _ok(cfg, monkeypatch, "escalations", "list", "--unapplied",
+                                 "--all-projects")              # SPEC-0863: the conductor
 
 
 def test_the_carrier_completer_offers_no_human(tmp_path, monkeypatch):

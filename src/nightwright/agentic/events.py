@@ -618,6 +618,13 @@ def count_since(cfg, after_id=0) -> int:
         return sum(1 for row in _index_rows(path, f, after_id) if row[2] > after_id)
 
 
+def steward_mail(ev: dict) -> bool:
+    """A mirrored message addressed to a steward (SPEC-0863). It is not the conductor's, so
+    `follow` leaves it out unless the reader's scope picks it."""
+    return ev.get("type") == "message" and \
+        str((ev.get("data") or {}).get("to") or "").startswith("steward:")
+
+
 def read_since(cfg, after_id=0, *, types=None, last=None) -> list[dict]:
     """The events after `after_id`, oldest first; only those of `types` when given. `last` keeps
     the newest `last` of them and (without `types`) reads no older ones."""
@@ -2096,11 +2103,12 @@ def _sleep_while_parent(seconds, parent_pid) -> bool:
 
 def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_events=None,
            stop=None, from_start=False, code_root=CW.AUTO, code_check_s=None, quiet=False,
-           now=None, ack=None, uncommitted=False, replay_s=0) -> int:
+           now=None, ack=None, uncommitted=False, replay_s=0, accept=None) -> int:
     """Stream events after the reader's cursor forever: sync, print, advance cursor, sleep.
     Holds the reader lock for its lifetime. Returns the number of lines printed. When nightwright's
     code changes (SPEC-0231) it prints one `code_changed` line and returns; `code_root=None`
-    turns that watch off.
+    turns that watch off. `accept` (SPEC-0863) picks the events of the reader's scope; the
+    cursor moves past the others. Without it: every event but `steward_mail`.
 
     Quiet mode (SPEC-0300; off unless `quiet=True`: `nw queue events --follow` resolves it from
     `agentic.conductor.quiet` for the reader, see `quiet.enabled_for`): events `quiet.classify` holds go into the reader's pending digest instead of
@@ -2172,6 +2180,11 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
                 digest.retry_save()
             last_wake = None
             for ev in read_since(cfg, after, types=types):
+                if not (accept(ev) if accept is not None else not steward_mail(ev)):
+                    # like a hold: never past a wake that is not acked yet
+                    if not (uncommitted and printed_through and ev["id"] > printed_through):
+                        cursor_set(cfg, reader, ev["id"])
+                    continue
                 if quiet and QT.classify(cfg, ev, ctx) == "hold":
                     if ctx.digest.add(ev, ctx):
                         # recorded before the save: a crash in between re-reads the event and
@@ -2257,3 +2270,45 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
                 return printed
             if _sleep_while_parent(poll, parent_pid):
                 return printed
+
+
+def watch(cfg, accept, *, since=None, from_start=False, as_json=True, poll_s=None, types=None,
+          out=None, max_events=None, stop=None, code_root=CW.AUTO, code_check_s=None) -> int:
+    """SPEC-0863: stream the events `accept` picks, from now, after `since` or from the start.
+    Unlike `follow` it has no reader: no cursor, lock, quiet digest or session registration, so
+    any number run beside each other. Returns the number of lines printed; ends after the
+    `code_changed` line, when the parent process goes, when `stop` asks or at `max_events`."""
+    out = out or sys.stdout
+    poll = float(poll_s if poll_s is not None else settings(cfg)["poll_s"])
+    watcher = CW.Watcher(CW.code_checkout() if code_root is CW.AUTO else code_root,
+                         settings(cfg)["code_check_s"] if code_check_s is None else code_check_s)
+    parent_pid = os.getppid()
+    _sync_or_wait(cfg)
+    after = since if since is not None else 0 if from_start else _last_id(events_path(cfg))
+    namer = None if as_json else WN.Cached(cfg)
+    printed = 0
+    while True:
+        if _parent_gone(parent_pid):
+            return printed
+        _sync_or_wait(cfg)
+        if namer is not None:
+            namer.clear()
+        for ev in read_since(cfg, after, types=types):
+            after = ev["id"]
+            if not accept(ev):
+                continue
+            out.write((json.dumps(ev, ensure_ascii=False) if as_json else summary_line(ev, namer))
+                      + "\n")
+            out.flush()
+            printed += 1
+            if max_events and printed >= max_events:
+                return printed
+        change = watcher.poll(time.monotonic())
+        if change:
+            out.write(code_changed_line(None, change, as_json=as_json))
+            out.flush()
+            return printed
+        if stop is not None and stop():
+            return printed
+        if _sleep_while_parent(poll, parent_pid):
+            return printed

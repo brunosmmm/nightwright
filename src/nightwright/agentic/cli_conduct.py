@@ -3,13 +3,17 @@ alert stream and its one-call situation report. Kept apart from `cli_queue.py` s
 own commands and these can change independently."""
 from __future__ import annotations
 
+import os
+
 import click
 from rich.table import Table
 
+from .. import completion as C
 from .. import render as R
 from .. import worknames as WN
 from ..console import console
 from ..report import _dump_json
+from . import cli_scope as CS
 from . import events as E
 from . import queue as Q
 from . import quiet as QT
@@ -99,6 +103,37 @@ def _herdr_watch_status(cfg) -> dict | None:
         return None
 
 
+def _scope(cfg, project, all_projects) -> CS.Scope:
+    """SPEC-0863: the caller's scope; a refusal prints nothing on stdout."""
+    try:
+        return CS.resolve(cfg, project=project, all_projects=all_projects)
+    except ValueError as e:
+        raise click.ClickException(str(e))
+
+
+def _follow_scope(cfg, reader, project, all_projects):
+    """SPEC-0863: `(accept, scope)` of `--follow --for READER`. Both are None for the conductor's
+    watch, which is itself the request for every project."""
+    if reader != "conductor":
+        scope = _scope(cfg, project, all_projects)
+        return CS.View(cfg, scope), scope
+    if project is not None:
+        raise click.UsageError("--for conductor delivers every project; drop --project")
+    if not CS.every_scope(os.environ):
+        address = CS.session_address(cfg, os.environ)
+        if address and address.startswith("steward:"):
+            raise click.ClickException(
+                f"this session is {address}: --for conductor is the conductor's watch. "
+                "`nw queue events --follow` (no --for) watches your project.")
+    return None, None
+
+
+def _note(scope) -> None:
+    line = scope.narrowed_note() if scope is not None else None
+    if line:
+        click.echo(line, err=True)
+
+
 def attach(queue_group):
     """Register `events` and `conduct-status` on the `queue` group."""
 
@@ -110,7 +145,11 @@ def attach(queue_group):
     @click.option("--since", type=int, default=None, help="events after this id")
     @click.option("--type", "types", multiple=True, help="only these event types (repeatable)")
     @click.option("--campaign", "campaign", default=None,
-                  help="only this campaign's events (history mode)")
+                  help="only this campaign's events, whatever its project (not with --for)")
+    @click.option("--project", default=None, shell_complete=C.complete_project,
+                  help="only this project's events and health events (default: the session's)")
+    @click.option("--all-projects", is_flag=True,
+                  help="every project (the conductor, or a caller that is not an agent)")
     @click.option("--tail", type=int, default=None, help="last N events (history mode)")
     @click.option("--text", "as_text", is_flag=True, help="one-line summaries instead of JSON")
     @click.option("--from-start", is_flag=True,
@@ -126,12 +165,16 @@ def attach(queue_group):
                        "stream. Without --follow, commit and exit, including while a follower "
                        "holds the reader lock (SPEC-0444, SPEC-0481)")
     @click.pass_obj
-    def queue_events(cfg, do_follow, reader, since, types, campaign, tail, as_text, from_start,
-                     poll_s, no_code_watch, show_all, ack):
+    def queue_events(cfg, do_follow, reader, since, types, campaign, project, all_projects, tail,
+                     as_text, from_start, poll_s, no_code_watch, show_all, ack):
         """The queue's alert stream: parks, merges, failed runs, watchdog signals, mail.
+
+        A session sees its project's events and the health events; --all-projects is for the
+        conductor and for a caller that is not an agent (SPEC-0863).
 
         \b
         nw queue events --tail 20                       recent history
+        nw queue events --follow --text                 watch this project (no reader, no cursor)
         nw queue events --follow --for conductor        stays up across wakes (SPEC-0481)
         nw queue events --ack ID --for conductor        commit while that follower is running
         """
@@ -144,9 +187,34 @@ def attach(queue_group):
                 raise click.ClickException(str(e))
             _dump_json({"schema": "nw.events.ack.v1", "reader": reader, "after": after})
             return
+        if project is not None and all_projects:
+            raise click.UsageError("--project and --all-projects are exclusive")
+        if campaign and (project is not None or all_projects):
+            raise click.UsageError("--campaign reads one campaign whatever its project: drop "
+                                   "--project / --all-projects")
+
+        def only_campaign(ev):
+            return ev.get("campaign") == campaign
+
+        if do_follow and not reader:                    # SPEC-0863: the helper watch
+            if tail is not None or ack is not None:
+                raise click.UsageError("--follow without --for has no cursor: --tail and --ack "
+                                       "do not apply")
+            scope = None if campaign else _scope(cfg, project, all_projects)
+            _note(scope)
+            try:
+                E.watch(cfg, only_campaign if campaign else CS.View(cfg, scope), since=since,
+                        from_start=from_start, as_json=not as_text, poll_s=poll_s,
+                        types=list(types) or None,
+                        **({"code_root": None} if no_code_watch else {}))
+            except (KeyboardInterrupt, BrokenPipeError):
+                pass
+            return
         if do_follow:
-            if not reader:
-                raise click.UsageError("--follow needs --for READER (e.g. conductor)")
+            if campaign:
+                raise click.UsageError("--campaign does not apply to --follow --for READER")
+            accept, scope = _follow_scope(cfg, reader, project, all_projects)
+            _note(scope)
             sup = _herdr_supervisor(cfg) if reader == "conductor" else None
             conductor = reader == "conductor"
             try:
@@ -155,7 +223,8 @@ def attach(queue_group):
                          **({"code_root": None} if no_code_watch else {}),
                          **({"stop": sup.as_stop_hook()} if sup is not None else {}),
                          quiet=QT.enabled_for(cfg, reader) and not show_all,
-                         ack=ack, uncommitted=conductor, replay_s=5 if conductor else 0)
+                         ack=ack, uncommitted=conductor, replay_s=5 if conductor else 0,
+                         accept=accept)
             except ValueError as e:
                 raise click.ClickException(str(e))
             except (KeyboardInterrupt, BrokenPipeError):
@@ -164,14 +233,17 @@ def attach(queue_group):
                 if sup is not None:
                     sup.stop()
             return
+        scope = None if campaign else _scope(cfg, project, all_projects)
+        keep = only_campaign if campaign else CS.View(cfg, scope) if scope.project else None
         try:
             E.sync(cfg)
         except E.EventsLocked as e:                 # SPEC-0695
             raise click.ClickException(str(e))
         evs = E.read_since(cfg, since or 0, types=list(types) or None,
-                           last=None if campaign else tail)
-        if campaign:
-            evs = [e for e in evs if e.get("campaign") == campaign]
+                           last=None if keep else tail)
+        if keep:                                    # filtered before --tail
+            evs = [e for e in evs if keep(e)]
+        _note(scope)
         if tail:
             evs = evs[-tail:]
         if as_text:

@@ -15,11 +15,11 @@ import os
 import re
 import shlex
 import signal
-import subprocess
 import sys
 from pathlib import Path
 
 from . import chat_question as CQ
+from .cli_scope import repo_project as _project
 from .git_guard import _is_conductor
 
 TIMER_S = 0.8
@@ -63,28 +63,6 @@ def _transcript_text(path) -> str:
         if isinstance(content, str) and content.strip():
             return content
     return ""
-
-
-def _project(cwd):
-    """`(cfg, name)` of the registered project `cwd` belongs to, else None. A linked worktree
-    counts as its repository's main working tree."""
-    if not cwd or not isinstance(cwd, str):
-        return None
-    r = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute",
-                        "--show-toplevel", "--git-common-dir"], capture_output=True, text=True)
-    if r.returncode:
-        return None
-    top, common = (Path(p) for p in r.stdout.splitlines()[:2])
-    root = (common.parent if common.name == ".git" else top).resolve()
-
-    from ..config import load_config
-    from ..rules import registered_projects, resolve_research_context
-    cfg = load_config()
-    for name in registered_projects(cfg):
-        theirs = resolve_research_context(cfg, name).get("root")
-        if theirs and Path(theirs).resolve() == root:
-            return cfg, name
-    return None
 
 
 def _open_records(cfg) -> list[dict]:

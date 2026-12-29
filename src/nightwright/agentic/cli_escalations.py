@@ -14,6 +14,7 @@ from .. import render as R
 from .. import worknames as WN
 from ..console import console
 from ..report import _dump_json
+from . import cli_scope as CS
 from . import escalations as ESC
 from . import events as E
 from . import mailbox as M
@@ -89,17 +90,35 @@ def _print_work(cfg, namer, rec, label: str = "") -> None:
 @click.option("--all", "show_all", is_flag=True, help="every status, not only open")
 @click.option("--unapplied", "only_unapplied", is_flag=True,
               help="only the answered ones that are not yet applied")
+@click.option("--project", default=None, shell_complete=C.complete_project,
+              help="only this project's records (default: the session's)")
+@click.option("--all-projects", is_flag=True,
+              help="every project (the conductor, or a caller that is not an agent)")
 @click.option("--json", "as_json", is_flag=True, help="emit nw.escalation.list.v1 JSON")
 @click.pass_obj
-def escalations_list(cfg, show_all, only_unapplied, as_json):
+def escalations_list(cfg, show_all, only_unapplied, project, all_projects, as_json):
     """Escalations, newest first: the open ones and those answered but not yet applied
-    (--all for every status; --json without --all or --unapplied has the open ones only)."""
+    (--all for every status; --json without --all or --unapplied has the open ones only).
+
+    A session sees its project's records, and a steward also those it asked (SPEC-0863)."""
+    if project is not None and all_projects:
+        raise click.UsageError("--project and --all-projects are exclusive")
+    try:
+        scope = CS.resolve(cfg, project=project, all_projects=all_projects)
+    except ValueError as e:
+        raise click.ClickException(str(e))
     recs = ESC.list_all(cfg)
     if only_unapplied:
         recs = [r for r in recs if ESC.unapplied(cfg, r)]
     elif not show_all:
         recs = [r for r in recs if r.get("status") == "open"
                 or (not as_json and ESC.unapplied(cfg, r))]
+
+    listed = len(recs)
+    recs = [r for r in recs if CS.shows_record(scope, r)]
+    line = scope.narrowed_note(hidden=listed - len(recs))
+    if line:
+        click.echo(line, err=True)
 
     def status(r):
         return "answered, not yet applied" if ESC.unapplied(cfg, r) else r.get("status", "?")

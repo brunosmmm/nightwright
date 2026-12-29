@@ -43,6 +43,10 @@ These apply to every session that touches nightwright — conductor, steward, bu
   or as you ask in chat, and close it with `nw escalations answer <id> … --human-said "…"`.
   A hook checks this at the end of a turn (SPEC-0828); a session outside a steward files with
   `--from steward:<P>`.
+- **Queue events are per project (SPEC-0863).** `nw queue events` and `nw escalations list`
+  show your project's (your steward address, else your checkout). To watch it, a project
+  session runs `nw queue events --follow --text` under a Monitor; `--campaign <id>` follows work
+  it asked of another project. Do not poll `nw queue events --since` with a filter of your own.
 - **Gating on a worker (`nw gate run`, SPEC-0381).** To verify a worktree, branch or stash,
   run the project's gates on a worker instead of a heavy local pytest: a worker has gate
   slots, the local machine must not run heavy suites. Forms (exact flags: `nw gate run --help`):

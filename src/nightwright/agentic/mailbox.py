@@ -119,16 +119,23 @@ def send(cfg, *, to, frm, text, kind="info", campaign=None, re=None, needs_reply
             os.write(fd, line)
         finally:
             os.close(fd)
-    if to == "conductor":
+    if to == "conductor" or (to.startswith(_STEWARD) and not campaign):
+        # SPEC-0863: steward mail without a campaign is in the stream for its project's view
         st = {}
         if campaign:
             try:
                 st = store.read_state(cfg, campaign)
             except ValueError:
                 st = {}
+        project = st.get("project")
+        if not campaign:                        # SPEC-0863: the recipient steward's, else the
+            steward = next((a for a in (to, frm) if a.startswith(_STEWARD)), None)  # sender's
+            project = steward[len(_STEWARD):] if steward else None
+        data = {"msg_id": rec["id"], "from": frm, "kind": kind, "text": text, "re": re}
+        if to != "conductor":
+            data["to"] = to                     # `events.steward_mail`: not the conductor's
         E.append(cfg, "message", campaign=campaign, spec_id=st.get("spec_id"),
-                 project=st.get("project"), by=frm,
-                 data={"msg_id": rec["id"], "from": frm, "kind": kind, "text": text, "re": re})
+                 project=project, by=frm, data=data)
     return rec
 
 

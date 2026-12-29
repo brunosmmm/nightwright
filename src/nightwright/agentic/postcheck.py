@@ -370,6 +370,7 @@ def _command_env(cfg, tmp: Path) -> dict:
     return RP.child_env({
         "NW_DATA_DIR": str(cfg.get("data_dir") or ""),
         "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), "NW_PERSONA_RUN": "1",
+        "NW_EVENT_SCOPE": "all",            # SPEC-0863: a command check is not a session
         "PAGER": "cat", "GIT_PAGER": "cat", "SYSTEMD_PAGER": "cat", "COLUMNS": "10000",
         **tmp_env(tmp)})
 

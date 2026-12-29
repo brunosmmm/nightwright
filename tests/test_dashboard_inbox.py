@@ -233,6 +233,8 @@ def test_campaignless_human_checkout_is_visible_until_withdrawn(tmp_path, monkey
     fx = seed_inbox(tmp_path)
     cfg = fx["cfg"]
     monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    # SPEC-0863: from a checkout the list is that project's; read from outside every one
+    monkeypatch.chdir(tmp_path)
 
     def nw(*args):
         r = CliRunner().invoke(cli, list(args))
