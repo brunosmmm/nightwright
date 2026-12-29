@@ -2,9 +2,10 @@
 id: SPEC-0900
 title: "Hold campaign runs that are not expected to fit under the limit"
 short_title: "Hold runs that will not fit"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2250
 parent: SPEC-0865
 kind: feature
