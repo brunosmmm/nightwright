@@ -2,9 +2,10 @@
 id: SPEC-0969
 title: "Restart sampling on a worker box without cron"
 short_title: "Restart sampling without cron"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2335
 parent: SPEC-0865
 kind: feature
