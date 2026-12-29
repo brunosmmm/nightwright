@@ -12,8 +12,10 @@ from nightwright import org_write as OW
 from nightwright.agentic import idea_care as IC
 from nightwright.agentic import idea_sort as IS
 from nightwright.agentic import persona_gate as PG
+from nightwright.agentic import runner as R
 from nightwright.agentic import store
 from nightwright.agentic import suggest as S
+from nightwright.agentic import suggest_check as C
 from nightwright.agentic import usage_limits as UL
 from nightwright.agentic.cli_idea_care import care_group
 
@@ -235,6 +237,8 @@ def test_run_proposes_records_and_is_not_repeated(tmp_path):
     assert (day["sorts"], day["checks"]) == (1, 0)
     assert S.load(cfg)["spend"]["usd"] == pytest.approx(0.1)
     assert iid not in due(cfg)
+    EX.set_summary(cfg, iid, "rewritten since")
+    assert iid in due(cfg)
 
 
 def _script(tmp_path, cfg, items):
@@ -512,8 +516,10 @@ def test_a_rejected_value_is_not_proposed_again(tmp_path):
     assert "rejected: epic SPEC-0005." in log(cfg, iid)
     assert "Decided by: a person" in log(cfg, iid)
     IC.store_path(cfg).unlink()
-    OW.set_property(cfg, task(cfg, keep), "NW_KEEP", "yes")    # not the other way round either
     IC.run_rules(cfg)
+    assert proposals(cfg) == {}
+    OW.set_property(cfg, task(cfg, dup), "NW_KEEP", "yes")     # not the other way round either:
+    IC.run_rules(cfg)                                          # `keep` would now carry it
     assert proposals(cfg) == {}
 
 
@@ -628,3 +634,64 @@ def test_a_newer_proposal_is_not_dropped_with_the_one_it_replaced():
     assert doc["proposals"] == {"IDEA-001": {"duplicate": newer}}
     IS._drop(doc, "IDEA-001", "duplicate", newer)
     assert doc["proposals"] == {}
+
+
+def test_an_undone_duplicate_is_not_proposed_the_other_way_round(tmp_path):
+    _repo, cfg = env(tmp_path)
+    keep, dup = idea(cfg, "pair"), idea(cfg, "pair")
+    age(cfg, keep, "CREATED")
+    IC.run_rules(cfg)
+    IS.accept(cfg, dup, "duplicate")
+    IC.undo(cfg, dup)
+    assert prop(cfg, dup, "NW_KEEP")            # so only `keep` could carry the proposal now
+    IC.store_path(cfg).unlink()
+    IC.run_rules(cfg)
+    assert proposals(cfg) == {}
+    cfg = _script(tmp_path, cfg, [said(duplicate_of=dup)])
+    assert dup in asked(cfg, keep)[1]["duplicate"]          # listed, so only the pair stops it
+    [cand] = [c for _r, i, c in IS.candidates(cfg, IC.load(cfg), {PROJECT},
+                                              now().date().isoformat()) if i == keep]
+    assert S.sort_one(cfg, S.settings_for(cfg)[0], "fake", cand)["status"] == "ok"
+    assert proposals(cfg) == {} and "nothing is proposed" in log(cfg, keep)
+
+
+def test_a_rejected_project_is_not_proposed_by_a_later_run(tmp_path):
+    _repo, cfg = env(tmp_path, [said(PROJECT)])
+    iid = nowhere(cfg, "lost")
+    seed(cfg, iid, "project", PROJECT)
+    IS.reject(cfg, iid, "project")
+    IC.store_path(cfg).unlink()
+    assert S.check_next(cfg)["status"] == "ok"
+    assert proposals(cfg) == {} and "nothing is proposed" in log(cfg, iid)
+
+
+@pytest.mark.parametrize("project", [None, OTHER])
+def test_the_request_of_a_sort_run(tmp_path, monkeypatch, project):
+    _repo, cfg = env(tmp_path, [said()])
+    cfg["outbox_targets"] = {OTHER: {}}
+    cfg["agentic"]["suggest"] = {"projects": {PROJECT: "on", OTHER: "on"},
+                                 "model": "opus", "call_usd": 0.25}
+    idea(cfg, "a task", project=project)
+    kinds = {PROJECT: "internal-kind", OTHER: "other-kind"}     # PROJECT is the internal one
+    monkeypatch.setattr(S, "_runner", lambda cfg, name: (kinds[name], None))
+    seen, select = [], R.select_runner
+
+    def spy(cfg, *, runner):
+        fake = select(cfg, runner="fake")
+
+        class Spy:
+            def run(self, req):
+                seen.append((runner, req, list(req.cwd.iterdir())))
+                return fake.run(req)
+
+        return Spy()
+
+    monkeypatch.setattr(R, "select_runner", spy)
+    assert S.check_next(cfg)["status"] == "ok"
+    [(runner, req, found)] = seen
+    assert runner == req.backend == kinds[project or PROJECT]
+    assert req.cwd == req.run_dir / "empty" and found == []
+    assert req.read_only and req.permission_mode == "dontAsk"
+    assert (req.tools, req.allowed_tools, req.add_dirs) == (C.TOOLS, (), ())
+    assert req.system_append == IS.SYSTEM and req.json_schema == IS.ANSWER
+    assert (req.model, req.max_budget_usd) == ("opus", 0.25)

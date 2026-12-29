@@ -314,8 +314,10 @@ Tests by acceptance criterion:
 - AC8: `tests/test_idea_sort.py::test_accept_project_then_due_for_an_epic_and_a_care_check`, `tests/test_idea_sort.py::test_accept_epic`,
   `tests/test_idea_sort.py::test_accept_duplicate_and_undo`, `tests/test_idea_sort.py::test_refusals_change_nothing`,
   `tests/test_idea_sort.py::test_a_stale_duplicate_changes_nothing`, `tests/test_idea_sort.py::test_a_stale_project_proposal`
-- AC9: `tests/test_idea_sort.py::test_a_rejected_value_is_not_proposed_again`
-- AC10: `tests/test_idea_sort.py::test_accept_duplicate_and_undo`
+- AC9: `tests/test_idea_sort.py::test_a_rejected_value_is_not_proposed_again`,
+  `tests/test_idea_sort.py::test_a_rejected_project_is_not_proposed_by_a_later_run`
+- AC10: `tests/test_idea_sort.py::test_accept_duplicate_and_undo`,
+  `tests/test_idea_sort.py::test_an_undone_duplicate_is_not_proposed_the_other_way_round`
 - AC11: `tests/test_idea_sort.py::test_accept_project_then_due_for_an_epic_and_a_care_check`
 - AC12: `tests/test_idea_sort.py::test_daily_sorts_zero_keeps_rules_and_disabled_stops_both`
 
@@ -331,6 +333,11 @@ Edges beyond the criteria, all in `tests/test_idea_sort.py`:
 After the `pytest-affected` gate failed on the link-field source guard (`idea_sort` now reads
 `:EPIC:` through `spec_links.raw_value`) and the edge tests above were added:
 `uv run pytest -q -n 4 tests/test_idea_sort.py tests/test_identity.py`, 86 passed.
+
+After review, `tests/test_idea_sort.py::test_the_request_of_a_sort_run` (the request of Design §4) and the tests
+added above for AC9 and AC10: `uv run pytest -q -n 4 tests/test_idea_sort.py`, 52 passed. Four of
+them were each seen to fail with the behavior broken on purpose: the reverse direction of a rejected
+pair, the rejection check, the sort run's system prompt and its empty folder.
 
 ## Rollout / migration
 
