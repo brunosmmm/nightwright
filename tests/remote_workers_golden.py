@@ -59,14 +59,17 @@ def comparable(obj):
     where=local with a reason), and SPEC-0740's `forecast` events (the runner writes them from
     a background thread, so whether and where one lands depends on timing). The pre-epic
     fixture predates both. A later event's `seq` moves down by the forecasts dropped before it,
-    so any other gap in `seq` still fails."""
+    so any other gap in `seq` still fails. Also dropped: SPEC-0884's `resources` on `run.end`
+    events, since whether a persona run is measured depends on the host's systemd user
+    manager."""
     if isinstance(obj, dict) and isinstance(obj.get("events"), list):
         events, dropped = [], 0
         for e in obj["events"]:
             if e.get("type") == "forecast" and e.get("by") == "tick":
                 dropped += 1
                 continue
-            e = {k: v for k, v in e.items() if not (e.get("type") == "gate" and k == "placement")}
+            host = {"gate": "placement", "run.end": "resources"}.get(e.get("type"))
+            e = {k: v for k, v in e.items() if k != host}
             if dropped:
                 e["seq"] -= dropped
             events.append(e)
@@ -91,14 +94,19 @@ _SELECTION = {
 }
 
 
+# SPEC-0884: the model each persona of the fixture campaign records on its `run.end`.
+_MODELS = {"implementer": "sonnet", "conformance_reviewer": "opus"}
+
+
 def with_kept_fields(golden: dict) -> dict:
     """The fixture recorded at `1f0311c4^`, plus the stable fields the ledger gained after that
     commit and that the comparison keeps: `nw_sha` and `profile_sha256` on `open` (masked),
     `head` and `tree` on each `gate` (masked), the `review_outcome` before the review
     note, SPEC-0670's `gate_head` (masked) and `gate_worker` on the merge `close` event and
     `final.close`, SPEC-0685's `selection` on a loop gate and `dropped` in the final follow-ups,
-    and SPEC-0873's `tier` on the close gate. `seq` is renumbered. Anything else that differs still
-    fails the comparison."""
+    SPEC-0873's `tier` on the close gate, and SPEC-0884's `project`, `backend` and `model` on
+    each `run.end`. `seq` is renumbered. Anything else that differs still fails the
+    comparison."""
     merge_gate = {"gate_head": "<SHA>", "gate_worker": None}
     events = []
     for e in golden["events"]:
@@ -114,6 +122,8 @@ def with_kept_fields(golden: dict) -> dict:
                 e.update(_SELECTION)
             else:                                                    # then the close gate
                 e["tier"] = "close"
+        if e.get("type") == "run.end":
+            e.update(project="Meta-Tools", backend="fake", model=_MODELS[e["persona"]])
         if e.get("type") == "note" and not any(x.get("type") == "review_outcome" for x in events):
             events.append(dict(_REVIEW_OUTCOME))
         if e.get("type") == "close" and e.get("mode") == "merge":

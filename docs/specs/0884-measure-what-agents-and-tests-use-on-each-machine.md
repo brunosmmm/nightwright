@@ -316,6 +316,10 @@ reads the pressure files but keeps the normal sampling interval, so it also runs
 - Three existing assertions changed with the behavior: `limited` with the limit off now adds the
   measuring mark, the timeline's data usage counts four files (the test was renamed), and the pinned
   keys of a `nw campaign runs` row hold `resources`.
+- The no-workers golden comparison (`tests/remote_workers_golden.py`) adds the new `project`,
+  `backend` and `model` to each `run.end` of the pre-epic fixture, so a change in them still fails,
+  and leaves `resources` on `run.end` out, because it depends on the host's systemd user manager.
+  The fixture file is unchanged.
 
 ```nw-picture
 part: History
