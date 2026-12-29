@@ -203,7 +203,20 @@ def _end_sampled(sync: _Sync, at: str, before: str) -> None:
             sync.end(rec, at)
 
 
-def _journal_row(cfg, sync: _Sync, first_sample, data: dict, row: dict) -> None:
+def _last_alive(sync: _Sync, last: str, sampled_at, start: str) -> str:
+    """When the runner that a silent restart (`start`) replaced was last seen: the later of its
+    last journal row and last sample, as an idle runner samples without journalling. A re-read
+    keeps what was written: by then `sampled_at` is a newer runner's."""
+    for rec in sync.current.values():
+        if rec["kind"] == "runner" and rec["why"] == "silent restart" and rec["end"] == start:
+            return rec["start"]
+    sampled = H._parse_ts(sampled_at)
+    if sampled and H._parse_ts(last) < sampled <= H._parse_ts(start):
+        return sampled_at
+    return last
+
+
+def _journal_row(cfg, sync: _Sync, first_sample, sampled_at, data: dict, row: dict) -> None:
     downs = H.RunnerDowns(data.get("downs"))
     stamp = H._parse_ts(row.get("ts"))
     silent = downs.feed(row, stamp)
@@ -230,10 +243,11 @@ def _journal_row(cfg, sync: _Sync, first_sample, data: dict, row: dict) -> None:
     running = data.get("run") is None or data["run"]["what"] != "stopped"
     if kind == "start":
         if silent:
+            down = _last_alive(sync, last, sampled_at, ts)
             if older:
-                end_updates(last)
-            _end_sampled(sync, last, ts)
-            switch("stopped", last, "silent restart")
+                end_updates(down)
+            _end_sampled(sync, down, ts)
+            switch("stopped", down, "silent restart")
         switch("up", ts, "started")
     elif kind == "draining":
         if data.get("run") is None or data["run"]["what"] == "up":
@@ -481,13 +495,14 @@ def sync(cfg, sample: dict | None = None, now: dt.datetime | None = None) -> lis
     root, gaps = store.agentic_dir(cfg), []
     with _lock(cfg):
         state = readcache.load(state_path(cfg))
-        current, _ = _records(cfg)
+        current, _ = _records(cfg, persist=sample is None)    # the reader keeps its fold
         work = _Sync(current)
         first_sample = H._parse_ts(state.get("first_sample")) or min(
             (H._parse_ts(r["start"]) for r in current.values() if r.get("source") == "sample"),
             default=None)
+        seen = state.get("sampled_at")          # before this sync samples
         _fold(state, "journal", root / "runner.jsonl",
-              lambda data, row: _journal_row(cfg, work, first_sample, data, row), gaps)
+              lambda data, row: _journal_row(cfg, work, first_sample, seen, data, row), gaps)
         _fold(state, "events", EV.events_path(cfg),
               lambda data, row: _event_row(work, data, row), gaps)
         _set_held(cfg, work, not state.get("synced"))

@@ -518,6 +518,26 @@ def test_silent_restart_ends_sampled_periods(cfg):
     assert {r["end"] for r in records(cfg) if r["source"] == "sample"} == {ts(2)}
 
 
+def test_silent_restart_of_an_idle_runner_starts_at_its_last_sample(cfg, monkeypatch):
+    journal(cfg, jrow(0, "start"), jrow(2, "tick"))     # then idle: samples, no journal rows
+    sample(cfg, 3)
+    monkeypatch.setattr(ST, "_memory", lambda: (5, 100))
+    sample(cfg, 180)
+    sample(cfg, 240)
+    journal(cfg, jrow(300, "start", pid=2))
+    sample(cfg, 301)
+    assert spans(of(cfg, "resource")) == [("low_memory", ts(180), ts(240)),
+                                          ("low_memory", ts(301), None)]
+    assert spans(of(cfg, "runner")) == [
+        ("up", ts(0), ts(240)), ("stopped", ts(240), ts(300)), ("up", ts(300), None)]
+    before = lines(cfg)                                 # `sampled_at` is now pid 2's
+    state = json.loads(ST.state_path(cfg).read_text())
+    del state["journal"]                                # the journal from offset 0 again
+    ST.state_path(cfg).write_text(json.dumps(state))
+    ST.sync(cfg, now=at(302))
+    assert lines(cfg) == before
+
+
 def test_restart_for_new_code_ends_no_sampled_period(cfg):
     journal(cfg, jrow(0, "start"))
     sample(cfg, 1)
@@ -629,6 +649,30 @@ def test_reader_parses_only_new_lines(cfg, monkeypatch):
     assert seen == ["r2"]
 
 
+def test_command_order_parses_only_new_lines_in_the_next_process(cfg, monkeypatch):
+    seen = []
+    real = ST._log_row
+    monkeypatch.setattr(ST, "_log_row", lambda d, r: (seen.append(r["id"]), real(d, r))[1])
+
+    def command():                                      # `sync` then `report`, one process
+        ST._LOG.clear()
+        seen.clear()
+        ST.sync(cfg, now=at(10))
+        ST.report(cfg, now=at(10))
+
+    ST._append(cfg, [old(1, "machine", "up", 0, None)])
+    command()                                           # this `sync` appends nothing
+    assert seen == ["r1"]
+    ST._append(cfg, [old(2, "machine", "up", 1, None)])
+    command()
+    assert seen == ["r2"]
+    journal(cfg, jrow(2, "config_reloaded", scope="user", changed=["a"]))
+    command()                                           # this one appends
+    assert seen == [f"settings:changed:user:{ts(2)}"]
+    command()
+    assert seen == []
+
+
 def test_data_usage_counts_the_three_files(cfg):
     sample(cfg, 0)
     row = next(r for r in DU.usage(cfg)["sources"] if r["id"] == "system-timeline")
@@ -668,6 +712,7 @@ def test_report_joins_waiting_and_cost(cfg, monkeypatch):
         mk("backend", "limited", ts(0), source="usage_limits", id="m", backend="claude",
            why="model limit (opus)", end=ts(60), project="model"),
         mk("runner", "stopped", ts(0), source="journal", end=ts(60), machine="local"),
+        mk("runner", "draining", ts(0), source="journal", end=ts(60), machine="local"),
         mk("runner", "up", ts(0), source="journal", end=ts(60), machine="up-runner"),
         mk("main", "failing", ts(0), source="events", project="P", end=ts(60)),
         mk("slots", "full", ts(0), source="sample", pool="campaign", machine="local",
@@ -693,6 +738,7 @@ def test_report_joins_waiting_and_cost(cfg, monkeypatch):
     assert got[("backend", "limited", "model")]["cost_h"] is None
     assert [p["cost_h"] for p in doc["periods"] if p["id"] == "l"] == [ten]
     assert cost("runner", "stopped", "local") == round(30 / 60, 3)     # c1 10, c2 20
+    assert cost("runner", "draining", "local") == round(30 / 60, 3)    # the same waits
     assert cost("runner", "up", "up-runner") is None
     assert cost("main", "failing", "P") == ten                         # not Q's
     assert cost("slots", "full", "campaign") == ten

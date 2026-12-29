@@ -249,7 +249,7 @@ error.
 
 ### Test record (2026-12-29)
 
-`uv run pytest -q -n 4 tests/test_system_timeline.py`: 62 passed. With `tests/test_system_map.py`,
+`uv run pytest -q -n 4 tests/test_system_timeline.py`: 64 passed. Before the review fixes, with `tests/test_system_map.py`,
 `tests/test_data_usage.py`, `tests/test_docs_product_reference.py`, `tests/test_waits.py`,
 `tests/test_usage_limit_waits.py`, `tests/test_completion.py` and `tests/test_test_waits.py`: 337 passed.
 `tools/test_tiers.py --check`, `tools/system_map.py` and `tools/spec_lint.py` exit 0. The affected tests
@@ -267,9 +267,11 @@ Tests per criterion, all in `tests/test_system_timeline.py` unless a file is nam
   `test_unchanged_sample_appends_nothing_and_30_second_limit`,
   `test_stale_worker_info_opens_nothing_and_ends_an_open_period`, `test_a_sample_starts_no_subprocess`
 - AC4: `test_runner_stop_ends_sampled_periods`, `test_silent_restart_ends_sampled_periods`,
-  `test_dead_runner_shows_as_stopped_when_read`
+  `test_dead_runner_shows_as_stopped_when_read`,
+  `test_silent_restart_of_an_idle_runner_starts_at_its_last_sample`
 - AC5: `test_second_update_and_reread_add_nothing`, `test_later_update_parses_only_new_journal_lines`,
-  `test_past_updating_periods`
+  `test_past_updating_periods`; the reader's saved fold:
+  `test_command_order_parses_only_new_lines_in_the_next_process`
 - AC6: `test_compaction`, `test_sync_compacts_an_oversized_log`,
   `test_records_below_the_floor_are_not_filled_in_again`
 - AC7: `test_report_joins_waiting_and_cost`
@@ -285,6 +287,8 @@ Where this differs from the Design, mostly from minor review findings the text d
   sample of the new process keeps or ends it. Every other stop, a crash and a silent restart end them.
 - For a dead runner the reader ends every open sampled period, not only the `up` or `draining` one, at the last
   journal row or sample, whichever is later.
+- A silent restart is dated from the later of the last journal row and the last sample before the new start:
+  an idle runner samples without journalling. A re-read keeps the time already written.
 - `resource low_disk` on `local` explains `other` with `temp_pressure` in `cost_h`.
 - `held` is null for a red-main episode already over at the first update.
 - A `settings invalid` record keeps only the error's type as `why`: its text can quote a line of the file.
