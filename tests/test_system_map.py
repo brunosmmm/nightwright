@@ -918,7 +918,7 @@ def test_the_repositorys_own_list_of_records():
     assert [r["name"] for r in data["records"]] == [
         "Idea", "Spec", "Queue item", "Question", "Agent run", "Usage limit", "System period",
         "Machine sample", "Step", "Test result", "Past conflicts", "Main check", "Refused sign-in", "Phone subscription", "Phone channel", "Phone answer code",
-        "Event", "Skill load note", "Work suggestion", "Idea care note"]
+        "Event", "Skill load note", "Work suggestion", "Idea care note", "Temp space note"]
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
     assert {r["name"]: (r["where"], r["fields"]) for r in data["records"]} == {
@@ -951,7 +951,10 @@ def test_the_repositorys_own_list_of_records():
                                                     "its plugin, if it has one"]),
         "Work suggestion": ("data folder", ["verdict and evidence", "hidden until, and by whom",
                                             "spend today"]),
-        "Idea care note": ("data folder", ["marks and flags", "offers", "last base seen"])}
+        "Idea care note": ("data folder", ["marks and flags", "offers", "last base seen"]),
+        "Temp space note": ("data folder", ["how much is free",
+                                            "largest folders and who uses them",
+                                            "what nw removed"])}
     assert data["links"] == [
         ["Idea care note", "Idea", "is about"],
         ["Idea", "Spec", "becomes"], ["Spec", "Queue item", "is built by"],
@@ -967,7 +970,7 @@ def test_the_repositorys_own_list_of_records():
                             ["Main check", "Refused sign-in", "Usage limit", "Event"],
                             ["Skill load note", "Phone subscription", "Phone channel",
                              "Phone answer code"],
-                            ["", "", "System period", "Machine sample"]]
+                            ["Temp space note", "", "System period", "Machine sample"]]
 
 
 def test_the_schema_describes_the_list_of_records():

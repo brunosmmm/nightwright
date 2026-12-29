@@ -243,6 +243,9 @@ After the first gate run, `gitops.py` and `backlog.py` import `made_folder` insi
 both still load without `orgparse` (the bare `python3` of the spec-lint gate reaches `gitops`). Ran
 `tests/test_spec_lint_epic_children.py` and `tests/test_disk_clean.py`: 70 passed.
 
+The second gate run found the pinned list of stored records in `tests/test_system_map.py` without `Temp space note`;
+the test now expects it, as Map changes says. Ran `tests/test_system_map.py`: all passed.
+
 - AC1: `tests/test_waits_tick_integration.py::test_queued_rows[temp]`,
   `::test_a_limit_keeps_the_temp_space_wait_and_listings_name_it`,
   `tests/test_waits.py::test_low_temporary_space_is_a_cause_of_its_own`
