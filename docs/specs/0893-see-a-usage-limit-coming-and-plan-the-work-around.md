@@ -252,6 +252,9 @@ Built as designed, with these details:
   lists (`tests/test_system_map.py`) and the watermark tuple (`tests/test_dashboard_snapshot.py`).
 - In the map's "Agent runs" view, `Usage levels` stands beside `Queue` in the top row (`rows:` in
   `_map.yaml`). Left to the bottom row, its arrows or another box's passed through boxes.
+- After the rebase onto the target's new boxes and uses, that view also places `Work suggestions`,
+  in a row under the others: left unplaced, its arrow passed through boxes.
+  `tests/test_dashboard_layout.py` was run on a worker.
 
 ## Rollout / migration
 
