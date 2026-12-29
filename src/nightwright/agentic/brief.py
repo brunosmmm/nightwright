@@ -5,8 +5,10 @@ first (`SECTION_ORDER`)."""
 from __future__ import annotations
 
 import datetime as dt
+import os
 
 from . import conductor_cost as CC
+from . import conductor_role as CR
 from . import cost_policy as CP
 from . import decisions as D
 from . import escalations as ESC
@@ -167,6 +169,7 @@ def conductor_brief(cfg, now=None) -> dict:
         "conductor": {"pid": E.reader_holder(cfg, "conductor"), "session_id": sid,
                       "context_tokens": context, "compact_at": limit,
                       "compact_now": context is not None and context > limit},
+        "role": CR.status(cfg, os.environ),                  # SPEC-0888
         "launch": _stale_launches(cfg),                      # SPEC-0424
         "counts": {"active": len(active), "queued": sum(1 for i in items if i["state"] == "QUEUED"),
                    "parked": len(parked)},
@@ -192,7 +195,8 @@ def _sections(b) -> dict:
                    f", heartbeat {r['heartbeat_age_s']}s, draining {r['draining']}", [], 0),
         "conductor": (f"conductor: pid {c['pid']} session {c['session_id']} context "
                       f"{c['context_tokens']} / compact_at {c['compact_at']} "
-                      f"compact_now={str(c['compact_now']).lower()}", [], 0),
+                      f"compact_now={str(c['compact_now']).lower()}\n{CR.status_line(b.get('role'))}",
+                      [], 0),
         "launch": ("launch:", [f"- {x['reader']} stale ({x['why']}); run `{x['fix']}`"
                                for x in b.get("launch") or []], 0),
         "counts": (f"counts: active {n['active']} queued {n['queued']} parked {n['parked']}", [], 0),

@@ -919,7 +919,7 @@ def test_the_repositorys_own_list_of_records():
     assert [r["name"] for r in data["records"]] == [
         "Idea", "Spec", "Queue item", "Question", "Agent run", "Usage limit", "System period",
         "Machine sample", "Step", "Test result", "Past conflicts", "Main check", "Refused sign-in", "Phone subscription", "Phone channel", "Phone answer code",
-        "Event", "Skill load note", "Work suggestion", "Idea care note", "Temp space note"]
+        "Event", "Skill load note", "Work suggestion", "Idea care note", "Temp space note", "Conductor role"]
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
     assert {r["name"]: (r["where"], r["fields"]) for r in data["records"]} == {
@@ -955,7 +955,8 @@ def test_the_repositorys_own_list_of_records():
         "Idea care note": ("data folder", ["marks and flags", "offers", "last base seen"]),
         "Temp space note": ("data folder", ["how much is free",
                                             "largest folders and who uses them",
-                                            "what nw removed"])}
+                                            "what nw removed"]),
+        "Conductor role": ("conductor folder", ["holding session", "its number", "since when"])}
     assert data["links"] == [
         ["Idea care note", "Idea", "is about"],
         ["Idea", "Spec", "becomes"], ["Spec", "Queue item", "is built by"],
@@ -965,13 +966,14 @@ def test_the_repositorys_own_list_of_records():
         ["Queue item", "Test result", "has many"],
         ["Queue item", "Main check", "may leave"],
         ["Step", "Event", "some become"], ["Idea", "Work suggestion", "may be offered as"],
-        ["Question", "Phone answer code", "has many"]]
+        ["Question", "Phone answer code", "has many"],
+        ["Conductor role", "Event", "changes become"]]
     assert data["rows"] == [["Idea", "Spec", "Queue item", "Work suggestion"],
                             ["Question", "Agent run", "Step", "Test result"],
                             ["Main check", "Refused sign-in", "Usage limit", "Event"],
                             ["Skill load note", "Phone subscription", "Phone channel",
                              "Phone answer code"],
-                            ["Temp space note", "", "System period", "Machine sample"]]
+                            ["Temp space note", "Conductor role", "System period", "Machine sample"]]
 
 
 def test_the_schema_describes_the_list_of_records():

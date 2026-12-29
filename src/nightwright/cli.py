@@ -3688,6 +3688,10 @@ from .backlog import backlog as backlog_group  # noqa: E402
 
 cli.add_command(backlog_group)
 
+from .agentic import conductor_role  # noqa: E402
+
+conductor_role.guard(cli)           # SPEC-0888: after the command tree is built
+
 if _IS_CLI and _GC_WAS_ENABLED:
     gc.freeze()         # SPEC-0698: the imported objects live as long as the process
     gc.enable()

@@ -20,6 +20,7 @@ from ..console import console
 from ..report import _dump_json
 from . import brief as BR
 from . import conductor_cost as CC
+from . import conductor_role as CR
 from . import decisions as D
 from . import events as E
 from . import mvp_report as MVP
@@ -361,6 +362,24 @@ def attach(queue_group):
             console.print(f"#{r['seq']} {r['ts']} {r['by']} {r.get('campaign') or '-'} "
                           f"{r['kind']} ({r['rule']}) {r['rationale']}", highlight=False,
                           markup=False, soft_wrap=True)
+
+    @queue_group.command("conductor-take")
+    @click.option("--reason", default=None, help="why, recorded in the event")
+    @click.pass_obj
+    def queue_conductor_take(cfg, reason):
+        """Give the conductor's role to this session, with the next number (SPEC-0888). Run it
+        only when the human asked this session to conduct: the old holder is refused from now."""
+        try:
+            rec, changed = CR.take(cfg, os.environ, reason=reason)
+        except (ValueError, E.EventsLocked) as e:
+            raise click.ClickException(str(e))
+        if not changed:
+            click.echo(f"this session already holds the conductor role (number {rec['term']})")
+            return
+        click.echo(f"conductor role taken: number {rec['term']}")
+        pid = CR.wait_for_follower(cfg)
+        if pid is not None:
+            click.echo(f"the old follower still holds the reader lock: stop pid {pid}")
 
     @queue_group.command("conductor-brief")
     @click.option("--json", "as_json", is_flag=True, help="emit nw.conductor.brief.v1 JSON")

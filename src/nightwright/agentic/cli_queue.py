@@ -37,6 +37,7 @@ from . import gate_progress as GPG
 from . import gates as G
 from . import journey as JY
 from . import lease as L
+from . import conductor_role as CR
 from . import listview as LV
 from . import mailbox as M
 from . import project as P
@@ -2536,6 +2537,9 @@ def attach(queue_group):
             for row in report.started:            # SPEC-0213: its result lands in a later tick
                 console.print(R.started_row(row), highlight=False)
 
+        # SPEC-0888: checked above; nothing the runner starts is taken for this session
+        for var in CR.RUNNER_DROP:
+            os.environ.pop(var, None)
         try:
             ticks = Q.run(cfg, once=once, max_ticks=max_ticks, poll_interval_s=poll_interval,
                           until_idle=until_idle, on_tick=on_tick,

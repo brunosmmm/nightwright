@@ -280,6 +280,19 @@ def follow(cfg, addr, *, as_json=True, poll_s=2, out=None, max_events=None, stop
     reader = f"mailbox:{addr}"
     printed = 0
     with E.reader_lock(cfg, reader):
+        role = None
+        if addr == "conductor":             # SPEC-0888
+            from . import conductor_role as CR
+            role = CR.watch(cfg, os.environ)
+
+        def role_lost() -> bool:
+            rec = role.lost() if role is not None else None
+            if rec is None:
+                return False
+            out.write(CR.lost_line(rec, as_json=as_json))
+            out.flush()
+            return True
+
         try:    # SPEC-0361: remember the herdr pane this inbox's owner lives in (env only)
             from . import conductor_cost
             conductor_cost.record_herdr_pane(cfg, addr)
@@ -306,8 +319,12 @@ def follow(cfg, addr, *, as_json=True, poll_s=2, out=None, max_events=None, stop
         while True:
             if namer is not None:
                 namer.clear()
+            if role_lost():
+                return printed
             after = E.cursor_get(cfg, reader)
             for m in read_inbox(cfg, addr, after):
+                if role_lost():
+                    return printed
                 out.write((json.dumps(m, ensure_ascii=False) if as_json else summary_line(m, namer))
                           + "\n")
                 out.flush()

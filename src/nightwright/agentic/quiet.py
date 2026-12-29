@@ -69,7 +69,7 @@ RULES = {
     "judgement_undone": "hold",
     "backlog": "cond", "backlog_blocked_long": "cond", "conductor_ping": "cond",
     "runner_draining": "cond", "campaign_silent": "cond", "state_stuck": "cond", "parked": "cond",
-    "park_undecided": "wake", "runner_dead": "wake", "lease_stale": "wake",
+    "park_undecided": "wake", "runner_dead": "wake", "conductor_role_taken": "wake", "lease_stale": "wake",
     "run_overdue": "wake", "message": "wake", "escalation_answered": "wake",
     "escalation_timeout": "wake",       # SPEC-0425: the conductor auto-applies the recommendation
     "ready_not_admitted": "wake", "waiting_not_admitted": "wake",

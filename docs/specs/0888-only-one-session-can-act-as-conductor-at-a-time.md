@@ -2,7 +2,7 @@
 id: SPEC-0888
 title: "Only one session can act as conductor at a time"
 short_title: "One conductor at a time"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -178,6 +178,21 @@ environment), and it runs `nw` through the command line itself.
   since when).
 - New link `[Conductor role, Event, changes become]`, and a place for the record in `rows`.
 
+### As shipped
+
+Built as designed, with these details:
+
+- `mailbox list` and `mailbox thread` are **open**: they only read. `mailbox follow --to
+  conductor` and `mailbox send --from conductor` are checked.
+- `take` takes `events.lock` before the conductor's cursor lock. `events.sync` takes them in that
+  order, so the other order could deadlock.
+- A follower restarted on new code after a takeover prints `role_lost` and exits 0.
+- A follower of an agent session with no session id, started while the role was free, exits with
+  `role_lost` once someone takes it.
+- `conductor_role_taken` is in `cli_scope.NEVER_IN_PROJECT`: it has no project or campaign.
+- One test in `tests/test_conductor_wake.py` now has its newer session take the role before it
+  follows. The pinned set in `tests/test_agentic_event_scope.py` gained the new event type.
+
 ## Alternatives considered
 
 - **Check the reader lock on every write** — the lock is free whenever the follower is down, and
@@ -191,32 +206,32 @@ environment), and it runs `nw` through the command line itself.
 
 ## Acceptance criteria
 
-- [ ] `conductor-take` writes the record with a number one higher than any before (also after the
+- [x] `conductor-take` writes the record with a number one higher than any before (also after the
       file is removed), appends one `conductor_role_taken` event naming the previous holder, and
       does neither when the caller already holds the role.
-- [ ] `conductor-take` from a shell with no session id fails and writes nothing.
-- [ ] After session B takes the role from A, `events --ack ID --for conductor` from A fails,
+- [x] `conductor-take` from a shell with no session id fails and writes nothing.
+- [x] After session B takes the role from A, `events --ack ID --for conductor` from A fails,
       leaves the cursor where it was, and the message names B's session, host, number and since
       when.
-- [ ] After the takeover, A is refused a queue write with `--by conductor`, with
+- [x] After the takeover, A is refused a queue write with `--by conductor`, with
       `NW_MAILBOX_ADDR=conductor`, with `--by human` and with no `--by`, and the ledger is
       unchanged. B's same writes work.
-- [ ] An agent session that was never conductor is refused `--by conductor` while the role is
+- [x] An agent session that was never conductor is refused `--by conductor` while the role is
       held, and works as before with `--by human`. A steward's writes work.
-- [ ] With no session variables set, every command above works, as `--by conductor` too.
-- [ ] A runner started by session A keeps none of A's session variables: after B takes the role,
+- [x] With no session variables set, every command above works, as `--by conductor` too.
+- [x] A runner started by session A keeps none of A's session variables: after B takes the role,
       its re-exec, its `queue runner-job` child and its `mailbox wake --to conductor` child are
       not refused, and `queue restart` by B starts a runner that is not refused.
-- [ ] With the role free, writes and acks behave as before, and a first
+- [x] With the role free, writes and acks behave as before, and a first
       `--follow --for conductor` claims the role.
-- [ ] A's running follower prints `role_lost`, exits 0 and frees the reader lock after B's take,
+- [x] A's running follower prints `role_lost`, exits 0 and frees the reader lock after B's take,
       without advancing the cursor. A new follower by A is refused.
-- [ ] B's follower delivers the events A had not acked.
-- [ ] `take` reports the pid when the old follower does not release the reader lock.
-- [ ] Every command of the `nw` command tree is listed as guarded or open.
-- [ ] `conductor-brief` and `conduct-status` show the holder, the number and since when.
-- [ ] The nw-conduct skill says the three things under *Skill*.
-- [ ] The stored-data map lists `Conductor role` and its link.
+- [x] B's follower delivers the events A had not acked.
+- [x] `take` reports the pid when the old follower does not release the reader lock.
+- [x] Every command of the `nw` command tree is listed as guarded or open.
+- [x] `conductor-brief` and `conduct-status` show the holder, the number and since when.
+- [x] The nw-conduct skill says the three things under *Skill*.
+- [x] The stored-data map lists `Conductor role` and its link.
 
 ## Test plan
 
@@ -234,6 +249,38 @@ environment), and it runs `nw` through the command line itself.
   `tests/test_system_map.py` pass. `python3 tools/test_tiers.py --check` and
   `python3 tools/spec_lint.py` exit 0.
 
+### Test record (2026-12-29)
+
+Ran `tests/test_conductor_role.py` (36 passed), `tests/test_system_map.py`,
+`tests/test_conductor_liveness.py`, `tests/test_conductor_presence.py`,
+`tests/test_conductor_wake.py`, `tests/test_events_follow_reload_e2e.py`,
+`tests/test_agentic_event_scope.py`, `tests/test_agentic_events.py` and the skill, quiet, mailbox,
+restart and runner test files around the change: all passed. `python3 tools/test_tiers.py --check`
+and `python3 tools/spec_lint.py` exit 0. The affected tests were left to gating.
+
+Names below are in `tests/test_conductor_role.py` unless another file is given.
+
+- AC1: `test_take_numbers_upward_also_after_the_file_is_removed`,
+  `test_take_by_the_holder_changes_nothing`;
+  unreadable record: `test_an_unreadable_record_refuses_conductors_until_taken_again`
+- AC2: `test_take_without_a_session_id_writes_nothing`
+- AC3: `test_the_old_holders_ack_is_refused_and_names_the_new_one`
+- AC4: `test_the_old_holder_is_refused_queue_writes`
+- AC5: `test_other_sessions_and_stewards`, `test_mailbox_and_event_commands_resolve_the_actor`
+- AC6: `test_a_person_is_never_refused`
+- AC7: `test_a_runner_started_by_the_old_holder_is_not_refused`
+- AC8: `test_free_role_behaves_as_before`,
+  `test_a_first_follower_claims_the_free_role_once_it_has_the_lock`
+- AC9: `test_the_old_follower_leaves_and_the_new_one_gets_what_was_not_acked`,
+  `test_the_follow_command_exits_0_when_the_role_moves`
+- AC10: `test_the_old_follower_leaves_and_the_new_one_gets_what_was_not_acked`,
+  `test_a_lost_role_leaves_the_held_digest_to_the_new_holder`
+- AC11: `test_take_reports_the_follower_that_keeps_the_reader_lock`
+- AC12: `test_every_command_is_guarded_or_open`
+- AC13: `test_brief_and_status_show_the_holder`
+- AC14: `test_the_skill_says_how_to_take_and_lose_the_role`
+- AC15: `tests/test_system_map.py` (the pinned stored records)
+
 ## Rollout / migration
 
 No data moves. Until a role record exists nothing is refused. The running conductor's follower
@@ -245,11 +292,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the project's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the project's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

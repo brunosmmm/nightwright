@@ -15,6 +15,7 @@ from nightwright.agentic import cli_conduct as CCD
 from nightwright.agentic import cli_mailbox as CM
 from nightwright.agentic import codewatch as CW
 from nightwright.agentic import conductor_cost as CC
+from nightwright.agentic import conductor_role as CR
 from nightwright.agentic import conductor_wake as W
 from nightwright.agentic import events as E
 from nightwright.agentic import queue as Q
@@ -394,6 +395,7 @@ def test_a_newer_follower_outside_herdr_clears_the_old_pane(cfg, monkeypatch, he
     follow_from(cfg, monkeypatch, "old")
     assert CC.herdr_panes(cfg)[WHO]["session_id"] == "old"
     CC.record_herdr_pane(cfg, "steward:Demo", {"HERDR_ENV": "1", "HERDR_PANE_ID": "w2:p2"})
+    CR.take(cfg, {"CLAUDE_CODE_SESSION_ID": "new"})     # SPEC-0888: the newer one takes over
     follow_from(cfg, monkeypatch, "new", pane=None)
     assert list(CC.herdr_panes(cfg)) == ["steward:Demo"]
     woken, why = SW.wake_unwatched(cfg, WHO, "unwatched")

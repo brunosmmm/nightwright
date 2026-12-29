@@ -64,6 +64,9 @@ records:
   - name: Temp space note
     where: data folder
     fields: [how much is free, largest folders and who uses them, what nw removed]
+  - name: Conductor role
+    where: conductor folder
+    fields: [holding session, its number, since when]
 links:
   - [Idea care note, Idea, is about]
   - [Idea, Spec, becomes]
@@ -78,9 +81,10 @@ links:
   - [Step, Event, some become]
   - [Idea, Work suggestion, may be offered as]
   - [Question, Phone answer code, has many]
+  - [Conductor role, Event, changes become]
 rows:
   - [Idea, Spec, Queue item, Work suggestion]
   - [Question, Agent run, Step, Test result]
   - [Main check, Refused sign-in, Usage limit, Event]
   - [Skill load note, Phone subscription, Phone channel, Phone answer code]
-  - [Temp space note, ~, System period, Machine sample]
+  - [Temp space note, Conductor role, System period, Machine sample]

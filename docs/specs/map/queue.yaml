@@ -39,5 +39,6 @@ owns:
   - src/nightwright/agentic/restart.py
   - src/nightwright/agentic/codewatch.py
   - src/nightwright/agentic/conductor_wake.py
+  - src/nightwright/agentic/conductor_role.py
   - src/nightwright/agentic/disk_clean.py
   - src/nightwright/agentic/data_usage.py

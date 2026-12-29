@@ -16,6 +16,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import conductor_role as CR
 from . import lease as L
 from . import queue as Q
 from . import remote_jobs as RJ
@@ -39,7 +40,8 @@ def _parks(cfg, st: dict) -> bool:
     return st.get("state") in PARK_STATES and not (st.get(resolver_key(st)) or {}).get("resolve")
 
 
-_DROP_ENV = (L.HANDOVER_ENV, Q.RUNNER_LOG_ENV)
+# SPEC-0888: the old runner's exec environment may still name the session that started it
+_DROP_ENV = (L.HANDOVER_ENV, Q.RUNNER_LOG_ENV, *CR.RUNNER_DROP)
 _STRIP_FLAGS = frozenset({"--once", "--until-idle", "--detach"})
 _STRIP_VALUE = frozenset({"--max-ticks", "--log"})
 DRAIN_POLL_S = 1.0

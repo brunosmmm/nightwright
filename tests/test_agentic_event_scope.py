@@ -662,7 +662,8 @@ def test_every_type_a_view_never_shows_gets_the_line(world, view, etype):
 
 def test_the_never_shown_sets():
     assert CS.NEVER_IN_PROJECT == {
-        "conductor_ping", "conductor_unresponsive", "orders_unconfirmed", "host_mail_rejected"}
+        "conductor_ping", "conductor_unresponsive", "orders_unconfirmed", "host_mail_rejected",
+        "conductor_role_taken"}
     assert CS.NEVER_IN_CAMPAIGN - CS.NEVER_IN_PROJECT == set("""runner_dead lease_stale
         runner_journal_silent runner_draining runner_config_invalid temp_pressure temp_removed private_tmp_off
         usage_limit_started usage_limit_ended worker_drained worker_updated worker_update_failed

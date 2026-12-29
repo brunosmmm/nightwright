@@ -71,6 +71,7 @@ from . import git_net
 from . import gate_slots
 from . import gates as G
 from . import gitops as git
+from . import conductor_role as ROLE
 from . import lease as L
 from . import local_memory as LM
 from . import packet as PK
@@ -11224,7 +11225,8 @@ def detach_runner(cfg, argv, log_path, *, timeout_s=15, popen=subprocess.Popen,
     log_path = Path(log_path).expanduser().absolute()      # the child's cwd may differ
     child_argv = _strip_detach(argv)
     env = {**(os.environ if env is None else env), RUNNER_LOG_ENV: str(log_path)}
-    env.pop(L.HANDOVER_ENV, None)
+    for var in (L.HANDOVER_ENV, *ROLE.RUNNER_DROP):     # SPEC-0888: the runner is not a session
+        env.pop(var, None)
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with open(log_path, "a", encoding="utf-8") as fh:

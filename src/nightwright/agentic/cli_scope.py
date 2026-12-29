@@ -28,7 +28,8 @@ HEALTH_TYPES = frozenset((
 # A project view needs a project, a campaign, an escalation or a steward sender; `--campaign`
 # needs a campaign. The `code_*` and digest lines a follower makes itself are left out.
 NEVER_IN_PROJECT = frozenset((
-    "conductor_ping", "conductor_unresponsive", "orders_unconfirmed", "host_mail_rejected"))
+    "conductor_ping", "conductor_unresponsive", "orders_unconfirmed", "host_mail_rejected",
+    "conductor_role_taken"))
 NEVER_IN_CAMPAIGN = NEVER_IN_PROJECT | frozenset((
     "runner_dead", "lease_stale", "runner_journal_silent", "runner_draining",
     "runner_config_invalid", "temp_pressure", "temp_removed", "private_tmp_off",

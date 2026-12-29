@@ -74,6 +74,8 @@ EVENT_TYPES = {
     "run_overdue": ("persona", "run_id", "age_s", "timeout_s"),
     "campaign_silent": ("state", "silent_s"),
     "message": ("msg_id", "from", "kind", "text"),
+    # SPEC-0888
+    "conductor_role_taken": ("term", "session_id", "runner", "host", "previous", "reason"),
     # SPEC-0212
     "conductor_ping": ("blocked", "parked", "stuck", "waiting", "ready_not_admitted", "counts"),
     # SPEC-0485: the conductor cursor left an unacked wake past conductor_unacked_after_s
@@ -2058,12 +2060,24 @@ def _cursor_after(doc) -> int:
         return 0
 
 
+def _check_role(cfg, reader) -> None:
+    """SPEC-0888: only the role's holder, or a person, writes the conductor's cursor."""
+    if reader == "conductor":
+        from . import conductor_role as CR
+        CR.check(cfg, os.environ, "conductor")
+
+
+class _RoleLost(Exception):
+    pass
+
+
 def cursor_note_pending(cfg, reader, pending: int) -> None:
     """Record a printed-but-uncommitted wake id. `after` stays where it is.
 
     A commit that already moved `after` to this id or past it wins: this does not
     put `pending` back, and it does not move `after` backward."""
     with _cursor_lock(cfg, reader):
+        _check_role(cfg, reader)
         doc = _cursor_doc(cfg, reader)
         after = _cursor_after(doc)
         if int(pending) <= after:
@@ -2080,6 +2094,7 @@ def commit_ack(cfg, reader, ack: int) -> int:
     take the reader lock, so a live follower can be acked without exiting
     (SPEC-0481)."""
     with _cursor_lock(cfg, reader):
+        _check_role(cfg, reader)
         target = min(int(ack), _last_id(events_path(cfg)))
         doc = _cursor_doc(cfg, reader)
         after = _cursor_after(doc)
@@ -2377,6 +2392,34 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
     # before any child process starts: none may inherit it
     adopt, resumed_through = _resumed(os.environ.pop(RESUME_ENV, ""), reader)
     with reader_lock(cfg, reader, adopt=adopt) as lock:
+        role = None
+        if reader == "conductor":       # SPEC-0888: claimed only once the lock is ours
+            from . import conductor_role as CR
+            try:
+                role = CR.watch(cfg, os.environ, claim=True)
+            except CR.Refused:
+                if adopt is None:
+                    raise
+                out.write(CR.lost_line(CR.read(cfg), as_json=as_json))  # restarted too late
+                out.flush()
+                return 0
+
+        def role_lost() -> bool:
+            """Print the `role_lost` line when the role moved since this follower started."""
+            rec = role.lost() if role is not None else None
+            if rec is None:
+                return False
+            out.write(CR.lost_line(rec, as_json=as_json))
+            out.flush()
+            return True
+
+        def advance(ev_id):
+            """`cursor_set`, refused inside the cursor lock once the role moved."""
+            with _cursor_lock(cfg, reader):
+                if role is not None and role.lost() is not None:
+                    raise _RoleLost
+                cursor_set(cfg, reader, ev_id)
+
         try:    # SPEC-0299: learn which Claude Code session this reader belongs to
             from . import conductor_cost
             extra = None
@@ -2400,7 +2443,11 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
         _sync_or_wait(cfg)
         if not (cursors_dir(cfg) / f"{_safe(reader)}.json").is_file() and not from_start:
             # a brand-new reader starts at "now": history is for `nw queue events`, not alerts
-            cursor_set(cfg, reader, _last_id(events_path(cfg)))
+            try:
+                advance(_last_id(events_path(cfg)))
+            except _RoleLost:
+                role_lost()
+                return printed
         replay = False
         # one Digest for the whole run: a failed save (full or read-only disk) then keeps the
         # state in memory, so no hold is lost and no wake or digest line repeats on a re-read
@@ -2428,9 +2475,11 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
             printed id is above the cursor (printed in any poll, or before a restart): the
             write would drop `pending` and pass an unacked wake (SPEC-0881)."""
             if not uncommitted:
-                cursor_set(cfg, reader, ev_id)
+                advance(ev_id)
                 return
             with _cursor_lock(cfg, reader):
+                if role is not None and role.lost() is not None:
+                    raise _RoleLost
                 doc = _cursor_doc(cfg, reader)
                 committed = _cursor_after(doc)
                 try:
@@ -2440,111 +2489,127 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
                 if ev_id > committed and max(printed_through, pending) <= committed:
                     cursor_set(cfg, reader, ev_id)
 
-        while True:
-            if _parent_gone(parent_pid):
-                return printed
-            _sync_or_wait(cfg)
-            if namer is not None:
-                namer.clear()
-            after = cursor_get(cfg, reader)
-            ctx = QT.Ctx(cfg, reader, now=clock(), digest=digest) if quiet else None
-            if quiet:
-                digest.retry_save()
-            last_wake = None
-            for ev in read_since(cfg, after, types=types):
-                if not (accept(ev) if accept is not None else not steward_mail(ev)):
-                    pass_over(ev["id"])
-                    continue
-                if resumed_through and ev["id"] <= resumed_through:
-                    continue        # printed before the restart: neither printed nor held again
-                if quiet and QT.classify(cfg, ev, ctx) == "hold":
-                    if ctx.digest.add(ev, ctx):
-                        # recorded before the save: a crash in between re-reads the event and
-                        # records it again (at-least-once) rather than losing the hold
-                        QT.record_delivery(cfg, reader, ev, "hold")
-                        if ev["type"] == "runner_draining":
-                            ctx.digest.track_drain(cfg, ev, ctx.lease, ctx.now if replay else None)
-                        elif ev["type"] in ("campaign_silent", "state_stuck"):
-                            ctx.digest.track_watch(cfg, ev, ctx.now if replay else None)
-                        ctx.digest.save()
-                    pass_over(ev["id"])
-                    continue
-                if uncommitted and printed_through and ev["id"] <= printed_through:
-                    continue
-                if uncommitted and not slept_replay:
-                    pend = cursor_pending(cfg, reader)
-                    if pend is not None and ev["id"] <= pend and replay_s:
-                        if _sleep_while_parent(replay_s, parent_pid):
-                            return printed
-                    slept_replay = True
-                out.write((json.dumps(ev, ensure_ascii=False) if as_json else summary_line(ev, namer))
-                          + "\n")
-                out.flush()
+        own_session = role and CR.session_of(os.environ)[0]
+        try:
+            while True:
+                if _parent_gone(parent_pid):
+                    return printed
+                _sync_or_wait(cfg)
+                if role_lost():
+                    return printed
+                if namer is not None:
+                    namer.clear()
+                after = cursor_get(cfg, reader)
+                ctx = QT.Ctx(cfg, reader, now=clock(), digest=digest) if quiet else None
                 if quiet:
-                    QT.record_delivery(cfg, reader, ev, "wake")
-                    if ev["type"] == "conductor_ping":
-                        ctx.digest.note_ping_wake(ev, ctx)
-                        ctx.digest.save()
-                if uncommitted:
-                    last_wake = ev["id"]
+                    digest.retry_save()
+                last_wake = None
+                for ev in read_since(cfg, after, types=types):
+                    if (role is not None and ev["type"] == CR.EVENT
+                            and (ev.get("data") or {}).get("session_id") == own_session):
+                        pass_over(ev["id"])     # SPEC-0888: no wake for its own take
+                        continue
+                    if not (accept(ev) if accept is not None else not steward_mail(ev)):
+                        pass_over(ev["id"])
+                        continue
+                    if resumed_through and ev["id"] <= resumed_through:
+                        continue        # printed before the restart: neither printed nor held again
+                    if quiet and QT.classify(cfg, ev, ctx) == "hold":
+                        if ctx.digest.add(ev, ctx):
+                            # recorded before the save: a crash in between re-reads the event and
+                            # records it again (at-least-once) rather than losing the hold
+                            QT.record_delivery(cfg, reader, ev, "hold")
+                            if ev["type"] == "runner_draining":
+                                ctx.digest.track_drain(cfg, ev, ctx.lease, ctx.now if replay else None)
+                            elif ev["type"] in ("campaign_silent", "state_stuck"):
+                                ctx.digest.track_watch(cfg, ev, ctx.now if replay else None)
+                            ctx.digest.save()
+                        pass_over(ev["id"])
+                        continue
+                    if uncommitted and printed_through and ev["id"] <= printed_through:
+                        continue
+                    if uncommitted and not slept_replay:
+                        pend = cursor_pending(cfg, reader)
+                        if pend is not None and ev["id"] <= pend and replay_s:
+                            if _sleep_while_parent(replay_s, parent_pid):
+                                return printed
+                        slept_replay = True
+                    if role_lost():
+                        return printed
+                    out.write((json.dumps(ev, ensure_ascii=False) if as_json else summary_line(ev, namer))
+                              + "\n")
+                    out.flush()
+                    if quiet:
+                        QT.record_delivery(cfg, reader, ev, "wake")
+                        if ev["type"] == "conductor_ping":
+                            ctx.digest.note_ping_wake(ev, ctx)
+                            ctx.digest.save()
+                    if uncommitted:
+                        last_wake = ev["id"]
+                        printed_through = max(printed_through, ev["id"])
+                        printed += 1
+                        if max_events and printed >= max_events:
+                            cursor_note_pending(cfg, reader, last_wake)
+                            return printed
+                        continue
+                    advance(ev["id"])
                     printed_through = max(printed_through, ev["id"])
                     printed += 1
                     if max_events and printed >= max_events:
-                        cursor_note_pending(cfg, reader, last_wake)
                         return printed
-                    continue
-                cursor_set(cfg, reader, ev["id"])
-                printed_through = max(printed_through, ev["id"])
-                printed += 1
-                if max_events and printed >= max_events:
+                if last_wake is not None:
+                    cursor_note_pending(cfg, reader, last_wake)
+                replay = False
+                if role_lost():         # the digest is the new holder's: nothing is drained
                     return printed
-            if last_wake is not None:
-                cursor_note_pending(cfg, reader, last_wake)
-            replay = False
-            for ev in (ctx.digest.drain_wakes(ctx) + ctx.digest.watch_wakes(ctx) if quiet
-                       else ()):
-                # a held drain or silent/stuck campaign that outlived its window; the digest is
-                # saved before the print
-                out.write((json.dumps(ev, ensure_ascii=False) if as_json else summary_line(ev, namer))
-                          + "\n")
-                out.flush()
-                QT.record_delivery(cfg, reader, ev, "wake")
-                printed += 1
-                if max_events and printed >= max_events:
-                    return printed
-            if quiet and ctx.digest.due(clock(), interval):
-                if not ctx.digest.worth_printing:
-                    # SPEC-0317: only empty pings were held: no line, no delivery record
-                    ctx.digest.clear()
-                    ctx.digest.save()
-                else:
-                    line = ctx.digest.line(as_json=as_json, names=namer)
-                    ctx.digest.clear()
-                    ctx.digest.save()
-                    out.write(line)
+                for ev in (ctx.digest.drain_wakes(ctx) + ctx.digest.watch_wakes(ctx) if quiet
+                           else ()):
+                    # a held drain or silent/stuck campaign that outlived its window; the digest is
+                    # saved before the print
+                    out.write((json.dumps(ev, ensure_ascii=False) if as_json else summary_line(ev, namer))
+                              + "\n")
                     out.flush()
-                    QT.record_delivery(cfg, reader, {"id": None, "type": "conductor_digest",
-                                                     "campaign": None}, "digest")
+                    QT.record_delivery(cfg, reader, ev, "wake")
                     printed += 1
                     if max_events and printed >= max_events:
                         return printed
-            change = watcher.poll(time.monotonic())
-            if change:
-                restart = CW.safe_to_restart(change, reader, preflight)
-                etype = "code_reloaded" if restart else "code_changed"
-                out.write(code_changed_line(reader, change, as_json=as_json, etype=etype))
-                out.flush()
-                if quiet:
-                    QT.record_delivery(cfg, reader, {"id": None, "type": etype,
-                                                     "campaign": None}, "wake")
-                if not restart:
+                if quiet and ctx.digest.due(clock(), interval):
+                    if not ctx.digest.worth_printing:
+                        # SPEC-0317: only empty pings were held: no line, no delivery record
+                        ctx.digest.clear()
+                        ctx.digest.save()
+                    else:
+                        line = ctx.digest.line(as_json=as_json, names=namer)
+                        ctx.digest.clear()
+                        ctx.digest.save()
+                        out.write(line)
+                        out.flush()
+                        QT.record_delivery(cfg, reader, {"id": None, "type": "conductor_digest",
+                                                         "campaign": None}, "digest")
+                        printed += 1
+                        if max_events and printed >= max_events:
+                            return printed
+                change = watcher.poll(time.monotonic())
+                if change:
+                    restart = CW.safe_to_restart(change, reader, preflight)
+                    etype = "code_reloaded" if restart else "code_changed"
+                    out.write(code_changed_line(reader, change, as_json=as_json, etype=etype))
+                    out.flush()
+                    if quiet:
+                        QT.record_delivery(cfg, reader, {"id": None, "type": etype,
+                                                         "campaign": None}, "wake")
+                    if not restart:
+                        return printed
+                    lock.keep = True
+                    return Restart(printed, change, printed_through, lock.fd)
+                if stop is not None and stop():
                     return printed
-                lock.keep = True
-                return Restart(printed, change, printed_through, lock.fd)
-            if stop is not None and stop():
+                if _sleep_while_parent(poll, parent_pid):
+                    return printed
+        except (_RoleLost, ValueError):     # ValueError: `cursor_note_pending` refused
+            if role_lost():
                 return printed
-            if _sleep_while_parent(poll, parent_pid):
-                return printed
+            raise
 
 
 def watch(cfg, accept, *, since=None, from_start=False, as_json=True, poll_s=None, types=None,

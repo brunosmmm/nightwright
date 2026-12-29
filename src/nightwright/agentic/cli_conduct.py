@@ -16,6 +16,7 @@ from .. import worknames as WN
 from ..console import console
 from ..report import _dump_json
 from . import cli_scope as CS
+from . import conductor_role as CR
 from . import events as E
 from . import queue as Q
 from . import quiet as QT
@@ -42,6 +43,7 @@ def conduct_status(cfg, *, recent=10) -> dict:
         "lease": payload["lease"],
         "slots": payload["slots"],
         "conductor_pid": E.reader_holder(cfg, "conductor"),
+        "role": CR.status(cfg, os.environ),                  # SPEC-0888
         "stewards": [{"address": f["reader"][len("mailbox:"):], "pid": f["pid"],
                       "lag": f["lag"]}
                      for f in E.followers(cfg) if f["kind"] == "mailbox" and f["held"]],
@@ -325,6 +327,7 @@ def attach(queue_group):
         c = st["counts"]
         console.print(f"[bold]Conduct status[/] · {lease_txt} · {cond} · "
                       f"{st['slots']['text']} · queued {c['queued']} · parked {c['parked']}")
+        console.print(CR.status_line(st["role"]), markup=False, highlight=False)
         if st["stewards"]:
             console.print("stewards: " + ", ".join(
                 f"{s['address']} (pid {s['pid']}, lag {s['lag']})" for s in st["stewards"]),
