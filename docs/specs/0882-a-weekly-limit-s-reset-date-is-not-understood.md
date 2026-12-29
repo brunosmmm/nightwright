@@ -2,7 +2,7 @@
 id: SPEC-0882
 title: "A weekly limit's reset date is understood"
 short_title: "Weekly limit reset date"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -123,21 +123,21 @@ The implementer adds any further distinct message it finds there.
 
 ## Acceptance criteria
 
-- [ ] AC1: `named_reset` reads the 2026-11-05 message, cut at 2026-11-05 16:14 in New York, as 2026-11-09 00:00
+- [x] AC1: `named_reset` reads the 2026-11-05 message, cut at 2026-11-05 16:14 in New York, as 2026-11-09 00:00
       there. It also reads a full month name, a date with a clock time, without one and without a zone.
-- [ ] AC2: Cut on 2026-12-30, `resets Jan 2` gives 2027-01-02. A date that does not exist, an impossible clock time,
+- [x] AC2: Cut on 2026-12-30, `resets Jan 2` gives 2027-01-02. A date that does not exist, an impossible clock time,
       an unknown zone and a date more than 32 days ahead give None.
-- [ ] AC3: With a dated reset days ahead, the usage pause ends 6 hours after the cut; with one less than 6 hours
+- [x] AC3: With a dated reset days ahead, the usage pause ends 6 hours after the cut; with one less than 6 hours
       ahead it ends `RESET_MARGIN_S` after the reset. A second cut 6 hours later pauses 6 hours again.
-- [ ] AC4: For a dated reset days ahead, the period's `reset_at` is the date and its `until` is
+- [x] AC4: For a dated reset days ahead, the period's `reset_at` is the date and its `until` is
       `RESET_MARGIN_S` later; `covering` returns that `until` after the pause has ended, and a `tick` then leaves the
       period open.
-- [ ] AC5: A successful run of the same backend that started after the last cut ends that period before its reset.
-- [ ] AC6: A file marked `{"rebuild": 1}` that holds the 15-minute 2026-11-05 period is rebuilt once: that period
+- [x] AC5: A successful run of the same backend that started after the last cut ends that period before its reset.
+- [x] AC6: A file marked `{"rebuild": 1}` that holds the 15-minute 2026-11-05 period is rebuilt once: that period
       ends at the named reset, live periods are unchanged, the old content is in
       `usage-limits.jsonl.before-rebuild-2`, an existing `.before-rebuild` is untouched and no event is emitted.
-- [ ] AC7: Every message of the wording table gives its expected kind, backend and reset.
-- [ ] AC8: A clock time without a date, an epoch and "resets in N days" pause as before.
+- [x] AC7: Every message of the wording table gives its expected kind, backend and reset.
+- [x] AC8: A clock time without a date, an epoch and "resets in N days" pause as before.
 - [ ] (post-merge) The real record holds the 2026-11-05 limit until its reset. Check: after the runner has ticked on
       the merged code, read `usage-limits.jsonl` in the agentic data directory; it starts with `{"rebuild": 2}`, and
       the `claude:weekly` period starting 2026-11-05 has `reset_at` and `end` of 2026-11-09T00:00:00-05:00. While the
@@ -155,6 +155,20 @@ The implementer adds any further distinct message it finds there.
 - **Tier check:** `python3 tools/test_tiers.py --check` exits 0.
 - **Regression guard:** `tests/test_usage_limit_waits.py` passes; the project's gates pass.
 
+### Test record (2026-12-29)
+
+`uv run pytest -q tests/test_usage_limits.py tests/test_thrash_brakes.py tests/test_usage_limit_waits.py`:
+273 passed. `python3 tools/test_tiers.py --check` exits 0. The affected tests were left to gating. The
+`run_failed` events held no limit message beyond those listed under the wording table.
+
+- AC1, AC2: `tests/test_usage_limits.py::test_a_reset_named_by_month_and_day`
+- AC3: `tests/test_thrash_brakes.py::test_the_pause_ends_at_the_named_reset`,
+  `::test_a_limit_that_still_holds_pauses_6_hours_again`
+- AC4, AC5: `tests/test_usage_limits.py::test_a_dated_reset_holds_the_period_past_the_pause_until_a_run_succeeds`
+- AC6: `tests/test_usage_limits.py::test_the_second_rebuild_ends_the_old_weekly_period_at_its_reset`
+- AC7: `tests/test_usage_limits.py::test_every_limit_message_of_past_runs`
+- AC8: `tests/test_thrash_brakes.py::test_the_pause_ends_at_the_named_reset`
+
 ## Rollout / migration
 
 The first tick on the merged code rebuilds the record. To go back, copy `usage-limits.jsonl.before-rebuild-2` over
@@ -168,10 +182,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named test files pass.
-- [ ] No regressions (the queue's gates).
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Test plan executed; the named test files pass.
+- [x] No regressions (the queue's gates).
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

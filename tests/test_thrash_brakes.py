@@ -371,6 +371,8 @@ def test_park_judge_auto_mode_conductor_rows():                                 
 LIMIT = "You've hit your 5-hour limit \u00b7 resets 5:20am (America/New_York)"
 AT = dt.datetime(2026, 12, 27, 9, 57, tzinfo=dt.timezone.utc).timestamp()      # 4:57 in New York
 RESET = dt.datetime(2026, 12, 27, 10, 20, tzinfo=dt.timezone.utc).timestamp()
+RESET_8AM = dt.datetime(2026, 12, 27, 13, 0, tzinfo=dt.timezone.utc).timestamp()   # New York
+WEEKLY = "You've hit your weekly limit \u00b7 resets"
 
 
 def _failed(text, **more):
@@ -408,12 +410,28 @@ def test_a_timed_out_run_that_mentions_a_limit_is_not_one():
     ("5-hour limit reached \u00b7 resets 15pm (UTC)", AT, None),
     ("You've hit your 5-hour limit", AT, None),
     (f"Claude AI usage limit reached|{int(RESET)}", AT, RESET + PG.RESET_MARGIN_S),
+    # SPEC-0882: a date days ahead pauses 6 hours, a nearer one until just after it
+    (f"{WEEKLY} Jan 2, 12am (America/New_York)", AT, AT + PG.MAX_RESET_WAIT_S),
+    (f"{WEEKLY} Dec 27, 8am (America/New_York)", AT, RESET_8AM + PG.RESET_MARGIN_S),
+    # the other forms further out than 6 hours, and "in N days", pause as before
+    (f"Claude AI usage limit reached|{int(AT) + 90000}", AT, None),
+    ("Weekly usage limit reached. It resets in 5 days.", AT, None),
 ])
 def test_the_pause_ends_at_the_named_reset(tmp_path, text, now, want):
     cfg = {"data_dir": str(tmp_path)}
     assert PG.reset_at(_failed(text), now) == want
     PG.note_usage(cfg, now=now, result=_failed(text))
     assert PG.usage_until(cfg, now=now) == (want or now + PG.USAGE_PAUSE_S)
+
+
+def test_a_limit_that_still_holds_pauses_6_hours_again(tmp_path):
+    cfg = {"data_dir": str(tmp_path)}
+    result = _failed(f"{WEEKLY} Jan 2, 12am (America/New_York)")
+    PG.note_usage(cfg, now=AT, result=result)
+    again = AT + PG.MAX_RESET_WAIT_S
+    assert PG.usage_until(cfg, now=again) is None
+    PG.note_usage(cfg, now=again, result=result)
+    assert PG.usage_until(cfg, now=again) == again + PG.MAX_RESET_WAIT_S
 
 
 def _cut_off():

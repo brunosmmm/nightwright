@@ -67,13 +67,22 @@ _MODEL_LIMIT_RE = re.compile(r"\b(?:opus|sonnet|haiku|fable)\b[^\n]{0,20}\blimit
 _RESET_CLOCK_RE = re.compile(r"\bresets (?:at )?(\d{1,2})(?::(\d\d))?\s*([ap])\.?m\b\.?"
                              r"(?:\s*\(([\w+/-]+)\))?", re.IGNORECASE)
 _RESET_EPOCH_RE = re.compile(r"limit reached\|(\d{10})\b", re.IGNORECASE)
+# "resets Nov 9, 12am (America/New_York)", "resets on January 2": a weekly limit (SPEC-0882)
+_RESET_DATE_RE = re.compile(
+    r"\bresets (?:(?:on|at) )?"
+    r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) (\d{1,2})\b"
+    r"(?:(?:,\s*|\s+at\s+|\s+)(\d{1,2})(?::(\d\d))?\s*([ap])\.?m\b\.?)?"
+    r"(?:\s*\(([\w+/-]+)\))?", re.IGNORECASE)
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 # what only the claude CLI says; "hit your usage limit" is Cursor's too
 _CLAUDE_LIMIT_RE = re.compile(r"claude|\bresets\b|\b(?:session|weekly|\d+[- ]hour) limit\b",
                               re.IGNORECASE)
 # "resets in 5 days" (Cursor); the provider rounds the count (SPEC-0878)
 _RESET_DAYS_RE = re.compile(r"\bresets in ([1-9]\d{0,2}) days?\b", re.IGNORECASE)
 RESET_MARGIN_S = 60                 # the account may open a moment after the time it names
-MAX_RESET_WAIT_S = 6 * 3600         # a reset further out (a weekly limit) is polled instead
+MAX_RESET_WAIT_S = 6 * 3600         # the longest one pause taken from a named reset
+MAX_DATED_RESET_S = 32 * 86400      # a date further ahead is one that has just passed
 LIMIT_MESSAGE_MAX = 300             # the CLI's limit message is one short line, not a report
 
 
@@ -230,9 +239,10 @@ def _limit_message(result, obj: dict) -> str:
 
 
 def reset_at(result, now=None) -> float | None:
-    """When the account limit that ended the run is lifted (epoch, with `RESET_MARGIN_S`), None
-    when its message names no time within `MAX_RESET_WAIT_S`. A clock time is the next one, in
-    the zone the message names, else the local one."""
+    """When to try again after the account limit that ended the run (epoch): its reset with
+    `RESET_MARGIN_S`. A dated reset further out than `MAX_RESET_WAIT_S` is cut to that
+    (SPEC-0882); any other form then gives None, as does a message that names no time. A clock
+    time is the next one, in the zone the message names, else the local one."""
     if result is None:
         return None
     msg, now_e = _limit_message(result, _raw_result(getattr(result, "raw_path", None)) or {}), \
@@ -240,15 +250,45 @@ def reset_at(result, now=None) -> float | None:
     at = named_reset(msg, now_e)
     if at is None:
         return None
+    if at == dated_reset(msg, now_e):
+        return min(at + RESET_MARGIN_S, now_e + MAX_RESET_WAIT_S)
     return at + RESET_MARGIN_S if now_e < at + RESET_MARGIN_S <= now_e + MAX_RESET_WAIT_S else None
 
 
+def dated_reset(msg: str, now_e: float) -> float | None:
+    """The reset (epoch) a message names by month and day (SPEC-0882): the next such date after
+    `now_e` (less `RESET_MARGIN_S`), at the start of the day when it names no clock time. None
+    for a date or time that does not exist, an unknown zone, or more than `MAX_DATED_RESET_S`
+    ahead."""
+    found = _RESET_DATE_RE.search(msg)
+    if not found:
+        return None
+    month, day, hour, minute, half, zone_name = found.groups()
+    if hour is not None and not (1 <= int(hour) <= 12 and int(minute or 0) <= 59):
+        return None
+    clock = (0, 0) if hour is None else \
+        (int(hour) % 12 + (12 if half.lower() == "p" else 0), int(minute or 0))
+    try:
+        zone = ZoneInfo(zone_name) if zone_name else None
+        year = dt.datetime.fromtimestamp(now_e, tz=zone).year
+        date = (_MONTHS.index(month[:3].lower()) + 1, int(day), *clock)
+        at = dt.datetime(year, *date, tzinfo=zone).timestamp()
+        if at + RESET_MARGIN_S <= now_e:
+            at = dt.datetime(year + 1, *date, tzinfo=zone).timestamp()
+    except (ValueError, OSError, KeyError):     # KeyError: ZoneInfoNotFoundError
+        return None
+    return at if at - now_e <= MAX_DATED_RESET_S else None
+
+
 def named_reset(msg: str, now_e: float) -> float | None:
-    """The reset time (epoch) a limit message names, None when it names none. A clock time is
-    the next one after `now_e` (less `RESET_MARGIN_S`); "in N days" counts from `now_e`."""
+    """The reset time (epoch) a limit message names, None when it names none. An epoch comes
+    first, then a date (`dated_reset`), a clock time, the next one after `now_e` (less
+    `RESET_MARGIN_S`), and "in N days", counted from `now_e`."""
     epoch, clock = _RESET_EPOCH_RE.search(msg), _RESET_CLOCK_RE.search(msg)
     if epoch:
         at = float(epoch.group(1))
+    elif (dated := dated_reset(msg, now_e)) is not None:
+        at = dated
     elif clock:
         hour, minute = int(clock.group(1)), int(clock.group(2) or 0)
         if not 1 <= hour <= 12 or minute > 59:

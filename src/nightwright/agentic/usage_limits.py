@@ -8,7 +8,8 @@ those no run closed. Recording never fails a step or a tick; a failure is journa
 here changes what the usage pause holds.
 
 SPEC-0878: a file built by the first backfill, which guessed backends from the wording, is
-rebuilt once. A file starting with the `_MARKER` line needs no rebuild."""
+rebuilt once; SPEC-0882 rebuilds once more, to read dated resets. A file starting with the
+`_MARKER` line needs no rebuild."""
 from __future__ import annotations
 
 import datetime as dt
@@ -24,7 +25,7 @@ from . import store
 
 EXTEND_S = 1800         # a cut this long after `until` still belongs to the period
 _FAMILY_RE = re.compile(r"opus|sonnet|haiku|fable")
-_MARKER = {"rebuild": 1}        # the first line; it has no `id`, so it is no period
+_MARKER = {"rebuild": 2}        # the first line; it has no `id`, so it is no period
 
 
 def periods_path(cfg) -> Path:
@@ -298,7 +299,8 @@ def note_cut(cfg, *, campaign, run, backend: str, kind: str, model: str | None, 
 
 
 def note_wall(cfg, result, now: float, until: float, *, campaign=None, run=None) -> None:
-    """A run cut by an account limit, for which a pause until `until` was taken. Never raises."""
+    """A run cut by an account limit, for which a pause until `until` was taken. A dated reset
+    holds the period until itself (SPEC-0882), past the pause. Never raises."""
     if result is None:
         return
     try:
@@ -313,6 +315,9 @@ def note_wall(cfg, result, now: float, until: float, *, campaign=None, run=None)
             text += "\nfeature_unavailable"
         rec = _record(result)
         at = _cut_time(rec, now)
+        dated = PG.dated_reset(PG._limit_message(result, obj), at)
+        if dated is not None:
+            until = max(until, dated + PG.RESET_MARGIN_S)
         note_cut(cfg, campaign=campaign, run=run,
                  backend=_backend_of_run(cfg, rec, text), kind=kind_of(text),
                  model=None, at=at, reset=PG.named_reset(msg, at), until=until, now=now)
@@ -486,7 +491,7 @@ def _marked(path: Path) -> bool:
 def _rebuild(cfg, now: float) -> None:
     """Compute the backfilled periods again and copy the live ones; the old file is kept."""
     path = periods_path(cfg)
-    kept = path.with_name(path.name + ".before-rebuild")
+    kept = path.with_name(f"{path.name}.before-rebuild-{_MARKER['rebuild']}")
     if not kept.exists():
         part = path.with_name(kept.name + ".part")      # never a half copy under the kept name
         shutil.copyfile(path, part)

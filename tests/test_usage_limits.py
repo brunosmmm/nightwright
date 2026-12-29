@@ -7,6 +7,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 import yaml
@@ -27,7 +28,9 @@ FIVE = "You've hit your 5-hour limit ∙ resets 11:20am"
 OPUS = "You've hit your Opus limit · resets 3pm"
 DAYS = "Weekly usage limit reached. It resets in 5 days."
 OUT = "You're out of usage"
-MARKER = '{"rebuild": 1}\n'
+MARKER = '{"rebuild": 2}\n'
+NY = ZoneInfo("America/New_York")
+NOV_9 = "You've hit your weekly limit · resets Nov 9, 12am (America/New_York)"
 
 
 def _cfg(tmp_path):
@@ -870,7 +873,7 @@ def _unmarked(cfg):
 
 
 def _kept(cfg):
-    return UL.periods_path(cfg).with_name("usage-limits.jsonl.before-rebuild")
+    return UL.periods_path(cfg).with_name("usage-limits.jsonl.before-rebuild-2")
 
 
 def _listed(periods):
@@ -1013,6 +1016,140 @@ def test_a_cut_is_recorded_when_its_rebuild_fails_and_the_next_rebuild_keeps_it(
     UL.tick(cfg, now=T0 + 1)
     assert UL.periods_path(cfg).read_text().startswith(MARKER)
     assert UL.read_periods(cfg)[-1] == cut
+
+
+# ---- a reset named by date (SPEC-0882) ----------------------------------------------------------
+
+def _ny(*parts):
+    return dt.datetime(*parts, tzinfo=NY).timestamp()
+
+
+CUT = _ny(2026, 11, 5, 16, 14)          # run 001 of FIX-Meta-Tools-20261105-bf03
+
+
+@pytest.mark.parametrize("message,now,want", [
+    (NOV_9, CUT, _ny(2026, 11, 9)),
+    ("resets November 9, 12am (America/New_York)", CUT, _ny(2026, 11, 9)),
+    ("Resets on NOV 9 at 5:20 pm (America/New_York)", CUT, _ny(2026, 11, 9, 17, 20)),
+    ("resets at Nov 9 12pm (America/New_York)", CUT, _ny(2026, 11, 9, 12)),
+    ("resets Nov 9 (America/New_York)", CUT, _ny(2026, 11, 9)),
+    ("resets Sept 9", _ny(2026, 9, 1), dt.datetime(2026, 9, 9).astimezone().timestamp()),
+    ("resets Nov 9, 5pm", CUT, dt.datetime(2026, 11, 9, 17).astimezone().timestamp()),
+    # within the margin it is still this year's date; after it the next one is a year away
+    (NOV_9, _ny(2026, 11, 9) + PG.RESET_MARGIN_S - 1, _ny(2026, 11, 9)),
+    (NOV_9, _ny(2026, 11, 9) + PG.RESET_MARGIN_S, None),
+    ("resets Jan 2 (America/New_York)", _ny(2026, 12, 30), _ny(2027, 1, 2)),
+    ("resets Dec 7 (America/New_York)", _ny(2026, 11, 5), _ny(2026, 12, 7)),       # 32 days
+    ("resets Dec 8 (America/New_York)", _ny(2026, 11, 5), None),
+    ("resets Nov 31", CUT, None),
+    ("resets Feb 29", _ny(2027, 2, 1), None),
+    ("resets Nov 9, 13pm", CUT, None),
+    ("resets Nov 9, 0am", CUT, None),
+    ("resets Nov 9, 5:60pm", CUT, None),
+    ("resets Nov 9, 12am (Not/AZone)", CUT, None),
+    (f"limit reached|{int(CUT) + 60} resets Nov 9", CUT, int(CUT) + 60),     # an epoch first
+    ("resets Nov 9 (America/New_York); it resets in 2 days", CUT, _ny(2026, 11, 9)),
+])
+def test_a_reset_named_by_month_and_day(message, now, want):
+    assert PG.named_reset(message, now) == want
+
+
+def test_a_dated_reset_holds_the_period_past_the_pause_until_a_run_succeeds(tmp_path):
+    cfg = _cfg(tmp_path)
+    reset = _ny(2026, 11, 9)
+    _cut(cfg, "001-implementer", NOV_9, at=CUT)
+    pause_end = PG.usage_until(cfg, CUT)
+    assert pause_end == CUT + PG.MAX_RESET_WAIT_S
+    [p] = UL.read_periods(cfg)
+    assert (p["reset_at"], p["until"]) == (_iso(reset), _iso(reset + PG.RESET_MARGIN_S))
+    later = pause_end + UL.EXTEND_S + 3600                  # between two checks
+    assert PG.usage_until(cfg, later) is None
+    UL.tick(cfg, now=later)
+    now = dt.datetime.fromtimestamp(later).astimezone()
+    assert UL.covering(cfg, "nobody", "implementer", now).timestamp() == \
+        reset + PG.RESET_MARGIN_S
+    assert UL.read_periods(cfg)[0]["end"] is None
+    _cut(cfg, "002-implementer", NOV_9, at=later)           # the same period
+    _ok(cfg, "003-implementer", later - 5)                  # began before the last cut
+    [p] = UL.read_periods(cfg)
+    assert p["end"] is None and len(p["cut_runs"]) == 2
+    _ok(cfg, "004-implementer", later + 60)
+    [p] = UL.read_periods(cfg)
+    assert p["end"] == p["resumed_at"] == _iso(later + 60)
+
+
+def test_a_date_in_a_longer_text_does_not_hold_the_period(tmp_path):
+    cfg = _cfg(tmp_path)
+    res = _result(cfg, "001-implementer", f"I test this message:\n{NOV_9}", started=CUT - 10)
+    PG.note_usage(cfg, CUT, res)
+    [p] = UL.read_periods(cfg)
+    assert p["until"] == _iso(CUT + PG.USAGE_PAUSE_S)
+
+
+def test_a_models_limit_with_a_date_lasts_until_it(tmp_path):
+    cfg = _cfg(tmp_path)
+    res = _result(cfg, "001-implementer",
+                  "You've hit your Opus limit · resets Nov 9, 12am (America/New_York)",
+                  started=CUT - 10)
+    UL.note_run(cfg, res, now=CUT)
+    [p] = UL.read_periods(cfg)
+    assert p["kind"] == "model"
+    assert p["reset_at"] == p["until"] == _iso(_ny(2026, 11, 9))
+
+
+def test_the_second_rebuild_ends_the_old_weekly_period_at_its_reset(tmp_path):
+    cfg = _cfg(tmp_path)
+    _campaign(cfg)
+    _failed_run(cfg, "001-implementer", NOV_9, CUT, "opus")
+    _failed_run(cfg, "002-implementer", NOV_9, CUT + 1800, "opus")
+    short = [_old("claude", "weekly", at, [run], until=at + PG.USAGE_PAUSE_S)
+             for at, run in ((CUT, "001-implementer"), (CUT + 1800, "002-implementer"))]
+    live = _old("claude", "five_hour", CUT - 86400, ["003-implementer"], source="live",
+                extra="kept")
+    text = '{"rebuild": 1}\n' + "".join(json.dumps(p) + "\n" for p in [live, *short])
+    path = UL.periods_path(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    first_copy = path.with_name("usage-limits.jsonl.before-rebuild")
+    first_copy.write_text("the first rebuild's copy")
+    events = len(EV.read_since(cfg, 0))
+    UL.tick(cfg, now=T0)
+    assert path.read_text().startswith(MARKER)
+    assert _kept(cfg).read_text() == text
+    assert first_copy.read_text() == "the first rebuild's copy"
+    assert len(EV.read_since(cfg, 0)) == events and not _journal(cfg)
+    kept_live, weekly = UL.read_periods(cfg)
+    assert kept_live == live
+    assert weekly["id"] == short[0]["id"] and _listed([weekly]) == \
+        ["001-implementer", "002-implementer"]
+    assert weekly["reset_at"] == weekly["until"] == weekly["end"] == _iso(_ny(2026, 11, 9))
+    after = path.read_bytes()
+    UL.tick(cfg, now=T0)
+    assert path.read_bytes() == after
+
+
+# every distinct limit message of the `run_failed` events on 2026-12-29, verbatim
+_FIVE_HOUR = "You've hit your 5-hour limit · resets {} (America/New_York)"
+WORDINGS = [
+    ("Weekly usage limit reached. It resets in 5 days. Buy credits to keep going now, or "
+     "upgrade your plan for more weekly usage.", "grok-4.7-xhigh", "weekly", "cursor",
+     CUT + 5 * 86400),
+    *[(_FIVE_HOUR.format(clock), None, "five_hour", "claude", _ny(2026, 11, day, hour, 20))
+      for clock, day, hour in (("2:20am", 6, 2), ("5:20am", 6, 5), ("11:20am", 6, 11),
+                               ("3:20pm", 6, 15), ("4:20pm", 5, 16), ("8:20pm", 5, 20),
+                               ("9:20pm", 5, 21))],
+    ("You've hit your session limit · resets 2:50pm (America/New_York)", None, "five_hour",
+     "claude", _ny(2026, 11, 6, 14, 50)),
+    (NOV_9, None, "weekly", "claude", _ny(2026, 11, 9)),
+]
+
+
+@pytest.mark.parametrize("message,model,kind,backend,reset", WORDINGS)
+def test_every_limit_message_of_past_runs(tmp_path, message, model, kind, backend, reset):
+    cfg = _cfg(tmp_path)
+    _cut(cfg, "001-implementer", message, at=CUT, backend=None, model=model)
+    [p] = UL.read_periods(cfg)
+    assert (p["kind"], p["backend"], p["reset_at"]) == (kind, backend, _iso(reset))
 
 
 # ---- the map ----------------------------------------------------------------------------------
