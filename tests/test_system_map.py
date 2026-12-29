@@ -941,7 +941,7 @@ def test_the_repositorys_own_list_of_records():
         "Idea": ("ideas file (org)", ["title and summary", "project, epic", "open questions, log",
                                       "where it came from", "what nw did to it"]),
         "Spec":("docs/specs, in the project", ["design", "acceptance criteria", "status"]),
-        "Queue item": ("campaign folder", ["state and priority", "branch", "cost so far",
+        "Queue item": ("campaign folder", ["state, priority and reviewers", "branch", "cost so far",
                                            "summary: before and now, would you notice, trouble",
                                            "summary: model and cost",
                                            "summary spend today, in the data folder"]),

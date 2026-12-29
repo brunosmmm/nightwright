@@ -10023,7 +10023,11 @@ def _close_stale(cfg, cid: str, ev: dict, ctx: _Ctx) -> str:
     rid, persona = ev["run_id"], ev["persona"]
     rd = store.runs_dir(cfg, cid) / rid
     label = RP.run_status(rd)
-    req = _adopt_request(rd, ev, _repo_root(store.read_state(cfg, cid)) or None)
+    try:                              # SPEC-0966: only to find a declared reviewer's schema
+        root = _repo_root(store.read_state(cfg, cid)) or None
+    except (ValueError, OSError):
+        root = None
+    req = _adopt_request(rd, ev, root)
     budget = float(ev.get("max_budget_usd") or req.max_budget_usd or 0.0)
     if label in ("finished", "vanished"):
         rr = collect(req, cfg)

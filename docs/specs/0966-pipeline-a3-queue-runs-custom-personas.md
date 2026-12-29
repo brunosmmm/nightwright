@@ -234,6 +234,10 @@ Run: `uv run pytest -q` on `tests/test_agentic_review_set.py`,
 `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0. The affected
 tests were left to gating. `tests/test_campaign_timeline.py` was added to the run after the first
 gate failed on its standard-library import check, and passed.
+After the second gate, `tests/test_usage_levels.py` and `tests/test_system_map.py` were also run
+and passed; the latter now expects the new "Queue item" wording of `_records.yaml`. The unedited
+`test_usage_levels.py::test_a_stale_run_closed_by_the_queue_is_collected_with_the_config` covers
+closing a stale run of a campaign whose state cannot be read.
 
 Below, `S` is `test_agentic_review_set.py`, `Q` is
 `test_agentic_declared_reviewers_queue_integration.py` and `D` is
