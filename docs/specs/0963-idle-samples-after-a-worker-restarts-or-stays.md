@@ -2,7 +2,7 @@
 id: SPEC-0963
 title: "Idle samples after a worker restarts or stays without jobs"
 short_title: "Sample a worker after a restart"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -224,6 +224,10 @@ cron starts, has the line but no sampler until its next job.
 ## Split remainders
 
 - Restart sampling on a worker box without cron — samples after a restart of a box that has no `crontab` command, refuses it or runs no cron daemon; such a box is sampled again from its next job. (needs: this)
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-2312-20261229-77c8 — `nw workers check <name> --json` reports `idle_restart` `cron` for that worker; `not_yet` means no data.
 
 ## Definition of done
 
