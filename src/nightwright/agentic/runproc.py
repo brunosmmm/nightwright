@@ -570,6 +570,9 @@ def main(argv=None) -> int:
     began = time.monotonic()
     exit_path = run_dir / "exit.json"
 
+    meter = None                                # SPEC-0884: the scope's or the job's
+    job_meter = None
+
     def finish(code, *, timed_out=False, killed_by=None, sig=None, **extra):
         write_json_atomic(exit_path, {
             "exit_code": code, "timed_out": timed_out, "killed_by": killed_by, "signal": sig,
@@ -605,8 +608,16 @@ def main(argv=None) -> int:
                         return 0
 
                 # SPEC-0721: the agent alone is in the scope, so this wrapper outlives an OOM kill
+                measure, unit = launch.get("measure"), None
+                if isinstance(measure, dict) and measure.get("cgroup"):         # SPEC-0884
+                    job_meter = _job_meter(measure["cgroup"])
+
                 def in_scope(command):
-                    return LM.wrap(command, launch.get("memory_limit"), env, policy="continue")[0]
+                    nonlocal unit
+                    lim = launch.get("memory_limit")
+                    argv, unit = LM.wrap(command, lim, env, policy="continue",
+                                         **({"meter": True} if measure is True and not lim else {}))
+                    return argv
                 kw = {"stdin": stdin, "stdout": out, "stderr": err, "cwd": launch.get("cwd"),
                       "env": env, "process_group": 0}
                 child = wrapped.popen(argv, around=in_scope, **kw) if wrapped \
@@ -616,6 +627,9 @@ def main(argv=None) -> int:
             finish(-1, error=str(e))
             return 0
         state["child"] = child
+        if unit and measure is True:
+            from . import resource_meter as RSM
+            meter = RSM.RunMeter(unit, child.pid)
         write_json_atomic(run_dir / "child.json", {
             "pid": child.pid, "pgid": child.pid, "start_ticks": start_ticks(child.pid)})
         if state["term"]:
@@ -632,6 +646,8 @@ def main(argv=None) -> int:
             if kill_at and now >= kill_at and not kill_sent:
                 kill_sent = True
                 _killpg(child.pid, signal.SIGKILL)
+            if meter is not None:
+                meter.tick()
             time.sleep(0.05)
         rc = PT.exit_status(child.returncode) if wrapped else child.returncode
         _killpg(child.pid, signal.SIGKILL) if (timed_out or state["term"]) else None
@@ -643,7 +659,11 @@ def main(argv=None) -> int:
             killed_by = "external"
         if stream:
             extract_result(run_dir)
-        finish(-1 if rc < 0 else rc, timed_out=timed_out, killed_by=killed_by, sig=sig)
+        resources = _resources(launch, unit, meter, job_meter, round(time.monotonic() - began, 3),
+                               killed_by == "external" and rc in (-signal.SIGKILL, 137)
+                               or killed_by is None and rc == 137)
+        finish(-1 if rc < 0 else rc, timed_out=timed_out, killed_by=killed_by, sig=sig,
+               **({"resources": resources} if resources else {}))
     except BaseException as e:                       # leave a diagnosis, never a silent death
         import traceback
         traceback.print_exc()
@@ -663,6 +683,37 @@ def main(argv=None) -> int:
             finish(-1, error=error)
         return 1
     return 0
+
+
+def _job_meter(cgroup):
+    """SPEC-0884: a begun meter over this Slurm job's cgroup; None when it cannot be had."""
+    try:
+        from . import gate_cgroup as GC
+        meter = GC.Meter(Path(cgroup))
+        meter.begin()
+        return meter
+    except Exception:                               # noqa: BLE001 — never fails a run
+        return None
+
+
+def _resources(launch, unit, meter, job_meter, wall_s: float, sigkilled: bool) -> dict | None:
+    """SPEC-0884: `{used, limit?, oom?}` of the run; None when nothing was read. A SIGKILLed
+    agent may take its scope with it before a reading, so systemd is asked once why."""
+    try:
+        from . import local_memory as LM
+        used = (meter.finish(wall_s) if meter else
+                job_meter.end(wall_s) if job_meter else None)
+        lim = launch.get("memory_limit")
+        oom = (LM.oom_error(unit, lim) or LM.oom_logged(unit, lim)) if sigkilled and unit else None
+        if oom:
+            used = {**(used or {}), "oom_kills": max((used or {}).get("oom_kills") or 0, 1)}
+        if not used and not oom:
+            return None
+        return {**({"used": used} if used else {}),
+                **({"limit": dict(lim)} if lim and unit else {}),
+                **({"oom": oom} if oom else {})}
+    except Exception:                               # noqa: BLE001 — never fails a run
+        return None
 
 
 def _killpg(pgid, sig) -> None:

@@ -15,19 +15,22 @@ records:
     fields: [options, "answer, and who gave it"]
   - name: Agent run
     where: in the item's folder
-    fields: ["role, model", which backend ran it, verdict, cost]
+    fields: ["role, model", which backend ran it, verdict, cost, what it used]
   - name: Usage limit
     where: usage limits file
     fields: [backend and kind, start and end, reset time, runs cut and when work resumed]
   - name: System period
     where: system timeline file
     fields: [what and why, start and end, "machine, backend or project"]
+  - name: Machine sample
+    where: machine samples file
+    fields: [when, "memory, cpu and pressure", agents and tests running]
   - name: Step
     where: the item's ledger
     fields: [what happened, "when, and by whom"]
   - name: Test result
     where: in the item's folder
-    fields: [command, passed or failed]
+    fields: [command, passed or failed, what it used]
   - name: Past conflicts
     where: data folder
     fields: [files each merged item changed, conflicts and repair time]
@@ -73,4 +76,4 @@ rows:
   - [Question, Agent run, Step, Test result]
   - [Main check, Refused sign-in, Usage limit, Event]
   - [Skill load note, Phone subscription, Phone channel, Phone answer code]
-  - [~, ~, System period]
+  - [~, ~, System period, Machine sample]

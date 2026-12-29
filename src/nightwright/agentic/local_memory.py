@@ -17,6 +17,7 @@ import time
 import uuid
 
 KEY = "_memory_limit"               # on a gate dict: `{ram_mb, swap_mb}`, set by `limited`
+METER_KEY = "_meter"                # SPEC-0884: on a gate dict of this machine, to measure it
 OFF_ENV = "NW_LOCAL_MEMORY_OFF"     # tests: no scope whatever the config says
 DEFAULT_SHARE = 0.5
 SWAP_SHARE = 0.25                   # of the RAM limit, on top of it
@@ -25,6 +26,7 @@ SETTING = "agentic.local_memory_max"
 PROBE_TIMEOUT_S = 10.0
 PROBE_RETRY_S = 60.0
 RESULT_WAIT_S = 10.0
+LOG_WAIT_S = 2.0                    # SPEC-0884: for systemd's line about an OOM kill
 SIGKILLED = (-9, 137)
 _SIZE_RE = re.compile(r"(\d+(?:\.\d+)?)([MG])\Z")
 _SHARE_RE = re.compile(r"(\d+(?:\.\d+)?)%\Z")
@@ -64,10 +66,18 @@ def limit(cfg, total_mb: int | None = None) -> dict | None:
     return {"ram_mb": ram, "swap_mb": int(ram * SWAP_SHARE)}
 
 
+def metered() -> bool:
+    """SPEC-0884: whether a run on this machine gets a scope to be measured in, limit or not.
+    Never inside a Slurm job: a user scope would leave the job's cgroup."""
+    return not (os.environ.get(OFF_ENV) or os.environ.get("SLURM_JOB_ID"))
+
+
 def limited(gate: dict, cfg) -> dict:
-    """`gate` with this machine's limit; for the callers that run gates here, not on a worker."""
+    """`gate` with this machine's limit and measuring mark; for the callers that run gates here,
+    not on a worker."""
     lim = limit(cfg)
-    return {**gate, KEY: lim} if lim else gate
+    gate = {**gate, KEY: lim} if lim else gate
+    return {**gate, METER_KEY: True} if metered() else gate
 
 
 def describe(lim: dict) -> str:
@@ -75,11 +85,13 @@ def describe(lim: dict) -> str:
             f"{SETTING}")
 
 
-def _argv(binary: str, lim: dict, policy: str, unit: str | None, command: list) -> list[str]:
+def _argv(binary: str, lim: dict | None, policy: str, unit: str | None,
+          command: list) -> list[str]:
     # no variable expansion: systemd-run would rewrite `$VAR` and `$$` in the command itself
     return [binary, "--user", "--scope", "--quiet", "--expand-environment=no",
             "--description=nightwright local run", *([f"--unit={unit}"] if unit else []),
-            "-p", f"MemoryMax={lim['ram_mb']}M", "-p", f"MemorySwapMax={lim['swap_mb']}M",
+            *(["-p", f"MemoryMax={lim['ram_mb']}M", "-p", f"MemorySwapMax={lim['swap_mb']}M"]
+              if lim else []),
             "-p", f"OOMPolicy={policy}", "--", *command]
 
 
@@ -112,17 +124,18 @@ def usable(env=None) -> bool:
         return ok
 
 
-def wrap(command: list, lim: dict | None, env, *, policy: str) -> tuple[list, str | None]:
+def wrap(command: list, lim: dict | None, env, *, policy: str,
+         meter: bool = False) -> tuple[list, str | None]:
     """`(argv, scope unit)` that runs `command` under `lim`; `(command, None)` when there is no
-    limit or no scope can be had. `policy` is what an OOM kill does to the rest of the scope:
+    limit (and nothing to `meter`, SPEC-0884) or no scope can be had. `policy` is what an OOM kill does to the rest of the scope:
     `kill` ends all of it, `continue` leaves it running."""
-    if not lim or not usable(env):
+    if not (lim or meter) or not usable(env):
         return command, None
     unit = f"nw-local-{uuid.uuid4().hex[:12]}.scope"
     return _argv(_binary("systemd-run"), lim, policy, unit, command), unit
 
 
-def oom_error(unit: str, lim: dict, *, wait_s: float = RESULT_WAIT_S) -> str | None:
+def oom_error(unit: str, lim: dict | None, *, wait_s: float = RESULT_WAIT_S) -> str | None:
     """Why the OOM killer ended scope `unit`, or None when it did not. For a scope whose command
     was SIGKILLed. A failed scope stays loaded with its result until it is reset, done here."""
     systemctl = _binary("systemctl")
@@ -147,7 +160,34 @@ def oom_error(unit: str, lim: dict, *, wait_s: float = RESULT_WAIT_S) -> str | N
     if got.get("Result") != "oom-kill":
         return None
     peak = got.get("MemoryPeak") or ""
+    if not lim:                     # SPEC-0884: a scope that only measures
+        at = f", at {int(peak) / 2**30:.1f} GB" if peak.isdigit() else ""
+        return f"out of memory: killed because the machine ran out{at}"
     if peak.isdigit() and int(peak) < 0.95 * lim["ram_mb"] * 2**20:
         return (f"out of memory: killed because the machine ran out, at {int(peak) / 2**30:.1f} GB "
                 f"and below its own limit ({describe(lim)})")
     return f"out of memory: killed at the local memory limit ({describe(lim)})"
+
+
+def oom_logged(unit: str, lim: dict | None, *, wait_s: float = LOG_WAIT_S) -> str | None:
+    """SPEC-0884: what systemd logged about scope `unit`, or None without an OOM kill. Under
+    `OOMPolicy=continue` the unit's result stays clean and an emptied scope is gone, so
+    `oom_error` cannot see the kill; this line is what is left of it."""
+    journalctl = _binary("journalctl")
+    if not journalctl:
+        return None
+    end = time.monotonic() + wait_s
+    while True:                     # systemd may write it just after we reaped the command
+        try:
+            out = subprocess.run(
+                [journalctl, "--quiet", "--no-pager", "--output=cat", f"--user-unit={unit}"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=PROBE_TIMEOUT_S).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if "OOM killer" in out:
+            under = f", under its limit ({describe(lim)})" if lim else ""
+            return f"out of memory: ended by the kernel's OOM killer{under}"
+        if time.monotonic() >= end:
+            return None
+        time.sleep(0.2)

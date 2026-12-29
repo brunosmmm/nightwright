@@ -12,8 +12,10 @@ from nightwright.agentic import cli_scope as CS
 from nightwright.agentic import data_usage as DU
 from nightwright.agentic import gate_slots as GS
 from nightwright.agentic import lease as L
+from nightwright.agentic import machine_history as MH
 from nightwright.agentic import queue as Q
 from nightwright.agentic import remote_jobs as RJ
+from nightwright.agentic import resource_meter as RSM
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
 from nightwright.agentic import system_timeline as ST
@@ -673,10 +675,10 @@ def test_command_order_parses_only_new_lines_in_the_next_process(cfg, monkeypatc
     assert seen == []
 
 
-def test_data_usage_counts_the_three_files(cfg):
+def test_data_usage_counts_the_timeline_files(cfg):
     sample(cfg, 0)
     row = next(r for r in DU.usage(cfg)["sources"] if r["id"] == "system-timeline")
-    assert row["files"] == 3 and row["retention"]["rule"] == "size"
+    assert row["files"] == 4 and row["retention"]["rule"] == "size"    # SPEC-0884: the samples
 
 
 # ---- the report ------------------------------------------------------------------------------
@@ -885,3 +887,87 @@ def test_failing_update_does_not_fail_the_tick(cli_cfg, monkeypatch):
     failed = [r for r in Q.read_journal(cli_cfg) if r["kind"] == "system_timeline_failed"]
     assert [r["error"] for r in failed] == ["ValueError: broken"] * 2
     assert SC.RUNNER_KINDS["system_timeline_failed"] == ("error",)
+
+
+# ---- SPEC-0884: machine samples and memory kills ----------------------------------------------
+
+def test_a_memory_kill_row_is_a_record_with_the_campaign_and_the_persona(cfg):
+    cid = "SPEC-0001-20261225-aaaa"
+    journal(cfg, jrow(0, "start"), jrow(5, "oom_kill", campaign=cid, project="P", machine=ST.LOCAL,
+                                        what="persona implementer", run_id="001-implementer",
+                                        count=2, message="out of memory"),
+            jrow(5, "oom_kill", campaign=cid, project="P", machine=ST.LOCAL,
+                 what="gate tests", run_id="001-tests.json", count=1, message=None))
+    ST.sync(cfg, now=at(10))
+    doc = ST.report(cfg, since=at(0), until=at(10), now=at(10))
+    kills = [p for p in doc["periods"] if p["what"] == "oom_kill"]
+    assert [(p["kind"], p["project"], p["machine"], p["refs"], p["cost_h"]) for p in kills] == [
+        ("resource", "P", "local", [cid, "001-implementer"], None),
+        ("resource", "P", "local", [cid, "001-tests.json"], None)]
+    assert kills[0]["why"] == f"persona implementer of {cid} (001-implementer), 2 processes"
+    assert kills[1]["why"].startswith("gate tests of " + cid)
+    assert SC.RUNNER_KINDS["oom_kill"] == ("campaign", "what", "count")
+
+
+def test_the_sync_samples_the_machine_and_the_report_sums_it(cfg, monkeypatch, tmp_path):
+    proc = tmp_path / "proc"
+    (proc / "pressure").mkdir(parents=True)
+    (proc / "meminfo").write_text("MemTotal: 8192000 kB\nMemAvailable: 2048000 kB\n")
+    monkeypatch.setattr(RSM, "PROC", str(proc))
+    monkeypatch.setattr(GS, "held", lambda cfg, key: [1, 2])
+    ticks = iter([0.0, 0.002, 1.0, 1.003])
+    monkeypatch.setattr(MH.time, "thread_time", lambda: next(ticks))
+    for m, agents in ((0, 3), (1, 1)):
+        (proc / "stat").write_text(f"cpu  {100 + 300 * m} 0 0 {900 + 100 * m} 0 0 0 0\n")
+        ST.sync(cfg, sample={"occupied": 1, "slots": 2, "agents": agents}, now=at(m))
+    ST.sync(cfg, now=at(3))                         # a reader takes no sample
+    assert [(r["agents"], r["tests"]) for r in MH.read(cfg)] == [(3, 2), (1, 2)]
+    doc = ST.report(cfg, since=at(0), until=at(5), now=at(5))
+    assert doc["machine"] == {
+        "rows": 2, "mem_available_mb": 2000, "cpu_busy": {"mean": 0.75, "peak": 0.75},
+        "cpu_stall": None, "mem_stall": None, "io_stall": None, "agents": 3, "tests": 2}
+    assert doc["monitor"] == {"cpu_s": 0.003, "span_s": 60.0, "share": 0.003 / 60}
+    cid = "SPEC-0001-20261225-aaaa"
+    journal(cfg, jrow(2, "oom_kill", campaign=cid, what="gate tests", count=1, machine=ST.LOCAL))
+    ST.sync(cfg, now=at(3))
+    # the command reads the same files through a whole CLI config
+    full = make_cfg(tmp_path, tmp_path, tmp_path / "script.json")
+    full["data_dir"], full["cache_dir"] = cfg["data_dir"], cfg["cache_dir"]
+    window = ["system", "timeline", "--since", ts(0), "--until", ts(5)]
+    r = run_cli(full, monkeypatch, window)
+    assert r.exit_code == 0, (r.output, r.exception)
+    out = r.output
+    assert "machine: lowest available memory 2000 MB, cpu busy 75% (peak 75%), most agents 3" in out
+    assert "monitor: 0.003 s cpu over 60 s (0.0050% of one cpu)" in out
+    assert f"resource oom_kill  local  gate tests of {cid}" in out
+    js = json.loads(run_cli(full, monkeypatch, [*window, "--json"]).output)
+    assert js["machine"]["agents"] == 3 and js["monitor"]["span_s"] == 60.0
+    assert [p["refs"] for p in js["periods"] if p["what"] == "oom_kill"] == [[cid]]
+
+
+def test_a_failing_machine_sample_is_a_gap_not_a_failed_sync(cfg, monkeypatch):
+    monkeypatch.setattr(MH, "sample", lambda *a: 1 / 0)
+    gaps = ST.sync(cfg, sample={"occupied": 0, "slots": 1}, now=at(0))
+    assert any(g.startswith("machine sample: ZeroDivisionError") for g in gaps)
+    assert ST.report(cfg, since=at(-1), until=at(1), now=at(1))["machine"]["rows"] == 0
+
+
+def test_the_runner_passes_the_persona_runs_in_flight(cfg, monkeypatch):
+    asked = []
+    monkeypatch.setattr(ST, "sync", lambda cfg, sample=None: asked.append(sample))
+
+    class Future:
+        def __init__(self, done):
+            self.done = lambda: done
+
+    class Flight:
+        def __init__(self, kind, *done):
+            step = type("S", (), {"kind": kind})()
+            self.tasks = [(step, Future(d), None) for d in done]
+
+    pool = Q.StepPool()
+    pool.flights = {"a": Flight("spec_review", False, False, True), "b": Flight("gate", False),
+                    "c": Flight("implement", False)}
+    report = Q.TickReport()
+    Q._system_timeline(cfg, report, pool)
+    assert asked[0]["agents"] == 3

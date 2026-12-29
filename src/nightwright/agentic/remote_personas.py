@@ -96,7 +96,8 @@ def _result_doc(rr: R.RunResult) -> dict:
             "usage": rr.usage, "session_id": rr.session_id, "verdict": rr.verdict,
             "verdict_ok": rr.verdict_ok, "result_text": rr.result_text,
             **({"session_cost_usd": rr.session_cost_usd}                 # SPEC-0556
-               if rr.session_cost_usd is not None else {})}
+               if rr.session_cost_usd is not None else {}),
+            **({"resources": rr.resources} if rr.resources else {})}      # SPEC-0884
 
 
 def _tree_git(tree: Path, *args) -> str:
@@ -927,6 +928,7 @@ def _finish(rr: R.RemoteRunner, req, hooks, rec: dict, frame: dict):
         session_id=res.get("session_id"), verdict=res.get("verdict"),
         verdict_ok=bool(res.get("verdict_ok")), result_text=str(res.get("result_text") or ""),
         raw_path=run_dir / "result.json", worker=rr.worker["name"],
+        resources=res["resources"] if isinstance(res.get("resources"), dict) else None,
         session_cost_usd=_num(res["session_cost_usd"], float, None)      # SPEC-0556
         if res.get("session_cost_usd") is not None else None)
     cur = RJ.read(cfg, job_id) or rec
@@ -943,7 +945,7 @@ def _finish(rr: R.RemoteRunner, req, hooks, rec: dict, frame: dict):
             result = dataclasses.replace(result, is_error=True, verdict=None, verdict_ok=False,
                                          result_text=f"write-back: {reason}",
                                          writeback_failed=True, saved_refs=tuple(saved))
-    R.write_run_record(req, result, cur.get("started_at") or store.now_iso())
+    result = R.write_run_record(req, result, cur.get("started_at") or store.now_iso())
     RJ.update(cfg, job_id, state="done")
     RJ.path(cfg, job_id).unlink(missing_ok=True)
     return result

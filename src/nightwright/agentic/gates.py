@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from .. import render
+from . import resource_meter as RSM
 from . import gate_results
 from . import gate_selection as SEL
 from . import gate_slots
@@ -496,7 +497,8 @@ def merge_used(used: list) -> dict:
             if any(c is not None for c in cpu) else None,
             "max_rss_mb": max(rss) if rss else None,
             "rss_scope": _merged_scope(used),
-            "wall_s": round(sum((u or {}).get("wall_s") or 0.0 for u in used), 3)}
+            "wall_s": round(sum((u or {}).get("wall_s") or 0.0 for u in used), 3),
+            **RSM.merge(used)}
 
 
 def _with_used(final: GateResult, runs: list) -> GateResult:
@@ -508,15 +510,17 @@ def _with_used(final: GateResult, runs: list) -> GateResult:
 
 
 def _wait_deadline(proc: subprocess.Popen, deadline: float,
-                   cut: threading.Event | None = None) -> int | None:
+                   cut: threading.Event | None = None, meter=None) -> int | None:
     """Exit code, or None once the monotonic `deadline` passes or `cut` is set (SPEC-0633).
     Short slices, so no single blocking call stands between the gate and its deadline."""
     while True:
         left = deadline - time.monotonic()
         if left <= 0 or (cut is not None and cut.is_set()):
             return proc.poll()
+        if meter is not None:                   # SPEC-0884: read the scope while it lives
+            meter.tick()
         try:
-            return proc.wait(timeout=min(1.0, left))
+            return proc.wait(timeout=min(1.0 if meter is None else 0.5, left))
         except subprocess.TimeoutExpired:
             pass
 
@@ -605,7 +609,10 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     interrupted = False
     cut_hit = False
     from . import local_memory as LM            # SPEC-0721: a local gate's own memory limit
-    argv, scope = LM.wrap(["/bin/sh", "-c", cmd], gate.get(LM.KEY), child_env, policy="kill")
+    argv, scope = LM.wrap(["/bin/sh", "-c", cmd], gate.get(LM.KEY), child_env, policy="kill",
+                          **({"meter": True} if gate.get(LM.METER_KEY) and not gate.get(LM.KEY)
+                             else {}))
+    scope_meter = None
     with log:
         proc = None
         try:
@@ -628,7 +635,9 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
         if proc is not None:
             try:
                 _spawned(proc.pid)
-                exit_code = _wait_deadline(proc, started + timeout_s, cut)
+                if scope and gate.get(LM.METER_KEY):
+                    scope_meter = RSM.RunMeter(scope, proc.pid)
+                exit_code = _wait_deadline(proc, started + timeout_s, cut, scope_meter)
                 if exit_code is None:
                     cut_hit = (cut is not None and cut.is_set()
                                and time.monotonic() < started + timeout_s)
@@ -646,9 +655,10 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
                 interrupted = True
                 error = "interrupted: the runner is stopping; process group killed"
     duration = round(time.monotonic() - started, 3)
+    scoped = scope_meter.finish(duration) if scope_meter else None
     oom = None                                  # SPEC-0721
     if scope and exit_code in LM.SIGKILLED and not timed_out and not interrupted:
-        oom = LM.oom_error(scope, gate[LM.KEY])
+        oom = LM.oom_error(scope, gate.get(LM.KEY))
         error = oom or error
     ok = proc is not None and exit_code == 0 and not timed_out and not cut_hit
     summary = None
@@ -659,8 +669,12 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     cg = meter.end(duration)                    # SPEC-0514: the job cgroup's, when there is one
     if cg is not None and proc is not None:
         resources["used"] = cg
-    if scope:
+    if scoped:                                  # SPEC-0884: beside `wait4`'s, never instead
+        resources["used"] = {**resources["used"], **RSM.as_gate(scoped)}
+    if scope and gate.get(LM.KEY):
         resources["limit"] = dict(gate[LM.KEY])
+    elif oom:
+        resources["oom"] = oom
     result = GateResult(gate["name"], bool(gate.get("required", True)), ok, exit_code,
                         timed_out, duration, log_rel or str(log_path), tail(log_path),
                         cmd=cmd, cwd=str(cwd), interrupted=interrupted, summary=summary,
@@ -669,7 +683,9 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
         lines = gate_results.failure_lines(log_path, worktree)
         result = replace(result, failure_lines=tuple(lines))
     if oom:
-        result = replace(result, infra="oom", tail=f"{result.tail}\n{oom}".lstrip("\n"))
+        # without a limit no `infra`: the queue would read it as a worker's and ask for more
+        result = replace(result, infra="oom" if gate.get(LM.KEY) else result.infra,
+                         tail=f"{result.tail}\n{oom}".lstrip("\n"))
     try:
         _write_sidecar(log_path, result, timeout_s=timeout_s, started_at=started_at, error=error,
                        attempt=attempt)

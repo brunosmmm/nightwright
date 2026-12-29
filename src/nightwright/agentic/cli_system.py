@@ -27,6 +27,27 @@ def _line(text: str) -> None:
     console.print(text, markup=False, highlight=False, soft_wrap=True)
 
 
+def _print_machine(machine: dict, monitor: dict) -> None:
+    """SPEC-0884: the window's machine summary and what sampling it took."""
+    if not machine["rows"]:
+        _line("machine: no samples")
+        return
+    parts = []
+    if machine["mem_available_mb"] is not None:
+        parts.append(f"lowest available memory {machine['mem_available_mb']} MB")
+    for key, name in (("cpu_busy", "cpu busy"), ("cpu_stall", "cpu stall"),
+                      ("mem_stall", "memory stall"), ("io_stall", "io stall")):
+        if machine[key]:
+            parts.append(f"{name} {machine[key]['mean']:.0%} (peak {machine[key]['peak']:.0%})")
+    for key in ("agents", "tests"):
+        if machine[key] is not None:
+            parts.append(f"most {key} {machine[key]}")
+    _line("machine: " + ", ".join(parts))
+    if monitor["share"] is not None:
+        _line(f"monitor: {monitor['cpu_s']:.3f} s cpu over {monitor['span_s']:.0f} s "
+              f"({monitor['share']:.4%} of one cpu)")
+
+
 def _print(doc: dict) -> None:
     _line(f"system timeline {_clock(doc['since'])} to {_clock(doc['until'])}")
     for p in doc["periods"]:
@@ -45,6 +66,7 @@ def _print(doc: dict) -> None:
         if p["cost_h"] is not None:
             parts.append(f"cost {p['cost_h']:.2f} h")
         _line("  ".join(x for x in parts if x))
+    _print_machine(doc["machine"], doc["monitor"])
     _line("waiting by cause:")
     for cause, hours in doc["causes"].items():
         _line(f"  {WT.CAUSES.get(cause, cause)}  {hours:.2f} h")

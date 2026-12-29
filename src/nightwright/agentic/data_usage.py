@@ -34,7 +34,7 @@ SOURCES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("runner-logs", ("runner.jsonl", "runner.log"), "files"),
     ("decisions", ("conductor/**",), "files"),
     ("system-timeline", ("system-timeline.jsonl", "system-timeline.state.json",
-                         "system-timeline.lock"), "files"),
+                         "system-timeline.lock", "machine-samples.jsonl"), "files"),
     ("mailbox", ("mailbox/**",), "inbox files"),
     ("other", ("*",), "files"),
 )
@@ -47,7 +47,7 @@ _FIRST_PART = {
     "events.projector.json": "events", "cursors": "events", "runner.jsonl": "runner-logs",
     "runner.log": "runner-logs", "conductor": "decisions", "mailbox": "mailbox",
     "system-timeline.jsonl": "system-timeline", "system-timeline.state.json": "system-timeline",
-    "system-timeline.lock": "system-timeline",
+    "system-timeline.lock": "system-timeline", "machine-samples.jsonl": "system-timeline",
 }
 
 

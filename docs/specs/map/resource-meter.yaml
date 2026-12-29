@@ -1,0 +1,5 @@
+name: Resource meter
+does: Reads what runs and the machine use
+in: History
+owns:
+  - src/nightwright/agentic/resource_meter.py

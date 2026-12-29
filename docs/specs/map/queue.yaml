@@ -14,6 +14,7 @@ uses:
 owns:
   - src/nightwright/agentic/queue.py
   - src/nightwright/agentic/queue_jobs.py
+  - src/nightwright/agentic/oom_notes.py
   - src/nightwright/agentic/store.py
   - src/nightwright/agentic/lease.py
   - src/nightwright/agentic/project.py

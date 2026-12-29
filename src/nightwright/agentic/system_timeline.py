@@ -18,6 +18,8 @@ from pathlib import Path
 
 from ..export import _atomic_write
 from . import readcache, store
+from . import machine_history as MH
+from . import resource_meter as RSM
 from . import history as H
 
 SCHEMA = "nw.system.v1"
@@ -216,6 +218,18 @@ def _last_alive(sync: _Sync, last: str, sampled_at, start: str) -> str:
     return last
 
 
+def _kill_record(row: dict, ts: str) -> dict:
+    """The change record of a memory kill the queue journalled (`oom_notes`)."""
+    refs = [str(x) for x in (row.get("campaign"), row.get("run_id")) if x]
+    why = f"{row.get('what')} of {row.get('campaign')}"
+    if row.get("run_id"):
+        why += f" ({row['run_id']})"
+    if isinstance(row.get("count"), int) and row["count"] > 1:
+        why += f", {row['count']} processes"
+    return _record("resource", "oom_kill", ts, end=ts, subject=tuple(refs), source="journal",
+                   machine=row.get("machine"), project=row.get("project"), refs=refs, why=why)
+
+
 def _journal_row(cfg, sync: _Sync, first_sample, sampled_at, data: dict, row: dict) -> None:
     downs = H.RunnerDowns(data.get("downs"))
     stamp = H._parse_ts(row.get("ts"))
@@ -241,6 +255,9 @@ def _journal_row(cfg, sync: _Sync, first_sample, sampled_at, data: dict, row: di
         updating.clear()
 
     running = data.get("run") is None or data["run"]["what"] != "stopped"
+    if kind == "oom_kill":                          # SPEC-0884
+        sync.put(_kill_record(row, ts))
+        return
     if kind == "start":
         if silent:
             down = _last_alive(sync, last, sampled_at, ts)
@@ -517,6 +534,11 @@ def sync(cfg, sample: dict | None = None, now: dt.datetime | None = None) -> lis
             _take_sample(cfg, work, sample, now)
             state["sampled_at"] = _iso(now)
             state.setdefault("first_sample", _iso(now))
+        if sample is not None:                      # SPEC-0884: never fails the sync
+            try:
+                MH.sample(cfg, state, sample, now)
+            except Exception as e:                  # noqa: BLE001
+                gaps.append(f"machine sample: {type(e).__name__}: {e}")
         changed = work.changed(H._parse_ts(state.get("floor")))
         if changed:
             _append(cfg, changed)
@@ -622,7 +644,9 @@ def report(cfg, *, since=None, until=None, now=None, scope=None) -> dict:
         if scope is not None and scope.project in (None, project):
             key = (campaign, project, cause, detail)
             items[key] = items.get(key, 0.0) + took
+    machine, monitor = MH.summary(cfg, since=since, until=end)          # SPEC-0884
     return {"schema": REPORT_SCHEMA, "since": _iso(since), "until": _iso(end), "periods": periods,
+            "machine": machine, "monitor": monitor,
             "causes": {c: _hours(s) for c, s in sorted(causes.items(), key=lambda x: -x[1])},
             "items": [{"campaign": c, "project": p, "cause": cause, "detail": detail,
                        "hours": _hours(s)}

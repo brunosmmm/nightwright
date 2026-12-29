@@ -2,7 +2,7 @@
 id: SPEC-0884
 title: "Measure what agents and tests use on each machine, without slowing it"
 short_title: "Measure what agents and tests use"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -200,27 +200,27 @@ samples are read by every session, as in SPEC-0880.
 
 ## Acceptance criteria
 
-- [ ] A persona run in a measured cgroup ends with peak memory, cpu seconds, disk read and written and stall
+- [x] A persona run in a measured cgroup ends with peak memory, cpu seconds, disk read and written and stall
   time in `run.json` and `run.end`, with persona, project, backend and model. A missing kernel file leaves
   only its key out.
-- [ ] A local gate records the scope's peak memory, cpu seconds, disk and stall in `resources.used`, over
+- [x] A local gate records the scope's peak memory, cpu seconds, disk and stall in `resources.used`, over
   retries too; `max_rss_mb`, `cpu_s` and the size suggestions are unchanged.
-- [ ] A gate in a Slurm job keeps SPEC-0514's numbers and adds disk and stall from the same job cgroup; a
+- [x] A gate in a Slurm job keeps SPEC-0514's numbers and adds disk and stall from the same job cgroup; a
   persona run in a Slurm job on a server returns its usage to the coordinator.
-- [ ] With a real user manager, a local run is read from its own scope, with the limit and with
+- [x] With a real user manager, a local run is read from its own scope, with the limit and with
   `local_memory_max: off`. Without one it runs as before and records no usage. A worker or Slurm job gets no
   metered scope. A SIGKILLed gate or persona run in a scope without a limit ends without an error from the
   meter, names no limit, and leaves no failed unit.
-- [ ] The runner appends a machine sample with memory, cpu, the three pressures, agents and tests, at 30
+- [x] The runner appends a machine sample with memory, cpu, the three pressures, agents and tests, at 30
   seconds and at 120 under pressure; a run is read at 5 seconds and at 20 under pressure.
-- [ ] A sample or reading starts no subprocess and lists no process. On the real kernel, the sampler and four
+- [x] A sample or reading starts no subprocess and lists no process. On the real kernel, the sampler and four
   run meters at their normal intervals take under 0.1 percent of one cpu.
-- [ ] Samples are merged by age and the file stays under 5 MB.
-- [ ] A memory kill in a persona run or gate appears in the timeline with the campaign id and the persona or
+- [x] Samples are merged by age and the file stays under 5 MB.
+- [x] A memory kill in a persona run or gate appears in the timeline with the campaign id and the persona or
   gate, including a local agent that was itself killed.
-- [ ] `nw system timeline` shows the machine summary, the monitor's share and the kills, also in `--json`.
-- [ ] A failing meter or sample never fails a run, a gate or a tick.
-- [ ] The map holds the new part and record.
+- [x] `nw system timeline` shows the machine summary, the monitor's share and the kills, also in `--json`.
+- [x] A failing meter or sample never fails a run, a gate or a tick.
+- [x] The map holds the new part and record.
 - [ ] (post-merge) On the main machine, over a time with four agents running, the monitor stays under 0.1
   percent of one cpu. Check: add `monitor.share` of `nw system timeline --since <start> --json` to
   `resources.used.monitor_cpu_ms` / 1000 / `duration_s` of each of the four runs (`nw campaign show`,
@@ -251,6 +251,84 @@ samples are read by every session, as in SPEC-0880.
 - **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and
   `python3 tools/spec_lint.py` exit 0.
 
+### Test record (2026-12-29)
+
+`env -u NW_LOCAL_MEMORY_OFF uv run pytest tests/test_resource_meter.py tests/test_system_timeline.py
+tests/test_local_memory.py tests/test_system_map.py`: all pass, the real-kernel tests included (user
+manager and cgroup v2 present, not skipped). `python3 tools/test_tiers.py --check`,
+`python3 tools/system_map.py` and `python3 tools/spec_lint.py` exit 0. The affected tests were left
+to gating.
+
+Measured monitor share with four scopes and the sampler at their normal intervals: 0.060 to 0.065
+percent of one cpu (about 3 ms per four readings, 0.9 ms per machine sample).
+
+- AC1: `test_resource_meter.py::test_a_run_ends_with_its_usage_in_run_json_run_end_and_campaign_runs`,
+  `::test_a_missing_file_leaves_only_its_key_out`
+- AC2: `::test_a_local_gate_records_the_scope_beside_wait4`, `::test_attempts_add_up_and_keep_the_peak`
+- AC3: `::test_the_job_meter_adds_disk_stall_and_kills`,
+  `::test_a_job_persona_run_is_read_from_the_job_cgroup`,
+  `::test_the_coordinator_keeps_a_server_persona_usage`
+- AC4: `::test_real_run_is_read_from_its_own_scope`,
+  `::test_real_gate_without_a_limit_is_measured_and_a_kill_leaves_no_failed_unit`,
+  `::test_real_sigkilled_run_without_a_limit`, `::test_without_a_user_manager_nothing_is_measured`,
+  `::test_what_the_launcher_asks_to_measure`
+- AC5: `::test_the_machine_sample_and_its_shares`,
+  `::test_under_pressure_the_sample_comes_every_120_seconds`,
+  `::test_the_reading_intervals_and_pressure_thresholds`,
+  `test_system_timeline.py::test_the_runner_passes_the_persona_runs_in_flight`
+- AC6: `::test_no_subprocess_and_no_listing_of_proc`, `::test_real_monitor_stays_within_its_budget`
+- AC7: `::test_samples_merge_by_age_and_the_old_go`, `::test_the_file_is_capped_oldest_first`
+- AC8: `::test_the_kill_row_of_a_run_and_a_gate`,
+  `::test_a_sigkilled_run_without_a_limit_says_the_machine_ran_out`,
+  `test_system_timeline.py::test_a_memory_kill_row_is_a_record_with_the_campaign_and_the_persona`,
+  `::test_real_agent_killed_at_its_limit_is_recorded`, `::test_the_logged_oom_kill`
+- AC9: `test_system_timeline.py::test_the_sync_samples_the_machine_and_the_report_sums_it`
+- AC10: `::test_an_unmeasured_or_failing_meter_run_ends_as_before`,
+  `::test_a_failing_reader_never_fails_a_gate`,
+  `::test_the_ledger_write_journals_the_kill_and_survives_a_failing_note`,
+  `test_system_timeline.py::test_a_failing_machine_sample_is_a_gap_not_a_failed_sync`
+- AC11: `test_system_map.py::test_the_repositorys_own_list_of_records`,
+  `::test_own_map_loads_and_holds_the_named_parts`
+
+### As shipped
+
+- The machine samples file (rows, thinning, cap, summary) is `agentic/machine_history.py`, part of
+  System timeline; `resource_meter.py` only reads counters.
+- Kill rows are written by `agentic/oom_notes.py` (Queue) when the ledger appends a `run.end` or
+  `gate` event, so every writer of those events is covered.
+- The sample intervals are minimums, checked at a tick: with the default 20-second poll a machine
+  sample comes about every 40 seconds.
+- `span_s` is the time since the previous machine sample; 0 for the first, after a reboot and after a
+  gap over 300 seconds. Such rows are left out of `monitor.share`; a merged row holds the sum.
+- A local gate also records `monitor_cpu_ms`; a persona run under a limit records `resources.limit`.
+- A killed persona agent: on the real kernel `oom_error` sees nothing, because under
+  `OOMPolicy=continue` systemd keeps the unit's result clean and the emptied scope is gone. The
+  wrapper then reads systemd's journal line for the unit (`local_memory.oom_logged`, `journalctl`,
+  up to 2 seconds, only for an agent SIGKILLed outside nw). Where the journal cannot be read, such a
+  kill is recorded only if a reading of the scope saw it first.
+- `nw campaign runs` adds `peak` and `cpu` columns only when a listed run was measured.
+- Two existing assertions changed with the behavior: `limited` with the limit off now adds the
+  measuring mark, and the timeline's data usage counts four files (the test was renamed).
+
+```nw-picture
+part: History
+pictures:
+  - type: design change
+    title: nw measures runs and its own machine by reading kernel files
+    inside: system
+    parts:
+      - {name: Agent runs, mark: changed, says: Reads what a persona run uses while it runs}
+      - {name: Tests, mark: changed, says: Reads what each test run uses}
+      - {name: Resource meter, mark: new, says: "Reads kernel counters, less often under pressure", file: resource_meter.py}
+      - {name: System timeline, mark: changed, says: Keeps machine samples and memory kills}
+      - {name: Queue, mark: changed, says: Records usage with the item and journals memory kills}
+    links:
+      - [Agent runs, Resource meter, measures with]
+      - [Tests, Resource meter, measures with]
+      - [System timeline, Resource meter, samples machine with]
+      - [Queue, System timeline, updates after ticks]
+```
+
 ## Rollout / migration
 
 No data moves. The runner picks the meter up with the merged code. A server reports the new values once it is
@@ -263,10 +341,10 @@ updated (`nw workers update`); an older one sends none. Older run records have n
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

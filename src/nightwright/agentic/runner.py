@@ -20,7 +20,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -115,6 +115,9 @@ class RunResult:
     writeback_failed: bool = False              # SPEC-0344: its write-back failed
     saved_refs: tuple = ()                      # SPEC-0344: the refs a failed write-back kept
     session_cost_usd: float | None = None       # SPEC-0556: a resumed claude session's cumulative cost
+    resources: dict | None = None               # SPEC-0884: {"used": {...}, "oom"?, "limit"?}
+    model: str | None = None                    # SPEC-0884: as `run.json` records them,
+    backend: str | None = None                  # for the run's `run.end`
 
 
 class _Detached:
@@ -565,6 +568,9 @@ def write_run_record(req: RunRequest, result: RunResult, started_at: str) -> Run
         rec["saved_refs"] = list(result.saved_refs)
     if (req.run_dir / "stream.jsonl").is_file():                 # SPEC-0362
         rec["files"]["stream"] = "stream.jsonl"
+    if result.resources:                                         # SPEC-0884
+        rec["resources"] = result.resources
+    result = replace(result, model=req.model, backend=rec["backend"])
     (req.run_dir / "run.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False) + "\n",
                                           encoding="utf-8")
     return result
@@ -718,8 +724,10 @@ def collect(req: RunRequest) -> RunResult:
             parsed["is_error"] = True
         if ex.get("error"):
             parsed["result_text"] = _tail(str(ex["error"]))
+    resources = (ex or {}).get("resources")                     # SPEC-0884
     return write_run_record(req, RunResult(
         exit_code=code, timed_out=timed_out, interrupted=interrupted,
+        resources=resources if isinstance(resources, dict) else None,
         duration_s=round(duration, 3), raw_path=run_dir / "result.json",
         **session_cost(req, parsed)), started_at)
 
@@ -810,6 +818,13 @@ class ClaudeRunner:
                 child = wrapper_env(req)
                 launch = {"argv": self._launch_argv(req), "cwd": str(req.cwd),
                           "env": dict(req.env)}
+                from . import gate_cgroup as GC
+                from . import local_memory as LM
+                job = GC.job_cgroup()               # SPEC-0884: inside a Slurm job, its cgroup
+                if job and not os.environ.get(LM.OFF_ENV):
+                    launch["measure"] = {"cgroup": str(job)}
+                elif _CHILD_BASE.get() is None and LM.metered():    # else: this machine's scope
+                    launch["measure"] = True
                 if _CHILD_BASE.get() is not None:
                     launch["base_env"] = child
                 else:                               # local runs only

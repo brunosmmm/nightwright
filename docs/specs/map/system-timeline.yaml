@@ -1,5 +1,8 @@
 name: System timeline
 does: "Keeps what state the system was in, and what waited then"
 in: History
+uses:
+  Resource meter: samples machine with
 owns:
   - src/nightwright/agentic/system_timeline.py
+  - src/nightwright/agentic/machine_history.py

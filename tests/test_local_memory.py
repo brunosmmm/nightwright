@@ -64,7 +64,8 @@ def test_limit_from_the_setting(on, value, ram):
 @pytest.mark.parametrize("value", ["off", "none", False])
 def test_limit_off(on, value):
     assert LM.limit(_cfg(value), total_mb=16000) is None
-    assert LM.limited({"name": "g"}, _cfg(value)) == {"name": "g"}
+    # no limit on the gate, only SPEC-0884's mark: it is still measured
+    assert LM.limited({"name": "g"}, _cfg(value)) == {"name": "g", LM.METER_KEY: True}
 
 
 def test_no_limit_inside_a_slurm_job(on, monkeypatch):
@@ -83,6 +84,14 @@ def test_wrap_keeps_the_command_verbatim(monkeypatch):
     for a in ("--scope", "--expand-environment=no", "MemoryMax=100M", "MemorySwapMax=25M",
               "OOMPolicy=kill"):
         assert a in argv, a
+
+
+def test_wrap_of_a_metered_scope_without_a_limit(monkeypatch):
+    monkeypatch.setattr(LM, "usable", lambda env=None: True)
+    argv, unit = LM.wrap(["x"], None, {}, policy="kill", meter=True)
+    assert f"--unit={unit}" in argv and "OOMPolicy=kill" in argv and argv[-1] == "x"
+    assert not [a for a in argv if a.startswith(("MemoryMax", "MemorySwapMax"))]
+    assert LM.wrap(["x"], None, {}, policy="kill") == (["x"], None)
 
 
 def test_without_systemd_the_command_runs_plainly(on, monkeypatch, tmp_path):

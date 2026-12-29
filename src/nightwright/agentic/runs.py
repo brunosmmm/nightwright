@@ -15,7 +15,8 @@ START_KEYS = ("persona", "model", "effort", "max_budget_usd", "timeout_s", "perm
 END_KEYS = ("exit_code", "is_error", "timed_out", "interrupted", "duration_s", "cost_usd",
             "charged_usd", "usage", "session_id", "verdict_ok", "verdict", "result_tail")
 RECORD_KEYS = (("campaign", "run_id") + START_KEYS + ("started_at",) + END_KEYS
-               + ("runner_started_at", "source", "status", "verdict_status", "transient"))
+               + ("runner_started_at", "source", "status", "verdict_status", "transient",
+                  "resources"))
 STDERR_TAIL_LINES = 40
 _PATH_FILES = (("prompt", "prompt.md"), ("raw", "result.json"), ("stderr", "stderr.log"),
                ("run_json", "run.json"), ("stream", "stream.jsonl"))     # stream: SPEC-0362
@@ -57,6 +58,7 @@ def _record(cid, run_id, start, end, run_json) -> dict:
     for k in END_KEYS:
         rec[k] = end[k] if end and k in end else (rj or {}).get(k)
     rec["runner_started_at"] = (rj or {}).get("started_at")
+    rec["resources"] = (end or {}).get("resources") or (rj or {}).get("resources")   # SPEC-0884
     has_ledger = bool(start or end)
     rec["source"] = (("ledger+run.json" if rj else "ledger") if has_ledger
                      else "run.json" if rj else "files")

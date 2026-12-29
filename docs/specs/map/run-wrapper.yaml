@@ -5,6 +5,7 @@ uses:
   "Private /tmp": sets up
   "Claude, Cursor or Pi": runs
   Run folder: writes
+  Resource meter: measures with
 owns:
   - src/nightwright/agentic/runproc.py
   - src/nightwright/agentic/local_memory.py

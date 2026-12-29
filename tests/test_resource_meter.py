@@ -1,0 +1,719 @@
+"""SPEC-0884: what a run and this machine use, read from kernel files. Fake cgroup and `/proc`
+directories, except the `real` tests, which start scopes in the user's systemd manager (skipped
+without one and cgroup v2) and never allocate more than 300 MB."""
+import datetime as dt
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from nightwright.agentic import gate_cgroup as GC
+from nightwright.agentic import gate_resources as GR
+from nightwright.agentic import gate_stats as GS
+from nightwright.agentic import gates as G
+from nightwright.agentic import local_memory as LM
+from nightwright.agentic import machine_history as MH
+from nightwright.agentic import oom_notes
+from nightwright.agentic import queue as Q
+from nightwright.agentic import remote_personas as RPS
+from nightwright.agentic import resource_meter as RSM
+from nightwright.agentic import runner as R
+from nightwright.agentic import runproc as RP
+from nightwright.agentic import runs as RN
+from nightwright.agentic import store as S
+
+pytestmark = pytest.mark.fast
+
+MIB = 2**20
+NOW = dt.datetime(2026, 12, 29, 12, 0).astimezone()
+
+
+def pressure(avg60=0.0, total=0):
+    return (f"some avg10=0.00 avg60={avg60:.2f} avg300=0.00 total={total}\n"
+            f"full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+
+
+def cgroup(d, *, peak=200 * MIB, usec=3_500_000, read=10 * MIB, written=4 * MIB,
+           stall=1_500_000, kills=0, omit=()):
+    d.mkdir(parents=True, exist_ok=True)
+    files = {"memory.peak": f"{peak}\n", "cpu.stat": f"usage_usec {usec}\nuser_usec 1\n",
+             "io.stat": f"8:0 rbytes={read} wbytes={written} rios=1 wios=1\n",
+             "memory.events": f"low 0\noom 0\noom_kill {kills}\n",
+             "cpu.pressure": pressure(total=stall), "memory.pressure": pressure(total=2 * stall),
+             "io.pressure": pressure(total=3 * stall)}
+    for name, text in files.items():
+        (d / name).unlink(missing_ok=True)
+        if name not in omit:
+            (d / name).write_text(text)
+    return d
+
+
+FULL = {"max_rss_mb": 200.0, "cpu_s": 3.5, "disk_read_mb": 10.0, "disk_write_mb": 4.0,
+        "stall_s": {"cpu": 1.5, "memory": 3.0, "io": 4.5}, "oom_kills": 0}
+
+
+def machine(proc, *, available=4096, busy=100, idle=900, stall=0, avg=(0, 0, 0), omit=()):
+    (proc / "pressure").mkdir(parents=True, exist_ok=True)
+    files = {"meminfo": f"MemTotal: 16000000 kB\nMemAvailable: {available * 1024} kB\n",
+             "stat": f"cpu  {busy} 0 0 {idle} 0 0 0 0 0 0\ncpu0 1 1 1 1\n",
+             **{f"pressure/{n}": pressure(a, stall)
+                for n, a in zip(("cpu", "memory", "io"), avg)}}
+    for name, text in files.items():
+        (proc / name).unlink(missing_ok=True)
+        if name not in omit:
+            (proc / name).write_text(text)
+    return proc
+
+
+@pytest.fixture
+def proc(tmp_path, monkeypatch):
+    monkeypatch.setattr(RSM, "PROC", str(machine(tmp_path / "proc")))
+    return tmp_path / "proc"
+
+
+@pytest.fixture
+def on(monkeypatch):
+    monkeypatch.delenv(LM.OFF_ENV, raising=False)
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    monkeypatch.setattr(LM, "_probed", {})
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    (tmp_path / "data" / "agentic").mkdir(parents=True)
+    return {"data_dir": str(tmp_path / "data"), "cache_dir": str(tmp_path / "cache"),
+            "agentic": {}}
+
+
+def request(tmp_path, name="run", **kw):
+    run_dir = tmp_path / "c" / "runs" / name
+    run_dir.mkdir(parents=True, exist_ok=True)
+    return R.RunRequest(persona="implementer", prompt="p", cwd=tmp_path, run_dir=run_dir,
+                        model="m", system_append="", effort=None, max_budget_usd=1.0, timeout_s=60,
+                        permission_mode="default", read_only=False, allowed_tools=(), add_dirs=(),
+                        json_schema=None, env={}, **kw)
+
+
+# ---- the readers ---------------------------------------------------------------------------------
+
+def test_every_key_is_read(tmp_path):
+    assert RSM.read_cgroup(cgroup(tmp_path / "g")) == FULL
+
+
+@pytest.mark.parametrize("name,gone", [
+    ("memory.peak", ["max_rss_mb"]), ("cpu.stat", ["cpu_s"]),
+    ("io.stat", ["disk_read_mb", "disk_write_mb"]), ("memory.events", ["oom_kills"])])
+def test_a_missing_file_leaves_only_its_key_out(tmp_path, name, gone):
+    got = RSM.read_cgroup(cgroup(tmp_path / "g", omit=(name,)))
+    assert got == {k: v for k, v in FULL.items() if k not in gone}
+
+
+def test_missing_pressure_files(tmp_path):
+    got = RSM.read_cgroup(cgroup(tmp_path / "g", omit=("io.pressure",)))
+    assert got["stall_s"] == {"cpu": 1.5, "memory": 3.0}
+    assert RSM.read_cgroup(tmp_path / "nothing") == {}
+
+
+def test_a_stacked_disk_counts_once(tmp_path):
+    d = cgroup(tmp_path / "g")
+    (d / "io.stat").write_text(f"8:0 rbytes={MIB} wbytes={MIB}\n253:0 rbytes={MIB} wbytes={MIB}\n")
+    (tmp_path / "block" / "253:0" / "slaves" / "sda").mkdir(parents=True)
+    (tmp_path / "block" / "8:0" / "slaves").mkdir(parents=True)
+    got = RSM.read_cgroup(d, sys_block=tmp_path / "block")
+    assert (got["disk_read_mb"], got["disk_write_mb"]) == (1.0, 1.0)
+
+
+def test_the_scope_directory(tmp_path):
+    (tmp_path / "7").mkdir()
+    (tmp_path / "7" / "cgroup").write_text("0::/user.slice/app.slice/u.scope\n")
+    root = tmp_path / "root"
+    assert RSM.scope_dir(7, "u.scope", proc=tmp_path, root=root) == \
+        root / "user.slice/app.slice/u.scope"
+    # not yet in its scope: the unit under the user manager's app.slice, when it is there
+    assert RSM.scope_dir(7, "v.scope", proc=tmp_path, root=root) is None
+    uid = os.getuid()
+    d = root / f"user.slice/user-{uid}.slice/user@{uid}.service/app.slice/v.scope"
+    d.mkdir(parents=True)
+    assert RSM.scope_dir(7, "v.scope", proc=tmp_path, root=root) == d
+
+
+# ---- the run meter -------------------------------------------------------------------------------
+
+def readings(tmp_path, monkeypatch, until):
+    """The times a meter ticked every half second reads at."""
+    now, at = [0.0], []
+    monkeypatch.setattr(RSM, "scope_dir", lambda pid, unit: tmp_path)
+    monkeypatch.setattr(RSM, "read_cgroup", lambda d: at.append(now[0]) or {})
+    meter = RSM.RunMeter("u.scope", 1, clock=lambda: now[0])
+    while now[0] <= until:
+        meter.tick()
+        now[0] += 0.5
+    return at
+
+
+@pytest.mark.parametrize("avg,times", [
+    ((0, 0, 0), [0.5, 1.0, 2.0, 7.0, 12.0, 17.0, 22.0]),
+    ((49.9, 9.9, 39.9), [0.5, 1.0, 2.0, 7.0, 12.0, 17.0, 22.0]),
+    ((50, 0, 0), [0.5, 1.0, 2.0, 22.0]), ((0, 10, 0), [0.5, 1.0, 2.0, 22.0]),
+    ((0, 0, 40), [0.5, 1.0, 2.0, 22.0])])
+def test_the_reading_intervals_and_pressure_thresholds(tmp_path, monkeypatch, proc, avg, times):
+    machine(proc, avg=avg)
+    assert readings(tmp_path, monkeypatch, 22.0) == times
+
+
+def test_the_last_good_reading_is_kept(tmp_path, monkeypatch, proc):
+    d = cgroup(tmp_path / "g")
+    monkeypatch.setattr(RSM, "scope_dir", lambda pid, unit: d)
+    meter = RSM.RunMeter("u.scope", 1)
+    meter.read()
+    for f in d.iterdir():                       # systemd removed the empty scope
+        f.unlink()
+    got = meter.finish(2.0)
+    assert got.pop("monitor_cpu_ms") >= 0
+    assert got == {**FULL, "wall_s": 2.0, "rss_scope": "local_scope"}
+
+
+def test_nothing_read_is_no_usage_and_a_failing_reader_never_raises(tmp_path, monkeypatch, proc):
+    monkeypatch.setattr(RSM, "scope_dir", lambda pid, unit: None)
+    assert RSM.RunMeter("u.scope", 1).finish(1.0) is None
+
+    def boom(*a):
+        raise RuntimeError("meter")
+    monkeypatch.setattr(RSM, "scope_dir", boom)
+    monkeypatch.setattr(RSM, "pressed", boom)
+    meter = RSM.RunMeter("u.scope", 1, clock=iter([0.0, 1, 2, 3, 4]).__next__)
+    for _ in range(4):
+        meter.tick()
+    assert meter.finish(1.0) is None
+
+
+def test_no_subprocess_and_no_listing_of_proc(tmp_path, monkeypatch, cfg, proc):
+    d = cgroup(tmp_path / "g")
+
+    def forbidden(*a, **k):
+        raise AssertionError("not allowed")
+    for name in ("Popen", "run"):
+        monkeypatch.setattr(subprocess, name, forbidden)
+    real_scandir = os.scandir
+    listed = []
+    monkeypatch.setattr(os, "scandir", lambda p=".": listed.append(str(p)) or real_scandir(p))
+    monkeypatch.setattr(os, "listdir", forbidden)
+    monkeypatch.setattr(RSM, "scope_dir", lambda pid, unit: d)
+    meter = RSM.RunMeter("u.scope", 1)
+    meter.read()
+    assert MH.sample(cfg, {}, {"tests": 0}, NOW)["n"] == 1
+    assert meter.used == FULL
+    assert not [p for p in listed if p.startswith((str(proc), "/proc"))]
+
+
+# ---- a persona run -------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("where", ["local", "off", "worker", "slurm", "worker-slurm", "off-slurm"])
+def test_what_the_launcher_asks_to_measure(on, tmp_path, monkeypatch, where):
+    class Stop(Exception):
+        pass
+
+    def popen(*a, **k):
+        raise Stop
+    monkeypatch.setattr(R.subprocess, "Popen", popen)
+    monkeypatch.setattr(GC, "job_cgroup", lambda: Path("/cg/job_1") if "slurm" in where else None)
+    if "slurm" in where:
+        monkeypatch.setenv("SLURM_JOB_ID", "1")
+    if where.startswith("off"):
+        monkeypatch.setenv(LM.OFF_ENV, "1")
+    req = request(tmp_path)
+
+    def go():
+        with pytest.raises(Stop):
+            R.ClaudeRunner().run(req)
+    if where.startswith("worker"):
+        R.child_base_context({"PATH": os.environ["PATH"]}).run(go)
+    else:
+        go()
+    launch = json.loads((req.run_dir / "launch.json").read_text())
+    assert launch.get("measure") == {"local": True, "off": None, "worker": None,
+                                     "slurm": {"cgroup": "/cg/job_1"},
+                                     "worker-slurm": {"cgroup": "/cg/job_1"},
+                                     "off-slurm": None}[where]
+
+
+def wrapper_run(tmp_path, launch, script):
+    """The real run wrapper over `script`; -> its `exit.json`."""
+    req = request(tmp_path)
+    (req.run_dir / "request.json").write_text(json.dumps({"timeout_s": 60}))
+    (req.run_dir / "prompt.md").write_text("p")
+    (req.run_dir / "launch.json").write_text(json.dumps(
+        {"argv": [sys.executable, "-c", script], "cwd": str(tmp_path), "env": {}, **launch}))
+    old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        assert RP.main([str(req.run_dir)]) == 0
+    finally:
+        for s, handler in old.items():
+            signal.signal(s, handler)
+    return req, json.loads((req.run_dir / "exit.json").read_text())
+
+
+def fake_scope(monkeypatch, directory, asked, said=None):
+    def wrap(command, lim, env, *, policy, meter=False):
+        asked.append((lim, policy, meter))
+        return command, "u.scope"
+
+    def oom_error(unit, lim):
+        asked.append(("oom_error", unit, lim))
+        return said
+    monkeypatch.setattr(LM, "wrap", wrap)
+    monkeypatch.setattr(LM, "oom_error", oom_error)
+    monkeypatch.setattr(LM, "oom_logged", lambda unit, lim: None)
+    monkeypatch.setattr(RSM, "scope_dir", lambda pid, unit: directory)
+
+
+def test_a_run_ends_with_its_usage_in_run_json_run_end_and_campaign_runs(
+        tmp_path, monkeypatch, proc, cfg):
+    asked = []
+    fake_scope(monkeypatch, cgroup(tmp_path / "g"), asked)
+    req, ex = wrapper_run(tmp_path, {"measure": True}, "pass")
+    assert asked == [(None, "continue", True)]          # a scope without a limit
+    used = ex["resources"]["used"]
+    assert {k: used[k] for k in FULL} == FULL and used["rss_scope"] == "local_scope"
+    assert "limit" not in ex["resources"] and "oom" not in ex["resources"]
+    result = R.collect(req)
+    assert result.resources == ex["resources"]
+    assert json.loads((req.run_dir / "run.json").read_text())["resources"] == ex["resources"]
+    state = {"project": "P", "cost": {}}
+    etype, payload = Q._record_run(state, "implementer", "001-implementer", result, 1.0)[0]
+    assert etype == "run.end"
+    assert (payload["persona"], payload["project"], payload["backend"], payload["model"]) == \
+        ("implementer", "P", "claude", "m")
+    assert payload["resources"] == ex["resources"]
+    row = RN._record("c", "001-implementer", None, payload, None)
+    assert row["resources"] == ex["resources"]
+    from nightwright.agentic import cli_campaign as CC
+    assert CC._memory_text(row) == "200 MB" and CC._cpu_text(row) == "4s"
+    assert "disk 10 MB read, 4 MB written" in CC._used_text(row)
+
+
+def test_a_sigkilled_run_without_a_limit_says_the_machine_ran_out(tmp_path, monkeypatch, proc):
+    asked = []
+    fake_scope(monkeypatch, None, asked, said="out of memory: killed because the machine ran out")
+    _, ex = wrapper_run(tmp_path, {"measure": True},
+                        "import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
+    assert ex["killed_by"] == "external"
+    assert ex["resources"] == {"used": {"oom_kills": 1},
+                               "oom": "out of memory: killed because the machine ran out"}
+    assert asked[-1] == ("oom_error", "u.scope", None)
+
+
+def test_an_unmeasured_or_failing_meter_run_ends_as_before(tmp_path, monkeypatch, proc):
+    asked = []
+    fake_scope(monkeypatch, None, asked)
+
+    def boom(*a, **k):
+        raise RuntimeError("meter")
+    monkeypatch.setattr(RSM.RunMeter, "finish", boom)
+    _, ex = wrapper_run(tmp_path, {"measure": True}, "pass")
+    assert ex["exit_code"] == 0 and "resources" not in ex
+
+
+def test_a_job_persona_run_is_read_from_the_job_cgroup(tmp_path, monkeypatch, proc):
+    d = cgroup(tmp_path / "job")
+    # the run grows the job's disk counter by 6 MB
+    script = f"open({str(d / 'io.stat')!r}, 'w').write('8:0 rbytes={16 * MIB} wbytes={4 * MIB}\\n')"
+    _, ex = wrapper_run(tmp_path, {"measure": {"cgroup": str(d)}}, script)
+    used = ex["resources"]["used"]
+    assert (used["disk_read_mb"], used["disk_write_mb"], used["oom_kills"]) == (6.0, 0.0, 0)
+    assert used["cpu_s"] == 0.0 and used["rss_scope"].startswith("job_cgroup")
+
+
+def test_a_server_persona_returns_its_usage_to_the_coordinator():
+    used = {"used": {"cpu_s": 2.0}}
+    rr = R.RunResult(exit_code=0, timed_out=False, interrupted=False, duration_s=1.0,
+                     is_error=False, cost_usd=None, resources=used)
+    assert RPS._result_doc(rr)["resources"] == used
+    assert "resources" not in RPS._result_doc(replace(rr, resources=None))
+
+
+def test_the_coordinator_keeps_a_server_persona_usage(tmp_path, monkeypatch, cfg):
+    used = {"used": {"cpu_s": 2.0}}
+    req = request(tmp_path)
+
+    class Remote:
+        worker = {"name": "box"}
+    Remote.cfg = cfg
+    Remote.state = {"repo": {"worktree": str(tmp_path)}}
+    monkeypatch.setattr(RPS.RJ, "read", lambda cfg, job: None)
+    monkeypatch.setattr(RPS.RJ, "update", lambda *a, **k: None)
+    monkeypatch.setattr(RPS.RJ, "path", lambda cfg, job: tmp_path / "gone.json")
+    got = RPS._finish(Remote(), req, None, {"job_id": "j", "read_only": True},
+                      {"result": {"exit_code": 0, "is_error": False, "resources": used}})
+    assert got.resources == used
+    assert json.loads((req.run_dir / "run.json").read_text())["resources"] == used
+
+
+# ---- local gates ---------------------------------------------------------------------------------
+
+def gate(tmp_path, cmd="true", **kw):
+    g = {"name": "g", "cmd": cmd, "timeout_s": 60, LM.METER_KEY: True, **kw}
+    return G.run_gate_with_retries(g, tmp_path, {}, tmp_path / "001-g.log", {})
+
+
+def test_a_local_gate_records_the_scope_beside_wait4(tmp_path, monkeypatch, proc):
+    asked = []
+    fake_scope(monkeypatch, cgroup(tmp_path / "g", peak=9000 * MIB, usec=900_000_000), asked)
+    result = gate(tmp_path)
+    used = result.resources["used"]
+    assert (used["scope_peak_mb"], used["scope_cpu_s"]) == (9000.0, 900.0)
+    assert (used["disk_read_mb"], used["disk_write_mb"], used["oom_kills"]) == (10.0, 4.0, 0)
+    assert used["stall_s"] == {"cpu": 1.5, "memory": 3.0, "io": 4.5}
+    assert used["rss_scope"] == "max_process"
+    assert used["max_rss_mb"] < 9000 and used["cpu_s"] < 900
+    assert "limit" not in result.resources
+    row = {"project": "P", "gate": "g", "request": GR.gate_request({}), "slurm_state": None,
+           **{k: used[k] for k in ("wall_s", "cpu_s", "max_rss_mb", "rss_scope")}}
+    got = GS.summarize([row] * 8)[0]                # what the size suggestions read
+    assert got["max_rss_mb"]["p95"] < 9000 and got["rss_scope"] == "max_process"
+    assert got["suggested"]["mem_exact"] is False
+
+
+def test_attempts_add_up_and_keep_the_peak():
+    a = {"cpu_s": 1.0, "max_rss_mb": 10.0, "rss_scope": "max_process", "wall_s": 1.0,
+         "scope_peak_mb": 50.0, "scope_cpu_s": 1.5, "disk_read_mb": 1.0, "disk_write_mb": 2.0,
+         "oom_kills": 1, "stall_s": {"cpu": 1.0}}
+    b = {**a, "max_rss_mb": 7.0, "scope_peak_mb": 20.0, "stall_s": {"cpu": 2.0, "io": 1.0}}
+    got = G.merge_used([a, b])
+    assert got == {"cpu_s": 2.0, "max_rss_mb": 10.0, "rss_scope": "max_process", "wall_s": 2.0,
+                   "scope_peak_mb": 50.0, "scope_cpu_s": 3.0, "disk_read_mb": 2.0,
+                   "disk_write_mb": 4.0, "oom_kills": 2, "stall_s": {"cpu": 3.0, "io": 1.0}}
+    bare = {"cpu_s": 1.0, "max_rss_mb": 1.0, "rss_scope": "max_process", "wall_s": 1.0}
+    assert set(G.merge_used([bare, bare])) == set(bare)
+
+
+def test_a_sigkilled_gate_without_a_limit_is_not_an_infra_oom(tmp_path, monkeypatch, proc):
+    asked = []
+    fake_scope(monkeypatch, None, asked, said="out of memory: killed because the machine ran out")
+    result = gate(tmp_path, "kill -9 $$")
+    assert result.infra is None and not result.ok
+    assert "limit" not in result.resources
+    assert result.resources["oom"] == "out of memory: killed because the machine ran out"
+    assert result.tail.endswith("the machine ran out")
+    assert ("oom_error", "u.scope", None) in asked
+
+
+def test_without_a_user_manager_nothing_is_measured(tmp_path, monkeypatch, on, proc):
+    monkeypatch.setattr(LM, "usable", lambda env=None: False)
+    _, ex = wrapper_run(tmp_path, {"measure": True}, "pass")
+    assert ex["exit_code"] == 0 and "resources" not in ex
+    result = gate(tmp_path)
+    assert result.ok and "scope_peak_mb" not in result.resources["used"]
+
+
+def test_a_failing_reader_never_fails_a_gate(tmp_path, monkeypatch, proc):
+    fake_scope(monkeypatch, tmp_path, [])
+
+    def boom(*a, **k):
+        raise RuntimeError("meter")
+    monkeypatch.setattr(RSM, "read_cgroup", boom)
+    result = gate(tmp_path)
+    assert result.ok and "scope_peak_mb" not in result.resources["used"]
+
+
+def test_a_run_that_nw_killed_is_not_asked_about_memory(tmp_path, monkeypatch, proc):
+    asked = []
+    fake_scope(monkeypatch, None, asked, said="out of memory")
+    req = request(tmp_path)
+    real_main = RP.main
+
+    def short(argv):
+        (req.run_dir / "request.json").write_text(json.dumps({"timeout_s": 0.2}))
+        return real_main(argv)
+    monkeypatch.setattr(RP, "main", short)
+    _, ex = wrapper_run(tmp_path, {"measure": True}, "import time; time.sleep(30)")
+    assert ex["timed_out"] and "resources" not in ex
+    assert not [a for a in asked if a[0] == "oom_error"]
+
+
+def test_only_a_gate_of_this_machine_is_marked(on, monkeypatch):
+    assert LM.limited({}, {"agentic": {"local_memory_max": "off"}}) == {LM.METER_KEY: True}
+    monkeypatch.setenv("SLURM_JOB_ID", "1")
+    assert LM.limited({}, {}) == {}
+    monkeypatch.delenv("SLURM_JOB_ID")
+    monkeypatch.setenv(LM.OFF_ENV, "1")
+    assert LM.limited({}, {}) == {}
+
+
+def test_an_unmarked_gate_gets_no_scope(tmp_path, monkeypatch, on):
+    monkeypatch.setattr(LM, "usable", lambda env=None: pytest.fail("a worker's gate"))
+    result = G.run_gate_with_retries({"name": "g", "cmd": "true", "timeout_s": 60}, tmp_path, {},
+                                     tmp_path / "001-g.log", {})
+    assert result.ok and "scope_peak_mb" not in result.resources["used"]
+
+
+def test_oom_error_without_a_limit(monkeypatch):
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv[2])
+        return subprocess.CompletedProcess(
+            argv, 0, f"ActiveState=failed\nResult=oom-kill\nMemoryPeak={2 * 1024 * MIB}\n", "")
+    monkeypatch.setattr(LM, "_binary", lambda name: name)
+    monkeypatch.setattr(LM.subprocess, "run", run)
+    said = LM.oom_error("u.scope", None)
+    assert said == "out of memory: killed because the machine ran out, at 2.0 GB"
+    assert calls == ["show", "reset-failed"]
+
+
+@pytest.mark.parametrize("out,lim,said", [
+    ("u.scope: The kernel OOM killer killed some processes in this unit.", None,
+     "out of memory: ended by the kernel's OOM killer"),
+    ("u.scope: The kernel OOM killer killed some processes in this unit.",
+     {"ram_mb": 1024, "swap_mb": 256}, "out of memory: ended by the kernel's OOM killer, under "
+     "its limit (1.0 GB of RAM plus 0.2 GB of swap, agentic.local_memory_max)"),
+    ("Started u.scope - nightwright local run.", None, None), ("", None, None)])
+def test_the_logged_oom_kill(monkeypatch, out, lim, said):
+    monkeypatch.setattr(LM, "_binary", lambda name: name)
+    monkeypatch.setattr(LM.subprocess, "run",
+                        lambda argv, **kw: subprocess.CompletedProcess(argv, 0, out, ""))
+    assert LM.oom_logged("u.scope", lim, wait_s=0) == said
+
+
+def test_no_journal_is_no_logged_kill(monkeypatch):
+    monkeypatch.setattr(LM, "_binary", lambda name: None)
+    assert LM.oom_logged("u.scope", None) is None
+
+    def broken(*a, **k):
+        raise OSError("gone")
+    monkeypatch.setattr(LM, "_binary", lambda name: name)
+    monkeypatch.setattr(LM.subprocess, "run", broken)
+    assert LM.oom_logged("u.scope", None) is None
+
+
+# ---- the server's job meter ----------------------------------------------------------------------
+
+def test_the_job_meter_adds_disk_stall_and_kills(tmp_path):
+    d = cgroup(tmp_path / "job")
+    meter = GC.Meter(d)
+    meter.begin()
+    cgroup(d, usec=5_500_000, read=12 * MIB, written=9 * MIB, stall=2_000_000, kills=2)
+    got = meter.end(3.0)
+    assert got["cpu_s"] == 2.0 and got["max_rss_mb"] >= 0
+    assert (got["disk_read_mb"], got["disk_write_mb"], got["oom_kills"]) == (2.0, 5.0, 2)
+    assert got["stall_s"] == {"cpu": 0.5, "memory": 1.0, "io": 1.5}
+
+
+# ---- the machine ---------------------------------------------------------------------------------
+
+def take(cfg, state, seconds, **given):
+    return MH.sample(cfg, state, {"agents": 2, "tests": 1, **given},
+                     NOW + dt.timedelta(seconds=seconds))
+
+
+def test_the_machine_sample_and_its_shares(cfg, proc):
+    state = {}
+    first = take(cfg, state, 0)
+    assert (first["span_s"], first["mem_available_mb"], first["agents"], first["tests"]) == \
+        (0, 4096, 2, 1)
+    assert "cpu_busy" not in first and "cpu_stall" not in first
+    machine(proc, busy=400, idle=1200, stall=4_000_000)
+    assert take(cfg, state, 29) is None
+    row = take(cfg, state, 40)
+    assert row["span_s"] == 40 and row["cpu_busy"] == 0.5
+    assert row["cpu_stall"] == row["mem_stall"] == row["io_stall"] == 0.1
+    assert row["cost_ms"] >= 0 and row["schema"] == "nw.machine.v1"
+    machine(proc, busy=1, idle=1, stall=1)          # a reboot
+    after = take(cfg, state, 80)
+    assert after["span_s"] == 0 and "cpu_busy" not in after and "io_stall" not in after
+    assert take(cfg, state, 500)["span_s"] == 0     # a gap over 300 s
+    assert [r["at"] for r in MH.read(cfg)][0] == NOW.isoformat(timespec="seconds")
+
+
+def test_under_pressure_the_sample_comes_every_120_seconds(cfg, proc):
+    state = {}
+    take(cfg, state, 0)
+    machine(proc, avg=(0, 10, 0))
+    assert take(cfg, state, 119) is None
+    assert take(cfg, state, 120)["span_s"] == 120
+
+
+def test_missing_machine_files(cfg, proc):
+    machine(proc, omit=("meminfo",))
+    assert take(cfg, {}, 0) is None and not MH.path(cfg).exists()
+    machine(proc, omit=("stat", "pressure/io"))
+    state = {}
+    take(cfg, state, 0)
+    row = take(cfg, state, 30)
+    assert "cpu_busy" not in row and "io_stall" not in row and row["cpu_stall"] == 0
+
+
+def row(age, **kw):
+    return {"schema": MH.SCHEMA, "at": (NOW - age).isoformat(timespec="seconds"), "span_s": 30,
+            "n": 1, "mem_available_mb": 100, "cpu_busy": 0.2, "agents": 1, "tests": 0,
+            "cost_ms": 1.0, **kw}
+
+
+def test_samples_merge_by_age_and_the_old_go(cfg):
+    day, hour = dt.timedelta(days=1), dt.timedelta(hours=1)
+    pair = lambda age: [row(age + dt.timedelta(seconds=30), mem_available_mb=50, cpu_busy=0.6,
+                            agents=3), row(age)]
+    old = [row(91 * day), *pair(8 * day - dt.timedelta(minutes=20)), *pair(2 * day - dt.timedelta(minutes=1)), *pair(hour)]
+    MH.path(cfg).write_text("".join(json.dumps(r) + "\n" for r in old))
+    MH.thin(cfg, NOW)
+    got = MH.read(cfg)
+    assert [r["n"] for r in got] == [2, 2, 1, 1]
+    merged = got[0]
+    assert (merged["mem_available_mb"], merged["agents"], merged["cpu_busy"], merged["peak"],
+            merged["span_s"], merged["cost_ms"]) == (50, 3, 0.4, {"cpu_busy": 0.6}, 60, 2.0)
+    MH.thin(cfg, NOW)
+    assert MH.read(cfg) == got
+
+
+def test_the_file_is_capped_oldest_first(cfg, monkeypatch, proc):
+    monkeypatch.setattr(MH, "MAX_BYTES", 3000)
+    monkeypatch.setattr(MH, "TARGET_BYTES", 2000)
+    state = {}
+    for i in range(60):
+        take(cfg, state, 30 * i)
+    assert MH.path(cfg).stat().st_size <= 3000
+    assert MH.read(cfg)[-1]["at"] == (NOW + dt.timedelta(seconds=30 * 59)).isoformat()
+
+
+def test_a_torn_line_is_skipped_and_not_glued_to(cfg, proc):
+    MH.path(cfg).write_text('{"at": "2026-')
+    take(cfg, {"thinned_at": NOW.isoformat()}, 0)
+    assert [r["n"] for r in MH.read(cfg)] == [1]
+
+
+# ---- kills ---------------------------------------------------------------------------------------
+
+def kills(cfg):
+    return [r for r in Q.read_journal(cfg) if r["kind"] == "oom_kill"]
+
+
+def test_the_kill_row_of_a_run_and_a_gate(cfg, monkeypatch):
+    monkeypatch.setattr(S, "read_state", lambda cfg, cid: {"project": "P"})
+    oom_notes.note(cfg, "c", "run.end", {"persona": "implementer", "run_id": "001-implementer",
+                                         "resources": {"used": {"oom_kills": 0}}})
+    assert not kills(cfg)
+    oom_notes.note(cfg, "c", "run.end", {"persona": "implementer", "run_id": "001-implementer",
+                                         "resources": {"oom": "out of memory: self"}})
+    oom_notes.note(cfg, "c", "gate", {"results": [
+        {"name": "ok", "log": "gates/001-ok.log", "resources": {"used": {}}},
+        {"name": "t", "log": "gates/002-t.log", "infra": "oom", "tail": "x\nout of memory: y"},
+        {"name": "u", "log": "gates/003-u.log", "resources": {"used": {"oom_kills": 3}}}]})
+    got = [(r["campaign"], r["project"], r["machine"], r["what"], r["run_id"], r["count"],
+            r["message"]) for r in kills(cfg)]
+    assert got == [
+        ("c", "P", "local", "persona implementer", "001-implementer", 1, "out of memory: self"),
+        ("c", "P", "local", "gate t", "002-t.json", 1, "out of memory: y"),
+        ("c", "P", "local", "gate u", "003-u.json", 3, None)]
+
+
+def test_the_ledger_write_journals_the_kill_and_survives_a_failing_note(cfg, monkeypatch):
+    cid = "SPEC-0001-20261229-aaaa"
+    S.campaign_dir(cfg, cid).mkdir(parents=True)
+    monkeypatch.setattr(S, "read_state", lambda cfg, c: {"project": "P"})
+    monkeypatch.setattr(S.SC, "ledger_problems", lambda rec: [])
+    payload = {"results": [{"name": "t", "infra": "oom"}]}
+    S.append_event(cfg, cid, "gate", payload)
+    assert [r["what"] for r in kills(cfg)] == ["gate t"]
+    monkeypatch.setattr(Q, "journal", lambda *a, **k: 1 / 0)
+    assert S.append_event(cfg, cid, "gate", payload)["type"] == "gate"
+
+
+# ---- the real kernel -----------------------------------------------------------------------------
+
+@pytest.fixture
+def real(on):
+    if not (Path("/sys/fs/cgroup/cgroup.controllers").is_file() and LM.usable()):
+        pytest.skip("no systemd user manager with cgroup v2")
+
+
+BUSY = ("import time\nb = bytearray(b'x') * (60 << 20)\nt = time.monotonic()\n"
+        "while time.monotonic() - t < 1.5:\n    pass\n")
+
+
+@pytest.mark.parametrize("limit", [{"ram_mb": 300, "swap_mb": 64}, None])
+def test_real_run_is_read_from_its_own_scope(real, tmp_path, limit):
+    _, ex = wrapper_run(tmp_path, {"measure": True,
+                                   **({"memory_limit": limit} if limit else {})}, BUSY)
+    used = ex["resources"]["used"]
+    assert used["rss_scope"] == "local_scope"
+    assert 60 <= used["max_rss_mb"] < 200 and used["cpu_s"] >= 0.5
+    assert ex["resources"].get("limit") == limit
+
+
+def failed_units() -> str:
+    return subprocess.run(["systemctl", "--user", "list-units", "--state=failed", "--plain",
+                           "--no-legend", "nw-local-*"], capture_output=True, text=True
+                          ).stdout.strip()
+
+
+def test_real_gate_without_a_limit_is_measured_and_a_kill_leaves_no_failed_unit(real, tmp_path):
+    result = gate(tmp_path, f"{sys.executable} -c \"{BUSY}\"")
+    assert result.ok and result.resources["used"]["scope_peak_mb"] >= 60
+    killed = gate(tmp_path, "kill -9 $$")
+    assert not killed.ok and killed.infra is None and "limit" not in killed.resources
+    assert failed_units() == ""
+
+
+def test_real_sigkilled_run_without_a_limit(real, tmp_path):
+    _, ex = wrapper_run(tmp_path, {"measure": True},
+                        "import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
+    assert ex["killed_by"] == "external" and not ex.get("error")
+    assert not (ex.get("resources") or {}).get("oom")
+    assert failed_units() == ""
+
+
+def test_real_monitor_stays_within_its_budget(real, cfg, capsys):
+    """Four scopes and the sampler at their normal intervals: under 0.1 percent of one cpu."""
+    scopes = []
+    try:
+        for _ in range(4):
+            argv, unit = LM.wrap(["sleep", "30"], None, os.environ, policy="kill", meter=True)
+            scopes.append((subprocess.Popen(argv), unit))
+        meters = [RSM.RunMeter(u, p.pid) for p, u in scopes]
+        end = time.monotonic() + 5
+        while any(m.dir is None for m in meters) and time.monotonic() < end:
+            for m in meters:
+                m.read()
+        assert all(m.used for m in meters)
+        began = time.thread_time()
+        for _ in range(100):
+            for m in meters:
+                m.read()
+                RSM.pressed()
+        run_s = (time.thread_time() - began) / 100
+        state, spent = {}, 0.0
+        for i in range(100):
+            began = time.thread_time()
+            assert take(cfg, state, 30 * i)
+            spent += time.thread_time() - began
+    finally:
+        for p, _ in scopes:
+            p.kill()
+            p.wait()
+    share = run_s / RSM.READ_S + spent / 100 / MH.SAMPLE_S
+    with capsys.disabled():
+        print(f"\nmonitor share of one cpu: {share:.6%} (four runs {run_s * 1000:.3f} ms, "
+              f"sample {spent * 10:.3f} ms)")
+    assert share < 0.001
+
+
+def test_real_agent_killed_at_its_limit_is_recorded(real, tmp_path):
+    """The agent itself is what the kernel kills, so its scope goes with it. Skipped where the
+    journal cannot be read."""
+    probe = subprocess.run(["journalctl", "--quiet", "--no-pager", "-n", "1",
+                            "--user-unit=init.scope"], capture_output=True, text=True)
+    if not probe.stdout.strip():
+        pytest.skip("the user journal cannot be read")
+    eat = ("import time\nb = []\nfor _ in range(30):\n"
+           "    b.append(bytearray(b'x') * (10 << 20))\n    time.sleep(0.01)\n")
+    _, ex = wrapper_run(tmp_path, {"measure": True,
+                                   "memory_limit": {"ram_mb": 100, "swap_mb": 0}}, eat)
+    assert ex["killed_by"] == "external"
+    assert ex["resources"]["used"]["oom_kills"] >= 1, ex["resources"]
+    assert failed_units() == ""

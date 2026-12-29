@@ -2598,6 +2598,11 @@ def _record_run(state: dict, persona: str, run_id: str, result, budget: float, *
         "verdict": result.verdict,
         "result_tail": (result.result_text or "")[-400:] if not result.verdict_ok else "",
         **({"worker": result.worker} if getattr(result, "worker", None) else {}),
+        # SPEC-0884: what it used, and what it ran as
+        **({k: v for k, v in (("resources", getattr(result, "resources", None)),
+                              ("project", state.get("project")),
+                              ("backend", getattr(result, "backend", None)),
+                              ("model", getattr(result, "model", None))) if v}),
         **({"writeback_failed": True, "saved_refs": list(result.saved_refs)}
            if getattr(result, "writeback_failed", False) else {}),
         **session_marks,
@@ -7538,6 +7543,11 @@ class StepPool:
                 if not (fl.tasks and fl.tasks[0][0].kind in ("gate", "close", "finalize_split",
                                                              PJ.STEP))}
 
+    def agent_runs(self) -> int:
+        """SPEC-0884: the persona runs in flight, each reviewer of a fan-out its own."""
+        return sum(1 for fl in self.flights.values() for step, f, _h in fl.tasks
+                   if step.kind not in ("gate", "close", "finalize_split") and not f.done())
+
     def any_done(self) -> bool:
         return any(fl.done() for fl in self.flights.values())
 
@@ -11300,12 +11310,13 @@ def _conductor_checks(cfg) -> None:
         journal(cfg, "conductor_checks_failed", error=f"{type(e).__name__}: {e}"[:500])
 
 
-def _system_timeline(cfg, report: TickReport) -> None:
+def _system_timeline(cfg, report: TickReport, pool=None) -> None:
     """SPEC-0880: the timeline's update and sample after a tick. A failure is journalled and
     tried again next tick."""
     from . import system_timeline as ST
     try:
-        ST.sync(cfg, sample={"occupied": report.occupied, "slots": report.slots})
+        ST.sync(cfg, sample={"occupied": report.occupied, "slots": report.slots,
+                             "agents": pool.agent_runs() if pool else None})
     except (Exception, SystemExit) as e:          # noqa: BLE001 — never fails the loop
         journal(cfg, "system_timeline_failed", error=f"{type(e).__name__}: {e}"[:500])
 
@@ -11461,7 +11472,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                             ticks=ticks)
                 emit(report)
                 _conductor_checks(cfg)                    # SPEC-0874: outside the tick
-                _system_timeline(cfg, report)             # SPEC-0880: also while draining
+                _system_timeline(cfg, report, pool)       # SPEC-0880: also while draining
                 if report.blocked and not report.admitted:
                     holders = report.blocked["holders"]
                     key = (frozenset(report.blocked["ready"]),

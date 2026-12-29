@@ -13,6 +13,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from . import resource_meter as RSM
+
 CGROUP_ROOT = "/sys/fs/cgroup"
 SCOPE = "job_cgroup"
 SCOPE_CUMULATIVE = "job_cgroup_cumulative"
@@ -80,6 +82,7 @@ class Meter:
         self._cpu0: int | None = None
         self._reset = False
         self._peak0: int | None = None
+        self._used0: dict = {}
 
     @classmethod
     def for_job(cls, environ=None, **kw) -> "Meter":
@@ -108,6 +111,7 @@ class Meter:
             except (OSError, ValueError):
                 self._peak0 = None
         self._cpu0 = _usage_usec(self.dir)
+        self._used0 = RSM.read_cgroup(self.dir)        # SPEC-0884
 
     def end(self, wall_s: float) -> dict | None:
         """`{cpu_s, max_rss_mb, wall_s, rss_scope}`, or None when nothing could be read."""
@@ -132,4 +136,5 @@ class Meter:
                "rss_scope": SCOPE if self._reset else SCOPE_CUMULATIVE, "wall_s": wall_s}
         if not self._reset and (self._peak0 is None or peak <= self._peak0):
             out["rss_bound"] = "upper"      # the gate did not exceed the job's earlier peak
+        out.update(RSM.difference(self._used0, RSM.read_cgroup(self.dir)))     # SPEC-0884
         return out

@@ -500,6 +500,9 @@ def append_event(cfg, campaign_id, type, payload=None, *, by="tick") -> dict:
             os.write(fd, line)
         finally:
             os.close(fd)
+    if type in ("run.end", "gate"):                 # SPEC-0884: a memory kill goes to the journal
+        from . import oom_notes                     # imports this module
+        oom_notes.note(cfg, campaign_id, type, rec)
     if type == "run.end" and rec.get("run_id"):     # SPEC-0253: the run's result is recorded
         from . import gate_jobs                     # SPEC-0798: imports this module
         gate_jobs.cancel_agent_jobs(cfg, campaign_id, rec["run_id"])

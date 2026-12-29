@@ -157,10 +157,43 @@ def _duration_text(rec: dict) -> str:
     return f"{d:.0f}s" if isinstance(d, (int, float)) else ""
 
 
+def _used(rec: dict) -> dict:
+    """SPEC-0884: what a run used; empty when it was not measured."""
+    used = (rec.get("resources") or {}).get("used")
+    return used if isinstance(used, dict) else {}
+
+
+def _memory_text(rec: dict) -> str:
+    mb = _used(rec).get("max_rss_mb")
+    return f"{mb:.0f} MB" if isinstance(mb, (int, float)) else ""
+
+
+def _cpu_text(rec: dict) -> str:
+    s = _used(rec).get("cpu_s")
+    return f"{s:.0f}s" if isinstance(s, (int, float)) else ""
+
+
+def _used_text(rec: dict) -> str:
+    """SPEC-0884: every number of a measured run, on one line."""
+    used = _used(rec)
+    parts = [f"peak {_memory_text(rec)}" if _memory_text(rec) else "",
+             f"cpu {_cpu_text(rec)}" if _cpu_text(rec) else ""]
+    if "disk_read_mb" in used or "disk_write_mb" in used:
+        parts.append(f"disk {used.get('disk_read_mb', 0):.0f} MB read, "
+                     f"{used.get('disk_write_mb', 0):.0f} MB written")
+    if used.get("stall_s"):
+        parts.append("stalled " + ", ".join(f"{k} {v:.1f}s" for k, v in used["stall_s"].items()))
+    if used.get("oom_kills"):
+        parts.append(f"{used['oom_kills']} killed for memory")
+    return ", ".join(p for p in parts if p)
+
+
 def _runs_table(cid: str, runs: list[dict]) -> Table:
     table = R.section_table(f"Runs  ({cid}; {len(runs)})")
+    measured = any(_used(r) for r in runs)                  # SPEC-0884
     for col in ("run", "persona", "model/effort", "started", "duration", "cost", "exit",
-                "is_error", "timed_out", "transient", "verdict"):
+                "is_error", "timed_out", "transient", "verdict",
+                *(("peak", "cpu") if measured else ())):
         table.add_column(col)
     for r in runs:
         vs = r["verdict_status"]
@@ -170,7 +203,8 @@ def _runs_table(cid: str, runs: list[dict]) -> Table:
             str(r["started_at"] or ""), _duration_text(r), _cost_text(r),
             "" if r["exit_code"] is None else str(r["exit_code"]),
             _flag(r["is_error"], "red"), _flag(r["timed_out"], "red"),
-            _flag(r["transient"], "yellow"), Text(vs, style=_VERDICT_STYLES.get(vs, "")))
+            _flag(r["transient"], "yellow"), Text(vs, style=_VERDICT_STYLES.get(vs, "")),
+            *((_memory_text(r), _cpu_text(r)) if measured else ()))
     return table
 
 
@@ -189,6 +223,8 @@ def _print_run(rec: dict) -> None:
     kv("exit", f"{rec['exit_code']}  is_error={rec['is_error']}  timed_out={rec['timed_out']}  "
                f"interrupted={rec['interrupted']}  transient={rec['transient']}")
     kv("cost", f"{_cost_text(rec) or '-'}  (budget {rec['max_budget_usd']})")
+    if _used(rec):
+        kv("used", _used_text(rec))
     if verdict.get("summary"):
         kv("summary", verdict["summary"])
     for key in ("must_fix", "blockers"):
