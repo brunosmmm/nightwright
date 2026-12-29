@@ -95,4 +95,4 @@ rows:
   - [Main check, Refused sign-in, Usage limit, Event]
   - [Skill load note, Phone subscription, Phone channel, Phone answer code]
   - [Temp space note, Conductor role, System period, Machine sample]
-  - [~, ~, Usage level]
+  - [Dry project note, ~, Usage level]

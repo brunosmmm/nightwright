@@ -284,6 +284,11 @@ No new area is added and nothing moves. The text goes away when the period ends.
 - After the gate's finding on the conductor-role guard: `uv run pytest -q tests/test_conductor_role.py
   tests/test_dry_projects.py tests/test_machine_names.py tests/test_speed_caches.py
   tests/test_queue_suggest_integration.py`: 217 passed.
+- After the gate's stale watermark expectation: `tests/test_dashboard_snapshot.py`,
+  `tests/test_dry_projects.py` and `tests/test_dashboard_assets.py`: 193 passed. The system map's
+  own lists of parts and records in `tests/test_system_map.py` gained the new ones; with
+  `tests/test_dry_projects.py`: 254 passed. `tests/test_dashboard_layout.py` on a worker again
+  (GATEJOB-5586): passed.
 - The affected tests and the full suites were left to gating.
 
 All tests named below are in `tests/test_dry_projects.py`.
@@ -304,7 +309,8 @@ All tests named below are in `tests/test_dry_projects.py`.
 - AC13: `test_the_section_holds_only_told_open_periods`, `test_the_queued_panel_head_names_the_idle_projects`
 - AC14: `test_no_model_call_and_nothing_queued`
 - AC15: `test_the_steward_skill_says_what_to_do`
-- AC16: `test_the_system_map_holds_the_watch`
+- AC16: `test_the_system_map_holds_the_watch`; `tests/test_system_map.py::test_own_map_loads_and_holds_the_named_parts`
+  and `::test_the_repositorys_own_list_of_records`
 
 ### As shipped
 
