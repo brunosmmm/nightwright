@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 from crontab_stub import Crontab
-from waits import until
+from waits import join, until
 
 from nightwright.agentic import data_usage as DU
 from nightwright.agentic import executor_slurm as ES
@@ -1108,7 +1108,7 @@ def cluster(tmp_path, monkeypatch):
     thread.start()
     yield f
     stop.set()
-    thread.join(60)
+    join(thread, 60)
     f.close()
     ES.forget()
 

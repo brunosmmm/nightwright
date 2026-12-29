@@ -219,28 +219,32 @@ Run on this computer, all passing:
 
 The rest of the affected tests were left to gating. No real Slurm was used; that is the post-merge check.
 
-Tests by criterion (`rm` is `tests/test_resource_meter.py`, `rw` is `tests/test_remote_worker_metering.py`,
-`st` is `tests/test_system_timeline.py`):
+After the first gate run (a bare `thread.join` in the new loopback fixture, now `waits.join`):
 
-- AC1: `rm::test_sinfo_is_asked_once_per_600_seconds_and_data_directory`,
-  `rm::test_a_failed_call_also_counts_for_the_interval`, `rm::test_the_idle_sampler_asks_slurm_only_under_slurm`
-- AC2: `rm::test_a_node_row_holds_what_sinfo_says_once_per_node`
-- AC3: `rm::test_the_samplers_own_host_is_left_out`, `rm::test_a_node_whose_figures_are_old_is_left_out`,
-  `rm::test_a_node_without_a_numeric_load_is_left_out`,
-  `rm::test_a_node_with_a_job_since_the_last_asking_is_left_out`, `rm::test_a_clock_set_back_writes_no_node_row_once`
-- AC4: `rm::test_a_sinfo_that_fails_or_cannot_be_read_adds_no_row`,
-  `rm::test_a_missing_slow_or_broken_sinfo_ends_nothing`,
-  `rw::test_node_rows_come_back_with_a_later_gate_job_and_are_kept_once`
-- AC5: `rw::test_node_rows_come_back_with_a_later_gate_job_and_are_kept_once`,
-  `rw::test_node_rows_come_back_with_a_persona_job`,
-  `rw::test_node_rows_over_one_frames_limit_come_with_the_next_job`,
-  `rm::test_the_frames_node_rows_are_those_not_held_in_whole_samples`
-- AC6: `rw::test_headers_that_differ_only_in_the_held_node_time_are_the_same_job`,
-  `rm::test_held_names_the_newest_node_row_within_64_entries`
-- AC7: `rm::test_old_node_rows_merge_per_node_and_hour`, `rm::test_node_rows_are_thinned_hourly`,
-  `rm::test_the_node_file_stays_under_its_cap`
-- AC8: `st::test_a_workers_slurm_nodes_are_summed_apart_from_its_machine`
-- AC9: `rm::test_a_due_sample_of_64_nodes_is_within_its_budget`
+- `uv run pytest -q tests/test_test_waits.py tests/test_remote_worker_metering.py` (58).
+- The `tree_guard` tests, named by their files (488).
+
+Tests by criterion:
+
+- AC1: `tests/test_resource_meter.py::test_sinfo_is_asked_once_per_600_seconds_and_data_directory`,
+  `tests/test_resource_meter.py::test_a_failed_call_also_counts_for_the_interval`, `tests/test_resource_meter.py::test_the_idle_sampler_asks_slurm_only_under_slurm`
+- AC2: `tests/test_resource_meter.py::test_a_node_row_holds_what_sinfo_says_once_per_node`
+- AC3: `tests/test_resource_meter.py::test_the_samplers_own_host_is_left_out`, `tests/test_resource_meter.py::test_a_node_whose_figures_are_old_is_left_out`,
+  `tests/test_resource_meter.py::test_a_node_without_a_numeric_load_is_left_out`,
+  `tests/test_resource_meter.py::test_a_node_with_a_job_since_the_last_asking_is_left_out`, `tests/test_resource_meter.py::test_a_clock_set_back_writes_no_node_row_once`
+- AC4: `tests/test_resource_meter.py::test_a_sinfo_that_fails_or_cannot_be_read_adds_no_row`,
+  `tests/test_resource_meter.py::test_a_missing_slow_or_broken_sinfo_ends_nothing`,
+  `tests/test_remote_worker_metering.py::test_node_rows_come_back_with_a_later_gate_job_and_are_kept_once`
+- AC5: `tests/test_remote_worker_metering.py::test_node_rows_come_back_with_a_later_gate_job_and_are_kept_once`,
+  `tests/test_remote_worker_metering.py::test_node_rows_come_back_with_a_persona_job`,
+  `tests/test_remote_worker_metering.py::test_node_rows_over_one_frames_limit_come_with_the_next_job`,
+  `tests/test_resource_meter.py::test_the_frames_node_rows_are_those_not_held_in_whole_samples`
+- AC6: `tests/test_remote_worker_metering.py::test_headers_that_differ_only_in_the_held_node_time_are_the_same_job`,
+  `tests/test_resource_meter.py::test_held_names_the_newest_node_row_within_64_entries`
+- AC7: `tests/test_resource_meter.py::test_old_node_rows_merge_per_node_and_hour`, `tests/test_resource_meter.py::test_node_rows_are_thinned_hourly`,
+  `tests/test_resource_meter.py::test_the_node_file_stays_under_its_cap`
+- AC8: `tests/test_system_timeline.py::test_a_workers_slurm_nodes_are_summed_apart_from_its_machine`
+- AC9: `tests/test_resource_meter.py::test_a_due_sample_of_64_nodes_is_within_its_budget`
 
 ## Rollout / migration
 
