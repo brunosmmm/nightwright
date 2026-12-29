@@ -19,6 +19,12 @@ LOCAL = "local"
 _TIMES = ("start", "end")
 
 
+def disabled_values(cfg) -> dict:
+    """`{(setting, machine): value}` of the disabled workers: not advised now, but still set."""
+    workers = (WK.normalize(cfg, dict(rec)) for rec in WK.read_strict(cfg))
+    return {("test_slots", rec["name"]): rec["slots"] for rec in workers if not rec["enabled"]}
+
+
 def slot_values(cfg) -> dict:
     """`{(setting, machine): value}` of the slot settings."""
     from . import profiles as PR
@@ -40,7 +46,8 @@ def _slurm_workers(cfg) -> set:
 
 
 def memory_value(cfg) -> int | None:
-    got = LM.limit(cfg)
+    """The run memory limit as set, also when asked from a shell that applies none."""
+    got = LM.configured(cfg)
     return got["ram_mb"] if got else None
 
 

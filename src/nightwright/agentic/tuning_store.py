@@ -82,8 +82,9 @@ def _newest(rec) -> dt.datetime:
                               "expired_at"))))
 
 
-def reconcile(doc: dict, facts: list, now) -> None:
-    """Fold the findings of `facts` into the records of `doc`."""
+def reconcile(doc: dict, facts: list, now, disabled: dict | None = None) -> None:
+    """Fold the findings of `facts` into the records of `doc`. `disabled` holds the values of the
+    settings that have no facts for now; an applied change still in place there waits its check."""
     records, findings = doc.setdefault("records", {}), []
     offered = set()
     for f in facts:
@@ -113,7 +114,8 @@ def reconcile(doc: dict, facts: list, now) -> None:
     for rid, rec in list(records.items()):
         if rec["status"] == "open" and rid not in offered:
             rec.update(status="expired", expired_at=now.isoformat())
-        elif rec["status"] == "applied" and not (rec.get("check") or {}).get("final"):
+        elif rec["status"] == "applied" and not (rec.get("check") or {}).get("final") \
+                and (disabled or {}).get((rec["setting"], rec["machine"])) != rec["to"]:
             got = T.check(rec, by_key.get((rec["setting"], rec["machine"])),
                           H._parse_ts(rec["applied_at"]), now)
             if got:
@@ -129,7 +131,8 @@ def recompute(cfg, now=None) -> dict:
     now, cfg = _now(now), fresh(cfg)
     with _locked(cfg):
         doc = load(cfg)
-        reconcile(doc, TF.collect(cfg, doc.setdefault("cache", {}), now), now)
+        reconcile(doc, TF.collect(cfg, doc.setdefault("cache", {}), now), now,
+                  TF.disabled_values(cfg))
         _save(cfg, doc)
     return doc
 

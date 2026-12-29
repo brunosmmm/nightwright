@@ -425,3 +425,48 @@ def test_a_worker_apply_that_cannot_be_recorded_is_taken_back(tmp_path, monkeypa
     with pytest.raises(OSError):
         TS.apply(cfg, "tn-0000000a", "me")
     assert WK.read_strict(cfg)[0]["slots"] == 2
+
+
+@pytest.mark.parametrize("env", [LM.OFF_ENV, "SLURM_JOB_ID"])
+def test_a_shell_without_a_memory_limit_does_not_void_an_applied_change(tmp_path, monkeypatch,
+                                                                        env):
+    monkeypatch.delenv(LM.OFF_ENV, raising=False)
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    cfg = cfg_for(tmp_path)
+    have = TF.memory_value(TS.fresh(cfg))
+    doc = TS.load(cfg)
+    doc["records"]["tn-0000000c"] = {"id": "tn-0000000c", "status": "open", "from": have,
+                                     "to": 500, "setting": "run_memory", "machine": "local",
+                                     "quantity": "own_kills", "baseline": 1.0, "gain": 1.0}
+    TS._save(cfg, doc)
+    now = dt.datetime.now().astimezone()
+    TS.apply(cfg, "tn-0000000c", "me", now)
+    monkeypatch.setenv(env, "1")
+    assert LM.limit(TS.fresh(cfg)) is None and TF.memory_value(TS.fresh(cfg)) == 500
+    later = TS.recompute(cfg, now + dt.timedelta(days=8))["records"]["tn-0000000c"]
+    assert later["check"]["status"] == "not enough data" and not later["check"]["final"]
+    (tmp_path / "dotfiles.yaml").write_text(CONFIG)            # the setting did change again
+    later = TS.recompute(cfg, now + dt.timedelta(days=9))["records"]["tn-0000000c"]
+    assert later["check"]["status"] == "void"
+
+
+@pytest.mark.parametrize("change", ["slots", "removed"])
+def test_a_disabled_worker_does_not_void_an_applied_change(tmp_path, change):
+    cfg = cfg_for(tmp_path)
+    WK.update(cfg, lambda records: records.append({"name": "box", "ssh": "h", "slots": 2}))
+    doc = TS.load(cfg)
+    doc["records"]["tn-0000000a"] = {"id": "tn-0000000a", "status": "open", "from": 2, "to": 3,
+                                     "setting": "test_slots", "machine": "box",
+                                     "quantity": "waiting_hours", "baseline": 7.0, "gain": 4.0}
+    TS._save(cfg, doc)
+    now = dt.datetime.now().astimezone()
+    TS.apply(cfg, "tn-0000000a", "me", now)
+    WK.update(cfg, lambda records: records[0].update(enabled=False))
+    later = TS.recompute(cfg, now + dt.timedelta(days=8))["records"]["tn-0000000a"]
+    assert later["status"] == "applied" and "check" not in later
+    if change == "slots":
+        WK.update(cfg, lambda records: records[0].update(slots=5))
+    else:
+        WK.update(cfg, lambda records: records.clear())
+    later = TS.recompute(cfg, now + dt.timedelta(days=9))["records"]["tn-0000000a"]
+    assert later["check"]["status"] == "void" and later["check"]["final"]

@@ -311,6 +311,10 @@ After the second review: `tests/test_completion.py`, `test_tuning.py`, `test_tun
 - AC8: tests/test_tuning_store.py::test_an_apply_that_fails_after_the_write_is_taken_back, ::test_a_worker_apply_that_cannot_be_recorded_is_taken_back
 - AC10: tests/test_tuning_cli.py::test_the_id_completes_with_what_the_command_may_act_on; tests/test_tuning.py::test_an_offered_record_older_than_90_days_is_kept
 
+After the third review: `tests/test_tuning.py`, `test_tuning_store.py`, `test_tuning_cli.py` and
+`test_dashboard_tuning.py` pass. Added for the review:
+- AC9: tests/test_tuning_store.py::test_a_shell_without_a_memory_limit_does_not_void_an_applied_change, ::test_a_disabled_worker_does_not_void_an_applied_change
+
 ### As shipped
 
 - Facts are collected in `agentic/tuning_facts.py`; `tuning.py` stays pure. Persona facts come from the
@@ -325,6 +329,10 @@ After the second review: `tests/test_completion.py`, `test_tuning.py`, `test_tun
   otherwise block nearly every added slot, or count the whole hour as pressured.
 - An apply that fails after the value was written takes the write back.
 - A record that is offered now is kept however old it is.
+- The run memory limit that advice and the later check read is the one set in `config.yaml`, also from a
+  shell that applies no limit (a Slurm job, `NW_LOCAL_MEMORY_OFF`). An applied change on a disabled worker
+  is not checked while the worker is disabled; it reads `void` only when its slots change or the worker is
+  removed.
 - The `ID` of apply, undo and dismiss completes with the records the command may act on.
 - An agent slot is sized by persona runs on the runner's machine; persona runs on a worker do not count.
 - `run_memory` `from` and `to` are in MB and apply writes `<N>M`; undo restores the stored text.

@@ -50,10 +50,16 @@ def total_ram_mb() -> int | None:
 
 
 def limit(cfg, total_mb: int | None = None) -> dict | None:
-    """`{ram_mb, swap_mb}` from `agentic.local_memory_max`: a share of RAM (`50%`, the default),
-    a size (`8G`, `6000M`) or `off`. None: no limit (off, inside a Slurm job, RAM unknown)."""
+    """The limit this process puts on a run: `configured`, but none inside a Slurm job."""
     if os.environ.get(OFF_ENV) or os.environ.get("SLURM_JOB_ID"):
         return None
+    return configured(cfg, total_mb)
+
+
+def configured(cfg, total_mb: int | None = None) -> dict | None:
+    """`{ram_mb, swap_mb}` from `agentic.local_memory_max`: a share of RAM (`50%`, the default),
+    a size (`8G`, `6000M`) or `off`. None: no limit (off, RAM unknown). Says what the setting is,
+    whatever the environment of this process (SPEC-0974)."""
     raw = ((cfg or {}).get("agentic") or {}).get("local_memory_max")
     text = str(raw).strip() if raw is not None else ""
     if raw is False or text.lower() in ("off", "none"):
