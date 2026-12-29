@@ -118,7 +118,7 @@ def escalations_list(cfg, show_all, only_unapplied, project, all_projects, as_js
     recs = [r for r in recs if CS.shows_record(scope, r)]
     line = scope.narrowed_note(hidden=listed - len(recs))
     if line:
-        click.echo(line, err=True)
+        R.note(line)
 
     def status(r):
         return "answered, not yet applied" if ESC.unapplied(cfg, r) else r.get("status", "?")

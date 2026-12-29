@@ -294,6 +294,7 @@ and the guard file then passed.
   `message` event too, with `data.to`. `events.follow` leaves it out unless the reader's scope
   picks it, so the conductor's watch delivers what it did before. History,
   `conduct-status` recent events and the terminal app's event list can show it.
+- A follower's `lag` counts steward mail until the follower moves past it.
 - A steward's event views also hold the events of escalation records it asked (`by` or `askers`),
   so an answer about another project reaches its watch.
 - `--campaign` with `--project` or `--all-projects` is a usage error, and so is `--for conductor`

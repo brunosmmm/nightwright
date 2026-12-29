@@ -131,7 +131,7 @@ def _follow_scope(cfg, reader, project, all_projects):
 def _note(scope) -> None:
     line = scope.narrowed_note() if scope is not None else None
     if line:
-        click.echo(line, err=True)
+        R.note(line)
 
 
 def attach(queue_group):

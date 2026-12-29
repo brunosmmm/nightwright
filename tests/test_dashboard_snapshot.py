@@ -225,7 +225,8 @@ def test_health_maps_conductor_and_held_stewards(fx, monkeypatch):
     monkeypatch.setattr(E, "read_since", no_full_read)
     with E.reader_lock(cfg, "conductor"), E.reader_lock(cfg, "mailbox:steward:Meta-Tools"):
         h = SN.build(cfg)["health"]
-    assert h["conductor"]["pid"] == os.getpid() and h["conductor"]["lag"] == 3
+    # SPEC-0863: the message to steward:Meta-Tools above, sent after the cursor, is itself an event
+    assert h["conductor"]["pid"] == os.getpid() and h["conductor"]["lag"] == 4
     assert isinstance(h["conductor"]["cursor_age_s"], int)
     assert h["stewards"] == [{"address": "human", "pid": None, "lag": 0},
                              {"address": "steward:Meta-Tools", "pid": os.getpid(), "lag": 1}]
