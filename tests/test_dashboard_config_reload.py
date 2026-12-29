@@ -140,6 +140,27 @@ def test_a_file_that_does_not_load_keeps_the_settings(env, break_it, message):
     assert error(env.cfg) is None and env.cfg["develops_nw"] is False
 
 
+@pytest.mark.parametrize("state, refused", [("QUEUED", True), ("MERGED", False)])
+def test_a_profile_a_live_campaign_names_cannot_be_removed(env, state, refused):
+    env.doc["agentic"]["profiles"] = {"mine": {"slots": 2}}
+    env.write()
+    env.cfg = load_config()
+    live = env.live()
+    path = store.campaigns_dir(env.cfg) / "C-1" / "state.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"id": "C-1", "state": state, "profile": "mine",
+                                "created_at": "2026-12-28T00:00:00Z"}))
+    del env.doc["agentic"]["profiles"]
+    env.write()
+    live.check()
+    if refused:
+        assert "unknown profile" in error(env.cfg)["message"]
+        assert "mine" in env.cfg["agentic"]["profiles"]
+    else:
+        assert error(env.cfg) is None
+        assert "mine" not in (env.cfg["agentic"].get("profiles") or {})
+
+
 def test_the_stamp_is_the_settings_not_the_bytes(env):
     live = env.live()
     stamp = env.cfg[livecfg.STAMP]
@@ -254,6 +275,25 @@ def test_a_restored_document_is_not_served_after_a_change(env):
         gate.set()
 
 
+@pytest.mark.parametrize("stamp", ["other", None])
+def test_start_up_refuses_a_saved_document_of_other_settings(env, stamp):
+    live = env.live()
+    last = LastDoc(env.cfg, "snapshot", "t")        # as an earlier server process left it
+    assert last.save({"schema": "t", "rev": "x", "value": "saved"}, "x", force=True, stamp=stamp)
+    gate = threading.Event()
+    cache = SnapshotCache(env.cfg, last=last,
+                          builder=lambda view: gate.wait(waits.WAIT_S) and doc_of(view))
+    live.bind(cache)
+    cache.warm()
+    try:
+        with pytest.raises(Loading):
+            cache.peek()
+    finally:
+        gate.set()
+    assert waits.until(lambda: not cache._warming)
+    assert cache.peek()["value"] is False
+
+
 def fake_ideas(cfg, path, *, stamp="view", value=None):
     value = cfg.get("develops_nw", False) if value is None else value
     build = {"schema": IDEAS.BUILD_SCHEMA, "saved_at": time.time(), "details": {}, "search": {},
@@ -366,6 +406,35 @@ def test_the_default_log_is_one_stderr_line_and_a_dead_stderr_is_harmless(env, c
     env.write(develops_nw=False)
     live.check()
     assert env.cfg["develops_nw"] is False
+
+
+def test_a_change_during_an_ideas_build_is_loading_not_old(env):
+    live = env.live()
+    cache = SnapshotCache(env.cfg, builder=doc_of)
+    live.bind(cache)
+    ideas = IDEAS.beside(env.cfg, cache)
+    builds, second = [], threading.Event()
+
+    def builder(view, path):
+        builds.append(1)
+        if len(builds) == 1:                    # the settings change while this one runs
+            env.write(develops_nw=True)
+            live.check()
+        else:
+            second.wait(waits.WAIT_S)
+        fake_ideas(view, path)                  # from the view this build was given
+
+    ideas.builder = builder
+    try:
+        assert ideas_value(ideas) == "loading"
+        waits.join(ideas._thread)               # the first build has ended, with the old value
+        assert env.cfg["develops_nw"] is True
+        assert ideas_value(ideas) == "loading"  # it starts the second build
+        assert ideas_value(ideas) == "loading"
+    finally:
+        second.set()
+    assert waits.until(lambda: ideas_value(ideas) is True)
+    assert len(builds) == 2
 
 
 # ---- the server ----------------------------------------------------------------------------
@@ -553,6 +622,45 @@ def test_a_lookup_running_during_the_change_is_not_kept(env):
     gate = A.Gate(run=tailscale(change), allowed_logins=lambda: list(logins))
     gate.check(PEER)
     assert not gate.check(PEER).allowed and len(calls) == 2
+
+
+def test_nw_serve_wires_its_listeners_to_the_settings(env, monkeypatch):
+    """The `auto` bind with push on: the CLI's own pool, tailnet and HTTPS supervisors."""
+    from nightwright.agentic import cli_worker as CW
+    from nightwright.agentic.dashboard import https as HS
+    made = {}
+
+    def recording(name, cls):
+        class Recording(cls):
+            def __init__(self, *a, **kw):
+                super().__init__(*a, **kw)
+                made[name] = self
+        return Recording
+
+    class Stop(Exception):
+        pass
+
+    def stop_at_record(cfg, srv, **kw):         # everything is built by now; nothing serves
+        made["server"] = srv
+        raise Stop
+
+    monkeypatch.setattr(DS, "TailnetSupervisor", recording("tailnet", DS.TailnetSupervisor))
+    monkeypatch.setattr(HS, "HttpsSupervisor", recording("https", HS.HttpsSupervisor))
+    monkeypatch.setattr(DS, "write_server_json", stop_at_record)
+    monkeypatch.setattr(SnapshotCache, "warm", lambda self, after=None: None)
+    env.dash(push={"enabled": True, "https_port": 0})
+    env.cfg = load_config()
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        with pytest.raises(Stop):
+            CW._serve_dashboard(env.cfg, "auto:0", None, None, no_code_watch=True)
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+    env.dash(max_clients=2, tailnet_recheck_s=33)
+    made["server"].cache.live.check()
+    assert made["server"].hub.pool.max_clients == 2
+    assert (made["tailnet"].recheck_s, made["https"].recheck_s) == (33.0, 33.0)
 
 
 # ---- settings that need a restart ----------------------------------------------------------

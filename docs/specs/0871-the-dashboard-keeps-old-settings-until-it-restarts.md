@@ -241,6 +241,8 @@ Run and passing:
 - `uv run pytest -q` on that file with `tests/test_agentic_config_reload.py`,
   `tests/test_dashboard_lifecycle.py` and `tests/test_dashboard_snapshot.py`.
 - `tests/test_dashboard_layout.py` on a worker (`nw gate test`, GATEJOB-5467).
+- After the review, `tests/test_dashboard_config_reload.py` again (48). The new start-up, ideas
+  build and CLI wiring tests were also seen to fail with the behavior they guard broken.
 - `python3 tools/test_tiers.py --check` exits 0.
 
 The affected tests and the regression guard are left to gating.
@@ -254,18 +256,22 @@ Tests per criterion (`T` = `tests/test_dashboard_config_reload.py`):
   `T::test_a_held_copy_of_an_old_stamp_is_not_handed_out`,
   `T::test_an_open_stream_never_writes_an_old_document`,
   `T::test_saved_documents_of_another_stamp_are_refused`,
+  `T::test_start_up_refuses_a_saved_document_of_other_settings`,
+  `T::test_a_change_during_an_ideas_build_is_loading_not_old`,
   `T::test_a_restored_document_is_not_served_after_a_change`,
   `T::test_the_ideas_build_file_is_restored_only_with_the_same_stamp`,
   `T::test_the_real_ideas_build_records_the_stamp_of_its_view`,
   `T::test_the_ideas_view_is_never_old`
 - AC3: `T::test_a_file_that_does_not_load_keeps_the_settings`,
   `T::test_a_load_error_reaches_the_snapshot_and_clears`,
-  `T::test_a_file_rewritten_while_read_is_read_again`
+  `T::test_a_file_rewritten_while_read_is_read_again`,
+  `T::test_a_profile_a_live_campaign_names_cannot_be_removed`
 - AC4: `T::test_no_file_is_no_error_and_a_later_file_is_applied`
 - AC5: `T::test_an_edit_made_before_construction_is_applied`
 - AC6: `T::test_copied_values_follow_the_settings`, `T::test_explicit_values_stay`,
   `T::test_a_removed_login_is_refused_at_its_next_request`,
-  `T::test_a_lookup_running_during_the_change_is_not_kept`
+  `T::test_a_lookup_running_during_the_change_is_not_kept`,
+  `T::test_nw_serve_wires_its_listeners_to_the_settings`
 - AC7: `T::test_a_restart_setting_is_listed_until_set_back`,
   `T::test_the_https_port_is_listed_only_with_push_on`
 - AC8: `tests/test_dashboard_layout.py::test_the_settings_notes_are_in_the_health_line_and_panel_on_a_phone`,
