@@ -42,6 +42,18 @@ def test_css_gives_the_reason_colors_in_light_and_dark():
         assert f"var(--s-{key})" in css
 
 
+def test_css_colors_the_swatches_the_chart_and_each_lane():
+    for key in REASONS:
+        assert declared(f".s-{key}")["color"] == f"var(--s-{key})", key
+    assert declared("#system .part")["fill"] == "currentColor"
+    assert declared(".sys-sw")["background"] == "currentColor"
+    assert declared(".sys-sw.off") == {"border": "2px solid currentColor", "background": "none"}
+    for lane, token in (("limit", "--s-limit"), ("restart", "--s-restart"), ("main", "--c-fail"),
+                        ("mach", "--c-queue"), ("set", "--fg")):
+        assert declared(f"#system .lane-{lane} .v")["fill"] == f"var({token})", lane
+    assert "fill" not in declared("#system .per .v")        # the lane gives the color
+
+
 def test_css_lays_the_page_out_for_a_desktop_and_a_phone_and_no_other():
     wide, phone = media("min-width: 60rem"), media("max-width: 59.99rem")
     assert re.search(r"body\.system \{[^}]*height: 100vh; overflow: hidden", wide)

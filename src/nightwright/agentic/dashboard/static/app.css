@@ -28,6 +28,11 @@
   --pj-3: light-dark(#481200, #efc0a6); --pj-4: light-dark(#3f4205, #e7f7aa);
   --pj-5: light-dark(#056ea3, #71c0fb); --pj-6: light-dark(#5b224b, #d5a1c8);
   --pj-7: light-dark(#6a6c6f, #99999a); --pj-8: light-dark(#142030, #e4f0fe);
+  /* SPEC-0903: what held work up, by reason */
+  --s-limit: light-dark(#257de0, #338ced); --s-slot: light-dark(#f47230, #e76624);
+  --s-merge: light-dark(#00b894, #00a888); --s-restart: light-dark(#f2a600, #d28e05);
+  --s-temp: light-dark(#8a5fd6, #9a74e0); --s-parked: light-dark(#ee7fac, #e24d8b);
+  --s-after: light-dark(#008a17, #0aac23); --s-other: light-dark(#8a919c, #6d7581);
 }
 /* SPEC-0646: the header's choice; static/theme.js sets the attribute */
 :root[data-theme="light"] { color-scheme: light; }
@@ -1422,23 +1427,19 @@ body.home.phone .wdo button, body.home.phone .wnote button { min-height: 44px; }
 
 /* ---- SPEC-0903: the System page (#/system) ---- */
 
-:root {
-  --s-limit: light-dark(#257de0, #338ced); --s-slot: light-dark(#f47230, #e76624);
-  --s-merge: light-dark(#00b894, #00a888); --s-restart: light-dark(#f2a600, #d28e05);
-  --s-temp: light-dark(#8a5fd6, #9a74e0); --s-parked: light-dark(#ee7fac, #e24d8b);
-  --s-after: light-dark(#008a17, #0aac23); --s-other: light-dark(#8a919c, #6d7581);
-}
-.s-limit, .lane-limit { --s: var(--s-limit); }
-.s-slot { --s: var(--s-slot); }
-.s-merge { --s: var(--s-merge); }
-.s-restart, .lane-restart { --s: var(--s-restart); }
-.s-temp { --s: var(--s-temp); }
-.s-parked { --s: var(--s-parked); }
-.s-after { --s: var(--s-after); }
-.s-other { --s: var(--s-other); }
-.lane-main { --s: var(--c-fail); }
-.lane-mach { --s: var(--c-queue); }
-.lane-set { --s: var(--fg); }
+.s-limit { color: var(--s-limit); }
+.s-slot { color: var(--s-slot); }
+.s-merge { color: var(--s-merge); }
+.s-restart { color: var(--s-restart); }
+.s-temp { color: var(--s-temp); }
+.s-parked { color: var(--s-parked); }
+.s-after { color: var(--s-after); }
+.s-other { color: var(--s-other); }
+#system .lane-limit .v { fill: var(--s-limit); }
+#system .lane-restart .v { fill: var(--s-restart); }
+#system .lane-main .v { fill: var(--c-fail); }
+#system .lane-mach .v { fill: var(--c-queue); }
+#system .lane-set .v { fill: var(--fg); }
 body.system #legend { display: none; }
 #system { display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); max-width: 100%; padding: 0.75rem; }
 #system.hidden { display: none; }
@@ -1464,16 +1465,16 @@ body.system #legend { display: none; }
 #system .bar { cursor: pointer; }
 #system .bar .bg, #system .per .hit { fill: transparent; }
 #system .bar:hover .bg { fill: light-dark(#0001, #fff1); }
-#system .part { fill: var(--s); }
+#system .part { fill: currentColor; }
 #system .part.dim { opacity: 0.2; }
 #system .per { cursor: pointer; }
-#system .per .v { fill: var(--s); rx: 3px; }
+#system .per .v { rx: 3px; }
 #system .per:hover .v, #system .per.on .v, #system .per:focus-visible .v { stroke: var(--fg); stroke-width: 2; }
 .sys-row { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto;
   gap: 0.6rem; align-items: center; width: 100%; min-height: 44px; border-top: 1px solid var(--line); }
 button.sys-row { cursor: pointer; }
-.sys-sw { width: 12px; height: 12px; border-radius: 3px; background: var(--s); }
-.sys-sw.off { border: 2px solid var(--s); background: none; }
+.sys-sw { width: 12px; height: 12px; border-radius: 3px; background: currentColor; }
+.sys-sw.off { border: 2px solid currentColor; background: none; }
 .sys-mid { min-width: 0; }
 button.sys-row .sys-id { font-weight: 400; }
 .sys-id { white-space: nowrap; }

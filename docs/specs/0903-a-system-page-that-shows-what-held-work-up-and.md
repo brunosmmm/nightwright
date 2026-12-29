@@ -232,6 +232,7 @@ loading answer shows a line saying so and keeps what was drawn. `gaps` are shown
 - AC10: `tests/test_dashboard_system_doc.py::test_each_lane_its_title_note_and_list`
 - AC11: `tests/js/system_page.test.js` "it asks again each minute"
 - AC12: `tests/test_dashboard_system_page.py::test_css_gives_the_reason_colors_in_light_and_dark`,
+  `::test_css_colors_the_swatches_the_chart_and_each_lane`,
   `::test_css_lays_the_page_out_for_a_desktop_and_a_phone_and_no_other`
 - AC13: `tests/js/system_page.test.js` "the document's text stays text"
 
@@ -243,6 +244,11 @@ machine (the selection took 95 s) and passed with `NW_TEST_WAIT_S=500`. The page
 in headless Firefox with sample data, desktop and narrow. The affected tests were left to gating.
 `test_dashboard_assets.py` gained `system.js` in its file lists, including the one of files that may
 name the SVG namespace.
+
+After the first gate failed on the stylesheet token rules: the `--s-*` tokens are in the one `:root`
+block, and `test_dashboard_tokens.py` lists the main-failing lane as a user of `--c-fail`. All
+`tests/test_dashboard_*.py`, `test_system_timeline.py` and `test_temp_space_notice.py` passed on a
+worker (GATEJOB-5596), and `tools/dashboard_contrast.py` passes.
 
 ### As shipped
 

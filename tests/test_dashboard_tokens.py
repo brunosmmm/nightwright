@@ -250,6 +250,7 @@ def test_wait_and_fail_are_used_only_where_stated():
                                     ".it-call", ".it-fill.is-fail", ".it-steps li.is-bad .it-icon",
                                     "body.is-run .it-col-fill.is-fail",      # SPEC-0672: a failed round's column
                                     "#ideas .find-row .sev.major", "#ideas .find-row .sev.must_fix",  # SPEC-0790
+                                    "#system .lane-main .v",     # SPEC-0903: the mockup's main-failing lane
                                     TIMEOUT_BOX}
     assert not (users_of("--c-wait") | users_of("--c-fail")) & set(NOTICES)
 
