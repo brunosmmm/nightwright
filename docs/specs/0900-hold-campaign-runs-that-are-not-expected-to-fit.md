@@ -59,7 +59,7 @@ pictures:
     title: nw holds a campaign step not expected to fit under the usage limit
     inside: system
     parts:
-      - {name: Queue}
+      - {name: Queue, mark: changed, says: "Asks in queue order and records why a step waits", file: queue.py}
       - {name: Launcher, mark: changed, says: "Holds a step that would not fit, unless turned off", file: persona_gate.py}
       - {name: Usage levels, mark: changed, says: Foretells whether a run fits, file: usage_forecast.py}
       - {name: Remote runs, mark: changed, says: Records what a server run cost, file: remote_personas.py}
@@ -140,8 +140,11 @@ A failure of the forecast is journalled and the step is not held by it.
 ### In the gate (`persona_gate.py`)
 
 - `Gate.admit` asks after the usage pause, the rate-limit backoff, the backend preflight and the persona cap.
-  The queue asks campaigns in queue order, so the room goes to earlier steps first; a held step reserves
-  nothing, and a later step that fits starts.
+- The tick's planning loop (`queue.py`) today takes the active campaigns newest first. It now plans them in
+  `admission_key` order (highest priority first, oldest first among equals), so the spec review, the persona
+  cap and the forecast give room to earlier steps first. Only the loop's order changes. A held step reserves
+  nothing, and a later step that fits starts. The park judges are asked after these steps, in the same order
+  among themselves.
 - A review fan-out is asked reviewer by reviewer in profile order. Those that fit start, the others go to
   `step.held`. `Step` gets `held_why` (`persona_cap` by default, `usage_forecast` when the forecast held any
   of them), and the queue's note says they wait for room under the usage limit.
@@ -156,17 +159,21 @@ A failure of the forecast is journalled and the step is not held by it.
 
 ### Waits, timeline and words
 
-- A held campaign with no run records the wait `usage_limit` with the backend as detail. `order_late._limit`
-  treats a current `usage_forecast` hold as a `usage_limit` wait in force, although no limit period holds.
+- A held campaign with no run records the wait `usage_limit` with the backend as detail.
 - `Gate.flush` keeps `holds` in `usage-levels.json` (`load` keeps the new keys `holds` and `rates`): one period
   per backend and window, `{id, backend, window, start, seen_at, end, campaigns}`. A period opens at the first
-  tick that holds a step on it and ends at the first tick that holds none, also a tick with no hold at all. The
-  newest 200 are kept.
+  tick that holds a step on it and ends at the first tick that holds none, also a tick with no hold at all.
+  Every tick that holds sets `seen_at`. The newest 200 are kept.
+- A period is current only while it has no `end` and `seen_at` is at most `HOLDS_FRESH_S` old. `view` and
+  `order_late` use current periods only. `flush` ends a stale open period at its `seen_at` and opens a new one
+  if the step is still held.
+- `order_late._limit` treats a current period of the backend of a `usage_limit` wait as that wait being in
+  force, although no limit period holds.
 - `system_timeline.sync` writes each as `kind: usage`, `what: held`, `why` `5-hour limit` or `weekly limit`,
   with its campaigns as refs. An open period not seen for `HOLDS_FRESH_S` ends at `seen_at`. It explains the
   `usage_limit` waits of its backend (`_explains`). The sync of the `level` records skips these.
   `nw system timeline` prints them.
-- While a period is open, `usage_levels.view` puts this in the `advice` of the window's entry, in place of
+- While a period is current, `usage_levels.view` puts this in the `advice` of the window's entry, in place of
   SPEC-0893's advice: `2 steps held: not expected to fit under the 5-hour limit, which resets 2:20 am. More
   slots would not start the held steps sooner.` `nw queue list`, `--json` and the lines in the status strip's
   panel already show `advice`, so nothing is added or moved on the page.
@@ -198,8 +205,9 @@ A failure of the forecast is journalled and the step is not held by it.
       and twice the default.
 - [ ] A step starts when level plus live, admitted and new expected use is at most 99 in both windows, and is
       held otherwise; the part of a run's expected use after a window's reset does not count.
-- [ ] In one tick an earlier step is asked first, a later smaller step that fits starts when an earlier one is
-      held, and the admitted ones count against the later ones.
+- [ ] In one tick an earlier step is asked first (earlier means higher priority, or older at the same
+      priority), a later smaller step that fits starts when an earlier one is held, and the admitted ones count
+      against the later ones.
 - [ ] A review fan-out is trimmed to the reviewers that fit; the held ones run later without a retry charged,
       also after a restart, and the note names the usage limit.
 - [ ] The spec review of the tick is held by the same rule, and so is the park judge.
@@ -212,7 +220,8 @@ A failure of the forecast is journalled and the step is not held by it.
 - [ ] The timeline has one `usage` / `held` period per stretch of holding on a backend and window, and it
       carries the cost of the `usage_limit` waits inside it.
 - [ ] `nw queue list`, its JSON and the status strip's lines say how many steps are held and that more slots
-      would not start them sooner; without a held step they say nothing of it.
+      would not start them sooner; without a held step they say nothing of it, also after a runner stopped
+      while holding (`HOLDS_FRESH_S` after its last tick).
 
 ## Test plan
 
@@ -223,10 +232,12 @@ A failure of the forecast is journalled and the step is not held by it.
     estimates and defaults; rate observations; the fit with near resets and expired windows; `Gate` order, the
     later smaller step, the fan-out trim, the spec review, the judge step; the off cases and the config check;
     the probe; `held_by`, the wait record and the held periods; the view and `nw queue list` text; one tick
-    with a fake runner for the held note and the adopted fan-out.
+    with a fake runner for the held note and the adopted fan-out; one tick with two active campaigns and room
+    for one step: the higher-priority one starts, and at equal priority the older one; a stale open period: the
+    advice goes away after a stopped runner, and the next `flush` ends it at `seen_at` and opens a new one.
   - `tests/test_usage_levels.py`: `first_percent`, and `holds` and `rates` surviving a new report.
   - `tests/test_system_timeline.py`: the `held` records, their end after a stopped runner and their cost.
-  - `tests/test_order_late.py`: the forecast hold counts as a `usage_limit` wait in force.
+  - `tests/test_order_late.py`: a current held period counts as a `usage_limit` wait in force, a stale one not.
   - `tests/test_system_map.py`: the new record in the map's lists.
 - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** with a script, run the estimate over this install's `run.json` files of the last
