@@ -411,7 +411,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0837](./specs/0837-automatic-ordering-adds-a-shared-file-wait-the.md) A wait added by automatic ordering is not reported as unneeded, and a removed one is not re-added without a new shared file — done
   - [x] [SPEC-0840](./specs/0840-offer-review-leftovers-on-the-same-files-as-one.md) Offer review leftovers on the same files as one clean-up — done
   - [x] [SPEC-0845](./specs/0845-dashboard-loses-the-project-idea-and-spec-labels.md) One bad wait must not drop the dashboard's identity records for a whole list — done
-  - [x] [SPEC-0857](./specs/0857-mark-generated-ideas-checks-review-leftovers-when.md) Generated ideas get an :ORIGIN: field that nw's decisions read — done (pending post-merge: AC10)
+  - [x] [SPEC-0857](./specs/0857-mark-generated-ideas-checks-review-leftovers-when.md) Generated ideas get an :ORIGIN: field that nw's decisions read — done
   - [x] [SPEC-0858](./specs/0858-post-merge-checks-that-a-command-can-decide-run.md) Post-merge checks that a command can decide run without an agent — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
@@ -1283,7 +1283,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0854](./specs/0854-setup-problems-are-reported-before-work-starts.md) | Setup problems are reported before work starts | feature | done | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0855](./specs/0855-answer-a-waiting-question-with-buttons-in-the.md) | Answer a waiting question with buttons in the ntfy notification | feature | done | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0856](./specs/0856-automatic-repair-of-a-failing-main-is-set-per.md) | Automatic repair of a failing main is set per project | feature | done | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0857](./specs/0857-mark-generated-ideas-checks-review-leftovers-when.md) | Generated ideas get an :ORIGIN: field that nw's decisions read | feature | done (pending post-merge: AC10) | — | 2026-12-28 |
+| [SPEC-0857](./specs/0857-mark-generated-ideas-checks-review-leftovers-when.md) | Generated ideas get an :ORIGIN: field that nw's decisions read | feature | done | — | 2026-12-28 |
 | [SPEC-0858](./specs/0858-post-merge-checks-that-a-command-can-decide-run.md) | Post-merge checks that a command can decide run without an agent | feature | done | — | 2026-12-28 |
 | [SPEC-0859](./specs/0859-the-daily-main-check-can-pop-up-a-key-prompt.md) | Background git never asks for a key, and main status says why a project is unchecked | feature | done (pending post-merge: AC12) | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0860](./specs/0860-main-status-says-checking-now-when-nothing-is.md) | Main status says 'checking now' only while a check really runs, and the strip counts it | feature | done | — | 2026-12-28 |

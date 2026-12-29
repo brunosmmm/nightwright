@@ -189,7 +189,7 @@ Built to the Design. Details it did not fix:
 - [x] While the done file is absent and the backfill fails, no check record is marked closed, no
       check idea, failed-check bug or review group is filed, and a new campaign snapshot has no
       `origin` key.
-- [ ] (post-merge) The live ideas are marked. Check: `<data_dir>/idea-origin-backfill.done` exists,
+- [x] (post-merge) The live ideas are marked. Check: `<data_dir>/idea-origin-backfill.done` exists,
       and every heading in the ideas files that carries one of the markers has an `:ORIGIN:`
       property, unless its title was edited after the backfill.
 
@@ -283,11 +283,11 @@ The merge restarts the runner, and its start runs the backfill. A host without a
 
 ## Post-merge checks
 
-- AC10 — pending — IDEA-2024-20261228-6af7 — `<data_dir>/idea-origin-backfill.done` exists, and every heading in the ideas files that carries one of the markers has an `:ORIGIN:` property, unless its title was edited after the backfill.
+- AC10 — passed 2026-12-28 — IDEA-2024-20261228-6af7 — `<data_dir>/idea-origin-backfill.done` exists, and every heading in the ideas files that carries one of the markers has an `:ORIGIN:` property, unless its title was edited after the backfill. — evidence: /home/bruno/.local/share/nightwright/idea-origin-backfill.done exists and contains "marked 751". The ideas files are in /home/bruno/work/org/ai (org_ideas_file default; that is the only place I found them). Across the 19 ideas*.org files there, including the rotated files and ideas-archive.org, I counted 754 headings with a marker. Those are the [postmerge ...] and [checkfail ...] suffixes and the nwfu:, nwfug:, wtfu: and wtfug: prefixes. I counted 754 `:ORIGIN:` lines in the same files. The two counts match file by file, for example 254/254 in the archive and 14/14 in ideas.org. In ideas.org every marked heading is followed by an `:ORIGIN:` line with the right class: the nwfug: headings have review-leftover, and the postmerge headings have postmerge-check. The 3 extra headings over the 751 the backfill marked were filed after it ran, and they carry `:ORIGIN:` too, as the spec's code now writes it. I found no marked heading without `:ORIGIN:`.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; the named tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
