@@ -64,6 +64,11 @@ suggestion store, the event projection, an ideas file or the user config changed
 5 minutes old; at most once in 30 seconds. A new result moves a counter that
 `snapshot.watermark()` includes.
 
+A successful write (hide, never, unhide, close, clean-up, or an add by either route of §4) removes
+the entry's key from the held result at once and moves the counter, so no later snapshot shows the
+handled entry. It then starts a recompute that the 30-second limit does not delay, and the result of
+a computation started before the write is discarded. After Undo the row returns with that recompute.
+
 A top-level section `work`, listed in `TOP_KEYS`, which fails alone:
 `{"suggestions": [entry + "identity"]}`. `identity` is the record queued rows carry. It passes
 `rules.project_shown` as `shown`, so nw's own work is left out unless `develops_nw` is set
@@ -112,27 +117,36 @@ nothing scrolls sideways.
 - **Add to queue** opens the row's panel and starts the preview of the existing add dialog there: for
   an `idea` entry the control of `app.js` `ideaQueueControl`
   ([SPEC-0717](./0717-roadmap-page-add-to-queue-on-idea-blocks-and.md),
-  `/api/ideas/<IDEA-n>/plan|apply`); for a `spec` entry the same control posting `{"form": "add"}`
-  to `/api/roadmap/<SPEC-NNNN>/plan|apply`. A refusal shows its reason. Nothing is queued before
-  Confirm.
+  `/api/ideas/<IDEA-n>/plan|apply`); for a `spec` entry (internal SPEC-NNNN or outbound PROJ-NNNN)
+  the same control posting `{"form": "add"}` to `/api/suggest/<key>/plan|apply`, which calls
+  `queue.plan_add(cfg, spec_id)` on plan and the add apply that the roadmap's add uses
+  (`queue.apply_add`, by human, same conductor mail) on apply. The roadmap route is not used: it
+  takes only internal specs. A refusal shows its reason. Nothing is queued before Confirm.
 - The others go to `POST /api/suggest/<key>/(plan|apply)`
   (`agentic/dashboard/work_suggestion_actions.py`, routed in `server.py` through `_post_answer`, so
   CSRF, origin, audit and `no-store` are those of the other writes). The body is `{"form": …}`, plus
   `plan_token` on apply; other fields or forms are a 400. The token binds the key, the form, the
-  caller and, for `close` and `cleanup`, what the plan showed.
+  caller and, for `add`, `close` and `cleanup`, what the plan showed.
 
 | Form | Apply does | Confirm step |
 |---|---|---|
 | `not_now` | `suggest.hide(cfg, key, by="human")` | no, one click posts both |
 | `never` | the same with `never=True` | no |
 | `unhide` | `suggest.unhide(cfg, key)` | no |
+| `add` (`spec` entries only) | `queue.apply_add` | yes |
 | `close` | `explore.close_idea(cfg, idea_id, "drop", reason="already built: REF")` | yes |
 | `cleanup` | the filing function of §1; queues nothing | yes |
 
 `close` and `cleanup` are checked again at plan and apply: the key must still be a close entry, or a
-clean-up entry, with a fresh check. Otherwise, or when the hide or close raises `ValueError` or
-`SystemExit`, the reply is a 409 with the reason and nothing is written. A successful write marks
-the held result stale and expires the snapshot cache.
+clean-up entry, with a fresh check. Otherwise, or when the hide, close, add or clean-up raises
+`ValueError` or `SystemExit`, the reply is a 409 with the reason and nothing is written, except that
+a clean-up can fail after its idea was filed; the reply's `error` then names the new idea and the
+command that drops it, as the filing function words it. A successful write updates the held result
+(§2) and expires the snapshot cache.
+
+A successful `cleanup` replies with `idea_id`, `closed` and `left` (members that could not be
+closed). The page shows "Filed IDEA-n" below the list and, for each member in `left`, its id, the
+error and the command, until the page is reloaded.
 
 On success the row leaves the page at once. While an action runs its row's buttons are disabled; a
 failure shows the reply's `error` on the row. After Not now or Never a line "Hidden: TITLE · Undo"
@@ -146,16 +160,22 @@ pictures:
     inside: system
     parts:
       - {name: Dashboard, mark: changed, says: Shows entries and takes a person's clicks, file: dashboard/}
-      - {name: Work suggestions, mark: changed, says: Gives each entry's size and ids, file: suggest.py}
+      - {name: Work suggestions, mark: changed, says: "Gives sizes and ids, and files clean-ups", file: suggest.py}
       - {name: Queue}
       - {name: Ideas and specs}
     links:
       - [Dashboard, Work suggestions, lists and hides]
       - [Dashboard, Queue, adds on Confirm]
       - [Dashboard, Ideas and specs, closes on Confirm]
+      - [Work suggestions, Ideas and specs, files clean-ups]
 ```
 
-`docs/specs/map/dashboard.yaml` gets `Work suggestions: reads and hides` under `uses`.
+### Map changes
+
+- `docs/specs/map/dashboard.yaml` gets `Work suggestions: reads and hides` under `uses`, and its
+  `Ideas and specs` use reads `reads and closes`.
+- `docs/specs/map/work-suggestions.yaml` changes `Ideas and specs: reads` to
+  `Ideas and specs: reads and files`.
 
 ## Alternatives considered
 
@@ -177,8 +197,13 @@ pictures:
 - [ ] Hover or tap shows the check's evidence.
 - [ ] With queued rows no suggested row is in the panel; the head has `N work suggestions`, which
       opens the rows, and the order trigger reads `N order suggestions`.
-- [ ] Add to queue shows the existing preview for an idea and for a spec entry, and queues only on
-      Confirm.
+- [ ] Add to queue shows the existing preview for an idea and for a spec entry, internal or
+      outbound, and queues only on Confirm.
+- [ ] The snapshot built right after a successful write does not list the handled entry, also when a
+      computation started before the write is still running.
+- [ ] A clean-up that fails after filing its idea shows an error naming that idea and the command
+      that drops it; one that leaves members open shows "Filed IDEA-n" and each such member with its
+      error and command.
 - [ ] Not now hides for 14 days, Never until the text changes, Undo restores; Close idea and File
       clean-up write only after Confirm, and File clean-up queues nothing.
 - [ ] The write route refuses a request without CSRF or with a wrong token, and a stale entry, with
@@ -193,16 +218,20 @@ pictures:
   - `tests/test_dashboard_work_suggestions.py` (new, `pytestmark = pytest.mark.fast`), with a
     temporary data dir and invented ideas, specs and stored checks: the section (fields, identity,
     `develops_nw`, a `view()` that blocks or raises, no writes, recompute on a changed store); each
-    form of the route, Confirm tokens, CSRF, a stale entry, audit; the idea and spec add routes for
-    a suggested entry.
+    form of the route, Confirm tokens, CSRF, a stale entry, audit; the add of a suggested idea, of a
+    suggested outbound spec entry and of an internal one with `develops_nw` set; the snapshot built
+    right after each write does not list the entry, also while a `view()` started before the write
+    is still running; a clean-up whose summary write fails after filing, and one that leaves a
+    member open.
   - `tests/test_queue_suggest.py`, `tests/test_queue_suggest_integration.py`: the added fields,
     `shown`, and the clean-up command through the moved function.
   - `tests/test_dashboard_page_logic.py`: empty and filled queue, why-now and size texts, buttons
-    per entry kind, both head triggers, pinned panel, one-click and Confirm actions, Undo, errors.
+    per entry kind, both head triggers, pinned panel, one-click and Confirm actions, Undo, errors,
+    the "Filed IDEA-n" lines and the members left open.
   - `tests/test_dashboard_layout.py`: phone and desktop widths with five long entries.
   - `tests/test_dashboard_snapshot.py`, `tests/test_dashboard_audit.py`,
     `tests/test_dashboard_suggestion_actions.py`, `tests/test_system_map.py`: the new section,
-    route, trigger words and map line.
+    route, trigger words and map changes.
   - `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists.
 - **Manual verification:** none; the layout test covers both widths.
 - **Regression guard:** the existing tests of the files above keep passing, changed only where they
