@@ -62,19 +62,21 @@ nothing.
 ### Words
 
 `home.js` holds the words once and exports them; `app.js` `assess` takes them from `noticeLib()`, so
-the home page and the header of the other pages agree.
+the home header (`troubleModel`) and the header of the other pages use the same words. Each state
+shows where it shows today:
 
-| Today | New text (strip and header) |
-|---|---|
-| `conductor down` | `parked items not handled` |
-| `steward down` | `project helper stopped` |
-| `stale lease` | `runner not responding` |
-| `draining`, reason `code_changed` | `runner restarting, no new work yet` |
-| `draining`, any other reason | `runner stopping, no new work` |
+| State | Home status strip | Header, home page | Header, other pages |
+|---|---|---|---|
+| Conductor stopped | `■ parked items not handled` | `parked items not handled` | `parked items not handled` |
+| Steward stopped | `! project helper stopped` | not shown, as today | not shown, as today |
+| Lease held but stale | `■ runner not responding`, in place of `■ runner stopped` | `runner not responding`, in place of `runner down` | `runner not responding`, in place of `stale lease` |
+| Draining, reason `code_changed` | no draining fact, as today | `runner restarting, no new work yet` | `runner restarting, no new work yet` |
+| Draining, any other reason | no draining fact, as today | `runner stopping, no new work` | `runner stopping, no new work` |
 
-The strip keeps its `■` and `!` marks and levels. For users without `develops_nw`, the `code_changed`
-case keeps the SPEC-0861 `UPDATING` sentence. `runner down`, `runner stopped` and `runner not started
-yet` stay.
+Dots and levels stay as today, as do the strip's `■` and `!` marks. For users without `develops_nw`,
+the `code_changed` case keeps the SPEC-0861 `UPDATING` sentence in place of the table's text. A lease
+that is not held still reads `runner down` in the headers and `runner stopped` in the strip, and
+`runner not started yet` stays.
 
 In the runner card (`home.js`, the `runner` card the strip facts open), in both its stopped and
 its alive form:
@@ -154,8 +156,8 @@ picture: none
 ## Acceptance criteria
 
 - [ ] For a stopped conductor, a stopped steward, a stale lease and both drain reasons, the home
-      strip and the page header show the texts of the table, and none shows `conductor down`,
-      `steward down`, `stale lease` or `draining`.
+      strip and the page header show the texts of Design › Words in the places it names, and neither
+      shows `conductor down`, `steward down`, `stale lease` or `draining`.
 - [ ] The runner card names what stopped and what to do for a stopped conductor, each stopped
       steward and both drain reasons, with the commands of the Design.
 - [ ] The runner card shows the Tailscale text when the runner is alive, stopped and never started.
@@ -194,8 +196,12 @@ picture: none
 ## Rollout / migration
 
 - No data moves and no config is written.
-- An install that sets `timezone` sees no change. One that does not now follows the system zone; on a
-  system set to New York that is the same, elsewhere day boundaries in reports follow the local zone.
+- An install that sets an Eastern `timezone` sees no change in time handling. One that sets another
+  zone sees no change except in meeting import: the next import asks for that zone. Records already
+  in `meetings.jsonl` keep their Eastern times until those events are imported again.
+- An install that sets no `timezone` now follows the system zone, in meeting import too; on a system
+  set to New York that is the same, elsewhere day boundaries in reports follow the local zone, and
+  stored meeting records behave as in the line above.
 - An install with `~/work/org` keeps its folders. One without it and without `org_files` now reads
   `~/org`.
 
