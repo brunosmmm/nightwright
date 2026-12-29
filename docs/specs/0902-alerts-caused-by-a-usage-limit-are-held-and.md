@@ -221,7 +221,8 @@ Ran with `uv run pytest`, all passing: `tests/test_limit_held_alerts.py`, `tests
 `tests/test_order_late.py`, `tests/test_agentic_events.py`, `tests/test_agentic_queue.py` and
 `tests/test_agentic_idea_link.py`, and after the first gate run `tests/test_conductor_wake.py` and
 `tests/test_agentic_cost_estimate.py`; after the review, `tests/test_limit_held_alerts.py`,
-`tests/test_runner_rows.py` and `tests/test_conductor_wake.py` again. `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`
+`tests/test_runner_rows.py` and `tests/test_conductor_wake.py` again; after the remote gate,
+`tests/test_remote_workers_integration.py`. `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`
 exit 0. The affected tests were left to gating.
 
 - AC1: `tests/test_limit_held_alerts.py::test_alerts_of_a_holding_limit_are_held`,
@@ -275,6 +276,9 @@ Built to the Design and its picture, with these points:
   expects none, and one more `hold` delivery row.
 - Two assertions in `tests/test_agentic_cost_estimate.py` looked for `est.`, which the rule name
   `conductor_digest.reconcile` in `nw campaign show` also contains. They now look for the mark, ` est.`.
+- The no-workers golden comparison (`tests/remote_workers_golden.py`) leaves out the one ledger note of the
+  runner's reconcile record, which the recording predates; `tests/test_remote_workers_integration.py` asserts
+  that there is exactly one.
 - The dashboard's alert styling does not list `runner_behind` (Non-goal: the dashboard is unchanged).
 
 ## Rollout / migration

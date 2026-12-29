@@ -52,20 +52,27 @@ def _walk(obj, tmp: str):
     return obj
 
 
+def is_reconcile_note(e: dict) -> bool:
+    """SPEC-0902: the ledger note of the runner's `conductor_digest.reconcile` record."""
+    return e.get("type") == "note" and e.get("author") == "queue" \
+        and (e.get("decision") or {}).get("rule") == "conductor_digest.reconcile"
+
+
 def comparable(obj):
     """The snapshot the golden comparison uses. Masking is done in `snapshot`; `review_outcome`
     and the stable fields (`head`, `tree`, `seq`) are kept, so a change in any of them fails.
     Dropped: SPEC-0505's additive `placement` on `gate` events (a no-workers run records
     where=local with a reason), and SPEC-0740's `forecast` events (the runner writes them from
-    a background thread, so whether and where one lands depends on timing). The pre-epic
-    fixture predates both. A later event's `seq` moves down by the forecasts dropped before it,
-    so any other gap in `seq` still fails. Also dropped: SPEC-0884's `resources` on `run.end`
+    a background thread, so whether and where one lands depends on timing), and SPEC-0902's
+    note of the runner's reconcile at a clean merge (`is_reconcile_note`; no other note). The
+    pre-epic fixture predates all three. A later event's `seq` moves down by the events dropped
+    before it, so any other gap in `seq` still fails. Also dropped: SPEC-0884's `resources` on `run.end`
     events, since whether a persona run is measured depends on the host's systemd user
     manager."""
     if isinstance(obj, dict) and isinstance(obj.get("events"), list):
         events, dropped = [], 0
         for e in obj["events"]:
-            if e.get("type") == "forecast" and e.get("by") == "tick":
+            if e.get("type") == "forecast" and e.get("by") == "tick" or is_reconcile_note(e):
                 dropped += 1
                 continue
             host = {"gate": "placement", "run.end": "resources"}.get(e.get("type"))

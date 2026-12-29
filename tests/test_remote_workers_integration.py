@@ -236,6 +236,9 @@ def test_no_workers_run_matches_the_pre_epic_golden(tmp_path, monkeypatch):
     # the fixture is the `1f0311c4^` recording; the comparison keeps review_outcome and the
     # stable head/tree/seq/nw_sha/profile fields rather than dropping them
     assert GOLD.comparable(snap) == GOLD.comparable(GOLD.with_kept_fields(golden))
+    # SPEC-0902: the runner's record of its clean reconcile, which `comparable` leaves out
+    assert [e["decision"]["kind"] for e in snap["events"]
+            if GOLD.is_reconcile_note(e)] == ["reconcile"]
     assert not any("worker" in e for e in ledger(c))
     assert not WK.path(c.cfg).exists()
     # the gate portion equals SPEC-0338's golden on the masked fields, for the gate both share
