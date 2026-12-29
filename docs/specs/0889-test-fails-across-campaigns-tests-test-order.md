@@ -2,9 +2,10 @@
 id: SPEC-0889
 title: "The order scout's call lock is free as soon as it is released, so its tests stop failing on a held lock"
 short_title: "Scout call lock is freed on release"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2203
 parent: none
 kind: feature
