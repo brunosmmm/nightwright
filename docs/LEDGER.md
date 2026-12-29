@@ -418,7 +418,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0866](./specs/0866-a-long-close-of-one-project-holds-every-other.md) A runner restart does not wait for a close's gates on a server: the new runner adopts them — done (pending post-merge: AC10)
   - [x] [SPEC-0870](./specs/0870-home-page-suggested-next-work-when-the-queue-is.md) Home page: suggested next work when the queue is idle — done
   - [x] [SPEC-0873](./specs/0873-while-a-close-holds-a-restart-shorter-merges-may.md) While a close holds a restart, shorter merges may go and the wait names its expected end — done
-  - [ ] [SPEC-0885](./specs/0885-keep-the-open-ideas-sorted-and-clean-by-themselves.md) Keep the open ideas sorted and clean by themselves — proposed
+  - [ ] [SPEC-0885](./specs/0885-keep-the-open-ideas-sorted-and-clean-by-themselves.md) Keep the open ideas sorted and clean by themselves — accepted
   - [x] [SPEC-0886](./specs/0886-automatic-ordering-leaves-slots-empty-by-queuing.md) Automatic ordering does not leave slots empty for shared files alone — done
   - [x] [SPEC-0892](./specs/0892-a-change-to-a-queued-item-is-not-overwritten.md) A change to a queued item is not overwritten by the runner — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
@@ -529,7 +529,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0885](./specs/0885-keep-the-open-ideas-sorted-and-clean-by-themselves.md) | Keep the open ideas sorted and clean by themselves | feature | proposed | — | 2026-12-29 |
+| [SPEC-0885](./specs/0885-keep-the-open-ideas-sorted-and-clean-by-themselves.md) | Keep the open ideas sorted and clean by themselves | feature | accepted | — | 2026-12-29 |
 
 ## Done
 

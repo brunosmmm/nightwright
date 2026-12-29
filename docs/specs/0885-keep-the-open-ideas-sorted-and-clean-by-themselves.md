@@ -2,9 +2,10 @@
 id: SPEC-0885
 title: "Keep the open ideas sorted and clean by themselves"
 short_title: "Open ideas keep themselves clean"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 parent: SPEC-0651
 source_idea: IDEA-2027
