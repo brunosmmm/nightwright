@@ -2,9 +2,10 @@
 id: SPEC-0868
 title: "Dashboard server tests wait for a due refresh, so a slow build no longer fails them with 304"
 short_title: Dashboard tests survive slow builds
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 source_idea: IDEA-2165
 parent: SPEC-0400
 kind: feature
