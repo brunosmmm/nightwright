@@ -9,6 +9,7 @@ import sys
 import zlib
 from pathlib import Path
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 from click.testing import CliRunner
@@ -19,6 +20,7 @@ from nightwright import meetings as M
 from nightwright import project_colors
 from nightwright import worknames as WN
 from nightwright.cli import cli
+from nightwright.dates import _parse_iso
 
 pytestmark = pytest.mark.fast
 
@@ -137,6 +139,69 @@ def test_the_meeting_prompt_names_the_zone(tmp_path, monkeypatch, zone, asked):
                         lambda cmd, **kw: prompts.append(cmd[2]) or SimpleNamespace(stdout=""))
     M.refresh_meetings({"cache_dir": str(tmp_path), "timezone": zone}, "2026-12-01", "2026-12-02")
     assert f"timezone='{asked}'. " in prompts[0], prompts
+
+
+def ingested(tmp_path, zone, when, end=None):
+    """The record `ingest_meetings` stores for one attended event, `when` being its `start`."""
+    cfg = {"data_dir": str(tmp_path), "meetings_file": "meetings.jsonl", "timezone": zone,
+           "meeting_filter": {"status": ["busy"], "response": ["accepted"]}}
+    raw = tmp_path / "raw.json"
+    raw.write_text(json.dumps({"value": [{"id": "e1", "showAs": "busy", "start": when,
+                                          "end": end or when,
+                                          "responseStatus": {"response": "accepted"}}]}))
+    M.ingest_meetings(cfg, str(raw))
+    return next(m for m in M.read_meetings(cfg) if m["id"] == "e1")
+
+
+WALL = "2026-12-01T16:00:00.0000000"
+
+
+@pytest.mark.parametrize("zone,named,stored", [
+    ("Asia/Tokyo", "Asia/Tokyo", "2026-12-01T16:00:00+09:00"),
+    ("America/Los_Angeles", "America/Los_Angeles", "2026-12-01T16:00:00-08:00"),
+    ("Asia/Tokyo", "UTC", "2026-12-01T16:00:00+00:00"),            # the event's own zone wins
+    ("Asia/Tokyo", "Eastern Standard Time", "2026-12-01T16:00:00-05:00"),
+    ("Asia/Tokyo", "Tokyo Standard Time", "2026-12-01T16:00:00+09:00"),    # unknown: the asked one
+    ("Asia/Tokyo", "../x", "2026-12-01T16:00:00+09:00"),
+    ("Asia/Tokyo", "", "2026-12-01T16:00:00+09:00"),
+    ("Asia/Tokyo", None, "2026-12-01T16:00:00+09:00"),
+])
+def test_a_meeting_time_outside_eastern_keeps_its_offset(tmp_path, zone, named, stored):
+    when = {"dateTime": WALL} if named is None else {"dateTime": WALL, "timeZone": named}
+    end = {**when, "dateTime": "2026-12-01T17:00:00.0000000"}
+    rec = ingested(tmp_path, zone, when, end)
+    assert (rec["start"], rec["end"]) == (stored, stored.replace("T16:", "T17:"))
+
+
+def test_the_offset_follows_the_meetings_own_date(tmp_path):
+    summer = ingested(tmp_path, "Europe/Lisbon", {"dateTime": "2026-07-01T16:00:00"})
+    assert summer["start"] == "2026-07-01T16:00:00+01:00"
+    assert ingested(tmp_path, "Europe/Lisbon", {"dateTime": WALL})["start"].endswith("+00:00")
+
+
+def test_an_imported_meeting_is_reported_on_its_own_day_and_hour(tmp_path):
+    rec = ingested(tmp_path, "Asia/Tokyo", {"dateTime": WALL, "timeZone": "Asia/Tokyo"})
+    local = _parse_iso(rec["start"]).astimezone(ZoneInfo("Asia/Tokyo"))
+    assert (local.date().isoformat(), local.hour) == ("2026-12-01", 16)
+
+
+@pytest.mark.parametrize("zone", ["America/New_York", "US/Eastern", "EST5EDT"])
+def test_an_eastern_install_stores_the_time_as_received(tmp_path, zone):
+    when = {"dateTime": WALL, "timeZone": "Eastern Standard Time"}
+    assert ingested(tmp_path, zone, when)["start"] == WALL
+
+
+@pytest.mark.parametrize("text", ["2026-12-01T16:00:00Z", "2026-12-01T16:00:00+02:00", "soon"])
+def test_a_time_with_an_offset_or_unreadable_is_stored_as_received(tmp_path, text):
+    assert ingested(tmp_path, "Asia/Tokyo", {"dateTime": text})["start"] == text
+
+
+def test_a_stored_eastern_record_stays_until_its_event_is_imported_again(tmp_path):
+    old = {"id": "old", "start": WALL, "end": WALL}
+    (tmp_path / "meetings.jsonl").write_text(json.dumps(old) + "\n")
+    ingested(tmp_path, "Asia/Tokyo", {"dateTime": WALL})
+    cfg = {"data_dir": str(tmp_path), "meetings_file": "meetings.jsonl"}
+    assert next(m for m in M.read_meetings(cfg) if m["id"] == "old") == old
 
 
 # ---- project colors --------------------------------------------------------------------------

@@ -1,8 +1,10 @@
 """Outlook/M365 meetings: read the cached meetings.jsonl, filter a raw calendar dump into
 it, and refresh it via a headless `claude -p` + m365 MCP call."""
+import datetime as dt
 import json
 import os
 import subprocess
+from zoneinfo import ZoneInfo
 
 from rich.markup import escape
 
@@ -38,6 +40,37 @@ def _attended(ev, mf):
     return ev.get("showAs") in mf["status"] and resp in mf["response"]
 
 
+def _calendar_zone(zone: str) -> str:
+    """The zone the calendar is asked for (SPEC-0875): the Eastern names keep the Windows form
+    the prompt has always used; Microsoft Graph takes any other name as it is."""
+    return "Eastern Standard Time" if zone in ("America/New_York", "US/Eastern", "EST5EDT") else zone
+
+
+def _stored_time(when: dict, zone: str) -> str:
+    """An event's `start` or `end` as stored (SPEC-0875). `dateTime` is a wall time, and a stored
+    time without an offset is read as UTC, so an install outside Eastern time keeps the offset: of
+    the zone the event names, else of `zone`, the one asked for. An Eastern install stores what it
+    always has."""
+    text = when["dateTime"]
+    if _calendar_zone(zone) == "Eastern Standard Time":
+        return text
+    try:
+        wall = dt.datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return text
+    if wall.tzinfo:
+        return text
+    named = when.get("timeZone")
+    for name in ("America/New_York" if named == "Eastern Standard Time" else named, zone):
+        if not name:
+            continue
+        try:
+            return wall.replace(tzinfo=ZoneInfo(name)).isoformat()
+        except (KeyError, ValueError, OSError):       # a Windows name, or a malformed one
+            continue
+    return text
+
+
 def ingest_meetings(cfg, rawfile):
     """Filter a raw search_events JSON dump -> upsert meetings.jsonl (dedup by id)."""
     with open(rawfile) as f:
@@ -52,7 +85,8 @@ def ingest_meetings(cfg, rawfile):
         rec = {
             "id": ev["id"],
             "subject": ev.get("subject", ""),
-            "start": ev["start"]["dateTime"], "end": ev["end"]["dateTime"],
+            "start": _stored_time(ev["start"], cfg["timezone"]),
+            "end": _stored_time(ev["end"], cfg["timezone"]),
             "showAs": ev.get("showAs"),
             "response": (ev.get("responseStatus") or {}).get("response"),
         }
@@ -93,12 +127,6 @@ def _harvest_tool_result(stdout, toolname):
                 if best is None or len(txt) > len(best):
                     best = txt
     return best
-
-
-def _calendar_zone(zone: str) -> str:
-    """The zone the calendar is asked for (SPEC-0875): the Eastern names keep the Windows form
-    the prompt has always used; Microsoft Graph takes any other name as it is."""
-    return "Eastern Standard Time" if zone in ("America/New_York", "US/Eastern", "EST5EDT") else zone
 
 
 def refresh_meetings(cfg, start, end):

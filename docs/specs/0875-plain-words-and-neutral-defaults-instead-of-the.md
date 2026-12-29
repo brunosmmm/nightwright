@@ -204,7 +204,13 @@ picture: none
 - `AC4`: `tests/test_neutral_defaults.py::test_loading_without_a_zone_takes_the_systems`,
   `::test_loading_keeps_a_set_zone`, `::test_doctor_names_the_systems_zone_and_warns_without_one`
   (and the `system_timezone` source and order tests beside them)
-- `AC5`: `tests/test_neutral_defaults.py::test_the_meeting_prompt_names_the_zone`
+- `AC5`: `tests/test_neutral_defaults.py::test_the_meeting_prompt_names_the_zone`; the times then
+  stored: `::test_a_meeting_time_outside_eastern_keeps_its_offset`,
+  `::test_the_offset_follows_the_meetings_own_date`,
+  `::test_an_imported_meeting_is_reported_on_its_own_day_and_hour`,
+  `::test_an_eastern_install_stores_the_time_as_received`,
+  `::test_a_time_with_an_offset_or_unreadable_is_stored_as_received`,
+  `::test_a_stored_eastern_record_stays_until_its_event_is_imported_again`
 - `AC6`: `tests/test_neutral_defaults.py::test_a_new_install_gives_no_name_a_preset_color`,
   `::test_an_existing_colors_file_keeps_every_slot`
 - `AC7`: `tests/test_neutral_defaults.py::test_a_new_install_reads_and_writes_under_home_org`,
@@ -229,6 +235,9 @@ Runs:
 - 2026-12-29: the first gate run failed `tests/test_specs_dir.py` because the new test's config had
   no `specs_dir`; its configs now name a temporary one. `pytest tests/test_specs_dir.py
   tests/test_neutral_defaults.py` passed (55) and `tools/test_tiers.py --check` exits 0.
+- 2026-12-29, after review: the same two files passed (72) with the meeting time tests, and
+  `tools/test_tiers.py --check` exits 0. The m365 tool was not called; the tests use a dump in the
+  Microsoft Graph event shape.
 
 ### As shipped
 
@@ -243,6 +252,12 @@ Runs:
 - The crc32 color of a damaged file is `worknames` only; `project_colors.slots` is unchanged. A
   persona run or an unwritable folder takes the next free slot of the stored slots.
 - The Design's `DEFAULTS` is `config.DEFAULT_CONFIG`.
+- Meeting times are also stored differently outside Eastern time, which the Non-goals had left
+  alone. Review found that asking for the configured zone by itself moved meetings (16:00 in Tokyo
+  was reported at 01:00 the next day), because a stored time without an offset is read as UTC.
+  For a zone that is not Eastern, the import now stores the offset of the zone the event names
+  (`start.timeZone`), else of the zone asked for. An Eastern install stores what it did before,
+  reading is unchanged, and records already stored change only when imported again.
 - Changed expectations in existing tests: the old words and `Draining` row (`page_logic.test.js`,
   `test_dashboard_layout.py`); no seeded color slots (`test_work_names.py`); the `~/org` defaults
   (`test_ideas.py`, `test_org.py`, `test_archive_path_default.py`, which keeps the old-folder case
