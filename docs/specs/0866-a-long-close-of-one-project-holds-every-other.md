@@ -2,7 +2,7 @@
 id: SPEC-0866
 title: "A runner restart does not wait for a close's gates on a server: the new runner adopts them"
 short_title: "Restarts do not wait for remote closes"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -240,6 +240,10 @@ such a close holds the last old runner as before.
   repository which has no running or live close, finds a gate slot free and is expected to end before
   the holding close. A `--docs-only` merge qualifies also when the hold's end is unknown or overdue.
   (needs: this)
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-2156-20261228-e91d — a `stop` record of `runner.jsonl` with reason `code_changed` lists a close under `detached`, and that campaign then reaches `MERGED` with one close gate run.
 
 ## Definition of done
 
