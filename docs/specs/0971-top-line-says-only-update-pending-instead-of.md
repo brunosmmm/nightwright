@@ -127,8 +127,18 @@ picture: none
     `develops_nw`; the runner card shows the line.
 - **Changed test:** in `tests/test_dashboard_layout.py`, the long-reason assertion of
   `test_the_wide_header_is_one_row_of_44_px` expects `update pending` instead of `stale code`.
+- **Changed tests:** `tests/js/page_logic.test.js` (run by `tests/test_dashboard_page_logic.py`;
+  its `snap()` has `develops_nw: true`). Assertions under `develops_nw` that expect the old words,
+  amber for stale code or a code-change drain that is not late, two-line wrapping for the restart
+  words, or the "restarting on new nw code" card sentence expect the new behavior:
+  - `healthLevel across the four levels` (stale `runner_code` is grey);
+  - `SPEC-0861: stale code, Code and herdr watch show to nw's developers only`;
+  - `SPEC-0861: a drain onto new nw code...` (its developer case);
+  - `SPEC-0875 strip and headers` (the `code_changed` case);
+  - `SPEC-0875 runner card` (the sentence is gone; with `runner.update` set its `line` shows).
 - **Regression guard:** `uv run pytest -q tests/test_update_pending_top_line.py
-  tests/test_dashboard_layout.py tests/test_temp_space_notice.py tests/test_dashboard_home_data.py
+  tests/test_dashboard_page_logic.py tests/test_dashboard_layout.py
+  tests/test_temp_space_notice.py tests/test_dashboard_home_data.py
   tests/test_dashboard_snapshot.py` passes, and `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none.
 
