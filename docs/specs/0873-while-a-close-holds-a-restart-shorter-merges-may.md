@@ -141,6 +141,8 @@ for it.
   stop or an exit writes none.
 - The one assertion in `tests/test_agentic_reexec.py` that compared the lease's blocker rows
   exactly now expects the close row's non-null `until` too.
+- The pre-epic golden's expectation (`tests/remote_workers_golden.py::with_kept_fields`) adds
+  `tier: close` on the close gate event. The recording itself is unchanged.
 
 ## Alternatives considered
 
@@ -209,6 +211,8 @@ guard. `tests/test_drain_short_close.py` with `tests/test_test_waits.py`: 43 pas
 After the review, tests were added for the side of the `close` step (free slot and exclusive yield)
 and for two holding closes. `tests/test_drain_short_close.py` with `tests/test_test_waits.py`: 51
 passed.
+
+After the remote gate, `tests/test_remote_workers_integration.py` with `-m remote`: 24 passed.
 
 Tests below are in `tests/test_drain_short_close.py`.
 

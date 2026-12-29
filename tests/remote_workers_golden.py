@@ -96,8 +96,9 @@ def with_kept_fields(golden: dict) -> dict:
     commit and that the comparison keeps: `nw_sha` and `profile_sha256` on `open` (masked),
     `head` and `tree` on each `gate` (masked), the `review_outcome` before the review
     note, SPEC-0670's `gate_head` (masked) and `gate_worker` on the merge `close` event and
-    `final.close`, SPEC-0685's `selection` on a loop gate and `dropped` in the final follow-ups. `seq` is renumbered. Anything else that differs still fails the
-    comparison."""
+    `final.close`, SPEC-0685's `selection` on a loop gate and `dropped` in the final follow-ups,
+    and SPEC-0873's `tier` on the close gate. `seq` is renumbered. Anything else that differs still
+    fails the comparison."""
     merge_gate = {"gate_head": "<SHA>", "gate_worker": None}
     events = []
     for e in golden["events"]:
@@ -111,6 +112,8 @@ def with_kept_fields(golden: dict) -> dict:
             e["results"] = [{**r, "resources": "<X>"} for r in e.get("results") or []]
             if not any(x.get("type") == "gate" for x in events):     # the loop gate comes first
                 e.update(_SELECTION)
+            else:                                                    # then the close gate
+                e["tier"] = "close"
         if e.get("type") == "note" and not any(x.get("type") == "review_outcome" for x in events):
             events.append(dict(_REVIEW_OUTCOME))
         if e.get("type") == "close" and e.get("mode") == "merge":
