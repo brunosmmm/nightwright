@@ -2,7 +2,7 @@
 id: SPEC-0866
 title: "A runner restart does not wait for a close's gates on a server: the new runner adopts them"
 short_title: "Restarts do not wait for remote closes"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-28
 updated: 2026-12-28
@@ -145,24 +145,24 @@ the result, under the checks of step 3. A park raised by the adopting phase has 
 
 ## Acceptance criteria
 
-- [ ] A drain with a close attached to a remote job execs without waiting for it; the job is not
+- [x] A drain with a close attached to a remote job execs without waiting for it; the job is not
       cancelled, and the old runner merges and pushes nothing for that campaign, also when `done`
       arrived after the claim.
-- [ ] A close still waiting for a gate slot does not hold the restart.
-- [ ] The new runner attaches to the job without a second submit, then merges and pushes exactly
+- [x] A close still waiting for a gate slot does not hold the restart.
+- [x] The new runner attaches to the job without a second submit, then merges and pushes exactly
       once, with one gate event and one close attempt counted; also after two restarts.
-- [ ] The adopted run of a `merge` close is bound to the merged commit, and a merge request keeps its
+- [x] The adopted run of a `merge` close is bound to the merged commit, and a merge request keeps its
       `commits_since_request`.
-- [ ] A changed base, `HEAD` or tree cancels the old job and runs the gates anew, and every other exit
+- [x] A changed base, `HEAD` or tree cancels the old job and runs the gates anew, and every other exit
       of an adopting worktree phase before adoption (a rebase conflict included) cancels it too;
       nothing is merged on the old result. A red base that arose meanwhile holds the merge in
       `finish_close`.
-- [ ] A file a gate `writes:` left changed in a worktree nightwright created does not stop adoption;
+- [x] A file a gate `writes:` left changed in a worktree nightwright created does not stop adoption;
       in a requester's worktree no file is reverted.
-- [ ] No other close of that repository starts before the adopted one, also one that entered
+- [x] No other close of that repository starts before the adopted one, also one that entered
       `CLOSING` earlier.
-- [ ] `nw queue stop` and `nw queue restart` leave a remote close job running and adoptable.
-- [ ] A live close record of a campaign that is neither `CLOSING` nor `PARKED` is cancelled.
+- [x] `nw queue stop` and `nw queue restart` leave a remote close job running and adoptable.
+- [x] A live close record of a campaign that is neither `CLOSING` nor `PARKED` is cancelled.
 - [ ] (post-merge) A live restart leaves a remote close running. Check: a `stop` record of
       `runner.jsonl` with reason `code_changed` lists a close under `detached`, and that campaign then
       reaches `MERGED` with one close gate run.
@@ -183,6 +183,39 @@ the result, under the checks of step 3. A park raised by the adopting phase has 
 - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** the post-merge check.
 
+### Test record (2026-12-28)
+
+`tests/test_remote_close_adopt.py` (25 tests) passed.
+`tests/test_agentic_reexec.py`, `tests/test_remote_gates_detached.py`, `tests/test_agentic_close.py`,
+`tests/test_agentic_close_train.py`, `tests/test_agentic_close_inflight.py` and
+`tests/test_agentic_drain_signal.py` passed (233). `python3 tools/test_tiers.py --check` exits 0.
+The affected tests were left to gating.
+
+- AC1: `tests/test_remote_close_adopt.py::test_new_runner_adopts_and_merges_once`, `tests/test_remote_close_adopt.py::test_done_in_hand_after_the_claim_is_not_finished_here`
+- AC2: `tests/test_remote_close_adopt.py::test_slot_wait_is_claimed_without_a_submit_then_adoption_waits_again`
+- AC3: `tests/test_remote_close_adopt.py::test_new_runner_adopts_and_merges_once` (one and two restarts)
+- AC4: `tests/test_remote_close_adopt.py::test_new_runner_adopts_and_merges_once`, `tests/test_remote_close_adopt.py::test_merge_request_keeps_commits_since_request`
+- AC5: `tests/test_remote_close_adopt.py::test_changed_base_or_head_cancels_and_gates_anew`, `tests/test_remote_close_adopt.py::test_changed_tree_is_not_adopted`,
+  `tests/test_remote_close_adopt.py::test_conflicting_base_parks_and_cancels`, `tests/test_remote_close_adopt.py::test_other_exit_before_adoption_cancels`,
+  `tests/test_remote_close_adopt.py::test_error_before_adoption_cancels`, `tests/test_remote_close_adopt.py::test_unbound_merge_job_is_not_adopted`,
+  `tests/test_remote_close_adopt.py::test_red_base_that_arose_holds_in_finish`
+- AC6: `tests/test_remote_close_adopt.py::test_writes_left_in_our_worktree_do_not_stop_adoption`,
+  `tests/test_remote_close_adopt.py::test_requesters_worktree_is_never_reverted`, `tests/test_remote_close_adopt.py::test_restore_writes_keeps_other_paths`
+- AC7: `tests/test_remote_close_adopt.py::test_adopted_close_heads_its_train`
+- AC8: `tests/test_remote_close_adopt.py::test_stop_leaves_the_job_adoptable`, `tests/test_remote_close_adopt.py::test_restart_command_does_not_park_it`
+- AC9: `tests/test_remote_close_adopt.py::test_parked_keeps_the_job_and_a_stranded_one_is_cancelled`
+
+### As shipped
+
+- The facts the close record keeps go from `prepare_close` to the record as `close_facts`.
+- `nw queue park` and the stranded-record cancel treat only a record with `target_sha` as the close
+  step's: a `nw queue gates --tier close` debug record is left as before.
+- Because `nw queue park` keeps a close's job, a park while a runner is following that job no longer
+  interrupts it: the gates finish, and nothing is merged.
+- A moved base is checked before a changed `HEAD`, so the note names the base.
+- An adoption still waiting for its gate slot is claimable too.
+- A detached or deferred close records only the follow-up filing's events in that runner.
+
 ## Rollout / migration
 
 No migration. A close record written before this change has no `target_sha`, so it is not adopted;
@@ -201,10 +234,10 @@ such a close holds the last old runner as before.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

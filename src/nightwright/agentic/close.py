@@ -39,6 +39,7 @@ from . import git_net
 from . import gitops as git
 from . import main_state as MS
 from . import project as P
+from . import remote_jobs as RJ
 from . import sentinel as SN
 from . import store
 from . import workers as WK
@@ -62,6 +63,8 @@ class CloseOutcome:
     gate_detail: str = ""                 # SPEC-0233: the red re-gate of a merge request, for its park
     held: str | None = None               # SPEC-0420: held (red base), either phase; stays CLOSING
     yielded: dict | None = None           # SPEC-0667: no gate ran (`GateRun.yielded`); stays CLOSING
+    detached: bool = False                # SPEC-0866: the gates were left for the next runner
+    deferred: str | None = None           # SPEC-0866: adoption could not be decided; next tick
 
 
 @dataclass(frozen=True)
@@ -1026,8 +1029,63 @@ def _postmerge_step(cfg, state: dict, c: dict, rel: str,
     return True, None, base
 
 
+def _drop_close_job(cfg, cid, rec: dict, why: str) -> tuple:
+    """SPEC-0866: cancel a close job that will not be adopted; returns the note event."""
+    from . import remote_gates as RG
+    RG.cancel_campaign(cfg, cid, rec["job_id"])
+    return ("note", {"text": f"cancelled remote job {rec['job_id']}: {why}", "author": "queue"})
+
+
+def _restore_writes(worktree, gate_defs: list) -> None:
+    """SPEC-0866: what the interrupted run left in the gates' `writes:` paths goes back to HEAD
+    (a new file there is removed), so it is never committed into the branch."""
+    globs = [pat for g in gate_defs or [] for pat in g.get("writes") or []]
+    if not globs:
+        return
+    out = git.git(worktree, "status", "--porcelain", "-z", "--untracked-files=all",
+                  "--no-renames").stdout
+    for entry in filter(None, out.split("\0")):
+        path = entry[3:]
+        if not P.path_matches(globs, path):
+            continue
+        if git.git(worktree, "cat-file", "-e", f"HEAD:{path}", check=False).returncode == 0:
+            git.git(worktree, "checkout", "HEAD", "--", path)
+        else:
+            git.git(worktree, "rm", "--cached", "-q", "--ignore-unmatch", "--", path)
+            (Path(worktree) / path).unlink(missing_ok=True)
+
+
 def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
                   stop=None, may_run_local=None, red_area=None) -> PreparedClose:
+    """`_prepare_close`, and for a campaign with a live close job (SPEC-0866: a restart left it
+    running) its adoption: every exit that does not adopt the job cancels it, except a detach and
+    a deferral."""
+    cid = state.get("id")
+    kw = dict(gate_seq=gate_seq, stop=stop, may_run_local=may_run_local, red_area=red_area)
+    rec = RJ.live_close(cfg, cid)
+    if rec is None:
+        return _prepare_close(cfg, state, project_cfg, **kw)
+    adoption = {"rec": rec, "settled": False}
+    try:
+        out = _prepare_close(cfg, state, project_cfg, adoption=adoption, **kw)
+    except Exception as e:
+        if (RJ.read(cfg, rec["job_id"]) or {}).get("state") in RJ.LIVE:
+            etype, payload = _drop_close_job(cfg, cid, rec, f"the close step failed: {e}")
+            store.append_event(cfg, cid, etype, payload)
+        raise
+    oc = out.outcome
+    if not adoption["settled"] and not (oc is not None and (oc.detached or oc.deferred)):
+        why = "the close ended before adopting it"
+        if oc is not None and oc.park:
+            why = f"the close parked {oc.park['reason']}"
+        elif oc is not None:
+            why = f"the close went to {oc.next_state} before the gates"
+        out.events.append(_drop_close_job(cfg, cid, rec, why))
+    return out
+
+
+def _prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None, stop=None,
+                   may_run_local=None, red_area=None, adoption=None) -> PreparedClose:
     """The worktree phase (SPEC-0220): spec guard, spec DoD, snapshot commit, target capture,
     rebase (with regenerate resolution) and the re-gate. Its only side effects are in the
     campaign worktree and branch (and `fetch` into shared refs), so it may run on a worker
@@ -1044,8 +1102,9 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
         return PreparedClose(outcome=outcome, policy=policy, events=events, pre_head=pre_head,
                              red_area=verdicts[-1] if verdicts else None)
 
-    held = close_hold(cfg, state, project_cfg, compute=True, verdict=red_area,
-                      seen=verdicts)                 # SPEC-0420: red base, nothing touched
+    held = None if adoption else close_hold(                # SPEC-0866: `finish_close` checks
+        cfg, state, project_cfg, compute=True, verdict=red_area,
+        seen=verdicts)                               # SPEC-0420: red base, nothing touched
     if held:
         return decided(CloseOutcome("CLOSING", held=held, events=events))
     merge_request = _is_merge_request(state)
@@ -1059,6 +1118,8 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
                              f"worktree {worktree}; finish or abort it, then resume",
                              "CLOSING", events))
     _abort_leftover_rebase(worktree)
+    if adoption and (not merge_request or (state.get("merge") or {}).get("own_worktree")):
+        _restore_writes(worktree, adoption["rec"].get("gate_defs"))
 
     if merge_request:
         # SPEC-0233 G3: the requester may have switched their checkout while we waited; never
@@ -1113,6 +1174,7 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
         sha = git.commit_all(worktree, f"nw({state.get('id')}): close-time snapshot")
         events.append(("commit", {"sha": sha, "message": "close-time snapshot"}))
     pre_rebase = git.rev_parse(worktree) if merge_request else None
+    first_head = git.rev_parse(worktree)         # SPEC-0866: the head before the first rebase
 
     # 3. target
     try:
@@ -1188,14 +1250,47 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
                                  + "; ".join(weak[:5]), "IMPLEMENTING", events))
 
     # 5. re-gate on the rebased tree
-    seq = gate_seq if gate_seq is not None else G.next_gate_seq(cfg, state["id"])
+    rec = adoption["rec"] if adoption else None
+    if rec is not None:
+        why = None
+        if target_sha != rec.get("target_sha"):
+            why = "the base moved"
+        elif head != rec.get("head"):
+            why = "the branch head changed"
+        elif policy == "merge" and not rec.get("bind"):
+            why = "the job is not bound to a commit"
+        else:
+            from . import remote_gates as RG
+            ok = RG.adoptable(rec, worktree)
+            if ok is None:
+                return decided(CloseOutcome(
+                    "CLOSING", deferred=f"remote job {rec['job_id']}: worktree unreadable",
+                    events=events))
+            if not ok:
+                why = "the worktree tree changed"
+        adoption["settled"] = True
+        if why:
+            events.append(_drop_close_job(cfg, state["id"], rec, why))
+            rec = None
+    seq = int(rec["seq_or_run"]) if rec else \
+        gate_seq if gate_seq is not None else G.next_gate_seq(cfg, state["id"])
     gate_cfg, raises = P.campaign_gate_config(cfg, project_cfg, worktree)    # SPEC-0316
     if raises:
         events.append(("finding", P.gate_limits_finding(raises)))
-    gate_cfg = _skip_unaffected_gates(gate_cfg, worktree, target_sha, events)       # SPEC-0350
-    gate_cfg, reused = _reuse_loop_green(cfg, state, project_cfg, gate_cfg, policy=policy,
-                                         root=root, worktree=worktree, target_sha=target_sha,
-                                         head=head, events=events)              # SPEC-0359
+    if rec is not None:                          # SPEC-0866: the run that was submitted
+        gate_cfg, reused = {**gate_cfg, "gates": rec["gate_defs"]}, list(rec.get("reused") or [])
+        stored = [(etype, payload) for etype, payload in rec.get("events") or []]
+        seen_events = {json.dumps(e, sort_keys=True, default=str) for e in stored}
+        events[:] = stored + [e for e in events
+                              if json.dumps(e, sort_keys=True, default=str) not in seen_events]
+        pre_head = rec.get("pre_head") or first_head
+        if merge_request:
+            moved_since = _commits_since_request(root, state, pre_head)
+    else:
+        gate_cfg = _skip_unaffected_gates(gate_cfg, worktree, target_sha, events)   # SPEC-0350
+        gate_cfg, reused = _reuse_loop_green(
+            cfg, state, project_cfg, gate_cfg, policy=policy, root=root, worktree=worktree,
+            target_sha=target_sha, head=head, events=events)                    # SPEC-0359
     # SPEC-0660: a close that merges here may gate on a worker, but only as a job bound to the
     # exact commit that merges (SPEC-0600); anything else falls back to a coordinator run.
     # pr / draft-pr push and open a PR instead of merging, so their jobs need no binding.
@@ -1205,16 +1300,24 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
     extra = {} if may_run_local is None else {"may_run_local": may_run_local}
     if fallen:
         extra.update(local_reason=fallen.get("reason"), local_detail=fallen.get("detail"))
+    if rec is not None:
+        extra["adopt"] = rec
+    else:                                        # SPEC-0866: kept in the job's record
+        extra["close_facts"] = {
+            "target_sha": target_sha, "pre_head": pre_head, "reused": list(reused),
+            "gate_defs": P.gates_for(gate_cfg, "close"),
+            "events": json.loads(json.dumps(events, default=str))}
     gate_run = G.run_all(gate_cfg, state, cfg, seq=seq, stop=stop, tier="close",
                          local=bool(fallen) or (merges and not WK.close_on_worker(cfg)),
                          bind_commit=head if merges else None, **extra)
+    if gate_run.detached:                       # SPEC-0866: the job stays live, nothing settled
+        return decided(CloseOutcome("CLOSING", detached=True, events=events))
     if gate_run.yielded:                        # SPEC-0667: no gate ran, nothing to record
         return decided(CloseOutcome("CLOSING", yielded=gate_run.yielded, events=events))
     if reused:
         gate_run = replace(gate_run, reused=tuple(reused))
     seq = gate_run.seq                          # run_all moves on when the seq's tmp dir is taken
-    # SPEC-0341: a close re-gate's job is never adopted (its record's tier is `close`); its
-    # record goes final here
+    # SPEC-0341: the run is in hand, so its job record goes final here
     G.settle_job(cfg, state["id"], gate_run)
     events.append(("gate", G.job_payload(gate_run)))
     _record_flaky(cfg, state, gate_run, events)

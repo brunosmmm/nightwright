@@ -267,6 +267,14 @@ def live_gate(cfg, campaign: str) -> dict | None:
     return recs[-1] if recs else None
 
 
+def live_close(cfg, campaign: str) -> dict | None:
+    """SPEC-0866: the campaign's newest live close gate record (`tier: close`), else None."""
+    recs = [r for r in live(cfg, campaign) if r.get("kind") == "gate"
+            and r.get("tier") == "close"
+            and (m := _GATE_ID.match(str(r.get("job_id")))) and m.group("cid") == campaign]
+    return recs[-1] if recs else None
+
+
 def newest_gate(cfg, campaign: str) -> dict | None:
     """SPEC-0342: the campaign's newest loop gate record of any state (highest seq, then
     attempt), else None. A `lost` one is a give-up whose next attempt was never written."""

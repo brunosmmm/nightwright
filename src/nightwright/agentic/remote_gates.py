@@ -858,7 +858,7 @@ def _takes_held_job(rec: dict) -> bool:
 
 def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, owner: str,
         stop: threading.Event | None = None, *, tier: str | None = None,
-        bind_commit: str | None = None) -> Outcome:
+        bind_commit: str | None = None, close_facts: dict | None = None) -> Outcome:
     """One remote gate run under the caller's claim (`owner`) and remote slot. A transport
     failure is recorded (`worker_failed`, the worker's cooldown, this run's `gates/<seq>-*`
     files deleted) and returned with `run=None`, for the caller's local fallback. The job goes
@@ -891,7 +891,8 @@ def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, own
             attempt += 1
         job_id = RJ.gate_job_id(cid, seq, attempt)
         return _run_async(rec, project_cfg, campaign_state, cfg, seq, job_id, bundle, stop,
-                          tier, attempt=attempt, bind_commit=bind_commit)
+                          tier, attempt=attempt, bind_commit=bind_commit,
+                          close_facts=close_facts)
     except _Stopped:                            # SPEC-0229: nothing was sent, nothing ran
         return Outcome(G.GateRun(seq, False, (), started_at, round(time.monotonic() - t0, 3),
                                  interrupted=True))
@@ -1061,6 +1062,10 @@ class _Either:
     def is_set(self) -> bool:
         return any(e.is_set() for e in self.events)
 
+    def wait(self, timeout=None) -> bool:
+        self.events[-1].wait(timeout)       # the detach Event: a claim wakes the wait
+        return self.is_set()
+
 
 _ATTACHED: dict = {}                # campaign -> the detach Event of its step's attach loop
 _ATTACHED_LOCK = threading.Lock()
@@ -1094,6 +1099,14 @@ def detach_all_attached(cids) -> bool:
         for cid in cids:
             _ATTACHED.pop(cid).set()
         return True
+
+
+def enter(cid) -> threading.Event:
+    """Make `cid`'s step claimable for a detach (`detach_attached`); `leave` ends it."""
+    ev = threading.Event()
+    with _ATTACHED_LOCK:
+        _ATTACHED[cid] = ev
+    return ev
 
 
 def _leave(cid, ev: threading.Event) -> bool:
@@ -1315,7 +1328,7 @@ def adoptable(rec: dict, worktree) -> bool | None:
 
 def _run_async(worker: dict, project_cfg: dict, campaign_state: dict, cfg, seq: int,
                job_id: str, bundle: Path, stop, tier: str | None = None, *, attempt: int = 1,
-               bind_commit: str | None = None) -> Outcome:
+               bind_commit: str | None = None, close_facts: dict | None = None) -> Outcome:
     """Prepare, submit (`attempt`), write the job record, then follow the job."""
     cid = campaign_state["id"]
     header = prepare(worker, project_cfg, campaign_state, cfg, seq, job_id, bundle, stop=stop,
@@ -1333,10 +1346,14 @@ def _run_async(worker: dict, project_cfg: dict, campaign_state: dict, cfg, seq: 
         else header["timeout_s"] + RJ.settings(cfg)["worker_ttl_s"]
     # the record comes first: a submit the worker accepted but whose reply never arrived (or a
     # crash right after it) still has a record, so the job is cancelled (`_failed`) or adopted
+    facts = dict(close_facts or {})            # SPEC-0866: what an adopting close needs
+    if facts and header["payload"].get("bind"):
+        facts["bind"] = header["payload"]["bind"]
     rec = RJ.create(cfg, job_id=job_id, campaign=cid, worker=worker["name"], attempt=attempt,
                     seq=seq, submitted_at=submitted, deadline_at=submitted + span,
                     tier=tier, commit=header["commit"], head=head, tree=tree,
-                    **({"selection": sel} if (sel := campaign_state.get(SEL.KEY)) else {}))
+                    **({"selection": sel} if (sel := campaign_state.get(SEL.KEY)) else {}),
+                    **facts)
     rec = RJ.update(cfg, job_id, gates=[g["name"] for g in header["payload"]["gates"]],
                     timeout_s=header["timeout_s"],
                     **({"lease": "none"} if free else {})) or rec
@@ -1679,16 +1696,17 @@ def _follow(cfg, worker: dict, rec: dict, project_cfg: dict, seq: int, stop, *,
     """A campaign job's `_attach_until_done`. A stop detaches: the record stays live for the
     next runner to adopt."""
     job = _Job(cfg, worker, rec, project_cfg, seq, bind=bind)
-    detach_ev = threading.Event()
-    with _ATTACHED_LOCK:
-        _ATTACHED[rec["campaign"]] = detach_ev
+    detach_ev = enter(rec["campaign"])
     stop = _Either(stop, detach_ev)
 
     def detach() -> Outcome:
         RJ.update(cfg, job.job_id, state="detached")
-        return Outcome(job.interrupted(), job.worker_wait)
+        return Outcome(replace(job.interrupted(), detached=True), job.worker_wait)
     try:
         run = _attach_until_done(job, stop)
+        # SPEC-0866: a claimed close never finishes here, also with its `done` in hand
+        if rec.get("tier") == "close" and _leave(rec["campaign"], detach_ev):
+            return detach()
         return detach() if run is None else Outcome(run, job.worker_wait)
     except RemoteFailure as f:
         if _leave(rec["campaign"], detach_ev):  # a code-change exec claimed the step first
@@ -1826,20 +1844,28 @@ def adopt(rec: dict, project_cfg: dict, campaign_state: dict, cfg, seq: int, sto
     worker = next((w for w in WK.load(cfg) if w["name"] == rec.get("worker")), None)
     if worker is None:                          # unregistered since: nobody to attach to
         return _give_up(cfg, cid, None, rec, seq, "unreachable", count=False), 0.0
+    # SPEC-0866: a close's adoption waiting for its slot is claimable too
+    claim = enter(cid) if rec.get("tier") == "close" else None
     try:
-        with _slot_wait(cfg, cid, worker, rec, stop, on_wait) as (hold, state):
-            if hold.interrupted and state is None:      # a stop: stay live for the next runner
+        with _slot_wait(cfg, cid, worker, rec, stop if claim is None else _Either(stop, claim),
+                        on_wait) as (hold, state):
+            claimed = claim is not None and _leave(cid, claim)
+            if claimed or (hold.interrupted and state is None):  # a stop: stay live
                 RJ.update(cfg, rec["job_id"], state="detached")
                 run = G.GateRun(seq, False, (), store.now_iso(), 0.0, interrupted=True,
-                                worker=worker["name"], job_id=rec["job_id"])
+                                worker=worker["name"], job_id=rec["job_id"], detached=True)
                 return Outcome(run), hold.waited_s
             if hold.interrupted and state in ("lost", "unknown"):
                 raise _GiveUp(_gone(cfg, rec, state), worker, rec)
-            return _follow(cfg, worker, rec, project_cfg, seq, stop), hold.waited_s
+            return _follow(cfg, worker, rec, project_cfg, seq, stop,
+                           bind=rec.get("bind")), hold.waited_s
     except _GiveUp as g:
         return _give_up(cfg, cid, worker, rec, seq, g.stage), 0.0
     except RemoteFailure as f:
         return _failed(cfg, cid, worker, rec, seq, f), 0.0
+    finally:
+        if claim is not None:
+            _leave(cid, claim)
 
 
 def adopt_standalone(rec: dict, cfg, stop=None) -> G.GateRun:

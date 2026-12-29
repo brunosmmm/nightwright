@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import lease as L
 from . import queue as Q
+from . import remote_jobs as RJ
 from . import store
 from .personas import resolver_key
 
@@ -29,10 +30,12 @@ PARK_STATES = frozenset({"OPENING", "GATING", "CLOSING"})
 MARK = "nw queue restart"
 
 
-def _parks(st: dict) -> bool:
+def _parks(cfg, st: dict) -> bool:
     """Whether the restart parks `st`. SPEC-0750: not a campaign whose conflict resolver is next
     or running (CLOSING, or a GATING base update, SPEC-0775): that persona run is adopted like
-    any other."""
+    any other. SPEC-0866: nor a close whose gate job runs on a server: it is adopted."""
+    if st.get("state") == "CLOSING" and RJ.live_close(cfg, st.get("id")) is not None:
+        return False
     return st.get("state") in PARK_STATES and not (st.get(resolver_key(st)) or {}).get("resolve")
 
 
@@ -170,7 +173,7 @@ def plan_restart(cfg, *, drain_min=0, only=(), proc_root="/proc") -> dict:
         picked = [s for s in live.values() if s.get("state") in Q.ACTIVE_STATES]
     picked.sort(key=Q.admission_key)
     targets = [{"campaign": s["id"], "state": s["state"], "priority": Q._priority(s),
-                "action": "park" if _parks(s) else "adopt",
+                "action": "park" if _parks(cfg, s) else "adopt",
                 "resume_to": Q._resume_target(s["state"])} for s in picked]
     chosen = {t["campaign"] for t in targets}
     untouched = sorted(s["id"] for s in live.values()
@@ -240,7 +243,7 @@ def _park(cfg, plan, *, by):
                 parked.append({"campaign": cid, "from": park.get("from"),
                                "resume_to": park.get("resume_to")})
                 continue
-            if not _parks(st):
+            if not _parks(cfg, st):
                 skipped.append({"campaign": cid, "state": s, "why": "adopt" if s in Q.ACTIVE_STATES
                                 else "moved"})
                 continue

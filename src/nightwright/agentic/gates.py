@@ -111,6 +111,7 @@ class GateRun:
     bound: bool = False             # SPEC-0600: the run was a commit-bound job, verified on `done`
     yielded: dict | None = None     # SPEC-0667: no gate ran; the local `placement` it would have had
     selection: dict | None = None   # SPEC-0685: a loop run's `gate_selection.record`
+    detached: bool = False          # SPEC-0866: left running for the next runner to adopt
 
 
 DEFAULT_LOCAL_CPUS = 5      # SPEC-0812
@@ -1009,7 +1010,7 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
              worker: str | None = None, local: bool = False,
              adopt: dict | None = None, lost: dict | None = None,
              local_reason: str | None = None, local_detail: str | None = None,
-             bind_commit: str | None = None,
+             bind_commit: str | None = None, close_facts: dict | None = None,
              may_run_local: Callable[[], bool] | None = None) -> GateRun:
     """Run every gate of `project_cfg` in the campaign's worktree; logs land at
     `gates/<seq:03>-<name>.log` under the campaign dir. `ok` = every *required* gate ok.
@@ -1060,7 +1061,7 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
                  worktree=worktree, seq=seq, stop=stop, tier=tier, announce=announce,
                  may_run_local=may_run_local)
     try:                                        # SPEC-0253: only the owner removes its dir
-        pools = skip = repool = update_wait = None
+        pools = skip = repool = update_wait = claim = None
         if adopt is not None or lost is not None:
             from . import remote_gates as RG
             head, tree = head_tree(worktree)    # SPEC-0359: adoption requires the same tree
@@ -1091,8 +1092,15 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
                 if pools is not None:           # SPEC-0374: re-read placement while waiting
                     repool = lambda: WK.campaign_gate_pools(cfg)        # noqa: E731
                     update_wait = lambda: WK.update_hold(cfg)           # noqa: E731
-        with gate_slots.acquire(cfg, cid, stop=stop, on_wait=announce, pools=pools,
+        wait_stop = stop
+        if tier == "close" and pools is not None:   # SPEC-0866: nothing runs yet: claimable
+            claim = RG.enter(cid)
+            wait_stop = RG._Either(stop, claim)
+        with gate_slots.acquire(cfg, cid, stop=wait_stop, on_wait=announce, pools=pools,
                                 skip=skip, repool=repool, update_wait=update_wait) as hold:
+            if claim is not None and RG._leave(cid, claim):
+                return GateRun(seq, False, (), store.now_iso(), 0.0, interrupted=True,
+                               slot_wait_s=hold.waited_s, detached=True)
             if hold.interrupted:                # SPEC-0229: stopped while waiting, nothing ran (ok=False: never counted green)
                 return GateRun(seq, False, (), store.now_iso(), 0.0, interrupted=True,
                                slot_wait_s=hold.waited_s)
@@ -1121,7 +1129,8 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
                 return replace(run, slot_wait_s=hold.waited_s, head=head, tree=tree,
                                placement=why)
             out = RG.run(hold.pool, project_cfg, campaign_state, cfg, seq, owner, stop,
-                         tier=tier, bind_commit=bind_commit)
+                         tier=tier, bind_commit=bind_commit,
+                         **({"close_facts": close_facts} if close_facts else {}))
         waited = round(hold.waited_s + out.worker_wait_s, 1)
         if out.run is not None:
             return replace(out.run, slot_wait_s=waited, head=head, tree=tree)
@@ -1135,6 +1144,8 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
                          why=failure_placement(out.failure, hold.pool),
                          may_run_local=may_run_local)
     finally:
+        if claim is not None:
+            RG._leave(cid, claim)
         store.clear_child_tmp(cfg, cid, owner)
 
 

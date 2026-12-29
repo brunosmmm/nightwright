@@ -4943,8 +4943,9 @@ def _do_prepare_close(ctx: _Ctx, state: dict) -> StepResult:
     verdicts: list = []                                             # SPEC-0770
     # SPEC-0832: read first, so a change made while the worker decides differs and runs again
     held_for = CL.hold_key(ctx.cfg, state, ctx.project(state))
-    held = CL.close_hold(ctx.cfg, state, ctx.project(state), compute=True,
-                         seen=verdicts)                             # SPEC-0420: red base
+    # SPEC-0866: an adopted close is not held before its gates; `finish_close` checks
+    held = None if RJ.live_close(ctx.cfg, state["id"]) is not None else CL.close_hold(
+        ctx.cfg, state, ctx.project(state), compute=True, seen=verdicts)  # SPEC-0420: red base
     if held:
         res.prepared = CL.PreparedClose(outcome=CL.CloseOutcome("CLOSING", held=held),
                                         red_area=verdicts[-1] if verdicts else None)
@@ -5502,6 +5503,14 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
         return finish("TRIAGING", "gates_failed")
 
     if kind == "close":
+        oc = res.prepared.outcome if res.prepared is not None else None
+        if oc is not None and (oc.detached or oc.deferred) and not res.error:
+            # SPEC-0866: no attempt, no gate event, no transition; the job stays live
+            for etype, payload in events:
+                store.append_event(cfg, cid, etype, payload)
+            row["to"] = "CLOSING"
+            row["reason"] = "detached" if oc.detached else oc.deferred
+            return row
         if ctx.stop.is_set() and res.prepared is not None:
             # SPEC-0220: a result that lands during a stop is discarded — a killed re-gate
             # must not send the campaign to TRIAGING; the next run redoes the close
@@ -7361,7 +7370,7 @@ class StepPool:
             return [(cid, step, fut) for cid, fl in self.flights.items()
                     for step, fut, hk in fl.tasks
                     if hk is None and not fut.done()
-                    and not (step.kind == "gate" and RG.attached(cid))]
+                    and not (step.kind in ("gate", "close") and RG.attached(cid))]
 
     def mark_restart_set(self) -> list:
         """SPEC-0678, once when a drain begins: record what blocks the exec already."""
@@ -7394,7 +7403,7 @@ class StepPool:
         from . import remote_gates as RG
 
         def remote(cid, step) -> bool:
-            return step.kind == "gate" and RG.attached(cid)
+            return step.kind in ("gate", "close") and RG.attached(cid)
         with self.lock:
             claim = set()
             for cid, fl in self.flights.items():
@@ -7449,7 +7458,10 @@ class StepPool:
             self.detach_all = True
             for cid, fl in self.flights.items():
                 run_ids = [r for r, _ in fl.runs]
-                for i, (_step, fut, hk) in enumerate(fl.tasks):
+                for i, (step, fut, hk) in enumerate(fl.tasks):
+                    if hk is None and step.kind == "close" and not fut.done():
+                        from . import remote_gates as RG     # SPEC-0866: its job stays live
+                        RG.detach_attached(cid)
                     if hk is None or fut.done():
                         continue
                     rid = (hk.run_dir.name if hk.run_dir else
@@ -8789,11 +8801,12 @@ def _repo_root(state: dict) -> str | None:
     return (state.get("repo") or {}).get("root")
 
 
-def close_train(states, close_flights, area_held=()) -> dict[str, list[str]]:
+def close_train(states, close_flights, area_held=(), adopting=()) -> dict[str, list[str]]:
     """Pure: `{repo root: [campaign ids in close order]}`. Members are the CLOSING campaigns of
     `states` that are not resolving, in flight or not; a campaign with no root is its own train
     (keyed by its id). Order is `(entered_at, id)`; a member in `close_flights` goes first, so a
-    running close is always the head. SPEC-0770: the members of `area_held` go last."""
+    running close is always the head. SPEC-0866: a member of `adopting` (its close job still runs)
+    counts as a running one. SPEC-0770: the members of `area_held` go last."""
     groups: dict[str, list[dict]] = {}
     for st in states:
         if st.get("state") != "CLOSING" or (st.get("closing") or {}).get("resolve"):
@@ -8802,6 +8815,7 @@ def close_train(states, close_flights, area_held=()) -> dict[str, list[str]]:
         groups.setdefault(root, []).append(st)
     # SPEC-0420: a red-base fix closes ahead of the (held) campaigns that wait for it
     return {root: [s["id"] for s in sorted(members, key=lambda s: (s["id"] not in close_flights,
+                                                                    s["id"] not in adopting,
                                                                     s["id"] in area_held,
                                                                     not _fixes_red_base(s),
                                                                     *_train_key(s)))]
@@ -9284,7 +9298,10 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     live = [s for s in busy if s["id"] not in held]     # SPEC-0851: what may be planned
     members = {s["id"]: s for s in items if s["id"] not in held}
     members.update((s["id"], s) for s in live)
-    trains = close_train(members.values(), set(close_roots), _area_held(cfg, members.values()))
+    adopting = {cid for cid, s in members.items()          # SPEC-0866
+                if s.get("state") == "CLOSING" and RJ.live_close(cfg, cid) is not None}
+    trains = close_train(members.values(), set(close_roots), _area_held(cfg, members.values()),
+                         adopting)
     train_pos = {cid: (ids[0], i) for ids in trains.values() for i, cid in enumerate(ids)}
     gate_starts = _gate_starts(ctx, pool, live, admitted_ids, flying)
     exclusive_held = {side: _exclusive_held(ctx, pool, busy, side)   # SPEC-0507: closes yield
@@ -9344,7 +9361,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             # (SPEC-0750) and a spec writer (SPEC-0771) start like any persona run
             _defer_for_restart(report, found, holder_rows, st)
             continue
-        if step.kind == "close" and any(exclusive_held.values()) and _close_regates(st, pcfg):
+        if step.kind == "close" and st["id"] not in adopting \
+                and any(exclusive_held.values()) and _close_regates(st, pcfg):
             held = exclusive_held[_side_of(ctx, pool, st, "close", pcfg)]
             if held:
                 _note_close_deferred(ctx, pool, st, held)      # SPEC-0507
@@ -9363,7 +9381,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
                             "red_base" if CL.close_hold(cfg, st, pcfg) else "close_train")
                 continue
             _train_head(cfg, st)
-            if _still_held(cfg, st, pcfg):             # SPEC-0832: nothing to decide yet
+            if st["id"] not in adopting and _still_held(cfg, st, pcfg):  # SPEC-0832
                 _match_wait(found, st, "merge_held", "red_base")
                 continue
             if ctx.stop.is_set():
@@ -14230,7 +14248,8 @@ def apply_park(cfg, plan: dict) -> dict:
             extra["decision_request"] = plan["decision"]
         out = _park(cfg, st, "human", plan["reason"], plan["resume_to"], by=by, extra=extra,
                     extra_events=[note_ev] if outranked else ())
-    _cancel_remote_jobs(cfg, cid)               # SPEC-0341: the park ends the gate step
+    # SPEC-0341: the park ends the gate step. SPEC-0866: a close's job is kept (a pause)
+    _cancel_remote_jobs(cfg, cid, keep_close=True)
     return out
 
 
@@ -15528,13 +15547,23 @@ def apply_abandon(cfg, plan: dict) -> dict:
     return out
 
 
-def _cancel_remote_jobs(cfg, cid, *, note: bool = True) -> list[str]:
+def _is_close_job(rec: dict) -> bool:
+    """SPEC-0866: a record the close step wrote (a debug `--tier close` run has no target)."""
+    return rec.get("tier") == "close" and bool(rec.get("target_sha"))
+
+
+def _cancel_remote_jobs(cfg, cid, *, note: bool = True, keep_close: bool = False) -> list[str]:
     """SPEC-0341: an abandon or a park ends the campaign's remote gate jobs (outside the item
     lock: each cancel waits up to 10 s for the job's `done`). Returns the job ids."""
-    if not RJ.live(cfg, cid):
+    live = RJ.live(cfg, cid)
+    if not live:
         return []
     from . import remote_gates as RG
-    out = RG.cancel_campaign(cfg, cid)
+    if keep_close:
+        out = [j for r in live if not _is_close_job(r)
+               for j in RG.cancel_campaign(cfg, cid, r["job_id"])]
+    else:
+        out = RG.cancel_campaign(cfg, cid)
     for job_id in out if note else ():
         store.append_event(cfg, cid, "note", {"text": f"cancelled remote job {job_id}",
                                               "author": "queue"})
@@ -15564,6 +15593,14 @@ def _settle_ended_remote_jobs(cfg, flying) -> None:
             except (ValueError, OSError):
                 continue                        # unreadable now (EIO, a bad state.json): not gone
             if state not in TERMINAL_STATES:
+                if state not in ("CLOSING", "PARKED"):   # SPEC-0866: a stranded close job
+                    stranded = [r for r in RJ.live(cfg, cid) if _is_close_job(r)]
+                    for rec in stranded:
+                        from . import remote_gates as RG
+                        for job_id in RG.cancel_campaign(cfg, cid, rec["job_id"]):
+                            store.append_event(cfg, cid, "note", {
+                                "text": f"cancelled remote job {job_id}: the campaign is "
+                                        f"{state}", "author": "queue"})
                 continue
         cancelled = _cancel_remote_jobs(cfg, cid, note=state is not None)
         RJ.prune(cfg, cid, keep=cancelled)      # a just-cancelled record stays one tick
