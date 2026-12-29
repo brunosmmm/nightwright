@@ -912,8 +912,8 @@ def test_the_repositorys_own_list_of_records():
     assert found["problems"] == []
     data = found["records"]
     assert [r["name"] for r in data["records"]] == [
-        "Idea", "Spec", "Queue item", "Question", "Agent run", "Step", "Test result",
-        "Main check", "Refused sign-in", "Phone subscription", "Phone channel", "Phone answer code",
+        "Idea", "Spec", "Queue item", "Question", "Agent run", "Usage limit", "Step",
+        "Test result", "Main check", "Refused sign-in", "Phone subscription", "Phone channel", "Phone answer code",
         "Event", "Skill load note", "Work suggestion"]
     assert data["title"] == "nightwright: what is stored"
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
@@ -923,7 +923,10 @@ def test_the_repositorys_own_list_of_records():
         "Spec":("docs/specs, in the project", ["design", "acceptance criteria", "status"]),
         "Queue item": ("campaign folder", ["state and priority", "branch", "cost so far"]),
         "Question": ("escalations folder", ["options", "answer, and who gave it"]),
-        "Agent run": ("in the item's folder", ["role, model", "verdict", "cost"]),
+        "Agent run": ("in the item's folder", ["role, model", "which backend ran it", "verdict",
+                                               "cost"]),
+        "Usage limit": ("usage limits file", ["backend and kind", "start and end", "reset time",
+                                              "runs cut and when work resumed"]),
         "Step": ("the item's ledger", ["what happened", "when, and by whom"]),
         "Test result": ("in the item's folder", ["command", "passed or failed"]),
         "Main check": ("project folder", ["commit that passed", "when"]),
@@ -941,12 +944,14 @@ def test_the_repositorys_own_list_of_records():
     assert data["links"] == [
         ["Idea", "Spec", "becomes"], ["Spec", "Queue item", "is built by"],
         ["Queue item", "Question", "may ask many"], ["Queue item", "Agent run", "has many"],
-        ["Queue item", "Step", "has many"], ["Queue item", "Test result", "has many"],
+        ["Queue item", "Step", "has many"], ["Usage limit", "Agent run", "cut"],
+        ["Queue item", "Test result", "has many"],
         ["Queue item", "Main check", "may leave"],
         ["Step", "Event", "some become"], ["Idea", "Work suggestion", "may be offered as"],
         ["Question", "Phone answer code", "has many"]]
     assert data["rows"] == [["Idea", "Spec", "Queue item", "Work suggestion"],
-                            ["Question", "Agent run", "Step", "Test result"], ["Main check", "Refused sign-in", "Event"],
+                            ["Question", "Agent run", "Step", "Test result"],
+                            ["Main check", "Refused sign-in", "Usage limit", "Event"],
                             ["Skill load note", "Phone subscription", "Phone channel",
                              "Phone answer code"]]
 

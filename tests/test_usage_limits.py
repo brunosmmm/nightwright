@@ -179,13 +179,14 @@ def test_backend_of_a_run_without_a_record_is_read_from_the_wording(tmp_path, me
     assert UL.read_periods(cfg)[0]["backend"] == backend
 
 
-@pytest.mark.parametrize("message,until", [(OPUS, _at(15)),
-                                           ("Opus weekly limit reached", T0 + PG.USAGE_PAUSE_S)])
-def test_a_models_limit_is_recorded_and_starts_no_pause(tmp_path, message, until):
+@pytest.mark.parametrize("message,until,persona", [
+    (OPUS, _at(15), "implementer"), (OPUS, _at(15), "spec_reviewer"),
+    ("Opus weekly limit reached", T0 + PG.USAGE_PAUSE_S, "implementer")])
+def test_a_models_limit_is_recorded_and_starts_no_pause(tmp_path, message, until, persona):
     cfg = _cfg(tmp_path)
     res = _result(cfg, "001-implementer", message, started=T0 - 10)
     assert Q._usage_paused(cfg, res) is False
-    Q._note_rate_limit(SimpleNamespace(cfg=cfg), {"id": CID}, res, T0 - 10, "implementer")
+    Q._note_rate_limit(SimpleNamespace(cfg=cfg), {"id": CID}, res, T0 - 10, persona)
     [p] = UL.read_periods(cfg)
     assert (p["kind"], p["model"], p["backend"]) == ("model", "opus", "claude")
     assert p["until"] == _iso(until)
@@ -342,6 +343,20 @@ def test_a_failure_while_recording_changes_nothing_else(tmp_path, monkeypatch):
     monkeypatch.setattr(UL, "_backfill_locked", boom)
     UL.tick(broken, now=T0)
     assert _journal(broken)[-1] == "usage_limit_record_failed"
+
+
+def test_a_failed_backfill_leaves_no_file_and_the_next_tick_tries_again(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+
+    def boom(*a, **kw):
+        raise OSError("unreadable")
+    with monkeypatch.context() as m:
+        m.setattr(UL, "_old_waits", boom)
+        UL.tick(cfg, now=T0)
+    assert not UL.periods_path(cfg).exists()
+    assert _journal(cfg) == ["usage_limit_record_failed"]
+    UL.tick(cfg, now=T0)
+    assert UL.periods_path(cfg).exists()
 
 
 def test_a_failing_recovery_or_event_still_closes_the_period(tmp_path, monkeypatch):
@@ -531,12 +546,17 @@ def test_a_backfilled_period_still_open_resumes_and_a_timeout_is_no_limit(tmp_pa
     cfg = _cfg(tmp_path)
     _campaign(cfg)
     _failed(cfg, "001-implementer", "You've hit your session limit", T0 - 100)
+    _failed(cfg, "001-implementer", "You've hit your session limit", T0 - 90)     # said twice
     _failed(cfg, "002-implementer", "usage limit", T0 - 90000, timed_out=True)
+    _failed(cfg, None, "usage limit", T0 - 90000)                               # names no run
     UL.tick(cfg, now=T0)
     [p] = UL.read_periods(cfg)
+    assert p["cut_runs"] == [{"campaign": CID, "run": "001-implementer"}]
     assert p["end"] is None and p["until"] == _iso(T0 - 100 + PG.USAGE_PAUSE_S)
     _ok(cfg, "003-implementer", T0 + 60)
-    assert UL.read_periods(cfg)[0]["resumed_at"] == _iso(T0 + 60)
+    [p] = UL.read_periods(cfg)
+    assert p["end"] == p["resumed_at"] == _iso(T0 + 60)
+    assert _events(cfg) == []
 
 
 def test_a_live_cut_before_the_first_tick_backfills_first(tmp_path):

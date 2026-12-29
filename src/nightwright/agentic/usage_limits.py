@@ -168,17 +168,22 @@ def recovery(cfg, period: dict, upto: float) -> list[dict]:
     return sorted(out, key=lambda r: PG._epoch(r["ts"]))
 
 
+def _set_recovery(cfg, period: dict, upto: float) -> None:
+    try:
+        period["recovery"] = recovery(cfg, period, upto)
+    except Exception as e:                      # noqa: BLE001 — the period is written anyway
+        _failed(cfg, "recovery", e)
+
+
 def _close(cfg, period: dict, now: float, events: list, resumed: float | None = None) -> None:
     until = PG._epoch(period["until"])
     if resumed is not None:
         period["resumed_at"] = PG._iso(resumed)
     period["end"] = PG._iso(until if resumed is None else min(until, resumed))
-    try:
-        period["recovery"] = recovery(cfg, period, now if resumed is None else resumed)
-    except Exception as e:                      # noqa: BLE001 — the period still closes
-        _failed(cfg, "recovery", e)
+    _set_recovery(cfg, period, now if resumed is None else resumed)
     _append(cfg, period)
-    events.append(_event(period, ended=True))
+    if period["source"] == "live":              # a backfilled period never wakes a follower
+        events.append(_event(period, ended=True))
 
 
 def _new_period(backend, kind, model, at: float, source: str) -> dict:
@@ -294,7 +299,7 @@ def _note_resume(cfg, backend, model: str, started: float | None, now: float) ->
                 _close(cfg, period, now, events, resumed=started)
                 continue
             period["resumed_at"] = PG._iso(started)     # closed without a run: no second event
-            period["recovery"] = recovery(cfg, period, started)
+            _set_recovery(cfg, period, started)
             _append(cfg, period)
     _emit(cfg, events)
 
@@ -391,10 +396,7 @@ def _backfill_locked(cfg, now: float) -> None:
         until = PG._epoch(period["until"])
         if now > until + EXTEND_S:
             period["end"] = period["until"]
-            try:                                # up to when a tick would have closed it
-                period["recovery"] = recovery(cfg, period, until + EXTEND_S)
-            except Exception as e:              # noqa: BLE001
-                _failed(cfg, "recovery", e)
+            _set_recovery(cfg, period, until + EXTEND_S)    # when a tick would have closed it
     from ..export import _atomic_write
     path.parent.mkdir(parents=True, exist_ok=True)
     _atomic_write(path, "".join(json.dumps(p) + "\n" for p in periods))

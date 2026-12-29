@@ -161,21 +161,24 @@ empty, so this runs once.
 
 ### Test record (2026-12-28)
 
-- `uv run pytest -q -p no:cacheprovider tests/test_usage_limits.py`: 47 passed.
+- `uv run pytest -q -p no:cacheprovider tests/test_usage_limits.py`: 49 passed.
+- `tests/test_system_map.py` (all) and `tests/test_dashboard_roadmap.py::test_a_spec_file_edit_shows_after_max_stale`
+  (failed once on the gate, not touched by this change): passed.
 - `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py`: exit 0.
 - The affected tests and the suites were left to the queue's gates.
 
-All tests are in `tests/test_usage_limits.py`:
+`tests/test_system_map.py::test_the_repositorys_own_list_of_records` pins the list of records and now
+holds the map changes. All other tests are in `tests/test_usage_limits.py`:
 
 - AC1: `::test_an_account_cut_opens_one_period`, `::test_a_cut_extends_within_30_minutes_and_opens_a_new_period_later`, `::test_a_run_noted_twice_counts_once`
 - AC2: `::test_kinds_and_backends`, `::test_a_models_limit_is_recorded_and_starts_no_pause`
 - AC3: `::test_the_first_successful_run_afterwards_sets_resumed_at`, `::test_a_spec_review_resumes`, `::test_a_spec_review_by_hand_resumes`, `::test_a_period_no_run_closes_ends_at_until_and_a_later_success_fills_resumed_at`
 - AC4: `::test_events_once_per_period_with_runs_cut_and_recovery`
 - AC5: `::test_events_once_per_period_with_runs_cut_and_recovery`
-- AC6: `::test_a_failure_while_recording_changes_nothing_else`, `::test_a_failing_recovery_or_event_still_closes_the_period`
+- AC6: `::test_a_failure_while_recording_changes_nothing_else`, `::test_a_failing_recovery_or_event_still_closes_the_period`, `::test_a_failed_backfill_leaves_no_file_and_the_next_tick_tries_again`
 - AC7: `::test_a_new_run_record_names_its_backend`, `::test_the_backend_survives_adoption_and_a_remote_job`, `::test_a_built_request_carries_the_spawn_backend`
 - AC8: `::test_backfill_builds_the_past_periods_once_without_events`, `::test_a_live_cut_before_the_first_tick_backfills_first`, `::test_a_backfilled_period_still_open_resumes_and_a_timeout_is_no_limit`, `::test_the_first_queue_tick_writes_the_file_even_when_empty`
-- AC9: `::test_the_map_holds_the_new_record`
+- AC9: `::test_the_map_holds_the_new_record`, `tests/test_system_map.py::test_the_repositorys_own_list_of_records`
 
 ### As shipped (2026-12-28)
 
@@ -188,7 +191,8 @@ All tests are in `tests/test_usage_limits.py`:
   `spawn_backend`, with `NW_AGENTIC_RUNNER` winning) and kept through `request.json` and a remote job.
   A request that names none records its model set's runner, else `pi` with a Pi provider, else `claude`.
 - **Backfilled periods** have no `resumed_at`: successful runs from before this change name no
-  backend. One that is closed stays so; one still open resumes like a live one. A closed one lists the
+  backend. One that is closed stays so; one still open resumes like a live one, and like every
+  backfilled period appends no event when it closes. A closed one lists the
   recovery up to 30 minutes past `until`, when a tick would have closed it, not up to the backfill.
 - `persona_gate.named_reset` is `reset_at`'s clock and epoch reading, without the margin and the cap.
 - The conductor skill lists the two new events as always held.
