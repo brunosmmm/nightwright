@@ -337,7 +337,7 @@ def _add_history(cfg, facts: dict, states: dict, merge: dict, progress) -> None:
              for p, mode in facts["modes"].items() if O.suggesting(mode)}
     try:
         rows = H.update(cfg, {cid: {**s, "_project": _project_of(s)} for cid, s in states.items()},
-                        bases, progress=progress)
+                        bases, progress=progress, problems=facts["problems"])
         facts["history"] = {p: H.summarize(rows, p, facts["generated"].get(p) or ())
                             for p in bases}
     except Exception as e:                      # noqa: BLE001 — ordering works without it

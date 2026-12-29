@@ -694,13 +694,20 @@ def _drop_wait(facts, entry, graph, files, prints, after, wait: dict):
         return None
     adds: set = set()
     cut = {**graph, cid: others}
+
+    def barred(y) -> bool:
+        """SPEC-0886: `cid` gets no wait for shared files alone on held work, nor on a pair let
+        go as cheap."""
+        return (y not in nodes and _shared_only(facts, files, prints, cid, y)
+                and (_held(campaigns, graph, y)
+                     or bool(_released(facts, cid, y) and _cheap(facts, prints, cid, y))))
+
     while True:
-        # SPEC-0886: no wait for shared files alone on held work, nor on a pair let go as cheap
-        needed = {y for x, y in lost if not _free(facts, prints, x, y)
-                  and not (x == cid and y not in nodes
-                           and _shared_only(facts, files, prints, cid, y)
-                           and (_held(campaigns, graph, y)
-                                or (_released(facts, cid, y) and _cheap(facts, prints, cid, y))))}
+        unfree = [(x, y) for x, y in lost if not _free(facts, prints, x, y)]
+        # whoever needs such work for another reason keeps it through the old wait
+        if any(barred(y) and _reason(facts, files, x, y) for x, y in unfree):
+            return None
+        needed = {y for _x, y in unfree if not barred(y)}
         if not needed:
             break
         if needed <= adds or any(

@@ -304,12 +304,41 @@ After the first gate run: `tests/test_system_map.py::test_the_repositorys_own_li
 pins the stored records, so it now lists the new `Past conflicts` record; the whole file passed
 (173 passed). The affected tests were again left to gating.
 
+After review: `tests/test_order_held.py`, `tests/test_order_history.py`,
+`tests/test_order_measure.py` and the six other ordering files of the run above passed
+(405 passed); the affected tests were left to gating. Two assertions changed with the behavior:
+`test_a_failing_git_log_is_a_problem_and_ordering_still_computes` now expects only the failing
+campaign to be left out of the history, not the whole history to be empty, and
+`test_an_ended_wait_counts_what_it_avoided` expects nothing for an abandoned waiter. Added:
+
+- AC2: `tests/test_order_held.py::test_another_waiter_brings_no_shared_only_wait_on_held_work`,
+  `::test_the_old_wait_stays_when_another_waiter_needs_the_held_work`
+- AC3: `tests/test_order_held.py::test_an_entry_for_two_held_nodes_is_removed_with_both_pairs`,
+  `::test_an_entry_for_two_nodes_stays_while_one_of_them_is_worth_waiting_for`
+- AC9: `tests/test_order_history.py::test_a_conflict_before_the_merge_or_on_another_file_does_not_count`,
+  `::test_repair_time_is_the_median_of_the_conflicted_samples`,
+  `::test_the_files_of_an_older_park_event`
+- AC11: `tests/test_order_measure.py::test_what_holds_or_justifies_a_stored_wait`,
+  `::test_only_queued_waits_are_stored`
+- AC13: `tests/test_order_history.py::test_an_unreadable_campaign_leaves_the_others_read`,
+  `::test_a_project_base_the_repo_lacks_falls_back_to_the_campaigns`,
+  `::test_git_config_cannot_break_the_commit_search`,
+  `::test_a_cache_that_cannot_be_written_is_a_problem`,
+  `::test_a_history_that_fails_as_a_whole_is_empty_and_a_problem`
+
 ### As shipped (2026-12-29)
 
 - The held and cheap checks for a new wait are in `compute`'s loop, not in `_add_wait`: a wait
   added earlier in the same computation is known only there.
 - The older removal rule (`_drop_wait`) also adds no shared-only wait on a held node, or on a pair
-  already let go as cheap; without this its added waits would break the second criterion.
+  already let go as cheap; without this its added waits would break the second criterion. When
+  another campaign needs that work for a reason other than shared files, the old wait stays.
+- A campaign whose ledger or repo cannot be read is left out of the history, tried again later and
+  named in `problems`; the others are still read and cached. The history is empty only when it
+  cannot be read at all. A project base that a repo lacks falls back to the campaign's own base,
+  then `main`.
+- A wait whose waiting campaign was abandoned adds nothing to `conflicts_avoided` or
+  `unrated_waits`.
 - A change record of a held or cheap removal has `why`, `cheap` (the pairs let go as cheap) and
   `pairs` (every pair it removed).
 - A pair under `measure.together` has its project, files and the time both were first in flight;

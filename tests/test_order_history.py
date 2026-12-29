@@ -88,6 +88,21 @@ def test_samples_conflicts_and_repair_time():
     assert got["typical_s"] == 12.5 * HOUR
 
 
+@pytest.mark.parametrize("conflict", [(22, ["f"]), (15, ["g"])])
+def test_a_conflict_before_the_merge_or_on_another_file_does_not_count(conflict):
+    rows = {"A": row(30, 20, "f"), "B": row(25, 10, "f", conflicts=[conflict])}
+    assert H.summarize(rows, "P", now=NOW)["files"] == {
+        "f": {"samples": 1, "conflicts": 0, "repair_s": 0}}
+
+
+def test_repair_time_is_the_median_of_the_conflicted_samples():
+    rows = {"A": row(30, 20, "f")}
+    for name, merged, seconds in (("B", 10, 100), ("C", 9, 200), ("D", 8, 900)):
+        rows[name] = row(25, merged, "f", conflicts=[(15, ["f"])], repairs=[(14, seconds)])
+    assert H.summarize(rows, "P", now=NOW)["files"]["f"] == {
+        "samples": 6, "conflicts": 3, "repair_s": 200}
+
+
 def test_two_shared_files_and_other_projects_are_no_sample():
     rows = {"A": row(30, 20, "f", "g"), "B": row(25, 10, "f", "g"),
             "C": row(25, 9, "f", project="Q")}
@@ -136,6 +151,61 @@ def test_a_fresh_merge_without_commits_is_read_again(past):
     assert H.update(cfg, states, {"P": "main"}, now=NOW)["C"]["files"] == ["src/h.py"]
 
 
+def test_an_unreadable_campaign_leaves_the_others_read(past):
+    cfg, repo, states = past
+    broken = repo.parent / "broken"
+    broken.mkdir()
+    (broken / ".git").write_text("gitdir: /nonexistent\n")
+    for cid in ("BADREPO", "BADBASE", "BADLEDGER"):
+        ledger(cfg, cid, [move(30, "IMPLEMENTING"), move(2 * 24, "MERGED")])
+        states[cid] = dict(states["A"])
+    states["BADREPO"]["repo"] = {"root": str(broken)}
+    empty = repo.parent / "empty"
+    _git(repo.parent, "init", "-q", "-b", "other", str(empty))
+    states["BADBASE"]["repo"] = {"root": str(empty)}
+    ledger(cfg, "BADLEDGER", [{"type": "transition", "to": "MERGED"}])      # no `ts`
+    problems = []
+    rows = H.update(cfg, states, {"P": "main"}, now=NOW, problems=problems)
+    assert sorted(rows) == sorted(H.load(cfg)) == ["A", "B"]
+    assert H.summarize(rows, "P", now=NOW)["files"]["src/f.py"]["samples"] == 1
+    assert len(problems) == 3 and all("past conflicts unread for BAD" in p for p in problems)
+
+
+def test_a_project_base_the_repo_lacks_falls_back_to_the_campaigns(past):
+    cfg, _repo, states = past
+    states["A"]["repo"]["base"] = states["B"]["repo"]["base"] = "main"
+    problems = []
+    rows = H.update(cfg, states, {"P": "develop"}, now=NOW, problems=problems)
+    assert rows["A"]["files"] == ["src/f.py"] and problems == []
+
+
+def test_git_config_cannot_break_the_commit_search(past):
+    cfg, repo, states = past
+    _git(repo, "config", "grep.patternType", "perl")
+    assert H.update(cfg, states, {"P": "main"}, now=NOW)["A"]["files"] == ["src/f.py"]
+
+
+def test_a_cache_that_cannot_be_written_is_a_problem(past, monkeypatch):
+    cfg, _repo, states = past
+
+    def refuse(*a):
+        raise PermissionError("no")
+
+    monkeypatch.setattr(S, "_atomic_write", refuse)
+    problems = []
+    assert sorted(H.update(cfg, states, {"P": "main"}, now=NOW, problems=problems)) == ["A", "B"]
+    assert problems == ["past conflicts not cached: no"]
+
+
+@pytest.mark.parametrize("detail,files", [
+    ("conflicts:  (resolver: 1 attempts)", []), ("conflicts: ", []), ("no list", []),
+    ("x (step parked: rebase onto m (a) conflicts: a, b)", ["a", "b"]),
+])
+def test_the_files_of_an_older_park_event(detail, files):
+    got = H.read_events([ev(1, "park", reason="rebase_conflict", detail=detail)])
+    assert [paths for _ts, paths in got["conflicts"]] == [files]
+
+
 def test_a_failing_git_log_is_a_problem_and_ordering_still_computes(world, monkeypatch):
     st = next(s for s in S.list_campaigns(world.cfg) if s["state"] == "QUEUED")
     S.write_state(world.cfg, st["id"], {**st, "state": "MERGED"})
@@ -143,8 +213,8 @@ def test_a_failing_git_log_is_a_problem_and_ordering_still_computes(world, monke
     real = H._commit_files
     monkeypatch.setattr(H, "_commit_files", lambda root, base: real(root, "no-such-branch"))
     got = F.collect(world.cfg)
-    assert got["history"] == {}
-    assert any("past conflicts unread" in p for p in got["problems"])
+    assert list(got["history"].values()) == [{"files": {}, "typical_s": None}]
+    assert any(f"past conflicts unread for {st['id']}" in p for p in got["problems"])
     assert O.compute(got)["notices"] is not None
 
 
@@ -186,3 +256,13 @@ def test_open_slot_counts_the_slot_items_and_the_waiter():
               free_slots=1)
     assert len(O.compute(f)["suggestions"]) == 1            # two takers, one slot
     assert O.compute({**f, "free_slots": 2})["suggestions"] == []
+
+
+def test_a_history_that_fails_as_a_whole_is_empty_and_a_problem(world, monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(H, "update", broken)
+    got = F.collect(world.cfg)
+    assert got["history"] == {} and "past conflicts unread: RuntimeError: boom" in got["problems"]
+    assert O.compute(got)["notices"] is not None

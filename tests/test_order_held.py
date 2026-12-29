@@ -275,3 +275,46 @@ def test_a_shared_only_wait_a_person_removed_is_left_out_of_the_edit():
     f["campaigns"]["C3"]["after_removed"] = [{"ref": "IDEA-1", "by": "human", "at": "t"}]
     (r,) = [r for r in removals(f) if r["target"] == "C3"]
     assert r["edit"]["drop_wait"]["add"] == []
+
+
+def behind_a_parked_item(yes=()):
+    """C3 waits for C2, which waits for the parked C1; C4 waits for C3 and shares `r`."""
+    by = {"by": "human"}
+    return facts(one(1, "PARKED", resume_to="IMPLEMENTING"),
+                 one(2, files=["b"], after=["IDEA-1"], by=by), one(3, after=["IDEA-2"], by=by),
+                 one(4, after=["IDEA-3"], by=by), yes=yes)
+
+
+def test_another_waiter_brings_no_shared_only_wait_on_held_work():
+    (r,) = [r for r in removals(behind_a_parked_item()) if r["target"] == "C3"]
+    assert r["edit"]["drop_wait"]["add"] == []
+
+
+def test_the_old_wait_stays_when_another_waiter_needs_the_held_work():
+    f = behind_a_parked_item(yes=[(4, 1)])
+    assert [r for r in removals(f) if r["target"] == "C3"] == []
+
+
+def two_nodes(*, first=None, second=None, yes=()):
+    """C2's one own `after` entry stands for C1 and C5."""
+    return facts(one(1, **(first or {})),
+                 one(2, after=["IDEA-1"], waits={"IDEA-1": ["IDEA-1", "IDEA-5"]}),
+                 one(5, **(second or {})), yes=yes)
+
+
+HELD = {"after": ["IDEA-9"]}
+
+
+def on_c2(f):
+    return [r for r in removals(f) if r["target"] == "C2"]
+
+
+def test_an_entry_for_two_held_nodes_is_removed_with_both_pairs():
+    (r,) = on_c2(two_nodes(first=HELD, second=HELD))
+    assert (r["why"], r["pairs"]) == ("held", [["C2", "C1"], ["C2", "C5"]])
+
+
+@pytest.mark.parametrize("kw", [{"first": HELD}, {"second": HELD},
+                                {"first": HELD, "second": HELD, "yes": [(2, 5)]}])
+def test_an_entry_for_two_nodes_stays_while_one_of_them_is_worth_waiting_for(kw):
+    assert on_c2(two_nodes(**kw)) == []

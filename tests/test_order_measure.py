@@ -78,10 +78,10 @@ def test_nothing_is_added_under_a_usage_limit(clock, monkeypatch):
 
 
 def test_an_ended_wait_counts_what_it_avoided(clock, monkeypatch):
-    monkeypatch.setattr(ST, "_state_of",
-                        lambda cfg, c: "MERGED" if c == "C1" else "ABANDONED")
+    states = {"C1": "MERGED", "C9": "ABANDONED", "C6": "ABANDONED"}
+    monkeypatch.setattr(ST, "_state_of", lambda cfg, c: states.get(c, "QUEUED"))
     rec = record(clock, wait("C2", rate=0.25), wait("C3"), wait("C4", on=("C9",), rate=1),
-                 wait("C5", rate=1, shared_only=False))
+                 wait("C5", rate=1, shared_only=False), wait("C6", rate=1))
     ST._remeasure({}, rec, {"campaigns": {}}, {"notices": []})
     assert (sums(rec)["avoided"], sums(rec)["unrated"]) == (0.25, 1)
     assert rec["measure"]["waits"] == []
@@ -95,6 +95,38 @@ def test_the_stored_waits_and_their_rates():
     (got,) = ST._own_waits(f)
     assert (got["campaign"], got["on"], got["files"], got["rate"], got["only_own"],
             got["shared_only"]) == ("C2", ["C1"], ["r"], 0.5, True, True)
+
+
+def own_wait_facts(**kw):
+    """C2 waits for C1 by ordering; `r` is their shared file."""
+    f = facts(camp(1, files=["r"], waits={}),
+              camp(2, files=["r"], after=["IDEA-1"], by={"by": "ordering"}), **kw)
+    f["history"] = {"P": {"files": {"r": {"samples": 9, "conflicts": 5, "repair_s": 1}}}}
+    return f
+
+
+@pytest.mark.parametrize("change,only_own,shared_only", [
+    ("none", True, True), ("person_wait", False, True), ("dep", False, True),
+    ("dep_on_it", False, False), ("needs", True, False),
+])
+def test_what_holds_or_justifies_a_stored_wait(change, only_own, shared_only):
+    f = own_wait_facts(yes=[(2, 1)] if change == "needs" else ())
+    second = f["campaigns"]["C2"]
+    if change == "person_wait":
+        second["after"].append({"ref": "IDEA-9", "kind": "idea", "by": "human"})
+        second["waits"]["IDEA-9"] = ["IDEA-9"]
+    elif change.startswith("dep"):
+        second["depends_on"] = ["IDEA-1" if change == "dep_on_it" else "IDEA-9"]
+    (got,) = ST._own_waits(f)
+    assert (got["only_own"], got["shared_only"]) == (only_own, shared_only)
+    assert got["rate"] is None                          # nine samples are too few
+
+
+@pytest.mark.parametrize("state", ["IMPLEMENTING", "WAITING", "PARKED"])
+def test_only_queued_waits_are_stored(state):
+    f = own_wait_facts()
+    f["campaigns"]["C2"]["state"] = state
+    assert ST._own_waits(f) == []
 
 
 def test_a_cheap_pair_is_recorded_once_when_both_are_in_flight(clock, monkeypatch):

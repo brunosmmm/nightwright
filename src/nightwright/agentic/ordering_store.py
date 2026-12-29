@@ -381,6 +381,7 @@ def _remeasure(cfg, rec: dict, facts: dict, found: dict) -> None:
     current = {(w["campaign"], w["ref"]) for w in waits}
     for w in measure.get("waits") or ():
         if ((w["campaign"], w["ref"]) in current or not w["shared_only"]
+                or _state_of(cfg, w["campaign"]) == "ABANDONED"      # it never ran
                 or not all(_state_of(cfg, n) == "MERGED" for n in w["on"])):
             continue
         row = _day(measure, w["project"], now)

@@ -49,8 +49,8 @@ def _parked_files(event: dict) -> list:
     _head, found, tail = str(event.get("detail") or "").partition("conflicts: ")
     if not found:
         return []
-    tail = tail.split(" (resolver:")[0].splitlines()[0] if tail else ""
-    return [p.strip().rstrip(")") for p in tail.split(", ") if p.strip()]
+    lines = tail.split(" (resolver:")[0].splitlines()
+    return [p.strip().rstrip(")") for p in (lines[0] if lines else "").split(", ") if p.strip()]
 
 
 def read_events(events: list) -> dict:
@@ -88,7 +88,7 @@ def read_events(events: list) -> dict:
 def _commit_files(root: str, base: str) -> dict:
     """`{campaign id: paths}` of the base's non-merge `nw(<id>)` commits."""
     out = git.git(root, "-c", "core.quotepath=false", "log", "--no-merges", "--no-renames",
-                  "--grep=^nw(", "--format=%x01%s", "--name-only", base, "--").stdout
+                  "--basic-regexp", "--grep=^nw(", "--format=%x01%s", "--name-only", base, "--").stdout
     found: dict = {}
     for block in out.split("\x01")[1:]:
         subject, *paths = block.split("\n")
@@ -97,37 +97,68 @@ def _commit_files(root: str, base: str) -> dict:
     return found
 
 
-def update(cfg, states: dict, bases: dict, *, now=None, progress=None) -> dict:
+def _base_in(root: str, *wanted) -> str:
+    """The first of `wanted` that names a commit in `root`: a project's base need not exist in
+    every repo its campaigns used. The first one when none does, so that `git log` says why."""
+    for base in wanted:
+        if base and git.git(root, "rev-parse", "--verify", "-q", f"{base}^{{commit}}",
+                            check=False).returncode == 0:
+            return base
+    return next(base for base in wanted if base)
+
+
+def update(cfg, states: dict, bases: dict, *, now=None, progress=None, problems=None) -> dict:
     """The cache with every `MERGED` campaign of `states` in the projects of `bases`
-    (`{project: base or None}`) read. A state's `_project` names its project when it has none."""
+    (`{project: base or None}`) read. A state's `_project` names its project when it has none.
+    A campaign whose ledger or repo cannot be read is left out, to be tried again, and named in
+    `problems`; so is a cache that cannot be written."""
     now = time.time() if now is None else now
     progress = progress or (lambda: None)
     rows = load(cfg)
-    logs: dict = {}
+    logs: dict = {}                       # (root, base) -> commits, or why they are unread
+    failed: dict = {}                     # why -> campaign ids
     changed = False
     for cid, state in states.items():
         project = state.get("_project") or state.get("project")
         if state.get("state") != "MERGED" or project not in bases or cid in rows:
             continue
         progress()
-        read = read_events(store.read_ledger(cfg, cid, types=_TYPES))
-        files: set = set()
-        repo = state.get("repo") or {}
-        root = repo.get("root")
-        recent = read["merged"] is not None and now - read["merged"] < WINDOW_S
-        if recent and root and Path(root).is_dir():
-            base = bases[project] or repo.get("base") or "main"
-            if (root, base) not in logs:
-                logs[(root, base)] = _commit_files(str(root), base)
-            files = logs[(root, base)].get(cid, set())
-            if not files and now - read["merged"] < SETTLE_S:
-                continue
+        try:
+            read = read_events(store.read_ledger(cfg, cid, types=_TYPES))
+            files: set = set()
+            repo = state.get("repo") or {}
+            root = repo.get("root")
+            recent = read["merged"] is not None and now - read["merged"] < WINDOW_S
+            if recent and root and Path(root).is_dir():
+                base = bases[project] or repo.get("base") or "main"
+                if (root, base) not in logs:
+                    try:
+                        found = _base_in(str(root), base, repo.get("base"), "main")
+                        logs[(root, base)] = _commit_files(str(root), found)
+                    except Exception as e:          # noqa: BLE001 — one try for each repo
+                        logs[(root, base)] = e
+                if isinstance(logs[(root, base)], Exception):
+                    raise logs[(root, base)]
+                files = logs[(root, base)].get(cid, set())
+                if not files and now - read["merged"] < SETTLE_S:
+                    continue
+        except Exception as e:                      # noqa: BLE001 — the others are still read
+            failed.setdefault(f"{type(e).__name__}: {e}", []).append(cid)
+            continue
         rows[cid] = {"project": project, **read, "files": sorted(files)}
         changed = True
+    if problems is not None:
+        for why, ids in failed.items():
+            more = f" and {len(ids) - 1} more" if len(ids) > 1 else ""
+            problems.append(f"past conflicts unread for {ids[0]}{more}: {why}")
     if changed:
         path = cache_path(cfg)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        store._atomic_write(path, json.dumps({"schema": SCHEMA, "campaigns": rows}) + "\n")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            store._atomic_write(path, json.dumps({"schema": SCHEMA, "campaigns": rows}) + "\n")
+        except OSError as e:
+            if problems is not None:
+                problems.append(f"past conflicts not cached: {e}")
     return rows
 
 
