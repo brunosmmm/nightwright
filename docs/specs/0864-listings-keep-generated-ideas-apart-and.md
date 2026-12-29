@@ -178,6 +178,9 @@ Run on this computer:
   `tests/test_workflow.py` and `tests/test_agentic_queue_visibility.py`: 284 passed.
 - `node --test tests/js/ideas.test.js tests/js/ideas_reader.test.js`: 84 passed.
 - `python3 tools/test_tiers.py --check`: exit 0.
+- After the gate rejected a raw stderr write (the left-out line with `--json` now prints through
+  `render.err_console`): `uv run pytest -q -n 4 tests/test_rich_output_guard.py
+  tests/test_ideas_listing_classes.py`: 32 passed.
 
 On a worker box: `tests/test_dashboard_layout.py` passed (GATEJOB-5458). The affected tests and
 the suites are left to gating.

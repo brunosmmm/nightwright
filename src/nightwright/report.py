@@ -21,6 +21,7 @@ from .spec_links import link_value
 from .aggregate import assemble, build
 from .console import console
 from .dates import parse_date, week_days
+from .render import err_console
 from .history import read_history
 from .ingest import load_all_streams
 from .org import filter_tasks, join_time, load_tasks
@@ -152,7 +153,7 @@ def _say_left_out(line, *, as_json=False) -> None:
     if not line:
         return
     if as_json:
-        sys.stderr.write(line + "\n")
+        err_console.print(Text(line))
     else:
         console.print(f"[dim]{line}[/]", soft_wrap=True)
 
