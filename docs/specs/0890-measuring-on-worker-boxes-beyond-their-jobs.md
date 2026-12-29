@@ -2,9 +2,10 @@
 id: SPEC-0890
 title: "Measure worker boxes and the runs on a worker without Slurm"
 short_title: "Measure worker boxes"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2235
 parent: SPEC-0865
 kind: feature
