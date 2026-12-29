@@ -552,7 +552,7 @@ def _bounded_kill(proc: subprocess.Popen, why: str) -> tuple[int | None, str]:
 def _write_sidecar(log_path: Path, result: GateResult, *, timeout_s: int, started_at: str,
                    error: str | None, attempt: int | None = None) -> None:
     """`gates/NNN-name.json` (`nw.gate.v1`, SPEC-0192): what nightwright knows about the run; the
-    `.log` beside it holds only the command's own output."""
+    `.log` beside it holds the command's own output (and SPEC-0982's line about a memory kill)."""
     rec = {"schema": SC.GATE_SCHEMA, "name": result.name, "cmd": result.cmd, "cwd": result.cwd,
            "required": result.required, "ok": result.ok, "exit_code": result.exit_code,
            "timed_out": result.timed_out, "timeout_s": timeout_s, "started_at": started_at,
@@ -579,7 +579,8 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
              cut: threading.Event | None = None) -> GateResult:
     """Run one gate in `worktree / gate["cwd"]`, combined output to `log_path`, timeout
     `gate["timeout_s"]` (kills the whole process group). `ok` = exit code 0. The log is the
-    command's output only; command, cwd, exit, timing and errors go to the JSON sidecar.
+    command's output, plus one last line when a failed gate had a process killed for memory
+    (SPEC-0982); command, cwd, exit, timing and errors go to the JSON sidecar.
     `cmd_override` (SPEC-0289, a targeted rerun) replaces the expanded `cmd`; `attempt` marks
     a retry's sidecar. Setting `cut` (SPEC-0633) kills this gate's process group alone, and the
     result is `interrupted`; a gate not yet started does not start."""
@@ -607,6 +608,8 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     # SPEC-0714: beside other gates the job's cgroup counts them too: `wait4` only
     meter = GC.Meter(None) if gate.get(SHARED_KEY) else GC.Meter.for_job()
     meter.begin()
+    from . import cgroup_oom as CO              # SPEC-0982: the Slurm job's memory kills so far
+    kills0 = CO.counts()
     started = time.monotonic()
     started_ns = time.time_ns()     # SPEC-0284: a junit file older than this is a leftover
     timed_out = False
@@ -666,15 +669,35 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
                 error = "interrupted: the runner is stopping; process group killed"
     duration = round(time.monotonic() - started, 3)
     scoped = scope_meter.finish(duration) if scope_meter else None
+    ok = proc is not None and exit_code == 0 and not timed_out and not cut_hit
+    failed = proc is not None and not ok and not interrupted
     oom = None                                  # SPEC-0721
-    if scope and exit_code in LM.SIGKILLED and not timed_out and not interrupted:
-        if bus:                                 # SPEC-0890: `continue` leaves the unit clean
+    own_oom = False                             # `infra`: more memory is the answer
+    kill_note = None                            # SPEC-0982: a kill that does not decide
+    if scope and failed and not timed_out:
+        if exit_code not in LM.SIGKILLED:       # SPEC-0982: a child was killed, the gate went on
+            if gate.get(LM.KEY):
+                oom = LM.oom_error(scope, gate.get(LM.KEY), wait_s=LM.LOG_WAIT_S)
+            elif ((scoped or {}).get("oom_kills") or 0) > 0:
+                kill_note = ("memory kill: the kernel killed a process of this gate, which has no "
+                             "memory limit of its own: a limit set inside the gate was reached, or "
+                             "the machine ran out; this gate counts as an ordinary failure "
+                             f"(exit code {exit_code})")
+        elif bus:                               # SPEC-0890: `continue` leaves the unit clean
             at = LM.bus_env(os.environ, bus)
             oom = LM.oom_error(scope, None, env=at) or LM.oom_logged(scope, None, env=at)
         else:
             oom = LM.oom_error(scope, gate.get(LM.KEY))
-        error = oom or error
-    ok = proc is not None and exit_code == 0 and not timed_out and not cut_hit
+        # without a limit no `infra`: the queue would read it as a worker's and ask for more
+        own_oom = bool(oom and gate.get(LM.KEY))
+    unlimited_oom = oom if not gate.get(LM.KEY) else None
+    if failed and not oom:
+        got = CO.verdict(kills0, exit_code, shared=bool(gate.get(SHARED_KEY)), timed_out=timed_out,
+                         request_mb=_request_mb(gate))
+        if got:
+            own_oom, line = got
+            oom, kill_note = (line, None) if own_oom else (None, line)
+    error = error if timed_out else oom or error
     summary = None
     if proc is not None and not interrupted:        # SPEC-0284: never decides `ok`
         summary = gate_results.parse(gate.get("results"), log_path, cwd, started_ns)
@@ -687,8 +710,8 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
         resources["used"] = {**resources["used"], **RSM.as_gate(scoped)}
     if scope and gate.get(LM.KEY):
         resources["limit"] = dict(gate[LM.KEY])
-    elif oom:
-        resources["oom"] = oom
+    elif unlimited_oom:
+        resources["oom"] = unlimited_oom
     result = GateResult(gate["name"], bool(gate.get("required", True)), ok, exit_code,
                         timed_out, duration, log_rel or str(log_path), tail(log_path),
                         cmd=cmd, cwd=str(cwd), interrupted=interrupted, summary=summary,
@@ -696,16 +719,36 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     if not ok and not interrupted and not (summary or {}).get("failing"):   # SPEC-0784
         lines = gate_results.failure_lines(log_path, worktree)
         result = replace(result, failure_lines=tuple(lines))
-    if oom:
-        # without a limit no `infra`: the queue would read it as a worker's and ask for more
-        result = replace(result, infra="oom" if gate.get(LM.KEY) else result.infra,
-                         tail=f"{result.tail}\n{oom}".lstrip("\n"))
+    if oom or kill_note:                        # after the parsers read the log
+        line = oom or kill_note
+        _append_line(log_path, line)
+        result = replace(result, infra="oom" if own_oom else None,
+                         tail=f"{result.tail}\n{line}".lstrip("\n"))
     try:
         _write_sidecar(log_path, result, timeout_s=timeout_s, started_at=started_at, error=error,
                        attempt=attempt)
     except OSError as e:                            # SPEC-0387: the run happened; say it is unrecorded
         result = replace(result, ok=False, infra_error=f"could not write {e.filename or 'the sidecar'}: {e}")
     return result
+
+
+def _request_mb(gate: dict) -> int | None:
+    from . import gate_resources as GR
+    return GR.gate_request(gate).get("mem_mb")
+
+
+def _append_line(log_path: Path, line: str) -> None:
+    """SPEC-0982: `line` as the last line of a finished gate's log. Best effort: the result's
+    `tail` holds it too."""
+    try:
+        with open(log_path, "rb+") as f:
+            if f.seek(0, os.SEEK_END):
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b"\n":
+                    f.write(b"\n")
+            f.write(f"{line}\n".encode())
+    except OSError:
+        pass
 
 
 def _infra_result(gate, cmd, cwd, log_path, log_rel, e: OSError, timeout_s, started_at,
@@ -881,7 +924,8 @@ def _run_ladder(gate: dict, worktree, env: dict, log_path, placeholders: dict, *
     retries = 1 if only_failing else int(gate.get("retries") or 0)
     if first.ok or first.interrupted or first.timed_out or retries <= 0:
         return first
-    if first.infra:                     # SPEC-0721: out of memory; the queue decides
+    from . import local_memory as LM
+    if first.infra and gate.get(LM.KEY):    # SPEC-0721: over its local limit; the queue decides
         return first
     ids = _targeted_ids(gate, first.summary, first.cmd)
     if only_failing and (not ids or first.exit_code != 1):
@@ -915,6 +959,8 @@ def _run_ladder(gate: dict, worktree, env: dict, log_path, placeholders: dict, *
             if r.exit_code in TARGETED_UNRESOLVED_EXITS:    # the ids never ran: inconclusive
                 continue
             if not r.ok:                # reproduced: the failure is real
+                if not r.infra:         # SPEC-0982: and not a memory kill, it failed without one
+                    verdict = replace(first, infra=None)
                 break
             targeted_passed = True
             if only_failing:            # the summary is the whole run's, the failures passed

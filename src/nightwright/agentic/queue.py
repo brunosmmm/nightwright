@@ -784,8 +784,9 @@ def decide_gate_infra(state: dict, mem_mb: int | None = None,
                       place: str | None = None) -> Step:
     """Pure (SPEC-0515): the transition for an `infra_only` gate run (`state["last_gate"]`).
     `oom` first: re-gate with `MEM_BOOST` x memory while `oom_retries < OOM_RETRY_MAX`, else
-    park `gate_oom` naming the gate, the request it outgrew (`mem_mb`, the boosted request)
-    and a suggested value. `slurm_timeout` next: `Step("gate", reason="slurm_timeout")`, which
+    `Step("triage")` when an OOM-killed gate names failing tests (SPEC-0982: one of them may be an
+    ordinary failure, in a suite that causes kills on purpose), else park `gate_oom` naming the
+    gate, the request it outgrew (`mem_mb`, the boosted request) and a suggested value. `slurm_timeout` next: `Step("gate", reason="slurm_timeout")`, which
     the caller hands to `decide_gate_timeout` (nw's own gate-timeout path). `node_fail` /
     `preempted`: re-gate on the worker while `node_fail_regates < NODE_FAIL_REGATE_MAX`, then
     `gate_node_fail_local` (the caller runs the next gate locally)."""
@@ -795,19 +796,26 @@ def decide_gate_infra(state: dict, mem_mb: int | None = None,
     if oom:
         if int(counters.get("oom_retries") or 0) < OOM_RETRY_MAX:
             return Step("gate", reason="gate_oom_regate")
+        if any((r.get("summary") or {}).get("failing") for r in oom):
+            return Step("triage", reason="gates_failed")
         names = ", ".join(str(r.get("name")) for r in oom)
+        # SPEC-0982: the gate went on after the kill, so its failure may be another one
+        plain = sorted({r["exit_code"] for r in oom
+                        if r.get("exit_code") is not None and r["exit_code"] not in LM.SIGKILLED})
+        also = (f"; the gate itself exited {', '.join(map(str, plain))}, so check its log for a "
+                "failure that is not about memory") if plain else ""
         local = _local_limit(oom)
         if local:                       # SPEC-0721: `resources.mem` does not size this limit
             return Step("park", reason="gate_oom", resume_to="GATING",
                         detail=f"gate {names} ran out of memory{f' on {place}' if place else ''} "
                                f"twice (limit: {LM.describe(local)}); fix what grows, or raise "
-                               f"{LM.SETTING}")
+                               f"{LM.SETTING}{also}")
         used = f"> {int(mem_mb)} MB" if mem_mb else "more memory than its request"
         tip = f"suggested: {suggested_mem_mb(mem_mb)}M; " if mem_mb else ""
         return Step("park", reason="gate_oom", resume_to="GATING",
                     detail=f"gate {names} used {used} (OOM-killed again after a "
                            f"{MEM_BOOST:g}x memory re-gate); raise resources.mem in "
-                           f".nw/project.yaml ({tip}`nw gate stats` shows measured peaks)")
+                           f".nw/project.yaml ({tip}`nw gate stats` shows measured peaks){also}")
     if _infra_gates(last, "slurm_timeout"):
         return Step("gate", reason="slurm_timeout")
     if int(counters.get("node_fail_regates") or 0) < NODE_FAIL_REGATE_MAX:
@@ -5556,6 +5564,14 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
         if infra:
             decision = decide_gate_infra(state, _gate_mem_mb(ctx, state),
                                          workers.shown_place(ctx.cfg, None))
+            if decision.kind == "triage":               # SPEC-0982: its one OOM re-gate is used
+                events.append(("note", {
+                    "text": "gate out of memory again ("
+                            f"{', '.join(str(r.get('name')) for r in _infra_gates(payload, 'oom'))}"
+                            "), with failing tests named: to triage",
+                    "author": "queue"}))
+                counters["timeout_regates"] = 0
+                return finish("TRIAGING", decision.reason)
             if decision.kind == "park":
                 return finish("PARKED", decision.reason, park={
                     "reason": decision.reason, "detail": decision.detail,

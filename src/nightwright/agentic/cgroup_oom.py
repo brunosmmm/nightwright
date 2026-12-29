@@ -1,18 +1,19 @@
-"""SPEC-0515: was a gate inside a Slurm job killed by the OOM killer?
+"""SPEC-0515, SPEC-0982: did the kernel kill a process of a gate inside a Slurm job for memory?
 
-Slurm's cgroup (v2) enforces the job's `--mem`; the kernel then SIGKILLs a process of the job
-and counts it in `memory.events` `oom_kill`. A gate whose process ended by SIGKILL (exit -9, or
-137 through a shell) while that counter rose is an `oom` infra outcome, not a red gate.
+Slurm's cgroup (v2) enforces the job's `--mem`; the kernel then SIGKILLs one process of the job
+and counts it in `memory.events` `oom_kill`. That process is often a child of the gate, and the
+gate itself ends with an ordinary exit code, so the exit code does not decide.
 
-The counter is read from the calling process's own cgroup (`/proc/self/cgroup`, the job's
+The counters are read from the calling process's own cgroup (`/proc/self/cgroup`, the job's
 `.../step_batch/user/task_0` under Slurm 26.05) and each ancestor up to the job's own level (the
-directory right under `slurmstepd.scope`), where the job's limit sits; the largest value wins
-(`memory.events` counts descendants, unless the hierarchy is mounted `memory_localevents`).
-Only inside a Slurm job (`SLURM_JOB_ID` set): elsewhere a SIGKILL is never classified."""
+directory right under `slurmstepd.scope`), where the job's limit sits. `oom_kill` counts
+descendants, so its largest value wins. `oom` of `memory.events.local` counts only the times that
+directory's own limit was reached, so the sum tells the job's limit from a smaller one a gate set
+for itself. Only inside a Slurm job (`SLURM_JOB_ID` set)."""
 from __future__ import annotations
 
 import os
-from dataclasses import replace
+from dataclasses import dataclass
 from pathlib import Path
 
 CGROUP_ROOT = Path("/sys/fs/cgroup")
@@ -42,32 +43,77 @@ def _dirs() -> list[Path]:
     return [root.joinpath(*parts[:i]) for i in range(len(parts), stop - 1, -1)]
 
 
-def _read(d: Path) -> int | None:
+def _number(path: Path, key: str) -> int | None:
+    """The value of `key` in a cgroup's `key value` file, None when it is not there."""
     try:
-        text = (d / "memory.events").read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
     except OSError:
         return None
     for ln in text.splitlines():
-        key, _, val = ln.partition(" ")
-        if key == "oom_kill" and val.strip().isdigit():
+        k, _, val = ln.partition(" ")
+        if k == key and val.strip().isdigit():
             return int(val.strip())
     return None
 
 
-def oom_kills() -> int | None:
-    """The job cgroup's `oom_kill` count, or None outside a Slurm job or when unreadable."""
+@dataclass(frozen=True)
+class Counts:
+    """The job's counters at one moment: processes killed, and the times a limit of the job
+    itself was reached (None when the kernel does not show it)."""
+    kills: int
+    limit_hits: int | None
+
+
+def counts() -> Counts | None:
+    """The job cgroup's counters, or None outside a Slurm job or when unreadable."""
     if not os.environ.get("SLURM_JOB_ID"):
         return None
-    vals = [v for v in (_read(d) for d in _dirs()) if v is not None]
-    return max(vals) if vals else None
+    dirs = _dirs()
+    kills = [v for v in (_number(d / "memory.events", "oom_kill") for d in dirs) if v is not None]
+    if not kills:
+        return None
+    hits = [_number(d / "memory.events.local", "oom") for d in dirs]
+    return Counts(max(kills), None if None in hits else sum(hits))
 
 
-def classify(result, before: int | None):
-    """`result` (a `GateResult`) with `infra="oom"` when its process was SIGKILLed while the
-    counter rose from `before`; else unchanged."""
-    if before is None or result.ok or result.interrupted or result.exit_code not in KILLED:
-        return result
-    after = oom_kills()
-    if after is not None and after > before:
-        return replace(result, infra="oom")
-    return result
+def limit_mb() -> int | None:
+    """The job's memory limit in MB: the smallest one on the way up to the job's level."""
+    found = []
+    for d in _dirs():
+        try:
+            text = (d / "memory.max").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if text.isdigit():
+            found.append(int(text) // 2**20)
+    return min(found) if found else None
+
+
+def verdict(before: Counts | None, exit_code: int | None, *, shared: bool = False,
+            timed_out: bool = False, request_mb: int | None = None) -> tuple[bool, str] | None:
+    """What a memory kill since `before` means for a failed gate: `(its own, the log line)`, or
+    None when nothing was killed. `shared`: other gates ran in the job at the same time.
+    `request_mb` is named when the job's limit cannot be read."""
+    after = counts() if before is not None else None
+    if after is None or after.kills <= before.kills:
+        return None
+    mb = limit_mb() or request_mb
+    limit = f"its job's memory limit ({mb} MB)" if mb else "its job's memory limit"
+    reached = (before.limit_hits is None or after.limit_hits is None
+               or after.limit_hits > before.limit_hits)
+    ended = "nw stopped it at its timeout" if timed_out else f"exit code {exit_code}"
+    if exit_code in KILLED and not timed_out:       # the gate itself was killed
+        if reached:
+            return True, f"out of memory: the kernel killed this gate at {limit}"
+        return True, ("out of memory: the kernel killed this gate because the machine ran out, "
+                      f"below {limit}")
+    if shared:
+        return False, ("memory kill: the kernel killed a process in this job for memory while "
+                       "this gate ran beside others; it cannot be told whose it was, so this "
+                       f"gate counts as an ordinary failure ({ended}, job limit "
+                       f"{f'{mb} MB' if mb else 'unknown'})")
+    if not reached:
+        return False, (f"memory kill: the kernel killed a process of this gate, but {limit} was "
+                       "not reached: a smaller limit set inside the gate was, or the machine "
+                       f"ran out; this gate counts as an ordinary failure ({ended})")
+    return True, f"out of memory: the kernel killed a process of this gate at {limit}; {ended}"

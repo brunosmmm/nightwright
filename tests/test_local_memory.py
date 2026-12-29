@@ -169,7 +169,7 @@ def fake_scope(monkeypatch):
     """A scope that is none: the command runs plainly, and systemd says `error` about it."""
     said = {"error": "out of memory: killed at the local memory limit"}
     monkeypatch.setattr(LM, "wrap", lambda cmd, lim, env, policy: (cmd, "x.scope"))
-    monkeypatch.setattr(LM, "oom_error", lambda unit, lim: said["error"])
+    monkeypatch.setattr(LM, "oom_error", lambda unit, lim, **kw: said["error"])
     return said
 
 
@@ -182,15 +182,25 @@ def test_a_killed_gate_is_out_of_memory_and_not_retried(fake_scope, tmp_path):
     assert side["error"] == fake_scope["error"]
 
 
-def test_a_retry_that_runs_out_of_memory_is_not_a_test_failure(fake_scope, tmp_path):
+def test_a_retry_that_runs_out_of_memory_is_not_a_test_failure(fake_scope, tmp_path, monkeypatch):
+    ends = iter([None, fake_scope["error"]])            # the first attempt fails on its own
+    monkeypatch.setattr(LM, "oom_error", lambda unit, lim, **kw: next(ends))
     r = _gate("test -e again && kill -9 $$; touch again; exit 1", tmp_path, retries=1)
     assert len(r.attempts) == 2 and r.infra == "oom"
 
 
+def test_an_ordinary_exit_code_does_not_hide_the_kill(fake_scope, tmp_path):
+    """SPEC-0982: systemd says the scope was killed for memory; the command exited first."""
+    r = _gate("echo hi; exit 1", tmp_path, retries=2)
+    assert (r.exit_code, r.infra, r.attempts) == (1, "oom", ())
+    assert (tmp_path / "001-g.log").read_text() == f"hi\n{fake_scope['error']}\n"
+
+
 def test_other_ends_are_not_out_of_memory(fake_scope, tmp_path):
-    assert _gate("exit 1", tmp_path).infra is None
+    assert _gate("exit 0", tmp_path).infra is None
     fake_scope["error"] = None                          # a SIGKILL from somebody else
     assert _gate("kill -9 $$", tmp_path).infra is None
+    assert _gate("exit 1", tmp_path).infra is None
 
 
 def test_the_queue_regates_once_then_parks_naming_the_local_limit():

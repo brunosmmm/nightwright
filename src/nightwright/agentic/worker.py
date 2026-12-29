@@ -1242,7 +1242,6 @@ def _run_gates(cfg, h: dict, job: Path, frames: _Frames, cancel: threading.Event
         ph = {"worktree": str(tree), "base": base["name"], "spec_id": h["spec_id"],
               "campaign": h["campaign"]}
         results, cut, END = [], False, object()
-        from . import cgroup_oom as CO
         from . import gate_groups as GG
         from . import gate_resources as GR
         per_gate = (payload.get("resources") or {}).get("gates") or {}
@@ -1282,11 +1281,9 @@ def _run_gates(cfg, h: dict, job: Path, frames: _Frames, cancel: threading.Event
             kw = {}
             if cut is not None:
                 gate, kw = {**gate, G.SHARED_KEY: True}, {"cut": cut}
-            oom0 = CO.oom_kills()       # SPEC-0515: the job cgroup's OOM kills so far
-            r = G.run_gate_with_retries(gate, tree, genv, out / f"{stem}.log", ph,
-                                        log_rel=f"gates/{stem}.log", stop=cancel,
-                                        deadline=deadline, **kw)
-            return CO.classify(r, oom0)         # SIGKILLed while the counter rose: `oom`
+            return G.run_gate_with_retries(gate, tree, genv, out / f"{stem}.log", ph,
+                                           log_rel=f"gates/{stem}.log", stop=cancel,
+                                           deadline=deadline, **kw)
 
         def run_step(step):
             if len(step) == 1:

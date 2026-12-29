@@ -1,6 +1,6 @@
 """SPEC-0515: OOM kills, Slurm time limits, preemption and node failures are infra outcomes.
 
-Worker: OOM detection from a stand-in cgroup `memory.events` (the classifier, and the real
+Worker: OOM detection from a stand-in cgroup (the verdict, SPEC-0982's log line, and the real
 `nw worker run-job` inside a fake Slurm job), and a TERM from Slurm without a `cancel` file
 leaves no final frame. Coordinator: each `slurm_state` of the job's `error` frame mapped to a
 gate infra code (`_Job`), the `attempt` frame of a requeued
@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -55,36 +56,126 @@ def _cgroup(tmp_path, monkeypatch, oom=0):
     return job / "memory.events"
 
 
-def _r(rc, ok=False, interrupted=False):
-    return G.GateResult("pytest", True, ok, rc, False, 1.0, "gates/001-pytest.log", "",
-                        interrupted=interrupted)
+def _kernel(tmp_path, monkeypatch, limit_mb=512):
+    """SPEC-0982: the stand-in with every file of a real job; `kill()` counts as the kernel does."""
+    events = _cgroup(tmp_path, monkeypatch)
+    job = events.parent
+    task = job / "step_batch/user/task_0"
+    dirs = [task, task.parent, task.parent.parent, job]
+    for d in dirs:
+        (d / "memory.events").write_text("oom_kill 0\n")
+        (d / "memory.events.local").write_text("oom 0\noom_kill 0\n")
+        (d / "memory.max").write_text("max\n")
+    (job / "memory.max").write_text(f"{limit_mb * 2**20}\n")
+
+    def kill(n=1, at_limit=True):
+        for d in dirs:
+            (d / "memory.events").write_text(f"oom_kill {n}\n")
+        if at_limit:
+            (job / "memory.events.local").write_text(f"oom {n}\noom_kill 0\n")
+    kill.sh = (f"printf 'oom_kill 1\\n' > '{events}'; "
+               f"printf 'oom 1\\n' > '{job}/memory.events.local'")
+    kill.nested_sh = f"printf 'oom_kill 1\\n' > '{events}'"
+    kill.clear_sh = f"printf 'oom_kill 0\\n' > '{events}'"
+    return kill
 
 
-def test_oom_kills_reads_the_job_level_counter(tmp_path, monkeypatch):
+def test_counts_read_the_job_level_counter(tmp_path, monkeypatch):
     events = _cgroup(tmp_path, monkeypatch, oom=2)
-    assert CO.oom_kills() == 2
+    assert CO.counts() == CO.Counts(2, None)            # no `memory.events.local` to read
     events.write_text("oom_kill 5\n")
-    assert CO.oom_kills() == 5
+    assert CO.counts().kills == 5
     monkeypatch.delenv("SLURM_JOB_ID")
-    assert CO.oom_kills() is None                       # outside a Slurm job: never classified
+    assert CO.counts() is None                          # outside a Slurm job: never classified
 
 
-@pytest.mark.parametrize("rc", [-9, 137])
-def test_a_sigkill_while_the_counter_rose_is_oom(tmp_path, monkeypatch, rc):
-    events = _cgroup(tmp_path, monkeypatch)
-    before = CO.oom_kills()
-    events.write_text("oom_kill 1\n")
-    assert CO.classify(_r(rc), before).infra == "oom"
+@pytest.mark.parametrize("rc", [-9, 137, 1, 2])
+@pytest.mark.parametrize("local", [True, False])
+def test_a_kill_at_the_jobs_limit_is_oom_whatever_the_exit_code(tmp_path, monkeypatch, rc, local):
+    if local:
+        kill = _kernel(tmp_path, monkeypatch)
+    else:
+        events = _cgroup(tmp_path, monkeypatch)
+    before = CO.counts()
+    kill() if local else events.write_text("oom_kill 1\n")
+    own, line = CO.verdict(before, rc, request_mb=512)
+    assert own and line.startswith("out of memory:") and "(512 MB)" in line
 
 
-def test_no_rise_or_another_exit_is_not_oom(tmp_path, monkeypatch):
-    events = _cgroup(tmp_path, monkeypatch)
-    before = CO.oom_kills()
-    assert CO.classify(_r(-9), before).infra is None    # a SIGKILL with no OOM: a red gate
-    events.write_text("oom_kill 1\n")
-    assert CO.classify(_r(1), before).infra is None     # a plain failure
-    assert CO.classify(_r(-9, interrupted=True), before).infra is None
-    assert CO.classify(_r(-9), None).infra is None      # nothing read before
+def test_a_kill_that_is_not_the_gates_own_does_not_decide(tmp_path, monkeypatch):
+    kill = _kernel(tmp_path, monkeypatch)
+    before = CO.counts()
+    assert CO.verdict(before, -9) is None               # a SIGKILL with no memory kill
+    assert CO.verdict(None, -9) is None                 # nothing read before
+    kill(at_limit=False)
+    own, line = CO.verdict(before, 1)                   # a smaller limit inside the gate
+    assert not own and "(512 MB) was not reached" in line
+    own, line = CO.verdict(before, -9)                  # the gate itself: the machine ran out
+    assert own and "machine ran out" in line
+    kill()
+    own, line = CO.verdict(before, 1, shared=True)
+    assert not own and "cannot be told" in line and "512 MB" in line
+    assert not CO.verdict(before, -9, shared=True, timed_out=True)[0]   # nw's own kill
+    assert CO.verdict(before, -9, shared=True)[0]       # SPEC-0515: the gate itself was killed
+
+
+def _run(tmp_path, cmd, **gate):
+    wt = tmp_path / "wt"
+    wt.mkdir(exist_ok=True)
+    log = tmp_path / "logs/001-g.log"
+    r = G.run_gate_with_retries({"name": "g", "cmd": cmd, **gate}, wt, {}, log, {})
+    return r, log.read_text(), json.loads(log.with_suffix(".json").read_text())
+
+
+def test_the_log_of_a_gate_whose_child_was_killed_names_the_limit(tmp_path, monkeypatch):
+    kill = _kernel(tmp_path, monkeypatch)
+    r, log, side = _run(tmp_path, f"printf 'socket hang up'; {kill.sh}; exit 1")
+    assert (r.ok, r.exit_code, r.infra) == (False, 1, "oom")
+    first, last = log.splitlines()
+    assert first == "socket hang up"
+    assert last == ("out of memory: the kernel killed a process of this gate at its job's memory "
+                    "limit (512 MB); exit code 1")
+    assert r.tail.splitlines()[-1] == last == side["error"]
+
+
+def test_a_passing_gate_is_the_same_with_a_kill(tmp_path, monkeypatch):
+    kill = _kernel(tmp_path, monkeypatch)
+    r, log, side = _run(tmp_path, f"echo fine; {kill.sh}")
+    assert r.ok and r.infra is None and log == "fine\n" == r.tail + "\n" * (r.tail == "fine")
+    assert side["error"] is None
+
+
+def test_a_kill_beside_other_gates_or_in_a_nested_limit_stays_a_failure(tmp_path, monkeypatch):
+    kill = _kernel(tmp_path, monkeypatch)
+    r, log, _ = _run(tmp_path, f"{kill.sh}; exit 1", **{G.SHARED_KEY: True})
+    assert r.infra is None and log.startswith("memory kill: ")
+    r, log, _ = _run(tmp_path, f"{kill.clear_sh}; exit 1")
+    assert r.infra is None and log == ""
+    r, log, _ = _run(tmp_path, f"{kill.nested_sh}; exit 1")
+    assert r.infra is None and "not reached" in log
+
+
+def test_a_kill_counts_for_its_own_attempt_only(tmp_path, monkeypatch):
+    kill = _kernel(tmp_path, monkeypatch)
+    # killed first, then an ordinary failure: the last full attempt is the verdict
+    r, _, _ = _run(tmp_path, f"test -e again && exit 1; touch again; {kill.sh}; exit 1", retries=1)
+    assert len(r.attempts) == 2 and not r.ok and r.infra is None
+    # a worker gate's retry may still pass
+    kill(0)
+    r, _, _ = _run(tmp_path, f"test -e more && exit 0; touch more; {kill.sh}; exit 1", retries=1)
+    assert r.ok and r.infra is None
+
+
+def test_a_failure_reproduced_without_a_kill_is_ordinary(tmp_path, monkeypatch):
+    kill = _kernel(tmp_path, monkeypatch)
+    monkeypatch.setattr(G, "_targeted_ids", lambda *a: ["t.py::test_a"])
+    monkeypatch.setattr(G, "targeted_cmd", lambda *a: "exit 1")
+    r, _, _ = _run(tmp_path, f"{kill.sh}; exit 1", retries=1)
+    assert [a["kind"] for a in r.attempts] == ["full", "targeted"] and r.infra is None
+    monkeypatch.setattr(G, "targeted_cmd", lambda *a: f"{kill.sh.replace(' 1', ' 2')}; exit 1")
+    kill(0)
+    r, _, _ = _run(tmp_path, f"{kill.sh}; exit 1", retries=1)
+    assert r.infra == "oom"                             # killed again on the failing tests alone
 
 
 @pytest.fixture
@@ -100,18 +191,21 @@ def fake(tmp_path, monkeypatch):
     ES.forget()
 
 
-def test_run_job_reports_an_oom_killed_gate_as_infra(src, tmp_path, wenv, fake, monkeypatch):
+@pytest.mark.parametrize("end,codes", [("kill -9 $$", (-9, 137)), ("exit 1", (1,))])
+def test_run_job_reports_an_oom_killed_gate_as_infra(src, tmp_path, wenv, fake, monkeypatch,
+                                                     end, codes):
     events = _cgroup(tmp_path, monkeypatch)
     # the gate raises the job cgroup's oom_kill counter and dies of SIGKILL, as the kernel does
     h, data = _bundle_job(src, tmp_path, [
-        _gate("pytest", f"printf 'oom_kill 1\\n' > '{events}'; kill -9 $$"),
+        _gate("pytest", f"printf 'oom_kill 1\\n' > '{events}'; {end}"),
         _gate("lint", "true")])
     cfg = _cfg(wenv)
     assert _submit(cfg, h, data)[0] == 0
     job, jid = _job_dir(wenv, h["job_id"]), fake.ids()[0]
     assert fake.run(jid) == 0
     gates = [f for f in _frames(job) if f["type"] == "gate"]
-    assert gates[0]["result"]["infra"] == "oom" and gates[0]["result"]["exit_code"] in (-9, 137)
+    assert gates[0]["result"]["infra"] == "oom" and gates[0]["result"]["exit_code"] in codes
+    assert gates[0]["result"]["tail"].startswith("out of memory: ")
     assert gates[1]["result"]["infra"] is None
     # the coordinator's view: the run is infra-only, never triaged
     rec = RJ.create({"data_dir": str(tmp_path / "coord")}, job_id=h["job_id"], campaign="C-1",
@@ -280,8 +374,22 @@ def test_decide_gate_infra_policy():
     assert Q.suggested_mem_mb(1024) == 1536 and Q.suggested_mem_mb(1000) == 1536
 
 
-def _infra_run(seq, code, name="test"):
+def test_a_second_oom_with_failing_tests_named_goes_to_triage():
+    """SPEC-0982: a suite that causes kills on purpose may also have an ordinary failure."""
+    named = {**_res("pytest", infra="oom"), "exit_code": 1, "summary": {"failing": ["t.py::a"]}}
+    assert Q.decide_gate_infra(_st([named])).reason == "gate_oom_regate"
+    step = Q.decide_gate_infra(_st([named], oom_retries=1), 1536)
+    assert (step.kind, step.reason) == ("triage", "gates_failed")
+    plain = {**_res("compare", infra="oom"), "exit_code": 1}
+    step = Q.decide_gate_infra(_st([plain], oom_retries=1), 1536)
+    assert step.reason == "gate_oom" and "exited 1, so check its log" in step.detail
+    killed = {**plain, "exit_code": -9}
+    assert "check its log" not in Q.decide_gate_infra(_st([killed], oom_retries=1), 1536).detail
+
+
+def _infra_run(seq, code, name="test", **kw):
     r = G.GateResult(name, True, False, None, False, 0.0, "", "", infra=code)
+    r = replace(r, **kw)
     return G.GateRun(seq, False, (r,), "2026-11-10T00:00:00", 0.1, worker="box")
 
 
@@ -307,6 +415,18 @@ def test_oom_regates_with_more_memory_then_parks(opened):
     assert _no_triager(cfg, cid)
     gate = S.read_ledger(cfg, cid, types=["gate"])[-1]
     assert gate["results"][0]["infra"] == "oom"
+
+
+def test_a_second_oom_with_failing_tests_is_triaged(opened):
+    cfg, cid, ctx = opened
+    _gating(cfg, cid)
+    named = {"exit_code": 1, "summary": {"format": "pytest", "failed": 1, "failing": ["t.py::a"]}}
+    row, st = _apply(ctx, cfg, cid, "gate", gate_run=_infra_run(1, "oom", **named))
+    assert (row["to"], row["reason"]) == ("GATING", "gate_oom_regate")
+    row, st = _apply(ctx, cfg, cid, "gate", gate_run=_infra_run(2, "oom", **named))
+    assert (row["to"], row["reason"]) == ("TRIAGING", "gates_failed")
+    notes = [n["text"] for n in S.read_ledger(cfg, cid, types=["note"])]
+    assert any("to triage" in n for n in notes)
 
 
 def test_a_slurm_timeout_follows_the_gate_timeout_path(opened):
