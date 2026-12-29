@@ -1,0 +1,229 @@
+---
+id: SPEC-0871
+title: "The dashboard rereads config.yaml when it changes"
+short_title: "Dashboard rereads its settings"
+status: proposed
+owner: user
+created: 2026-12-28
+source_idea: IDEA-2172
+parent: SPEC-0844
+kind: feature
+tags: [dashboard, config]
+---
+
+## Context
+
+On 2026-12-28 `develops_nw: true` was added to `config.yaml` 50 s after the dashboard had
+restarted. The runner reloaded it within a minute (`config_reloaded`). The dashboard kept its
+start-up settings, hid nw's project and gave no sign. It needed a restart or the next code merge.
+
+- The runner watches the file with `ConfigWatch` (`src/nightwright/agentic/queue.py`): it compares
+  `(mtime_ns, size)` each tick, loads and validates a changed file, and keeps the old settings when
+  that fails (SPEC-0226).
+- `nw serve --dashboard` loads the settings once. The same `cfg` dict is held by the servers, the
+  snapshot, roadmap and ideas caches, the stream hub, the listener supervisors and the notice
+  watcher. Some values are copied out of it at construction.
+- The cache watermarks (`dashboard/snapshot.py`, `dashboard/ideas.py`) cover the queue's state, not
+  the settings. The documents saved for the next server process (SPEC-0705) do not record which
+  settings built them.
+
+## Goals / Non-goals
+
+**Goals**
+- A change to `config.yaml` reaches the running dashboard without a restart.
+- No page is served with a document built under the settings from before the change.
+- A file that does not load keeps the previous settings, and the dashboard says so.
+- A setting that needs a restart is named on the page and in `nw dashboard status`.
+
+**Non-goals**
+- Watching other settings files: a project's `.nw/project.yaml`, `<config_dir>/profiles/`,
+  `mappings.yaml`, the ntfy or push stores (those are read as they are today).
+- Changing how the runner reloads, or what it journals.
+- Restarting the dashboard by itself for a setting that needs a restart.
+- A dashboard that *starts* on a file that cannot be parsed: it fails as every `nw` command does
+  today, because there are no previous settings to keep.
+- A new page layout.
+
+## Decision
+
+The dashboard server rereads `config.yaml` when it changes, with the same load and validation as the
+runner, and applies it in place to the settings every part of the server already holds. Each cached
+or saved document carries a stamp of the settings it was built with, and a document with another
+stamp is never served. A file that does not load leaves the previous settings in use and is named on
+the page and in `nw dashboard status`, as is each changed setting that the running server cannot
+apply.
+
+## Design
+
+### Shared load
+
+Move the body of the runner's reload (the missing / empty / not-a-mapping check, the loader call,
+`validate_runner_cfg` with the live campaigns, and the "rewritten while we read it" retry) into one
+function in `agentic/queue.py`. `ConfigWatch._reload_user` calls it and keeps its journal events and
+lease entries. The runner's behavior does not change.
+
+### `agentic/dashboard/livecfg.py` (new)
+
+`LiveConfig(cfg, loader=config.load_config)`, created by `_serve_dashboard` before the server and
+its saved documents, and reachable by both listeners and HTTPS through the shared cache.
+
+- `check()`: stats `<config_dir>/config.yaml`. An unchanged `(mtime_ns, size)` costs that one stat.
+  A changed file goes through the shared load. One lock serializes reloads. Returns at once when
+  `config_dir` is unset.
+- **First check, at construction:** if the file exists it is loaded then, so an edit made between
+  the CLI's own load and the server's start is not missed. No file is no error.
+- **Success:** under the lock, updates the shared dict in place: sets every key of the new load and
+  removes the keys that the previous load had and the new one does not. Holders of `cfg` see the new
+  values without being rebuilt.
+- **Failure** (does not parse or validate, empty, or removed after it existed): the settings stay.
+  The error is recorded as one line (type and message, at most 200 characters) with its time.
+- It sets two private keys in `cfg` (`config_diff` already ignores `_*`):
+  `_config_stamp`, a hash of the applied file's bytes (the same for the same content across
+  processes), and `_config_state`, the load error and the restart list.
+- `view()`: a shallow copy of `cfg` taken under the lock. Every document build, its watermark and
+  its stamp use one view, so one build never mixes old and new settings.
+- It prints one line to stderr (the journal) per applied change (the changed keys from
+  `config_diff`) and per new load error. It writes no queue event and nothing outside the
+  dashboard's directory (SPEC-0400 invariant 1).
+
+### When it checks
+
+At the start of every HTTP request, before authentication; on each tick of the stream hub; and in
+the serve loop's 1 s tick.
+
+### No page with the old settings
+
+- `snapshot.watermark` and the ideas watermark include `_config_stamp` and `_config_state`; the
+  roadmap cache uses the same.
+- Every cache that holds a built document or a value derived from settings (snapshot, roadmap,
+  ideas, the encoded bodies and any reader cache beside them) is expired after a reload.
+- A document records the stamp of the view it was built with. One whose stamp differs from the
+  current stamp is treated as no document: `get()`, `peek()`, `held()`, the ideas view and an open
+  stream never hand it out, and a request waits for the new build or answers as before a first
+  build (`Loading`).
+- `LastDoc` saves the document's stamp and `load()` returns None for another stamp, a record with
+  no stamp included.
+- A load error changes `_config_state` and not the stamp: the documents built with the previous
+  settings stay valid and are rebuilt to carry the notice.
+
+### Values copied at construction
+
+These are read again after a reload: `refresh_s` and `max_stale_s` (all caches and the hub),
+`tail_poll_s`, `max_clients`, `tailnet_recheck_s`, `notify.interval_s`, and `allowed_logins`. A
+changed `allowed_logins` clears the whois gate's cached verdicts, so a removed login loses access at
+its next request or stream heartbeat. A value given to a constructor explicitly (test seams) stays.
+The implementer searches `agentic/dashboard/` for any other copy and treats it the same way.
+
+### Settings that need a restart
+
+The server remembers the parsed start-up values and lists each one that now differs. Setting it back
+removes it from the list.
+
+| Setting | Listed when | What is said |
+|---|---|---|
+| `agentic.dashboard.push.enabled` | it differs | restart the dashboard |
+| `agentic.dashboard.push.https_port` | it differs and push is on | restart the dashboard |
+| `agentic.dashboard.code_check_s` | it differs | restart the dashboard |
+| `agentic.dashboard.bind` | it differs | not used by the running service: set the address and port with `nw dashboard install --bind … --port …` |
+
+The bind address and port of the service come from the `--bind` flag in its unit, not from
+`config.yaml`, so a restart would not apply `agentic.dashboard.bind`; the line says where to set
+them. "Restart the dashboard" is shown with `systemctl --user restart nw-dashboard`.
+
+### Page
+
+The snapshot gains `health.config`:
+`{"load_error": null | {"message", "since"}, "restart_required": [{"key", "how"}]}`. It is shown to
+everyone, whatever `develops_nw` says (SPEC-0844: problems of the running service show to all).
+`static/home.js` adds, inside existing areas only:
+
+- the header's health line: the warnings `settings not loaded` and `restart needed`;
+- the status panel that the health line opens (runner alive or not): `config.yaml does not load:
+  <message>. The dashboard still uses the settings from before.` and one `Restart needed: <key>:
+  <how>` line per entry.
+
+With neither, the page looks as it does today. The text wraps at phone width.
+
+### `nw dashboard status`
+
+The server writes the same object as `config` in `server.json`, in the first record and again when
+it changes. `lifecycle.status` adds a load error to `problems` (so the command exits 1) and each
+restart entry to `warnings`; `--json` carries both. A record without the key adds nothing. A
+`config.yaml` that cannot be parsed stops the status command itself with the parse error, as for
+every `nw` command today; the page is where that case is named.
+
+```nw-picture
+part: Dashboard
+picture: none
+```
+
+## Alternatives considered
+
+- **Exit and let systemd restart, as for new code:** simple, but a dashboard started by hand would
+  just stop, a broken file could not keep the old settings, and open streams drop on every edit.
+- **Build new servers and caches around the new settings:** many holders to rewire, and the
+  listeners would have to be rebound for a change that concerns one value.
+- **A timer only, without the per-request check:** a page requested right after an edit could still
+  be built from the old settings.
+
+## Acceptance criteria
+
+- [ ] After `config.yaml` changes under a running dashboard (for example `develops_nw: true` added),
+      the next snapshot, roadmap and ideas requests reflect it, with no restart, also when the
+      change is made within `refresh_s` of the last build.
+- [ ] No document with another settings stamp is served: not from a cache, not on an open stream and
+      not from a file saved by an earlier server process.
+- [ ] A changed file that does not parse, does not validate, is empty or was removed leaves the
+      previous settings in use; `health.config.load_error` names it, and it clears when the file
+      loads again.
+- [ ] Starting with no `config.yaml` reports no error, and creating the file later applies it.
+- [ ] A file edited between the CLI's load and the server's start is applied.
+- [ ] The values listed under *Values copied at construction* take effect without a restart, and a
+      login removed from `allowed_logins` is refused at its next request.
+- [ ] A change to a setting in the restart table is listed in `health.config.restart_required`, and
+      setting it back removes it.
+- [ ] The header's health line and the status panel show the load error and the restart entries, and
+      show nothing new when there are none.
+- [ ] `nw dashboard status` exits 1 and names a validation error of the running server, names each
+      restart entry as a warning, and reports both in `--json`.
+- [ ] The runner reloads, rejects and journals as before.
+
+## Test plan
+
+- **`tests/test_dashboard_config_reload.py`** (new, one module-level
+  `pytestmark = pytest.mark.fast`), in an isolated config and data dir with an in-process server on
+  loopback and injected clocks: a change shows in the next snapshot, roadmap and ideas answers
+  within `refresh_s`; old-stamp documents are refused by `get()`, `peek()`, `held()`, the ideas view
+  and `LastDoc.load()`; invalid, empty and removed files keep the old values and set and then clear
+  `load_error`; no file at start, then created; an edit before construction; each value copied at
+  construction, the gate's verdict cache included; each row of the restart table, set and reverted;
+  a `server.json` record carrying `config`, and `lifecycle.status` turning it into problems and
+  warnings.
+- **`tests/test_dashboard_layout.py`** (extended): the health line and status panel words with a
+  load error, with restart entries and with neither, at phone width.
+- **`tests/test_agentic_config_reload.py`** (run; extended only if the shared function needs it):
+  the runner's reload is unchanged.
+- **`tests/test_dashboard_lifecycle.py`** (run): status and record behavior for existing fields is
+  unchanged.
+- `python3 tools/test_tiers.py --check` exits 0.
+- **Regression guard:** the project's gates pass.
+
+## Rollout / migration
+
+Nothing to migrate. The dashboard restarts onto the new code after the merge. Documents saved by the
+previous server have no stamp, so the first pages after that restart wait for a fresh build once.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass; no regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
