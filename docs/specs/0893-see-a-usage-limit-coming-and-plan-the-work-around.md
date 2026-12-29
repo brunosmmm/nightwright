@@ -2,9 +2,10 @@
 id: SPEC-0893
 title: "Show how close Claude's usage limits are and when they will be reached"
 short_title: "Usage limit level"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2182
 parent: SPEC-0865
 kind: feature
