@@ -86,15 +86,19 @@ pictures:
 - `story.visit(promise)` holds back every `GET /api/story` until the promise settles (a failed
   visit too), then reads. A read already in flight is followed by another one.
 - At load the visit, when due, is handed over before `route()`. With none due the data is read at
-  once. Either way the load sends one `GET /api/story`, also when the page opens on a story
-  address. Without `#h-away` the load reads nothing.
+  once. Either way the load itself sends one `GET /api/story`, also when the page opens on a story
+  address (reads after a write request and polls come on top). Without `#h-away` the load reads
+  nothing.
 - After the load the data is read again after each later visit, whatever page is open, in addition
   to the reads of SPEC-0973.
-- The first read after a visit renews the asking: the story page asks again for the story it shows,
-  and the line for each of its rows. A read after a POST or a poll asks for nothing already asked.
+- The first read after a later visit renews the asking: the story page asks once more for the story
+  it shows, and the line once more for each shown row with two or more items. A read after a POST or
+  a poll asks for nothing already asked.
 - While the main page is on show and `line.show` is true, the line sends `POST /api/story/write`
   `{project, period: "away"}` for each row whose project has two or more items, and none for a
-  one-item project. `app.js` tells the module whether the main page is on show.
+  one-item project. It does so when the row first comes on show with two or more items (also when a
+  poll brings it) and once more after each later visit; returning to the main page does not ask
+  again. `app.js` tells the module whether the main page is on show.
 - It reads again when a POST ends (also a failed one), and every 5 seconds while any story on show
   (a line row, or the story page's) is `writing` or its post-POST read has not yet succeeded. A
   story that is not on show is neither asked for nor polled.
@@ -152,17 +156,19 @@ least 44 px high.
       document is hidden send none; under webdriver none is sent.
 - [ ] The visit goes through `post()` with the CSRF header. With a due visit no `GET /api/story` is
       sent before the visit ends, and one follows a failed visit too. With none due at load the
-      data is read at once. A load sends one `GET /api/story`.
-- [ ] The data is read after each later visit, and the story page then asks once more for the story
-      it shows.
+      data is read at once. A load sends one first `GET /api/story`, also on a story address;
+      further reads at load come only from a write request ending or from the 5-second poll.
+- [ ] The data is read after each later visit; the first such read makes the story page ask once
+      more for the story it shows, and the line once more for each shown row with two or more items.
 - [ ] With `line.show` true the line stands above `#h-strip` with the head, the away times (day
       names beyond 24 hours) and one row per away project: color, name, count, sentence, Read and,
       for the line, Hide. With `line.show` false there is no line.
 - [ ] Each row's sentence follows the five rules of the Design, and no fallback sentence shows
       before the read after the row's POST.
-- [ ] The line sends one write request for each row with two or more items and none for a one-item
-      project, reads when the POST ends and every 5 seconds while a shown story is `writing`, and
-      stops when none is.
+- [ ] The line sends one write request for each row with two or more items when it first comes on
+      show and one more after each later visit, none a second time after a read that follows a POST
+      or a poll, and none for a one-item project; it reads when the POST ends and every 5 seconds
+      while a shown story is `writing`, and stops when none is.
 - [ ] On an untouched page the opening sentence appears in the line by itself.
 - [ ] Read opens that project's story page on "Since you left". Hide sends `POST /api/story/hide`,
       and the line stays away through later reads and on a load whose data has `line.show` false.
@@ -180,7 +186,8 @@ least 44 px high.
     (`Input.dispatchMouseEvent`, `dispatchKeyEvent`, `dispatchTouchEvent`).
   - Visit tests: an init script overrides `navigator.webdriver` to false, controls `Date.now()` and
     controls `document.visibilityState`; the fetch stub logs requests and can delay or fail the
-    visit. They assert the first three criteria and the read and ask after a later visit. One run
+    visit. They assert the first three criteria and the read and ask after a later visit: the story
+    page asks again for its story, and the line asks again for its rows after a later visit. One run
     with webdriver true asserts that no visit is sent.
   - The existing story tests' harness sets `navigator.webdriver` to true, so their request logs
     hold no visit and their assertions stay.
