@@ -224,6 +224,11 @@ After the review, `tests/test_develops_nw_integration.py`, `test_dashboard_page_
 `test_an_app_js_edit_selects_the_node_driving_tests` cases hit their 60 s limit while the computer's load average was
 above 20; all of them and the node tests passed when run again at a lower load.
 
+After the third gate run: `tests/test_identity_documents.py` stubs the spec index, so its stubs now take the index's new
+keyword, and `test_a_raising_index_leaves_the_documents_as_they_were` expects `summary.finished` to be `null` without the
+index (see As shipped) and every other value unchanged. It, `tests/test_links_at_creation.py` and
+`tests/test_develops_nw_integration.py` passed: 74 tests.
+
 ### As shipped
 
 - A spec review suggested showing a failing `Meta-Tools` main while the project has a live campaign or an open
