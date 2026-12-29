@@ -191,6 +191,8 @@ Built to Design. Points the Design leaves open:
 - `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py`: exit 0.
 - After the first gate run flagged a bare `join` in a new test: `uv run pytest -q tests/test_test_waits.py
   tests/test_resource_meter.py`: 214 passed.
+- After review added the cases above: `uv run pytest -q tests/test_resource_meter.py
+  tests/test_remote_worker_metering.py tests/test_test_waits.py`, all passed.
 - The affected tests and the no-regressions check are left to the queue's gates.
 - AC1: `tests/test_resource_meter.py::test_idle_on_starts_one_sampler_beside_a_lock_file_nobody_holds`,
   `::test_idle_on_starts_none_beside_a_running_sampler`,
@@ -203,10 +205,13 @@ Built to Design. Points the Design leaves open:
   `::test_a_pass_asks_only_due_workers_once_per_900_s`, `::test_a_pass_does_not_wait_and_starts_no_second_call`,
   `::test_an_unreadable_registry_skips_the_pass`.
 - AC5: `tests/test_remote_worker_metering.py::test_a_failing_call_is_journaled_once_until_one_succeeds`,
-  `::test_a_timed_out_call_is_journaled_and_leaves_the_record`, `::test_a_call_that_raises_is_journaled_as_failed`.
+  `::test_a_timed_out_call_is_journaled_and_leaves_the_record`, `::test_a_call_that_raises_is_journaled_as_failed`,
+  `::test_each_failing_worker_is_journaled_once`.
 - AC6: `tests/test_resource_meter.py::test_idle_restart_says_when_the_last_restart_did_not_run_the_line`,
   `::test_a_missed_line_with_a_boot_unit_is_unit`, `::test_a_boot_file_that_cannot_be_read_judges_nothing`,
-  and for the record itself `::test_the_boot_file_follows_the_restart_line`.
+  `::test_a_line_that_ran_after_an_earlier_restart_but_not_the_last_one_is_missed`,
+  and for the record itself `::test_the_boot_file_follows_the_restart_line` and
+  `::test_a_stale_line_of_nws_that_is_replaced_counts_as_written_anew`.
 - AC7: `tests/test_workers_registry.py::test_the_restart_warning_names_the_runners_15_minutes`,
   `::test_without_idle_on_the_restart_warning_reads_as_before`.
 

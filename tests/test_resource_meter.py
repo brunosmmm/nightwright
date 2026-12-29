@@ -2510,3 +2510,27 @@ def test_the_boot_is_read_from_proc_unless_a_directory_is_named(monkeypatch):
         pytest.skip("no /proc")
     monkeypatch.delenv(WS.PROC_ENV, raising=False)
     assert WS._boot_id() == real.read_text().strip() and WS._uptime_s() > 0
+
+
+def test_a_line_that_ran_after_an_earlier_restart_but_not_the_last_one_is_missed(
+        cfg, spawned, crontab, bootproc, monkeypatch):
+    WS.ensure_idle(cfg, 2)                                  # written in boot-a
+    bootproc("boot-b")
+    start_line(cfg, monkeypatch)                            # cron ran it
+    assert WS.idle_restart(cfg) == "cron"
+    bootproc("boot-c")                                      # and after this restart it did not
+    assert WS.idle_restart(cfg) == "cron_missed"
+
+
+def test_a_stale_line_of_nws_that_is_replaced_counts_as_written_anew(cfg, spawned, crontab,
+                                                                    bootproc, monkeypatch):
+    WS.ensure_idle(cfg, 2)
+    bootproc("boot-b")
+    start_line(cfg, monkeypatch)
+    crontab.put(b"@reboot /old/python --start " + WS._mark(cfg) + b"\n")
+    bootproc("boot-c")
+    assert WS.idle_restart(cfg) == "cron_missed"
+    WS.ensure_idle(cfg, 2)
+    assert crontab.lines() == [wanted(cfg)]
+    assert booted(cfg) == {"line": "boot-c", "ran": None}
+    assert WS.idle_restart(cfg) == "cron"

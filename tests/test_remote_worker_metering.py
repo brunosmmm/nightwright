@@ -1359,6 +1359,19 @@ def test_a_failing_call_is_journaled_once_until_one_succeeds(tmp_path):
     assert again() == 2
 
 
+def test_each_failing_worker_is_journaled_once(tmp_path):
+    cfg = {"data_dir": str(tmp_path / "data")}
+    registry(cfg, *[asked_of(tmp_path, name, ssh_argv=[_script(tmp_path / f"ssh-no-{name}",
+                                                                "exit 2")])
+                    for name in ("one", "two")])
+    idle_on_pass(cfg)
+    later(cfg)
+    idle_on_pass(cfg)
+    lines = [json.loads(ln) for ln in Q.runner_journal_path(cfg).read_text().splitlines()]
+    assert sorted(x["worker"] for x in lines
+                  if x["kind"] == "worker_idle_on_failed") == ["one", "two"]
+
+
 def test_a_timed_out_call_is_journaled_and_leaves_the_record(tmp_path, monkeypatch):
     cfg = {"data_dir": str(tmp_path / "data")}
     monkeypatch.setattr(WK, "IDLE_ON_TIMEOUT_S", 0.3)
