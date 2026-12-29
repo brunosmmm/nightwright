@@ -494,7 +494,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0872](./specs/0872-held-up-time-names-a-usage-limit-as-its-own-cause.md) Held-up time names a usage limit as its own cause — done
   - [x] [SPEC-0874](./specs/0874-the-runner-checks-that-the-conductor-is-alive-not.md) The runner checks that the conductor is alive — done
   - [x] [SPEC-0876](./specs/0876-small-faults-a-gpt-review-found-in-the-close-and.md) Small faults a GPT review found in the close and in queue events — done
-  - [x] [SPEC-0878](./specs/0878-an-old-cursor-usage-limit-is-recorded-as-a-claude.md) An old Cursor usage limit is no longer recorded as a Claude one — done (pending post-merge: AC7)
+  - [x] [SPEC-0878](./specs/0878-an-old-cursor-usage-limit-is-recorded-as-a-claude.md) An old Cursor usage limit is no longer recorded as a Claude one — done
   - [x] [SPEC-0880](./specs/0880-a-timeline-of-the-system-s-state-apart-from-the.md) A timeline of the system's state, apart from the work items — done
   - [x] [SPEC-0881](./specs/0881-the-conductor-s-watch-survives-a-usage-limit-and.md) The conductor's watch survives a usage limit and an nw restart — done
   - [x] [SPEC-0882](./specs/0882-a-weekly-limit-s-reset-date-is-not-understood.md) A weekly limit's reset date is understood — done (pending post-merge: AC9)
@@ -1334,7 +1334,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0875](./specs/0875-plain-words-and-neutral-defaults-instead-of-the.md) | Plain words and neutral defaults instead of the owner's setup | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0876](./specs/0876-small-faults-a-gpt-review-found-in-the-close-and.md) | Small faults a GPT review found in the close and in queue events | feature | done | — | 2026-12-28 |
 | [SPEC-0877](./specs/0877-test-fails-across-campaigns-tests-test-tui.md) | A board load that ends after the terminal app closes paints nothing | feature | done | — | 2026-12-29 |
-| [SPEC-0878](./specs/0878-an-old-cursor-usage-limit-is-recorded-as-a-claude.md) | An old Cursor usage limit is no longer recorded as a Claude one | feature | done (pending post-merge: AC7) | M9: agentic workflow | 2026-12-29 |
+| [SPEC-0878](./specs/0878-an-old-cursor-usage-limit-is-recorded-as-a-claude.md) | An old Cursor usage limit is no longer recorded as a Claude one | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0879](./specs/0879-test-fails-across-campaigns-tests-test-tui.md) | The terminal app's reload and poll tests wait for the startup reload before they act | feature | done | — | 2026-12-29 |
 | [SPEC-0880](./specs/0880-a-timeline-of-the-system-s-state-apart-from-the.md) | A timeline of the system's state, apart from the work items | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0881](./specs/0881-the-conductor-s-watch-survives-a-usage-limit-and.md) | The conductor's watch survives a usage limit and an nw restart | feature | done | M9: agentic workflow | 2026-12-29 |

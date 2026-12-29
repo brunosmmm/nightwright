@@ -134,7 +134,7 @@ For the 2026-11-10 wall this gives one `cursor:weekly` period from 2026-11-10 to
   period whose events are gone, and keeps a `resumed_at` of an unchanged backend.
 - [x] AC6: The rebuild runs once, emits no event, and a failed one leaves the file unchanged, is journalled,
   lets the cut being noted be recorded and is tried again.
-- [ ] (post-merge) The real record holds the 2026-11-10 wall as `cursor:weekly`. Check: after the runner has
+- [x] (post-merge) The real record holds the 2026-11-10 wall as `cursor:weekly`. Check: after the runner has
   ticked on the merged code, read `usage-limits.jsonl` in the agentic data directory; it starts with the marker
   line, has a `cursor:weekly` period starting 2026-11-10 with a `reset_at` about 5 days later, and no
   `claude:weekly` period starting that day. With no marker line yet there is nothing to judge.
@@ -196,11 +196,11 @@ None.
 
 ## Post-merge checks
 
-- AC7 — pending — IDEA-2185-20261228-bf13 — after the runner has ticked on the merged code, read `usage-limits.jsonl` in the agentic data directory; it starts with the marker line, has a `cursor:weekly` period starting 2026-11-10 with a `reset_at` about 5 days later, and no `claude:weekly` period starting that day. With no marker line yet there is nothing to judge.
+- AC7 — passed 2026-12-29 — IDEA-2185-20261228-bf13 — after the runner has ticked on the merged code, read `usage-limits.jsonl` in the agentic data directory; it starts with the marker line, has a `cursor:weekly` period starting 2026-11-10 with a `reset_at` about 5 days later, and no `claude:weekly` period starting that day. With no marker line yet there is nothing to judge. — evidence: I read /home/bruno/.local/share/nightwright/agentic/usage-limits.jsonl. Line 1 is {"rebuild": 2}, which matches _MARKER in usage_limits.py:28. Line 4 is id "cursor:weekly:2026-11-10T15:24:34-05:00" (backend cursor, kind weekly), with start 2026-11-10T15:24:34-05:00 and reset_at 2026-11-15T17:58:24-05:00, about 5 days later. The only claude:weekly period is "claude:weekly:2026-11-05T16:14:13-05:00" (line 3), which starts 2026-11-05 and resets 2026-11-09. No claude:weekly period starts on 2026-11-10. Live-source records dated 2026-12-29 follow, so the runner has ticked on the merged code.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
