@@ -365,9 +365,9 @@ def test_idea_campaigns_on_the_roadmap(store):
 def count_indexes(monkeypatch) -> list:
     built, init = [], I.Index.__init__
 
-    def counted(self, cfg):
+    def counted(self, cfg, **kw):
         built.append(1)
-        init(self, cfg)
+        init(self, cfg, **kw)
     monkeypatch.setattr(I.Index, "__init__", counted)
     return built
 
@@ -397,7 +397,7 @@ def test_one_index_per_document(store, monkeypatch):
 def test_a_raising_index_leaves_the_documents_as_they_were(store, monkeypatch, caplog):
     documents(store)
 
-    def boom(self, cfg):
+    def boom(self, cfg, **kw):
         raise RuntimeError("no index")
     with monkeypatch.context() as m:
         disable(m)
@@ -411,6 +411,8 @@ def test_a_raising_index_leaves_the_documents_as_they_were(store, monkeypatch, c
     assert "map" not in broken["roadmap"]                   # as before: the map needs the index
     for key in ("projects", "map", "ideas"):
         plain["roadmap"].pop(key)
+    assert broken["roadmap"]["summary"]["finished"] is None  # SPEC-0861: unknown without the index
+    plain["roadmap"]["summary"]["finished"] = None
     for name, doc in broken.items():
         assert strip(doc, name) == strip(plain[name], name), name
         assert "epic_project" not in json.dumps(doc), name
