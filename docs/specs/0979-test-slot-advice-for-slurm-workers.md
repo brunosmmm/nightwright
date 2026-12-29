@@ -2,9 +2,10 @@
 id: SPEC-0979
 title: Test slot advice for Slurm workers
 short_title: "Slurm test slot advice"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2368
 parent: SPEC-0865
 kind: feature
