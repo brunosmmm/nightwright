@@ -201,11 +201,19 @@ def record(cfg, *, kind, rule, rationale, campaign=None, event_id=None, action=N
     return rec
 
 
+RECONCILE_RULE = "conductor_digest.reconcile"             # SPEC-0902
+# the runner's own routine records: no answer to a dispatch
+RUNNER_RULES = ("code_changed", RECONCILE_RULE)
+
+
 def open_dispatches(records) -> list[dict]:
     """`dispatch` decisions with no later decision on the same campaign (or, for a dispatch
-    without a campaign, no later campaign-less decision)."""
+    without a campaign, no later campaign-less decision). The runner's own records (SPEC-0902)
+    close none."""
     latest: dict = {}
     for r in records:
+        if r.get("by") == "queue" and r.get("rule") in RUNNER_RULES:
+            continue
         latest[r.get("campaign")] = max(latest.get(r.get("campaign"), 0), r["seq"])
     return [r for r in records if r.get("kind") == "dispatch" and latest[r.get("campaign")] == r["seq"]]
 

@@ -226,7 +226,7 @@ def test_a_vanished_directory_is_no_project(world, monkeypatch):
     "runner_config_invalid", "temp_pressure", "temp_removed", "private_tmp_off", "worker_drained",
     "worker_updated", "worker_update_failed", "host_unreachable", "host_reachable",
     "host_cursor_reset", "code_changed", "code_reloaded", "usage_limit_started",
-    "usage_limit_ended"])
+    "usage_limit_ended", "runner_behind"])
 def test_health_types_are_in_every_view(world, etype):
     view = CS.View(world.cfg, CS.Scope(project="Alpha"))
     assert etype in E.EVENT_TYPES
@@ -668,7 +668,7 @@ def test_the_never_shown_sets():
         runner_journal_silent runner_draining runner_config_invalid temp_pressure temp_removed private_tmp_off
         usage_limit_started usage_limit_ended worker_drained worker_updated worker_update_failed
         host_unreachable host_reachable host_cursor_reset launch_stale sentinel cadence gate_job
-        red_main red_main_cleared red_main_fix_opened order_live""".split())
+        red_main red_main_cleared red_main_fix_opened order_live runner_behind""".split())
     assert CS.NEVER_IN_PROJECT <= CS.NEVER_IN_CAMPAIGN
 
 

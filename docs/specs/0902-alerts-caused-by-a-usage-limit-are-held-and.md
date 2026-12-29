@@ -2,7 +2,7 @@
 id: SPEC-0902
 title: "Alerts caused by a usage limit are held, and routine conductor steps need no model"
 short_title: "Fewer conductor steps during limits"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -169,26 +169,26 @@ The `conductor_digest` data gains `reconciled`: the ids in `merged` that have su
 
 ## Acceptance criteria
 
-- [ ] AC1: While a campaign's `usage_limit` wait holds, its `campaign_silent`, `state_stuck` and `order_late` (reason
+- [x] AC1: While a campaign's `usage_limit` wait holds, its `campaign_silent`, `state_stuck` and `order_late` (reason
       `usage_limit`) events do not wake the conductor's follower.
-- [ ] AC2: The next delivered digest has one `usage_limit` entry per backend with the reset time, the campaign ids and
+- [x] AC2: The next delivered digest has one `usage_limit` entry per backend with the reset time, the campaign ids and
       the number of alerts, and a digest holding only such entries is not delivered.
-- [ ] AC3: After the limit ends, a campaign still silent or stuck past the watch bound wakes the conductor, also an
+- [x] AC3: After the limit ends, a campaign still silent or stuck past the watch bound wakes the conductor, also an
       idle one that is not in flight, and an order part still late without an action counts again in a ping and can
       wake the conductor.
-- [ ] AC4: An alert of a campaign with no holding limit, an `order_late` with another reason, and every alert with the
+- [x] AC4: An alert of a campaign with no holding limit, an `order_late` with another reason, and every alert with the
       quiet stream off or for another reader are delivered as before. The recorded `conductor_ping` is unchanged.
-- [ ] AC5: A clean reconcile at a merge leaves a decision record `conductor_digest.reconcile` by `queue`, and the digest
+- [x] AC5: A clean reconcile at a merge leaves a decision record `conductor_digest.reconcile` by `queue`, and the digest
       lists the campaign in `reconciled`. A reconcile that failed, was skipped or added a `minor` finding leaves neither.
       The record is no answer to a dispatch, and an open `dispatch` stays open.
-- [ ] AC6: A runner start on changed `src/nightwright/agentic/` code leaves a `code_changed` record by `queue`; a start
+- [x] AC6: A runner start on changed `src/nightwright/agentic/` code leaves a `code_changed` record by `queue`; a start
       on the same code leaves none. The record is no answer to a dispatch, and an open `dispatch` stays open.
-- [ ] AC7: A conductor follower reload that changes no skill prints nothing. A reload that changes a skill, or with a
+- [x] AC7: A conductor follower reload that changes no skill prints nothing. A reload that changes a skill, or with a
       failed diff, and a `code_changed` exit print as before.
-- [ ] AC8: `runner_behind` is raised once per `running_sha` when a running, re-executing runner that is neither
+- [x] AC8: `runner_behind` is raised once per `running_sha` when a running, re-executing runner that is neither
       draining nor deferring has stayed on old code for over 600 seconds, also when HEAD moves in between. It is not
       raised for a deferred re-exec, a runner that does not re-exec, a drain or a stale lease.
-- [ ] AC9: The `nw-conduct` decision table matches the design above, including a `runner_behind` row.
+- [x] AC9: The `nw-conduct` decision table matches the design above, including a `runner_behind` row.
 
 ## Test plan
 
@@ -213,6 +213,55 @@ The `conductor_digest` data gains `reconciled`: the ids in `merged` that have su
 - **Regression guard:** `tests/test_agentic_quiet.py`, `tests/test_order_late.py`, `tests/test_agentic_events.py`
   and `tests/test_agentic_event_scope.py` pass, and the project's gates pass.
 
+### Test record (2026-12-29)
+
+Ran with `uv run pytest`, all passing: `tests/test_limit_held_alerts.py`, `tests/test_runner_rows.py`,
+`tests/test_events_follow_reload_e2e.py`, `tests/test_agentic_conductor_guard.py`, `tests/test_skills.py`,
+`tests/test_agentic_config_reload.py`, `tests/test_agentic_event_scope.py`, `tests/test_agentic_quiet.py`,
+`tests/test_order_late.py`, `tests/test_agentic_events.py`, `tests/test_agentic_queue.py` and
+`tests/test_agentic_idea_link.py`. `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`
+exit 0. The affected tests were left to gating.
+
+- AC1: `tests/test_limit_held_alerts.py::test_alerts_of_a_holding_limit_are_held`,
+  `::test_the_follower_holds_a_silent_alert_and_wakes_after_the_limit`
+- AC2: `tests/test_limit_held_alerts.py::test_a_limit_only_digest_waits_for_the_next_one`,
+  `::test_a_newer_reset_replaces_the_older_one`
+- AC3: `tests/test_limit_held_alerts.py::test_an_idle_campaign_wakes_past_the_bound_after_the_limit`,
+  `::test_ping_leaves_held_items_out_and_keeps_the_event`, `::test_a_campaign_that_moved_is_dropped`,
+  `::test_a_new_limit_starts_the_bound_again`
+- AC4: `tests/test_limit_held_alerts.py::test_alerts_wake_after_the_period_and_for_another_reader`,
+  `::test_no_holding_limit_or_another_reason_wakes`, `::test_an_unreadable_record_delivers_the_alert`,
+  `::test_ping_leaves_held_items_out_and_keeps_the_event`; quiet off: the existing
+  `tests/test_agentic_quiet.py` byte-identical tests
+- AC5: `tests/test_agentic_queue.py::test_merge_reconciles_the_spec_idea`,
+  `::test_merge_reconcile_failure_is_a_minor_finding`,
+  `tests/test_runner_rows.py::test_only_a_clean_reconcile_is_recorded_as_one`,
+  `::test_the_record_is_listed_in_reconciled_and_answers_no_dispatch`, `::test_the_sweep_records_after_the_lock`
+- AC6: `tests/test_runner_rows.py::test_a_start_on_new_agentic_code_is_confirmed`,
+  `::test_a_start_whose_diff_fails_confirms_nothing`
+- AC7: `tests/test_events_follow_reload_e2e.py::test_a_quiet_follower_prints_a_reload_only_for_a_skill_change`,
+  `tests/test_runner_rows.py::test_only_a_reload_that_changes_nothing_is_silent`
+- AC8: `tests/test_runner_rows.py::test_old_code_is_raised_once_per_running_sha_while_head_moves`,
+  `::test_a_drain_a_deferral_or_no_reexec_raises_nothing`, `::test_a_stale_lease_raises_nothing`,
+  `::test_no_agentic_difference_raises_nothing`, `::test_a_reexecing_runner_says_so_in_its_lease`,
+  `tests/test_agentic_config_reload.py::test_reexec_is_deferred_while_the_user_config_is_broken`
+- AC9: `tests/test_agentic_conductor_guard.py::test_conduct_table_leaves_the_routine_steps_to_the_runner`
+
+### As shipped
+
+Built to the Design and its picture, with these points:
+
+- `_reconcile_closed` returns whether the reconcile was clean, and its caller records the decision. The pull
+  request sweep records after it releases the campaign lock, because `decisions.record` takes the decisions lock
+  before that lock.
+- A project-repo reconcile that waits for the merge counts as skipped. An outbound spec gets no record, so the
+  conductor reconciles it as before.
+- For a limit-held watch, "since the hold ended" counts from the recorded period's end, or from the first poll
+  after the hold when no period of that backend has ended.
+- Three tests in `tests/test_skills.py` expected the restart commands in the `code_changed` row. They now expect
+  them in the `runner_behind` row, because this spec removes the runner check from `code_changed`.
+- The dashboard's alert styling does not list `runner_behind` (Non-goal: the dashboard is unchanged).
+
 ## Rollout / migration
 
 No data moves. A digest file without `usage_limit` reads as empty. A runner started before this work has no `reexec`
@@ -227,11 +276,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

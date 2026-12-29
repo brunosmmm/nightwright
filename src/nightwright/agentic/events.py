@@ -31,6 +31,7 @@ from .. import worknames as WN
 from ..export import _atomic_write
 from . import codewatch as CW
 from . import gate_slots
+from . import history as H
 from . import lease as L
 from . import private_tmp as PT
 from . import schemas as SC
@@ -88,6 +89,7 @@ EVENT_TYPES = {
                         "deferred"),
     # SPEC-0226
     "runner_config_invalid": ("scope", "path", "error"),
+    "runner_behind": ("running_sha", "head_sha", "behind_s"),        # SPEC-0902
     # SPEC-0231: synthetic follower line (never appended to events.jsonl)
     "code_changed": ("from_sha", "to_sha", "paths", "skills_changed"),   # + EVENT_OPTIONAL
     # SPEC-0792: synthetic mailbox follower line: it restarted itself on the new code
@@ -1908,6 +1910,56 @@ def _order_events(cfg, now) -> list[dict]:
         return []
 
 
+BEHIND_AFTER_S = 600                               # SPEC-0902
+_BEHIND_PATHS = ("src/nightwright/agentic",)
+
+
+def _behind_look(cfg, now) -> dict | None:
+    """SPEC-0902: `{running_sha, head_sha}` while a live, re-executing runner that neither
+    drains nor defers runs agentic code that differs from the checkout's HEAD. A diff that fails
+    counts as no difference. Never raises."""
+    try:
+        from . import queue as Q                    # lazy: queue imports a lot
+        lease = L.lease_status(cfg, now=now)
+        if not lease.get("held") or lease.get("stale") or lease.get("draining"):
+            return None
+        info = L.read_lease(cfg) or {}
+        if info.get("reexec") is not True or info.get("reexec_deferred"):
+            return None
+        root = Q.code_checkout()
+        if root is None:
+            return None
+        running = info.get("code_sha") or Q._journal_start_sha(cfg, lease.get("pid"))
+        head = Q._checkout_head(root) if running else None
+        if not head or head == running:
+            return None
+        key = ("behind", str(root), running, head)
+        if key not in Q._CODE_MEMO:
+            Q._CODE_MEMO[key] = Q._changed_paths(root, running, head, _BEHIND_PATHS)
+        return {"running_sha": running, "head_sha": head} if Q._CODE_MEMO[key] else None
+    except Exception:                               # noqa: BLE001 — breaks no follower
+        logging.getLogger("conductor").exception("runner_behind check failed")
+        return None
+
+
+def _runner_behind(cfg, proj: dict, now, look: dict | None) -> list[dict]:
+    """SPEC-0902: under the lock, raise `runner_behind` once per `running_sha` when `look` has
+    held for over `BEHIND_AFTER_S` since it was first seen for that sha."""
+    if look is None:
+        proj.pop("behind", None)
+        return []
+    now = now or dt.datetime.now().astimezone()
+    seen = proj.get("behind")
+    if not isinstance(seen, dict) or seen.get("sha") != look["running_sha"]:
+        seen = proj["behind"] = {"sha": look["running_sha"], "since": store.now_iso(now)}
+    behind = _age_s(seen.get("since"), now) or 0
+    if behind <= BEHIND_AFTER_S or proj.get("behind_reported") == look["running_sha"]:
+        return []
+    proj["behind_reported"] = look["running_sha"]
+    return [_append_locked(cfg, "runner_behind", by="watchdog",
+                           data={**look, "behind_s": round(behind)})]
+
+
 def _runner_may_ping(cfg, proj: dict) -> bool:
     """SPEC-0874: the runner pings only a registered conductor, and while nobody follows only
     once it has read the last ping."""
@@ -1935,6 +1987,7 @@ def sync(cfg, now=None, ping=False, runner=False) -> list[dict]:
     late = _order_events(cfg, now)                 # SPEC-0739: before the events lock
     seen = _load_projector(cfg)
     look = _look(cfg, now, seen)
+    behind = _behind_look(cfg, now)
     digest = None
     if ping:
         at_ = now or dt.datetime.now().astimezone()
@@ -1945,6 +1998,7 @@ def sync(cfg, now=None, ping=False, runner=False) -> list[dict]:
         before = copy.deepcopy(proj)
         out = _project(cfg, proj, sett)
         out += _watch(cfg, proj, now, seen, look)
+        out += _runner_behind(cfg, proj, now, behind)
         if ping:                                  # SPEC-0212: followers, and the runner
             if not runner or _runner_may_ping(cfg, proj):
                 out += _ping(cfg, proj, now, digest)
@@ -2275,6 +2329,15 @@ def followers(cfg, now=None, *, last_id=None, lag_from_last_id=False) -> list[di
     return sorted(rows, key=lambda r: (r["kind"], r["reader"]))
 
 
+def _limit_words(entry: dict) -> str:
+    """SPEC-0902: `claude limit until 05:20: 6 alerts held for 3 campaigns`."""
+    until = H._parse_ts(entry.get("until"))
+    at = until.astimezone().strftime("%H:%M") if until else "?"
+    alerts, cids = entry.get("alerts") or 0, len(entry.get("campaigns") or [])
+    return (f"{entry.get('backend')} limit until {at}: {alerts} alert{'s' * (alerts != 1)} held "
+            f"for {cids} campaign{'s' * (cids != 1)}")
+
+
 def summary_line(ev: dict, names=None) -> str:
     """One-line human form (still one line per event, Monitor-friendly). `names` (SPEC-0693) is
     the campaign's names dict, or a function of a campaign id that returns it."""
@@ -2294,6 +2357,9 @@ def _summary_text(ev: dict, names) -> str:
                 f"{' diff_failed' if d.get('diff_failed') else ''} ({then})")
     if ev.get("type") == "conductor_digest":
         d = ev.get("data") or {}
+        limits = "".join(f"; {_limit_words(e)}" for e in d.get("usage_limit") or [])
+        if d.get("reconciled"):
+            limits = f" reconciled={','.join(d['reconciled'])}{limits}"
         held = " ".join(f"{t}:{n}" for t, n in (d.get("held") or {}).items())
         merged = [(m, WN.resolve(names, m.get("campaign"))) for m in d.get("merged") or []]
         merged = ("; " if names is not None else ",").join(
@@ -2301,7 +2367,8 @@ def _summary_text(ev: dict, names) -> str:
             for m, n in merged)
         return (f"digest #{d.get('first_id')}..#{d.get('last_id')} held={held or '-'} "
                 f"merged={merged or '-'}"
-                f"{' ping_items=' + str(len(d['ping_items'])) if d.get('ping_items') else ''}")
+                f"{' ping_items=' + str(len(d['ping_items'])) if d.get('ping_items') else ''}"
+                f"{limits}")
     if ev.get("type") == "conductor_unresponsive":
         d = ev.get("data") or {}
         fp = d.get("follower_pid")
@@ -2522,7 +2589,8 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
                             if ev["type"] == "runner_draining":
                                 ctx.digest.track_drain(cfg, ev, ctx.lease, ctx.now if replay else None)
                             elif ev["type"] in ("campaign_silent", "state_stuck"):
-                                ctx.digest.track_watch(cfg, ev, ctx.now if replay else None)
+                                ctx.digest.track_watch(cfg, ev, ctx.now if replay else None,
+                                                       QT.limit_alert(ev, ctx))
                             ctx.digest.save()
                         pass_over(ev["id"])
                         continue
@@ -2576,10 +2644,10 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
                 if quiet and ctx.digest.due(clock(), interval):
                     if not ctx.digest.worth_printing:
                         # SPEC-0317: only empty pings were held: no line, no delivery record
-                        ctx.digest.clear()
+                        ctx.digest.clear(keep_limits=True)
                         ctx.digest.save()
                     else:
-                        line = ctx.digest.line(as_json=as_json, names=namer)
+                        line = ctx.digest.line(as_json=as_json, names=namer, cfg=cfg)
                         ctx.digest.clear()
                         ctx.digest.save()
                         out.write(line)
@@ -2593,11 +2661,17 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
                 if change:
                     restart = CW.safe_to_restart(change, reader, preflight)
                     etype = "code_reloaded" if restart else "code_changed"
-                    out.write(code_changed_line(reader, change, as_json=as_json, etype=etype))
-                    out.flush()
+                    # SPEC-0902: a reload that changes no skill asks nothing of the conductor
+                    silent = bool(restart and quiet and reader == "conductor"
+                                  and not change.get("skills_changed")
+                                  and not change.get("diff_failed"))
+                    if not silent:
+                        out.write(code_changed_line(reader, change, as_json=as_json, etype=etype))
+                        out.flush()
                     if quiet:
                         QT.record_delivery(cfg, reader, {"id": None, "type": etype,
-                                                         "campaign": None}, "wake")
+                                                         "campaign": None},
+                                           "hold" if silent else "wake")
                     if not restart:
                         return printed
                     lock.keep = True

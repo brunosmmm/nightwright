@@ -441,12 +441,14 @@ class _Order:
     def _limit(self, st) -> str | None:
         """SPEC-0872: the backend of the `usage_limit` wait in force while its period holds, or
         while the forecast holds a step on it (SPEC-0900)."""
-        wait = (WT.in_force(self.run.ledger(st["id"])) or {}) if st else {}
+        ledger = self.run.ledger(st["id"]) if st else []
+        hold = WT.limit_of(ledger, self.run.periods, self.run.now)
+        if hold:
+            return hold[0]
+        wait = WT.in_force(ledger) or {}
         if wait.get("cause") != "usage_limit":
             return None
         backend = wait.get("detail")
-        if WT.holding_period(self.run.periods, self.run.now, {backend}):
-            return backend
         held = UF.current_holds(self.run.cfg, self.run.now)
         return backend if any(b == backend for b, _ in held) else None
 

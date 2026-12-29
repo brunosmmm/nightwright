@@ -448,6 +448,8 @@ def test_merge_reconciles_the_spec_idea(opened):
     (ev,) = S.read_ledger(cfg, cid, types=["idea_reconciled"])
     assert (ev["spec_id"], ev["idea_id"], ev["from"], ev["to"]) == ("SPEC-0001", iid, "IDEA", "PROMOTED")
     assert _idea_state(cfg, iid) == "PROMOTED"
+    (rec,) = [r for r in Q.DEC.read(cfg, campaign=cid) if r["rule"] == Q.DEC.RECONCILE_RULE]
+    assert rec["by"] == "queue"                                             # SPEC-0902
 
 
 def test_merge_reconcile_failure_is_a_minor_finding(opened, monkeypatch):
@@ -462,6 +464,7 @@ def test_merge_reconcile_failure_is_a_minor_finding(opened, monkeypatch):
     (fnd,) = _bookkeeping(cfg, cid)
     assert fnd["severity"] == "minor" and "org file drifted" in fnd["detail"]
     assert not list(S.read_ledger(cfg, cid, types=["idea_reconciled"]))
+    assert not Q.DEC.read(cfg, campaign=cid)                                # SPEC-0902
 
 
 def test_merge_reconcile_skipped_for_another_repo(opened, tmp_path):

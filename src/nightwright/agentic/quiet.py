@@ -12,12 +12,15 @@ import re
 from pathlib import Path
 
 from ..export import _atomic_write
+from . import decisions
 from . import events as E
 from . import gate_slots
+from . import history as H
 from . import lease as L
 from . import queue
 from . import redmain as RM
 from . import store
+from . import waits as WT
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +81,7 @@ RULES = {
     "launch_stale": "wake",                      # SPEC-0424: a relaunch request
     "temp_removed": "hold",                      # SPEC-0887: informational
     "private_tmp_off": "wake",                   # SPEC-0713: runs write to the shared /tmp again
+    "runner_behind": "wake",                     # SPEC-0902: the runner stays on old code
     "conductor_unresponsive": "wake",            # SPEC-0485: unacked conductor wake
     # SPEC-0530: relayed host events and host health; none is held, so the skill's held lists stay
     "host_event": "wake", "host_unreachable": "wake", "host_reachable": "wake",
@@ -155,21 +159,27 @@ def dependency_wait(blocked_by, live_specs, project=None) -> bool:
     return True
 
 
-def ping_fingerprint(data: dict, live_specs=frozenset()) -> list:
+def ping_fingerprint(data: dict, live_specs=frozenset(), limited=frozenset(),
+                     limit_backends=frozenset()) -> list:
     """Sorted `[category, campaign]` pairs of what in a `conductor_ping` needs action. A
-    blocked item that only waits on dependencies being built (`dependency_wait`) is not."""
+    blocked item that only waits on dependencies being built (`dependency_wait`) is not, and
+    neither is a stuck campaign in `limited` or a `usage_limit` lateness of a backend in
+    `limit_backends` (SPEC-0902)."""
     fp = set()
     for cat in ("blocked", "stuck", "ready_not_admitted", "waiting_not_admitted"):
         for it in data.get(cat) or []:
             if cat == "blocked" and dependency_wait(it.get("blocked_by"), live_specs,
                                                     it.get("project")):
                 continue
+            if cat == "stuck" and str(it.get("campaign")) in limited:
+                continue
             fp.add((cat, str(it.get("campaign"))))
     for cat in ("revise_pending", "parked"):                # SPEC-0497; SPEC-0695: both shapes
         fp.update((cat, i) for i in E.ping_ids(data, cat))
     late = data.get("late_orders")                        # SPEC-0760: again every 30 min
     for it in late if isinstance(late, list) else []:
-        if isinstance(it, dict) and isinstance(it.get("age_s"), int):
+        if isinstance(it, dict) and isinstance(it.get("age_s"), int) and not (
+                it.get("reason") == "usage_limit" and it.get("subject") in limit_backends):
             fp.add(("late_order", f"{it.get('event')}:{(it['age_s'] - 600) // 1800}"))
     runner = data.get("runner")
     if runner:
@@ -183,8 +193,36 @@ def ping_fingerprint(data: dict, live_specs=frozenset()) -> list:
 
 
 def _ping_fp(data, ctx) -> list:
-    """`ping_fingerprint` with the live specs, scanned only when the ping lists blocked items."""
-    return ping_fingerprint(data, ctx.live_specs if ctx and data.get("blocked") else frozenset())
+    """`ping_fingerprint` with the live specs, scanned only when the ping lists blocked items,
+    and for the conductor what a usage limit holds (SPEC-0902)."""
+    live = ctx.live_specs if ctx and data.get("blocked") else frozenset()
+    if not ctx or ctx.reader != "conductor":
+        return ping_fingerprint(data, live)
+    limited = {str(it.get("campaign")) for it in data.get("stuck") or []
+               if ctx.limit_hold(it.get("campaign"))}
+    late = data.get("late_orders")
+    backends = {it["subject"] for it in (late if isinstance(late, list) else [])
+                if isinstance(it, dict) and it.get("reason") == "usage_limit"
+                and ctx.backend_limit(it.get("subject"))}
+    return ping_fingerprint(data, live, limited, backends)
+
+
+def limit_alert(ev, ctx) -> dict | None:
+    """SPEC-0902: `{backend, until, campaign}` when `ev` is an alert a recorded usage limit
+    explains, for the conductor only; else None."""
+    if ctx is None or ctx.reader != "conductor":
+        return None
+    t, data, cid = ev.get("type"), ev.get("data") or {}, ev.get("campaign")
+    if t in _CLOCK_FIELD:
+        hold = ctx.limit_hold(cid)
+    elif t == "order_late" and data.get("reason") == "usage_limit":
+        hold = ctx.backend_limit(data.get("subject"))
+    else:
+        return None
+    if not hold:
+        return None
+    return {"backend": hold[0], "until": hold[1].astimezone().isoformat(timespec="seconds"),
+            "campaign": cid}
 
 
 class Ctx:
@@ -201,6 +239,8 @@ class Ctx:
         self._states = states
         self._rows = None
         self._red_held = None
+        self._periods = None
+        self._limits: dict = {}
         self.digest = digest if digest is not None else Digest.load(cfg, reader)
 
     @property
@@ -243,6 +283,27 @@ class Ctx:
                 r["id"]: r["closing"]["queued_behind"] for r in rows
                 if E.waits_in_close_train(r, ids)}
         return self._closing_waiters
+
+    def limit_hold(self, cid) -> tuple | None:
+        """`waits.limit_hold`, once per campaign and poll, so one poll answers one way."""
+        if cid not in self._limits:
+            self._limits[cid] = WT.limit_hold(self.cfg, cid, self.now)
+        return self._limits[cid]
+
+    @property
+    def periods(self) -> tuple:
+        """The recorded limit periods; () when they cannot be read."""
+        if self._periods is None:
+            try:
+                self._periods = WT.load_periods(self.cfg)
+            except Exception:                   # noqa: BLE001 — then nothing is held
+                self._periods = ()
+        return self._periods
+
+    def backend_limit(self, backend) -> tuple | None:
+        """`(backend, until)` while a recorded period of `backend` holds."""
+        period = WT.holding_period(self.periods, self.now, {backend})
+        return (backend, period.reset_at or period.end) if period else None
 
     @property
     def red_held(self) -> set:
@@ -388,6 +449,8 @@ def _judgement_left(cfg, cid) -> bool:
 def classify(cfg, ev, ctx) -> str:
     """`"wake"` or `"hold"` for one event. Unknown or new types wake."""
     t, data = ev.get("type"), ev.get("data") or {}
+    if limit_alert(ev, ctx):                # SPEC-0902
+        return "hold"
     rule = RULES.get(t, "wake")
     if rule != "cond":
         return "hold" if rule == "hold" else "wake"
@@ -418,7 +481,7 @@ def classify(cfg, ev, ctx) -> str:
 
 def _fresh() -> dict:
     return {"first_id": None, "last_id": 0, "since": None, "until": None, "held": {},
-            "campaigns": {}, "merged": [], "pings_held": 0, "ping_items": []}
+            "campaigns": {}, "merged": [], "pings_held": 0, "ping_items": [], "usage_limit": []}
 
 
 def _int(v) -> bool:
@@ -456,6 +519,10 @@ _FIELD_OK = {"first_id": lambda v: v is None or _int(v), "last_id": _int, "since
              "merged": lambda v: isinstance(v, list) and all(isinstance(m, dict) for m in v),
              "pings_held": _int, "ping_items": _pair_list, "last_ping_fp": _pair_list,
              "last_printed_last_id": _int,
+             "usage_limit": lambda v: isinstance(v, list) and all(
+                 isinstance(e, dict) and isinstance(e.get("backend"), str)
+                 and isinstance(e.get("until"), str) and _int(e.get("alerts"))
+                 and isinstance(e.get("campaigns"), list) for e in v),
              "drains": lambda v: isinstance(v, list) and all(
                  isinstance(d, dict) and isinstance(d.get("since"), str)
                  and isinstance(d.get("bound_s"), (int, float)) and isinstance(d.get("event"), dict)
@@ -559,6 +626,10 @@ class Digest:
         if p["first_id"] is None:
             p["first_id"], p["since"] = eid, ev.get("ts")
         p["last_id"], p["until"] = eid, ev.get("ts")
+        limit = limit_alert(ev, ctx)
+        if limit:                           # SPEC-0902: reported per backend, not in `held`
+            self._add_limit(limit)
+            return True
         p["held"][t] = p["held"].get(t, 0) + 1
         cid = ev.get("campaign")
         if cid and len(p["campaigns"].setdefault(t, [])) < 10 and cid not in p["campaigns"][t]:
@@ -572,6 +643,19 @@ class Digest:
             if not p["ping_items"]:
                 self.last_ping_fp = []          # all clear: the same items later are news
         return True
+
+    def _add_limit(self, limit) -> None:
+        rows = self.pending["usage_limit"]
+        row = next((r for r in rows if r["backend"] == limit["backend"]), None)
+        if row is None:
+            row = {"backend": limit["backend"], "until": None, "campaigns": [], "alerts": 0}
+        else:
+            rows = [r for r in rows if r is not row]
+        cid, cids = limit["campaign"], row["campaigns"]
+        if cid and cid not in cids:
+            cids = cids + [cid]
+        self.pending["usage_limit"] = rows + [{**row, "until": limit["until"],
+                                               "campaigns": cids, "alerts": row["alerts"] + 1}]
 
     def track_drain(self, cfg, ev, lease, now=None) -> None:
         """Keep a held `runner_draining` so `drain_wakes` can wake once the drain outlives its
@@ -612,23 +696,27 @@ class Digest:
             self.save()
         return woken
 
-    def track_watch(self, cfg, ev, now=None) -> None:
+    def track_watch(self, cfg, ev, now=None, limit=None) -> None:
         """Keep a held `campaign_silent` / `state_stuck` so `watch_wakes` can wake once the
         campaign has stayed in flight past the gate budget: the watchdog raises each once.
-        With `now` (a replay pass) an event already past its bound is not kept: it is history."""
+        With `now` (a replay pass) an event already past its bound is not kept: it is history.
+        With `limit` (SPEC-0902, its `limit_alert`) it is kept whatever its age."""
         key = f"{ev.get('type')}:{ev.get('campaign')}:{(ev.get('data') or {}).get('state')}"
         bound = E.settings(cfg)["gate_budget_s"] + _GRACE_S
-        if now is not None and _watch_age(ev, now) > bound:
+        if not limit and now is not None and _watch_age(ev, now) > bound:
             return
         self.watches = [w for w in self.watches if w["key"] != key]
-        self.watches.append({"key": key, "type": ev.get("type"), "bound_s": bound, "event": ev})
+        self.watches.append({"key": key, "type": ev.get("type"), "bound_s": bound, "event": ev,
+                             **({"limit_held": True, "backend": limit["backend"]} if limit
+                                else {})})
 
     def watch_wakes(self, ctx) -> list[dict]:
         """Held silent/stuck events whose campaign stayed in flight past the bound: returned
         (clock field refreshed) and dropped, as are watches whose campaign left flight. A
         watch kept only because the campaign waits behind a live close-train head is kept
         without waking, as is a red-held one (SPEC-0832), whose bound then counts `since` the
-        first poll after the hold. Reads the lease only when a watch exists."""
+        first poll after the hold. A limit-held one (SPEC-0902) follows `_limit_watch`. Reads
+        the lease only when a watch exists."""
         if not self.watches:
             return []
         woken, keep = [], []
@@ -641,6 +729,9 @@ class Digest:
             if w.get("red_held"):       # the hold just ended: the close may not have started yet
                 w = {k: v for k, v in w.items() if k != "red_held"}
                 keep.append({**w, "since": ctx.now.isoformat()})
+                continue
+            if w.get("limit_held"):
+                _limit_watch(w, ctx, woken, keep)
                 continue
             since = w.get("since")
             if not _silent_hold(ev, ctx) and not (      # after a hold: until the close is over
@@ -669,18 +760,65 @@ class Digest:
         age = E._age_s(self.pending["since"], now)
         return age is not None and age >= float(interval)
 
-    def line(self, *, as_json=True, names=None) -> str:
+    def line(self, *, as_json=True, names=None, cfg=None) -> str:
         data = {k: v for k, v in self.pending.items()}
+        data["reconciled"] = _reconciled(cfg, data["merged"]) if cfg is not None else []
         E.validate("conductor_digest", data)
         ev = {"schema": E.SCHEMA, "id": None, "ts": store.now_iso(), "type": "conductor_digest",
               "campaign": None, "spec_id": None, "project": None, "by": "follower",
               "data": data}
         return (json.dumps(ev, ensure_ascii=False) if as_json else E.summary_line(ev, names)) + "\n"
 
-    def clear(self) -> None:
-        """Reset the pending fields only; remember the last id printed."""
+    def clear(self, *, keep_limits=False) -> None:
+        """Reset the pending fields only; remember the last id printed. `keep_limits` (SPEC-0902,
+        a digest that is not printed) keeps the `usage_limit` entries for the next one."""
         self.last_printed_last_id = max(self.last_printed_last_id, self.pending["last_id"])
-        self.pending = _fresh()
+        limits = self.pending["usage_limit"] if keep_limits else []
+        self.pending = {**_fresh(), "usage_limit": limits}
+
+
+def _limit_watch(w, ctx, woken, keep) -> None:
+    """SPEC-0902: the release rule of a limit-held watch. It is kept while the limit holds; its
+    bound then counts from the first poll after. Past the bound it wakes, in flight or not, when
+    the campaign is in the same state and its ledger has nothing but `wait` records since the
+    hold ended; else it is dropped."""
+    ev = w["event"]
+    cid, data = ev.get("campaign"), ev.get("data") or {}
+    if ctx.limit_hold(cid):
+        keep.append({k: v for k, v in w.items() if k not in ("since", "ended")})
+        return
+    since = w.get("since")
+    if not since:
+        ends = [p.end for p in ctx.periods
+                if p.backend == w.get("backend") and p.end <= ctx.now]
+        keep.append({**w, "since": ctx.now.isoformat(),
+                     "ended": max(ends, default=ctx.now).isoformat()})
+        return
+    if (E._age_s(since, ctx.now) or 0) <= w["bound_s"]:
+        keep.append(w)
+        return
+    if (ctx.states.get(cid) or {}).get("state") != data.get("state"):
+        return
+    ended = H._parse_ts(w.get("ended") or since)
+    for entry in store.read_ledger(ctx.cfg, cid):
+        at = H._parse_ts(entry.get("ts"))
+        if entry.get("type") != "wait" and at and ended and at > ended:
+            return
+    field = _CLOCK_FIELD[ev.get("type")]
+    woken.append({**ev, "data": {**data, field: round(_watch_age(ev, ctx.now))}})
+
+
+def _reconciled(cfg, merged) -> list[str]:
+    """SPEC-0902: the ids in `merged` whose reconcile the runner recorded at the merge."""
+    if not merged:
+        return []
+    try:
+        done = {r.get("campaign") for r in decisions.read(cfg)
+                if r.get("by") == "queue" and r.get("rule") == decisions.RECONCILE_RULE}
+    except Exception:                           # noqa: BLE001 — then the conductor reconciles
+        log.warning("decisions cannot be read for the digest", exc_info=True)
+        return []
+    return [m["campaign"] for m in merged if m.get("campaign") in done]
 
 
 # ---- counting -----------------------------------------------------------------------------

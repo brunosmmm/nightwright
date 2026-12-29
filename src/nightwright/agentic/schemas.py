@@ -196,6 +196,7 @@ RUNNER_KINDS = {"model_set_changed": ("campaign", "from", "to"),        # SPEC-0
                 "config_reloaded": ("scope", "path", "changed"),
                 "config_load_failed": ("scope", "path", "error"),
                 "reexec_deferred": ("reason", "to_sha"),
+                "decision_record_failed": ("rule", "error"),                 # SPEC-0902
                 "admission_blocked": ("tick", "ready", "slots", "occupied", "holders", "draining"),
                 "adopt": ("runs",),
                 "git_signin_failed": ("repo", "remote", "host", "access",

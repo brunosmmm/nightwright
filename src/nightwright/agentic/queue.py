@@ -5651,7 +5651,8 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             state["close"] = dict(oc.close)
             if res.followups is not None:           # after the assignment replaced the dict
                 state["close"]["followups"] = res.followups
-            _reconcile_closed(cfg, state, events, oc.next_state)
+            if _reconcile_closed(cfg, state, events, oc.next_state):
+                _record_reconcile(cfg, state)
             if oc.next_state == "MERGED":
                 AD.capture_followups(cfg, state, events)        # SPEC-0675
             _release_idea_link(cfg, state, events)      # SPEC-0292: independent of the reconcile
@@ -5740,6 +5741,14 @@ def sweep_handed_off(cfg, *, apply=False, limit=20, budget_s=60, view=None,
 
 def _sweep_write(cfg, cid: str, row: dict, pr: dict | None) -> None:
     """Apply one sweep row under the campaign lock (see `sweep_handed_off`)."""
+    clean: list = []
+    _sweep_write_locked(cfg, cid, row, pr, clean)
+    for st in clean:                        # SPEC-0902: recorded once the lock is free
+        _record_reconcile(cfg, st)
+
+
+def _sweep_write_locked(cfg, cid: str, row: dict, pr: dict | None, clean: list) -> None:
+    """`_sweep_write` under the lock; a clean reconcile's state is added to `clean`."""
     with store.item_lock(cfg, cid):
         st = store.read_state(cfg, cid)
         if st.get("state") != "HANDED_OFF":
@@ -5754,7 +5763,8 @@ def _sweep_write(cfg, cid: str, row: dict, pr: dict | None) -> None:
         if action == "merge":
             close.update(merged_sha=pr["merge_sha"], merged_at=pr["merged_at"], pr_state="MERGED")
             events: list = []
-            _reconcile_closed(cfg, st, events, "MERGED")
+            if _reconcile_closed(cfg, st, events, "MERGED"):
+                clean.append(st)
             AD.capture_followups(cfg, st, events)       # SPEC-0675
             _release_idea_link(cfg, st, events)         # SPEC-0292
             _queue_split_children(cfg, st, events)      # SPEC-0294: after the release (children link the idea)
@@ -5770,7 +5780,40 @@ def _sweep_write(cfg, cid: str, row: dict, pr: dict | None) -> None:
         store.write_state(cfg, cid, st)
 
 
-def _reconcile_closed(cfg, state: dict, events: list, outcome: str) -> None:
+def _reconcile_closed(cfg, state: dict, events: list, outcome: str) -> bool:
+    """`_reconcile_merged_spec`; True when the runner may record the reconcile as done
+    (SPEC-0902): a merged spec whose reconcile ran, added no finding above `info` and was not
+    skipped or put off. An outbound spec is left to the conductor. The caller records it with
+    `_record_reconcile`, outside the campaign lock: `DEC.record` takes the decisions lock
+    first."""
+    first = len(events)
+    _reconcile_merged_spec(cfg, state, events, outcome)
+    spec_id = state.get("spec_id") or (state.get("spec") or {}).get("id")
+    if outcome != "MERGED" or not spec_id or state.get("kind") == "split" \
+            or SP._is_outbound_spec_id(spec_id):
+        return False
+    for kind, data in events[first:]:
+        title = str(data.get("title") or "")
+        if kind == "finding" and (data.get("severity") != "info" or "skipped" in title
+                                  or "waits for" in title):
+            return False
+    return True
+
+
+def _record_reconcile(cfg, state: dict) -> None:
+    """SPEC-0902: the `conductor_digest.reconcile` record by `queue`. A failed record is
+    journalled and never changes the close."""
+    spec_id = state.get("spec_id") or (state.get("spec") or {}).get("id")
+    try:
+        DEC.record(cfg, kind="reconcile", rule=DEC.RECONCILE_RULE, by="queue",
+                   campaign=state["id"],
+                   rationale=f"the idea reconcile of {spec_id} at the merge was clean")
+    except Exception as e:                  # noqa: BLE001 — never block a finished merge
+        journal(cfg, "decision_record_failed", campaign=state.get("id"),
+                rule=DEC.RECONCILE_RULE, error=f"{type(e).__name__}: {e}")
+
+
+def _reconcile_merged_spec(cfg, state: dict, events: list, outcome: str) -> None:
     """SPEC-0257: after a merge, advance the merged spec's idea by `specs.reconcile_ideas`
     scoped to that spec. Best-effort: the merge is irreversible, so a failure is a minor
     `bookkeeping` finding and never changes the campaign state. Skipped silently without a spec
@@ -11529,6 +11572,9 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
         if started_sha:
             # SPEC-0827: a re-exec adopts the old lease; its `watched_sha` is older than this code
             lease.update_info(code_sha=started_sha, watched_sha=None)
+        # SPEC-0902: only a runner that re-execs can be `runner_behind`
+        lease.update_info(reexec=bool(code_sha), reexec_deferred=False)
+        previous_sha = _last_start_sha(cfg)               # before this run's `start` row
         restart = {}
         draining = False                                  # a code change was detected (SPEC-0229)
         detached: list = []
@@ -11567,6 +11613,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
 
         pool.runner_since = journal(cfg, "start", argv=list(argv or ["nw", "queue", "run"]),
                                     interval_s=interval, code_sha=started_sha).get("ts")
+        _confirm_new_code(cfg, sha_root, previous_sha, started_sha)     # SPEC-0902
         _publish_credentials(lease, CR.ensure(cfg, where="start"))  # SPEC-0483 / SPEC-0487
         BP.startup_check(cfg)                             # SPEC-0484: loud, never fatal
         entered = True
@@ -11640,8 +11687,12 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                 if code_sha:
                     head, changed = code_changes(watch_root, code_sha)
                     moved = changed is None or bool(changed)   # SPEC-0262: failed diff = change
+                    if lease.info.get("reexec_deferred") and not (watch and watch.user_invalid()):
+                        lease.update_info(reexec_deferred=False)          # SPEC-0902
                     if moved and watch and watch.user_invalid():
                         exec_blocked = True       # draining may go on, but never exec into it
+                        if not lease.info.get("reexec_deferred"):         # SPEC-0902
+                            lease.update_info(reexec_deferred=True)
                         # SPEC-0226: the new image would load the broken user config (crash
                         # or pure defaults); keep running on the last good one and keep
                         # `code_sha`, so the re-exec happens once the file is fixed
@@ -12816,6 +12867,43 @@ def _checkout_head(root) -> str | None:
     head = _git_out(root, "rev-parse", "HEAD")
     _CODE_MEMO[("head", str(root))] = (key, head)
     return head
+
+
+def _last_start_sha(cfg, max_bytes: int = 1 << 20) -> str | None:
+    """`code_sha` of the newest journal `start` record of any runner in the last `max_bytes`."""
+    try:
+        with open(runner_journal_path(cfg), "rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - max_bytes))
+            data = f.read()
+    except OSError:
+        return None
+    for raw in reversed(data.split(b"\n")):
+        if b'"start"' not in raw:
+            continue
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and rec.get("kind") == "start" and rec.get("code_sha"):
+            return rec["code_sha"]
+    return None
+
+
+def _confirm_new_code(cfg, root, previous: str | None, current: str | None) -> None:
+    """SPEC-0902: at a runner start, a `code_changed` record by `queue` when the agentic code
+    differs from the previous start's. A failed diff confirms nothing."""
+    if not root or not previous or not current or previous == current:
+        return
+    try:
+        if not _changed_paths(root, previous, current, ("src/nightwright/agentic",)):
+            return
+        DEC.record(cfg, kind="no_action", rule="code_changed", by="queue",
+                         rationale=f"the runner started on new agentic code: {previous} -> "
+                                   f"{current}")
+    except Exception as e:                  # noqa: BLE001 — never block a start
+        journal(cfg, "decision_record_failed", rule="code_changed",
+                error=f"{type(e).__name__}: {e}")
 
 
 def _journal_start_sha(cfg, pid, max_bytes: int = 1 << 20) -> str | None:

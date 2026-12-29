@@ -117,6 +117,26 @@ def holding_period(periods, at, backends=None) -> Period | None:
                key=lambda p: p.end, default=None)
 
 
+def limit_of(ledger: list, periods, now) -> tuple | None:
+    """SPEC-0902: `(backend, until)` while the wait in force in `ledger` has cause `usage_limit`
+    and a period of that backend holds at `now`; `until` is the period's reset time, else its
+    end."""
+    wait = in_force(ledger) or {}
+    if wait.get("cause") != "usage_limit":
+        return None
+    period = holding_period(periods, now, {wait.get("detail")})
+    return (wait["detail"], period.reset_at or period.end) if period else None
+
+
+def limit_hold(cfg, cid, now) -> tuple | None:
+    """SPEC-0902: `limit_of` for campaign `cid`. Anything that cannot be read gives None, so
+    the alert is delivered."""
+    try:
+        return limit_of(store.read_ledger(cfg, cid), load_periods(cfg), now) if cid else None
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
 def step_state(state: dict) -> str | None:
     """The state whose step is next: what a WAITING campaign resumes to, OPENING when queued."""
     name = state.get("state")

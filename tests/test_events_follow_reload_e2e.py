@@ -13,6 +13,7 @@ import pytest
 import waits
 
 from nightwright.agentic import events as E
+from nightwright.agentic import quiet as QT
 
 pytestmark = pytest.mark.integration
 
@@ -56,9 +57,9 @@ def home(checkout, tmp_path):
 
 
 class Follower:
-    def __init__(self, env, cwd, *args):
+    def __init__(self, env, cwd, *args, quiet=False):
         self.argv = [sys.executable, "-m", "nightwright", "queue", "events", "--follow", "--for",
-                     "conductor", "--poll", "0.2", "--all", *args]
+                     "conductor", "--poll", "0.2", *([] if quiet else ["--all"]), *args]
         self.proc = subprocess.Popen(self.argv, env=env, cwd=cwd, stdout=subprocess.PIPE,
                                      text=True)
         self.lines = []
@@ -146,6 +147,36 @@ def test_a_failing_preflight_exits_and_check_restart_writes_nothing(checkout, ho
         edit(checkout, "src/nightwright/agentic/events.py", "\ndef broken(:\n")
         commit(checkout)
         assert follower.got(2)["type"] == "code_changed"
+        assert follower.proc.wait(timeout=waits.WAIT_S) == 0
+    finally:
+        follower.stop()
+
+
+def test_a_quiet_follower_prints_a_reload_only_for_a_skill_change(checkout, home, tmp_path):
+    """SPEC-0902"""
+    env, cfg = home
+    follower = Follower(env, tmp_path, "--from-start", quiet=True)
+
+    def reloads():
+        return [r["action"] for r in QT.read_deliveries(cfg, "conductor")
+                if r["type"] == "code_reloaded"]
+    try:
+        assert waits.until(lambda: E.reader_holder(cfg, "conductor") is not None)
+        park(cfg)
+        assert follower.got(1)["type"] == "parked"
+        edit(checkout, "src/nightwright/agentic/events.py", "\n# changed\n")
+        commit(checkout)
+        assert waits.until(lambda: reloads() == ["hold"]), follower.lines
+        after = park(cfg)
+        assert follower.got(2)["id"] == after                  # no line for the reload
+        edit(checkout, "skills/nw-conduct/SKILL.md", "\nchanged\n")
+        commit(checkout)
+        assert follower.got(3)["type"] == "code_reloaded"
+        last = park(cfg)
+        assert follower.got(4)["id"] == last                   # the restarted one is watching
+        edit(checkout, "pyproject.toml", "\n# changed\n")
+        commit(checkout)
+        assert follower.got(5)["type"] == "code_changed"
         assert follower.proc.wait(timeout=waits.WAIT_S) == 0
     finally:
         follower.stop()

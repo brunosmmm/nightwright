@@ -563,9 +563,11 @@ def test_reexec_is_deferred_while_the_user_config_is_broken(make_env, monkeypatc
     calls = []
     monkeypatch.setattr(Q, "_EXEC", lambda exe, argv, e: calls.append(e))
     n = {"ticks": 0}
+    flags = []                                              # SPEC-0902: the lease key, per tick
 
     def on_tick(_report):
         n["ticks"] += 1
+        flags.append(L.read_lease(env.cfg).get("reexec_deferred"))
         if n["ticks"] == 1:
             env.write_raw("")                               # seen by the check of tick 2
         elif n["ticks"] == 2:
@@ -581,6 +583,8 @@ def test_reexec_is_deferred_while_the_user_config_is_broken(make_env, monkeypatc
     stop = journal[-1]
     assert stop["kind"] == "stop" and stop["reason"] == "code_changed"
     assert stop["ticks"] == 5 and len(calls) == 1           # re-exec only after the fix
+    assert flags == [False, False, True, True, True]        # set while deferred
+    assert L.read_lease(env.cfg)["reexec_deferred"] is False    # cleared once it is valid
     assert [r["kind"] for r in journal].index("config_load_failed") < \
         [r["kind"] for r in journal].index("reexec_deferred")
     monkeypatch.setenv(L.HANDOVER_ENV, calls[0][L.HANDOVER_ENV])

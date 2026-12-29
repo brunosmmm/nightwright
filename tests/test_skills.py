@@ -548,7 +548,7 @@ def test_close_guard_in_rows():
     silent = _conduct_row("runner_journal_silent")
     assert "`busy.kind`" in silent and "`open` or `close`" in silent
     assert "no SIGTERM" in silent and "unparseable `since`" in silent
-    for name in ("waiting_not_admitted", "ready_not_admitted", "code_changed"):
+    for name in ("waiting_not_admitted", "ready_not_admitted", "runner_behind"):     # SPEC-0902
         row = _conduct_row(name)
         assert "`stop` refuses inside the close guard" in row, name
         assert "never SIGTERM" not in row, name
@@ -560,7 +560,7 @@ def test_conduct_skill_has_no_nohup_recipe():
     assert "nohup" not in conduct
     assert "nw queue run --detach" in conduct and "nw queue stop" in conduct
     for name in ("runner_dead", "ready_not_admitted", "waiting_not_admitted",
-                 "runner_journal_silent", "code_changed"):     # SPEC-0300: the re-exec check
+                 "runner_journal_silent", "runner_behind"):     # SPEC-0902
         assert "nw queue run --detach" in _conduct_row(name), name
 
 
@@ -675,7 +675,9 @@ def test_conduct_skill_park_rows_look_up_run_failed():
     for name in ("run_failed", "parked` `loop_exhausted"):
         row = _conduct_row(name)
         assert "--type run_failed" in row, name
-    assert "runner-log" in _conduct_row("code_changed")
+    # SPEC-0902: the runner records its own restart; only `runner_behind` reads its log
+    assert "runner-log" not in _conduct_row("code_changed")
+    assert "runner-log" in _conduct_row("runner_behind")
     assert "runner-log" not in _conduct_row("merged")
 
 

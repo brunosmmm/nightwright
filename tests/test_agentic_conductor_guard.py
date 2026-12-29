@@ -197,3 +197,20 @@ def test_doctor_does_not_warn_for_hand_started_conductor(tmp_path):
     CC.record_session(cfg, "conductor", {}, source="follower", session_id="hand")
     CC.record_session(cfg, "conductor", {}, source="manual", session_id="hand2")
     assert D.check_conductor(cfg)["status"] == "ok"
+
+
+def test_conduct_table_leaves_the_routine_steps_to_the_runner():
+    """SPEC-0902"""
+    text = (ROOT / "skills" / "nw-conduct" / "SKILL.md").read_text(encoding="utf-8")
+    rows = {ln.split("|")[1].strip(): ln for ln in text.splitlines() if ln.startswith("| `")}
+    behind = rows["`runner_behind`"]
+    for part in ("runner-log --tail 3", "deferred or refused", "do **not** stop", "escalate",
+                 "nw queue stop --yes", "nw queue run --detach"):
+        assert part in behind, part
+    digest = rows["`conductor_digest`"]
+    assert "only when some id in `merged` is not in `reconciled`" in digest
+    assert "`usage_limit` entries" in digest and "need no action and no report" in digest
+    assert ".nw/project.yaml" in digest and "runner-log" in digest
+    for name in ("`code_changed`", "`code_reloaded`"):
+        assert "runner-log" not in rows[name] and "re-exec" not in rows[name], name
+    assert "re-arm the Monitor" in rows["`code_changed`"]
