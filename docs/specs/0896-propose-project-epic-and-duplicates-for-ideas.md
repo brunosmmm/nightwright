@@ -2,9 +2,10 @@
 id: SPEC-0896
 title: "Propose project, epic and duplicates for ideas that lack them"
 short_title: "Propose project, epic and duplicates"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 parent: SPEC-0651
 source_idea: IDEA-2243
