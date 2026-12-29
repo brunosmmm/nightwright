@@ -1,0 +1,228 @@
+---
+id: SPEC-0966
+title: "Pipeline A3: the queue runs a project's declared reviewers"
+short_title: Queue runs project reviewers
+status: proposed
+owner: user
+created: 2026-12-29
+kind: feature
+parent: SPEC-0348
+source_idea: IDEA-717
+milestone: "M9: agentic workflow"
+tags: [agentic, queue, personas]
+depends_on: [SPEC-0908, SPEC-0394]
+---
+
+## Context
+
+A project can declare reviewers (SPEC-0371, SPEC-0394) and list them in a `.nw/profiles/`
+profile (SPEC-0908), but the queue leaves them out: `profiles.reviewers_of` returns only the
+builtin ones. A trial showed that a board reviewer finds known faults (IDEA-2303), and the human
+decided on 2026-12-29 (ESC-0163, boardwright) to change nightwright for it.
+
+What exists and is reused: `_prepare_reviews` loops over `step.personas`;
+`personas.build_request` resolves a declared persona from the main checkout and forces it
+read-only; `persona_defs.reviewer_names` lists the reviewers of a repo; the dashboard flow view
+already accepts extra reviewer names.
+
+What still assumes the builtin list:
+
+- `profiles.persona_settings` raises for a declared reviewer without a `personas.<name>` entry,
+  so cost cap checks and cost projections would fail.
+- Fixed name sets in `queue.py`, `sessions.py`, `divergence.py`, `cost_policy.py`,
+  `campaign_export.py`, `collator.py`, `runfacts.py`, `flow.py` and `cli_queue.py`.
+- Name-suffix tests (`_reviewer`) in `timeline.is_reviewer` and `tui/campaign_overview.py`; a
+  declared name need not end that way.
+- Some profile resolutions pass no project root, so they cannot see a project's profile.
+
+## Goals / Non-goals
+
+**Goals**
+- G1. The queue runs the declared reviewers a campaign's profile lists, next to or in place of
+  builtin ones, with any builtin left out (for example the test reviewer).
+- G2. A required declared reviewer's findings count exactly as a builtin reviewer's: score,
+  must-fix, triage, follow-ups, collation, cost, waits, timeline and dashboard.
+- G3. `required: false` and `when` (SPEC-0394) take effect.
+- G4. A broken declaration parks the campaign `config_invalid`.
+- G5. Projects without declared reviewers behave as before.
+
+**Non-goals**
+- Pipeline definitions and selection (B1 to B4).
+- Writable reviewers, spec-phase reviewers, new roles or output schemas.
+- Declared reviewers from the user config dir: still refused in profiles (SPEC-0908).
+- Letting a reviewer run commands or read the campaign folder. An analysis a reviewer needs runs
+  as a gate, and its result reaches the reviewer in the review context, as today.
+- Accepting declared names in the `nw campaign` persona-argument commands.
+
+## Decision
+
+The queue takes its review set from the profile's `reviewers:` list, declared names included.
+Membership ("is this persona a reviewer?") is the builtin reviewers plus the names the campaign
+recorded when it built its review sets, so readers need no project files and history survives a
+removed declaration.
+
+The epic SPEC-0348 ordered A3 after B2 only because both edit `queue.py`. B2 is not planned now,
+so **this spec replaces that ordering**: A3 waits only for A2b (SPEC-0908), and a later B2
+rebases onto A3.
+
+```nw-picture
+part: Queue
+picture: none
+```
+
+## Design
+
+### Settings of a declared reviewer
+
+`profiles._resolve` adds, only when the profile lists a declared reviewer, the key
+`declared_reviewers: {name: {settings, required, when}}`, with `settings` from
+`personas.declared_settings`. `profiles.persona_settings` reads it first, so the cost cap,
+cost reservations, model lookups and projections get complete settings. Nothing is added under
+`personas`, so SPEC-0394's layering is unchanged.
+
+Every resolution of a campaign's profile passes the campaign's `repo.root` as `project_root`
+(today missing at least in `history.py`, `escalations.py` and some `queue.py` callers). The
+root is the main checkout.
+
+### Review set
+
+A new module `agentic/review_set.py` owns the set and the membership; add it
+to the `owns` list of `docs/specs/map/queue.yaml`.
+
+`ensure(cfg, state, profile)` does nothing unless the profile has `declared_reviewers`. The tick
+calls it for a campaign in REVIEWING before planning or adopting, when `state.review_set` is
+missing, is of another loop, or was built from another `reviewers` list. It writes
+
+- `state.review_set = {loop, listed, personas, left_out, note}`,
+- `state.reviewer_names`: every declared reviewer ever selected (accumulated),
+- a ledger event `review.set {loop, personas, left_out, advisory, note}`.
+
+Selection, in the profile's order: a builtin is always in; a declared reviewer without `when` is
+in; with `when.paths` it is in if a file of `gitops.changed_files(root, base, head=branch)`
+matches (the matcher of a gate's `paths`); with `when.labels` if a label is among the `tags` of
+the campaign's spec; with both, both must match. If `changed_files` fails, a `when.paths`
+reviewer is selected (its `labels` still apply) and `note` says why. An empty set becomes
+`conformance_reviewer`. A set is kept on re-entry in the same loop, so stored verdicts still
+match it.
+
+`profiles.reviewers_of(profile, state=None)` returns the current loop's `personas` when `state`
+has a matching set, else the whole listed set. Every caller that has a campaign passes `state`
+(planning, pending and valid verdicts, cost checks, retries, adoption, chips, waits,
+escalations, the TUI and dashboard rows).
+
+`review_set.names(state_or_events)` returns the builtin reviewers plus `state.reviewer_names`
+(or the names in `review.set` events). It replaces the fixed sets and suffix tests listed in
+Context, including:
+
+- the previous-run evidence of a review (`queue.py`, the `REVIEWER_PERSONAS` branch), so a
+  declared reviewer sees the same earlier runs as a builtin;
+- lean reviewer sessions (`sessions.py`);
+- divergence counting, review cost history, campaign export, timeline and flow grouping,
+  chips of a campaign whose profile cannot be read, and the reserves line of `cli_queue.py`.
+
+`_adopt_request` takes a declared persona's schema through `get_persona` with the root.
+
+### Advisory reviewers (`required: false`)
+
+The review waits for every run of the set, advisory ones included, and a restart adopts open
+advisory runs like required ones. In `triage_reviews`, an advisory reviewer's verdict never
+makes the outcome `fix`: no synthetic findings, its `ac_assessment` is ignored, its `fix_brief`
+is left out of the brief, and a finding reported only by advisory reviewers is not scored and
+not blocking; it is listed under `advisory` with its severity and follows the follow-up rules.
+Such findings do not count for divergence. One exception, keeping SPEC-0597: a security
+`major` / `must_fix` blocks whoever reports it. An advisory reviewer that returns no usable
+verdict after its retries is left out of that review with a ledger `note`; it does not park.
+
+### Broken declaration
+
+A broken or removed declaration already fails profile resolution and parks `config_invalid`
+with `profile: <message>`, then resumes once it resolves (SPEC-0908). In addition, if preparing
+a declared reviewer's run fails because its definition or template cannot be loaded,
+`build_request` raises a `ValueError` subclass whose message starts `profile: reviewer
+'<name>'`; `_prepare_reviews` marks it a config error for one or several reviewers, so the
+campaign parks `config_invalid` instead of using up review retries.
+
+### Cleanup of SPEC-0908's filter
+
+Remove the `not_run` field of `check_all` and the "declared reviewers not run yet" line of
+`nw profiles check`. Update *Declared personas* in `docs/product/loop/persona-runs.md`: the
+queue runs listed reviewers, and what `required` and `when` do.
+
+## Alternatives considered
+
+- **Look up the registry wherever a name is tested** — readers of old ledgers would depend on
+  the project's current files, and a removed reviewer's runs would vanish from cost and
+  timeline.
+- **Compute `when` inside `reviewers_of`** — it would put git calls into pure planning and view
+  code, and the set could change between a run and its verdict.
+- **Copy settings into `personas.<name>`** — ruled out in SPEC-0394.
+
+## Acceptance criteria
+
+- [ ] AC1. With a profile listing `conformance_reviewer` and a declared `board_reviewer` (no
+      test reviewer, no `personas.board_reviewer` entry), a campaign runs exactly those two,
+      the board reviewer read-only from the main checkout's definition, and reaches MERGED.
+- [ ] AC2. A `must_fix`, a `major` under the pass score and a `minor` from the board reviewer
+      give the same outcome, score, blocking list, implementer brief and follow-ups as the same
+      findings from `test_reviewer`.
+- [ ] AC3. Cost cap checks count the board reviewer's `max_budget_usd`; its run cost appears
+      in the campaign's review cost, cost history and campaign export.
+- [ ] AC4. The review triager, the collator, divergence counting and lean reviewer sessions
+      treat the board reviewer as they treat a builtin reviewer.
+- [ ] AC5. A restart with an open board reviewer run adopts it; no second run starts.
+- [ ] AC6. Watch chips, waits, timeline, flow and TUI rows show the board reviewer as a
+      reviewer, also for a declared name not ending in `_reviewer`, and still after its
+      declaration is removed.
+- [ ] AC7. `when.paths` and `when.labels` select as designed, both together as AND; a failing
+      `changed_files` selects the `when.paths` reviewer and notes it; an empty set runs
+      `conformance_reviewer`; each review of such a profile writes `review.set`.
+- [ ] AC8. A `required: false` reviewer's `must_fix` (not security) and `fix` verdict do not
+      cause a fix loop and are listed as advisory; its security `major` does; two unusable
+      verdicts from it do not park.
+- [ ] AC9. Breaking the declaration between runs parks `config_invalid` with a `profile:`
+      detail and starts no run; restoring it resumes. A load failure while preparing the run
+      does the same and counts no review retry.
+- [ ] AC10. A campaign whose profile lists no declared reviewer writes no `review_set`,
+      `reviewer_names` or `review.set`, and runs, triages and shows as before.
+- [ ] AC11. `nw profiles check` no longer says declared reviewers are not run.
+
+## Test plan
+
+- **Automated tests:**
+  - `tests/test_agentic_review_set.py` (new, `pytestmark = pytest.mark.fast`): selection and
+    reuse of a set (AC7), `reviewers_of` with and without a set, `persona_settings` for a
+    declared reviewer (AC3), advisory triage and the security exception (AC8), equality of
+    triage results between `board_reviewer` and `test_reviewer` (AC2), `names` from state and
+    from events including a name not ending in `_reviewer` (AC6).
+  - `tests/test_agentic_declared_reviewers_queue_integration.py` (new,
+    `pytestmark = pytest.mark.integration`): fake-runner campaigns in a temp repo for AC1 to
+    AC5, AC7 to AC10, asserting state, ledger, run requests and queue rows; AC6 on the chip,
+    waits, timeline, flow and TUI-row functions over the resulting ledger.
+  - `tests/test_agentic_declared_reviewers_integration.py` (changed): drop the assertions that
+    the queue leaves declared reviewers out; assert AC11.
+  - `python3 tools/test_tiers.py --check` exits 0.
+- **Regression guard:** `tests/test_agentic_reviewers.py` and
+  `tests/test_agentic_review_triage.py` pass without edits (AC10); the project's gates pass.
+- **Manual verification:** none.
+
+## Rollout / migration
+
+No data move. Campaigns and ledgers without `review_set` read as builtin-only. A project that
+already lists a declared reviewer (inert since SPEC-0908) starts running it at its next review
+after the runner loads this code.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; the named tests pass; the queue's gates pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+_None._
