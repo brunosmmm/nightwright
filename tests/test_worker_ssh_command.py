@@ -47,6 +47,7 @@ def execs(monkeypatch, own):
     ("nw worker config-set set executor local", ["config-set", "set", "executor", "local"]),
     ("nw worker config-set set executor slurm", ["config-set", "set", "executor", "slurm"]),
     ("nw worker idle-off", ["idle-off"]),                   # SPEC-0963
+    ("nw worker idle-on", ["idle-on"]),                     # SPEC-0972
 ])
 def test_allowed_commands_are_execd(execs, own, cmd, argv):
     W.ssh_command({"SSH_ORIGINAL_COMMAND": cmd})
@@ -74,6 +75,9 @@ def test_allowed_commands_are_execd(execs, own, cmd, argv):
     "nw worker config-set",
     "nw worker idle-off x",                                 # SPEC-0963
     "nw worker idle-off; id",
+    "nw worker idle-on x",                                  # SPEC-0972
+    "nw worker idle-on --force",
+    "nw worker idle-on; id",
     "nw worker config-set set executor SLURM",
     "nw worker config-set set executor local; id",
     "nw worker config-set set executor slurm extra",

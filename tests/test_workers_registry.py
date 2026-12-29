@@ -593,3 +593,52 @@ def test_the_restart_warning_names_enable_linger(cfg, tmp_path, restart, user, n
     (got,) = [x for x in res["warnings"] if "not sampled until its next job" in x]
     assert "if the worker user does not linger" in got
     assert f"`loginctl enable-linger {named}`" in got
+
+
+# ---- SPEC-0972: the restart warnings, and asking a worker to start its sampler -----------------
+
+def restart_warnings(cfg, tmp_path, restart, features) -> list:
+    info = {"protocol": "nw.job.v1", "git": "git version 2", "features": features,
+            "idle_restart": restart, "user": "bob"}
+    ssh = _script(tmp_path, "ssh", f"echo '{json.dumps(info)}'")
+    _seed(cfg, _w("box", ssh_argv=[ssh]))
+    res = WK.check(cfg, WK.load(cfg)[0])
+    assert res["ok"]
+    return [x for x in res["warnings"] if "enable-linger" in x]
+
+
+_LINGER = ("; if the worker user does not linger, `loginctl enable-linger bob` on the worker "
+           "lets a user unit start the sampler")
+_MISSED = "the last restart did not run the crontab line, so a cron daemon may be missing"
+
+
+@pytest.mark.parametrize("restart,why", [("no_crontab", "no_crontab"), ("refused", "refused"),
+                                         ("cron_missed", _MISSED)])
+def test_the_restart_warning_names_the_runners_15_minutes(cfg, tmp_path, restart, why):
+    (got,) = restart_warnings(cfg, tmp_path, restart, ["async", "idle-on"])
+    assert got.endswith(
+        f"nothing on the box starts sampling after a restart ({why}); the runner starts it "
+        f"within 15 minutes while it runs{_LINGER}")
+
+
+@pytest.mark.parametrize("restart,why", [("no_crontab", "no_crontab"), ("refused", "refused"),
+                                         ("cron_missed", _MISSED)])
+def test_without_idle_on_the_restart_warning_reads_as_before(cfg, tmp_path, restart, why):
+    (got,) = restart_warnings(cfg, tmp_path, restart, ["async"])
+    assert got.endswith(f"after a restart the box is not sampled until its next job ({why})"
+                        f"{_LINGER}")
+    assert "15 minutes" not in got
+
+
+def test_idle_on_runs_the_workers_command_over_its_ssh(cfg, tmp_path):
+    seen = tmp_path / "seen"
+    ssh = _script(tmp_path, "ssh", f'echo "$@" > {seen}')
+    assert WK.idle_on(cfg, _w("box", ssh_argv=[ssh], nw="/opt/nw")) is None
+    assert seen.read_text() == "me@box /opt/nw worker idle-on\n"
+
+
+def test_idle_on_is_given_up_after_its_timeout(cfg, tmp_path, monkeypatch):
+    assert WK.IDLE_ON_TIMEOUT_S == 30.0
+    monkeypatch.setattr(WK, "IDLE_ON_TIMEOUT_S", 0.5)
+    ssh = _script(tmp_path, "ssh", "exec sleep 30")
+    assert WK.idle_on(cfg, _w("box", ssh_argv=[ssh])) == "ssh timed out after 0.5s"

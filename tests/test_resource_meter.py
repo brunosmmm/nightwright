@@ -2301,3 +2301,212 @@ def test_a_node_rows_cost_includes_the_sinfo_childs_cpu_time(cfg, sinfo, monkeyp
     monkeypatch.setattr(ES, "_run", run)
     ((row,),) = ask(cfg, 600)
     assert 3000 <= row["cost_ms"] < 3500
+
+
+# ---- SPEC-0972: idle-on, and whether the restart line ran ----------------------------------------
+
+def lock_state(cfg) -> tuple:
+    path = WS.lock_path(cfg, WS.host_name())
+    return path.stat().st_mtime_ns, path.read_bytes()
+
+
+def idle_on_command(cfg, monkeypatch) -> None:
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    got = CliRunner().invoke(cli, ["worker", "idle-on"])
+    assert got.exit_code == 0, got.output
+
+
+def test_idle_on_starts_one_sampler_beside_a_lock_file_nobody_holds(cfg, spawned, crontab,
+                                                                    monkeypatch):
+    sampler_lock(cfg, age=dt.timedelta(days=2))
+    before = lock_state(cfg)
+    idle_on_command(cfg, monkeypatch)
+    assert spawned == [1] and lock_state(cfg) == before
+    assert crontab.calls() == [] and not MH.read(cfg, MH.named_path(cfg, WS.host_name()))
+
+
+def test_idle_on_starts_none_beside_a_running_sampler(cfg, spawned, held_lock, monkeypatch):
+    before = lock_state(cfg)
+    idle_on_command(cfg, monkeypatch)
+    assert spawned == [] and lock_state(cfg) == before
+
+
+def test_idle_on_without_a_lock_file_starts_nothing_and_creates_none(cfg, spawned, monkeypatch):
+    idle_on_command(cfg, monkeypatch)
+    assert spawned == [] and not WS.lock_path(cfg, WS.host_name()).exists()
+
+
+def test_idle_on_does_nothing_with_the_sampler_off(cfg, spawned, monkeypatch):
+    sampler_lock(cfg)
+    before = lock_state(cfg)
+    monkeypatch.setenv(WS.OFF_ENV, "0")
+    idle_on_command(cfg, monkeypatch)
+    assert spawned == [] and lock_state(cfg) == before
+
+
+def test_idle_on_exits_0_when_the_sampler_cannot_be_started(cfg, spawned, monkeypatch):
+    sampler_lock(cfg)
+
+    def fails(cfg):
+        raise OSError("no processes")
+    monkeypatch.setattr(WS, "_spawn", fails)
+    idle_on_command(cfg, monkeypatch)
+
+
+@pytest.fixture
+def bootproc(tmp_path, monkeypatch):
+    """A `/proc` of the test's own: `bootproc(boot, uptime)` is what it reads now; None: no file."""
+    root = tmp_path / "boxproc"
+    (root / "sys" / "kernel" / "random").mkdir(parents=True)
+    monkeypatch.setenv(WS.PROC_ENV, str(root))
+
+    def now(boot="boot-a", uptime=1000.0):
+        for path, text in ((root / "sys" / "kernel" / "random" / "boot_id", boot),
+                           (root / "uptime", None if uptime is None else f"{uptime} 1.0")):
+            if text is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_text(f"{text}\n")
+    now()
+    return now
+
+
+def booted(cfg) -> dict | None:
+    path = WS.boot_path(cfg, WS.host_name())
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def start_line(cfg, monkeypatch) -> None:
+    """What the crontab line runs."""
+    monkeypatch.setattr("nightwright.config.load_config", lambda: cfg)
+    assert WS.main(["--start"]) == 0
+
+
+def test_the_boot_file_follows_the_restart_line(cfg, spawned, crontab, bootproc, monkeypatch):
+    path = WS.boot_path(cfg, WS.host_name())
+    assert path == S.agentic_dir(cfg) / f"machine-boot-{WS.host_name()}"
+    WS.ensure_idle(cfg, 2)                                  # the first write
+    assert booted(cfg) == {"line": "boot-a", "ran": None}
+    bootproc("boot-b")
+    WS.ensure_idle(cfg, 2)                                  # the line is there already
+    assert booted(cfg) == {"line": "boot-a", "ran": None}
+    start_line(cfg, monkeypatch)
+    assert booted(cfg) == {"line": "boot-a", "ran": "boot-b"}
+    bootproc("boot-c")
+    crontab.put(b"MAILTO=x\n")                             # the user took the line out
+    WS.ensure_idle(cfg, 2)
+    assert booted(cfg) == {"line": "boot-c", "ran": None}
+    assert WS.idle_off(cfg) and booted(cfg) is None
+
+
+def test_a_line_that_was_there_without_a_boot_file_is_given_this_boot(cfg, spawned, crontab, bootproc):
+    WS.ensure_idle(cfg, 2)
+    WS.boot_path(cfg, WS.host_name()).unlink()              # a line an older nw wrote
+    bootproc("boot-b")
+    WS.ensure_idle(cfg, 2)
+    assert booted(cfg) == {"line": "boot-b"} and crontab.writes() == 1
+
+
+def test_a_refused_line_or_an_unreadable_boot_id_leaves_no_boot_file(cfg, spawned, crontab, bootproc):
+    crontab.mode("exit 1")
+    WS.ensure_idle(cfg, 2)
+    assert booted(cfg) is None
+    (crontab.dir / "mode").unlink()
+    bootproc(boot=None)
+    WS.ensure_idle(cfg, 2)
+    assert restart_outcome(cfg) == "cron" and booted(cfg) is None
+
+
+def test_a_line_that_could_not_be_taken_out_keeps_its_boot_file(cfg, spawned, crontab, bootproc):
+    WS.ensure_idle(cfg, 2)
+    crontab.mode("exit 1")
+    assert not WS.idle_off(cfg)
+    assert booted(cfg) == {"line": "boot-a", "ran": None}
+
+
+def test_start_without_a_restart_line_of_nws_records_nothing(cfg, spawned, bootproc, monkeypatch):
+    start_line(cfg, monkeypatch)
+    assert booted(cfg) is None and not WS.restart_path(cfg, WS.host_name()).exists()
+
+
+@pytest.mark.parametrize("boot,uptime,ran,said", [
+    ("boot-b", 1000.0, False, "cron_missed"),
+    ("boot-b", 300.0, False, "cron_missed"),
+    ("boot-b", 299.9, False, "cron"),               # cron may not have run it yet
+    ("boot-b", 1000.0, True, "cron"),               # it ran in this boot
+    ("boot-a", 1000.0, False, "cron"),              # written in this boot
+    (None, 1000.0, False, "cron"),                  # nothing is judged
+    ("boot-b", None, False, "cron"),
+    ("boot-b", "soon", False, "cron"),
+], ids=["missed", "at-300s", "early", "ran", "written", "no-boot-id", "no-uptime", "bad-uptime"])
+def test_idle_restart_says_when_the_last_restart_did_not_run_the_line(
+        cfg, spawned, crontab, bootproc, monkeypatch, boot, uptime, ran, said):
+    WS.ensure_idle(cfg, 2)
+    bootproc("boot-b")
+    if ran:
+        start_line(cfg, monkeypatch)
+    bootproc(boot, uptime)
+    before = booted(cfg), restart_outcome(cfg), crontab.calls()
+
+    def forbidden(*a, **kw):
+        raise AssertionError("not allowed")
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    assert WS.idle_restart(cfg) == said
+    assert (booted(cfg), restart_outcome(cfg), crontab.calls()) == before
+
+
+@pytest.mark.parametrize("text", [None, "", "torn", "[1]", "{}"],
+                         ids=["missing", "empty", "torn", "list", "no-line"])
+def test_a_boot_file_that_cannot_be_read_judges_nothing(cfg, spawned, crontab, bootproc, text):
+    WS.ensure_idle(cfg, 2)
+    path = WS.boot_path(cfg, WS.host_name())
+    path.unlink()
+    if text is not None:
+        path.write_text(text)
+    bootproc("boot-b")
+    assert WS.idle_restart(cfg) == "cron"
+
+
+def test_a_missed_line_with_a_boot_unit_is_unit(cfg, spawned, crontab, bootproc, linger, monkeypatch):
+    WS.ensure_idle(cfg, 2)
+    bootproc("boot-b")
+    assert WS.idle_restart(cfg) == "unit"
+    (linger / LM.user_name()).unlink()
+    assert WS.idle_restart(cfg) == "cron_missed"
+    with monkeypatch.context() as m:
+        m.setenv(WS.CRONTAB_ENV, "")                        # no `crontab` any more
+        assert WS.idle_restart(cfg) == "no_crontab"
+
+
+def test_a_boot_file_that_cannot_be_written_fails_neither_the_job_nor_the_start(
+        cfg, spawned, crontab, bootproc, monkeypatch):
+    path = WS.boot_path(cfg, WS.host_name())
+    path.mkdir(parents=True)
+    WS.ensure_idle(cfg, 2)
+    assert restart_outcome(cfg) == "cron" and spawned == [1]
+    start_line(cfg, monkeypatch)
+    assert spawned == [1, 1] and WS.idle_restart(cfg) == "cron"
+
+
+def test_start_records_its_boot_only_under_the_hosts_lock(cfg, spawned, crontab, bootproc,
+                                                          monkeypatch):
+    WS.ensure_idle(cfg, 2)
+    bootproc("boot-b")
+    monkeypatch.setattr("nightwright.config.load_config", lambda: cfg)
+    thread = threading.Thread(target=WS.main, args=(["--start"],))
+    with open(WS.restart_path(cfg, WS.host_name())) as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        thread.start()
+        thread.join(0.3)
+        assert thread.is_alive() and booted(cfg)["ran"] is None
+    thread.join(30)
+    assert booted(cfg) == {"line": "boot-a", "ran": "boot-b"}
+
+
+def test_the_boot_is_read_from_proc_unless_a_directory_is_named(monkeypatch):
+    real = Path("/proc/sys/kernel/random/boot_id")
+    if not real.exists():
+        pytest.skip("no /proc")
+    monkeypatch.delenv(WS.PROC_ENV, raising=False)
+    assert WS._boot_id() == real.read_text().strip() and WS._uptime_s() > 0

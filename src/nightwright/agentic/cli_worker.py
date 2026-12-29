@@ -334,12 +334,21 @@ def worker_idle_off(cfg):
                                    "the sampler's lock file could not be changed")
 
 
+@worker_group.command("idle-on")
+@click.pass_obj
+def worker_idle_on(cfg):
+    """SPEC-0972: start the idle sampler of this host when a job left its lock file and none
+    runs; else nothing. The runner asks for this, so a restarted box is sampled without a job."""
+    from . import worker_samples as WS
+    WS.idle_on(cfg)
+
+
 @worker_group.command("ssh-command")
 def worker_ssh_command():
     """The SSH forced command: exec `nw worker
     <info|have|gc|submit|attach|poll|cancel|jobs|claude-check|cursor-check|update|
-    slurm-check|slurm-jobs|slurm-ctl|config-set|idle-off>` from SSH_ORIGINAL_COMMAND, refuse
-    anything else (exit 2).
+    slurm-check|slurm-jobs|slurm-ctl|config-set|idle-off|idle-on>` from SSH_ORIGINAL_COMMAND,
+    refuse anything else (exit 2).
 
     Allowed `config-set` shapes: `config-set get`, `config-set get executor`,
     `config-set set executor local`, `config-set set executor slurm`."""

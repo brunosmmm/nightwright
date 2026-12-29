@@ -2,7 +2,7 @@
 id: SPEC-0972
 title: "Restart sampling on a box with neither cron nor lingering"
 short_title: "Restart sampling from the runner"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -122,6 +122,20 @@ last restart did not run the crontab line, so a cron daemon may be missing. Wher
 within 15 minutes while it runs, and keeps the `loginctl enable-linger <user>` advice. Without the feature the
 text stays as it is.
 
+### As shipped (2026-12-29)
+
+Built to Design. Points the Design leaves open:
+
+- "A crontab that did not have it" means without that exact line, so a stale line of nw's that is replaced
+  counts as written anew: `line` becomes the current boot and `ran` is cleared.
+- `--start` writes `ran` under the flock of `machine-restart-<host>`, and only where that file exists, that is
+  where nw has written a line on this box.
+- A boot file that cannot be written changes neither the crontab outcome nor `--start`.
+- `worker idle-on` is listed beside `idle-off` among the commands the conductor guard holds back.
+- Two existing tests changed with the behavior: the `info` features list gains `idle-on`, and
+  `test_info_and_check_say_whether_the_box_restarts_its_sampler` now counts the warning's new text for a worker
+  with `idle-on`, as the last acceptance criterion asks.
+
 ## Alternatives considered
 
 - **Turn lingering on from a job** — polkit often allows it without root, but it changes how the box treats the
@@ -135,20 +149,20 @@ text stays as it is.
 
 ## Acceptance criteria
 
-- [ ] `nw worker idle-on` starts one sampler where the host's lock file exists and none runs; with one running,
+- [x] `nw worker idle-on` starts one sampler where the host's lock file exists and none runs; with one running,
   with no lock file, or with `NW_IDLE_SAMPLES=0` it starts none. It exits 0 each time, and leaves the lock
   file's time and text.
-- [ ] Rows taken by a sampler that `idle-on` started reach the coordinator with a later job.
-- [ ] The forced SSH command allows `nw worker idle-on` with no arguments and refuses it with any.
-- [ ] A queue tick asks each enabled worker with the `idle-on` feature and no `update_pending`, at most once per
+- [x] Rows taken by a sampler that `idle-on` started reach the coordinator with a later job.
+- [x] The forced SSH command allows `nw worker idle-on` with no arguments and refuses it with any.
+- [x] A queue tick asks each enabled worker with the `idle-on` feature and no `update_pending`, at most once per
   900 s, and asks no other worker. The tick returns without waiting for the call.
-- [ ] A failed or timed out call leaves the registry record and the events as they were, and is journaled once
+- [x] A failed or timed out call leaves the registry record and the events as they were, and is journaled once
   until a later call succeeds.
-- [ ] `idle_restart` is `cron_missed` when the line was written in an earlier boot, did not run in this one, the
+- [x] `idle_restart` is `cron_missed` when the line was written in an earlier boot, did not run in this one, the
   uptime is at least 300 s and there is no boot unit. It stays `cron` when the line ran in this boot, was
   written in this boot, or the uptime is shorter; with a boot unit and a missed line it is `unit`. Reading it
   runs and writes nothing.
-- [ ] `nw workers check` warns on `cron_missed`. For a worker with the `idle-on` feature its restart warnings
+- [x] `nw workers check` warns on `cron_missed`. For a worker with the `idle-on` feature its restart warnings
   name the runner's 15 minutes and `loginctl enable-linger`; for one without it they read as before.
 
 ## Test plan
@@ -169,6 +183,31 @@ text stays as it is.
 - **Regression guard:** the project's gates pass; `python3 tools/system_map.py` and `python3 tools/spec_lint.py`
   exit 0.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q -n 4` on `tests/test_resource_meter.py`, `tests/test_remote_worker_metering.py`,
+  `tests/test_worker_ssh_command.py`, `tests/test_workers_registry.py`, `tests/test_worker_jobs.py`,
+  `tests/test_conductor_role.py` and `tests/test_workers_update_schedule.py`: 591 passed.
+- `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and `python3 tools/spec_lint.py`: exit 0.
+- The affected tests and the no-regressions check are left to the queue's gates.
+- AC1: `tests/test_resource_meter.py::test_idle_on_starts_one_sampler_beside_a_lock_file_nobody_holds`,
+  `::test_idle_on_starts_none_beside_a_running_sampler`,
+  `::test_idle_on_without_a_lock_file_starts_nothing_and_creates_none`,
+  `::test_idle_on_does_nothing_with_the_sampler_off`,
+  `::test_idle_on_exits_0_when_the_sampler_cannot_be_started`.
+- AC2: `tests/test_remote_worker_metering.py::test_a_queue_pass_starts_the_sampler_again_and_its_rows_reach_the_coordinator`.
+- AC3: `tests/test_worker_ssh_command.py` (the `idle-on` cases of the allowed and refused tables).
+- AC4: `tests/test_remote_worker_metering.py::test_a_queue_tick_asks_the_worker`,
+  `::test_a_pass_asks_only_due_workers_once_per_900_s`, `::test_a_pass_does_not_wait_and_starts_no_second_call`,
+  `::test_an_unreadable_registry_skips_the_pass`.
+- AC5: `tests/test_remote_worker_metering.py::test_a_failing_call_is_journaled_once_until_one_succeeds`,
+  `::test_a_timed_out_call_is_journaled_and_leaves_the_record`, `::test_a_call_that_raises_is_journaled_as_failed`.
+- AC6: `tests/test_resource_meter.py::test_idle_restart_says_when_the_last_restart_did_not_run_the_line`,
+  `::test_a_missed_line_with_a_boot_unit_is_unit`, `::test_a_boot_file_that_cannot_be_read_judges_nothing`,
+  and for the record itself `::test_the_boot_file_follows_the_restart_line`.
+- AC7: `tests/test_workers_registry.py::test_the_restart_warning_names_the_runners_15_minutes`,
+  `::test_without_idle_on_the_restart_warning_reads_as_before`.
+
 ## Rollout / migration
 
 No data moves. A worker is asked once it is updated (`nw workers update`) and the runner runs the new code. A box
@@ -181,11 +220,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

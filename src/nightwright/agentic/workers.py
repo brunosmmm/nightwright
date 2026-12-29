@@ -33,6 +33,8 @@ MODES = ("ssh",)                                # how the coordinator reaches it
 CHECK_TIMEOUT_S = 30.0
 GC_TIMEOUT_S = 600.0                            # `nw workers gc` (SPEC-0833)
 IDLE_OFF_TIMEOUT_S = 30.0       # SPEC-0963: two `crontab` calls of 10 s at most
+IDLE_ON_TIMEOUT_S = 30.0        # SPEC-0972
+IDLE_ON_EVERY_S = 900           # SPEC-0972: how often the runner asks a worker
 LOCAL = None                                    # the local pool's name in `gate_pools`/`acquire`
 
 
@@ -926,10 +928,15 @@ def _check(cfg, w: dict, out: dict) -> bool:
                if metering == "no_linger" else "")
         out["warnings"].append(f"gates and persona runs there are not measured ({metering}){fix}")
     restart = info.get("idle_restart")  # SPEC-0963: an older worker says nothing
-    if restart in ("no_crontab", "refused"):
+    if restart in ("no_crontab", "refused", "cron_missed"):
+        why = ("the last restart did not run the crontab line, so a cron daemon may be missing"
+               if restart == "cron_missed" else restart)        # SPEC-0972
+        what = (f"nothing on the box starts sampling after a restart ({why}); the runner starts "
+                f"it within {IDLE_ON_EVERY_S // 60} minutes while it runs"
+                if isinstance(feats, list) and "idle-on" in feats else
+                f"after a restart the box is not sampled until its next job ({why})")
         out["warnings"].append(     # SPEC-0969: a lingering user gets a boot unit instead
-            f"after a restart the box is not sampled until its next job ({restart}); if the "
-            f"worker user does not linger, `loginctl enable-linger "
+            f"{what}; if the worker user does not linger, `loginctl enable-linger "
             f"{info.get('user') or '<user>'}` on the worker lets a user unit start the sampler")
     if not identity_ok(w.get("identity")):
         return False
@@ -942,17 +949,26 @@ def _check(cfg, w: dict, out: dict) -> bool:
 def idle_off(cfg, rec: dict) -> str | None:
     """SPEC-0963: `nw worker idle-off` over the worker's registered SSH command; why it did not
     work, else None."""
+    return _idle_command(cfg, rec, "idle-off", IDLE_OFF_TIMEOUT_S)
+
+
+def idle_on(cfg, rec: dict) -> str | None:
+    """SPEC-0972: `nw worker idle-on`, as `idle_off`."""
+    return _idle_command(cfg, rec, "idle-on", IDLE_ON_TIMEOUT_S)
+
+
+def _idle_command(cfg, rec: dict, sub: str, timeout: float) -> str | None:
     w = normalize(cfg, rec)
     try:
         ensure_record_ssh_dir(cfg, w)
     except OSError as e:
         return f"ssh socket directory unusable: {e}"
-    argv = w["ssh_argv"] + [w["ssh"], w["nw"], "worker", "idle-off"]
+    argv = w["ssh_argv"] + [w["ssh"], w["nw"], "worker", sub]
     try:
         p = subprocess.run(argv, capture_output=True, text=True, errors="replace",
-                           timeout=IDLE_OFF_TIMEOUT_S, stdin=subprocess.DEVNULL)
+                           timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return f"ssh timed out after {IDLE_OFF_TIMEOUT_S:g}s"
+        return f"ssh timed out after {timeout:g}s"
     except OSError as e:
         return f"ssh failed to start: {e}"
     if p.returncode != 0:

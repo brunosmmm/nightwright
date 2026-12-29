@@ -17,13 +17,18 @@ SPEC-0964: under Slurm the idle sampler also has the other nodes sampled
 (`machine_history.node_sample`, its one subprocess), and `node_rows` gives a frame those rows.
 
 SPEC-0969: where the user lingers, a job also leaves an enabled systemd user unit that runs the
-sampler when the user manager starts. nw writes it itself and runs no `systemctl`."""
+sampler when the user manager starts. nw writes it itself and runs no `systemctl`.
+
+SPEC-0972: the runner also asks the box to start a sampler that does not run (`idle_on`), and the
+boot under which the restart line was written and the one in which it last ran are kept, so that a
+restart which did not run it is seen."""
 from __future__ import annotations
 
 import datetime as dt
 import fcntl
 import hashlib
 import itertools
+import json
 import os
 import re
 import shlex
@@ -58,6 +63,8 @@ CRONTAB_ENV = "NW_CRONTAB"
 CRONTAB_TIMEOUT_S = 10.0
 _MARK = "# nightwright idle samples "     # SPEC-0963: ends nw's crontab line, with the data dir
 LINGER_ENV = "NW_LINGER_DIR"              # SPEC-0969: tests; empty means nobody lingers
+PROC_ENV = "NW_PROC_DIR"                  # SPEC-0972: tests
+BOOT_GRACE_S = 300.0                      # SPEC-0972: cron may not have run the line yet
 
 
 def host_name() -> str:
@@ -234,6 +241,24 @@ def ensure_idle(cfg, slots: int | None, *, keep: bool = False) -> None:
         pass
 
 
+def idle_on(cfg) -> None:
+    """SPEC-0972: `nw worker idle-on`: start this host's idle sampler where a job left its lock
+    file and no process holds it. The file is neither created nor changed. Never raises."""
+    try:
+        if os.environ.get(OFF_ENV) == "0":
+            return
+        fd = os.open(lock_path(cfg, host_name()), os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return                              # one runs
+        finally:
+            os.close(fd)                        # drops the probe's flock
+        _spawn(cfg)
+    except Exception:                           # noqa: BLE001 — no lock file, or no sampler
+        pass
+
+
 def _spawn(cfg) -> None:
     env = {**os.environ, "NW_DATA_DIR": str(cfg["data_dir"])}
     if cfg.get("config_dir"):
@@ -281,10 +306,91 @@ def restart_line(cfg) -> bytes | None:
     return _cron_escape(command) + _mark(cfg)
 
 
-def _rewrite(command: str, mark: bytes, line: bytes | None) -> bool:
+# ---- SPEC-0972: whether the restart line ran --------------------------------------------------
+
+def boot_path(cfg, host: str) -> Path:
+    """`{"line": boot, "ran": boot}`: the boot under which nw's line was written, and the one in
+    which it last ran. Written under the host's `restart_path` flock."""
+    return store.agentic_dir(cfg) / f"machine-boot-{host}"
+
+
+def _proc_file(name: str) -> str | None:
+    try:
+        return (Path(os.environ.get(PROC_ENV) or "/proc") / name).read_text(
+            encoding="ascii", errors="replace").strip() or None
+    except OSError:
+        return None
+
+
+def _boot_id() -> str | None:
+    return _proc_file("sys/kernel/random/boot_id")
+
+
+def _uptime_s() -> float | None:
+    try:
+        return float((_proc_file("uptime") or "").split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def _read_boot(cfg, host: str) -> dict:
+    try:
+        found = json.loads(boot_path(cfg, host).read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _write_boot(cfg, host: str, state: dict) -> None:
+    _replace(boot_path(cfg, host), lambda temp: temp.write_text(json.dumps(state), "ascii"))
+
+
+def _note_line(cfg, host: str, *, added: bool) -> None:
+    """The line is in the crontab; `added`: it was not before. Never raises."""
+    try:
+        boot = _boot_id()
+        if boot is None:
+            return
+        state = _read_boot(cfg, host)
+        if added:
+            _write_boot(cfg, host, {"line": boot, "ran": None})
+        elif not state.get("line"):
+            _write_boot(cfg, host, {**state, "line": boot})
+    except OSError:
+        pass                                    # not judged until a later job writes it
+
+
+def _note_ran(cfg, host: str) -> None:
+    """The crontab line runs: in this boot. Nothing where nw never wrote one. Never raises."""
+    try:
+        boot = _boot_id()
+        if boot is None:
+            return
+        fd = os.open(restart_path(cfg, host), os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            _write_boot(cfg, host, {**_read_boot(cfg, host), "ran": boot})
+        finally:
+            os.close(fd)                        # drops the flock
+    except OSError:
+        pass
+
+
+def _restart_missed(cfg, host: str) -> bool:
+    """Whether the box restarted after the line was written and this boot did not run it. False
+    where the boot id or the uptime cannot be read."""
+    boot, up = _boot_id(), _uptime_s()
+    if boot is None or up is None or up < BOOT_GRACE_S:
+        return False
+    state = _read_boot(cfg, host)
+    return bool(state.get("line")) and boot not in (state["line"], state.get("ran"))
+
+
+def _rewrite(command: str, mark: bytes, line: bytes | None) -> tuple[bool, bool]:
     """Make `line` (None: no line) the one line in the crontab that ends with `mark`, as its
-    first line; every other line stays byte for byte. False when the crontab could not be read
-    or written; it is written only when its text differs."""
+    first line; every other line stays byte for byte. `(done, had)`: `done` is False when the
+    crontab could not be read or written, `had` whether `line` was in it already; it is written
+    only when its text differs."""
     opts = {"env": {**os.environ, "LC_ALL": "C"}, "capture_output": True,
             "timeout": CRONTAB_TIMEOUT_S}
     got = subprocess.run([command, "-l"], stdin=subprocess.DEVNULL, **opts)
@@ -293,17 +399,18 @@ def _rewrite(command: str, mark: bytes, line: bytes | None) -> bool:
     elif b"no crontab for" in got.stderr:
         text = b""
     else:
-        return False
-    lines = [ln for ln in text.split(b"\n")
-             if not (ln.startswith(b"@reboot ") and ln.endswith(mark))]
+        return False, False
+    old = text.split(b"\n")
+    had = line in old
+    lines = [ln for ln in old if not (ln.startswith(b"@reboot ") and ln.endswith(mark))]
     if line is not None:
         lines.insert(0, line)
     new = b"\n".join(lines)
     if new and not new.endswith(b"\n"):
         new += b"\n"
     if new == text:
-        return True
-    return subprocess.run([command, "-"], input=new, **opts).returncode == 0
+        return True, had
+    return subprocess.run([command, "-"], input=new, **opts).returncode == 0, had
 
 
 def _set_restart(cfg, host: str, *, on: bool) -> bool:
@@ -319,13 +426,17 @@ def _set_restart(cfg, host: str, *, on: bool) -> bool:
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            done = False
+            done = had = False
             try:
                 line = restart_line(cfg) if on else None
                 if line is not None or not on:
-                    done = _rewrite(command, _mark(cfg), line)
+                    done, had = _rewrite(command, _mark(cfg), line)
             except (OSError, subprocess.SubprocessError):
                 pass
+            if done and on:                     # SPEC-0972
+                _note_line(cfg, host, added=not had)
+            elif done:
+                boot_path(cfg, host).unlink(missing_ok=True)
             data = b"refused" if not done else b"cron" if on else b""
             os.pwrite(fd, data, 0)
             os.ftruncate(fd, len(data))
@@ -461,8 +572,10 @@ def idle_off(cfg) -> bool:
 
 def idle_restart(cfg) -> str:
     """Whether this box starts its sampler after a restart, read without running or writing
-    anything: `off`; `cron` (the last crontab outcome); `unit` (SPEC-0969: the user lingers and
-    the boot unit is there); else `no_crontab`, `refused` or `not_yet`."""
+    anything: `off`; `cron` (the last crontab outcome, and no restart was missed); `unit`
+    (SPEC-0969: the user lingers and the boot unit is there); `cron_missed` (SPEC-0972: the
+    crontab took the line but the last restart did not run it); else `no_crontab`, `refused` or
+    `not_yet`."""
     if os.environ.get(OFF_ENV) == "0":
         return "off"
     command = crontab_command()
@@ -472,10 +585,13 @@ def idle_restart(cfg) -> str:
             last = restart_path(cfg, host_name()).read_text(encoding="ascii", errors="replace")
         except OSError:
             pass
-    if last == "cron":
+    missed = last == "cron" and _restart_missed(cfg, host_name())
+    if last == "cron" and not missed:
         return "cron"
     if _has_unit(cfg):
         return "unit"
+    if missed:
+        return "cron_missed"
     if command is None:
         return "no_crontab"
     return "refused" if last == "refused" else "not_yet"
@@ -596,6 +712,7 @@ def main(argv: list[str] | None = None) -> int:
     from ..config import load_config
     if "--start" in (sys.argv[1:] if argv is None else argv):   # SPEC-0963: the crontab line
         cfg = load_config()
+        _note_ran(cfg, host_name())                             # SPEC-0972
         if lock_path(cfg, host_name()).exists():
             _spawn(cfg)
         return 0

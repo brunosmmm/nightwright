@@ -264,7 +264,7 @@ GUARDED = _paths("""
     skills: install
     spec: export generate new postmerge postmortem pull-clock pull-status reconcile release
     spec: reserve review seed-children status sweep fit-log
-    worker: cancel config-set gc idle-off submit update slurm-ctl
+    worker: cancel config-set gc idle-off idle-on submit update slurm-ctl
     workers: add bootstrap clear-cooldown config drain gc off on rm set update
 """)
 

@@ -24,6 +24,7 @@ from crontab_stub import Crontab
 from waits import join, until
 
 from nightwright.agentic import data_usage as DU
+from nightwright.agentic import events as EV
 from nightwright.agentic import executor_slurm as ES
 from nightwright.agentic import gates as G
 from nightwright.agentic import local_memory as LM
@@ -963,7 +964,8 @@ def test_info_and_check_say_whether_the_box_restarts_its_sampler(tmp_path, fake,
         got = CliRunner().invoke(cli, ["workers", "check", "box", "--json"])
         (res,) = json.loads(got.output)
         assert crontab.calls() == calls                     # `info` runs no `crontab`
-        warned = [x for x in res["warnings"] if "not sampled until its next job" in x]
+        warned = [x for x in res["warnings"]        # SPEC-0972: this worker has `idle-on`
+                  if "nothing on the box starts sampling after a restart" in x]
         return res["info"]["idle_restart"], len(warned)
 
     assert said() == ("not_yet", 0)
@@ -1228,3 +1230,183 @@ def test_headers_that_differ_only_in_the_held_node_time_are_the_same_job(tmp_pat
                           0, machine_after=after)
     one, two = header({"slurm:nodes": at(0)}), header({"slurm:nodes": at(600)})
     assert WJ.header_digest(one) == WJ.header_digest(two) == WJ.header_digest(header({}))
+
+
+# ---- SPEC-0972: the runner starts the sampler of a restarted box ---------------------------------
+
+def idle_on_pass(cfg) -> None:
+    """A queue tick's pass, and its calls done."""
+    Q._run_worker_idle_on(cfg)
+    assert until(lambda: not Q._IDLE_ON_CALLS)
+
+
+def later(cfg) -> None:
+    """As if the runner last asked `IDLE_ON_EVERY_S` ago."""
+    jp = str(Q.runner_journal_path(cfg))
+    for key in [k for k in Q._IDLE_ON_ASKED if k[0] == jp]:
+        Q._IDLE_ON_ASKED[key] -= WK.IDLE_ON_EVERY_S
+
+
+def test_a_queue_pass_starts_the_sampler_again_and_its_rows_reach_the_coordinator(
+        tmp_path, fake, samplers):
+    w, r, _ = remote_gates_run(tmp_path, [_gate("ok", "true")])
+    end(one_sampler(r.wcfg, samplers), samplers)            # the box restarts
+    assert WK.check(w.cfg, r.record())["ok"]                # caches the worker's real `info`
+    assert "idle-on" in r.record()["info"]["features"]
+    host = WS.host_name()
+    box, kept = MH.named_path(r.wcfg, host), MH.named_path(w.cfg, "box")
+    newest = dt.datetime.fromisoformat(MH.read(w.cfg, kept)[-1]["at"])
+    (S.agentic_dir(r.wcfg) / f"machine-state-{host}.json").unlink()     # a row is due at once
+    assert until(lambda: dt.datetime.now().astimezone().replace(microsecond=0) > newest)
+    count = len(MH.read(r.wcfg, box))
+    idle_on_pass(w.cfg)
+    pid = one_sampler(r.wcfg, samplers)
+    assert_detached(pid)
+    assert until(lambda: len(MH.read(r.wcfg, box)) == count + 1)
+    taken = MH.read(r.wcfg, box)[-1]["at"]
+    project = {"project": "demo", "base": "main", "gates": [_gate("ok", "true")]}
+    assert RG.run("box", project, w.state, w.cfg, 2, "test").run is not None
+    assert [x["at"] for x in MH.read(w.cfg, kept)].count(taken) == 1
+
+
+def test_a_queue_tick_asks_the_worker(tmp_path, monkeypatch):
+    w = _world(tmp_path)
+    r = Remote(w)
+    seen = tmp_path / "asked"
+    r.register(ssh=_script(tmp_path / "ssh-log", f'echo "$@" >> {seen}'),
+               info={"features": ["idle-on"]})
+    Q.tick(w.cfg, admit=False)
+    assert until(lambda: not Q._IDLE_ON_CALLS)
+    assert seen.read_text().splitlines().count("me@box nw worker idle-on") == 1
+
+
+def registry(cfg, *records) -> None:
+    path = WK.path(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema": WK.SCHEMA, "workers": list(records)}))
+
+
+def asked_of(tmp_path, name, **kw) -> dict:
+    """A registry record whose ssh logs what it is asked in `asked-<name>`."""
+    ssh = _script(tmp_path / f"ssh-{name}", f"echo call >> {tmp_path}/asked-{name}")
+    return {"name": name, "ssh": f"me@{name}", "slots": 1, "nw": "nw", "ssh_argv": [ssh],
+            "info": {"features": ["async", "idle-on"]}, **kw}
+
+
+def calls(tmp_path, name) -> int:
+    path = tmp_path / f"asked-{name}"
+    return len(path.read_text().splitlines()) if path.exists() else 0
+
+
+def test_a_pass_asks_only_due_workers_once_per_900_s(tmp_path):
+    cfg = {"data_dir": str(tmp_path / "data")}
+    since = dt.datetime.now().astimezone().isoformat()
+    names = ["due", "draining", "off", "updating", "older", "unchecked"]
+    registry(cfg, asked_of(tmp_path, "due"),
+             asked_of(tmp_path, "draining", draining=True),     # not for an update
+             asked_of(tmp_path, "off", enabled=False),
+             asked_of(tmp_path, "updating", draining=True,
+                      update_pending={"reason": "update", "since": since}),
+             asked_of(tmp_path, "older", info={"features": ["async", "persona"]}),
+             {k: v for k, v in asked_of(tmp_path, "unchecked").items() if k != "info"})
+
+    def asked() -> list:
+        return [calls(tmp_path, n) for n in names]
+
+    assert WK.IDLE_ON_EVERY_S == 900
+    idle_on_pass(cfg)                                   # a runner that has just started
+    assert asked() == [1, 1, 0, 0, 0, 0]
+    idle_on_pass(cfg)
+    assert asked() == [1, 1, 0, 0, 0, 0]
+    jp = str(Q.runner_journal_path(cfg))
+    for name in ("due", "draining"):                    # 10 s short of the 900
+        Q._IDLE_ON_ASKED[(jp, name)] -= 890
+    idle_on_pass(cfg)
+    assert asked() == [1, 1, 0, 0, 0, 0]
+    later(cfg)
+    idle_on_pass(cfg)
+    assert asked() == [2, 2, 0, 0, 0, 0]
+
+
+def test_a_failing_call_is_journaled_once_until_one_succeeds(tmp_path):
+    cfg = {"data_dir": str(tmp_path / "data")}
+    broken = tmp_path / "broken"
+    ssh = _script(tmp_path / "ssh-flaky",
+                  f"if [ -f {broken} ]; then echo refused >&2; exit 2; fi")
+    registry(cfg, asked_of(tmp_path, "box", ssh_argv=[ssh]))
+    before = WK.path(cfg).read_bytes()
+
+    def journaled() -> list:
+        path = Q.runner_journal_path(cfg)
+        lines = path.read_text().splitlines() if path.exists() else []
+        return [x for x in map(json.loads, lines) if x["kind"] == "worker_idle_on_failed"]
+
+    def again() -> int:
+        later(cfg)
+        idle_on_pass(cfg)
+        return len(journaled())
+
+    events = EV.read_since(cfg, 0)
+    broken.touch()
+    idle_on_pass(cfg)
+    (entry,) = journaled()
+    assert entry["worker"] == "box" and entry["error"] == "exit 2: refused"
+    assert again() == 1
+    assert WK.path(cfg).read_bytes() == before and EV.read_since(cfg, 0) == events
+    broken.unlink()
+    assert again() == 1                                 # it succeeds
+    broken.touch()
+    assert again() == 2
+
+
+def test_a_timed_out_call_is_journaled_and_leaves_the_record(tmp_path, monkeypatch):
+    cfg = {"data_dir": str(tmp_path / "data")}
+    monkeypatch.setattr(WK, "IDLE_ON_TIMEOUT_S", 0.3)
+    registry(cfg, asked_of(tmp_path, "box",
+                           ssh_argv=[_script(tmp_path / "ssh-hangs", "exec sleep 30")]))
+    before = WK.path(cfg).read_bytes()
+    idle_on_pass(cfg)
+    lines = [json.loads(ln) for ln in Q.runner_journal_path(cfg).read_text().splitlines()]
+    assert [x["error"] for x in lines if x["kind"] == "worker_idle_on_failed"] == \
+        ["ssh timed out after 0.3s"]
+    assert WK.path(cfg).read_bytes() == before
+
+
+def test_a_call_that_raises_is_journaled_as_failed(tmp_path, monkeypatch):
+    cfg = {"data_dir": str(tmp_path / "data")}
+    registry(cfg, asked_of(tmp_path, "box"))
+
+    def boom(cfg, rec):
+        raise RuntimeError("no")
+    monkeypatch.setattr(WK, "idle_on", boom)
+    idle_on_pass(cfg)                                   # and the call is over
+    (entry,) = [json.loads(ln) for ln in Q.runner_journal_path(cfg).read_text().splitlines()]
+    assert (entry["kind"], entry["error"]) == ("worker_idle_on_failed", "RuntimeError: no")
+
+
+def test_a_pass_does_not_wait_and_starts_no_second_call(tmp_path):
+    cfg = {"data_dir": str(tmp_path / "data")}
+    go, seen = tmp_path / "go", tmp_path / "asked-slow"
+    ssh = _script(tmp_path / "ssh-waits",
+                  f"echo call >> {seen}\nwhile [ ! -f {go} ]; do sleep 0.05; done")
+    registry(cfg, asked_of(tmp_path, "slow", ssh_argv=[ssh]))
+    key = (str(Q.runner_journal_path(cfg)), "slow")
+    try:
+        Q._run_worker_idle_on(cfg)
+        thread = Q._IDLE_ON_CALLS[key]                  # returned with the call still running
+        assert until(lambda: calls(tmp_path, "slow") == 1)
+        later(cfg)
+        Q._run_worker_idle_on(cfg)
+        assert Q._IDLE_ON_CALLS[key] is thread and thread.is_alive()
+    finally:
+        go.touch()
+    assert until(lambda: not Q._IDLE_ON_CALLS)
+    assert calls(tmp_path, "slow") == 1
+
+
+def test_an_unreadable_registry_skips_the_pass(tmp_path):
+    cfg = {"data_dir": str(tmp_path / "data")}
+    WK.path(cfg).parent.mkdir(parents=True)
+    WK.path(cfg).write_text("{torn")
+    Q._run_worker_idle_on(cfg)
+    assert not Q._IDLE_ON_CALLS and not Q.runner_journal_path(cfg).exists()

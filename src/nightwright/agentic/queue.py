@@ -9461,6 +9461,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     _apply_worker_escalations(cfg)
     _finish_worker_drains(cfg, progress=ctx.progress)
     _run_worker_updates(cfg, progress=ctx.progress)
+    _run_worker_idle_on(cfg)                                     # SPEC-0972
     found: dict = {}                  # SPEC-0664: this tick's `wait` rows
     items = [s for s in store.list_campaigns(cfg) if s.get("state") != "PARKED"]
     slots = slots_for(cfg)
@@ -16270,6 +16271,61 @@ def _run_worker_updates(cfg, *, progress=None) -> None:
         t = threading.Thread(target=_worker_update_job, args=(cfg, rec, key), daemon=True,
                              name=f"worker-update-{rec['name']}")
         _UPDATING[key] = t
+        t.start()
+
+
+# ---- SPEC-0972: idle sampling on a restarted worker ---------------------------------------
+
+_IDLE_ON_ASKED: dict = {}       # (journal path, worker) -> monotonic time of the last call
+_IDLE_ON_CALLS: dict = {}       # (journal path, worker) -> the thread of a call still running
+_IDLE_ON_FAILED: set = set()    # keys whose failure is journaled, until a call succeeds
+
+
+def _worker_idle_on_job(cfg, rec: dict, key) -> None:
+    """One `nw worker idle-on`, off the tick thread. A failure changes nothing about the worker."""
+    from . import workers
+    try:
+        try:
+            why = workers.idle_on(cfg, rec)
+        except Exception as e:                  # noqa: BLE001 - a crash is a failed call
+            why = f"{type(e).__name__}: {e}"
+        if why is None:
+            _IDLE_ON_FAILED.discard(key)
+        elif key not in _IDLE_ON_FAILED:
+            _IDLE_ON_FAILED.add(key)
+            journal(cfg, "worker_idle_on_failed", worker=rec["name"], error=why)
+    finally:
+        _IDLE_ON_CALLS.pop(key, None)
+
+
+def _run_worker_idle_on(cfg) -> None:
+    """Every tick: ask each enabled worker that knows `idle-on` and is not waiting for an update
+    to start its idle sampler if none runs, once per `workers.IDLE_ON_EVERY_S` and runner process,
+    each call in a background thread. An unreadable registry skips the pass."""
+    import threading
+
+    from . import workers
+    try:
+        records = workers.read_strict(cfg)
+    except (OSError, ValueError, TypeError):
+        return
+    jp = str(runner_journal_path(cfg))
+    now = time.monotonic()
+    for rec in records:
+        info = rec.get("info")
+        feats = info.get("features") if isinstance(info, dict) else None
+        if rec.get("enabled") is False or workers.update_pending(rec) \
+                or not (isinstance(feats, list) and "idle-on" in feats):
+            continue
+        key = (jp, rec["name"])
+        asked = _IDLE_ON_ASKED.get(key)
+        if key in _IDLE_ON_CALLS \
+                or (asked is not None and now - asked < workers.IDLE_ON_EVERY_S):
+            continue
+        _IDLE_ON_ASKED[key] = now
+        t = threading.Thread(target=_worker_idle_on_job, args=(cfg, rec, key), daemon=True,
+                             name=f"worker-idle-on-{rec['name']}")
+        _IDLE_ON_CALLS[key] = t
         t.start()
 
 
