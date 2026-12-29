@@ -287,6 +287,10 @@ nw-steward or nw-orient skill (the new module, `tests/test_skills.py` and
 `tests/test_steward_questions.py`, fixed above; that file, the new module, `tests/test_skills.py`
 and the guard file then passed.
 
+After the second gate run: `test_health_maps_conductor_and_held_stewards` now expects a lag of 4.
+`uv run pytest -q -n 6` on that file, the new module, the Test plan's regression guard and the
+other changed test files passed (1656 tests).
+
 ### As shipped
 
 - **Steward mail is new in the event log.** Only mail to the conductor was mirrored, so a message
