@@ -2,9 +2,10 @@
 id: SPEC-0873
 title: "While a close holds a restart, shorter merges may go and the wait names its expected end"
 short_title: "Short merges go during a restart wait"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-28
+updated: 2026-12-28
 kind: feature
 parent: SPEC-0651
 source_idea: IDEA-2175
