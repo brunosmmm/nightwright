@@ -955,7 +955,7 @@ def test_the_repositorys_own_list_of_records():
                                                    "machine, backend or project"]),
         "Machine sample": ("machine samples files, one per machine",
                            ["when", "which machine", "memory, cpu and pressure",
-                            "agents and tests running"]),
+                            "agents and tests running", "whether no job ran meanwhile"]),
         "Step": ("the item's ledger", ["what happened", "when, and by whom"]),
         "Test result": ("in the item's folder", ["command", "passed or failed", "what it used"]),
         "Past conflicts": ("data folder", ["files each merged item changed",

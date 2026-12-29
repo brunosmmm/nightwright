@@ -205,6 +205,8 @@ lowest available memory to each worker's line, and `--json` carries `idle`.
 - `uv run pytest -q tests/test_resource_meter.py tests/test_system_timeline.py
   tests/test_remote_worker_metering.py`: 245 passed. `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py`
   and `python3 tools/spec_lint.py` exit 0. The affected tests were left to gating.
+- After the gate: `tests/test_system_map.py` pins the record list, so it names the new field of a machine sample;
+  `uv run pytest -q tests/test_system_map.py` passes.
 - Manual, on Linux with the real-kernel tests not skipped (`-k real` over the two metering files: 9 passed):
   the idle sampler took 0.0056% of one cpu (100 samples against 120 s each), a job's sampling thread 0.011%.
 
