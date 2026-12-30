@@ -249,7 +249,7 @@ not change: no kind of record is added, and it does not name the `about` list.
 - [x] Reading the store, from the page, the route or the command, creates and changes nothing in the
       data folder.
 - [x] The system map has the uses of *Map changes*, and `python3 tools/system_map.py` exits 0.
-- [ ] (post-merge) A real CLI accepts the answer schemas with `metadata`. Check: in the ledger of a
+- [x] (post-merge) A real CLI accepts the answer schemas with `metadata`. Check: in the ledger of a
       campaign started after the merge and after the runner restarted on the merged code, an
       implementer run and a reviewer run each have `verdict_ok` true.
 
@@ -377,11 +377,11 @@ None.
 
 ## Post-merge checks
 
-- AC13 — pending — IDEA-2453-20261229-c134 — in the ledger of a campaign started after the merge and after the runner restarted on the merged code, an implementer run and a reviewer run each have `verdict_ok` true.
+- AC13 — passed 2026-12-30 — IDEA-2453-20261229-c134 — in the ledger of a campaign started after the merge and after the runner restarted on the merged code, an implementer run and a reviewer run each have `verdict_ok` true. — evidence: The merge closed IDEA-2453-20261229-c134 at 2026-12-30T01:02:54 (merged_sha 47371c08). The earlier AC13 check at 01:04 found no later campaign. Campaigns have opened since then. Their ledgers record `nw_sha`, the code the runner ran at open. BOARDWRIGHT-0109 (opened 04:47) and BOARDWRIGHT-0110 (05:32) have `nw_sha` f42ebe91, which is the commit from 03:59 on IDEA-2458. BOARDWRIGHT-0113 (06:47) and BOARDWRIGHT-0114 (06:57) have `nw_sha` 331ceb29, the code the runner runs now. In BOARDWRIGHT-0110, `run.end` of persona implementer (line 9) has `verdict_ok` true. The reviewer runs conformance_reviewer (line 23), test_reviewer (line 25), adversarial_reviewer (line 30) and review_marshal (line 17) also have `verdict_ok` true. The same holds in BOARDWRIGHT-0109 and BOARDWRIGHT-0111. In BOARDWRIGHT-0113, which ran on 331ceb29, the implementer `run.end` (line 9) has `verdict_ok` true. Its verdict has `decisions[].metadata` (for example `{"view": ["Voltage loss"]}`) and an `attachments` list, so
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; the named tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
