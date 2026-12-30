@@ -2,10 +2,10 @@
 id: SPEC-0995
 title: Bring back the pictures of agent runs on a worker
 short_title: "Bring back pictures from worker runs"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 kind: feature
 source_idea: IDEA-2454
 parent: none
@@ -173,29 +173,29 @@ folder before it starts a local run. That run is recorded as a local one.
 
 ## Acceptance criteria
 
-- [ ] With a new worker, pictures named by a reviewer's findings and an implementer's decisions are
+- [x] With a new worker, pictures named by a reviewer's findings and an implementer's decisions are
       in the coordinator's store and index with the fields of a local run, and `agent_decisions`
       lists them. This holds for read-only and writing personas.
-- [ ] The worker sends only files `read_picture` accepts, within 3 per owner, 12 per run and 20 MiB
+- [x] The worker sends only files `read_picture` accepts, within 3 per owner, 12 per run and 20 MiB
       of distinct bytes, each distinct file once, with its refusals and its `.nw-attach/` setup
       note; both appear in the coordinator's info note.
-- [ ] The coordinator refuses held content that is not PNG or JPEG, is over 2 MiB or does not match
+- [x] The coordinator refuses held content that is not PNG or JPEG, is over 2 MiB or does not match
       its checksum, applies all three limits against its own index, and uses no string from the
       worker as a file name.
-- [ ] For a worker run no named path is read from the coordinator's worktree, also when the result
+- [x] For a worker run no named path is read from the coordinator's worktree, also when the result
       was re-read with `runner.collect` and has no `worker`.
-- [ ] A runner that stops after a `done` frame's pictures were held and before the job record is
+- [x] A runner that stops after a `done` frame's pictures were held and before the job record is
       removed: the runner that adopts the job (by attaching again, or through `_applied`) stores the
       pictures, and recording a run twice adds no record and no note about missing bytes.
-- [ ] A local run started in a run folder that already has held files stores the pictures of its
+- [x] A local run started in a run folder that already has held files stores the pictures of its
       own worktree and none of the held ones.
-- [ ] The held bytes are removed after they are recorded or when the answer is not recorded, and
+- [x] The held bytes are removed after they are recorded or when the answer is not recorded, and
       kept when storing fails.
-- [ ] For a frame without `attachments`, an answer that names files gives one note that they were
+- [x] For a frame without `attachments`, an answer that names files gives one note that they were
       not brought back because the worker is older, and an answer that names none gives no note.
-- [ ] A malformed `attachments` value, a packing error or a failed write of the held files changes
+- [x] A malformed `attachments` value, a packing error or a failed write of the held files changes
       no run result and neither fails nor parks the campaign.
-- [ ] The system map has the use of *Map changes* and `python3 tools/system_map.py` exits 0.
+- [x] The system map has the use of *Map changes* and `python3 tools/system_map.py` exits 0.
 
 ## Test plan
 
@@ -225,6 +225,53 @@ folder before it starts a local run. That run is recorded as a local one.
 
 **Regression guard:** `tests/test_attachments_e2e.py` passes, and the project's gates pass.
 
+### Test record (2026-12-30)
+
+Run on this computer: `uv run pytest -q tests/test_remote_attachments.py tests/test_attachments.py
+tests/test_remote_personas.py tests/test_attachments_e2e.py tests/test_system_map.py` (349 passed
+and one failure, `test_own_map_has_the_mockups_places_and_quiet_arrows`, from a map layout tried on
+the way; `tests/test_system_map.py` passes, 173, with the final layout), `tools/test_tiers.py
+--check` and `tools/system_map.py` (both exit 0). On a worker: `tests/test_dashboard_layout.py`
+passed with the final layout (`GATEJOB-5954`). The affected tests are left to gating.
+
+`remote` below is `tests/test_remote_attachments.py`.
+
+- AC1: `remote::test_pictures_of_a_worker_run_are_stored_and_indexed`
+- AC2: `remote::test_pack_refusals`, `remote::test_pack_limits_and_equal_files_once`,
+  `remote::test_the_workers_setup_note_reaches_the_coordinator`
+- AC3: `remote::test_record_checks_the_held_content_again`,
+  `remote::test_held_names_are_computed_checksums`,
+  `remote::test_limits_apply_against_the_coordinators_index`,
+  `remote::test_per_owner_and_per_run_limits_of_held_files`
+- AC4: `remote::test_a_named_file_is_never_read_from_the_worktree`,
+  `remote::test_a_result_reread_with_collect_reads_no_local_file`,
+  `tests/test_attachments.py::test_worker_run_reads_no_local_file`
+- AC5: `remote::test_the_adopting_runner_stores_the_pictures`
+- AC6: `remote::test_a_lost_job_run_locally_in_the_same_folder_ignores_held_files`
+- AC7: `remote::test_an_unrecorded_answer_drops_the_held_bytes`,
+  `remote::test_the_held_folder_is_kept_when_storing_fails`,
+  `remote::test_record_checks_the_held_content_again`
+- AC8: `remote::test_an_old_workers_frame`,
+  `remote::test_a_fault_on_the_coordinator_changes_no_run_result`
+- AC9: `remote::test_a_malformed_value_is_a_note`,
+  `remote::test_a_packing_error_does_not_change_the_job_result`,
+  `remote::test_a_write_error_when_holding_is_a_note`,
+  `remote::test_a_fault_on_the_coordinator_changes_no_run_result`
+- AC10: `tools/system_map.py`, `tests/test_system_map.py`
+
+### As shipped
+
+Built as designed, with these details:
+
+- A file from the worker whose key is not the checksum of its bytes is also noted by `hold`
+  (`checksum mismatch`). The key is only compared.
+- Only a worker run skips the files of an owner that already has an index record; a local run
+  reads its files again, as before.
+- The note that says where the held pictures are kept comes first in the run's note, so the
+  note's length cut does not lose it.
+- Map: besides the new use, `Attachments` moved to its own bottom row of the `Agent runs` view.
+  From its old place the new arrow's label fell outside the drawing.
+
 ## Rollout / migration
 
 No migration. The frame key is new and optional: an old coordinator ignores it, and an old worker
@@ -236,11 +283,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

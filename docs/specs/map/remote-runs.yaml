@@ -2,6 +2,7 @@ name: Remote runs
 does: Send a run to a server
 in: Agent runs
 uses:
+  Attachments: packs and holds
   Test server: sends
   Usage levels: hands reports
   System timeline: records samples with

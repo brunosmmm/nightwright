@@ -15,7 +15,8 @@ rows:              # view -> rows of entry names, ~ for an empty place (SPEC-080
     - [Sessions, Run wrapper, Test server]
     - ["Private /tmp", "Claude, Cursor or Pi", Run folder]
     - [System timeline, Work suggestions, Item summaries]
-    - [Stories, ~, Attachments]
+    - [Stories, ~, ~]
+    - [Attachments, ~, ~]
   Queue:
     - [Ideas and specs, Work suggestions, Launcher]
     - [Item summaries, Idea care, ~]

@@ -2,14 +2,20 @@
 the permanent store `<data_dir>/attachments/<project>/` (files named by checksum, plus the
 append-only `index.jsonl`). Nothing here ever removes from the store.
 
+A run on a worker (SPEC-0995): `pack` reads the named files in the job tree, `hold` writes the sent
+bytes to the run folder, and `record` checks them again there. Only those held bytes are removed.
+
 Agent output is untrusted: files are opened without following symlinks, and no problem with an
 attachment raises out of `record` or `link`; it becomes a note."""
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import tempfile
 import unicodedata
@@ -32,7 +38,15 @@ REASON_MAX = 2000
 _NAME_MAX = 200
 _NOTE_MAX = 4000
 _SIGNATURES = ((b"\x89PNG\r\n\x1a\n", "image/png", ".png"), (b"\xff\xd8\xff", "image/jpeg", ".jpg"))
+HELD_FILE = "worker-attachments.json"      # in the run folder of a collected worker run
+HELD_DIR = "worker-attachments"            # and its bytes, named by their checksum
 NOT_BROUGHT_BACK = "the pictures were not brought back from the worker"
+OLD_WORKER = f"{NOT_BROUGHT_BACK} because it runs an older version"
+NOT_HELD = "the pictures sent by the worker could not be held"
+MAX_SENT_BYTES = MAX_CAMPAIGN_BYTES        # of distinct files, one run's `done` frame
+_SHA = re.compile(r"[0-9a-f]{64}\Z")
+_B64_MAX = (MAX_FILE_BYTES + 2) // 3 * 4
+_NOTES_MAX = 100
 NOTE_TITLE = "attachment refused"
 
 # No key is required and `role` has no `enum`, so a CLI never rejects an answer over them.
@@ -325,6 +339,181 @@ def _write_file(dest: Path, data: bytes) -> None:
             os.unlink(tmp)
 
 
+# ---- a run on a worker (SPEC-0995) ------------------------------------------------------------
+
+def pack(tree, answer, run_dir) -> dict:
+    """The `done` frame's `attachments`: the files `answer` names in the job `tree`, read with the
+    rules of a local run and within what recording could accept. Never raises."""
+    paths, blobs, notes = {}, {}, []
+    try:
+        notes += _setup_note(run_dir)
+        clean, _found = sanitize(answer)
+        in_run = total = 0
+        for owner, _i, item in (_owners(clean) if isinstance(clean, dict) else []):
+            taken = 0
+            for att in item.get("attachments") or []:
+                if taken >= MAX_PER_OWNER or in_run >= MAX_PER_RUN:
+                    break                       # the coordinator applies the same limits itself
+                path = att["path"]
+                try:
+                    data, _mime, _ext = read_picture(tree, path)
+                    sha = hashlib.sha256(data).hexdigest()
+                    if sha not in blobs:
+                        if total + len(data) > MAX_SENT_BYTES:
+                            raise Refused(f"over {MAX_SENT_BYTES // (1024 * 1024)} MiB "
+                                          "per campaign")
+                        total += len(data)
+                        blobs[sha] = base64.b64encode(data).decode("ascii")
+                except Refused as e:
+                    paths[path] = {"refused": str(e)}
+                    continue
+                paths[path] = {"sha256": sha}
+                taken += 1
+                in_run += 1
+    except Exception as e:                      # noqa: BLE001 — never changes the job's result
+        notes.append(f"the pictures could not be packed: {type(e).__name__}: {e}")
+    return {"paths": paths, "blobs": blobs, "notes": notes}
+
+
+def _write_atomic(dest: Path, data: bytes) -> None:
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def hold(run_dir, sent) -> None:
+    """Write what a worker sent (the frame's `attachments`, None from an old worker) into the run
+    folder. The bytes are named by the checksum computed here. A problem is a note in the JSON
+    file; never raises."""
+    doc = {"sent": sent is not None, "paths": {}, "notes": []}
+    try:
+        run_dir = Path(run_dir)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        if sent is not None:
+            _hold_sent(run_dir / HELD_DIR, sent, doc)
+        _write_atomic(run_dir / HELD_FILE, json.dumps(doc).encode("ascii"))
+    except Exception:                           # noqa: BLE001 — never changes the run's result
+        pass                                    # `record` notes a run with no readable file
+
+
+def _hold_sent(folder: Path, sent, doc: dict) -> None:
+    notes = doc["notes"]
+    if not isinstance(sent, dict):
+        notes.append("the worker's `attachments` value is not an object; dropped")
+        return
+    values = {}
+    for key, kind in (("paths", dict), ("blobs", dict), ("notes", list)):
+        value = sent.get(key, kind())
+        if not isinstance(value, kind):
+            notes.append(f"the worker's `{key}` value has the wrong type; dropped")
+            value = kind()
+        values[key] = value
+    texts = [n for n in values["notes"] if isinstance(n, str)]
+    if len(texts) != len(values["notes"]):
+        notes.append("a worker note is not a string; dropped")
+    notes += [clean_text(n, 500) for n in texts[:_NOTES_MAX]]
+    for path, entry in values["paths"].items():
+        if not isinstance(entry, dict):
+            notes.append(f"{clean_text(path, _NAME_MAX)}: a malformed entry from the worker; "
+                         "dropped")
+            continue
+        doc["paths"][path] = {k: v for k, v in entry.items()
+                              if k in ("sha256", "refused") and isinstance(v, str)}
+    written, total, over, bad = set(), 0, 0, 0
+    wrong = 0
+    for key, text in values["blobs"].items():   # a key is the worker's: only compared
+        if not isinstance(text, str):
+            bad += 1
+            continue
+        if len(text) > _B64_MAX:
+            over += 1
+            continue
+        try:
+            data = base64.b64decode(text, validate=True)
+        except (ValueError, binascii.Error):
+            bad += 1
+            continue
+        sha = hashlib.sha256(data).hexdigest()
+        wrong += key != sha
+        if sha in written:
+            continue
+        if len(data) > MAX_FILE_BYTES or len(written) >= MAX_PER_RUN \
+                or total + len(data) > MAX_SENT_BYTES:
+            over += 1
+            continue
+        try:
+            folder.mkdir(exist_ok=True)
+            _write_atomic(folder / sha, data)
+        except OSError as e:
+            notes.append(f"a picture sent by the worker could not be held: {e.strerror or e}")
+            continue
+        written.add(sha)
+        total += len(data)
+    if wrong:
+        notes.append(f"checksum mismatch for {wrong} file(s) from the worker")
+    if bad:
+        notes.append(f"{bad} file(s) from the worker are not valid base64; dropped")
+    if over:
+        notes.append(f"{over} file(s) from the worker are over the size or count limits; dropped")
+
+
+def drop_held(run_dir) -> None:
+    """Remove the held bytes of a run. The JSON file stays."""
+    shutil.rmtree(Path(run_dir) / HELD_DIR, ignore_errors=True)
+
+
+def forget_held(run_dir) -> None:
+    """Remove all that `hold` left in a run folder, before a local run starts in it."""
+    drop_held(run_dir)
+    try:
+        (Path(run_dir) / HELD_FILE).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+class _Held:
+    """Where the named files of a worker run come from: the run folder, never the worktree."""
+
+    def __init__(self, run_dir):
+        self.folder = Path(run_dir) / HELD_DIR if run_dir else None
+        self.paths, self.sent, self.notes, self.readable = {}, False, [], False
+        try:
+            doc = json.loads((Path(run_dir) / HELD_FILE).read_text(encoding="utf-8"))
+            self.paths, self.sent, self.notes = dict(doc["paths"]), bool(doc["sent"]), \
+                [str(n) for n in doc["notes"]]
+            self.readable = True
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+
+    def missing(self) -> str:
+        """The one note of a run that names files and has none held, else None."""
+        if not self.readable:
+            return NOT_HELD
+        return None if self.sent else OLD_WORKER
+
+    def read(self, path: str) -> tuple:
+        entry = self.paths.get(path)
+        if not isinstance(entry, dict):
+            raise Refused("not sent by the worker")
+        if "refused" in entry:
+            raise Refused(f"refused on the worker: {clean_text(str(entry['refused']), 200)}")
+        sha = entry.get("sha256")
+        if not isinstance(sha, str) or not _SHA.match(sha):
+            raise Refused("checksum mismatch")
+        if not os.path.lexists(self.folder / sha):
+            raise Refused("not sent by the worker")
+        data, mime, ext = read_picture(self.folder, sha)
+        if hashlib.sha256(data).hexdigest() != sha:
+            raise Refused("checksum mismatch")
+        return data, mime, ext
+
+
 # ---- recording --------------------------------------------------------------------------------
 
 def _owners(answer: dict) -> list:
@@ -347,9 +536,14 @@ def record(cfg, state: dict, persona: str, run_id: str, answer, *, worker=None, 
            idea=None, run_dir=None) -> tuple:
     """Keep the pictures and decisions of one run's answer. Returns `(decisions, note)`: the
     `agent_decisions` event's list and the run's info note text (None without a problem). For a
-    run on a `worker` no named path is read. Never raises."""
+    run on a `worker`, or one whose run folder holds what a worker sent, the named files come
+    from those held bytes, which are removed once recorded. Never raises."""
     notes, decisions = _setup_note(run_dir) if run_dir else [], []
+    held, keep = None, False
     try:
+        if worker or (run_dir and (Path(run_dir) / HELD_FILE).is_file()):
+            held = _Held(run_dir)
+            notes += held.notes
         clean, found = sanitize(answer)
         notes += found
         owners = _owners(clean) if isinstance(clean, dict) else []
@@ -359,15 +553,22 @@ def record(cfg, state: dict, persona: str, run_id: str, answer, *, worker=None, 
                                   "reason": item.get("reason") or "",
                                   "about": item.get("about") or [], "files": []})
         if owners:
-            _store(cfg, state, persona, run_id, owners, decisions, notes, worker=worker,
-                   head=head, idea=idea)
+            keep = _store(cfg, state, persona, run_id, owners, decisions, notes, held=held,
+                          head=head, idea=idea)
     except Exception as e:                      # noqa: BLE001 — a bad attachment never fails a run
         notes.append(f"attachments not recorded: {type(e).__name__}: {e}")
+        keep = True
+    if held is not None and held.folder is not None and held.folder.is_dir():
+        if keep:                        # first, so the note's cut never loses it
+            notes.insert(0, f"the worker's pictures are kept in {held.folder}")
+        else:
+            drop_held(run_dir)
     note = clean_text("; ".join(notes), _NOTE_MAX) if notes else None
     return decisions, note
 
 
-def _store(cfg, state, persona, run_id, owners, decisions, notes, *, worker, head, idea) -> None:
+def _store(cfg, state, persona, run_id, owners, decisions, notes, *, held, head, idea) -> bool:
+    """True when storing a file failed, so the held bytes of a worker run are kept."""
     from . import store
     from .followups import finding_key
     cid = state["id"]
@@ -381,12 +582,16 @@ def _store(cfg, state, persona, run_id, owners, decisions, notes, *, worker, hea
         campaign_files = {f["sha256"]: f["bytes"] for r in rows if r.get("campaign") == cid
                           for f in r.get("files") or []}
         in_run = decision_n = 0
-        left_behind = False
+        failed, unfetched = False, None
         for owner, index, item in owners:
-            files = []
-            for att in item.get("attachments") or []:
-                if worker:
-                    left_behind = True
+            old = done.get((run_id, owner, index))
+            files, wanted = [], item.get("attachments") or []
+            if old is not None and held is not None:    # a worker run's bytes may be gone by now
+                files, wanted = old.get("files") or [], []
+                in_run += len(files)
+            for att in wanted:
+                if held is not None and held.missing():
+                    unfetched = held.missing()
                     continue
                 shown = clean_text(att["path"], _NAME_MAX)
                 try:
@@ -394,9 +599,12 @@ def _store(cfg, state, persona, run_id, owners, decisions, notes, *, worker, hea
                         raise Refused(f"over {MAX_PER_OWNER} files per {owner}")
                     if in_run >= MAX_PER_RUN:
                         raise Refused(f"over {MAX_PER_RUN} files per run")
-                    if not worktree:
+                    if held is not None:
+                        data, mime, ext = held.read(att["path"])
+                    elif not worktree:
                         raise Refused("the campaign has no worktree")
-                    data, mime, ext = read_picture(worktree, att["path"])
+                    else:
+                        data, mime, ext = read_picture(worktree, att["path"])
                     sha = hashlib.sha256(data).hexdigest()
                     if sha not in campaign_files and \
                             sum(campaign_files.values()) + len(data) > MAX_CAMPAIGN_BYTES:
@@ -408,6 +616,7 @@ def _store(cfg, state, persona, run_id, owners, decisions, notes, *, worker, hea
                     continue
                 except OSError as e:
                     notes.append(f"{shown}: could not be stored: {e.strerror or e}")
+                    failed = True
                     continue
                 campaign_files[sha] = len(data)
                 in_run += 1
@@ -415,7 +624,6 @@ def _store(cfg, state, persona, run_id, owners, decisions, notes, *, worker, hea
                               "caption": att.get("caption") or "",
                               "role": att.get("role") or "evidence",
                               "name": clean_text(os.path.basename(att["path"]), _NAME_MAX)})
-            old = done.get((run_id, owner, index))
             if old is not None:                 # an adopted runner records the run again
                 files = old.get("files") or []
             if owner == "decision":
@@ -435,8 +643,9 @@ def _store(cfg, state, persona, run_id, owners, decisions, notes, *, worker, hea
                            "spec": state.get("spec_id"), "run_id": run_id, "persona": persona,
                            "head": head, "owner": owner, "index": index, "title": title,
                            "about": item.get("about") or [], "files": files, **extra})
-        if left_behind:
-            notes.append(NOT_BROUGHT_BACK)
+        if unfetched:
+            notes.append(unfetched)
+    return failed
 
 
 def link(cfg, state: dict, *, run_id=None, commit=None, merged=None) -> None:

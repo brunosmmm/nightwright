@@ -2715,6 +2715,11 @@ def _record_run(state: dict, persona: str, run_id: str, result, budget: float, *
             events.append(("finding", ev))
     if cfg is not None and isinstance(result.verdict, dict):     # SPEC-0993: before the
         events += _record_attachments(cfg, state, persona, run_id, result)  # worktree can go
+    elif cfg is not None:           # SPEC-0995: no answer to record: its held pictures go
+        try:
+            ATT.drop_held(store.campaign_dir(cfg, state["id"]) / "runs" / run_id)
+        except (ValueError, OSError, KeyError):
+            pass
     denials = _raw_permission_denials(result)
     if denials:
         events.append(("finding", {"persona": persona, "severity": "info", "gate": None,

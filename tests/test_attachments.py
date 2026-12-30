@@ -351,15 +351,17 @@ def test_nothing_attached_writes_nothing(env):
 def test_worker_run_reads_no_local_file(env, monkeypatch):
     name = _put(env, "stale.png")
     monkeypatch.setattr(ATT, "read_picture", lambda *a: pytest.fail("read a local path"))
+    run_dir = env.tmp / "run"
+    ATT.hold(run_dir, None)                                  # an old worker's run folder
     decisions, note = _record(env, {
         "findings": [_finding(name, about=["U3"])],
         "decisions": [{"title": "D", "reason": "r", "attachments": [{"path": name}]}]},
-        worker="box1")
-    assert ATT.NOT_BROUGHT_BACK in note and _stored(env) == []
+        worker="box1", run_dir=run_dir)
+    assert note == ATT.OLD_WORKER and _stored(env) == []
     assert [(r["files"], r["about"]) for r in _records(env)] == [([], ["U3"]), ([], [])]
     assert decisions == [{"title": "D", "reason": "r", "about": [], "files": []}]
     assert _record(env, {"findings": [{"title": "t", "about": ["x"]}]}, "002",
-                   worker="box1")[1] is None                 # nothing named, no note
+                   worker="box1", run_dir=run_dir)[1] is None      # nothing named, no note
 
 
 @pytest.mark.parametrize("target", ["_write_file", "_append"])
@@ -413,10 +415,11 @@ def test_record_run_reads_the_setup_note_and_the_worker(env):
     st = {**env.state, "cost": {"total_usd": 0.0, "by_persona": {}}, "counters": {}}
     verdict = {"status": "done", "decisions": [
         {"title": "D", "reason": "r", "attachments": [{"path": _put(env, "a.png")}]}]}
+    ATT.hold(run_dir, None)
     events = dict(Q._record_run(st, "implementer", "001-implementer",
                                 _result(verdict, worker="box1"), 1.0, cfg=env.cfg))
     assert "not a real directory" in events["finding"]["detail"]
-    assert ATT.NOT_BROUGHT_BACK in events["finding"]["detail"]
+    assert ATT.OLD_WORKER in events["finding"]["detail"]
     assert events["agent_decisions"]["decisions"][0]["files"] == [] and _stored(env) == []
 
 

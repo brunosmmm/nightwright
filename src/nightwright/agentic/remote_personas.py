@@ -32,6 +32,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+from . import attachments as ATT
 from . import gitops
 from . import machine_history as MH
 from . import remote_jobs as RJ
@@ -198,10 +199,13 @@ def run_job(cfg, h: dict, job: Path, frames, cancel: threading.Event) -> None:
         raise W.WorkerError("run", f"the persona run raised: {type(e).__name__}: {e}")
     rr = box["result"]
     cut = cancel.is_set() or rr.interrupted
+    # SPEC-0995: read while the job tree exists, before `_result_bundle` adds to its index
+    sent = ATT.pack(tree, rr.verdict, run_dir) if isinstance(rr.verdict, dict) \
+        else {"paths": {}, "blobs": {}, "notes": []}
     bundle = None if payload["read_only"] or cut else _result_bundle(h, tree, job)
     frames.emit("done", ok=not rr.is_error, interrupted=bool(cut), started_at=started_at,
                 duration_s=round(time.monotonic() - t0, 3), result=_result_doc(rr),
-                files=_run_files(run_dir), bundle=bundle)
+                files=_run_files(run_dir), bundle=bundle, attachments=sent)
 
 
 # ---- eligibility and dispatch (coordinator) -------------------------------------------------
@@ -605,6 +609,8 @@ def _local(rr: R.RemoteRunner, req, hooks):
             return R.DETACHED
         return R._synthetic(req, "the run went local during the rate-limit backoff; the step "
                                  "runs again when the backoff ends", cost_usd=0.0)
+    # SPEC-0995: a runner that stopped after holding left a worker's pictures in this folder
+    ATT.forget_held(req.run_dir)
     local = rr.local if rr.local is not None else R.select_runner(rr.cfg)
     if isinstance(local, R.PiRunner):           # SPEC-0891: the backstop of the local fallback
         from . import pi_consent
@@ -934,6 +940,7 @@ def _finish(rr: R.RemoteRunner, req, hooks, rec: dict, frame: dict):
     MH.keep_node_rows(cfg, rr.worker["name"], frame.get("slurm_nodes"))     # SPEC-0964
     run_dir = Path(req.run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
+    ATT.hold(run_dir, frame.get("attachments"))                      # SPEC-0995
     for name, data in (frame.get("files") or {}).items():
         if name in RUN_FILES and isinstance(data, str):
             try:
