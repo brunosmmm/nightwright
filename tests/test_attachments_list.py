@@ -139,11 +139,13 @@ def test_an_old_about_list_is_the_key_about_and_the_index_is_not_rewritten(env):
 # ---- listing and the command ------------------------------------------------------------------
 
 HEAD, RUN_COMMIT, MERGE = "a1" * 20, "b2" * 20, "c3" * 20
+LATER_HEAD, LATER_COMMIT = "e5" * 20, "f6" * 20
 
 
 @pytest.fixture()
 def store(env, monkeypatch):
-    """Two projects: `one` (with a head, a run commit and a merge) and `two`."""
+    """Two projects: `one` (with a head, a run commit and a merge) and `two`, and `later`,
+    another run of `one`'s campaign with its own run commit."""
     stamps = iter(range(10, 99))
     monkeypatch.setattr(S, "now_iso", lambda: f"2026-01-01T00:00:{next(stamps)}Z")
     _record(env, {"findings": [_finding("one", metadata={"net": ["VBUS", "GND"], "k": ["a=b"]},
@@ -153,18 +155,31 @@ def store(env, monkeypatch):
     ATT.link(env.cfg, _state(env), merged=MERGE)
     _record(env, {"findings": [_finding("two", metadata={"net": ["VBUS"]})]}, "002",
             state=_state(env, "C-2", "Other", "SPEC-0002"), head="d4" * 20, idea="IDEA-8")
+    _record(env, {"findings": [_finding("later", metadata={"net": ["SDA"]})]}, "003",
+            head=LATER_HEAD)
+    ATT.link(env.cfg, _state(env), run_id="003", commit=LATER_COMMIT)
     return env
 
 
 def test_the_list_has_commits_merged_and_paths(store):
     result = _cli(store)
     assert result.exit_code == 0, result.output
-    one, two = json.loads(result.output)["records"]
+    one, two, later = json.loads(result.output)["records"]
     assert (one["commits"], one["merged"]) == ([RUN_COMMIT], [MERGE])
+    assert (later["commits"], later["merged"]) == ([LATER_COMMIT], [MERGE])
     assert (two["commits"], two["merged"], two["files"]) == ([], [], [])
     path = store.tmp / "data" / "attachments" / "Proj" / f"{SHA_PNG}.png"
     assert one["files"][0]["path"] == str(path) and path.read_bytes() == PNG
     assert one["metadata"] == {"net": ["VBUS", "GND"], "k": ["a=b"]}
+
+
+def test_commits_and_merged_stay_within_their_campaign(env):
+    _record(env, {"decisions": [{"title": "mine"}]})
+    _record(env, {"decisions": [{"title": "theirs"}]}, state=_state(env, "C-2"))  # same run id
+    ATT.link(env.cfg, _state(env), run_id="001", commit=RUN_COMMIT)
+    ATT.link(env.cfg, _state(env), merged=MERGE)
+    got = {r["title"]: (r["commits"], r["merged"]) for r in ATT.listing(env.cfg)}
+    assert got == {"mine": ([RUN_COMMIT], [MERGE]), "theirs": ([], [])}
 
 
 def test_records_are_oldest_first_across_projects(env):
@@ -177,12 +192,14 @@ def test_records_are_oldest_first_across_projects(env):
 
 
 @pytest.mark.parametrize("args,want", [
-    (["--project", "Proj"], ["one"]), (["--project", "Other"], ["two"]),
+    (["--project", "Proj"], ["one", "later"]), (["--project", "Other"], ["two"]),
     (["--project", "proj"], []),
     (["--idea", "idea-7"], ["one"]), (["--spec", "spec-0002"], ["two"]),
-    (["--campaign", "C-2"], ["two"]), (["--run", "001"], ["one"]),
+    (["--campaign", "C-1"], ["one", "later"]), (["--campaign", "C-2"], ["two"]),
+    (["--run", "001"], ["one"]), (["--run", "003"], ["later"]),
     (["--commit", HEAD[:7]], ["one"]), (["--commit", HEAD.upper()], ["one"]),
-    (["--commit", RUN_COMMIT[:9]], ["one"]), (["--commit", MERGE], ["one"]),
+    (["--commit", RUN_COMMIT[:9]], ["one"]), (["--commit", LATER_COMMIT], ["later"]),
+    (["--commit", MERGE], ["one", "later"]),
     (["--commit", "d4d4d4d"], ["two"]), (["--commit", "fffffff"], []),
     (["--meta", "net=VBUS"], ["one", "two"]), (["--meta", "net=GND"], ["one"]),
     (["--meta", "net=VBUS", "--meta", "net=GND"], ["one"]),
@@ -221,7 +238,7 @@ def test_reading_changes_nothing(store):
     ATT.for_campaign(store.cfg, _state(store, project="Never"))
     assert ATT.read_picture_by_sha(store.cfg, SHA_PNG) == (PNG, "image/png")
     assert ATT.read_picture_by_sha(store.cfg, "0" * 64) is None
-    assert _titles(store, "--commit", MERGE) == ["one"]
+    assert _titles(store, "--commit", MERGE) == ["one", "later"]
     assert _snapshot(store) == before
 
 
@@ -232,9 +249,10 @@ def test_only_64_lowercase_hex_characters_name_a_picture(env, name):
 
 
 @pytest.mark.parametrize("name,incomplete,want", [
-    ("run_id", "00", ["001", "002"]), ("run_id", "002", ["002"]),
-    ("commit", "", sorted([HEAD, RUN_COMMIT, MERGE, "d4" * 20])), ("commit", "c3", [MERGE]),
-    ("meta", "net=", ["net=GND", "net=VBUS"]), ("meta", "k=", ["k=a=b"])])
+    ("run_id", "00", ["001", "002", "003"]), ("run_id", "002", ["002"]),
+    ("commit", "", sorted([HEAD, RUN_COMMIT, MERGE, "d4" * 20, LATER_HEAD, LATER_COMMIT])),
+    ("commit", "c3", [MERGE]),
+    ("meta", "net=", ["net=GND", "net=SDA", "net=VBUS"]), ("meta", "k=", ["k=a=b"])])
 def test_the_options_complete_from_the_store(store, name, incomplete, want):
     cmd = attachments_group.commands["list"]
     (param,) = [p for p in cmd.params if p.name == name]

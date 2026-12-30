@@ -7756,15 +7756,17 @@ test("home usage fact: `as of` follows the backend whose report is old; Claude a
 
 // ---- SPEC-0994: stored pictures, metadata and decisions in the findings list ----------------------
 
-const PIC = "c".repeat(64), HTML = "<img src=x onerror=alert(1)>";
+const PIC = "c".repeat(64), PIC2 = "e".repeat(64), PIC3 = "f".repeat(64), HTML = "<img src=x onerror=alert(1)>";
 const keptDoc = () => {
   const d = paneDoc();
   d.attachments = {
     findings: [
       { key: "k1", title: "open one", severity: "major", metadata: { net: ["VBUS"] },
         files: [{ sha256: PIC, caption: "Before", role: "before" }] },
-      { key: "gone", title: HTML, severity: "nit", metadata: { part: ["U3", "U4"] }, files: [] }],
-    decisions: [{ title: HTML, reason: "<b>why</b>", metadata: { k: [HTML] }, files: [] }] };
+      { key: "gone", title: HTML, severity: "nit", metadata: { part: ["U3", "U4"] },
+        files: [{ sha256: PIC2, caption: "", role: "evidence" }] }],
+    decisions: [{ title: HTML, reason: "<b>why</b>", metadata: { k: [HTML] },
+      files: [{ sha256: PIC3, caption: "Plan", role: "proposed" }] }] };
   return d;
 };
 const listOf = (t) => byClass(paneOf(t), "pane-scroll")[0];
@@ -7785,7 +7787,10 @@ test("SPEC-0994: the strip stands under its row, the other pictures and decision
   assert.equal(byClass(paneOf(t), "pane-total")[0].textContent, "3");
   const entries = byClass(listOf(t), "pane-entry");
   assert.equal(entries.length, 2);
-  for (const e of entries) assert.equal(e.find((n) => n.tag === "button" || n.tag === "img" || n.tag === "b").length, 0);
+  for (const e of entries) assert.equal(e.find((n) => n.tag === "button" || n.tag === "b").length, 0);
+  // each entry's one image is its thumbnail: none is made from the HTML in its text
+  assert.deepEqual(entries.map((e) => imagesIn(e).map((i) => i.src)),
+    [["/api/attachments/" + PIC2], ["/api/attachments/" + PIC3]]);
   assert.ok(entries[0].textContent.includes(HTML) && entries[0].textContent.includes("nit"));
   assert.ok(entries[0].textContent.includes("part: U3, U4"));
   assert.ok(entries[1].textContent.includes(HTML) && entries[1].textContent.includes("<b>why</b>"));

@@ -330,6 +330,7 @@ Criteria, in the order listed:
 - AC9: `tests/test_dashboard_server.py::test_a_picture_the_reader_does_not_take_is_404`
 - AC9: `tests/test_dashboard_server.py::test_the_picture_route_refuses_other_methods_hosts_and_identities`
 - AC10: `tests/test_attachments_list.py::test_the_list_has_commits_merged_and_paths`
+- AC10: `tests/test_attachments_list.py::test_commits_and_merged_stay_within_their_campaign`
 - AC10: `tests/test_attachments_list.py::test_records_are_oldest_first_across_projects`
 - AC10: `tests/test_attachments_list.py::test_each_filter`
 - AC10: `tests/test_attachments_list.py::test_a_record_without_the_filtered_value_does_not_match`
