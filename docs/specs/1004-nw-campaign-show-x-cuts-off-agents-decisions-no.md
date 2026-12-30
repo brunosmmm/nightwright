@@ -2,9 +2,10 @@
 id: SPEC-1004
 title: nw campaign show prints agents' decisions and finding pictures in full
 short_title: "Show decisions in campaign show"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-30
+updated: 2026-12-30
 source_idea: IDEA-2537
 parent: none
 kind: feature
