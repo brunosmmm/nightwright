@@ -226,3 +226,10 @@ test("SPEC-0994: the large strip gives each picture its caption and role", () =>
   assert.deepEqual(box.find((e) => e.tag === "figcaption").map((c) => c.textContent),
     ["<b>Before</b> · before", "evidence"]);
 });
+
+test("SPEC-0994: without a readable flow section every finding entry is in `other`", () => {
+  const m = P.paneModel(doc(four(), { flow: { error: "boom" },
+    attachments: { findings: [entry("a"), entry("b")], decisions: [{ title: "D" }] } }));
+  assert.equal(m.ok, false);
+  assert.deepEqual([m.other.map((e) => e.key), m.decisions.map((e) => e.title)], [["a", "b"], ["D"]]);
+});

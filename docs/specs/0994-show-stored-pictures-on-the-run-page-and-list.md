@@ -294,42 +294,57 @@ not change: no kind of record is added, and it does not name the `about` list.
 
 ### Test record (2026-12-30)
 
-Criteria, in the order listed (`att` = `tests/test_attachments.py`, `list` =
-`tests/test_attachments_list.py`, `srv` = `tests/test_dashboard_server.py`):
+Criteria, in the order listed:
 
-- AC1: `att::test_reviewer_schemas_take_the_keys_and_a_wrong_type_never_fails`,
-  `att::test_many_values_under_one_key_are_all_kept`,
-  `att::test_over_a_limit_or_of_a_wrong_type_is_dropped_with_one_note`,
-  `att::test_an_implementers_metadata_reaches_the_record_and_the_event`,
-  `att::test_a_dropped_value_gives_the_runs_one_info_finding`,
-  `att::test_an_about_list_in_an_answer_is_the_key_about`,
-  `tests/test_attachments_e2e.py::test_pictures_are_kept_after_merge_and_sweep`
-- AC2: `att::test_prompt_paragraph`, `att::test_record_fields_dedup_idempotence_and_links`,
-  `att::test_stripped_and_the_finding_key_ignore_metadata`
-- AC3: `list::test_an_old_about_list_is_the_key_about_and_the_index_is_not_rewritten`,
-  `tests/test_dashboard_campaign.py::test_the_document_has_attachments_only_with_records`
-- AC4: `list::test_for_campaign_joins_and_lists_each_file_and_value_once` and the other
-  `test_for_campaign_*` cases; `tests/test_dashboard_campaign.py::test_an_attachments_failure_fails_alone`
-- AC5: `tests/js/page_logic.test.js` (the three `SPEC-0994` list cases),
-  `tests/js/runpanels.test.js` (`an entry goes on the row with its key`)
-- AC6: `tests/js/page_logic.test.js` (`the opened finding shows its pictures`),
-  `tests/js/runitems.test.js` (the two `SPEC-0994` cases)
-- AC7: `tests/js/runpanels.test.js` (`the strip draws thumbnails`, `an image URL is built only
-  from 64 lowercase hex characters`), `tests/js/page_logic.test.js`
-- AC8: `srv::test_a_stored_picture_is_served_as_an_image_and_nothing_else`
-- AC9: `srv::test_a_picture_the_reader_does_not_take_is_404`,
-  `srv::test_the_picture_route_refuses_other_methods_hosts_and_identities`
-- AC10: `list::test_the_list_has_commits_merged_and_paths`, `list::test_each_filter`,
-  `list::test_a_bad_commit_or_meta_is_a_usage_error`,
-  `list::test_an_empty_store_lists_nothing_and_creates_nothing`
-- AC11: `list::test_reading_changes_nothing`, `srv` route refusal test
-- AC12: `python3 tools/system_map.py` (OK), `tests/test_system_map.py`
+- AC1: `tests/test_attachments.py::test_reviewer_schemas_take_the_keys_and_a_wrong_type_never_fails`
+- AC1: `tests/test_attachments.py::test_many_values_under_one_key_are_all_kept`
+- AC1: `tests/test_attachments.py::test_over_a_limit_or_of_a_wrong_type_is_dropped_with_one_note`
+- AC1: `tests/test_attachments.py::test_an_implementers_metadata_reaches_the_record_and_the_event`
+- AC1: `tests/test_attachments.py::test_a_dropped_value_gives_the_runs_one_info_finding`
+- AC1: `tests/test_attachments.py::test_an_about_list_in_an_answer_is_the_key_about`
+- AC1: `tests/test_attachments_e2e.py::test_pictures_are_kept_after_merge_and_sweep`
+- AC2: `tests/test_attachments.py::test_prompt_paragraph`
+- AC2: `tests/test_attachments.py::test_record_fields_dedup_idempotence_and_links`
+- AC2: `tests/test_attachments.py::test_stripped_and_the_finding_key_ignore_metadata`
+- AC3: `tests/test_attachments_list.py::test_an_old_about_list_is_the_key_about_and_the_index_is_not_rewritten`
+- AC3: `tests/test_dashboard_campaign.py::test_the_document_has_attachments_only_with_records`
+- AC4: `tests/test_attachments_list.py::test_for_campaign_joins_and_lists_each_file_and_value_once`
+- AC4: `tests/test_attachments_list.py::test_the_entry_takes_title_and_severity_from_its_newest_record`
+- AC4: `tests/test_attachments_list.py::test_for_campaign_returns_only_its_campaigns_records`
+- AC4: `tests/test_attachments_list.py::test_for_campaign_is_none_without_an_entry`
+- AC4: `tests/test_dashboard_campaign.py::test_the_document_has_attachments_only_with_records`
+- AC4: `tests/test_dashboard_campaign.py::test_an_attachments_failure_fails_alone`
+- AC5: `tests/js/page_logic.test.js::SPEC-0994: the strip stands under its row, the other pictures and decisions after the findings`
+- AC5: `tests/js/page_logic.test.js::SPEC-0994: the groups are drawn without any finding`
+- AC5: `tests/js/page_logic.test.js::SPEC-0994: a document without attachments draws the list as before`
+- AC5: `tests/js/runpanels.test.js::SPEC-0994: an entry goes on the row with its key; the rest and the decisions are apart`
+- AC5: `tests/js/runpanels.test.js::SPEC-0994: both groups stand without any finding; without attachments the model is as before`
+- AC5: ``tests/js/runpanels.test.js::SPEC-0994: without a readable flow section every finding entry is in `other```
+- AC6: `tests/js/page_logic.test.js::SPEC-0994: the opened finding shows its pictures with caption and role, and its metadata`
+- AC6: `tests/js/runitems.test.js::SPEC-0994: the opened finding shows its pictures, captions, roles and metadata`
+- AC6: `tests/js/runitems.test.js::SPEC-0994: a finding with metadata alone is headed Metadata; without an entry there is no block`
+- AC7: `tests/js/runpanels.test.js::SPEC-0994: the strip draws thumbnails, a line per key, and HTML as text`
+- AC7: `tests/js/runpanels.test.js::SPEC-0994: an image URL is built only from 64 lowercase hex characters`
+- AC7: `tests/js/page_logic.test.js::SPEC-0994: the strip stands under its row, the other pictures and decisions after the findings`
+- AC8: `tests/test_dashboard_server.py::test_a_stored_picture_is_served_as_an_image_and_nothing_else`
+- AC9: `tests/test_dashboard_server.py::test_a_picture_the_reader_does_not_take_is_404`
+- AC9: `tests/test_dashboard_server.py::test_the_picture_route_refuses_other_methods_hosts_and_identities`
+- AC10: `tests/test_attachments_list.py::test_the_list_has_commits_merged_and_paths`
+- AC10: `tests/test_attachments_list.py::test_records_are_oldest_first_across_projects`
+- AC10: `tests/test_attachments_list.py::test_each_filter`
+- AC10: `tests/test_attachments_list.py::test_a_record_without_the_filtered_value_does_not_match`
+- AC10: `tests/test_attachments_list.py::test_a_bad_commit_or_meta_is_a_usage_error`
+- AC10: `tests/test_attachments_list.py::test_an_empty_store_lists_nothing_and_creates_nothing`
+- AC11: `tests/test_attachments_list.py::test_reading_changes_nothing`
+- AC11: `tests/test_dashboard_server.py::test_the_picture_route_refuses_other_methods_hosts_and_identities`
+- AC12: `tests/test_system_map.py` and `python3 tools/system_map.py` (OK)
 - AC13 (post-merge): not run.
 
-Run and passing: the test files of the Test plan, plus `tests/test_cli_startup.py` and
-`tests/test_completion.py`; `tests/test_dashboard_layout.py` on a worker (GATEJOB-5928);
-`python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0. The affected
-tests are left to gating.
+Run and passing: the test files of the Test plan, plus `tests/test_cli_startup.py`,
+`tests/test_completion.py`, `tests/test_rich_output_guard.py` and the `tree_guard` tests;
+`tests/test_dashboard_layout.py` on a worker (GATEJOB-5928); `python3 tools/test_tiers.py --check`
+and `python3 tools/system_map.py` exit 0. The affected tests are left to gating. The first gate
+stopped on the raw-output guard: the command's JSON write is now in its allowlist.
 
 ### As shipped
 

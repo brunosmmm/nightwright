@@ -242,3 +242,19 @@ def test_the_options_complete_from_the_store(store, name, incomplete, want):
     before = _snapshot(store)
     assert [i.value for i in param.shell_complete(ctx, incomplete)] == want
     assert _snapshot(store) == before
+
+
+@pytest.mark.parametrize("args", [["--idea", "IDEA-7"], ["--spec", "SPEC-0001"],
+                                  ["--commit", "a" * 7], ["--meta", "net=VBUS"]])
+def test_a_record_without_the_filtered_value_does_not_match(env, args):
+    _record(env, {"decisions": [{"title": "bare"}]}, state=_state(env, spec=None))
+    assert _titles(env) == ["bare"] and _titles(env, *args) == []
+
+
+@pytest.mark.parametrize("name", ["run_id", "commit", "meta"])
+def test_an_empty_store_completes_nothing_and_creates_nothing(env, name):
+    cmd = attachments_group.commands["list"]
+    (param,) = [p for p in cmd.params if p.name == name]
+    ctx = click.Context(cmd, obj={**env.cfg, "config_dir": str(env.tmp)})
+    assert param.shell_complete(ctx, "") == []
+    assert not (env.tmp / "data").exists()

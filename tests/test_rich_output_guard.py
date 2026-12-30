@@ -109,6 +109,7 @@ ALLOWED = {
     ("agentic/cli_dashboard.py", "_print_status"): "dashboard status: plain text for scripts and ssh callers (SPEC-0427)",
     ("agentic/cli_dashboard.py", "status_cmd"): "JSON emitter (--json) (SPEC-0427)",
     ("agentic/cli_data.py", "data_usage_cmd"): "nw data usage --json: machine-readable JSON document (SPEC-0580)",
+    ("agentic/cli_attachments.py", "attachments_list_cmd"): "JSON emitter: nw.attachment.list.v1, always JSON (SPEC-0994)",
     ("agentic/cli_hosts.py", "hosts_add"): "prints the bare enrol blob on stdout for piping to `nw hosts enrol` (SPEC-0529)",
     ("agentic/cli_hosts.py", "hosts_list"): "tab-separated host lines for scripts (SPEC-0529)",
     ("agentic/cli_hosts.py", "hosts_rm"): "one-line unenrol reminder for scripts (SPEC-0529)",
