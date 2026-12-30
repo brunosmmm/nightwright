@@ -19,7 +19,6 @@ import os
 import re
 import socket
 import subprocess
-import sys
 
 from .. import notify as _notify_mod
 from .. import worknames as WN
@@ -692,6 +691,7 @@ def _reread_pictures(plan: dict) -> list:
 def _index_pictures(cfg, rec: dict, files: list) -> dict:
     """The index record of a question's pictures (SPEC-1002). The question is already written, so
     an error is only reported."""
+    from ..render import warn
     from . import attachments as ATT
     if files:
         try:
@@ -699,7 +699,7 @@ def _index_pictures(cfg, rec: dict, files: list) -> dict:
                                title=rec.get("question"), campaign=rec.get("campaign"),
                                idea=rec.get("idea_id"), spec=rec.get("spec_id"))
         except (OSError, ValueError) as e:
-            sys.stderr.write(f"{rec['id']}: the pictures were not added to the index: {e}\n")
+            warn(f"{rec['id']}: the pictures were not added to the index: {e}")
     return rec
 
 

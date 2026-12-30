@@ -222,32 +222,37 @@ Run and passing: `tests/test_attach_option.py` (new) and the regression-guard fi
 `python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and
 `python3 tools/spec_lint.py` exit 0. The affected tests were left to gating.
 
-Tests per criterion (`tests/test_attach_option.py::` unless another file is named):
+Tests per criterion:
 
-- AC1: `test_a_question_keeps_its_pictures`, `test_the_dry_run_names_the_pictures_and_writes_nothing`
-- AC2: `test_a_refused_file_writes_nothing`,
-  `test_a_read_error_is_refused_and_a_long_question_is_cut_as_the_title`
-- AC3: `test_a_joined_question_gets_only_the_pictures_it_does_not_hold`
-- AC4: `test_capture_and_log_leave_the_idea_as_without_attach`,
-  `test_capture_and_log_print_and_record_project_and_spec`,
-  `test_show_lists_the_pictures_of_commands_and_questions`
-- AC5: `test_without_attach_a_question_is_as_before`,
-  `test_capture_and_log_leave_the_idea_as_without_attach`
-- AC6: `test_attached_records_are_listed_and_grouped_apart`,
-  `test_attached_bytes_do_not_count_against_a_campaigns_runs`
-- AC7: `test_the_inbox_entry_carries_the_pictures`,
-  `test_the_idea_page_has_the_pictures_after_the_project_changed`; `tests/js/page_logic.test.js`
+- AC1: `tests/test_attach_option.py::test_a_question_keeps_its_pictures`, `tests/test_attach_option.py::test_the_dry_run_names_the_pictures_and_writes_nothing`
+- AC2: `tests/test_attach_option.py::test_a_refused_file_writes_nothing`,
+  `tests/test_attach_option.py::test_a_read_error_is_refused_and_a_long_question_is_cut_as_the_title`
+- AC3: `tests/test_attach_option.py::test_a_joined_question_gets_only_the_pictures_it_does_not_hold`
+- AC4: `tests/test_attach_option.py::test_capture_and_log_leave_the_idea_as_without_attach`,
+  `tests/test_attach_option.py::test_capture_and_log_print_and_record_project_and_spec`,
+  `tests/test_attach_option.py::test_show_lists_the_pictures_of_commands_and_questions`
+- AC5: `tests/test_attach_option.py::test_without_attach_a_question_is_as_before`,
+  `tests/test_attach_option.py::test_capture_and_log_leave_the_idea_as_without_attach`
+- AC6: `tests/test_attach_option.py::test_attached_records_are_listed_and_grouped_apart`,
+  `tests/test_attach_option.py::test_attached_bytes_do_not_count_against_a_campaigns_runs`
+- AC7: `tests/test_attach_option.py::test_the_inbox_entry_carries_the_pictures`,
+  `tests/test_attach_option.py::test_the_idea_page_has_the_pictures_after_the_project_changed`; `tests/js/page_logic.test.js`
   "SPEC-1002: a question draws its pictures…" and "…stand under Other pictures";
   `tests/js/ideas_reader.test.js` and `tests/js/runpanels.test.js` "SPEC-1002: …"
 - AC8: `tests/test_system_map.py::test_the_repositorys_own_list_of_records`,
-  `::test_own_map_loads_and_holds_the_named_parts`
+  `tests/test_system_map.py::test_own_map_loads_and_holds_the_named_parts`
 
-Failure cases: `test_a_file_changed_since_the_plan_is_refused`,
-`test_a_store_error_leaves_no_record_and_no_park`,
-`test_an_index_error_keeps_the_question_and_is_reported`,
-`test_a_store_error_after_the_write_says_what_was_written`,
-`test_a_failed_summary_still_stores_the_pictures`,
-`test_show_leaves_out_a_store_that_cannot_be_read`.
+Failure cases: `tests/test_attach_option.py::test_a_file_changed_since_the_plan_is_refused`,
+`tests/test_attach_option.py::test_a_store_error_leaves_no_record_and_no_park`,
+`tests/test_attach_option.py::test_an_index_error_keeps_the_question_and_is_reported`,
+`tests/test_attach_option.py::test_a_store_error_after_the_write_says_what_was_written`,
+`tests/test_attach_option.py::test_a_failed_summary_still_stores_the_pictures`,
+`tests/test_attach_option.py::test_show_leaves_out_a_store_that_cannot_be_read`,
+`tests/test_attach_option.py::test_a_printed_picture_line_keeps_brackets_and_is_not_wrapped`,
+`tests/test_attach_option.py::test_concurrent_stores_of_one_file_add_one_record`.
+
+After the first gate run, the two new raw output calls go through `warn` and the console;
+`tests/test_rich_output_guard.py` and `tests/test_attach_option.py` pass.
 
 ### As shipped
 

@@ -629,7 +629,8 @@ def _store_idea_pictures(cfg, selector, pictures, done) -> None:
     except (ValueError, OSError) as e:
         raise click.ClickException(f"{done}, but the pictures were not stored: {e}") from e
     for p in stored:
-        click.echo(f"picture {p['name']}: {p['path']}")
+        console.print(f"picture {p['name']}: {p['path']}", markup=False, highlight=False,
+                      soft_wrap=True)
 
 
 _EXTRA_CAPTURE_VERBS = frozenset({"list", "ls", "help", "rm", "delete", "del", "new", "edit",

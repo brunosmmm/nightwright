@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 from pathlib import Path
 
 import pytest
@@ -368,3 +369,28 @@ def test_a_read_error_is_refused_and_a_long_question_is_cut_as_the_title(cfg, mo
     r = run("idea", "Some", "text", "--attach", "shot.png")
     assert r.exit_code != 0 and "shot.png: cannot be read: disk full" in r.output
     assert "Some text" not in ideas_text(cfg)
+
+
+def test_a_printed_picture_line_keeps_brackets_and_is_not_wrapped(cfg, tmp_path):
+    name = "[red]" + "x" * 150 + "\n[b].png"
+    (tmp_path / name).write_bytes(PNG)
+    shown = name.replace("\n", " ")                                  # control characters go
+    stored = ATT.project_dir(cfg, None) / f"{sha(PNG)}.png"
+    out = ok("idea", "Some", "text", "--attach", name)
+    assert f"picture {shown}: {stored}\n" in out
+
+
+def test_concurrent_stores_of_one_file_add_one_record(cfg):
+    files = ATT.read_all(["shot.png"])
+    start = threading.Barrier(8)
+
+    def store():
+        start.wait()
+        ATT.store_attached(cfg, project=None, files=files, source="IDEA-002", title="t")
+
+    threads = [threading.Thread(target=store) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert [r["source"] for r in index(cfg)] == ["IDEA-002"]
