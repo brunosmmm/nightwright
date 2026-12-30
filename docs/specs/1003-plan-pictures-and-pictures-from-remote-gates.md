@@ -83,8 +83,8 @@ pictures:
 
 ### The gate folder (`agentic/gates.py`)
 
-- `run_gate` uses `<log folder>/pictures/<log stem>/` (for example `gates/pictures/003-ui/`, a retry
-  `003-ui.r1/`). It removes what is there, creates it and sets `NW_GATE_PICTURES` to its absolute
+- `run_gate` uses `<log folder>/pictures/<log stem>/` (for example `gates/pictures/003-ui/`, the
+  `failed_first` prelude `003-ui.ff/`, a retry `003-ui.r1/`). It removes what is there, creates it and sets `NW_GATE_PICTURES` to its absolute
   path, replacing an inherited value. An empty folder is removed when the gate ends.
 - If the folder cannot be made, the variable is unset and the gate runs as today.
 - The contract is documented in `docs/product/loop/profiles-and-gates.md`: write PNG or JPEG files
@@ -92,7 +92,9 @@ pictures:
 
 ### Which files are taken (`agentic/attachments.py`)
 
-One function reads a gate's folders (the first attempt, then each retry, names sorted). A file is
+One function reads a gate's folders: the `failed_first` prelude (`<stem>.ff`), the first attempt
+(`<stem>`), then each retry (`<stem>.r<n>`), names sorted within each. So a prelude whose
+reproduced failure is the gate's result keeps its pictures. A file is
 taken if it is directly in the folder, passes `read_picture` (no symlink, regular file, PNG or JPEG
 by content, at most 2 MiB) and is among the first 12 distinct files of that gate in that run. Every
 other entry is a refusal with its name and reason. Local recording and the worker both use it.
@@ -100,11 +102,11 @@ other entry is a refusal with its name and reason. Local recording and the worke
 ### From a worker (`agentic/worker.py`, `agentic/remote_gates.py`)
 
 - The `gate` frame gains two optional keys beside `files`: `pictures`, a list of
-  `{"folder": "<stem>[.rN]", "name": "…", "data": "<base64>"}` with the accepted files, and
+  `{"folder": "<stem>[.ff|.rN]", "name": "…", "data": "<base64>"}` with the accepted files, and
   `picture_notes`, the refusals. An older coordinator ignores both. An older worker sends neither and
-  sets no variable.
+  sets no variable. Today only a local gate is given the previous result that starts a prelude.
 - `_take_gate`, when it writes the frame's files, checks each entry again: `folder` is exactly this
-  gate's stem or a retry of it, `name` is a plain file name of at most 200 characters, and the bytes
+  gate's stem, its `.ff` prelude or a retry of it, `name` is a plain file name of at most 200 characters, and the bytes
   are PNG or JPEG of at most 2 MiB, at most 12 per gate. It writes them under `gates/pictures/`.
   Refusals go to `gates/pictures/<stem>.refused`. A bad or wrong-typed picture entry is skipped with
   a refusal line and is never a `RemoteFailure`.
@@ -126,8 +128,8 @@ gates.
 - A file already recorded for that `source` is left out, so an adopted job records nothing twice.
 - Gate records have their own limit of 20 MiB of distinct files per campaign. They do not count
   against the agents' limit, and agents' files do not count against theirs.
-- Once recorded, the gate's `pictures/` folders and `.refused` file are removed. If storing fails,
-  they are kept.
+- Once recorded, the gate's `pictures/` folders (`.ff` and retries included) and `.refused` file are
+  removed. If storing fails, they are kept.
 - Refusals and errors of one gate make one `finding` of severity `info`, persona `gates`, titled
   `attachment refused` (a store error names the kept folder). Nothing here raises: the `GateRun` is
   the same as without pictures.
@@ -175,12 +177,13 @@ The pictures appear as decisions on the campaign's run page.
 
 ## Acceptance criteria
 
-- [ ] A gate finds an empty, existing folder in `NW_GATE_PICTURES`, also on a retry and on a worker;
-      an inherited value or a leftover file of an earlier run is never used; a gate that writes
+- [ ] A gate finds an empty, existing folder in `NW_GATE_PICTURES`, also on a `failed_first`
+      prelude, on a retry and on a worker; an inherited value or a leftover file of an earlier run is never used; a gate that writes
       nothing leaves no folder, and its result is as before.
 - [ ] Pictures a gate writes on a worker arrive on the coordinator and, for a loop or close gate of a
       campaign, are stored by checksum with a `gate` record holding the fields of *Keeping a
-      campaign's pictures*; a local gate run gives the same record.
+      campaign's pictures*; a local gate run gives the same record. This holds for the pictures of
+      every attempt, including those of a prelude whose failure is the gate's result.
 - [ ] A symlink, a non-regular file, a subfolder, content that is not PNG or JPEG, a file over 2 MiB,
       files beyond 12 per gate and beyond 20 MiB per campaign are refused with one info note; a store
       error gives a note and keeps the folder. The gate result and campaign state are unchanged in
@@ -210,7 +213,8 @@ The pictures appear as decisions on the campaign's run page.
 - `tests/test_gate_pictures.py` (new, `pytestmark = pytest.mark.fast`): real gate commands through
   `run_gate` and `run_all` (folder, inherited value, leftover, retry, empty folder); each refusal and
   limit; record fields, idempotence, separate limits, store error, `GATEJOB-` state stores nothing;
-  `grouped` and `nw attachments list`; `gate_files` / `_take_gate` with bad, wrong-typed and missing
+  `grouped` and `nw attachments list`; a `failed_first` prelude that reproduces the failure, whose
+  picture is stored and whose `.ff` folder is removed; `_take_gate` with a `.ff` folder entry; `gate_files` / `_take_gate` with bad, wrong-typed and missing
   picture keys; the spec writer schema, conformance, prompt sentence per persona, invariant and
   folder setup.
 - `tests/test_remote_gate_pictures.py` (new, `pytestmark = pytest.mark.remote`): over the loopback
