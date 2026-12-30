@@ -74,7 +74,10 @@ The command is still `RPN.tail_command(cfg, cid)`, unchanged, run as
 `/bin/sh -c "ulimit -c 0; exec <command>"` (no core file from the abort below).
 
 **Running it.** One helper takes the command, the environment, the folder, the text that means
-ready, and the two waits (defaults: 120 s to be ready, 30 s to end after SIGTERM):
+ready, the two waits (defaults: 120 s to be ready, 30 s to end after SIGTERM) and an optional
+started text. It runs whatever command it is given in the `/bin/sh -c` form above. With a started
+text, it first waits up to 120 s for that text on stdout, and the ready bound counts from there, so
+a test with a short ready bound does not depend on how fast its child starts:
 
 1. stdout is read by a thread as now; stderr goes to a file under the folder.
 2. It waits until the ready text appears **or the process ends**.
@@ -83,8 +86,10 @@ ready, and the two waits (defaults: 120 s to be ready, 30 s to end after SIGTERM
    `SigCgt` lines of `/proc/<pid>/status` (left out where that file does not exist), then sends
    SIGABRT, which makes `faulthandler` write the Python stack of every thread to stderr even when
    the main thread is stuck in C code. After 10 s it sends SIGKILL. It then raises `AssertionError`
-   holding the failed step, the return code, the last 4000 characters of stdout and of stderr, and
-   the status lines.
+   holding the failed step, the return code, the status lines, the last 4000 characters of stdout;
+   of stderr, the text from `Fatal Python error` on, cut at its end to 16000 characters (the stacks
+   come first, innermost call first), and the last 4000 characters before it; when there is no
+   `Fatal Python error`, the last 4000 characters of stderr.
 5. On every way out, an exception included, the child is killed if still alive and then reaped.
 
 The test keeps its present assertions on the successful run: still running when ready, return code
@@ -122,6 +127,10 @@ picture: none
       `NW_` or `HERDR_` variable, and sends the child's stderr to a file.
 - [ ] A child that is ready and ignores SIGTERM makes the helper raise `AssertionError` whose text
       holds the child's stdout, the `SigIgn` line and the Python stack, and the child is reaped.
+- [ ] A child that stays alive and never prints the ready text makes the helper raise
+      `AssertionError` after the ready bound, naming that step and holding the child's stderr and
+      Python stack, and the child is reaped. With a stack dump longer than 4000 characters, the
+      report still holds `Fatal Python error` and the innermost frame.
 - [ ] A child that ends before it is ready makes the helper raise `AssertionError` with its return
       code and stderr, without waiting out the ready bound.
 - [ ] `test_typed_command_runs_the_campaign_viewer` passes with its present assertions.
@@ -140,6 +149,11 @@ picture: none
   - A test with a Python child that ignores SIGTERM, prints a ready text and sleeps, run with a
     short end bound: asserts the report's stdout, `SigIgn` line (on Linux), `Fatal Python error`
     stack and that the child was reaped.
+  - A test with a Python child that ignores SIGTERM, writes to stderr, prints a started text and
+    sleeps without printing the ready text, in a function `innermost` reached through 90 recursive
+    calls (a dump longer than 4000 characters), run with a short ready bound: asserts the failed
+    step, the stderr text, the `Fatal Python error` stack, `in innermost` and that the child was
+    reaped.
   - A test with a Python child that writes to stderr and exits 3 before the ready text: asserts
     the return code and the stderr text in the report.
 - **Manual verification:** `uv run pytest -q tests/test_herdr.py -n 19`, run several times; note
