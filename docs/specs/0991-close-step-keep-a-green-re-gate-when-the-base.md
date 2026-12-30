@@ -2,7 +2,7 @@
 id: SPEC-0991
 title: "Close step: keep a green re-gate when the base moved only by docs-only paths"
 short_title: "Keep green re-gate on docs-only moves"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -146,28 +146,28 @@ its green gate run when the base moved only in these paths.
 
 ## Acceptance criteria
 
-- [ ] With `merge.docs_only_paths` set and a base commit touching only listed paths after the
+- [x] With `merge.docs_only_paths` set and a base commit touching only listed paths after the
       re-gate, the campaign reaches `MERGED` with exactly one close gate run, also with a close
       attempt limit of 1, and the base holds both the new commit and the campaign's change.
-- [ ] That merge's `close` record has `base_carry` with the gated base, the new base, the gated
+- [x] That merge's `close` record has `base_carry` with the gated base, the new base, the gated
       head and the changed paths; `target_sha` is the new base, `gate_head` is the gated head,
       the record passes `schemas.ledger_problems`, and the events hold the "kept the green gate
       run" finding.
-- [ ] With the list empty, a moved base retries and parks as before, and the close record of an
+- [x] With the list empty, a moved base retries and parks as before, and the close record of an
       unmoved base has no `base_carry`.
-- [ ] A base move touching any path outside the list, alone or together with listed paths,
+- [x] A base move touching any path outside the list, alone or together with listed paths,
       re-gates, and an info finding names the outside paths.
-- [ ] A new base that does not descend from the gated base re-gates.
-- [ ] A rebase conflict on a listed path does not merge: the close is redone and parks
+- [x] A new base that does not descend from the gated base re-gates.
+- [x] A rebase conflict on a listed path does not merge: the close is redone and parks
       `rebase_conflict`, and the worktree is not left mid-rebase.
-- [ ] A clean rebase that changes the campaign's diff (the base edited a listed file the
+- [x] A clean rebase that changes the campaign's diff (the base edited a listed file the
       campaign also edits, or a `merge.regenerate` command writes something new) re-gates.
-- [ ] When the base moved only in listed paths but the worktree is on another branch at the
+- [x] When the base moved only in listed paths but the worktree is on another branch at the
       gated head, or has an uncommitted tracked change, nothing is rebased, both branches keep
       their heads, the uncommitted change is still there, and the finding gives the reason.
-- [ ] A worker gate run that is not bound to the gated head is not carried, and a close held by
+- [x] A worker gate run that is not bound to the gated head is not carried, and a close held by
       a red base leaves the branch head unchanged.
-- [ ] The `STARTER` comment for `docs_only_paths` mentions keeping the green close gate run.
+- [x] The `STARTER` comment for `docs_only_paths` mentions keeping the green close gate run.
 
 ## Test plan
 
@@ -195,6 +195,43 @@ its green gate run when the base moved only in these paths.
   gates pass, and `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_agentic_close.py`: 95 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- `python3 tools/spec_lint.py`: passes, with the ledger regenerated.
+- The affected tests were left to gating.
+
+All tests are in `tests/test_agentic_close.py`:
+
+- AC1: `tests/test_agentic_close.py::test_docs_only_base_move_keeps_the_gate_run`,
+  `::test_a_base_move_with_no_changed_path_keeps_the_gate_run`
+- AC2: `::test_docs_only_base_move_keeps_the_gate_run`
+- AC3: `::test_an_empty_list_regates_without_a_finding`, `::test_an_unmoved_base_has_no_base_carry`,
+  `::test_base_moving_retries_then_parks`, `::test_base_moving_once_succeeds_on_second_attempt`
+- AC4: `::test_a_base_move_outside_the_list_regates` (outside, mixed, renamed into a listed path)
+- AC5: `::test_a_base_that_does_not_descend_from_the_gated_one_regates`
+- AC6: `::test_a_conflict_on_a_listed_path_never_merges`, `::test_a_rebase_git_refuses_is_not_carried`
+- AC7: `::test_a_clean_rebase_that_changes_the_campaign_diff_regates`,
+  `::test_a_regeneration_that_writes_something_new_regates`,
+  `::test_a_regeneration_problem_is_not_carried`
+- AC8: `::test_a_disturbed_worktree_is_never_rebased` (switched, dirty, mid-rebase)
+- AC9: `::test_an_eligible_move_still_passes_the_other_checks`
+- AC10: `::test_the_starter_config_says_the_list_keeps_a_green_close_run`
+- No finding without a gate run: `::test_a_base_move_without_a_gate_run_reports_nothing`
+
+### As shipped (2026-12-29)
+
+Built as designed, with these points made exact:
+
+- The "cannot be kept" finding needs a green gate run, so a `--docs-only` merge request never
+  reports it. It is also written when an eligible move is refused by a check of step 2: the
+  worktree or branch head moved, an unbound worker run, or a red-base hold.
+- A rebase conflict on a listed path parks `rebase_conflict` when a close attempt is left (in
+  the queue this may dispatch the resolver first). On the last attempt it parks `base_moving`.
+- The carry checks for a rebase in progress before the branch name, so that case is named as a
+  rebase and not as a detached HEAD.
+
 ## Rollout / migration
 
 No flag and no migration. It is on for every project whose `merge.docs_only_paths` is not empty,
@@ -207,11 +244,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; the project's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; the project's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

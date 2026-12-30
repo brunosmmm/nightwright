@@ -1450,11 +1450,47 @@ def _gate_binds_merge(gate_run, head: str) -> bool:
     return bool(gate_run.bound and gate_run.head == head)
 
 
+def _not_carried(events, why: str) -> None:
+    """SPEC-0991: say why a green gate run is not kept across a base move."""
+    events.append(("finding", {"persona": "close", "severity": "info", "gate": "base",
+                               "title": "base moved; the green gate run cannot be kept",
+                               "detail": why, "files": []}))
+
+
+def _carry_over(state, worktree, branch, regen, target_sha, new_base, gated_head,
+                events) -> tuple[str | None, str | None]:
+    """SPEC-0991: rebase the gated branch onto `new_base`, a base that moved only in paths no gate
+    reads. Returns (new head, None), or (None, why) when the gate run cannot stand for the result."""
+    if git.rebase_in_progress(worktree):
+        return None, "a rebase is in progress in the worktree"
+    cur = git.current_branch(worktree)
+    if cur != branch:
+        return None, f"worktree {worktree} is on {cur or 'a detached HEAD'}, not {branch}"
+    if not git.is_clean(worktree, untracked=False):
+        dirty = git.status_porcelain(worktree, untracked=False)
+        return None, "worktree has uncommitted tracked changes: " + ", ".join(dirty[:10])
+    try:
+        rb = git.rebase(worktree, new_base)
+    except GitError as e:
+        return None, f"rebase failed: {e.tail}"
+    if not rb.ok:
+        return None, "rebase failed, conflicts: " + ", ".join(rb.conflicts)
+    own = not _is_merge_request(state) or bool((state.get("merge") or {}).get("own_worktree"))
+    problem = _regenerate_after_rebase(worktree, regen, events, state.get("id"), own)
+    if problem:
+        return None, f"regeneration failed: {problem}"
+    head = git.rev_parse(worktree)
+    if git.raw_diff(worktree, target_sha, gated_head) != git.raw_diff(worktree, new_base, head):
+        return None, "the campaign diff changed in the rebase"
+    return head, None
+
+
 def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *, attempts=1,
                  max_attempts=MAX_CLOSE_ATTEMPTS, _hooks=None) -> CloseOutcome:
     """The finish phase (SPEC-0220), on the main thread: the only part that writes the main
     checkout or the remote. A moved base, worktree HEAD or branch tip is a `retry` outcome
-    (CLOSING, redo the worktree phase) until `max_attempts` is spent, then a `base_moving` park."""
+    (CLOSING, redo the worktree phase) until `max_attempts` is spent, then a `base_moving` park.
+    SPEC-0991: a base that moved only in `merge.docs_only_paths` keeps the green gate run."""
     hooks = _hooks or {}
     events: list = []
     c = _close_cfg(state, project_cfg)
@@ -1482,25 +1518,69 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
                          + ", ".join(dirty[:10]), "CLOSING", events, **extra)
         if "before_merge" in hooks:
             hooks["before_merge"]()
-        if git.rev_parse(root, base) != target_sha:
-            return moved(f"{base} moved {attempts} times while closing")
+        new_base = git.rev_parse(root, base)
+        base_moved = new_base != target_sha
+        # SPEC-0991: only a green gate run and a declared list of paths can be carried over a move
+        allow = list(mcfg.get("docs_only_paths") or [])
+        carry = base_moved and bool(allow) and gate_run is not None and gate_run.ok
+        paths: list = []
+        if base_moved:
+            moved_detail = f"{base} moved {attempts} times while closing"
+            if not carry:
+                return moved(moved_detail)
+            if not git.is_ancestor(root, target_sha, new_base):
+                _not_carried(events, f"{new_base[:10]} does not descend from the gated base "
+                                     f"{target_sha[:10]}")
+                return moved(moved_detail)
+            paths = git.changed_files(root, target_sha, new_base, renames=False)
+            outside = git.docs_only_violations(paths, allow)
+            if outside:
+                _not_carried(events, "the base changed paths outside merge.docs_only_paths: "
+                                     + ", ".join(outside))
+                return moved(moved_detail)
+
+        def refused(why, detail) -> CloseOutcome:
+            if carry:
+                _not_carried(events, why)
+            return moved(detail)
+
         # the merged tree must be the gated tree
         if git.rev_parse(worktree) != prepared.head or git.rev_parse(root, branch) != prepared.head:
-            return moved("branch moved after re-gate")
+            return refused("the worktree or branch head is not the gated head",
+                           "branch moved after re-gate")
         if not _gate_binds_merge(gate_run, prepared.head):
-            return moved(f"the worker's gate run is not bound to {prepared.head[:10]}")
+            why = f"the worker's gate run is not bound to {prepared.head[:10]}"
+            return refused(why, why)
         # SPEC-0708: the base may have turned red while this close was gating
         through: list = []      # SPEC-0770: the verdict that lets this merge through a red base
         held = close_hold(cfg, state, project_cfg, verdict=prepared.red_area, seen=through)
         if held:
+            if carry:
+                _not_carried(events, held)
             return CloseOutcome("CLOSING", held=held, events=events, **extra)
+        head, base_carry = prepared.head, None
+        if carry:       # after the hold: its area verdict is tied to the gated branch head
+            head, why = _carry_over(state, worktree, branch, effective_regenerate(mcfg, worktree),
+                                    target_sha, new_base, prepared.head, events)
+            if head is None:
+                return refused(why, moved_detail)
+            base_carry = {"gated_base": target_sha, "base": new_base,
+                          "gated_head": prepared.head, "paths": paths}
+            target_sha = new_base        # the campaign's own change stays target..merged
         try:
             merged = git.ff_merge(root, branch)
         except GitError as e:
             return moved(f"ff-only merge refused: {e.tail}")
-        if merged != prepared.head:
-            return _park("base_moving", f"merged {merged[:10]} != gated HEAD {prepared.head[:10]}",
+        if merged != head:
+            what = "carried" if base_carry else "gated"
+            return _park("base_moving", f"merged {merged[:10]} != {what} HEAD {head[:10]}",
                          "CLOSING", events, no_auto=True, **extra)
+        if base_carry:
+            events.append(("finding", {
+                "persona": "close", "severity": "info", "gate": "base",
+                "title": "base moved by docs-only paths; kept the green gate run",
+                "detail": f"the base moved from {base_carry['gated_base'][:10]} to "
+                          f"{new_base[:10]}", "files": paths}))
         _record_cadence_merge(cfg, state, project_cfg, root, target_sha, merged, events,
                               gate_run)
         _record_main_check(cfg, state, project_cfg, merged, gate_run, events, root=root)
@@ -1516,6 +1596,8 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
                  "target_sha": target_sha,       # SPEC-0670: what the final gates ran on, and where
                  "gate_head": gate_run.head if gate_run else None,
                  "gate_worker": (gate_run.worker or None) if gate_run else None}
+        if base_carry:
+            close["base_carry"] = base_carry         # SPEC-0991: gated_head, not merged, was gated
         merge_request = _is_merge_request(state)
         if merge_request and (state.get("merge") or {}).get("docs_only"):
             close["docs_only"] = True                # SPEC-0234: merged without gates

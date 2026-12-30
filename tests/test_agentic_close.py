@@ -16,6 +16,8 @@ from nightwright.agentic import close as CL
 from nightwright.agentic import gates as GT
 from nightwright.agentic import gitops as G
 from nightwright.agentic import project as P
+from nightwright.agentic import schemas as SC
+from nightwright.agentic import store as S
 
 pytestmark = pytest.mark.fast
 
@@ -245,6 +247,279 @@ def test_base_moving_once_succeeds_on_second_attempt(world):
                             _hooks={"before_merge": move_once})
     assert out.next_state == "MERGED" and out.attempts == 2
     assert (world["root"] / "m1.txt").exists() and (world["root"] / "feature.txt").exists()
+
+
+# ---- SPEC-0991: a base move in docs-only paths keeps the green gate run ----------------
+
+KEPT = "base moved by docs-only paths; kept the green gate run"
+LOST = "base moved; the green gate run cannot be kept"
+LISTED = "docs/design/x.md"
+
+
+def _docs_pcfg(world, **kw):
+    return _pcfg(world, docs_only_paths="[docs/design/]", **kw)
+
+
+def _move_once(world, *names, text="x\n"):
+    """A `before_merge` hook committing `names` on the base, the first time only."""
+    done = []
+
+    def move():
+        if done:
+            return
+        done.append(1)
+        for name in names:
+            _commit(world["root"], name, text, f"move {name}")
+
+    return {"before_merge": move}
+
+
+def _base_findings(out, title):
+    return [f for f in _events(out, "finding") if f["gate"] == "base" and f["title"] == title]
+
+
+@pytest.mark.parametrize("paths", [[LISTED], [LISTED, "docs/design/y.md"]],
+                         ids=["one", "two-commits"])
+def test_docs_only_base_move_keeps_the_gate_run(world, paths):
+    pcfg = _docs_pcfg(world)
+    gated_base = G.rev_parse(world["root"])
+    seen = {}
+
+    def move():
+        seen["gated_head"] = G.rev_parse(world["nw"])
+        for name in paths:
+            _commit(world["root"], name, "x\n", f"move {name}")
+        seen["base"] = G.rev_parse(world["root"])
+
+    out = CL.close_campaign(world["cfg"], world["state"], pcfg, max_attempts=1,
+                            _hooks={"before_merge": move})
+    assert out.next_state == "MERGED" and out.attempts == 1, out
+    assert len(_events(out, "gate")) == 1
+    assert all((world["root"] / n).exists() for n in [*paths, "feature.txt"])
+    close = out.close
+    assert close["base_carry"] == {"gated_base": gated_base, "base": seen["base"],
+                                   "gated_head": seen["gated_head"], "paths": paths}
+    assert close["target_sha"] == seen["base"] and close["gate_head"] == seen["gated_head"]
+    assert close["merged_sha"] == G.rev_parse(world["root"]) != seen["gated_head"]
+    # the campaign's own change stays target_sha..merged_sha
+    assert G.changed_files(world["root"], close["target_sha"], close["merged_sha"]) \
+        == ["docs/specs/0001-t.md", "feature.txt"]
+    rec = S.append_event(world["cfg"], world["state"]["id"], "close", _events(out, "close")[0])
+    assert SC.ledger_problems(rec) == [] and rec["base_carry"] == close["base_carry"]
+    [kept] = _base_findings(out, KEPT)
+    assert kept["severity"] == "info" and kept["persona"] == "close" and kept["files"] == paths
+    assert _base_findings(out, LOST) == []
+
+
+def test_a_base_move_with_no_changed_path_keeps_the_gate_run(world):
+    pcfg = _docs_pcfg(world)
+    out = CL.close_campaign(
+        world["cfg"], world["state"], pcfg, max_attempts=1,
+        _hooks={"before_merge": lambda: _git(world["root"], "commit", "-q", "--allow-empty",
+                                             "-m", "empty")})
+    assert out.next_state == "MERGED" and len(_events(out, "gate")) == 1, out
+    assert out.close["base_carry"]["paths"] == []
+
+
+def test_an_unmoved_base_has_no_base_carry(world):
+    out = CL.close_campaign(world["cfg"], world["state"], _docs_pcfg(world))
+    assert out.next_state == "MERGED", out
+    assert "base_carry" not in out.close and _base_findings(out, KEPT) == []
+
+
+def test_an_empty_list_regates_without_a_finding(world):
+    out = CL.close_campaign(world["cfg"], world["state"], _pcfg(world),
+                            _hooks=_move_once(world, LISTED))
+    assert out.next_state == "MERGED" and out.attempts == 2, out
+    assert len(_events(out, "gate")) == 2 and "base_carry" not in out.close
+    assert _base_findings(out, LOST) == []
+
+
+def test_a_base_move_without_a_gate_run_reports_nothing(world):
+    """A `--docs-only` merge request has no gate run to keep."""
+    pcfg = _docs_pcfg(world)
+    prep = CL.prepare_close(world["cfg"], world["state"], pcfg)
+    _commit(world["root"], LISTED, "x\n", "move")
+    out = CL.finish_close(world["cfg"], world["state"], pcfg, CL.replace(prep, gate_run=None))
+    assert out.retry and out.events == []
+    assert G.rev_parse(world["nw"]) == prep.head
+
+
+@pytest.mark.parametrize("move, outside", [
+    (("other.txt",), "other.txt"),
+    ((LISTED, "other.txt"), "other.txt"),
+    (None, "README.md"),           # moved into a listed directory: the deletion is not listed
+], ids=["outside", "mixed", "renamed-in"])
+def test_a_base_move_outside_the_list_regates(world, move, outside):
+    pcfg = _docs_pcfg(world)
+    if move:
+        hooks = _move_once(world, *move)
+    else:
+        def rename():
+            if (world["root"] / "README.md").exists():
+                (world["root"] / "docs" / "design").mkdir(parents=True)
+                _git(world["root"], "mv", "README.md", "docs/design/README.md")
+                _git(world["root"], "commit", "-q", "-m", "rename")
+
+        hooks = {"before_merge": rename}
+    out = CL.close_campaign(world["cfg"], world["state"], pcfg, _hooks=hooks)
+    assert out.next_state == "MERGED" and out.attempts == 2, out
+    assert len(_events(out, "gate")) == 2 and "base_carry" not in out.close
+    [lost] = _base_findings(out, LOST)
+    assert lost["severity"] == "info" and outside in lost["detail"] and LISTED not in lost["detail"]
+
+
+def test_a_base_that_does_not_descend_from_the_gated_one_regates(world):
+    pcfg = _docs_pcfg(world)
+    done = []
+
+    def rewrite():
+        if done:
+            return
+        done.append(1)
+        (world["root"] / "docs" / "design").mkdir(parents=True)
+        (world["root"] / LISTED).write_text("x\n")
+        _git(world["root"], "add", "-A")
+        _git(world["root"], "commit", "-q", "--amend", "--no-edit")
+
+    out = CL.close_campaign(world["cfg"], world["state"], pcfg,
+                            _hooks={"before_merge": rewrite})
+    assert out.next_state == "MERGED" and out.attempts == 2, out
+    assert len(_events(out, "gate")) == 2 and "base_carry" not in out.close
+    [lost] = _base_findings(out, LOST)
+    assert "does not descend" in lost["detail"]
+
+
+@pytest.mark.parametrize("max_attempts, reason", [(2, "rebase_conflict"), (1, "base_moving")])
+def test_a_conflict_on_a_listed_path_never_merges(world, max_attempts, reason):
+    pcfg = _docs_pcfg(world)
+    _commit(world["nw"], LISTED, "ours\n", "ours")
+    out = CL.close_campaign(world["cfg"], world["state"], pcfg, max_attempts=max_attempts,
+                            _hooks=_move_once(world, LISTED, text="theirs\n"))
+    assert out.next_state == "PARKED" and out.park["reason"] == reason, out
+    assert not (world["root"] / "feature.txt").exists()
+    assert not G.rebase_in_progress(world["nw"]) and G.current_branch(world["nw"]) == "nw/c1"
+    [lost] = _base_findings(out, LOST)
+    assert "rebase failed" in lost["detail"] and LISTED in lost["detail"]
+
+
+def test_a_rebase_git_refuses_is_not_carried(world):
+    """An untracked file where the base adds one: git will not start the rebase."""
+    pcfg = _docs_pcfg(world)
+    prep = CL.prepare_close(world["cfg"], world["state"], pcfg)
+    (world["nw"] / "docs" / "design").mkdir(parents=True)
+    (world["nw"] / LISTED).write_text("mine\n")
+    _commit(world["root"], LISTED, "theirs\n", "move")
+    out = CL.finish_close(world["cfg"], world["state"], pcfg, prep)
+    assert out.retry, out
+    assert G.rev_parse(world["nw"]) == prep.head
+    assert (world["nw"] / LISTED).read_text() == "mine\n"
+    [lost] = _base_findings(out, LOST)
+    assert lost["detail"].startswith("rebase failed")
+
+
+def test_a_clean_rebase_that_changes_the_campaign_diff_regates(world):
+    lines = [f"line {i}\n" for i in range(12)]
+    _commit(world["root"], LISTED, "".join(lines), "doc")
+    pcfg = _docs_pcfg(world)
+    _git(world["nw"], "rebase", "-q", "main")
+    _commit(world["nw"], LISTED, "".join(["ours\n", *lines[1:]]), "edit the top")
+    out = CL.close_campaign(world["cfg"], world["state"], pcfg,
+                            _hooks=_move_once(world, LISTED,
+                                              text="".join([*lines[:-1], "theirs\n"])))
+    assert out.next_state == "MERGED" and out.attempts == 2, out
+    assert len(_events(out, "gate")) == 2 and "base_carry" not in out.close
+    [lost] = _base_findings(out, LOST)
+    assert "campaign diff changed" in lost["detail"]
+    merged = (world["root"] / LISTED).read_text()
+    assert merged.startswith("ours\n") and merged.endswith("theirs\n")
+
+
+def test_a_regeneration_that_writes_something_new_regates(world):
+    _commit(world["root"], LISTED, "old\n", "doc")
+    pcfg = _docs_pcfg(
+        world, regenerate=f"[{{path: gen.txt, cmd: 'cat {LISTED} > gen.txt'}}]")
+    out = CL.close_campaign(world["cfg"], world["state"], pcfg,
+                            _hooks=_move_once(world, LISTED, text="new\n"))
+    assert out.next_state == "MERGED" and out.attempts == 2, out
+    assert len(_events(out, "gate")) == 2 and "base_carry" not in out.close
+    [lost] = _base_findings(out, LOST)
+    assert "campaign diff changed" in lost["detail"]
+    assert (world["root"] / "gen.txt").read_text() == "new\n"
+
+
+@pytest.mark.parametrize("own", [True, False], ids=["own", "requesters"])
+def test_a_regeneration_problem_is_not_carried(world, own):
+    """In a requester's worktree nothing is reset or deleted."""
+    pcfg = _docs_pcfg(world)
+    pcfg["merge"]["regenerate"] = [{
+        "path": "gen.txt",
+        "cmd": f"echo g > gen.txt; test ! -e {LISTED} || {{ echo junk > stray.txt; false; }}"}]
+    prep = CL.prepare_close(world["cfg"], world["state"], pcfg)
+    assert prep.outcome is None, prep.outcome
+    _commit(world["root"], LISTED, "x\n", "move")
+    base = G.rev_parse(world["root"])
+    state = world["state"] if own else {**world["state"], "kind": "merge",
+                                        "merge": {"own_worktree": False}}
+    out = CL.finish_close(world["cfg"], state, pcfg, prep)
+    assert out.retry and G.rev_parse(world["root"]) == base, out
+    [lost] = _base_findings(out, LOST)
+    assert lost["detail"].startswith("regeneration failed")
+    assert (world["nw"] / "stray.txt").exists() is (not own)
+
+
+@pytest.mark.parametrize("disturb", ["switched", "dirty", "mid-rebase"])
+def test_a_disturbed_worktree_is_never_rebased(world, disturb):
+    pcfg = _docs_pcfg(world)
+    prep = CL.prepare_close(world["cfg"], world["state"], pcfg)
+    head = prep.head
+    if disturb == "switched":
+        _git(world["nw"], "checkout", "-q", "-b", "other")
+    elif disturb == "dirty":
+        _git(world["root"], "config", "rebase.autoStash", "true")
+        (world["nw"] / "feature.txt").write_text("editing\n")
+    else:
+        subprocess.run(["git", "-C", str(world["nw"]), "rebase", "--exec", "false", "HEAD~1"],
+                       check=False, capture_output=True)
+        assert G.rebase_in_progress(world["nw"]) and G.rev_parse(world["nw"]) == head
+    _commit(world["root"], LISTED, "x\n", "move")
+    out = CL.finish_close(world["cfg"], world["state"], pcfg, prep)
+    assert out.retry, out
+    assert G.rev_parse(world["nw"]) == head == G.rev_parse(world["root"], "nw/c1")
+    [lost] = _base_findings(out, LOST)
+    why = {"switched": "is on other, not nw/c1", "dirty": "uncommitted tracked changes",
+           "mid-rebase": "rebase is in progress"}[disturb]
+    assert why in lost["detail"]
+    if disturb == "switched":
+        assert G.rev_parse(world["nw"], "other") == head
+    if disturb == "dirty":
+        assert (world["nw"] / "feature.txt").read_text() == "editing\n"
+
+
+@pytest.mark.parametrize("case", ["unbound", "branch-moved", "held"])
+def test_an_eligible_move_still_passes_the_other_checks(world, monkeypatch, case):
+    pcfg = _docs_pcfg(world)
+    prep = CL.prepare_close(world["cfg"], world["state"], pcfg)
+    if case == "unbound":
+        prep = CL.replace(prep, gate_run=CL.replace(prep.gate_run, worker="box", bound=False))
+    elif case == "branch-moved":
+        _commit(world["nw"], "late.txt", "l\n", "late")
+    else:
+        monkeypatch.setattr(CL, "close_hold", lambda *a, **kw: "the base is red")
+    head = G.rev_parse(world["nw"])
+    _commit(world["root"], LISTED, "x\n", "move")
+    base = G.rev_parse(world["root"])
+    out = CL.finish_close(world["cfg"], world["state"], pcfg, prep)
+    assert G.rev_parse(world["root"]) == base and G.rev_parse(world["nw"]) == head
+    assert out.close is None and _base_findings(out, KEPT) == []
+    assert (out.held == "the base is red") if case == "held" else out.retry
+    [lost] = _base_findings(out, LOST)
+    assert {"unbound": "not bound", "branch-moved": "not the gated head",
+            "held": "the base is red"}[case] in lost["detail"]
+
+
+def test_the_starter_config_says_the_list_keeps_a_green_close_run():
+    assert "base move only in them keeps a green close gate run" in P.STARTER
 
 
 def test_regate_failure_goes_to_triaging(world):

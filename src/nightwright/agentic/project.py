@@ -104,7 +104,8 @@ merge:
   push_after_merge: false
   delete_branch: true
   post_cmds: []
-  docs_only_paths: []          # paths no gate reads; enables nw queue merge --docs-only
+  docs_only_paths: []          # paths no gate reads; enables nw queue merge --docs-only, and a
+                               # base move only in them keeps a green close gate run
   pr:
     labels: []
     reviewers: []

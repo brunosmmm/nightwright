@@ -164,6 +164,11 @@ def changed_files(repo, base, head="HEAD", *, renames=True) -> list[str]:
     return [p for p in git(repo, *args, f"{base}...{head}").stdout.split("\0") if p]
 
 
+def raw_diff(repo, a, b) -> str:
+    """SPEC-0991: `a` to `b` as paths, modes and blob ids; equal output means the same change."""
+    return git(repo, "diff", "--raw", "--no-renames", "--no-abbrev", "-z", a, b).stdout
+
+
 def docs_only_violations(paths, allow) -> list[str]:
     """SPEC-0234: the `paths` no `allow` entry covers. An entry covers a path equal to it, or
     (when it ends in `/`) any path under that directory prefix."""
