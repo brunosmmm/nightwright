@@ -357,7 +357,8 @@ def _leftover(cfg):
         (d / "a.png").write_bytes(PNG)
 
 
-@pytest.mark.parametrize("path", ["crash", "lost", "requeued", "detached"])
+@pytest.mark.parametrize("path", ["crash", "lost", "requeued", "detached",
+                                  "adopted"])
 def test_every_way_a_remote_runs_files_go_takes_its_pictures(world, monkeypatch, path):
     cfg, st, wt = world
     _leftover(cfg)
@@ -370,6 +371,10 @@ def test_every_way_a_remote_runs_files_go_takes_its_pictures(world, monkeypatch,
     elif path == "detached":        # a run without a campaign, e.g. `nw gate run`
         with pytest.raises(RG.RemoteFailure):
             RG.run_detached("box", {"gates": []}, st, cfg, 1, S.gates_dir(cfg, CID))
+    elif path == "adopted":         # one the next runner took over: the sentinel, a cadence job
+        with pytest.raises(RG.RemoteFailure):
+            RG.adopt_standalone({**rec, "seq_or_run": 1,
+                                 "logs_dir": str(S.gates_dir(cfg, CID))}, cfg)
     else:
         job = RG._Job(cfg, {"name": "box"}, rec, _project(_gate("g", "true")), 1)
         job.feed({"type": "attempt", "n": 1})

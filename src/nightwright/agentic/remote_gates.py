@@ -1977,6 +1977,7 @@ def adopt_standalone(rec: dict, cfg, stop=None) -> G.GateRun:
         if not (unaccepted or G._stop_requested(stop)):
             for q in Path(rec["logs_dir"]).glob(f"{seq:03d}-*"):
                 q.unlink(missing_ok=True)
+            ATT.drop_run_pictures(Path(rec["logs_dir"]), seq)
             if f.cooldown:
                 set_cooldown(cfg, rec["worker"])
             raise
