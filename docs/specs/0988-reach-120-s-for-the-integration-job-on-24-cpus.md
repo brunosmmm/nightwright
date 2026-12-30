@@ -1,0 +1,187 @@
+---
+id: SPEC-0988
+title: "Record why cheaper tests do not bring the integration job to 120 s, and print where its time goes"
+short_title: "Show where integration time goes"
+status: proposed
+owner: user
+created: 2026-12-29
+source_idea: IDEA-2407
+parent: none
+kind: feature
+depends_on: [SPEC-0984, SPEC-0985]
+---
+
+## Context
+
+IDEA-2407 asks to measure the `integration` job again after the other changes and to lower the
+remaining per-test cost toward 120 s on 24 cpus, without dropping or weakening tests, or to record
+why 120 s cannot be reached. The other changes are merged:
+[SPEC-0984](./0984-cut-the-cpu-cost-of-the-integration-tests-toward.md),
+[SPEC-0985](./0985-cut-the-git-process-starts-of-the-queue-tick-and.md) and
+[SPEC-0987](./0987-cut-the-other-git-process-starts-of-the-queue.md).
+
+```nw-picture
+part: Tests
+picture: none
+```
+
+### Measured on 2026-12-29
+
+**The job after all three changes.** The `pytest-integration` close gate of IDEA-2405 ran on a tree
+holding them (commit `218811d7`): 256.4 s on 20 cpus (`-n 19`), 2,214 CPU-seconds, 2,724 tests
+passed, beside the other suites. This is one run.
+
+**Before them** ([SPEC-0980](./0980-post-merge-check-ac9-of-spec-0703-failed.md)): 275 to 341 s,
+mostly near 300 s, for about 2,690 tests and 3,121 to 3,735 CPU-seconds. CPU cost has since fallen
+by about 30% or more, and the job's time by about 15%.
+
+**What the CPU numbers say.** The latest run kept 8.6 of its 20 cpus busy on average. On 24 cpus
+(23 workers) its 2,214 CPU-seconds are 96 s per worker if spread evenly, plus about 10 s of
+collection. So CPU cost alone does not rule out 120 s. More workers alone would give at best
+23/19 = 1.2 times (about 210 s). The job loses its time elsewhere: tests waiting, contention with
+other work on the box, or workers idle while others still run. The gate logs hold no per-test
+times, so which of these it is has not been measured.
+
+**The costs the idea names:**
+
+| Cost | What was found |
+|---|---|
+| Shell commands in tests | 519 of 40,040 process starts and 45 s of a 265 to 315 s sample (SPEC-0984). The shell itself is cheap; the time is in the commands the tests configure and check. |
+| Repository and fixture setup | Setup phases are 131 s of 2,432 s summed test time, 5% (SPEC-0980). Repositories a test builds in its own body are not counted there and have not been measured apart. |
+| Spec parsing | The repeated parsing was removed by SPEC-0984. The linter already uses the libyaml loader when there is one (SPEC-0699). What still uses the pure Python loader there is the picture check: 147 calls, 0.44 s of a 7.5 s lint of the whole corpus on a laptop, and few tests lint the whole corpus. |
+| PyYAML with libyaml where the gates run | Gate logs show Python 3.12 and `uv.lock` holds PyPI's `cp312` manylinux wheel of PyYAML, which carries libyaml. This is inferred; the run has not reported it itself. The laptop (Python 3.15) has no libyaml. |
+
+A serial sample on the laptop (8 cpus, four files of the queue, close, spec writer and herdr tests,
+436 passed) took 104 s for 91 CPU-seconds, so there those tests are mostly bound by CPU.
+
+## Goals / Non-goals
+
+**Goals**
+- Record what was measured and why cheaper tests are not the way to 120 s.
+- Make every `integration` run say in its own log where its time went, and whether PyYAML there
+  has libyaml.
+
+**Non-goals**
+- Dropping, skipping or weakening tests, or moving them to another tier.
+- Changing product code under `src/`, or the gate commands, cpus or timeouts in `.nw/project.yaml`.
+- A new time target. The 270 s target and its post-merge check stay with SPEC-0980.
+
+## Decision
+
+**120 s is not reached, and lowering per-test cost will not reach it.** A cut of about 30% or more
+in CPU cost moved the job by about 15%, the job uses less than half of its cpus, and no large
+repeated cost is known among those the idea names. No existing test and no
+product code is changed for speed.
+
+This does not show that 120 s is impossible: the time lost beside CPU cost is not yet explained.
+To explain it, every run with `-m integration` prints a short timing summary at its end, so
+ordinary gate runs record the evidence. Acting on it is under *Split remainders*.
+
+## Design
+
+- **Helper `tests/timing_summary.py`.** A plugin object that collects test reports and writes the
+  summary. It imports only the standard library, pytest and `yaml`.
+- **Registration** (`tests/conftest.py`, in `pytest_configure`): registered only when
+  `config.option.markexpr`, stripped, is exactly `integration` and the process is not an xdist
+  worker (`config` has no `workerinput`). Under xdist the controller receives every worker's
+  reports.
+- **Collected.** For each report of `pytest_runtest_logreport`: its duration, added to its test
+  (setup, call and teardown) and to its worker (`report.node.gateway.id`, or one worker in a serial
+  run), and the time it arrived.
+- **Printed** by `pytest_terminal_summary`, every line starting with `timing: `:
+
+  ```
+  timing: workers=19 wall=250.3s test-phase=232.1s tests=2724 summed=1650.2s busy=37%
+  timing: last report per worker spread 40.2s; summed time per worker 60.1s to 210.0s
+  timing: libyaml=yes python=3.12.16
+  timing: slowest tests (setup+call+teardown):
+  timing:   31.2s tests/test_x.py::test_y
+  ```
+
+  - `wall`: from session start to the summary. `test-phase`: from the first test's start (arrival
+    of the first report minus its duration) to the last report. `wall` minus `test-phase` is
+    start-up and collection.
+  - `summed`: the durations of all reports. `busy`: `summed / (workers × test-phase)`.
+  - `last report per worker spread`: the time between the first and the last worker to send its
+    final report, 0 in a serial run.
+  - `libyaml`: `yaml.__with_libyaml__`.
+  - At most 30 slowest tests.
+  - A run with no test reports prints nothing.
+- **How to read it.** A low `busy` with a large spread means uneven distribution. `summed` far
+  above the job's CPU-seconds (in the gate's `.json` record) means tests wait inside, on disk,
+  locks, timers or a cpu.
+- The summary changes no exit code, and no line of it may be read as a result by
+  `gate_results.parse_pytest` (`src/nightwright/agentic/gate_results.py:97`). Test ids are printed
+  after the `timing:` prefix, never after `FAILED` or `ERROR`.
+
+## Alternatives considered
+
+- **Cut more per-test cost now** - the last cut moved the job far less than its CPU cost, and no
+  large repeated cost is left among those the idea names.
+- **Add `--durations` to the gate command** - changes `.nw/project.yaml`, lists phases without
+  workers, and says nothing about idle workers or libyaml.
+- **Load the picture blocks with libyaml** - a product change for under half a second per
+  full-corpus lint without libyaml, in a test set that rarely lints the whole corpus.
+- **Record 120 s as impossible** - the CPU numbers do not support that.
+
+## Acceptance criteria
+
+- [ ] A run with `-m integration` and xdist workers prints the `timing:` lines of the Design once,
+      from the controller, with the worker count, the number of tests and at most 30 slowest tests
+      in falling order.
+- [ ] `summed` is the sum of the setup, call and teardown durations of all reports, `busy` is
+      `summed / (workers × test-phase)`, and a serial run reports `workers=1` and a spread of 0.
+- [ ] Nothing is printed for an empty mark expression or any expression other than `integration`,
+      by an xdist worker, or by a run without test reports.
+- [ ] With the summary in the output, `gate_results.parse_pytest` gives the same counts and failing
+      ids as without it, and the run's exit code is the same, for a green and for a red run.
+- [ ] A run of `tests/test_agentic_close.py` with `-m integration` on a worker box prints a
+      `timing: libyaml=` line, and its value and the summary are recorded under `### Test record`.
+- [ ] No test is removed, skipped, deselected or moved to another tier, and no test's assertion,
+      time budget or timeout is loosened. `src/` and `.nw/project.yaml` are unchanged.
+- [ ] (post-merge) The first three green full `pytest-integration` gate runs that print the summary
+      report `libyaml=yes`. Check: in
+      `~/.local/share/nightwright/agentic/campaigns/*/gates/*-pytest-integration.log`, take in
+      start order the first three green runs of the whole tier (no test ids in the `cmd` of the
+      matching `.json`) with a line starting `timing: workers=`. As evidence give, for each, the
+      cpus, `duration_s` and CPU-seconds from the `.json`, `summed`, `busy`, the spread and the
+      three slowest tests. Fewer than three such runs is no data.
+
+## Test plan
+
+- **Automated tests:** new `tests/test_timing_summary.py`, with
+  `pytestmark = pytest.mark.fast`:
+  - the sums, `busy`, spread, worker count and ordering from made-up reports with a fake clock,
+    for two workers and for a serial run, and nothing for no reports;
+  - registration from `tests/conftest.py`: registered for `integration` on a controller, not for
+    `""`, `remote`, `integration or tree_guard` or a config with `workerinput`;
+  - a small temporary project that uses the helper, run with `-n 2 -m integration`, green and with
+    one failing test: the lines appear once, and `parse_pytest` and the exit code match a run of
+    the same project without the helper.
+- Run `tests/test_timing_summary.py`, `tests/test_collect_filter.py` and
+  `tests/test_guard_registry.py`. They pass.
+- **Manual verification:** with `nw gate test`, run
+  `uv run pytest -q -n 4 -m integration tests/test_agentic_close.py` on a worker box and record the
+  `timing:` lines under `### Test record`.
+- **Regression guard:** the project's gates pass; `python3 tools/test_tiers.py --check` exits 0.
+
+## Rollout / migration
+
+No data moves. The change is in `tests/` only and applies to gates that run a tree holding it. To
+remove the summary, delete the registration in `tests/conftest.py`.
+
+## Split remainders
+
+- Find where the integration job loses time beside its CPU cost — use the timing summary of at least three full gate runs to tell uneven spread, waiting inside tests and contention on the box apart, then remove the cause toward 120 s on 24 cpus or record why it cannot be removed, without dropping or weakening tests (needs: this)
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; the named tests pass and the manual step is recorded.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
