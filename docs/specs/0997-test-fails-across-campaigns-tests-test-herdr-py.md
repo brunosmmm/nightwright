@@ -2,9 +2,10 @@
 id: SPEC-0997
 title: "The run pane viewer test: an isolated child, and a report when it hangs"
 short_title: "Viewer test hangs in full runs"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-30
+updated: 2026-12-30
 source_idea: IDEA-2467
 parent: none
 kind: feature

@@ -562,7 +562,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0997](./specs/0997-test-fails-across-campaigns-tests-test-herdr-py.md) | The run pane viewer test: an isolated child, and a report when it hangs | feature | proposed | — | 2026-12-30 |
+| [SPEC-0997](./specs/0997-test-fails-across-campaigns-tests-test-herdr-py.md) | The run pane viewer test: an isolated child, and a report when it hangs | feature | accepted | — | 2026-12-30 |
 
 ## Done
 
