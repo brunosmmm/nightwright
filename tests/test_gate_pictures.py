@@ -173,6 +173,16 @@ def test_a_symlinked_gate_folder_is_refused(world, tmp_path):
     assert (tmp_path / "elsewhere" / "a.png").exists()      # only the link is removed
 
 
+def test_the_limit_per_gate_counts_the_files_of_every_attempt(tmp_path):
+    for folder, tags in (("001-g", range(7)), ("001-g.r1", range(7, 13))):
+        d = tmp_path / "pictures" / folder
+        d.mkdir(parents=True)
+        for i in tags:
+            (d / f"p{i:02}.png").write_bytes(_shot(str(i)))
+    files, notes = ATT.read_gate_pictures(tmp_path, "001-g")
+    assert len(files) == 12 and notes == ["p12.png: over 12 files per gate"]
+
+
 def test_names_are_cleaned_and_two_that_clean_to_one_are_both_kept(tmp_path):
     folder = tmp_path / "pictures" / "001-g"
     folder.mkdir(parents=True)
@@ -198,8 +208,15 @@ def test_gate_and_agent_campaign_limits_are_apart(world, monkeypatch):
     assert [r["run_id"] for r in _records(cfg)] == ["gate-001", "gate-002"]
     (note,) = _notes(cfg)
     assert "of gate pictures per campaign" in note["detail"]
-    answer["decisions"][0]["title"] = "E"                   # nor do gate files for an agent
+    # nor do gate files for an agent: new bytes, under a limit that only fits without the two
+    # gate files already stored
+    monkeypatch.setattr(ATT, "MAX_CAMPAIGN_BYTES", 2 * size)
+    (wt / "other.png").write_bytes(_shot("y"))
+    answer = {"decisions": [{"title": "E", "reason": "r",
+                             "attachments": [{"path": "other.png"}]}]}
     assert ATT.record(cfg, st, "implementer", "002-implementer", answer)[1] is None
+    assert [f["sha256"] for r in _records(cfg, "decision") for f in r["files"]] \
+        == [_sha(_shot("x")), _sha(_shot("y"))]
 
 
 def test_a_store_error_keeps_the_folder_and_notes_it(world):
@@ -340,7 +357,7 @@ def _leftover(cfg):
         (d / "a.png").write_bytes(PNG)
 
 
-@pytest.mark.parametrize("path", ["crash", "lost", "requeued"])
+@pytest.mark.parametrize("path", ["crash", "lost", "requeued", "detached"])
 def test_every_way_a_remote_runs_files_go_takes_its_pictures(world, monkeypatch, path):
     cfg, st, wt = world
     _leftover(cfg)
@@ -350,6 +367,9 @@ def test_every_way_a_remote_runs_files_go_takes_its_pictures(world, monkeypatch,
         G.run_all(_project(_gate("g", "true")), st, cfg, seq=1, lost=rec)
     elif path == "lost":
         RG._give_up(cfg, CID, None, rec, 1, "gone", count=False)
+    elif path == "detached":        # a run without a campaign, e.g. `nw gate run`
+        with pytest.raises(RG.RemoteFailure):
+            RG.run_detached("box", {"gates": []}, st, cfg, 1, S.gates_dir(cfg, CID))
     else:
         job = RG._Job(cfg, {"name": "box"}, rec, _project(_gate("g", "true")), 1)
         job.feed({"type": "attempt", "n": 1})

@@ -996,6 +996,7 @@ def run_detached(worker: str, project_cfg: dict, state: dict, cfg, seq: int, gat
     except BaseException as e:                  # SPEC-0634: `KeyboardInterrupt` too
         for q in gates_dir.glob(f"{seq:03d}-*"):
             q.unlink(missing_ok=True)
+        ATT.drop_run_pictures(gates_dir, seq)
         if isinstance(e, RemoteFailure) and e.cooldown:
             set_cooldown(cfg, worker)
         raise

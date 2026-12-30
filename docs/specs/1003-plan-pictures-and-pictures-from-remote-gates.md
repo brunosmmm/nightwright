@@ -255,7 +255,8 @@ tests/test_agentic_personas.py tests/test_system_map.py`; `python3 tools/test_ti
   GP::test_a_symlinked_gate_folder_is_refused, GP::test_gate_and_agent_campaign_limits_are_apart,
   GP::test_a_store_error_keeps_the_folder_and_notes_it,
   GP::test_a_file_that_cannot_be_stored_keeps_the_folder,
-  GP::test_an_error_while_recording_never_changes_the_run
+  GP::test_an_error_while_recording_never_changes_the_run,
+  GP::test_the_limit_per_gate_counts_the_files_of_every_attempt
 - AC4: GP::test_a_bad_picture_entry_is_a_refusal_line_and_writes_nothing,
   GP::test_wrong_typed_picture_keys_are_not_a_remote_failure,
   GP::test_a_frame_without_the_keys_or_already_applied_writes_no_picture
