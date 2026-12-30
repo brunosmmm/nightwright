@@ -2,9 +2,10 @@
 id: SPEC-0987
 title: Cut the other git process starts of the queue tick and the merge path
 short_title: "Fewer worktree, diff and ref git calls"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 source_idea: IDEA-2405
 parent: none
