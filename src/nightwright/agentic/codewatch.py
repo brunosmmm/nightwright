@@ -10,6 +10,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import gitrefs
+
 _CODE_PATHS = ("src/nightwright", "pyproject.toml")          # runner (SPEC-0194)
 FOLLOWER_PATHS = _CODE_PATHS + ("skills",)           # followers (SPEC-0231)
 
@@ -31,10 +33,15 @@ def _git_out(root, *args) -> str | None:
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+def _head_sha(root) -> str | None:
+    """`HEAD` of `root` from its files (SPEC-0985), from git when they do not settle it."""
+    return gitrefs.known(root, "HEAD") or _git_out(root, "rev-parse", "HEAD")
+
+
 def code_sha() -> str | None:
     """SPEC-0397: `git rev-parse HEAD` of `code_checkout()`; None when not a checkout or git fails."""
     root = code_checkout()
-    return _git_out(root, "rev-parse", "HEAD") if root else None
+    return _head_sha(root) if root else None
 
 
 def _changed_paths(root, since: str, head: str, paths) -> list[str] | None:
@@ -47,7 +54,7 @@ def _changed_paths(root, since: str, head: str, paths) -> list[str] | None:
 def code_changes(root, since: str, paths=_CODE_PATHS) -> tuple[str | None, list[str] | None]:
     """(current HEAD, `paths` changed since `since`) for the checkout at `root`. The paths are
     None when HEAD moved but `git diff` failed: a change with unknown paths (SPEC-0262)."""
-    head = _git_out(root, "rev-parse", "HEAD")
+    head = _head_sha(root)
     if not head or head == since:
         return head, []
     return head, _changed_paths(root, since, head, paths)

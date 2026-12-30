@@ -560,7 +560,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0985](./specs/0985-cut-the-git-process-starts-of-the-queue-tick-and.md) | Cut the git rev-parse process starts of the queue tick and the merge path | feature | accepted | — | 2026-12-29 |
 
 ## Done
 
@@ -1414,6 +1413,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0981](./specs/0981-review-marshal-lists-a-large-file-once.md) | The review marshal lists a file with many hunks once and gives its answer once | feature | done | — | 2026-12-29 |
 | [SPEC-0982](./specs/0982-memory-kill-with-ordinary-exit-code.md) | A gate memory kill counts whatever the gate's exit code | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0983](./specs/0983-reviewers-that-start-together-must-not-fail-on.md) | Reviewers that start together must not fail on the git index lock | feature | done | — | 2026-12-29 |
+| [SPEC-0985](./specs/0985-cut-the-git-process-starts-of-the-queue-tick-and.md) | Cut the git rev-parse process starts of the queue tick and the merge path | feature | done | — | 2026-12-29 |
 | [SPEC-0986](./specs/0986-check-a-live-campaigns-profile-with-its-project.md) | The settings check resolves a campaign's profile with its project's own profiles | feature | done | M9: agentic workflow | 2026-12-29 |
 
 ## Superseded / rejected

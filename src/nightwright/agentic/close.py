@@ -633,20 +633,9 @@ def _merge_policy_park(policy, events) -> CloseOutcome:
                  f"on {policy!r}; restore the policy or abandon the request", "CLOSING", events)
 
 
-def _rebase_in_progress(worktree) -> bool:
-    for name in ("rebase-merge", "rebase-apply"):
-        r = git.git(worktree, "rev-parse", "--git-path", name, check=False)
-        path = Path((r.stdout or "").strip())
-        if r.returncode == 0 and path.name and not path.is_absolute():
-            path = Path(worktree) / path
-        if r.returncode == 0 and path.exists():
-            return True
-    return False
-
-
 def _abort_leftover_rebase(worktree) -> None:
     """A hard kill mid-rebase leaves one in progress; the redo must start clean."""
-    if _rebase_in_progress(worktree):
+    if git.rebase_in_progress(worktree):
         git.git(worktree, "rebase", "--abort", check=False)
 
 
@@ -1153,7 +1142,7 @@ def _prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None, stop=N
     if merge_request and policy != "merge":
         return decided(_merge_policy_park(policy, events))
     if merge_request and not (state.get("merge") or {}).get("own_worktree") \
-            and _rebase_in_progress(worktree):
+            and git.rebase_in_progress(worktree):
         # SPEC-0233 G3: a rebase in the requester's checkout is theirs, not a nightwright crash leftover;
         # aborting it would reset their partly resolved conflicts
         return decided(_park("worktree_dirty", "rebase in progress in the requester's "

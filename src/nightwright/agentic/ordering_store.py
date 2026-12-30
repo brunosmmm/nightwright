@@ -171,8 +171,7 @@ def compute(cfg, rec: dict | None, *, progress=None) -> tuple[dict, dict]:
 def _head(root, base) -> str:
     if not root or not Path(root).is_dir():
         return ""
-    return git.git(root, "rev-parse", "--verify", "-q", f"{base}^{{commit}}",
-                   check=False).stdout.strip()
+    return git.ref_sha(root, f"{base}^{{commit}}") or ""
 
 
 def change_key(cfg, watched=()) -> str:

@@ -54,12 +54,12 @@ def _resolve(cfg, specs_dir):
     """(specs_dir, key, top, rel_dir); `top`/`rel_dir` are None outside a git repository."""
     specs_dir = Path(os.path.realpath(specs_dir if specs_dir is not None else _specs_dir(cfg)))
     probe = _existing(specs_dir)
-    top = (_git(probe, "rev-parse", "--show-toplevel") or "").strip()
-    common = (_git(probe, "rev-parse", "--path-format=absolute", "--git-common-dir")
-              or "").strip()
-    if not top or not common:
+    # one process for both (SPEC-0985): --path-format applies only to what follows it
+    lines = (_git(probe, "rev-parse", "--show-toplevel", "--path-format=absolute",
+                  "--git-common-dir") or "").strip().splitlines()
+    if len(lines) != 2:
         return specs_dir, str(specs_dir), None, None
-    top = os.path.realpath(top)
+    top, common = os.path.realpath(lines[0]), lines[1]
     rel_dir = os.path.relpath(specs_dir, top)
     return specs_dir, f"{os.path.realpath(common)}::{rel_dir}", top, rel_dir
 

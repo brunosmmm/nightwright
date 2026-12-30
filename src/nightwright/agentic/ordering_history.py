@@ -101,8 +101,7 @@ def _base_in(root: str, *wanted) -> str:
     """The first of `wanted` that names a commit in `root`: a project's base need not exist in
     every repo its campaigns used. The first one when none does, so that `git log` says why."""
     for base in wanted:
-        if base and git.git(root, "rev-parse", "--verify", "-q", f"{base}^{{commit}}",
-                            check=False).returncode == 0:
+        if base and git.ref_sha(root, f"{base}^{{commit}}"):
             return base
     return next(base for base in wanted if base)
 

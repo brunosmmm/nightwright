@@ -2,7 +2,7 @@
 id: SPEC-0985
 title: Cut the git rev-parse process starts of the queue tick and the merge path
 short_title: "Fewer git starts in the queue"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -143,22 +143,22 @@ assertion about what the queue does is not weakened.
 
 ## Acceptance criteria
 
-- [ ] For each repository state listed in the Test plan, `gitrefs.resolve` gives what
+- [x] For each repository state listed in the Test plan, `gitrefs.resolve` gives what
       `git rev-parse --verify -q` gives, or `UNKNOWN`.
-- [ ] In a plain repository and in a linked worktree, `branch_exists` (present and missing branch),
+- [x] In a plain repository and in a linked worktree, `branch_exists` (present and missing branch),
       `ref_sha` and `rev_parse` of `HEAD` and of a present branch, and `rebase_in_progress`,
       `sequencer_in_progress`, `bisect_in_progress` and `operations_in_progress` start no git
       process, with loose and with packed refs.
-- [ ] With `GIT_DIR` set, from a subfolder, with a symbolic branch ref, with a tag of the base's
+- [x] With `GIT_DIR` set, from a subfolder, with a symbolic branch ref, with a tag of the base's
       name and in a reftable repository, the helpers return what git returns.
-- [ ] `rev_parse` of a missing ref raises `GitError` as before.
-- [ ] A ref moved, packed or deleted by git is seen by the next call in the same process.
-- [ ] `ordering_store._head`, `codewatch.code_sha`, `codewatch.code_changes`,
+- [x] `rev_parse` of a missing ref raises `GitError` as before.
+- [x] A ref moved, packed or deleted by git is seen by the next call in the same process.
+- [x] `ordering_store._head`, `codewatch.code_sha`, `codewatch.code_changes`,
       `idea_link._ref_tip` and the close step's rebase check start no `git rev-parse` in a plain
       repository.
-- [ ] `spec_numbers._resolve` starts one `rev-parse` process and returns the same key, top and
+- [x] `spec_numbers._resolve` starts one `rev-parse` process and returns the same key, top and
       folder as before, in a repository, in a linked worktree and outside git.
-- [ ] Over the three test files of Context, the count of `git rev-parse` processes after the change
+- [x] Over the three test files of Context, the count of `git rev-parse` processes after the change
       is at most half of the count the same command gave before it (9,030 at `71bc452a`), and those
       files pass with no assertion about queue behavior removed or weakened.
 
@@ -202,6 +202,54 @@ print("git", len(f), "rev-parse", n)' "$t"
 
 **Regression guard:** the existing test files above; the queue's gates run the rest.
 
+### Test record (2026-12-29)
+
+Manual count, same command before and after (439 passed both times):
+
+| | all git processes | `rev-parse` |
+|---|---|---|
+| before any source edit | 19,477 | 9,000 |
+| after | 11,612 | 1,136 |
+
+Run and passing: the three files above; `tests/test_agentic_gitrefs.py`,
+`tests/test_agentic_gitops.py`, `tests/test_agentic_codewatch.py`, `tests/test_agentic_close.py`,
+`tests/test_agentic_idea_link.py` and `tests/test_spec_numbers.py`;
+`python3 tools/test_tiers.py --check`. The affected tests of the tiers were left to gating.
+The only change to an existing test moves `tests/test_agentic_close.py` from the removed
+`close._rebase_in_progress` to `gitops.rebase_in_progress`, with the same assertion.
+
+Tests by criterion, all in `tests/test_agentic_gitrefs.py` unless named:
+
+- AC1: `::test_loose_branches`, `::test_packed_branches`,
+  `::test_a_loose_ref_wins_over_its_older_packed_line`, `::test_a_missing_branch`,
+  `::test_a_linked_worktree_from_both_checkouts`, `::test_detached_head`, `::test_unborn_head`,
+  `::test_a_tag_named_like_the_base`, `::test_a_symbolic_branch_ref`,
+  `::test_hexadecimal_branch_names`, `::test_a_subfolder_and_no_repository`,
+  `::test_git_environment_variables`, `::test_a_reftable_repository`
+- AC2: `::test_the_helpers_start_no_git_process`, `::test_markers_during_an_operation`
+- AC3: `::test_the_helpers_return_what_git_returns`
+- AC4: `::test_rev_parse_of_a_missing_ref_raises_as_before`
+- AC5: `::test_refs_moved_packed_and_deleted_between_calls`
+- AC6: `::test_ordering_reads_the_base_head_without_git`,
+  `::test_codewatch_reads_head_without_git`, `::test_idea_link_reads_a_ref_tip_without_git`,
+  `::test_the_close_rebase_check_starts_no_rev_parse`
+- AC7: `::test_spec_numbers_resolves_with_one_process`, `::test_spec_numbers_outside_git`
+- AC8: the manual count above
+
+### As shipped
+
+- `gitrefs.known(repo, ref)` returns the id or None (ask git). `rev_parse` uses it, and so do the
+  sites that keep their own git command for its error handling: `codewatch`, `idea_link._ref_tip`,
+  the base and branch checks of `gate_jobs`, and the base lookup of `remote_gates`.
+- `orders._done_commits`, `ordering_history._base_in` and `gitops.restore_branch` use `ref_sha`.
+- The reader also answers `UNKNOWN` in cases the Design does not list: a missing
+  `refs/heads/<name>` that git would find under another spelling (such as
+  `refs/heads/refs/heads/<name>`), a symbolic link as a ref or `HEAD`, a `packed-refs` without its
+  last newline, and more names git refuses (control characters, `//`, a part starting with `.`,
+  a trailing `.`).
+- Unchanged: plain `rev-parse HEAD` (no `--verify`) in `packet`, the code watcher and the runner
+  start, and the `main_dirty` operator commands.
+
 ## Rollout / migration
 
 No stored data changes. The queue picks the code up at its next restart.
@@ -212,11 +260,11 @@ No stored data changes. The queue picks the code up at its next restart.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass; the two counts are recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass; the two counts are recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

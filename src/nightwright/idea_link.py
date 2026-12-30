@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .agentic import gitrefs
 from .explore import idea_summary_text
 from .org import Task
 from .rules import INTERNAL_PROJECT, nw_checkout
@@ -232,6 +233,9 @@ def backlog_ref_tip(repo: Path) -> str | None:
 
 
 def _ref_tip(repo: Path, ref: str) -> str | None:
+    known = gitrefs.known(repo, ref)
+    if known:
+        return known
     r = _git(repo, "rev-parse", "--verify", "-q", ref, check=False)
     if r.returncode != 0:
         return None

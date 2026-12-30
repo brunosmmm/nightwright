@@ -31,6 +31,7 @@ from pathlib import Path
 from . import gate_selection as SEL
 from . import gate_slots
 from . import gates as G
+from . import gitrefs
 from . import machine_history as MH
 from . import project as P
 from . import remote_jobs as RJ
@@ -428,7 +429,8 @@ def cut(worker: dict, project_cfg: dict, campaign_state: dict, cfg, job_id: str,
         raise RemoteFailure("bind", f"the commit under test is {sha}, not the bound "
                                     f"{bind_commit} (dirty tree or another HEAD)",
                             cooldown=False)
-    base_sha = _git(wt, "rev-parse", "--verify", f"{base_name}^{{commit}}")
+    base_sha = gitrefs.known(wt, f"{base_name}^{{commit}}") or \
+        _git(wt, "rev-parse", "--verify", f"{base_name}^{{commit}}")
     asked = [base_sha]
     mb = _git(wt, "merge-base", sha, base_sha, check=False)
     if mb and mb not in asked:

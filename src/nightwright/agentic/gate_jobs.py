@@ -28,6 +28,7 @@ from . import events as E
 from . import gate_slots as GS
 from . import gate_resources as GR
 from . import gates as G
+from . import gitrefs
 from . import otel as OT
 from . import project as P
 from . import remote_gates as RG
@@ -325,7 +326,8 @@ def resolve(cfg, *, project=None, worktree=None, branch=None, base=None, tier="l
     base = base or (pcfg.get("merge") or {}).get("base") or pcfg.get("base") or "main"
     if branch:
         repo = Path(pcfg.get("_root") or wt)
-        commit = _git(repo, "rev-parse", "--verify", f"{branch}^{{commit}}")
+        commit = gitrefs.known(repo, f"{branch}^{{commit}}") or \
+            _git(repo, "rev-parse", "--verify", f"{branch}^{{commit}}")
         if commit is None:
             raise JobError(2, f"cannot resolve branch {branch!r} in {repo}")
         label, worktree_s = branch, None
@@ -349,7 +351,8 @@ def build_target(cfg, *, project, repo, worktree, branch, commit, base, tier, ga
                  adhoc=True, key_extra=()) -> dict:
     """The target of a job whose commit and gates are settled: checks the base and the job
     header, adds `tree` and the reuse `key` (`key_extra` joins it)."""
-    if _git(repo, "rev-parse", "--verify", f"{base}^{{commit}}") is None:
+    if (gitrefs.known(repo, f"{base}^{{commit}}")
+            or _git(repo, "rev-parse", "--verify", f"{base}^{{commit}}")) is None:
         raise JobError(2, f"cannot resolve base {base!r} in {repo}")
     name = project
     tree = _git(repo, "rev-parse", f"{commit}^{{tree}}")

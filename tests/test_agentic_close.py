@@ -566,7 +566,7 @@ def test_merge_request_in_progress_rebase_of_the_requester_is_parked_not_aborted
     assert out.next_state == "PARKED" and out.park["reason"] == "worktree_dirty"
     assert out.park["resume_to"] == "CLOSING" and "rebase in progress" in out.park["detail"]
     assert (world["nw"] / "feature.txt").read_text() == "resolved by hand\n"
-    assert CL._rebase_in_progress(world["nw"])
+    assert G.rebase_in_progress(world["nw"])
 
 
 def test_merge_request_parks_when_the_adopted_worktree_left_the_branch(world):

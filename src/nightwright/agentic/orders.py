@@ -346,7 +346,7 @@ def _contains(root, sha, code) -> bool:
 def _done_commits(root, base, folder) -> dict:
     """`{path: (sha, time)}` of the newest commit on `base` that brought `status: done` to each spec
     in `folder`: one look at the history for all of them, repeated when `base` moves (SPEC-0764)."""
-    tip = G.git(root, "rev-parse", "--verify", "-q", base, check=False).stdout.strip()
+    tip = G.ref_sha(root, base)
     if not tip:
         return {}
 

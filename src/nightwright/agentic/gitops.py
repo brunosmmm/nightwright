@@ -18,6 +18,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import gitrefs
+
 _DEFAULT_TIMEOUT = 300
 _NETWORK_TIMEOUT = 1800
 _TAIL_LINES = 20
@@ -81,7 +83,17 @@ def current_branch(repo) -> str | None:
 
 
 def rev_parse(repo, ref="HEAD") -> str:
-    return git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").stdout.strip()
+    return gitrefs.known(repo, ref) or \
+        git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").stdout.strip()
+
+
+def ref_sha(repo, ref) -> str | None:
+    """What `rev-parse --verify -q <ref>` prints, or None (SPEC-0985)."""
+    found = gitrefs.resolve(repo, ref)
+    if found is not gitrefs.UNKNOWN:
+        return found
+    r = git(repo, "rev-parse", "--verify", "-q", ref, check=False)
+    return r.stdout.strip() or None if r.returncode == 0 else None
 
 
 def status_porcelain(repo, untracked=True) -> list[str]:
@@ -169,7 +181,7 @@ def worktree_add(repo, path, branch, base) -> Path:
     path = Path(path).resolve()
     if path.exists():
         raise GitError(["git", "worktree", "add", str(path)], 1, f"{path} already exists")
-    if git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{branch}", check=False).returncode == 0:
+    if branch_exists(repo, branch):
         raise GitError(["git", "worktree", "add", "-b", branch], 1, f"branch {branch} already exists")
     path.parent.mkdir(parents=True, exist_ok=True)
     git(repo, "worktree", "add", "-b", branch, str(path), base)
@@ -177,8 +189,7 @@ def worktree_add(repo, path, branch, base) -> Path:
 
 
 def branch_exists(repo, branch) -> bool:
-    return git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{branch}",
-               check=False).returncode == 0
+    return ref_sha(repo, f"refs/heads/{branch}") is not None
 
 
 def worktree_for_branch(repo, branch) -> Path | None:
@@ -445,13 +456,16 @@ def merge_base(repo, a, b) -> str:
 
 def _git_path_exists(worktree, names) -> bool:
     for name in names:
-        r = git(worktree, "rev-parse", "--git-path", name, check=False)
-        path = Path((r.stdout or "").strip())
-        if r.returncode == 0 and path.name:
+        path = gitrefs.marker(worktree, name)
+        if path is gitrefs.UNKNOWN:
+            r = git(worktree, "rev-parse", "--git-path", name, check=False)
+            path = Path((r.stdout or "").strip())
+            if r.returncode != 0 or not path.name:
+                continue
             if not path.is_absolute():
                 path = Path(worktree) / path
-            if path.exists():
-                return True
+        if path.exists():
+            return True
     return False
 
 
@@ -497,8 +511,7 @@ def restore_branch(worktree, branch, pre_head) -> None:
     ref = f"refs/heads/{branch}"
     if head_ref(worktree) != ref:
         git(worktree, "checkout", "-f", branch)
-    tip = git(worktree, "rev-parse", "--verify", "-q", ref, check=False).stdout.strip()
-    if tip != pre_head or status_porcelain(worktree, untracked=False):
+    if ref_sha(worktree, ref) != pre_head or status_porcelain(worktree, untracked=False):
         git(worktree, "reset", "--hard", pre_head)
     clean_untracked(worktree)
     if rebase_in_progress(worktree) or head_ref(worktree) != ref \
