@@ -2,7 +2,7 @@
 id: SPEC-1006
 title: "Decision text in the Findings panel keeps off the panel's edge"
 short_title: "Findings panel decision inset"
-status: accepted
+status: done
 owner: user
 created: 2026-12-30
 updated: 2026-12-30
@@ -96,20 +96,20 @@ the Findings panel.
 Insets are measured in a browser at 1440x860 and 390x844, from the outer edge of the Findings card
 to the content, with a tolerance of 0.5px.
 
-- [ ] The title and reason of every decision entry and every "Other pictures" entry start 9px from
+- [x] The title and reason of every decision entry and every "Other pictures" entry start 9px from
       the card's left edge (1px border and 8px inset) and end at least 9px from its right edge, at
       both sizes. At 1440x860 that left position equals the one of a finding row's severity mark.
-- [ ] The first picture and the metadata of an entry start at the same left position as its title,
+- [x] The first picture and the metadata of an entry start at the same left position as its title,
       and the metadata ends at least 9px from the card's right edge.
-- [ ] With six metadata keys, every `.pane-meta` in the Findings panel is as high as its content
+- [x] With six metadata keys, every `.pane-meta` in the Findings panel is as high as its content
       (`scrollHeight` equals `clientHeight`), in an entry and under a finding row.
-- [ ] Metadata under a finding row ends at least 9px from the card's right edge and keeps its left
+- [x] Metadata under a finding row ends at least 9px from the card's right edge and keeps its left
       indent.
-- [ ] The panel heading, group headings and finding rows stand where they did: 13px, 9px and, for
+- [x] The panel heading, group headings and finding rows stand where they did: 13px, 9px and, for
       the severity mark, 9px at 1440x860 and 1px at 390x844.
-- [ ] The page does not scroll sideways at either size, also with a long reason and a long metadata
+- [x] The page does not scroll sideways at either size, also with a long reason and a long metadata
       value without spaces.
-- [ ] In an opened item with stored pictures, the picture strip still has no left or right padding
+- [x] In an opened item with stored pictures, the picture strip still has no left or right padding
       of its own (computed `0px` on both sides), at both sizes.
 
 ## Test plan
@@ -126,6 +126,17 @@ to the content, with a tolerance of 0.5px.
   `tests/test_dashboard_page_logic.py` pass unchanged. `python3 tools/test_tiers.py --check` exits
   0.
 
+### Test record (2026-12-30)
+
+- On a worker (`nw gate test`, GATEJOB-6119): `uv run pytest -q -rs tests/test_dashboard_layout.py
+  tests/test_dashboard_page_logic.py` passed.
+- GATEJOB-6121: the new test ran at both sizes (2 passed, none skipped), and both cases failed with
+  the new `app.css` rules removed from the worker's checkout.
+- `python3 tools/test_tiers.py --check` exits 0.
+- The affected tests were left to gating.
+- AC1 to AC7: `tests/test_dashboard_layout.py::test_the_findings_panels_entries_keep_off_its_edges`
+  (cases 1440x860 and 390x844).
+
 ## Rollout / migration
 
 A stylesheet change with no stored data. It is live once the dashboard serves the new `app.css`.
@@ -136,11 +147,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass and the project's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass and the project's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

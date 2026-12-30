@@ -1141,6 +1141,103 @@ def test_an_opened_items_text_keeps_off_the_pane_edges(header_snapshot, campaign
         assert got[name]["wide"] <= 0, (name, got[name])
 
 
+INSET_MEASURE = """
+window.onerror = function (m) { window.parent.postMessage(JSON.stringify({ error: String(m) }), "*"); };
+setTimeout(function () {
+  var one = function (s) { return document.querySelector(s); };
+  var all = function (s, root) { return Array.from((root || document).querySelectorAll(s)); };
+  var card = one("#drill-pane-card").getBoundingClientRect();
+  var at = function (e) {                        /* from the card's outer edges */
+    var r = e.getBoundingClientRect();
+    return { left: r.left - card.left, right: card.right - r.right, over: e.scrollWidth - e.clientWidth };
+  };
+  var content = function (e) {                   /* where the content box starts */
+    return e.getBoundingClientRect().left - card.left + parseFloat(getComputedStyle(e).paddingLeft);
+  };
+  var meta = function (e) {
+    var got = at(e);
+    got.scroll = e.scrollHeight; got.client = e.clientHeight; got.lines = all("p", e).length;
+    return got;
+  };
+  var sideways = function () {
+    var d = document.documentElement, list = one("#drill-pane .pane-scroll");
+    return [d.scrollWidth - d.clientWidth, list.scrollWidth - list.clientWidth];
+  };
+  var got = {
+    entries: all("#drill-pane .pane-entry").map(function (e) {
+      return { texts: all(":scope > p", e).map(at), own: at(e.querySelector(".pane-entry-title")),
+               pic: at(e.querySelector(".pane-pic")),
+               meta: meta(e.querySelector(".pane-meta")) };
+    }),
+    metas: all("#drill-pane .pane-meta").map(meta),
+    rows: all("#drill-pane .pane-scroll > .pane-strip").map(function (e) {
+      return { indent: getComputedStyle(e).paddingLeft, meta: meta(e.querySelector(".pane-meta")) };
+    }),
+    rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+    heading: content(one("#drill-pane .pane-head h2")),
+    groups: all("#drill-pane .pane-group").map(content),
+    marks: all("#drill-pane button.pane-row .pane-sev").map(function (e) { return at(e).left; }),
+    sideways: sideways()
+  };
+  one('#drill-pane .pane-row[data-k="f:k0"]').dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  got.item = {
+    strips: all("#drill-pane .item-body > .pane-strip").map(function (e) {
+      var c = getComputedStyle(e);
+      return { pics: all(".pane-pic", e).length, left: c.paddingLeft, right: c.paddingRight };
+    }),
+    metas: all("#drill-pane .pane-meta").map(meta),
+    sideways: sideways()
+  };
+  window.parent.postMessage(JSON.stringify(got), "*");
+}, 500);
+"""
+
+
+@pytest.mark.parametrize("width,height,mark", [(1440, 860, 9), (390, 844, 1)])
+def test_the_findings_panels_entries_keep_off_its_edges(header_snapshot, campaign_doc, tmp_path,
+                                                        width, height, mark):
+    """SPEC-1006: entries have the finding rows' desktop inset at both sizes, their pictures and
+    metadata start with their text, metadata is shown whole, and nothing else moves."""
+    six = {k: [f"value one for {k}", "value two"]
+           for k in ("net", "page", "panel", "screen", "width", "theme")}
+
+    def entry(key, **more):
+        return {"key": key, "files": [{"sha256": "a" * 64, "caption": "a picture", "role": "before"}],
+                "metadata": six, **more}
+
+    attachments = {
+        "findings": [entry("k0", title="finding 0")],
+        "attached": [entry("elsewhere", title="An entry that no row has " * 4, severity="major")],
+        "decisions": [entry("d1", title="Planned layout of the Findings panel " * 3,
+                            reason="The decision text needs the same inset as the rows. " * 8
+                                   + "x" * 200,
+                            metadata={**six, "net": ["y" * 200]})]}
+    doc = {**campaign_doc, "attachments": attachments,
+           "flow": {**campaign_doc["flow"], "findings": [finding(0), finding(1)]}}
+    got, = framed(header_snapshot, tmp_path, doc, INSET_MEASURE, [[width, height]])
+
+    assert len(got["entries"]) == 2 and [len(e["texts"]) for e in got["entries"]] == [2, 2], got
+    for e in got["entries"]:
+        for text in e["texts"]:
+            assert abs(text["left"] - 9) <= 0.5 and text["right"] >= 8.5 and text["over"] <= 0, e
+        assert abs(e["pic"]["left"] - e["own"]["left"]) <= 0.5, e
+        assert abs(e["meta"]["left"] - e["own"]["left"]) <= 0.5 and e["meta"]["right"] >= 8.5, e
+    assert len(got["metas"]) == 3 and len(got["item"]["metas"]) == 1, got
+    for m in got["metas"] + got["item"]["metas"]:
+        assert m["lines"] == 6 and m["scroll"] == m["client"] > 4.5 * got["rem"], m
+    row, = got["rows"]
+    indent = 1.1 * got["rem"]
+    assert abs(float(row["indent"][:-2]) - indent) <= 0.5, row
+    assert abs(row["meta"]["left"] - (1 + indent)) <= 0.5 and row["meta"]["right"] >= 8.5, row
+    assert abs(got["heading"] - 13) <= 0.5, got["heading"]
+    assert len(got["groups"]) == 3 and all(abs(g - 9) <= 0.5 for g in got["groups"]), got["groups"]
+    assert len(got["marks"]) == 2 and all(abs(m - mark) <= 0.5 for m in got["marks"]), got["marks"]
+    if width == 1440:
+        assert abs(got["entries"][0]["own"]["left"] - got["marks"][0]) <= 0.5, got
+    assert max(got["sideways"] + got["item"]["sideways"]) <= 0, got
+    strip, = got["item"]["strips"]
+    assert strip == {"pics": 1, "left": "0px", "right": "0px"}, strip
+
 
 # ---- SPEC-0662: one screen, no page scroll ----
 

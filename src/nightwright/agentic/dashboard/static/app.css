@@ -810,6 +810,11 @@ button.pane-row:hover, button.pane-row.is-hl { background: var(--line); }
 .pane-strip.is-large { padding-left: 0; }
 .pane-strip.is-large .pane-pic img { max-width: 100%; max-height: 320px; }
 .pane-figure { margin: 0; max-width: 100%; }
+/* SPEC-1006: in the Findings panel an entry has the finding rows' inset, and metadata is shown whole */
+#drill-pane .pane-entry { padding-left: 8px; padding-right: 8px; }
+#drill-pane .pane-entry .pane-strip { padding-left: 0; }
+#drill-pane .pane-scroll:not(.item-body) > .pane-strip { padding-right: 8px; }   /* under a finding row */
+#drill-pane .pane-meta { max-height: none; overflow: visible; }
 
 /* SPEC-1005: the picture popup (picview.js). The buttons' selector outranks `body.home button`. */
 :root.picview-open { overflow: hidden; }
