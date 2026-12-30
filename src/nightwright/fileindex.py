@@ -302,9 +302,11 @@ def _prune(conn, today) -> None:
     conn.execute("DELETE FROM pruned")
     conn.execute("INSERT INTO pruned VALUES (?)", (today,))
     conn.execute("DELETE FROM files WHERE day < ?", (today - _KEEP_DAYS,))
-    gone = [row for row in conn.execute("SELECT DISTINCT path FROM files").fetchall()
-            if not os.path.exists(row[0])]
-    conn.executemany("DELETE FROM files WHERE path=?", gone)
+    gone = [row for row in conn.execute("SELECT DISTINCT kind, path FROM files").fetchall()
+            if not os.path.exists(row[1])]
+    # SPEC-0999: by the key's first columns. `path` alone is no index, so each delete read the
+    # whole table: a run pane viewer spent minutes here, deaf to SIGTERM (one C call)
+    conn.executemany("DELETE FROM files WHERE kind=? AND path=?", gone)
     os.utime(_conn_path)                            # in use: other versions leave it alone
     for other in Path(_conn_path).parent.glob("files-v*.sqlite3"):
         try:

@@ -2,7 +2,7 @@
 id: SPEC-0999
 title: "Find the cause of the run pane viewer's hang in full test runs"
 short_title: "Find why the viewer hung"
-status: accepted
+status: done
 owner: user
 created: 2026-12-30
 updated: 2026-12-30
@@ -116,18 +116,18 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] `### As shipped` names the cause or says it was not found, and in both cases lists H1 to H5,
+- [x] `### As shipped` names the cause or says it was not found, and in both cases lists H1 to H5,
       each as confirmed, ruled out or not testable, with what was run and seen (or why it could not
       be run).
-- [ ] `### As shipped` says whether a helper report was found in the gate logs, and what it showed.
-- [ ] A named cause has a test that reproduces it, as in Design step 3; `### Test record` says that
+- [x] `### As shipped` says whether a helper report was found in the gate logs, and what it showed.
+- [x] A named cause has a test that reproduces it, as in Design step 3; `### Test record` says that
       the test failed without this campaign's fix and passes with it, or, when no fix was left to
       make, that the child hung with the condition and did not without it.
-- [ ] `### As shipped` answers `yes`, `no` or `unknown` to whether the real run pane viewer can hang
+- [x] `### As shipped` answers `yes`, `no` or `unknown` to whether the real run pane viewer can hang
       the same way, with the reason. On `yes`, `src/` holds a fix covered by a test in
       `tests/test_herdr.py`. When the cause was not found, the answer is `unknown` and no file under
       `src/` changed.
-- [ ] No probe is left in the tree, and `test_typed_command_runs_the_campaign_viewer` passes with its
+- [x] No probe is left in the tree, and `test_typed_command_runs_the_campaign_viewer` passes with its
       present isolation, waits and assertions.
 
 ## Test plan
@@ -143,6 +143,68 @@ picture: none
   `python3 tools/test_tiers.py --check` exits 0, and the project's gates pass. A change under `src/`
   also gets the test file that covers the changed module run.
 
+### Test record (2026-12-30)
+
+- AC1, AC2, AC4: `### As shipped` below.
+- AC3: `tests/test_herdr.py::test_viewer_is_ready_beside_an_index_full_of_vanished_files`. With
+  `src/nightwright/fileindex.py` as on the base it failed (`child was not ready within 30s`, the
+  stack in `fileindex.py` `_prune`); with the fix it passed in 2.1 s. It reproduces the missing
+  ready line, not the ignored SIGTERM.
+- The fix's other half (every kind of row of a vanished path goes, those of a present one stay):
+  `tests/test_fileindex.py::test_rows_of_vanished_files_and_old_databases_go`.
+- AC5: `tests/test_herdr.py::test_typed_command_runs_the_campaign_viewer`, unchanged, passed. The
+  probe scripts ran from a temporary `tests/zz_probe*.py` that was removed after each run.
+- `uv run pytest -q tests/test_herdr.py -n 19`: 64 passed, 2 skipped.
+- `uv run pytest -q tests/test_herdr.py tests/test_test_waits.py tests/test_fileindex.py -n 8`:
+  119 passed, 2 skipped. `python3 tools/test_tiers.py --check`: exit 0.
+- Probes: one local pytest run of the old child (audit hook, stderr size, signal state) and three
+  `nw gate test --cmd 'uv run python tests/zz_probe2474.py'` runs on a worker. Results below.
+- The affected tests and the other tiers were left to gating.
+
+### As shipped
+
+**Cause (found): the daily prune of the file index was quadratic.** The old child had no
+`NW_CACHE_DIR`, so it used the runner's cache. Naming the campaign reads the specs, which stores
+rows in the index there ([SPEC-0700](./0700-read-commands-index.md)), and the first store of a day
+runs `fileindex._prune`. It deleted the rows of vanished files with `WHERE path=?`. No index starts
+with `path`, so every vanished path read the whole table.
+
+On the worker the index was 26 databases, 3.3 GB. In the largest (477 MB) all 32,202 rows were of
+deleted files, and the old delete took 0.041 s a path: about 1,300 s for the prune.
+
+This explains both symptoms. The ready line comes after the naming, so the child printed only the
+screen clear. The delete is one `executemany` call, and Python runs its SIGTERM handler only after
+the call returns. A killed child rolls the prune back, so the next one starts it again. Likely,
+and not checked: a gate's targeted rerun passed because the old test never killed its child, which
+ran on and held the index's write lock, so the rerun did without the index.
+
+**Fix:** `src/nightwright/fileindex.py` `_prune` deletes by `(kind, path)`, the first columns of the
+table's key. No schema change. `fileindex.py` is one of the sources hashed into the database's name,
+so a checkout with the fix starts a new database, and a later prune removes the old ones.
+
+On a worker, with a copy of the 477 MB database under the fixed code, the old-style viewer was ready
+in 17 s and ended 0.7 s after SIGTERM. A second copy, signalled 3 s after start, ended 14.6 s later.
+So SIGTERM still waits for a statement in progress, now one pass over the rows and not one per path.
+
+**Helper reports in the gate logs:** none. Searched every file under
+`<data_dir>/agentic/campaigns/*/gates/` on the computer that runs the queue. 14 logs, from 12-27 to
+12-30, show the failure of the test as it was before SPEC-0997, with no child output.
+
+**Hypotheses**
+
+| Id | Result | What was run and seen |
+|---|---|---|
+| H1 | ruled out | Old child, run locally: ready in 1.3 s with 0 bytes on stderr (pipe size 65,536). On the worker the hung child was running in `_prune`, not writing. |
+| H2 | ruled out | Children started inside a worker gate job: `SigBlk` 0, `SigIgn` 0000000001001000 (SIGPIPE and SIGXFSZ, not SIGTERM). The hung child had a SIGTERM handler and was still running 20 s after the signal. |
+| H3 | confirmed | Old environment on the worker, `HOME` a copy of the runner's cache: 3 of 3 children one after another were not ready in 90 s and did not end 20 s after SIGTERM, in state R, the stack in `_prune`. 19 at a time, sharing that cache: 1 of 57 hung, median ready 1.8 s. It was a slow prune, not a wait for a lock: the others give up on the held write lock and go on. |
+| H4 | ruled out | Reading the repository's specs is what makes the first store, but it took little: 1.3 s locally with the repository as the working directory, median 1.8 s with 19 at a time on the worker. |
+| H5 | ruled out | The hang reproduced in a script that runs no other test. A search of `tests/` for changes to the environment, signal handlers, masks and the working directory showed restored ones, ones in child processes and `NW_` variables, which the old child dropped. |
+
+**The real run pane viewer: yes, it could hang the same way.** A pane runs with the user's home and
+cache, where this index is, and campaigns delete worktrees whose specs it has stored. The queue
+computer's index was 1.6 GB in 75 databases. The fix above is in `src/`, and the test of AC3 covers
+it. SPEC-0997's isolation had removed the condition for the test only.
+
 ## Rollout / migration
 
 No data moves. A change to what starts gate jobs on a worker reaches the worker by the normal worker
@@ -154,11 +216,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

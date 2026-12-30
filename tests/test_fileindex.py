@@ -359,11 +359,16 @@ def test_rows_of_vanished_files_and_old_databases_go(world):
     os.utime(stale, ns=OLD)
     with sqlite3.connect(_db()) as conn:
         conn.execute("UPDATE pruned SET day=0")
+        for name in ("0001-s.md", "0002-s.md"):     # a second kind of row for each path
+            conn.execute("INSERT INTO files SELECT 'other', path, shape, sig, day, value FROM "
+                         "files WHERE kind='spec' AND path=?", (str(specs / name),))
     _spec(specs, 7, status="draft")
     _outputs()
     with sqlite3.connect(_db()) as conn:
         paths = {p for p, in conn.execute("SELECT path FROM files")}
+        other = [p for p, in conn.execute("SELECT path FROM files WHERE kind='other'")]
     assert str(specs / "0002-s.md") not in paths and str(specs / "0007-s.md") in paths
+    assert other == [str(specs / "0001-s.md")]       # every kind goes, and only the vanished one's
     assert not os.path.exists(stale)
 
 

@@ -9,6 +9,7 @@ import json
 import os
 import shlex
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -18,6 +19,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+from nightwright import fileindex as FI
 from nightwright.agentic import conductor_cost as CC
 from nightwright.agentic import events as E
 from nightwright.agentic import herdr as H
@@ -911,6 +913,31 @@ def test_typed_command_runs_the_campaign_viewer(tmp_path, monkeypatch):
     assert text.startswith(TL.CLEAR)
     assert "run 001-implementer · persona implementer" in text
     assert "→ Read" in text and "■ result: success" in text
+
+
+def test_viewer_is_ready_beside_an_index_full_of_vanished_files(tmp_path):
+    """SPEC-0999: the cause of the viewer's hang. It found yesterday's index with thousands of
+    rows of deleted files, and pruned them by reading the whole table once for each."""
+    FI.use(tmp_path / "home" / ".cache" / "nightwright")     # where the child's HOME puts it
+    for i in range(20_000):
+        FI.put("spec", tmp_path / "gone" / f"{i}.md", "", "sig", "x" * 2000)
+    FI.flush()
+    db = FI.db_path()
+    FI.use(None)
+    gone = ("SELECT count(*) FROM files WHERE path LIKE ?", (f"{tmp_path / 'gone'}%",))
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE pruned SET day=day-1")          # the day's first flush prunes
+        assert conn.execute(*gone).fetchone()[0] > 19_000
+    cfg = _cfg(tmp_path)
+    cid = _campaign(cfg, "SPEC-0901-20261101-aaaa")
+    _end(_run(cfg, cid))
+    env = _viewer_env(tmp_path)
+    del env["NW_CACHE_DIR"], env["NW_ORG_CACHE_DIR"]
+    code, text, err = _run_child(RPN.tail_command(cfg, cid), env, tmp_path,
+                                 "waiting for the next run", ready_s=30)
+    assert code == 130, err
+    with sqlite3.connect(db) as conn:                        # the child did meet that index
+        assert conn.execute(*gone).fetchone()[0] == 0
 
 
 def test_child_report_when_ready_but_deaf_to_sigterm(tmp_path):
