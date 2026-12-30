@@ -531,7 +531,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0976](./specs/0976-story-page-small-differences-from-the-approved.md) Story page: small differences from the approved mockup — done
   - [x] [SPEC-0978](./specs/0978-while-you-were-away-row-first-project-s-name-is.md) While you were away rows: the right project colors, and all rows on a phone — done
   - [x] [SPEC-0979](./specs/0979-test-slot-advice-for-slurm-workers.md) Test slot advice for Slurm workers — done
-  - [ ] [SPEC-1005](./specs/1005-open-picture-thumbnails-in-a-popup-on-the-same.md) Open picture thumbnails in a popup on the same page — proposed
+  - [ ] [SPEC-1005](./specs/1005-open-picture-thumbnails-in-a-popup-on-the-same.md) Open picture thumbnails in a popup on the same page — accepted
 
 ## Active & planned
 
@@ -563,7 +563,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-1005](./specs/1005-open-picture-thumbnails-in-a-popup-on-the-same.md) | Open picture thumbnails in a popup on the same page | feature | proposed | — | 2026-12-30 |
+| [SPEC-1005](./specs/1005-open-picture-thumbnails-in-a-popup-on-the-same.md) | Open picture thumbnails in a popup on the same page | feature | accepted | — | 2026-12-30 |
 
 ## Done
 

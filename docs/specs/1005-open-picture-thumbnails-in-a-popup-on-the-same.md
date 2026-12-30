@@ -2,9 +2,10 @@
 id: SPEC-1005
 title: "Open picture thumbnails in a popup on the same page"
 short_title: "Pictures open in a popup"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-30
+updated: 2026-12-30
 source_idea: IDEA-2538
 parent: SPEC-0865
 kind: feature
