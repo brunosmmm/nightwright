@@ -63,7 +63,7 @@ pictures:
   - type: stored data
     title: A person or agent can attach pictures to a question or an idea
     records:
-      - {name: Idea, where: ideas file}
+      - {name: Idea, where: ideas file, fields: [attached pictures], mark: changed}
       - {name: Question, where: escalations folder, fields: [options, attached pictures], mark: changed}
       - {name: Stored picture, where: data folder, fields: [image file, what it belongs to], mark: changed}
     links:
