@@ -2,7 +2,7 @@
 id: SPEC-0986
 title: The settings check resolves a campaign's profile with its project's own profiles
 short_title: "Settings check knows project profiles"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -83,15 +83,15 @@ still resolved without a project.
 
 ## Acceptance criteria
 
-- [ ] With a live campaign on a profile only its project defines, a changed `config.yaml` is applied
+- [x] With a live campaign on a profile only its project defines, a changed `config.yaml` is applied
       by the dashboard and by the runner, and no load error is reported.
-- [ ] With that project profile broken or missing, the edit is still applied, no load error or
+- [x] With that project profile broken or missing, the edit is still applied, no load error or
       `runner_config_invalid` for `config.yaml` is reported, and the message names the project and the
       file or folder.
-- [ ] An edit that removes a profile a live campaign needs, directly or through a project profile
+- [x] An edit that removes a profile a live campaign needs, directly or through a project profile
       that extends it, is refused and the previous settings stay.
-- [ ] A campaign parked for an unknown profile names the project's profiles folder.
-- [ ] The dashboard's check, run read-only against the real settings and campaigns, reports no error.
+- [x] A campaign parked for an unknown profile names the project's profiles folder.
+- [x] The dashboard's check, run read-only against the real settings and campaigns, reports no error.
 
 ## Test plan
 
@@ -107,7 +107,8 @@ still resolved without a project.
   ats-fault-test, whose checkout has been deleted since, give one log line naming that project and
   its `.nw/profiles`.
 - **Regression guard:** the existing tests that refuse removing a live campaign's profile stay as
-  they are; the affected selection runs on the worker box.
+  they are; the affected selection passed on the
+  worker box (GATEJOB-5823, 2026-12-29).
 
 ## Rollout / migration
 
@@ -119,11 +120,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
