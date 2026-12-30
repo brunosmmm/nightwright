@@ -238,9 +238,11 @@ pass, and the project's gates pass.
   `test_an_escalation_of_a_parked_spec_review_lists_its_pictures`,
   `test_another_spec_review_park_gets_no_picture_facts`,
   `test_a_plan_that_joins_an_open_record_gets_no_picture_facts`,
+  `test_a_question_without_a_campaign_gets_no_picture_facts`,
   `test_an_escalation_without_pictures_keeps_its_facts`,
   `test_a_failing_lookup_still_creates_the_record`.
-- AC5: `P::test_a_follow_up_line_names_the_pictures_and_keeps_its_paths`, `test_short_refs`.
+- AC5: `P::test_a_follow_up_line_names_the_pictures_and_keeps_its_paths`,
+  `test_waived_and_later_follow_ups_name_their_pictures`, `test_short_refs`.
 - AC6: `tests/test_system_map.py::test_own_map_loads_and_holds_the_named_parts`;
   `python3 tools/system_map.py` exits 0.
 

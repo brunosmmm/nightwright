@@ -352,6 +352,15 @@ def test_a_plan_that_joins_an_open_record_gets_no_picture_facts(tmp_path):
     assert again["existing"] == first["id"] and again["facts"] == ["mine"]
 
 
+def test_a_question_without_a_campaign_gets_no_picture_facts(tmp_path):
+    cfg = _cfg(tmp_path)
+    state = shot_state(cfg)
+    put(cfg, state, finding(attachments=pics(state, tmp_path, "c")))
+    plan = ESC.plan_escalate(cfg, None, question="ship it?", facts=["mine"], frm="conductor",
+                             topic="scope")
+    assert plan["facts"] == ["mine"]
+
+
 def test_an_escalation_without_pictures_keeps_its_facts(tmp_path):
     cfg = _cfg(tmp_path)
     cid = _camp(cfg, "PARKED", last_review=review_state(finding()),
@@ -466,3 +475,19 @@ def test_a_follow_up_line_names_the_pictures_and_keeps_its_paths(tmp_path, how):
 
     file_with(cfg, st, how)
     assert group_lines(cfg) == lines
+
+
+def test_waived_and_later_follow_ups_name_their_pictures(tmp_path):
+    cfg = fu_cfg(tmp_path)
+    st = fu_state(tmp_path, waived=[adv("minor", "drawn and waived", reason="fine as is")])
+    st["last_review"]["later"] = [adv("nit", "drawn for later", reason="not now")]
+    put(cfg, st,
+        finding("drawn and waived", attachments=pics(st, tmp_path, "Waived", tag="w")),
+        finding("drawn for later", attachments=pics(st, tmp_path, "Later", tag="l")))
+    st["repo"].pop("worktree")
+    summary = file_with(cfg, st, "close")
+    assert sorted(f["origin"] for f in summary["filed"]) == ["later", "waived"]
+    lines = group_lines(cfg)
+    for title, caption in (("drawn and waived", "Waived"), ("drawn for later", "Later")):
+        (line,) = [ln for ln in lines if f": {title} —" in ln]
+        assert f'"{caption}" — nw attachments list --campaign {FU_CID}) (files: a.py)' in line
