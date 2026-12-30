@@ -258,7 +258,7 @@ No stored data changes. The queue picks the code up at its next restart.
 
 ## Split remainders
 
-- Cut the other git process starts of the queue tick and the merge path — `worktree list`, `diff`, `symbolic-ref`, `ls-tree` and `for-each-ref` were 1,833, 1,035, 749, 697 and 696 of the 17,986 git starts counted inside the test processes of three queue test files; lower the ones that can go without changing what the queue does (needs: this)
+- IDEA-2405 — Cut the other git process starts of the queue tick and the merge path — `worktree list`, `diff`, `symbolic-ref`, `ls-tree` and `for-each-ref` were 1,833, 1,035, 749, 697 and 696 of the 17,986 git starts counted inside the test processes of three queue test files; lower the ones that can go without changing what the queue does (needs: this)
 
 ## Definition of done
 
