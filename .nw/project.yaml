@@ -118,6 +118,9 @@ gates:
     retry_cmd: &fast-retry uv run pytest -q -n 0 -m "not (integration or tui or remote or perf)" {failing}
     results: {format: pytest}
     timeout_s: 2400
+    # SPEC-0990: more workers did not shorten this suite. Measured 2026-12-29, runs started
+    # together: 15 / 19 / 23 workers took 363 / 428 / 428 s, and 15 / 19 took 461 / 457 s.
+    # 19 workers did not fit 8G. Measure again before moving cpus here.
     resources: {cpus: 16, mem: 8G}    # SPEC-0773: gives 4 cpus to pytest-remote
     required: true
     rerun_failing: true

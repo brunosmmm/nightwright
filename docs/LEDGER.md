@@ -561,7 +561,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0990](./specs/0990-close-gate-move-cpus-to-the-ordinary-tests-now.md) | Close gate: keep the cpu split, more workers do not shorten the fast tier | feature | accepted | — | 2026-12-29 |
 
 ## Done
 
@@ -1420,6 +1419,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0986](./specs/0986-check-a-live-campaigns-profile-with-its-project.md) | The settings check resolves a campaign's profile with its project's own profiles | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0987](./specs/0987-cut-the-other-git-process-starts-of-the-queue.md) | Cut the other git process starts of the queue tick and the merge path | feature | done | — | 2026-12-29 |
 | [SPEC-0988](./specs/0988-reach-120-s-for-the-integration-job-on-24-cpus.md) | Record that cheaper tests have not brought the integration job to 120 s, and print where its time goes | feature | done (pending post-merge: AC7) | — | 2026-12-29 |
+| [SPEC-0990](./specs/0990-close-gate-move-cpus-to-the-ordinary-tests-now.md) | Close gate: keep the cpu split, more workers do not shorten the fast tier | feature | done | — | 2026-12-29 |
 | [SPEC-0991](./specs/0991-close-step-keep-a-green-re-gate-when-the-base.md) | Close step: keep a green re-gate when the base moved only by docs-only paths | feature | done | — | 2026-12-29 |
 
 ## Superseded / rejected

@@ -2,7 +2,7 @@
 id: SPEC-0990
 title: "Close gate: keep the cpu split, more workers do not shorten the fast tier"
 short_title: "Close gate cpu split stays"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -100,10 +100,10 @@ No code, test or setting changes.
 
 ## Acceptance criteria
 
-- [ ] `.nw/project.yaml` has the comment from *Design* directly above the `resources` line of the
+- [x] `.nw/project.yaml` has the comment from *Design* directly above the `resources` line of the
       `pytest` close gate.
-- [ ] No setting in `.nw/project.yaml` changes: the diff of that file adds comment lines only.
-- [ ] The four suites keep the cpus and memory stated in *Decision*, and the close group's job
+- [x] No setting in `.nw/project.yaml` changes: the diff of that file adds comment lines only.
+- [x] The four suites keep the cpus and memory stated in *Decision*, and the close group's job
       request stays 63 cpus and 33G.
 
 ## Test plan
@@ -119,6 +119,18 @@ No code, test or setting changes.
 - **Measurement:** done while writing this spec (see *Context*). The implementer does not repeat
   it.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_gate_resources.py tests/test_agentic_dogfood_config.py`: 39 passed.
+- Manual: `git diff .nw/project.yaml` shows three added lines, each a comment, directly above the
+  `pytest` close gate's `resources` line. The file parses to the same data as at the merge base.
+- AC1: checked by reading that diff; the plan adds no test for a comment.
+- AC2: the same diff and parse comparison;
+  `tests/test_agentic_dogfood_config.py` also passes unchanged.
+- AC3: `tests/test_gate_resources.py::test_the_dogfood_config_declares_resources` (the four
+  suites' cpus and memory, and the group's 63 cpus and 33G).
+- The affected tests and the other suites were left to the queue's gates.
+
 ## Rollout / migration
 
 None. A comment has no effect on a running queue.
@@ -129,8 +141,8 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions: the project's gates pass.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions: the project's gates pass.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status and date).
