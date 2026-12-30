@@ -84,15 +84,14 @@ def _worktree_numbers(top, rel_dir):
 
 def _scan_refs(top):
     """`[(ref, commit sha)]` for every local and remote-tracking ref (SPEC-0569), symbolic
-    `*/HEAD` refs skipped, from one `git for-each-ref`."""
-    out = _git(top, "for-each-ref", "--format=%(refname) %(objectname)",
-               "refs/heads/", "refs/remotes/") or ""
-    refs = []
-    for line in out.splitlines():
-        ref, _, sha = line.partition(" ")
-        if ref and sha and not ref.endswith("/HEAD"):
-            refs.append((ref, sha))
-    return refs
+    `*/HEAD` refs skipped, from the repository's files (SPEC-0987) or one `git for-each-ref`."""
+    from .agentic import gitrefs                      # lazy: plain `nw spec` skips the package
+    found = gitrefs.refs(top)
+    if found is gitrefs.UNKNOWN:
+        out = _git(top, "for-each-ref", "--format=%(refname) %(objectname)",
+                   "refs/heads/", "refs/remotes/") or ""
+        found = [line.partition(" ")[::2] for line in out.splitlines()]
+    return [(ref, sha) for ref, sha in found if ref and sha and not ref.endswith("/HEAD")]
 
 
 def _short_ref(ref):
@@ -179,6 +178,11 @@ class _RefScan:
 
 
 def _worktree_paths(top):
+    from .agentic import gitrefs                      # lazy: plain `nw spec` skips the package
+    found = gitrefs.worktrees(top)
+    if found is not gitrefs.UNKNOWN:
+        return [os.path.realpath(wt["path"]) for wt in found
+                if not wt["prunable"] and os.path.isdir(wt["path"])]
     out = _git(top, "worktree", "list", "--porcelain") or ""
     paths = []
     for block in out.split("\n\n"):
@@ -384,10 +388,17 @@ def _own_refs(tree):
     """`(branch, upstream)`: the scan location names of the local branch `tree` is on and of its
     upstream, each `None` when detached or without one. Taken from full refnames so they match
     the scan even when a short name is ambiguous (a tag named like the branch)."""
+    from .agentic import gitrefs                      # lazy: plain `nw spec` skips the package
+
     def name(*args, prefixes):
         ref = (_git(tree, *args) or "").strip()
         return _short_ref(ref) if ref.startswith(prefixes) else None
-    return (name("symbolic-ref", "-q", "HEAD", prefixes=("refs/heads/",)),
+    head = gitrefs.head_ref(tree)
+    if head is gitrefs.UNKNOWN:
+        branch = name("symbolic-ref", "-q", "HEAD", prefixes=("refs/heads/",))
+    else:
+        branch = _short_ref(head) if head else None
+    return (branch,
             name("rev-parse", "--symbolic-full-name", "@{upstream}",
                  prefixes=("refs/remotes/", "refs/heads/")))
 

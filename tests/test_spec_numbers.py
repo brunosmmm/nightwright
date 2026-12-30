@@ -630,13 +630,19 @@ def test_contract_docs_name_the_allocator_and_the_check():
 # ---- SPEC-0583: cheaper scans, read-only collisions, own-branch rename -------------------------
 
 def _count_git(monkeypatch):
-    """Count `SN._git` calls by subcommand."""
-    real, calls = SN._git, []
+    """Count `SN._git` calls by subcommand, and ref scans as `scan-refs` (SPEC-0987: the
+    repository's files answer them, so no `for-each-ref` starts)."""
+    real, scan, calls = SN._git, SN._scan_refs, []
 
     def counted(cwd, *args, **kw):
         calls.append(args[0])
         return real(cwd, *args, **kw)
+
+    def scanned(top):
+        calls.append("scan-refs")
+        return scan(top)
     monkeypatch.setattr(SN, "_git", counted)
+    monkeypatch.setattr(SN, "_scan_refs", scanned)
     return calls
 
 
@@ -647,7 +653,7 @@ def test_allocate_reads_every_ref_commit_in_one_batch(tmp_path, cfg, repo, monke
     SN.allocate(cfg, by="t", campaign="C0", specs_dir=_sd(repo))      # a record to prune
     calls = _count_git(monkeypatch)
     assert SN.allocate(cfg, by="t", specs_dir=_sd(repo))["number"] == 4
-    assert calls.count("for-each-ref") == 2           # before the lock, and again under it
+    assert calls.count("scan-refs") == 2           # before the lock, and again under it
     assert calls.count("cat-file") == 1 and "ls-tree" not in calls
 
 
@@ -658,14 +664,14 @@ def test_prune_without_records_reads_no_tree(tmp_path, cfg, repo, monkeypatch):
     assert SN.list_reservations(cfg, specs_dir=sd) == []
     with pytest.raises(ValueError):
         SN.release(cfg, 5, specs_dir=sd)
-    assert "cat-file" not in calls and "for-each-ref" not in calls
+    assert "cat-file" not in calls and "scan-refs" not in calls
     rec = SN.allocate(cfg, by="t", specs_dir=sd)
     calls.clear()
     assert [r["number"] for r in SN.list_reservations(cfg, specs_dir=sd)] == [rec["number"]]
-    assert calls.count("for-each-ref") == 2 and calls.count("cat-file") == 1
+    assert calls.count("scan-refs") == 2 and calls.count("cat-file") == 1
     calls.clear()
     assert SN.release(cfg, rec["number"], specs_dir=sd)["number"] == rec["number"]
-    assert calls.count("for-each-ref") == 2 and calls.count("cat-file") == 1
+    assert calls.count("scan-refs") == 2 and calls.count("cat-file") == 1
     assert SN.list_reservations(cfg, specs_dir=sd) == []
 
 

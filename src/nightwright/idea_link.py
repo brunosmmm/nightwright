@@ -209,6 +209,9 @@ def _git_identity(repo: Path) -> tuple[str, str]:
 
 
 def _symbolic_head(repo: Path) -> str | None:
+    found = gitrefs.head_ref(repo)
+    if found is not gitrefs.UNKNOWN:
+        return found
     r = _git(repo, "symbolic-ref", "-q", "HEAD", check=False)
     if r.returncode != 0:
         return None
@@ -218,6 +221,9 @@ def _symbolic_head(repo: Path) -> str | None:
 def _nw_backlog_checked_out(repo: Path) -> bool:
     if _symbolic_head(repo) == _BACKLOG_REF:
         return True
+    found = gitrefs.worktrees(repo)
+    if found is not gitrefs.UNKNOWN:
+        return any(wt["branch"] == _BACKLOG_REF.removeprefix("refs/heads/") for wt in found)
     r = _git(repo, "worktree", "list", "--porcelain", check=False)
     if r.returncode != 0:
         return True
@@ -399,6 +405,9 @@ def _yaml_block_scalar_indicator(suffix: str) -> bool:
 
 
 def _repo_worktree_roots(repo: Path) -> list[Path]:
+    found = gitrefs.worktrees(repo)
+    if found is not gitrefs.UNKNOWN:
+        return [wt["path"] for wt in found]
     r = _git(repo, "worktree", "list", "--porcelain", check=False)
     if r.returncode != 0:
         return [repo.resolve()]

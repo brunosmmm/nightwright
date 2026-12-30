@@ -1,8 +1,10 @@
-"""SPEC-0985: HEAD, local branch and operation-marker lookups without a git process."""
+"""SPEC-0985 and SPEC-0987: HEAD, ref, worktree and operation-marker lookups without a git
+process, and the diffs and listings kept by commit id."""
 from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -14,8 +16,10 @@ from nightwright.agentic import codewatch as CW
 from nightwright.agentic import gitops as G
 from nightwright.agentic import gitrefs as R
 from nightwright.agentic import orders as ORD
+from nightwright.agentic import ordering_facts as OF
 from nightwright.agentic import ordering_history as H
 from nightwright.agentic import ordering_store as OS
+from nightwright.agentic import spec_write as SW
 
 pytestmark = pytest.mark.fast
 
@@ -579,3 +583,433 @@ def test_spec_numbers_outside_git(tmp_path, monkeypatch):
     with _record(monkeypatch) as calls:
         assert spec_numbers._resolve({}, specs) == (specs, str(specs), None, None)
     assert len(calls) == 1
+
+
+# ---- SPEC-0987: HEAD's branch, the refs and the worktrees against git ---------------------------
+
+_READERS = ("head_ref", "short_branch", "refs", "worktrees")
+
+
+@contextlib.contextmanager
+def _ask_git(monkeypatch):
+    """The new reader functions decline, so the helpers run their git commands."""
+    with monkeypatch.context() as m:
+        for name in _READERS:
+            m.setattr(R, name, lambda *a: R.UNKNOWN)
+        yield
+
+
+def _git_says(place, monkeypatch) -> dict:
+    head = _run(place, "symbolic-ref", "-q", "HEAD", check=False)
+    short = _run(place, "symbolic-ref", "--short", "-q", "HEAD", check=False)
+    lines = _git(place, "for-each-ref", "--format=%(refname) %(objectname) %(symref)",
+                 "refs/heads/", "refs/remotes/").splitlines()
+    refs = [(f[0], f[1]) for f in (line.split() for line in lines)
+            if not (len(f) == 3 and f[0].endswith("/HEAD"))]
+    with _ask_git(monkeypatch):
+        trees = G.worktree_list(place)
+    return {"head_ref": head.stdout.strip() if head.returncode == 0 else None,
+            "short_branch": short.stdout.strip() if short.returncode == 0 else None,
+            "refs": refs, "worktrees": trees}
+
+
+def _as_git(place, monkeypatch, declined=()):
+    """Exactly the readers of `declined` say UNKNOWN; the others answer as git does."""
+    expected = None
+    for name in _READERS:
+        got = getattr(R, name)(place)
+        if name in declined:
+            assert got is R.UNKNOWN, name
+            continue
+        expected = expected or _git_says(place, monkeypatch)
+        assert got == expected[name], name
+
+
+def _detached(repo):
+    _git(repo, "checkout", "-q", "--detach")
+    return ()
+
+
+def _shadowed(repo):
+    """A tag and a remote ref named like each branch: git prints a longer short name."""
+    for name in ("main", "wt-branch"):
+        _git(repo, "tag", name, "side")
+        _git(repo, "update-ref", f"refs/remotes/{name}", "side")
+    return ("short_branch",)
+
+
+def _tracking(repo):
+    for name in ("origin/main", "origin/a/b", "up/main"):
+        _git(repo, "update-ref", f"refs/remotes/{name}", "side")
+    _git(repo, "branch", "a/b")
+    _git(repo, "branch", "a-b")                      # sorts before a/b
+    _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    return ()
+
+
+def _packed_refs(repo):
+    _tracking(repo)
+    _git(repo, "tag", "-a", "-m", "v", "v1")
+    _git(repo, "pack-refs", "--all")
+    return ()
+
+
+def _newer_than_packed(repo):
+    _packed_refs(repo)
+    _commit(repo, "newer.txt")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / ".git" / "refs" / "heads" / "side.lock").write_text("junk")
+    return ()
+
+
+def _other_symbolic(repo):
+    _git(repo, "symbolic-ref", "refs/heads/alias", "refs/heads/side")
+    return ("refs",)
+
+
+def _many_worktrees(repo):
+    """Locked, deleted (prunable), deleted but locked, detached; added out of path order."""
+    for name in ("z/wt", "b/wt", "a/wt", "gone", "kept", "loose"):
+        args = ["--detach"] if name == "loose" else ["-b", name.replace("/", "-")]
+        _git(repo, "worktree", "add", "-q", *args, str(repo.parent / name))
+    _git(repo, "worktree", "lock", "--reason", "why", str(repo.parent / "b" / "wt"))
+    _git(repo, "worktree", "lock", str(repo.parent / "kept"))
+    shutil.rmtree(repo.parent / "gone")
+    shutil.rmtree(repo.parent / "kept")
+    return ()
+
+
+def _conflicted_rebase(repo):
+    _conflict(repo)
+    path = repo.parent / "rebasing"
+    _git(repo, "worktree", "add", "-q", "-b", "mine", str(path), "main")
+    assert _run(path, "rebase", "other", check=False).returncode != 0
+    return ()
+
+
+@pytest.mark.parametrize("state", [
+    lambda repo: (), _detached, _shadowed, _tracking, _packed_refs, _newer_than_packed,
+    _other_symbolic, _many_worktrees, _conflicted_rebase,
+], ids=["attached", "detached", "shadowed", "tracking", "packed", "newer", "symbolic",
+        "worktrees", "rebase"])
+@pytest.mark.parametrize("linked", [False, True])
+def test_the_readers_answer_as_git(repo, monkeypatch, linked, state):
+    other = _linked(repo) if linked else repo
+    declined = state(repo)
+    if linked and state is _detached:
+        _detached(other)
+    _as_git(other, monkeypatch, declined)
+    if state is _conflicted_rebase:
+        _as_git(repo.parent / "rebasing", monkeypatch)
+
+
+def test_worktrees_states_are_the_expected_ones(repo):
+    _many_worktrees(repo)
+    got = {w["path"].relative_to(repo.parent.resolve()).as_posix(): w for w in R.worktrees(repo)}
+    assert list(got) == ["repo", "a/wt", "b/wt", "gone", "kept", "loose", "z/wt"]
+    assert got["b/wt"]["locked"] and got["gone"]["prunable"] and got["loose"]["detached"]
+    assert got["kept"]["locked"] and not got["kept"]["prunable"]
+
+
+def test_a_short_name_git_lengthens(repo, monkeypatch):
+    _shadowed(repo)
+    assert G.current_branch(repo) == _git(repo, "symbolic-ref", "--short", "HEAD") != "main"
+
+
+def test_an_unborn_branch(tmp_path, monkeypatch):
+    r = _init(tmp_path / "unborn")
+    _as_git(r, monkeypatch, ("worktrees",))
+    assert R.head_ref(r) == "refs/heads/main" and R.refs(r) == []
+
+
+def test_head_on_a_symbolic_branch_or_outside_heads(repo, monkeypatch):
+    _git(repo, "symbolic-ref", "refs/heads/alias", "refs/heads/side")
+    _git(repo, "symbolic-ref", "HEAD", "refs/heads/alias")
+    _as_git(repo, monkeypatch, _READERS)
+    (repo / ".git" / "HEAD").write_text("ref: refs/remotes/o/x\n")
+    for name in _READERS:
+        assert name == "refs" or getattr(R, name)(repo) is R.UNKNOWN, name
+
+
+def test_repositories_the_readers_decline(repo, tmp_path, monkeypatch):
+    bare = tmp_path / "bare.git"
+    _git(tmp_path, "clone", "-q", "--bare", str(repo), str(bare))
+    for name in _READERS:
+        assert getattr(R, name)(bare) is R.UNKNOWN, name
+    of_bare = tmp_path / "of-bare"
+    _git(bare, "worktree", "add", "-q", str(of_bare), "side")
+    _as_git(of_bare, monkeypatch, ("worktrees",))
+
+    apart = _init(tmp_path / "apart", f"--separate-git-dir={tmp_path / 'store'}")
+    _commit(apart, "a.txt")
+    _as_git(apart, monkeypatch, ("worktrees",))
+
+    _git(repo, "config", "core.worktree", str(repo))
+    _as_git(repo, monkeypatch, ("worktrees",))
+    _git(repo, "config", "--unset", "core.worktree")
+
+    monkeypatch.setenv("GIT_DIR", str(repo / ".git"))
+    for name in _READERS:
+        assert getattr(R, name)(repo) is R.UNKNOWN, name
+
+
+def test_a_reftable_repository_declines_the_new_readers(tmp_path):
+    r = tmp_path / "rt"
+    r.mkdir()
+    if _run(r, "init", "-q", "--ref-format=reftable", check=False).returncode != 0:
+        pytest.skip("this git cannot create a reftable repository")
+    _commit(r, "a.txt")
+    for name in _READERS:
+        assert getattr(R, name)(r) is R.UNKNOWN, name
+
+
+@pytest.mark.parametrize("name, text", [
+    ("config.worktree", ""),
+    ("config", "[include]\n\tpath = other\n"),
+    ("config", '[includeIf "gitdir:x"]\n\tpath = other\n'),
+    ("config", "[core]\n\tbare = true\n"),
+    ("config", "[core] bare\n"),
+    ("config", "[alias]\n\tx = a \\\n\tb\n"),
+])
+def test_a_configuration_that_can_change_the_worktree_list(repo, name, text):
+    (repo / ".git" / name).write_text(text)
+    assert R.worktrees(repo) is R.UNKNOWN
+
+
+def test_a_core_bare_that_is_false(repo):
+    (repo / ".git" / "config").write_text("[core]\n\tbare = False # no\n[x]\n\tbare = true\n")
+    assert [w["branch"] for w in R.worktrees(repo)] == ["main"]
+
+
+@pytest.mark.parametrize("damage", [
+    lambda e: (e / "gitdir").unlink(),
+    lambda e: (e / "HEAD").unlink(),
+    lambda e: (e / "gitdir").write_text("/somewhere/else\n"),
+    lambda e: (e / "HEAD").write_text("ref: refs/heads/unborn\n"),
+    lambda e: (e / "HEAD").write_text("junk\n"),
+])
+def test_a_worktree_entry_that_cannot_be_read(repo, damage):
+    _linked(repo)
+    damage(repo / ".git" / "worktrees" / "linked")
+    assert R.worktrees(repo) is R.UNKNOWN
+
+
+def test_a_relative_worktree_entry(repo):
+    path = _linked(repo)
+    (repo / ".git" / "worktrees" / "linked" / "gitdir").write_text("../../../../linked/.git\n")
+    assert [w["path"] for w in R.worktrees(repo)] == [repo.resolve(), path.resolve()]
+
+
+@pytest.mark.parametrize("damage", [
+    lambda git: (git / "refs" / "heads" / "side").write_text("junk\n"),
+    lambda git: (git / "refs" / "heads" / "a..b").write_text("0" * 40 + "\n"),
+    lambda git: (git / "refs" / "heads" / "ln").symlink_to("side"),
+    lambda git: (git / "refs" / "remotes").symlink_to("heads"),
+    lambda git: (git / "packed-refs").write_text("0" * 40 + " refs/heads/cut"),
+    lambda git: (git / "packed-refs").write_text("junk refs/heads/x\n"),
+    lambda git: (git / "refs" / "heads" / os.fsdecode(b"\xff")).write_text("1" * 40 + "\n"),
+])
+def test_a_ref_that_cannot_be_listed(repo, damage):
+    damage(repo / ".git")
+    assert R.refs(repo) is R.UNKNOWN
+
+
+def _link_away(path):
+    """`path` becomes a symbolic link to a file with its content."""
+    kept = path.with_name(path.name + "-kept")
+    path.rename(kept)
+    path.symlink_to(kept.name)
+
+
+@pytest.mark.parametrize("name", ["HEAD", "worktrees/linked/HEAD", "worktrees/linked/gitdir"])
+def test_a_symlinked_head_or_worktree_link(repo, name):
+    _linked(repo)
+    _link_away(repo / ".git" / name)
+    assert R.worktrees(repo) is R.UNKNOWN
+    if name == "HEAD":
+        assert R.head_ref(repo) is R.UNKNOWN and R.short_branch(repo) is R.UNKNOWN
+
+
+# ---- SPEC-0987: the helpers ---------------------------------------------------------------------
+
+def _helpers(place, branch) -> list:
+    at = str(place)
+    return [G.worktree_list(place), G.worktree_for_branch(place, branch),
+            G.worktree_for_branch(place, "gone"), G.worktree_for_branch(place, None),
+            G.main_checkout(place), G.head_ref(place), G.current_branch(place),
+            spec_numbers._worktree_paths(at), spec_numbers._scan_refs(at),
+            idea_link._symbolic_head(place), idea_link._repo_worktree_roots(place),
+            idea_link._nw_backlog_checked_out(place)]
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_the_helpers_start_no_worktree_or_ref_process(repo, monkeypatch, linked):
+    place = _linked(repo) if linked else repo
+    branch = "wt-branch" if linked else "main"
+    _git(repo, "worktree", "add", "-q", "--detach", str(repo.parent / "loose"))
+    _tracking(repo)
+    with _ask_git(monkeypatch):
+        expected = _helpers(place, branch)
+    assert expected[1] == place.resolve() and expected[3] is None and expected[-1] is False
+    with _no_process(monkeypatch):
+        assert _helpers(place, branch) == expected
+    with _record(monkeypatch) as calls:
+        assert spec_numbers._own_refs(str(place)) == (branch, None)
+    assert [c[3] for c in calls] == ["rev-parse"]       # the upstream half alone
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_checked_out_backlog_branch_is_seen_without_git(repo, monkeypatch, linked):
+    _linked(repo, "nw-backlog")
+    with _no_process(monkeypatch):
+        assert idea_link._nw_backlog_checked_out(repo) is True
+
+
+def test_the_helpers_ask_git_where_the_reader_declines(repo, monkeypatch):
+    _linked(repo)
+    _tracking(repo)
+    expected = _helpers(repo, "main")
+    sub = repo / "sub"                                  # no `.git` of its own
+    sub.mkdir()
+    for name in _READERS:
+        assert getattr(R, name)(sub) is R.UNKNOWN
+    with _record(monkeypatch) as calls:
+        got = _helpers(sub, "main")
+        assert spec_numbers._own_refs(str(sub)) == ("main", None)
+    # `main_checkout` and the lists are git's, from the subfolder
+    assert got == expected
+    assert {"worktree", "symbolic-ref", "for-each-ref"} <= {c[3] for c in calls}
+
+
+def test_the_helpers_fail_as_before_outside_git(tmp_path):
+    with pytest.raises(G.GitError):
+        G.worktree_list(tmp_path)
+    with pytest.raises(G.GitError):
+        G.worktree_for_branch(tmp_path, "main")
+    assert G.main_checkout(tmp_path) == tmp_path
+    assert G.head_ref(tmp_path) is None and G.current_branch(tmp_path) is None
+    assert spec_numbers._worktree_paths(str(tmp_path)) == []
+    assert spec_numbers._scan_refs(str(tmp_path)) == []
+    assert spec_numbers._own_refs(str(tmp_path)) == (None, None)
+    assert idea_link._symbolic_head(tmp_path) is None
+    assert idea_link._repo_worktree_roots(tmp_path) == [tmp_path.resolve()]
+    assert idea_link._nw_backlog_checked_out(tmp_path) is True
+
+
+def test_changes_between_two_calls_are_seen(repo):
+    assert G.current_branch(repo) == "main" and len(G.worktree_list(repo)) == 1
+    _git(repo, "checkout", "-q", "side")
+    assert G.current_branch(repo) == "side" and G.head_ref(repo) == "refs/heads/side"
+
+    def names():
+        return [r for r, _ in spec_numbers._scan_refs(str(repo))]
+    _git(repo, "branch", "new")
+    assert "refs/heads/new" in names()
+    _git(repo, "branch", "-D", "new")
+    assert "refs/heads/new" not in names()
+
+    path = repo.parent / "added"
+    _git(repo, "worktree", "add", "-q", "-b", "added", str(path))
+    assert G.worktree_for_branch(repo, "added") == path.resolve()
+    _git(repo, "worktree", "lock", str(path))
+    assert G.worktree_list(repo)[1]["locked"] is True
+    _git(repo, "worktree", "unlock", str(path))
+    shutil.rmtree(path)
+    assert G.worktree_list(repo)[1]["prunable"] is True
+    assert spec_numbers._worktree_paths(str(repo)) == [os.path.realpath(repo)]
+    _git(repo, "worktree", "remove", str(path))
+    assert G.worktree_for_branch(repo, "added") is None
+
+
+# ---- SPEC-0987: answers fixed by commit ids -------------------------------------------------------
+
+def _topic(repo):
+    """`topic`, at the commit of `main`, not checked out."""
+    _git(repo, "branch", "topic")
+
+
+def _advance(repo, branch, name):
+    _git(repo, "checkout", "-q", branch)
+    _commit(repo, name)
+    _git(repo, "checkout", "-q", "main")
+
+
+def _facts(repo, base="main"):
+    return OF._diff(str(repo), base, "topic"), OF._base_files(str(repo), base)
+
+
+def _ran(calls) -> list:
+    return sorted(c[3] for c in calls if c[3] in ("diff", "ls-tree"))
+
+
+def test_a_branch_at_the_base_starts_no_diff(repo, monkeypatch):
+    _topic(repo)
+    with _record(monkeypatch) as calls:
+        assert OF._diff(str(repo), "main", "topic") == []
+    assert calls == []
+
+
+def test_a_diff_and_a_listing_are_asked_once_for_the_same_commits(repo, monkeypatch):
+    _topic(repo)
+    _advance(repo, "topic", "t.txt")
+    with _record(monkeypatch) as calls:
+        first = _facts(repo)
+        first[0].append("mutated")
+        first[1].add("mutated")
+        assert _facts(repo) == (["t.txt"], {"a.txt", "b.txt"})
+    assert _ran(calls) == ["diff", "ls-tree"]
+    _advance(repo, "topic", "t2.txt")
+    with _record(monkeypatch) as calls:
+        assert _facts(repo) == (["t.txt", "t2.txt"], {"a.txt", "b.txt"})
+    assert _ran(calls) == ["diff"]
+    _commit(repo, "m.txt")
+    with _record(monkeypatch) as calls:
+        assert _facts(repo) == (["t.txt", "t2.txt"], {"a.txt", "b.txt", "m.txt"})
+    assert _ran(calls) == ["diff", "ls-tree"]
+    assert OF._listed.cache_info().maxsize == 64 and OF._changed.cache_info().maxsize == 256
+
+
+def test_a_failed_diff_or_listing_is_asked_again(repo, monkeypatch):
+    _topic(repo)
+    _advance(repo, "topic", "t.txt")
+    real = subprocess.run
+
+    def failing(cmd, *args, **kwargs):
+        if cmd[3] in ("diff", "ls-tree"):
+            return subprocess.CompletedProcess(cmd, 128, "", "boom")
+        return real(cmd, *args, **kwargs)
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", failing)
+        assert _facts(repo) == ([], set())
+    with _record(monkeypatch) as calls:
+        assert _facts(repo) == (["t.txt"], {"a.txt", "b.txt"})
+    assert _ran(calls) == ["diff", "ls-tree"]
+
+
+def test_a_base_without_an_id_is_asked_every_time(repo, monkeypatch):
+    _topic(repo)
+    _advance(repo, "topic", "t.txt")
+    with _record(monkeypatch) as calls:
+        for _ in range(2):
+            assert _facts(repo, "main~0") == (["t.txt"], {"a.txt", "b.txt"})
+    assert _ran(calls) == ["diff", "diff", "ls-tree", "ls-tree"]
+    assert OF._base_files(str(repo), "gone") == set()
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_changed_paths_diffs_head_only_when_it_moved(repo, monkeypatch, committed):
+    head = _git(repo, "rev-parse", "HEAD")
+    (repo / "a.txt").write_text("changed\n")
+    expected = {"a.txt": "M"}
+    if committed:
+        _commit(repo, "c.txt")
+        (repo / "c.txt").unlink()                       # only the second diff still names it
+        expected["c.txt"] = "D"
+    with _record(monkeypatch) as calls:
+        assert SW.changed_paths(repo, head, ()) == expected
+    assert sum("diff" in c for c in calls) == (2 if committed else 1)
+    with monkeypatch.context() as m:
+        m.setattr(R, "known", lambda *a: None)
+        with _record(monkeypatch) as calls:
+            assert SW.changed_paths(repo, head, ()) == expected
+    assert sum("diff" in c for c in calls) == 2

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -13,6 +14,7 @@ from .. import specmeta as SM
 from ..spec_scope import idea_namespace
 from . import forecast as FC
 from . import gitops as git
+from . import gitrefs
 from . import order_hand as OH
 from . import ordering as O
 from . import ordering_history as H
@@ -234,16 +236,45 @@ def _merge_settings(cfg, project) -> tuple[str | None, list[str]]:
              if isinstance(r, dict) and r.get("path")])
 
 
+class _Unlisted(Exception):
+    """`ls-tree` failed; raising keeps the failure out of the cache."""
+
+
+def _ls_tree(repo, rev) -> frozenset:
+    r = git.git(repo, "ls-tree", "-r", "-z", "--name-only", rev, check=False)
+    if r.returncode != 0:
+        raise _Unlisted
+    return frozenset(p for p in r.stdout.split("\0") if p)
+
+
+# SPEC-0987: a commit id fixes the answer, so these two are kept for the life of the process
+@lru_cache(maxsize=64)
+def _listed(repo: str, commit: str) -> frozenset:
+    return _ls_tree(repo, commit)
+
+
+@lru_cache(maxsize=256)
+def _changed(repo: str, base: str, head: str) -> tuple:
+    return tuple(git.changed_files(repo, base, head=head, renames=False))
+
+
 def _base_files(repo, base) -> set[str]:
-    r = git.git(repo, "ls-tree", "-r", "-z", "--name-only", base, check=False)
-    return {p for p in r.stdout.split("\0") if p} if r.returncode == 0 else set()
+    commit = gitrefs.known(repo, base)
+    try:
+        return set(_listed(str(repo), commit) if commit else _ls_tree(repo, base))
+    except _Unlisted:
+        return set()
 
 
 def _diff(repo, base, branch) -> list[str]:
     try:
         if not branch or not git.branch_exists(repo, branch):
             return []
-        return git.changed_files(repo, base, head=f"refs/heads/{branch}", renames=False)
+        ref = f"refs/heads/{branch}"
+        old, new = gitrefs.known(repo, base), gitrefs.known(repo, ref)
+        if not old or not new:
+            return git.changed_files(repo, base, head=ref, renames=False)
+        return [] if old == new else list(_changed(str(repo), old, new))
     except (git.GitError, OSError):
         return []
 

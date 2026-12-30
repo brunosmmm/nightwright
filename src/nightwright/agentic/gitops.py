@@ -78,6 +78,9 @@ def git(repo, *args, check=True, timeout=_DEFAULT_TIMEOUT, env=None,
 
 def current_branch(repo) -> str | None:
     """Short branch name, or None when HEAD is detached."""
+    found = gitrefs.short_branch(repo)
+    if found is not gitrefs.UNKNOWN:
+        return found
     r = git(repo, "symbolic-ref", "--short", "-q", "HEAD", check=False)
     return r.stdout.strip() or None if r.returncode == 0 else None
 
@@ -193,21 +196,21 @@ def branch_exists(repo, branch) -> bool:
 
 
 def worktree_for_branch(repo, branch) -> Path | None:
-    """The worktree (the main checkout included) that has `branch` checked out, or None.
-    Parsed from `git worktree list --porcelain`."""
-    path = None
-    for line in git(repo, "worktree", "list", "--porcelain").stdout.splitlines():
-        if line.startswith("worktree "):
-            path = line[len("worktree "):]
-        elif line == f"branch refs/heads/{branch}" and path:
-            return Path(path).resolve()
+    """The worktree (the main checkout included) that has `branch` checked out, or None."""
+    for wt in worktree_list(repo):
+        if wt["branch"] is not None and wt["branch"] == branch:
+            return wt["path"]
     return None
 
 
 def worktree_list(repo) -> list[dict]:
     """`git worktree list --porcelain` as dicts: `path` (resolved), `head`, `branch` (short name,
     None when detached) and the `bare` / `detached` / `locked` / `prunable` flags. The main
-    worktree comes first (SPEC-0275)."""
+    worktree comes first (SPEC-0275). Read from the repository's files when they settle it
+    (SPEC-0987)."""
+    found = gitrefs.worktrees(repo)
+    if found is not gitrefs.UNKNOWN:
+        return found
     out, cur = [], None
     for line in git(repo, "worktree", "list", "--porcelain").stdout.splitlines():
         key, _, val = line.partition(" ")
@@ -498,6 +501,9 @@ def operations_in_progress(worktree) -> list[str]:
 
 def head_ref(worktree) -> str | None:
     """Full ref HEAD is attached to (`refs/heads/x`), or None when detached."""
+    found = gitrefs.head_ref(worktree)
+    if found is not gitrefs.UNKNOWN:
+        return found
     r = git(worktree, "symbolic-ref", "-q", "HEAD", check=False)
     return r.stdout.strip() or None if r.returncode == 0 else None
 

@@ -2,7 +2,7 @@
 id: SPEC-0987
 title: Cut the other git process starts of the queue tick and the merge path
 short_title: "Fewer worktree, diff and ref git calls"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -142,23 +142,23 @@ the queue does is not weakened.
 
 ## Acceptance criteria
 
-- [ ] For each repository state listed in the Test plan, `gitrefs.head_ref`, `refs` and `worktrees`
+- [x] For each repository state listed in the Test plan, `gitrefs.head_ref`, `refs` and `worktrees`
       give what `symbolic-ref`, `for-each-ref` (without its symbolic `…/HEAD`
       lines) and `worktree list --porcelain` give, or `UNKNOWN`.
-- [ ] In a plain repository and in a linked worktree, `gitops.worktree_list`,
+- [x] In a plain repository and in a linked worktree, `gitops.worktree_list`,
       `worktree_for_branch`, `main_checkout`, `head_ref` and `current_branch`,
       `spec_numbers._worktree_paths`, `_scan_refs` and the branch half of `_own_refs`, and the three
       `idea_link` helpers start no `worktree`, `symbolic-ref` or `for-each-ref` process.
-- [ ] Where the reader declines, those helpers return what git returns, and they fail as before when
+- [x] Where the reader declines, those helpers return what git returns, and they fail as before when
       git fails.
-- [ ] A branch switched, a ref created or deleted and a worktree added, locked, removed or deleted
+- [x] A branch switched, a ref created or deleted and a worktree added, locked, removed or deleted
       from disk by git is seen by the next call in the same process.
-- [ ] `ordering_facts` starts no diff for a branch at the base's commit, one diff and one listing
+- [x] `ordering_facts` starts no diff for a branch at the base's commit, one diff and one listing
       for repeated calls on the same commits, and new ones after the base or the branch moves. A
       failed command is asked again by the next call.
-- [ ] `spec_write.changed_paths` reports the same paths as before both when the writer committed and
+- [x] `spec_write.changed_paths` reports the same paths as before both when the writer committed and
       when it did not, and starts no `head_before`..`HEAD` diff in the second case.
-- [ ] Over the three test files of Context, the `worktree`, `diff`, `symbolic-ref`, `ls-tree` and
+- [x] Over the three test files of Context, the `worktree`, `diff`, `symbolic-ref`, `ls-tree` and
       `for-each-ref` processes together are at most half of the count the same command gave before
       the change, and those files pass with no assertion about queue behavior removed or weakened.
 
@@ -205,6 +205,66 @@ print(c, "sum", sum(c.values()))' "$t"
 
 **Regression guard:** the existing test files above; the queue's gates run the rest.
 
+### Test record (2026-12-29)
+
+Counts of the last criterion (439 tests of the three files of Context, all passing each time):
+
+| Command | Before | After |
+|---|---|---|
+| `worktree` | 1,832 | 323 |
+| `diff` | 1,035 | 449 |
+| `symbolic-ref` | 749 | 0 |
+| `ls-tree` | 697 | 255 |
+| `for-each-ref` | 696 | 45 |
+| sum | 5,009 | 1,072 (21%) |
+
+A second run after the change gave 1,082. The three files were not edited.
+
+Passed:
+
+- `uv run pytest -q tests/test_agentic_gitrefs.py` (160);
+- with `-n 8`: `tests/test_agentic_gitrefs.py`, `test_agentic_gitops.py`,
+  `test_agentic_idea_link.py`, `test_idea_link.py`, `test_spec_numbers.py`,
+  `test_order_scout_integration.py`, `test_order_history.py`, `test_agentic_queue_gc.py`,
+  `test_backlog.py` (471, before the last 4 cases were added to the first file);
+- `python3 tools/test_tiers.py --check` (exit 0).
+
+The affected tests and the other suites were left to gating.
+
+Tests by criterion, all in `tests/test_agentic_gitrefs.py`:
+
+- AC1: `::test_the_readers_answer_as_git`, `::test_worktrees_states_are_the_expected_ones`,
+  `::test_an_unborn_branch`, `::test_head_on_a_symbolic_branch_or_outside_heads`,
+  `::test_repositories_the_readers_decline`,
+  `::test_a_reftable_repository_declines_the_new_readers`,
+  `::test_a_configuration_that_can_change_the_worktree_list`,
+  `::test_a_core_bare_that_is_false`, `::test_a_worktree_entry_that_cannot_be_read`,
+  `::test_a_relative_worktree_entry`, `::test_a_ref_that_cannot_be_listed`,
+  `::test_a_symlinked_head_or_worktree_link`
+- AC2: `::test_the_helpers_start_no_worktree_or_ref_process`,
+  `::test_a_checked_out_backlog_branch_is_seen_without_git`
+- AC3: `::test_the_helpers_ask_git_where_the_reader_declines`,
+  `::test_the_helpers_fail_as_before_outside_git`, `::test_a_short_name_git_lengthens`
+- AC4: `::test_changes_between_two_calls_are_seen`
+- AC5: `::test_a_branch_at_the_base_starts_no_diff`,
+  `::test_a_diff_and_a_listing_are_asked_once_for_the_same_commits`,
+  `::test_a_failed_diff_or_listing_is_asked_again`,
+  `::test_a_base_without_an_id_is_asked_every_time`
+- AC6: `::test_changed_paths_diffs_head_only_when_it_moved`
+- AC7: the counts above
+
+### As shipped
+
+- `gitrefs` has a fourth function, `short_branch(repo)`, for `gitops.current_branch`: the rule
+  about longer short names lives beside the ref lookups it needs.
+- A repository `config` with a line ending in a backslash is declined too, since a continued value
+  could hide a section header.
+- `changed_paths` with `head_before="HEAD"` (two callers in the queue) still runs its second diff,
+  as the Design compares the reader's commit id with `head_before`.
+- Two existing tests moved to the helpers: `tests/test_spec_numbers.py` counts `_scan_refs` calls
+  instead of `for-each-ref`, and the publish-refusal test of `tests/test_idea_link.py` makes the
+  reader decline so that its failing `worktree list` is still reached.
+
 ## Rollout / migration
 
 No stored data changes. The queue picks the code up at its next restart.
@@ -215,11 +275,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass; the two counts are recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass; the two counts are recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

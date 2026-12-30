@@ -12,6 +12,7 @@ from click.testing import CliRunner
 
 from nightwright import idea_link as L
 from nightwright import org_write as W
+from nightwright.agentic import gitrefs
 from nightwright.cli import cli
 from nightwright.org import Task, load_tasks
 from nightwright.specmeta import split_frontmatter
@@ -1296,6 +1297,7 @@ def test_publish_refuses_when_worktree_list_fails_but_branch_checked_out(
         return real_run(cmd, **kw)
 
     monkeypatch.setattr("subprocess.run", spy)
+    monkeypatch.setattr(gitrefs, "worktrees", lambda repo: gitrefs.UNKNOWN)     # SPEC-0987
     r = CliRunner().invoke(cli, ["idea", "publish", idea.properties["ID"]])
     assert r.exit_code != 0
     assert "refusing to update nw-backlog while it is checked out" in r.output

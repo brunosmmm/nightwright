@@ -18,6 +18,7 @@ from .. import pictures
 from ..spec_links import KEYS, NONE, is_none, link_value, raw_value, split_ref
 from ..specmeta import first_placeholder, parse_remainders, sections, split_frontmatter
 from . import gitops as git
+from . import gitrefs
 
 # Headings a written spec must carry (the linter's own list is longer; the rest is caught by
 # the project's gates at GATING, not by a writer retry).
@@ -62,8 +63,10 @@ def changed_paths(worktree, head_before, untracked_before) -> dict:
         i += 2
     # what the writer committed: a file committed and then deleted (or reverted) in the working
     # tree is absent from the diff above but still sits in HEAD
-    raw = git.git(worktree, "-c", "core.quotepath=off", "diff", "--no-renames", "--name-status",
-                  "-z", head_before, "HEAD").stdout.split("\0")
+    raw = []                              # HEAD has not moved: nothing was committed (SPEC-0987)
+    if gitrefs.known(worktree, "HEAD") != head_before:
+        raw = git.git(worktree, "-c", "core.quotepath=off", "diff", "--no-renames",
+                      "--name-status", "-z", head_before, "HEAD").stdout.split("\0")
     i = 0
     while i + 1 < len(raw) and raw[i]:
         out.setdefault(raw[i + 1], "M" if (Path(worktree) / raw[i + 1]).exists() else "D")

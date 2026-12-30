@@ -1,5 +1,6 @@
-"""Answer the cheap `git rev-parse` questions from the repository's files (SPEC-0985): the commit
-of `HEAD` or of a local branch, and where an operation marker would be.
+"""Answer the cheap git questions from the repository's files: the commit of `HEAD` or of a local
+branch and where an operation marker would be (SPEC-0985), the branch `HEAD` is on, the local and
+remote-tracking refs and the worktrees (SPEC-0987).
 
 It starts no process, caches nothing and imports nothing from nightwright. It answers only what it
 can answer exactly as git would; `UNKNOWN` means "ask git". It does not check that the object of a
@@ -17,6 +18,7 @@ _ENV = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_NAMESPACE")
 _MARKERS = frozenset(("rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "MERGE_HEAD",
                       "REVERT_HEAD", "sequencer", "BISECT_LOG", "BISECT_START"))
 _HEADS = "refs/heads/"
+_REF_ROOTS = ("refs/heads", "refs/remotes")
 _OID = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _HEX_NAME = re.compile(r"[0-9a-fA-F]{4,}")          # git could read it as a commit id
 _BAD_NAME = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|//|/\.|\.lock/")
@@ -122,6 +124,178 @@ def _head(gitdir, common) -> str:
     if found is None:                                # unborn
         raise _Ask
     return found
+
+
+def _head_name(gitdir, common) -> str | None:
+    """The full ref `HEAD` names, or None when detached. An unborn branch keeps its name."""
+    path = gitdir / "HEAD"
+    data = None if path.is_symlink() else _read(path)
+    if data is None:
+        raise _Ask
+    if not data.startswith(b"ref:"):
+        _oid(data)
+        return None
+    prefix = b"ref: " + _HEADS.encode()
+    if not data.startswith(prefix):
+        raise _Ask
+    name = os.fsdecode(data[len(prefix):].rstrip())
+    name.encode()                                    # not UTF-8: a ValueError
+    _branch(common, name)                            # raises when the branch is symbolic
+    return _HEADS + name
+
+
+def _loose(common, folder: str, found: dict) -> None:
+    """Add the loose refs under `folder` to `found`: name -> id, None for a symbolic `…/HEAD`."""
+    path = common / folder
+    if path.is_symlink():
+        raise _Ask
+    try:
+        with os.scandir(path) as it:
+            entries = list(it)
+    except FileNotFoundError:
+        return
+    for entry in entries:
+        name = f"{folder}/{entry.name}"
+        if entry.is_symlink():
+            raise _Ask
+        if entry.is_dir():
+            _loose(common, name, found)
+            continue
+        if entry.name.endswith(".lock"):
+            continue
+        _check_name(name)
+        name.encode()
+        data = _read(common / name)
+        if data is None:                             # packed or deleted just now
+            continue
+        if not data.startswith(b"ref:"):
+            found[name] = _oid(data)
+        elif name.endswith("/HEAD"):
+            found[name] = None
+        else:
+            raise _Ask
+
+
+def _refs(common) -> list[tuple[str, str]]:
+    if (common / "refs").is_symlink():
+        raise _Ask
+    loose: dict = {}
+    for folder in _REF_ROOTS:
+        _loose(common, folder, loose)
+    found = {}
+    for line in _packed(common).split(b"\n"):        # read after the loose files, as `_branch`
+        if not line or line.startswith((b"#", b"^")):
+            continue
+        oid, _, raw = line.partition(b" ")
+        name = raw.decode()
+        _check_name(name)
+        if name.startswith(tuple(f"{r}/" for r in _REF_ROOTS)):
+            found[name] = _oid(oid)
+    found.update(loose)
+    return sorted((n, i) for n, i in found.items() if i is not None)   # code points = bytes
+
+
+def _check_config(common) -> None:
+    """Decline a configuration that can change what `git worktree list` says."""
+    if os.path.lexists(common / "config.worktree"):
+        raise _Ask
+    section = ""
+    for line in (_read(common / "config") or b"").decode().lower().splitlines():
+        line = line.strip()
+        if line.endswith("\\") or "[include" in line:
+            raise _Ask
+        if line.startswith("["):
+            section, _, line = line[1:].partition("]")
+            line = line.strip()
+        if section.split()[:1] != ["core"]:
+            continue
+        key, eq, value = line.partition("=")
+        key = key.strip()
+        if key == "worktree" or (key == "bare" and not (
+                eq and re.split("[#;]", value)[0].strip() in ("false", "no", "off", "0"))):
+            raise _Ask
+
+
+def _checkout(path: Path, gitdir, common) -> dict:
+    """One entry of `git worktree list`, its `HEAD` read from `gitdir`."""
+    name = _head_name(gitdir, common)
+    branch = None if name is None else name[len(_HEADS):]
+    head = _oid(_read(gitdir / "HEAD") or b"") if branch is None else _branch(common, branch)
+    if head is None:                                 # unborn
+        raise _Ask
+    return {"path": path.resolve(), "head": head, "branch": branch, "bare": False,
+            "detached": branch is None, "locked": False, "prunable": False}
+
+
+def _worktrees(common) -> list[dict]:
+    common = Path(os.path.realpath(common))
+    if common.name != ".git":
+        raise _Ask
+    _check_config(common)
+    out = [_checkout(common.parent, common, common)]
+    try:
+        entries = list((common / "worktrees").iterdir())
+    except FileNotFoundError:
+        entries = []
+    linked = []
+    for entry in entries:
+        data = None if (entry / "gitdir").is_symlink() else _read(entry / "gitdir")
+        if data is None:
+            raise _Ask
+        target = os.fsdecode(data.rstrip())
+        target.encode()
+        if not target.endswith("/.git"):
+            raise _Ask
+        if not os.path.isabs(target):
+            target = os.path.normpath(os.path.join(entry, target))
+        path = target[:-len("/.git")]
+        found = _checkout(Path(path), entry, common)
+        found["locked"] = os.path.lexists(entry / "locked")
+        found["prunable"] = not found["locked"] and not os.path.lexists(target)
+        linked.append((os.fsencode(path), found))
+    return out + [found for _, found in sorted(linked, key=lambda pair: pair[0])]
+
+
+def head_ref(repo):
+    """What `git symbolic-ref -q HEAD` prints, None when detached, or `UNKNOWN`."""
+    try:
+        return _head_name(*_dirs(repo))
+    except _UNSURE:
+        return UNKNOWN
+
+
+def short_branch(repo):
+    """What `git symbolic-ref --short -q HEAD` prints, None when detached, or `UNKNOWN`."""
+    try:
+        gitdir, common = _dirs(repo)
+        full = _head_name(gitdir, common)
+        if full is None:
+            return None
+        name = full[len(_HEADS):]
+        # beside any of these git prints a longer name
+        if _any_ref(gitdir, common, [name, f"refs/{name}", f"refs/tags/{name}",
+                                     f"refs/remotes/{name}", f"refs/remotes/{name}/HEAD"]):
+            return UNKNOWN
+        return name
+    except _UNSURE:
+        return UNKNOWN
+
+
+def refs(repo):
+    """`[(refname, id)]` of `refs/heads/` and `refs/remotes/` in the order of `for-each-ref`,
+    symbolic `…/HEAD` refs left out, or `UNKNOWN`."""
+    try:
+        return _refs(_dirs(repo)[1])
+    except _UNSURE:
+        return UNKNOWN
+
+
+def worktrees(repo):
+    """The dicts of `gitops.worktree_list`, the main checkout first, or `UNKNOWN`."""
+    try:
+        return _worktrees(_dirs(repo)[1])
+    except _UNSURE:
+        return UNKNOWN
 
 
 def dirs(repo):
