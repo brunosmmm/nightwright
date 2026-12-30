@@ -2,9 +2,10 @@
 id: SPEC-0993
 title: Agents attach pictures to review findings and decisions; nw captures and keeps them
 short_title: "Keep pictures on findings and decisions"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 source_idea: IDEA-2442
 parent: none
