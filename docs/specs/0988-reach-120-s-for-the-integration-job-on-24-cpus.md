@@ -1,6 +1,6 @@
 ---
 id: SPEC-0988
-title: "Record why cheaper tests do not bring the integration job to 120 s, and print where its time goes"
+title: "Record that cheaper tests have not brought the integration job to 120 s, and print where its time goes"
 short_title: "Show where integration time goes"
 status: proposed
 owner: user
@@ -31,16 +31,19 @@ picture: none
 holding them (commit `218811d7`): 256.4 s on 20 cpus (`-n 19`), 2,214 CPU-seconds, 2,724 tests
 passed, beside the other suites. This is one run.
 
-**Before them** ([SPEC-0980](./0980-post-merge-check-ac9-of-spec-0703-failed.md)): 275 to 341 s,
-mostly near 300 s, for about 2,690 tests and 3,121 to 3,735 CPU-seconds. CPU cost has since fallen
-by about 30% or more, and the job's time by about 15%.
+**Before them.** Before [SPEC-0980](./0980-post-merge-check-ac9-of-spec-0703-failed.md) added
+`--maxschedchunk=1`, close gates took 275 to 341 s, mostly near 300 s, for about 2,690 tests and
+3,121 to 3,735 CPU-seconds. After that change and before the three CPU changes, one close gate took
+234.5 s on 20 cpus (SPEC-0984). The latest run, 256.4 s, is not faster than that one. The last two
+are single runs, but CPU cost has fallen by about 30% or more and no fall in job time shows that
+can be credited to it.
 
 **What the CPU numbers say.** The latest run kept 8.6 of its 20 cpus busy on average. On 24 cpus
-(23 workers) its 2,214 CPU-seconds are 96 s per worker if spread evenly, plus about 10 s of
-collection. So CPU cost alone does not rule out 120 s. More workers alone would give at best
-23/19 = 1.2 times (about 210 s). The job loses its time elsewhere: tests waiting, contention with
-other work on the box, or workers idle while others still run. The gate logs hold no per-test
-times, so which of these it is has not been measured.
+(23 workers) its 2,214 CPU-seconds are 96 s per worker if spread evenly, plus collection (10.7 s
+before SPEC-0984's filter, not measured on the gate box since). So CPU cost alone does not rule out
+120 s. More workers alone would give at best 23/19 = 1.2 times (about 210 s). The job loses its
+time elsewhere: tests waiting, contention with other work on the box, or workers idle while others
+still run. The gate logs hold no per-test times, so which of these it is has not been measured.
 
 **The costs the idea names:**
 
@@ -57,7 +60,7 @@ A serial sample on the laptop (8 cpus, four files of the queue, close, spec writ
 ## Goals / Non-goals
 
 **Goals**
-- Record what was measured and why cheaper tests are not the way to 120 s.
+- Record what was measured and what it does and does not show about 120 s.
 - Make every `integration` run say in its own log where its time went, and whether PyYAML there
   has libyaml.
 
@@ -68,14 +71,15 @@ A serial sample on the laptop (8 cpus, four files of the queue, close, spec writ
 
 ## Decision
 
-**120 s is not reached, and lowering per-test cost will not reach it.** A cut of about 30% or more
-in CPU cost moved the job by about 15%, the job uses less than half of its cpus, and no large
-repeated cost is known among those the idea names. No existing test and no
-product code is changed for speed.
+**120 s is not reached, and cutting more CPU cost from the tests is not expected to reach it on
+its own. Whether 120 s can be reached is not known.** A cut of about 30% or more in CPU cost has
+not shown as a shorter job (234.5 s before, 256.4 s after, one run each), the job uses less than
+half of its cpus, and no large repeated cost is known among those the idea names. No existing test
+and no product code is changed for speed.
 
-This does not show that 120 s is impossible: the time lost beside CPU cost is not yet explained.
-To explain it, every run with `-m integration` prints a short timing summary at its end, so
-ordinary gate runs record the evidence. Acting on it is under *Split remainders*.
+The time lost beside CPU cost is not yet explained. To explain it, every run with `-m integration`
+prints a short timing summary at its end, so ordinary gate runs record the evidence. Acting on it
+is under *Split remainders*.
 
 ## Design
 
@@ -116,8 +120,8 @@ ordinary gate runs record the evidence. Acting on it is under *Split remainders*
 
 ## Alternatives considered
 
-- **Cut more per-test cost now** - the last cut moved the job far less than its CPU cost, and no
-  large repeated cost is left among those the idea names.
+- **Cut more per-test cost now** - the last cuts did not show in the job's time, and no large
+  repeated cost is known among those the idea names.
 - **Add `--durations` to the gate command** - changes `.nw/project.yaml`, lists phases without
   workers, and says nothing about idle workers or libyaml.
 - **Load the picture blocks with libyaml** - a product change for under half a second per
@@ -135,7 +139,7 @@ ordinary gate runs record the evidence. Acting on it is under *Split remainders*
       by an xdist worker, or by a run without test reports.
 - [ ] With the summary in the output, `gate_results.parse_pytest` gives the same counts and failing
       ids as without it, and the run's exit code is the same, for a green and for a red run.
-- [ ] A run of `tests/test_agentic_close.py` with `-m integration` on a worker box prints a
+- [ ] A run of `tests/test_agentic_e2e.py` with `-m integration` on a worker box prints a
       `timing: libyaml=` line, and its value and the summary are recorded under `### Test record`.
 - [ ] No test is removed, skipped, deselected or moved to another tier, and no test's assertion,
       time budget or timeout is loosened. `src/` and `.nw/project.yaml` are unchanged.
@@ -161,7 +165,7 @@ ordinary gate runs record the evidence. Acting on it is under *Split remainders*
 - Run `tests/test_timing_summary.py`, `tests/test_collect_filter.py` and
   `tests/test_guard_registry.py`. They pass.
 - **Manual verification:** with `nw gate test`, run
-  `uv run pytest -q -n 4 -m integration tests/test_agentic_close.py` on a worker box and record the
+  `uv run pytest -q -n 4 -m integration tests/test_agentic_e2e.py` on a worker box and record the
   `timing:` lines under `### Test record`.
 - **Regression guard:** the project's gates pass; `python3 tools/test_tiers.py --check` exits 0.
 
