@@ -2,9 +2,10 @@
 id: SPEC-0999
 title: "Find the cause of the run pane viewer's hang in full test runs"
 short_title: "Find why the viewer hung"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-30
+updated: 2026-12-30
 source_idea: IDEA-2474
 parent: none
 kind: feature
