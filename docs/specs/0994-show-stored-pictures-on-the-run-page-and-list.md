@@ -20,14 +20,21 @@ for the commits made later. Nothing reads that store for a person or a program. 
 findings list (`paneModel` in `dashboard/static/runpanels.js`, drawn by `paneList` in `app.js`)
 shows text only, the dashboard serves no stored file, and there is no command that lists records.
 
+SPEC-0993 gives a finding or decision a plain `about` list of strings. A later project decision, in
+the summary of IDEA-2453, replaces it with flat key-value metadata: each key holds a list of plain
+strings, for example `{"part": ["Power.C10", "Power.U4"], "net": ["VBUS"]}`.
+
 ## Goals / Non-goals
 
 **Goals**
-- The run page shows a campaign's stored pictures, `about` strings and decisions inside the findings
-  list it already has.
+- A finding or decision carries flat key-value metadata, which nw stores, returns and shows without
+  giving any key a meaning.
+- The run page shows a campaign's stored pictures, metadata and decisions inside the findings list
+  it already has.
 - The dashboard serves a stored picture by checksum, with headers that keep it from being anything
   but an image.
-- `nw attachments list` gives the records as JSON, with filters.
+- `nw attachments list` gives the records as JSON, with filters, also by metadata key and value.
+- Records already stored with an `about` list are still read and shown.
 - Agent text and files stay untrusted: text is shown as plain text only.
 
 **Non-goals**
@@ -36,13 +43,16 @@ shows text only, the dashboard serves no stored file, and there is no command th
 - Listing on the idea and spec pages (IDEA-2455, part of the split of SPEC-0993).
 - Naming pictures in fix briefs, escalations and follow-up ideas, `--attach` options, and pictures
   of a plan or from remote gates (IDEA-2456, IDEA-2457, IDEA-2458, parts of the split of SPEC-0993).
-- Reading, interpreting or filtering on `about` strings.
-- Changing what is captured or stored, or removing anything from the store.
+- Giving a metadata key a meaning, nesting, or value types other than a list of strings.
+- Changing anything else about what is captured or stored (files, their limits, decisions), rewriting
+  stored index lines, or removing anything from the store.
 
 ## Decision
 
-`attachments.py` gains the only readers of the store. The campaign document gains an `attachments`
-key, which the run page draws inside its findings list. A read-only route
+Flat key-value `metadata` replaces the `about` list of SPEC-0993 in the answer shape, the prompt
+and the record. `attachments.py` gains the only readers of the store, which read an old `about` list
+as the metadata key `about`. The campaign document gains an `attachments` key, which the run page
+draws inside its findings list. A read-only route
 `GET /api/attachments/<sha256>` serves one stored picture, and `nw attachments list` prints the
 records as JSON.
 
@@ -56,34 +66,68 @@ pictures:
     parts:
       - {name: Dashboard, mark: changed, says: Shows pictures and decisions on the run page}
       - {name: Command line and terminal app, mark: changed, says: Lists stored records as JSON}
-      - {name: Attachments, mark: changed, says: Reads its index and files for others, file: attachments.py}
+      - {name: Attachments, mark: changed, says: Keeps key-value metadata and reads the store, file: attachments.py}
     links:
       - [Dashboard, Attachments, reads pictures]
       - [Command line and terminal app, Attachments, lists records]
 ```
+
+### Metadata (`agentic/attachments.py`)
+
+```json
+{"findings": [{"severity": "major", "title": "…", "attachments": [],
+   "metadata": {"part": ["Power.C10", "Power.U4"], "net": ["VBUS"]}}],
+ "decisions": [{"title": "…", "reason": "…", "metadata": {"net": ["VBUS"]}}]}
+```
+
+- `FINDING_PROPERTIES` and `DECISIONS_PROPERTY` declare `metadata`, an object whose values are
+  arrays of strings, in place of `about`. So every reviewer schema and the implementer's take it.
+  The key is not required.
+- Limits, per finding or decision: 20 keys, 128 values per key, a key of 64 characters and a value
+  of 200. They replace `ABOUT_MAX` and `ABOUT_LEN`. What is over a limit is dropped, not cut.
+- The sanitizer also drops a `metadata` that is not an object, a key whose value is not a list and a
+  value that is not a string, so none of them makes `verdict_ok` false. Each drop for a type or a
+  limit goes to the run's one info finding (`attachment refused`). The answer is kept as given.
+- Control characters are removed from keys and values (`clean_text`). Keys that are then equal are
+  merged. An empty key or value, a repeated value and a key left without values are dropped without
+  a note. The limits apply to the merged result.
+- An answer that still has an `about` list (a project's own prompt, or a worker on older code) is
+  taken as values of the key `about`, under the same limits.
+- `stripped` removes both `metadata` and `about`, so prompts built from stored answers see neither.
+  `finding_key` does not change.
+- A new index record holds `metadata` in place of `about` and has the schema
+  `nw.attachment.record.v2`. The `agent_decisions` event's decisions hold `metadata` too. A finding
+  with `metadata` and no file gets a record, as one with `about` does today, also from a run on a
+  worker.
+- The prompt paragraph (`PROMPT`) describes `metadata`, with its shape and limits, in place of
+  `about`.
+- Both readers turn an old record's non-empty `about` list into `metadata` `{"about": [...]}`, give
+  `{}` when there is none, and return no `about` field. The index is not rewritten.
 
 ### Reading the store (`agentic/attachments.py`)
 
 All three readers are read-only: they create no folder, file or lock. A missing store or index gives
 an empty result. A torn index line is skipped (`read_index`).
 
-- `listing(cfg, *, project, commit, idea, spec, campaign, run_id) -> list` reads every
+- `listing(cfg, *, project, commit, idea, spec, campaign, run_id, metadata) -> list` reads every
   `<data_dir>/attachments/*/index.jsonl` and returns the records (lines with `owner`), oldest `ts`
-  first. Each record is the stored one plus `commits` (the `commit` of its link lines, matched on
+  first. Each record is the stored one, with `metadata` as above, plus `commits` (the `commit` of its link lines, matched on
   `campaign` and `run_id`), `merged` (the list of `merged` SHAs of its campaign) and, on each file,
   `path` (the absolute store path).
 - `for_campaign(cfg, state) -> dict | None` reads the index of the campaign's project, keeps the
-  records whose `campaign` is this one and returns `None` when there is none, else:
+  records whose `campaign` is this one and returns:
 
 ```json
-{"findings": [{"key": "…", "title": "…", "severity": "major", "about": ["U3"],
+{"findings": [{"key": "…", "title": "…", "severity": "major", "metadata": {"part": ["U3"]},
                "files": [{"sha256": "…", "caption": "Before", "role": "before"}]}],
- "decisions": [{"title": "…", "reason": "…", "about": [], "files": []}]}
+ "decisions": [{"title": "…", "reason": "…", "metadata": {}, "files": []}]}
 ```
 
   Finding records are joined by `key`, and decision records, which have no key, by equal `title`
-  and `reason`. In a joined entry each `sha256` and each `about` string appears once; a file keeps
-  the caption and role of its oldest record, and the entry takes title and severity from its newest.
+  and `reason`. In a joined entry each `sha256` appears once, and the values of each metadata key
+  are united, each once; a file keeps the caption and role of its oldest record, and the entry takes
+  title and severity from its newest. A finding entry with no file and no metadata is left out. With
+  no entry at all the result is `None`.
 - `read_picture_by_sha(cfg, sha256) -> (bytes, content_type) | None` accepts only 64 lowercase hex
   characters. It looks for `<sha256>.png` or `.jpg` in each project folder of the store and takes a
   file only if it is opened without following symlinks, is a regular file of at most
@@ -93,7 +137,7 @@ an empty result. A torn index line is skipped (`read_index`).
 ### Campaign document
 
 `dashboard/campaign.build` adds `attachments` (the result of `for_campaign`, every string passed
-through `_cleaned`) only when it is not `None`, so a campaign without records has the document it
+through `_cleaned`; metadata keys were cleaned at capture) only when it is not `None`, so a campaign without records has the document it
 has today. A failure of this section fails only this section, as the others do.
 
 ### Image route
@@ -116,13 +160,14 @@ is set as text content, never as HTML.
   `Other pictures` group, and the decisions to a `Decisions` group. Both groups follow the finding
   groups, only when they have entries, also when there is no finding. The finding total, the round
   columns and the order of the finding rows do not change.
-- `paneList` adds, directly under a row with an entry, a strip with its thumbnails and its `about`
-  strings. The strip is a sibling of the row button, not inside it. `paneRow` itself is unchanged, so
+- `paneList` adds, directly under a row with an entry, a strip with its thumbnails and its
+  metadata, one line per key (`key: value, value`). The CSS bounds the height of the metadata, which
+  scrolls inside the strip. The strip is a sibling of the row button, not inside it. `paneRow` itself is unchanged, so
   finding rows in other opened items stay as they are.
-- A `Decisions` entry shows title, reason, `about` and thumbnails. An `Other pictures` entry shows
-  title, severity, `about` and thumbnails. They are not buttons.
+- A `Decisions` entry shows title, reason, metadata and thumbnails. An `Other pictures` entry shows
+  title, severity, metadata and thumbnails. They are not buttons.
 - The opened item of a finding (`findingModel` in `runitems.js`) shows the same pictures larger,
-  each with its caption and role, and the `about` strings. A change in them redraws an open item.
+  each with its caption and role, and the metadata. A change in them redraws an open item.
 - A thumbnail is an `img` from `/api/attachments/<sha256>` (built only for 64 hex characters), with
   the caption, or else the role, as `alt`, loaded lazily, inside a link that opens it in a new tab
   (`rel="noopener"`). The CSS bounds its size and lets the strip wrap, on a phone too.
@@ -137,9 +182,13 @@ registered in `agentic/cli.py` as `data` is. It always prints JSON:
 record.
 
 Options, all combined with AND: `--project NAME` (the record's `project`), `--idea IDEA-N`,
-`--spec SPEC-NNNN` (both ignoring case), `--campaign ID`, `--run RUN_ID` and `--commit SHA`. A
+`--spec SPEC-NNNN` (both ignoring case), `--campaign ID`, `--run RUN_ID`, `--commit SHA` and
+`--meta KEY=VALUE`, which may be repeated: every pair must be in the record's `metadata`. It is
+split at the first `=` and both sides are matched exactly, so old records match with
+`--meta about=VALUE`. A
 commit is 7 to 40 hex characters, matched as a prefix, ignoring case, against a record's `head`, its
-`commits` and its `merged`. Anything else is a usage error. `about` is printed as stored.
+`commits` and its `merged`. Any other commit value, and a `--meta` value without `=` or with an
+empty side, is a usage error.
 
 ### Map changes
 
@@ -148,7 +197,7 @@ commit is 7 to 40 hex characters, matched as a prefix, ignoring case, against a 
 - `Command line and terminal app`: does unchanged; uses Attachments: lists records.
 
 `_map.yaml` `rows` or `quiet` may be adjusted if the map layout test needs it. `_records.yaml` does
-not change, since no record is added or changed.
+not change: no kind of record is added, and it does not name the `about` list.
 
 ## Alternatives considered
 
@@ -162,17 +211,26 @@ not change, since no record is added or changed.
 
 ## Acceptance criteria
 
+- [ ] A reviewer answer and an implementer answer with `metadata` pass conformance, and the record
+      and the `agent_decisions` event hold it. At least 64 values under one key are all kept. Keys,
+      values and lengths over the limits, and wrong types (nesting included), are dropped, leave
+      `verdict_ok` true and give the run's one info finding. An `about` list in an answer is kept
+      under the key `about`.
+- [ ] The prompt paragraph describes `metadata` and its limits, `finding_key` is the same with and
+      without it, and later prompts contain neither `metadata` nor `about`.
+- [ ] A record stored with an `about` list is returned by the command and shown on the page as
+      metadata under the key `about`, and the index file is not rewritten.
 - [ ] `for_campaign` returns only the campaign's records, joins findings by `key` and decisions by
-      title and reason, lists each file and `about` string once per entry, and returns `None`
-      without records. The campaign document has `attachments` only in the other case, with control
+      title and reason, lists each file and each value of a metadata key once per entry, and returns
+      `None` without an entry. The campaign document has `attachments` only in the other case, with control
       characters removed, and a failure in it leaves the other sections.
-- [ ] In the findings list, a row whose key has an entry shows its thumbnails and `about` directly
+- [ ] In the findings list, a row whose key has an entry shows its thumbnails and metadata directly
       under it, unmatched finding entries are in `Other pictures`, decisions are in `Decisions`,
       also without any finding, and the finding total, round columns and row order are unchanged. A
       document without `attachments` gives the list it gives today.
 - [ ] The opened item of a finding with an entry shows its pictures with caption and role, and its
-      `about` strings.
-- [ ] A title, reason, caption or `about` string holding HTML appears as that text, and no element
+      metadata.
+- [ ] A title, reason, caption, metadata key or value holding HTML appears as that text, and no element
       is made from it. An image URL is built only from a 64-hex checksum.
 - [ ] `GET /api/attachments/<sha256>` returns the stored bytes with `Content-Type` `image/png` or
       `image/jpeg`, `X-Content-Type-Options: nosniff` and
@@ -183,19 +241,31 @@ not change, since no record is added or changed.
 - [ ] `nw attachments list` prints the `nw.attachment.list.v1` JSON with `commits`, `merged` and file
       `path`, exits 0 with an empty list on an empty store, and each of `--project`, `--commit`
       (matching a head, a run commit and a merge commit), `--idea`, `--spec`, `--campaign` and
-      `--run` returns only matching records. A commit value that is not 7 to 40 hex characters is a
-      usage error. `about` is printed as stored.
+      `--run` returns only matching records. `--meta KEY=VALUE` returns only records holding that
+      value under that key, and repeated, only those holding every pair. A commit value that is not
+      7 to 40 hex characters, and a `--meta` value without `=` or with an empty side, are usage
+      errors.
 - [ ] Reading the store, from the page, the route or the command, creates and changes nothing in the
       data folder.
 - [ ] The system map has the uses of *Map changes*, and `python3 tools/system_map.py` exits 0.
+- [ ] (post-merge) A real CLI accepts the answer schemas with `metadata`. Check: in the ledger of a
+      campaign started after the merge and after the runner restarted on the merged code, an
+      implementer run and a reviewer run each have `verdict_ok` true.
 
 ## Test plan
 
 **Automated tests**
 
+- `tests/test_attachments.py` (extend, changing its `about` cases): conformance of every extended
+  schema with `metadata`; 64 and 128 values under one key kept; each limit and wrong type, with the
+  note; cleaned and merged keys; an `about` list in an answer; the record, the `agent_decisions`
+  event, `stripped`, `finding_key` and the prompt paragraph.
+- `tests/test_attachments_e2e.py` (extend): the fake implementer and reviewer report `metadata`, and
+  it reaches the index.
 - `tests/test_attachments_list.py` (new, `pytestmark = pytest.mark.fast`): stores written with
   `attachments.record` and `attachments.link` in temporary folders; `for_campaign` joining, dedup
-  and `None`; `listing` with each filter, the three kinds of commit, two projects, a torn line and
+  and `None`; an index line with an `about` list read by both readers and left as it
+  is; `listing` with each filter, `--meta` pairs, the three kinds of commit, two projects, a torn line and
   an empty store; `nw attachments list` output, exit codes and the bad commit value; the store is
   unchanged after reading (names and contents, no new lock file).
 - `tests/test_dashboard_campaign.py` (extend): the document with and without records, cleaned
@@ -204,24 +274,30 @@ not change, since no record is added or changed.
   404 case, 405, and refusal by Host and identity.
 - `tests/js/runpanels.test.js` (extend, run by `tests/test_dashboard_page_logic.py`): matching,
   both groups with and without findings, unchanged model without `attachments`, and the strip with
-  HTML in its texts and a bad checksum.
-- `tests/js/runitems.test.js` (extend, run by `tests/test_dashboard_page_logic.py`): the opened
-  finding with pictures, captions, roles and `about`.
+  metadata lines, HTML in its captions, keys and values, and a bad checksum.
+- `tests/js/page_logic.test.js` (extend, run by `tests/test_dashboard_page_logic.py`): the findings
+  list as `paneList` draws it: the strip is the next sibling of its row's button, `Other pictures`
+  and `Decisions` follow the finding groups, with and without findings, and their entries are not
+  buttons, HTML in a decision's title and reason and in an entry's title appears as text with no
+  element made from it, and a document without `attachments` draws the list as before.
+- `tests/js/runitems.test.js` (extend, run by `tests/test_dashboard_run_items.py`): the opened
+  finding with pictures, captions, roles and metadata.
 - `tests/test_system_map.py` and `tests/test_dashboard_layout.py` pass with the map changes.
 - `python3 tools/test_tiers.py --check` exits 0.
 - `python3 tools/system_map.py` exits 0.
 
 **Manual verification:** none.
 
-**Regression guard:** `tests/test_attachments.py`, `tests/test_dashboard_assets.py` and
-`tests/test_dashboard_server_assets.py` pass, and the project's gates pass.
+**Regression guard:** `tests/test_agentic_personas.py`, `tests/test_remote_personas.py`,
+`tests/test_dashboard_assets.py` and `tests/test_dashboard_server_assets.py` pass, and the project's gates pass.
 
 ## Clock Log
 
 ## Rollout / migration
 
-No migration. Records stored since SPEC-0993 are shown and listed as they are. The dashboard needs
-its usual restart to serve the new route.
+No migration. Records stored since SPEC-0993 are shown and listed, their `about` list read as the
+metadata key `about`. The dashboard needs its usual restart to serve the new route, and the runner
+to take `metadata`.
 
 ## Split remainders
 
