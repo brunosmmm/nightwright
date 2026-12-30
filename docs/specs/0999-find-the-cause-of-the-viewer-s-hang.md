@@ -1,0 +1,151 @@
+---
+id: SPEC-0999
+title: "Find the cause of the run pane viewer's hang in full test runs"
+short_title: "Find why the viewer hung"
+status: proposed
+owner: user
+created: 2026-12-30
+source_idea: IDEA-2474
+parent: none
+kind: feature
+tags: [tests, herdr, flaky]
+---
+
+## Context
+
+[SPEC-0997](./0997-test-fails-across-campaigns-tests-test-herdr-py.md) gave the child of
+`tests/test_herdr.py::test_typed_command_runs_the_campaign_viewer` its own home, cache and working
+directory, sent its stderr to a file, and made a hang report the child's output, signal state and
+Python stack. Its `### As shipped` says the hang was not reproduced and the cause is not known.
+
+What is known:
+
+- Before that change, full-suite integration gates on the worker (19 workers, more than 2000 tests)
+  took 150 s in this test: 120 s without the ready line, then 30 s in which the child did not end
+  after SIGTERM. Seen for example in the `*-pytest-integration.log` files under the `gates/` folders
+  of campaigns IDEA-2454-20261229-92b0 and IDEA-2466-20261230-e8a0. Alone it took about 1.3 s.
+- Whether the child printed nothing at all is **not** known. Those logs show only that the ready
+  line did not appear.
+- One full run after the change (gate 3 of IDEA-2467-20261230-44cc, 19 workers, 2739 passed) did not
+  hang. The new report has not fired in any gate log seen so far, and may never fire, because the
+  change also removed the conditions under which the child hung.
+
+So waiting for the report is not enough: the old conditions have to be put back one at a time, with
+the report in place.
+
+The old child differed from today's in these ways: `NW_CACHE_DIR` and `NW_ORG_CACHE_DIR` were
+dropped and `HOME` was the runner's own; the working directory was the repository; stderr was a pipe
+that nothing read while the child ran.
+
+## Goals / Non-goals
+
+**Goals**
+- Name the cause of the hang, backed by a reproduction, or record what was ruled out.
+- Say whether the real run pane viewer can hang the same way, and fix it if it can.
+
+**Non-goals**
+- Raising the waits, retrying the test, skipping it or moving it to another tier.
+- Undoing the isolation of SPEC-0997 in the committed test.
+- Other flaky tests.
+
+## Decision
+
+Use the report of SPEC-0997 if it has fired; in any case, reproduce the hang by putting the old
+conditions back one at a time. A cause counts as found only when a test reproduces it. Fix it where
+it lies. Record the answer for the real pane viewer either way.
+
+## Design
+
+**1. Existing reports.** Search the gate logs under `<data_dir>/agentic/campaigns/*/gates/`, read
+only, for the helper's reports (`child was not ready within`, `child did not end within`). If one
+exists, start from its stack and status lines. A computer without those logs records that.
+
+**2. Probes.** Temporary local runs of `_run_child`, not left in the tree. A probe that needs the
+runner's cache uses a copy of it under a temporary `HOME`, so no user file is written. Each
+hypothesis is tried and recorded:
+
+| Id | Hypothesis | How to try it |
+|---|---|---|
+| H1 | The child filled the unread stderr pipe and blocked | run with the old environment and folder; measure the stderr bytes written before the ready line and compare with the pipe's size |
+| H2 | The child inherited SIGTERM ignored or blocked from the process that runs the tests | read how a remote gate job starts pytest (`agentic/worker_job.py`, `agentic/runproc.py`, `agentic/private_tmp.py`); start the child that way and read `SigIgn` and `SigBlk`. This alone cannot explain the missing ready line |
+| H3 | Without the suite's cache folders the child waited on a lock or a slow rebuild in the runner's cache | run with the two variables dropped, also while other processes use that cache |
+| H4 | Naming the campaign from the repository (specs, git state) was slow or waited under load | run with the repository as the working directory, under load |
+| H5 | Another test in the same pytest worker left something in the environment or the process that the child inherited | find tests that change `os.environ`, signal handlers, signal masks or the working directory without restoring them |
+
+Parallel load for a probe comes from running `tests/test_herdr.py` with `-n 19`. Another cause found
+on the way is recorded in the same manner.
+
+**3. A found cause.** It gets a test in `tests/test_herdr.py` that puts the one responsible condition
+in place, with short waits through `_run_child`, and fails without the fix. The fix goes where the
+cause lies: `src/` (the viewer, or what starts gate jobs) or the tests.
+
+**4. The real pane viewer.** A herdr pane runs the typed command with the user's home and cache, the
+herdr server's environment and signal settings, and a terminal as stderr. The answer is `yes`, `no`
+or `unknown`, with the reason: which of the conditions of the cause a pane can have. On `yes`, the
+fix is in `src/` and the test of step 3 covers it.
+
+**5. Not found.** `### As shipped` says so, with the table of hypotheses, what was run and what was
+seen. No file under `src/` changes and the pane answer is `unknown`. The report of SPEC-0997 stays,
+so a recurrence fails a gate with the evidence.
+
+```nw-picture
+part: Command line and terminal app
+picture: none
+```
+
+## Alternatives considered
+
+- **Wait for the next report.** The isolation may have removed the trigger, so none may ever come.
+- **Commit a test that runs the viewer under the old conditions in every full run.** It would use the
+  runner's cache, against [SPEC-0652](./0652-nw-idea-commands-take-about-20-s-each-every-call.md), and
+  could cost 150 s and a failed gate each time.
+- **Close the idea because the test passes now.** One passing full run does not say why it hung, or
+  whether a user's run pane can hang.
+
+## Acceptance criteria
+
+- [ ] `### As shipped` names the cause or says it was not found, and in both cases lists H1 to H5,
+      each as confirmed, ruled out or not testable, with what was run and seen (or why it could not
+      be run).
+- [ ] `### As shipped` says whether a helper report was found in the gate logs, and what it showed.
+- [ ] A named cause has a test in `tests/test_herdr.py` that reproduces it; `### Test record` says
+      that the test failed without the fix and passes with it.
+- [ ] `### As shipped` answers `yes`, `no` or `unknown` to whether the real run pane viewer can hang
+      the same way, with the reason. On `yes`, `src/` holds a fix covered by a test in
+      `tests/test_herdr.py`. When the cause was not found, the answer is `unknown` and no file under
+      `src/` changed.
+- [ ] No probe is left in the tree, and `test_typed_command_runs_the_campaign_viewer` passes with its
+      present isolation, waits and assertions.
+
+## Test plan
+
+- **Automated tests** (`tests/test_herdr.py`, `pytestmark = pytest.mark.integration` as now):
+  - For a named cause: the reproducing test of Design step 3.
+  - `test_typed_command_runs_the_campaign_viewer` and the `test_child_*` tests, unchanged.
+- **Manual verification:** the probes of Design step 2, and
+  `uv run pytest -q tests/test_herdr.py -n 19`; record the commands and results under
+  `### Test record`.
+- **Regression guard:** `uv run pytest -q tests/test_herdr.py tests/test_test_waits.py`,
+  `python3 tools/test_tiers.py --check` exits 0, and the project's gates pass. A change under `src/`
+  also gets the test file that covers the changed module run.
+
+## Rollout / migration
+
+No data moves. A change to what starts gate jobs on a worker reaches the worker by the normal worker
+update.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass; manual steps performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
