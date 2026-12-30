@@ -16,6 +16,10 @@ def pytest_configure(config):
     if not config.pluginmanager.has_plugin("tui_budget"):
         import tui_budget
         config.pluginmanager.register(tui_budget, "tui_budget")
+    # SPEC-0988: where a `-m integration` run's time went; the controller gets every worker's reports
+    if config.option.markexpr.strip() == "integration" and not hasattr(config, "workerinput"):
+        import timing_summary
+        config.pluginmanager.register(timing_summary.TimingSummary(), "timing_summary")
 
 
 def pytest_ignore_collect(collection_path, config):

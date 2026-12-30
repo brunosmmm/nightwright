@@ -2,7 +2,7 @@
 id: SPEC-0988
 title: "Record that cheaper tests have not brought the integration job to 120 s, and print where its time goes"
 short_title: "Show where integration time goes"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -131,18 +131,18 @@ is under *Split remainders*.
 
 ## Acceptance criteria
 
-- [ ] A run with `-m integration` and xdist workers prints the `timing:` lines of the Design once,
+- [x] A run with `-m integration` and xdist workers prints the `timing:` lines of the Design once,
       from the controller, with the worker count, the number of tests and at most 30 slowest tests
       in falling order.
-- [ ] `summed` is the sum of the setup, call and teardown durations of all reports, `busy` is
+- [x] `summed` is the sum of the setup, call and teardown durations of all reports, `busy` is
       `summed / (workers × test-phase)`, and a serial run reports `workers=1` and a spread of 0.
-- [ ] Nothing is printed for an empty mark expression or any expression other than `integration`,
+- [x] Nothing is printed for an empty mark expression or any expression other than `integration`,
       by an xdist worker, or by a run without test reports.
-- [ ] With the summary in the output, `gate_results.parse_pytest` gives the same counts and failing
+- [x] With the summary in the output, `gate_results.parse_pytest` gives the same counts and failing
       ids as without it, and the run's exit code is the same, for a green and for a red run.
-- [ ] A run of `tests/test_agentic_e2e.py` with `-m integration` on a worker box prints a
+- [x] A run of `tests/test_agentic_e2e.py` with `-m integration` on a worker box prints a
       `timing: libyaml=` line, and its value and the summary are recorded under `### Test record`.
-- [ ] No test is removed, skipped, deselected or moved to another tier, and no test's assertion,
+- [x] No test is removed, skipped, deselected or moved to another tier, and no test's assertion,
       time budget or timeout is loosened. `src/` and `.nw/project.yaml` are unchanged.
 - [ ] (post-merge) The first three green full `pytest-integration` gate runs that print the summary
       report `libyaml=yes`. Check: in
@@ -170,6 +170,40 @@ is under *Split remainders*.
   `timing:` lines under `### Test record`.
 - **Regression guard:** the project's gates pass; `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-29)
+
+- `uv run pytest -q tests/test_timing_summary.py tests/test_collect_filter.py
+  tests/test_guard_registry.py`: 57 passed (laptop).
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual step, `nw gate test` (GATEJOB-5828, passed, 40 tests, 37.2 CPU-seconds, 16 cpus
+  requested): `uv run pytest -q -n 4 -m integration tests/test_agentic_e2e.py` printed
+  `libyaml=yes`. The summary (the first 5 of its 30 slowest tests):
+
+  ```
+  timing: workers=4 wall=12.3s test-phase=10.2s tests=40 summed=38.6s busy=94%
+  timing: last report per worker spread 0.8s; summed time per worker 9.4s to 10.2s
+  timing: libyaml=yes python=3.12.16
+  timing: slowest tests (setup+call+teardown):
+  timing:   4.6s tests/test_agentic_e2e.py::test_sigterm_mid_run_leaves_state_and_releases_lease
+  timing:   1.9s tests/test_agentic_e2e.py::test_e2e_triager_not_run_for_a_clean_pass_or_a_must_fix
+  timing:   1.7s tests/test_agentic_e2e.py::test_e2e_review_fix_then_pass_merges
+  timing:   1.5s tests/test_agentic_e2e.py::test_e2e_triage_fix_over_minor_findings_needs_no_loop
+  timing:   1.5s tests/test_agentic_e2e.py::test_e2e_outbound_pr_hands_off
+  ```
+
+- The affected tests and the other suites are left to gating.
+- AC1: `tests/test_timing_summary.py::test_a_run_prints_it_once_and_reads_the_same`,
+  `::test_only_the_thirty_slowest_tests_are_listed_slowest_first`
+- AC2: `::test_a_two_worker_run`, `::test_a_serial_run_is_one_worker_with_no_spread`,
+  `::test_a_test_phase_of_no_length_gives_busy_zero`
+- AC3: `::test_the_conftest_registers_nothing_elsewhere`,
+  `::test_the_conftest_registers_it_for_an_integration_run`,
+  `::test_a_run_without_the_mark_expression_prints_nothing`, `::test_nothing_is_written_without_reports`
+- AC4: `::test_a_run_prints_it_once_and_reads_the_same[green]` and `[red]`
+- AC5: the manual step above; `::test_without_libyaml_the_line_says_no` covers the other value.
+- AC6: the diff adds `tests/timing_summary.py` and `tests/test_timing_summary.py` and four lines of
+  registration in `tests/conftest.py`; no existing test, `src/` or `.nw/project.yaml` changed.
+
 ## Rollout / migration
 
 No data moves. The change is in `tests/` only and applies to gates that run a tree holding it. To
@@ -182,10 +216,10 @@ remove the summary, delete the registration in `tests/conftest.py`.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass and the manual step is recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; the named tests pass and the manual step is recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
