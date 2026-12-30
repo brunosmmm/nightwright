@@ -354,7 +354,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0827](./specs/0827-the-queue-runs-post-merge-checks-an-agent-can-do.md) The queue runs the post-merge checks an agent can do — done
   - [x] [SPEC-0832](./specs/0832-a-close-held-by-a-red-episode-waits-for-the.md) A close held by a red episode waits for the episode to change instead of restarting every 2 to 3 seconds — done
   - [x] [SPEC-0852](./specs/0852-post-merge-checks-for-projects-that-merge-by-pull.md) Post-merge checks for projects that merge by pull request — done
-  - [ ] [SPEC-0991](./specs/0991-close-step-keep-a-green-re-gate-when-the-base.md) Close step: keep a green re-gate when the base moved only by docs-only paths — proposed
+  - [ ] [SPEC-0991](./specs/0991-close-step-keep-a-green-re-gate-when-the-base.md) Close step: keep a green re-gate when the base moved only by docs-only paths — accepted
 - **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (7/7 done · 6 breakdown open)
   - [x] [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) Flow V1: flow definition and campaign overlay — done
   - [x] [SPEC-0610](./specs/0610-flow-v2-run-cards-on-the-dashboard.md) Flow V2: run cards on the dashboard — done
@@ -561,7 +561,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0991](./specs/0991-close-step-keep-a-green-re-gate-when-the-base.md) | Close step: keep a green re-gate when the base moved only by docs-only paths | feature | proposed | — | 2026-12-29 |
+| [SPEC-0991](./specs/0991-close-step-keep-a-green-re-gate-when-the-base.md) | Close step: keep a green re-gate when the base moved only by docs-only paths | feature | accepted | — | 2026-12-29 |
 
 ## Done
 

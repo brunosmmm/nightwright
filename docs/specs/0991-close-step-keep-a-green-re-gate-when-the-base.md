@@ -2,9 +2,10 @@
 id: SPEC-0991
 title: "Close step: keep a green re-gate when the base moved only by docs-only paths"
 short_title: "Keep green re-gate on docs-only moves"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 source_idea: IDEA-2409
 parent: SPEC-0552
