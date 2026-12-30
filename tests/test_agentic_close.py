@@ -369,6 +369,36 @@ def test_a_base_move_outside_the_list_regates(world, move, outside):
     assert lost["severity"] == "info" and outside in lost["detail"] and LISTED not in lost["detail"]
 
 
+def test_a_base_move_in_a_regenerate_target_regates(world):
+    """Only `merge.docs_only_paths` counts for a carry, not the `merge.regenerate` targets."""
+    _commit(world["root"], "gen.txt", "old\n", "generated")
+    pcfg = _docs_pcfg(world, regenerate="[{path: gen.txt, cmd: 'true'}]")
+    out = CL.close_campaign(world["cfg"], world["state"], pcfg,
+                            _hooks=_move_once(world, "gen.txt", text="new\n"))
+    assert out.next_state == "MERGED" and out.attempts == 2, out
+    assert len(_events(out, "gate")) == 2 and "base_carry" not in out.close
+    [lost] = _base_findings(out, LOST)
+    assert "gen.txt" in lost["detail"]
+
+
+def test_a_base_that_moves_again_after_the_carry_is_not_merged(world, monkeypatch):
+    pcfg = _docs_pcfg(world)
+    prep = CL.prepare_close(world["cfg"], world["state"], pcfg)
+    _commit(world["root"], LISTED, "x\n", "move")
+    real = CL._carry_over
+
+    def carry_then_move(*a):
+        result = real(*a)
+        _commit(world["root"], "other.txt", "o\n", "move again")
+        return result
+
+    monkeypatch.setattr(CL, "_carry_over", carry_then_move)
+    out = CL.finish_close(world["cfg"], world["state"], pcfg, prep)
+    assert out.retry and out.close is None, out
+    assert not (world["root"] / "feature.txt").exists()
+    assert _events(out, "close") == [] and _base_findings(out, KEPT) == []
+
+
 def test_a_base_that_does_not_descend_from_the_gated_one_regates(world):
     pcfg = _docs_pcfg(world)
     done = []

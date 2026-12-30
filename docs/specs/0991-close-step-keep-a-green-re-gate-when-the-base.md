@@ -197,7 +197,7 @@ its green gate run when the base moved only in these paths.
 
 ### Test record (2026-12-29)
 
-- `uv run pytest -q tests/test_agentic_close.py`: 95 passed.
+- `uv run pytest -q tests/test_agentic_close.py`: 97 passed.
 - `python3 tools/test_tiers.py --check`: exit 0.
 - `python3 tools/spec_lint.py`: passes, with the ledger regenerated.
 - The affected tests were left to gating.
@@ -209,7 +209,8 @@ All tests are in `tests/test_agentic_close.py`:
 - AC2: `::test_docs_only_base_move_keeps_the_gate_run`
 - AC3: `::test_an_empty_list_regates_without_a_finding`, `::test_an_unmoved_base_has_no_base_carry`,
   `::test_base_moving_retries_then_parks`, `::test_base_moving_once_succeeds_on_second_attempt`
-- AC4: `::test_a_base_move_outside_the_list_regates` (outside, mixed, renamed into a listed path)
+- AC4: `::test_a_base_move_outside_the_list_regates` (outside, mixed, renamed into a listed path),
+  `::test_a_base_move_in_a_regenerate_target_regates`
 - AC5: `::test_a_base_that_does_not_descend_from_the_gated_one_regates`
 - AC6: `::test_a_conflict_on_a_listed_path_never_merges`, `::test_a_rebase_git_refuses_is_not_carried`
 - AC7: `::test_a_clean_rebase_that_changes_the_campaign_diff_regates`,
@@ -219,6 +220,8 @@ All tests are in `tests/test_agentic_close.py`:
 - AC9: `::test_an_eligible_move_still_passes_the_other_checks`
 - AC10: `::test_the_starter_config_says_the_list_keeps_a_green_close_run`
 - No finding without a gate run: `::test_a_base_move_without_a_gate_run_reports_nothing`
+- A base that moves again after the carry:
+  `::test_a_base_that_moves_again_after_the_carry_is_not_merged`
 
 ### As shipped (2026-12-29)
 
