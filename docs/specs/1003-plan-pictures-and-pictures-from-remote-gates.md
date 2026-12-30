@@ -2,9 +2,10 @@
 id: SPEC-1003
 title: Plan pictures and pictures from remote gates
 short_title: "Plan pictures and gate pictures"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-30
+updated: 2026-12-30
 source_idea: IDEA-2458
 parent: none
 kind: feature
