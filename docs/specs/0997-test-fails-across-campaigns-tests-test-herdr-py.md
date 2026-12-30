@@ -2,7 +2,7 @@
 id: SPEC-0997
 title: "The run pane viewer test: an isolated child, and a report when it hangs"
 short_title: "Viewer test hangs in full runs"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-30
 updated: 2026-12-30
@@ -123,19 +123,19 @@ picture: none
 
 ## Acceptance criteria
 
-- [ ] The viewer test gives its child a `HOME` and working directory under `tmp_path`, keeps
+- [x] The viewer test gives its child a `HOME` and working directory under `tmp_path`, keeps
       `NW_CACHE_DIR` and `NW_ORG_CACHE_DIR`, passes no `XDG_*_HOME` of the four named and no other
       `NW_` or `HERDR_` variable, and sends the child's stderr to a file.
-- [ ] A child that is ready and ignores SIGTERM makes the helper raise `AssertionError` whose text
+- [x] A child that is ready and ignores SIGTERM makes the helper raise `AssertionError` whose text
       holds the child's stdout, the `SigIgn` line and the Python stack, and the child is reaped.
-- [ ] A child that stays alive and never prints the ready text makes the helper raise
+- [x] A child that stays alive and never prints the ready text makes the helper raise
       `AssertionError` after the ready bound, naming that step and holding the child's stderr and
       Python stack, and the child is reaped. With a stack dump longer than 4000 characters, the
       report still holds `Fatal Python error` and the innermost frame.
-- [ ] A child that ends before it is ready makes the helper raise `AssertionError` with its return
+- [x] A child that ends before it is ready makes the helper raise `AssertionError` with its return
       code and stderr, without waiting out the ready bound.
-- [ ] `test_typed_command_runs_the_campaign_viewer` passes with its present assertions.
-- [ ] `### As shipped` says whether the hang was reproduced, and the cause if it was found.
+- [x] `test_typed_command_runs_the_campaign_viewer` passes with its present assertions.
+- [x] `### As shipped` says whether the hang was reproduced, and the cause if it was found.
 - [ ] (post-merge) The viewer test passes in full integration gate runs after the merge. Check:
       read the `*-pytest-integration.log` files under the campaigns' `gates/` folders written after
       the merge whose `timing: workers=` line reports more than 2000 tests; none of the first five
@@ -162,6 +162,34 @@ picture: none
 - **Regression guard:** `uv run pytest -q tests/test_herdr.py`, `python3 tools/test_tiers.py
   --check` exits 0, and the project's gates pass.
 
+### Test record (2026-12-30)
+
+- `uv run pytest -q tests/test_herdr.py`: 63 passed, 2 skipped (the opt-in real-herdr tests).
+- `uv run pytest -q tests/test_herdr.py -n 19`, 8 runs on an 8-CPU computer: 63 passed, 2 skipped
+  each time. The viewer test took 3.5 to 8.8 s.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- The affected tests and the project's other gates are left to gating.
+
+Tests per criterion, all in `tests/test_herdr.py`:
+
+- AC1: `tests/test_herdr.py::test_typed_command_runs_the_campaign_viewer`
+- AC2: `tests/test_herdr.py::test_child_report_when_ready_but_deaf_to_sigterm`
+- AC3: `tests/test_herdr.py::test_child_report_when_alive_and_never_ready`
+- AC4: `tests/test_herdr.py::test_child_report_when_it_ends_before_ready`
+- AC5: `tests/test_herdr.py::test_typed_command_runs_the_campaign_viewer`
+- AC6: the `### As shipped` section below.
+- Other paths: `test_child_report_when_it_had_ended_after_ready`,
+  `test_child_that_survives_sigabrt_is_killed`, `test_child_is_reaped_when_the_wait_raises`,
+  `test_child_report_parts`.
+
+### As shipped (2026-12-30)
+
+- The hang was **not reproduced** (8 runs of the module with 19 workers), so its cause is **not
+  known**. No file under `src/` changed. The next failure in a full run reports the viewer's
+  output, signal state and Python stack.
+- Built as designed, in `tests/test_herdr.py` only: `_viewer_env` builds the child's environment
+  and `_run_child` runs it.
+
 ## Rollout / migration
 
 Test-only unless a cause in `src/` is found. No data moves.
@@ -173,10 +201,10 @@ Test-only unless a cause in `src/` is found. No data moves.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

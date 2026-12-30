@@ -7,6 +7,7 @@ the fake's directory (plus the interpreter's) on PATH."""
 import io
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -776,7 +777,109 @@ def test_one_running_run_gets_its_own_named_tab(fake, tmp_path):
     assert rec["tab_label"] == "Meta-Tools no idea / SPEC-0901 nw doctor"
 
 
-def test_typed_command_runs_the_campaign_viewer(tmp_path):
+# ---- the viewer as a child process (SPEC-0997) ------------------------------------------------
+
+_XDG_HOMES = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME")
+_ABORT_S = 10           # from SIGABRT to SIGKILL
+
+
+def _viewer_env(tmp_path):
+    """The child's environment: its own HOME under `tmp_path`, the suite's cache folders, and
+    no other `NW_` / `HERDR_` variable and no XDG home of the user's."""
+    keep = ("NW_CACHE_DIR", "NW_ORG_CACHE_DIR")
+    env = {k: v for k, v in os.environ.items()
+           if k in keep or (not k.startswith(("NW_", "HERDR_")) and k not in _XDG_HOMES)}
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    return {**env, "HOME": str(home), "COLUMNS": "200", "PYTHONFAULTHANDLER": "1"}
+
+
+def _signal_state(pid):
+    try:
+        lines = Path(f"/proc/{pid}/status").read_text().splitlines()
+    except OSError:
+        return ""
+    return "".join(x + "\n" for x in lines
+                   if x.startswith(("State:", "SigBlk:", "SigIgn:", "SigCgt:")))
+
+
+def _stderr_excerpt(text):
+    """faulthandler writes the innermost call first, so its dump is kept from the start."""
+    at = text.find("Fatal Python error")
+    if at < 0:
+        return text[-4000:]
+    return text[:at][-4000:] + text[at:at + 16000]
+
+
+def _run_child(cmd, env, cwd, ready, *, ready_s=120, end_s=30, started=None):
+    """Run `cmd` as the pane's shell would, until it prints `ready`, then SIGTERM it. Returns
+    (return code, stdout, stderr) of a child that was still running when ready and then ended.
+    Any other outcome raises AssertionError with what the child printed, its signal state and
+    its Python stack. With `started`, the ready bound counts from that text. The child never
+    outlives the call."""
+    err_path = Path(cwd) / "child.stderr"
+    out = []
+    with open(err_path, "wb") as err:
+        proc = subprocess.Popen(["/bin/sh", "-c", "ulimit -c 0; exec " + cmd], env=env, cwd=cwd,
+                                stdout=subprocess.PIPE, stderr=err, text=True, errors="replace")
+    reader = threading.Thread(target=lambda: out.extend(proc.stdout), daemon=True)
+
+    def printed(text):
+        return text in "".join(out)
+    try:
+        reader.start()
+        if started is not None:
+            waits.until(lambda: printed(started) or proc.poll() is not None, timeout=120)
+        waits.until(lambda: printed(ready) or proc.poll() is not None, timeout=ready_s)
+        if proc.poll() is None and printed(ready):
+            proc.terminate()
+            try:
+                proc.wait(timeout=end_s)
+            except subprocess.TimeoutExpired:
+                step = f"did not end within {end_s:g}s of SIGTERM"
+            else:
+                waits.join(reader)
+                return proc.returncode, "".join(out), err_path.read_text(errors="replace")
+        elif proc.poll() is None:
+            step = f"was not ready within {ready_s:g}s"
+        else:
+            reader.join(10)                     # its last output may still be in the pipe
+            step = "ended by itself after ready" if printed(ready) else "ended before it was ready"
+        state = ""
+        if proc.poll() is None:
+            state = _signal_state(proc.pid)
+            proc.send_signal(signal.SIGABRT)    # faulthandler: every thread's Python stack
+            try:
+                proc.wait(timeout=_ABORT_S)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        reader.join(10)
+        raise AssertionError(
+            f"child {step}; return code {proc.returncode}\n{state}"
+            f"--- stdout ---\n{''.join(out)[-4000:]}\n"
+            f"--- stderr ---\n{_stderr_excerpt(err_path.read_text(errors='replace'))}")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+
+
+def _py_child(tmp_path, code):
+    script = tmp_path / "child.py"
+    script.write_text(code)
+    return shlex.join([sys.executable, str(script)])
+
+
+def _reaped(pid):
+    try:
+        os.kill(pid, 0)                         # a zombie would still take it
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def test_typed_command_runs_the_campaign_viewer(tmp_path, monkeypatch):
     """What nw types into the pane really runs the viewer: it clears the screen, prints the
     fixture run's transcript and waits for the next run until it is signalled."""
     cfg = _cfg(tmp_path)
@@ -784,24 +887,139 @@ def test_typed_command_runs_the_campaign_viewer(tmp_path):
     rd = _run(cfg, cid)
     _end(rd)
     cmd = RPN.tail_command(cfg, cid)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("NW_", "HERDR_"))}
-    proc = subprocess.Popen(["/bin/sh", "-c", "exec " + cmd], stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, env={**env, "COLUMNS": "200"})
-    out = []
-    reader = threading.Thread(target=lambda: out.extend(proc.stdout), daemon=True)
-    reader.start()
-    try:
-        assert waits.until(lambda: "waiting for the next run" in "".join(out), timeout=120)
-        assert proc.poll() is None                          # it stays: the pane's process
-    finally:
-        proc.terminate()
-        proc.wait(timeout=30)
-        waits.join(reader)
-    text = "".join(out)
-    assert proc.returncode == 130, proc.stderr.read()
+    for k in ("NW_STRAY", "HERDR_STRAY", *_XDG_HOMES):
+        monkeypatch.setenv(k, str(tmp_path / "stray"))
+    env = _viewer_env(tmp_path)
+    assert env["HOME"] == str(tmp_path / "home") and Path(env["HOME"]).is_dir()
+    assert {k: env[k] for k in env if k.startswith(("NW_", "HERDR_"))} == {
+        k: os.environ[k] for k in ("NW_CACHE_DIR", "NW_ORG_CACHE_DIR")}
+    assert not set(_XDG_HOMES) & set(env)
+    assert env["COLUMNS"] == "200" and env["PYTHONFAULTHANDLER"] == "1"
+    passed = {}
+    popen = subprocess.Popen
+
+    def spy(*args, **kw):
+        passed.update(kw)
+        return popen(*args, **kw)
+    monkeypatch.setattr(subprocess, "Popen", spy)
+    # returns only for a child that was still running when ready: it stays, the pane's process
+    code, text, err = _run_child(cmd, env, tmp_path, "waiting for the next run")
+    assert passed["env"] == env and passed["cwd"] == tmp_path
+    assert passed["stderr"].name == str(tmp_path / "child.stderr")
+    assert (tmp_path / "child.stderr").is_file()
+    assert code == 130, err
     assert text.startswith(TL.CLEAR)
     assert "run 001-implementer · persona implementer" in text
     assert "→ Read" in text and "■ result: success" in text
+
+
+def test_child_report_when_ready_but_deaf_to_sigterm(tmp_path):
+    cmd = _py_child(tmp_path, "import os, signal, time\n"
+                              "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                              "print('pid', os.getpid(), flush=True)\n"
+                              "print('is ready', flush=True)\n"
+                              "time.sleep(600)\n")
+    with pytest.raises(AssertionError) as e:
+        _run_child(cmd, _viewer_env(tmp_path), tmp_path, "is ready", end_s=1)
+    report = str(e.value)
+    assert "did not end within 1s of SIGTERM" in report
+    pid = int(report.split("--- stdout ---\npid ")[1].split()[0])
+    assert "is ready" in report
+    if Path("/proc/self/status").exists():
+        assert "SigIgn:" in report and "State:" in report
+    assert "Fatal Python error" in report and "most recent call first" in report
+    assert _reaped(pid)
+
+
+def test_child_report_when_alive_and_never_ready(tmp_path):
+    cmd = _py_child(tmp_path, "import os, signal, sys, time\n"
+                              "def innermost():\n"
+                              "    print('started', os.getpid(), flush=True)\n"
+                              "    time.sleep(600)\n"
+                              "def down(n):\n"
+                              "    down(n - 1) if n else innermost()\n"
+                              "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                              "print('said on stderr', file=sys.stderr, flush=True)\n"
+                              "down(90)\n")
+    with pytest.raises(AssertionError) as e:
+        _run_child(cmd, _viewer_env(tmp_path), tmp_path, "is ready", ready_s=1,
+                   started="started")
+    report = str(e.value)
+    assert "was not ready within 1s" in report
+    assert "said on stderr" in report
+    assert "Fatal Python error" in report and "in innermost" in report
+    err = (tmp_path / "child.stderr").read_text()
+    assert len(err) - err.index("Fatal Python error") > 4000     # the dump is a long one
+    assert _reaped(int(report.split("--- stdout ---\nstarted ")[1].split()[0]))
+
+
+def test_child_report_when_it_ends_before_ready(tmp_path):
+    cmd = _py_child(tmp_path, "import os, resource, sys\n"
+                              "print('boom in', os.getcwd(), os.environ['HOME'], file=sys.stderr)\n"
+                              "print('core', resource.getrlimit(resource.RLIMIT_CORE)[0],\n"
+                              "      file=sys.stderr)\n"
+                              "sys.exit(3)\n")
+    t0 = time.monotonic()
+    with pytest.raises(AssertionError) as e:
+        _run_child(cmd, _viewer_env(tmp_path), tmp_path, "is ready", ready_s=60)
+    assert time.monotonic() - t0 < 30
+    report = str(e.value)
+    assert "ended before it was ready; return code 3" in report
+    assert f"boom in {tmp_path} {tmp_path / 'home'}" in report
+    assert "core 0" in report
+
+
+def test_child_report_when_it_had_ended_after_ready(tmp_path):
+    """The ready text comes from a fork that waits for its parent to be gone."""
+    cmd = _py_child(tmp_path, "import os, sys, time\n"
+                              "parent = os.getpid()\n"
+                              "if os.fork():\n"
+                              "    os._exit(3)\n"
+                              "while os.getppid() == parent:\n"
+                              "    time.sleep(0.01)\n"
+                              "print('is ready', flush=True)\n")
+    with pytest.raises(AssertionError) as e:
+        _run_child(cmd, _viewer_env(tmp_path), tmp_path, "is ready")
+    assert "ended by itself after ready; return code 3" in str(e.value)
+
+
+def test_child_that_survives_sigabrt_is_killed(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "_ABORT_S", 0.5)
+    cmd = _py_child(tmp_path, "import faulthandler, os, signal, time\n"
+                              "faulthandler.disable()\n"
+                              "signal.signal(signal.SIGABRT, signal.SIG_IGN)\n"
+                              "print('pid', os.getpid(), flush=True)\n"
+                              "time.sleep(600)\n")
+    with pytest.raises(AssertionError) as e:
+        _run_child(cmd, _viewer_env(tmp_path), tmp_path, "is ready", ready_s=1, started="pid")
+    report = str(e.value)
+    assert f"return code {-signal.SIGKILL}" in report
+    assert _reaped(int(report.split("--- stdout ---\npid ")[1].split()[0]))
+
+
+def test_child_is_reaped_when_the_wait_raises(tmp_path, monkeypatch):
+    cmd = _py_child(tmp_path, "import os, sys, time\n"
+                              "print(os.getpid(), file=sys.stderr, flush=True)\n"
+                              "print('is ready', flush=True)\n"
+                              "time.sleep(600)\n")
+    until = waits.until
+
+    def interrupted(cond, timeout=None, interval=0.05):
+        assert until(cond, timeout, interval)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(waits, "until", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _run_child(cmd, _viewer_env(tmp_path), tmp_path, "is ready")
+    assert _reaped(int((tmp_path / "child.stderr").read_text()))
+
+
+def test_child_report_parts(tmp_path):
+    """The stderr excerpt's bounds, and no status lines where /proc has none."""
+    assert _stderr_excerpt("") == ""
+    assert _stderr_excerpt("a" + "b" * 4000) == "b" * 4000
+    dump = "Fatal Python error" + "s" * 20000
+    assert _stderr_excerpt("a" + "b" * 4000 + dump) == "b" * 4000 + dump[:16000]
+    assert _signal_state(_dead_pid()) == ""
 
 
 def test_follow_campaign_switches_runs_by_itself(tmp_path):
