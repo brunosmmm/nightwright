@@ -2,9 +2,10 @@
 id: SPEC-0990
 title: "Close gate: keep the cpu split, more workers do not shorten the fast tier"
 short_title: "Close gate cpu split stays"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2401
 parent: none
 kind: feature
