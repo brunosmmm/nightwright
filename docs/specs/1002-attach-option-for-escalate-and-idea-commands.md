@@ -2,9 +2,10 @@
 id: SPEC-1002
 title: Attach pictures to a question or an idea with --attach
 short_title: "Attach pictures to questions and ideas"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-30
+updated: 2026-12-30
 kind: feature
 source_idea: IDEA-2457
 parent: none
