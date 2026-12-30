@@ -2,7 +2,7 @@
 id: SPEC-0994
 title: Show stored pictures on the run page and list them as JSON
 short_title: "Show stored pictures and list them"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-30
@@ -374,6 +374,10 @@ to take `metadata`.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC13 — pending — IDEA-2453-20261229-c134 — in the ledger of a campaign started after the merge and after the runner restarted on the merged code, an implementer run and a reviewer run each have `verdict_ok` true.
 
 ## Definition of done
 
