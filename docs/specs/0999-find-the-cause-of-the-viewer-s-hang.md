@@ -51,8 +51,8 @@ that nothing read while the child ran.
 ## Decision
 
 Use the report of SPEC-0997 if it has fired; in any case, reproduce the hang by putting the old
-conditions back one at a time. A cause counts as found only when a test reproduces it. Fix it where
-it lies. Record the answer for the real pane viewer either way.
+conditions back one at a time. A cause counts as found only when a test reproduces it. Fix what is
+still there to fix, where it lies. Record the answer for the real pane viewer either way.
 
 ## Design
 
@@ -60,9 +60,10 @@ it lies. Record the answer for the real pane viewer either way.
 only, for the helper's reports (`child was not ready within`, `child did not end within`). If one
 exists, start from its stack and status lines. A computer without those logs records that.
 
-**2. Probes.** Temporary local runs of `_run_child`, not left in the tree. A probe that needs the
-runner's cache uses a copy of it under a temporary `HOME`, so no user file is written. Each
-hypothesis is tried and recorded:
+**2. Probes.** Temporary local runs of the viewer with the report of `_run_child`, not left in the
+tree. Where `_run_child` cannot set a condition up (it always sends stderr to a file), a probe uses a
+temporary changed copy of it. A probe that needs the runner's cache uses a copy of it under a
+temporary `HOME`, so no user file is written. Each hypothesis is tried and recorded:
 
 | Id | Hypothesis | How to try it |
 |---|---|---|
@@ -75,9 +76,19 @@ hypothesis is tried and recorded:
 Parallel load for a probe comes from running `tests/test_herdr.py` with `-n 19`. Another cause found
 on the way is recorded in the same manner.
 
-**3. A found cause.** It gets a test in `tests/test_herdr.py` that puts the one responsible condition
-in place, with short waits through `_run_child`, and fails without the fix. The fix goes where the
-cause lies: `src/` (the viewer, or what starts gate jobs) or the tests.
+**3. A found cause.** It gets a test with short waits that puts the responsible condition in place,
+using only files under its temporary directory. The child is the viewer as the typed command runs it,
+not a stand-in. The test goes through `_run_child` where `_run_child` can set the condition up, else
+it starts the child itself and kills and reaps it.
+
+- If this campaign changes code for the cause (in `src/`, a test or a test helper), the test fails
+  without that change and passes with it.
+- Where the change is to the code that produces the condition (what starts gate jobs, or a test that
+  leaves something behind), the test calls that code and checks that the child no longer gets the
+  condition. It is in `tests/test_herdr.py` or in that module's test file.
+- If the isolation of SPEC-0997 already removed the condition and neither a pane nor another test
+  that starts the viewer can have it, nothing else is changed, and the test shows that the child
+  hangs with the condition and is ready and ends without it.
 
 **4. The real pane viewer.** A herdr pane runs the typed command with the user's home and cache, the
 herdr server's environment and signal settings, and a terminal as stderr. The answer is `yes`, `no`
@@ -108,8 +119,9 @@ picture: none
       each as confirmed, ruled out or not testable, with what was run and seen (or why it could not
       be run).
 - [ ] `### As shipped` says whether a helper report was found in the gate logs, and what it showed.
-- [ ] A named cause has a test in `tests/test_herdr.py` that reproduces it; `### Test record` says
-      that the test failed without the fix and passes with it.
+- [ ] A named cause has a test that reproduces it, as in Design step 3; `### Test record` says that
+      the test failed without this campaign's fix and passes with it, or, when no fix was left to
+      make, that the child hung with the condition and did not without it.
 - [ ] `### As shipped` answers `yes`, `no` or `unknown` to whether the real run pane viewer can hang
       the same way, with the reason. On `yes`, `src/` holds a fix covered by a test in
       `tests/test_herdr.py`. When the cause was not found, the answer is `unknown` and no file under
@@ -120,7 +132,8 @@ picture: none
 ## Test plan
 
 - **Automated tests** (`tests/test_herdr.py`, `pytestmark = pytest.mark.integration` as now):
-  - For a named cause: the reproducing test of Design step 3.
+  - For a named cause: the reproducing test of Design step 3. A test that calls what starts gate
+    jobs, or other code that produces the condition, may be in that module's test file instead.
   - `test_typed_command_runs_the_campaign_viewer` and the `test_child_*` tests, unchanged.
 - **Manual verification:** the probes of Design step 2, and
   `uv run pytest -q tests/test_herdr.py -n 19`; record the commands and results under
