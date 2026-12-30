@@ -1393,7 +1393,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0909](./specs/0909-system-page-temporary-space-counts-as-low-disk.md) | System page: temporary space is not low disk, and a run in progress is no gap | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0910](./specs/0910-system-page-say-how-many-items-were-held-up-not.md) | System page: say how many items were held up, not hours added up over items | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0911](./specs/0911-a-usage-limit-no-longer-reported-is-forgotten.md) | A usage limit that reports no longer name is not shown and holds nothing | feature | done | — | 2026-12-29 |
-| [SPEC-0961](./specs/0961-summarize-newly-merged-items-automatically.md) | Summarize newly merged items automatically | feature | done (pending post-merge: AC10) | — | 2026-12-29 |
+| [SPEC-0961](./specs/0961-summarize-newly-merged-items-automatically.md) | Summarize newly merged items automatically | feature | done | — | 2026-12-29 |
 | [SPEC-0963](./specs/0963-idle-samples-after-a-worker-restarts-or-stays.md) | Idle samples after a worker restarts or stays without jobs | feature | done (pending post-merge: AC10) | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0964](./specs/0964-idle-samples-of-other-slurm-nodes.md) | Idle samples of other Slurm nodes | feature | done (pending post-merge: AC10) | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0965](./specs/0965-the-story-of-what-happened-while-i-was-away.md) | Write and keep a story of what finished in a period | feature | done | — | 2026-12-29 |
