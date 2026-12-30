@@ -575,6 +575,42 @@ def finding_pictures(cfg, state: dict) -> dict:
     return {key: list(files.values()) for key, files in found.items()}
 
 
+def story_pictures(cfg, state: dict) -> dict:
+    """What the campaign story shows of this campaign's stored pictures (SPEC-1004): `paths`,
+    `{sha256: path}` of every stored file of its records, and `findings`,
+    `{(run_id, title): [{sha256, role, caption, path}]}` of its finding records, one per
+    checksum, with `path` None for a file that is gone. Only reads and never raises: what cannot
+    be read is left out."""
+    exts = {mime: ext for _magic, mime, ext in _SIGNATURES}
+    paths: dict = {}
+    findings: dict = {}
+    try:
+        pdir = project_dir(cfg, state.get("project"))
+        for rec in read_index(pdir):
+            if not rec.get("owner") or rec.get("campaign") != state.get("id"):
+                continue
+            try:
+                for f in rec.get("files") or []:
+                    sha, ext = f.get("sha256"), exts.get(f.get("type"))
+                    if not ext or not isinstance(sha, str) or not _SHA.fullmatch(sha):
+                        continue
+                    stored = pdir / (sha + ext)
+                    path = str(stored.absolute()) if stored.is_file() else None
+                    if path:
+                        paths[sha] = path
+                    if rec["owner"] == "finding":
+                        key = (str(rec.get("run_id")), str(rec.get("title") or ""))
+                        findings.setdefault(key, {})[sha] = {
+                            "sha256": sha, "role": str(f.get("role") or "evidence"),
+                            "caption": str(f.get("caption") or ""), "path": path}
+            except Exception:                   # noqa: BLE001 — a malformed record is left out
+                continue
+    except Exception:                           # noqa: BLE001 — showing the story matters more
+        pass
+    return {"paths": paths,
+            "findings": {key: list(files.values()) for key, files in findings.items()}}
+
+
 def idea_pictures(cfg, idea_id) -> list:
     """`[{name, path}]`: the `attached` pictures of one idea, from idea commands and from
     questions about it, one per checksum (SPEC-1002). Never raises: a store that cannot be read

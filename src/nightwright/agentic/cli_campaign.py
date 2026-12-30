@@ -24,6 +24,7 @@ from . import queue as Q
 from . import campaign_export as CE
 from . import flow as FL
 from . import artifacts as ART
+from . import attachments as ATT
 from . import flowread as FLR
 from . import history as H
 from . import schemas as SC
@@ -257,8 +258,9 @@ def _print_story(story, expand) -> None:
         return
     console.print()
     for indent, text, tone in rows:
+        whole = tone == "path"                  # SPEC-1004: a path is never split
         console.print(Text("  " * (indent + 1) + text, style=_TONE_STYLE.get(tone, "")),
-                      highlight=False, soft_wrap=False, overflow="fold")
+                      highlight=False, soft_wrap=whole, overflow="ignore" if whole else "fold")
     if not expand:
         console.print(Text("  (-x expands details · --raw shows raw events · "
                            "nw campaign log for the full ledger)", style="dim"), highlight=False)
@@ -658,7 +660,7 @@ def attach(campaign_group):
         story = None
         if as_json or not raw:
             story = TL.story(events, campaign=campaign, state=st, now=store.now_iso(),
-                             machine=machine)
+                             machine=machine, pictures=ATT.story_pictures(cfg, st))
         if as_json:
             st["story"] = story
             ask = {"campaign": campaign, "project": st.get("project"),

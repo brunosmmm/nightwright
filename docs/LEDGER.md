@@ -562,7 +562,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-1004](./specs/1004-nw-campaign-show-x-cuts-off-agents-decisions-no.md) | nw campaign show prints agents' decisions and finding pictures in full | feature | accepted | — | 2026-12-30 |
 
 ## Done
 
@@ -1435,6 +1434,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-1001](./specs/1001-references-in-fix-briefs-escalations-and-follow.md) | Name a finding's stored pictures in fix briefs, escalations and follow-up ideas | feature | done | — | 2026-12-30 |
 | [SPEC-1002](./specs/1002-attach-option-for-escalate-and-idea-commands.md) | Attach pictures to a question or an idea with --attach | feature | done | — | 2026-12-30 |
 | [SPEC-1003](./specs/1003-plan-pictures-and-pictures-from-remote-gates.md) | Plan pictures and pictures from remote gates | feature | done | — | 2026-12-30 |
+| [SPEC-1004](./specs/1004-nw-campaign-show-x-cuts-off-agents-decisions-no.md) | nw campaign show prints agents' decisions and finding pictures in full | feature | done | — | 2026-12-30 |
 
 ## Superseded / rejected
 

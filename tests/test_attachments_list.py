@@ -4,14 +4,18 @@ from __future__ import annotations
 import hashlib
 import json
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import click
 import pytest
 from click.testing import CliRunner
 
 from nightwright.agentic import attachments as ATT
+from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
 from nightwright.agentic.cli_attachments import attachments_group
+from nightwright.cli import cli
+from nightwright.console import console
 
 pytestmark = pytest.mark.fast
 
@@ -329,3 +333,142 @@ def test_grouped_joins_records_of_several_campaigns():
     [], [{"owner": "finding", "key": "k", "title": "bare", "metadata": {}, "files": []}]])
 def test_grouped_is_none_without_an_entry(recs):
     assert ATT.grouped(recs) is None
+
+
+# ---- story_pictures and `nw campaign show` (SPEC-1004) ------------------------------------------
+
+def test_story_pictures_are_the_campaigns_files_and_finding_keys(env):
+    _record(env, {"findings": [_finding("Wrong\tnet", files=[("a.png", "Cap", "before")])],
+                  "decisions": [{"title": "D", "attachments": [{"path": "b.jpg"}]}]})
+    (env.wt / "c.png").write_bytes(PNG + b"other")
+    _record(env, {"findings": [_finding("Theirs", files=[("c.png", "", "evidence")])]}, "002",
+            state=_state(env, "C-2"))
+    before = _snapshot(env)
+    got = ATT.story_pictures(env.cfg, _state(env))
+    pdir = ATT.project_dir(env.cfg, "Proj")
+    png, jpg = str(pdir / (SHA_PNG + ".png")), str(pdir / (SHA_JPG + ".jpg"))
+    assert got == {"paths": {SHA_PNG: png, SHA_JPG: jpg},
+                   "findings": {("001", "Wrong net"): [
+                       {"sha256": SHA_PNG, "role": "before", "caption": "Cap", "path": png}]}}
+    assert _snapshot(env) == before
+    (pdir / (SHA_PNG + ".png")).unlink()
+    gone = ATT.story_pictures(env.cfg, _state(env))
+    assert gone["paths"] == {SHA_JPG: jpg}
+    assert gone["findings"][("001", "Wrong net")][0]["path"] is None
+
+
+@pytest.mark.parametrize("index", [None, "{\"torn", "[1]\n{\"owner\": \"finding\", \"campaign\": "
+                                   "\"C-1\", \"files\": [3]}\n", "folder"])
+def test_story_pictures_of_a_missing_or_broken_index_are_empty(env, index):
+    pdir = ATT.project_dir(env.cfg, "Proj")
+    if index == "folder":
+        (pdir / "index.jsonl").mkdir(parents=True)
+    elif index is not None:
+        pdir.mkdir(parents=True)
+        (pdir / "index.jsonl").write_text(index)
+    assert ATT.story_pictures(env.cfg, _state(env)) == {"paths": {}, "findings": {}}
+    if index is None:
+        assert not (env.tmp / "data").exists()
+
+
+def test_story_pictures_leave_out_only_what_cannot_be_read(env):
+    pdir = ATT.project_dir(env.cfg, "Proj")
+    pdir.mkdir(parents=True)
+    (pdir / (SHA_PNG + ".png")).write_bytes(PNG)
+    good = {"sha256": SHA_PNG, "type": "image/png"}
+    base = {"owner": "finding", "campaign": "C-1", "run_id": "001", "title": "T"}
+    (pdir / "index.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [
+        {**base, "title": "broken", "files": [3]},
+        {**base, "files": [{"sha256": "../x", "type": "image/png"},
+                           {"sha256": SHA_JPG, "type": "text/plain"}, good]}]))
+    got = ATT.story_pictures(env.cfg, _state(env))
+    assert list(got["paths"]) == [SHA_PNG] and list(got["findings"]) == [("001", "T")]
+    assert [f["sha256"] for f in got["findings"][("001", "T")]] == [SHA_PNG]
+
+
+REASON = "why " * 499 + "end."
+
+
+def _shown_campaign(env, monkeypatch):
+    """A campaign whose ledger holds a review finding and two decisions with stored pictures."""
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: env.cfg)
+    monkeypatch.setattr(console, "_width", 80)
+    env.cfg.update(timezone="UTC", _tz=ZoneInfo("UTC"), agentic={},
+                   config_dir=str(env.tmp / "cfg"), org_files=[], specs_dir=str(env.tmp / "specs"),
+                   org_todo_keywords=["TODO", "|", "DONE"], org_idea_keywords=["IDEA", "|"],
+                   org_capture_file=str(env.tmp / "inbox.org"),
+                   org_ideas_file=str(env.tmp / "ideas.org"))
+    state = {**_state(env), "state": "REVIEWING", "profile": "lean", "counters": {}, "cost": {},
+             "created_at": "2026-10-25T10:00:00+00:00"}
+    S.create_campaign(env.cfg, state)
+    finding = _finding("Wrong net", files=[("a.png", "Seen", "evidence")])
+    decisions, note = ATT.record(env.cfg, state, "implementer", "001", {
+        "findings": [finding],
+        "decisions": [{"title": "Layout", "reason": REASON, "metadata": {"net": ["VBUS"]},
+                       "attachments": [{"path": "b.jpg", "caption": "Plan", "role": "proposed"}]},
+                      {"title": "Second"}]})
+    assert note is None, note
+    for etype, payload in (
+            ("finding", {"persona": "implementer", "run_id": "001", "severity": "major",
+                         "title": "Wrong net", "files": ["a.py"]}),
+            ("agent_decisions", {"persona": "implementer", "run_id": "001",
+                                 "decisions": decisions})):
+        S.append_event(env.cfg, "C-1", etype, SC.with_defaults(etype, payload))
+    pdir = ATT.project_dir(env.cfg, "Proj")
+    return str(pdir / (SHA_PNG + ".png")), str(pdir / (SHA_JPG + ".jpg"))
+
+
+def _show(*args):
+    result = CliRunner().invoke(cli, ["campaign", "show", "C-1", *args])
+    assert result.exit_code == 0, result.output
+    return result.output
+
+
+def test_campaign_show_prints_every_picture_path_whole(env, monkeypatch):     # SPEC-1004 AC4
+    png, jpg = _shown_campaign(env, monkeypatch)
+    assert min(len(png), len(jpg)) > 80
+    out = _show("-x").split("\n")
+    stripped = [line.strip() for line in out]
+    assert f"picture (evidence): {png}" in stripped
+    assert f"picture (proposed): {jpg}" in stripped
+    assert {"1. Layout", "2. Second", "net: VBUS", "Plan", "Seen"} <= set(stripped)
+    assert " ".join(REASON.split()) in " ".join(" ".join(out).split())        # wrapped, not cut
+    assert all(len(line) <= 80 for line in out if "why why" in line)
+    collapsed = _show()
+    assert "implementer reported 2 decisions (001)  [+2]" in collapsed
+    assert "decisions=" not in collapsed and "picture (" not in collapsed
+
+
+def test_campaign_show_json_carries_the_same_facts(env, monkeypatch):         # SPEC-1004 AC6
+    png, jpg = _shown_campaign(env, monkeypatch)
+    doc = json.loads(_show("--json"))["story"]
+    assert doc["schema"] == "nw.campaign.story.v1"
+    found = [line for lp in doc["loops"] for g in lp["groups"] for line in g["lines"]]
+    [decided] = [line for line in found if "decisions" in line]
+    assert decided["decisions"] == [
+        {"title": "Layout", "reason": REASON, "metadata": {"net": ["VBUS"]},
+         "files": [{"sha256": SHA_JPG, "role": "proposed", "caption": "Plan", "path": jpg}]},
+        {"title": "Second", "reason": "", "metadata": {}, "files": []}]
+    [pictured] = [x for line in found for x in (line, *line["children"]) if "pictures" in x]
+    assert pictured["pictures"] == [
+        {"sha256": SHA_PNG, "role": "evidence", "caption": "Seen", "path": png}]
+
+
+@pytest.mark.parametrize("damage", ["file", "record", "index", "unreadable"])
+def test_campaign_show_names_a_missing_picture_by_checksum(env, monkeypatch, damage):  # AC5
+    png, jpg = _shown_campaign(env, monkeypatch)
+    pdir = ATT.project_dir(env.cfg, "Proj")
+    index = pdir / "index.jsonl"
+    if damage == "file":
+        (pdir / (SHA_JPG + ".jpg")).unlink()
+    elif damage == "record":
+        index.write_text("".join(line + "\n" for line in index.read_text().splitlines()
+                                 if json.loads(line)["owner"] != "decision"))
+    else:
+        index.unlink()
+        if damage == "unreadable":
+            index.mkdir()
+    out = [line.strip() for line in _show("-x").split("\n")]
+    assert f"picture (proposed): {SHA_JPG} (not in the store)" in out
+    assert f"picture (proposed): {jpg}" not in out
+    assert (f"picture (evidence): {png}" in out) == (damage in ("file", "record"))

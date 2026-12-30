@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ast
 import re
+import unicodedata
 from datetime import datetime
 
 SCHEMA = "nw.campaign.story.v1"
@@ -49,6 +50,7 @@ TERMINAL = frozenset(PHASES["done"])
 FIX_REASONS = frozenset({"triage_fix", "review_fix"})
 # `personas.REVIEWER_PERSONAS`, kept here: this module imports only the standard library
 BUILTIN_REVIEWERS = ("conformance_reviewer", "test_reviewer", "adversarial_reviewer")
+TITLE_MAX = 200                  # `attachments.TITLE_MAX`, kept here for the same reason
 SEVERITIES = ("must_fix", "major", "minor", "nit", "info")
 # Line categories: the TUI's SPEC-0246 filter groups, kept so `f` still means something.
 CATEGORIES = ("transitions", "runs", "gates", "findings", "notes")
@@ -140,6 +142,13 @@ def _list(v) -> list:
     return v if isinstance(v, list) else []
 
 
+def _record_title(title) -> str:
+    """A finding's title as its attachment record holds it: `attachments.clean_text(title,
+    TITLE_MAX)`, kept here (a test pins it)."""
+    return "".join(" " if c in "\n\t" else c for c in str(title or "")
+                   if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cs"))[:TITLE_MAX]
+
+
 def persona_title(p) -> str:
     p = str(p or "run")
     return p.replace("_", " ").capitalize()
@@ -189,7 +198,8 @@ def findings_summary(children) -> str:
 # --- the builder ---------------------------------------------------------------------------
 
 class _Builder:
-    def __init__(self, campaign, state, now, machine=None):
+    def __init__(self, campaign, state, now, machine=None, pictures=None):
+        self.pictures = pictures               # SPEC-1004: `attachments.story_pictures`, or None
         self.machine = machine                 # SPEC-0862: None with one machine
         self.campaign = campaign
         self.state = state or {}
@@ -443,6 +453,37 @@ class _Builder:
                             "severity": f.get("severity"), "tone": "", "seqs": [ev["seq"]]})
         return out
 
+    # --- decisions and pictures (SPEC-1004) ------------------------------------------------
+
+    def _ev_agent_decisions(self, ev):
+        items = [d for d in _list(ev.get("decisions")) if isinstance(d, dict)]
+        rid = ev.get("run_id")
+        text = (f"{ev.get('persona') or 'an agent'} reported {len(items)} "
+                f"decision{'s' if len(items) != 1 else ''}" + (f" ({rid})" if rid else ""))
+        extra = {} if self.pictures is None else {
+            "decisions": [self._decision(d) for d in items]}
+        self._line(text, "notes", [ev["seq"]], **extra)
+
+    def _decision(self, d) -> dict:
+        metadata = d.get("metadata")
+        if not isinstance(metadata, dict):
+            metadata = {"about": d["about"]} if d.get("about") else {}
+        paths = self.pictures.get("paths") or {}
+        files = [{"sha256": f["sha256"], "role": str(f.get("role") or "evidence"),
+                  "caption": str(f.get("caption") or ""), "path": paths.get(f["sha256"])}
+                 for f in _list(d.get("files"))
+                 if isinstance(f, dict) and isinstance(f.get("sha256"), str)]
+        return {"title": str(d.get("title") or ""), "reason": str(d.get("reason") or ""),
+                "metadata": metadata, "files": files}
+
+    def _finding_pictures(self, ev) -> dict:
+        """`{"pictures": [...]}` for a finding whose run and title have stored ones, else {}."""
+        if self.pictures is None:
+            return {}
+        got = (self.pictures.get("findings") or {}).get(
+            (str(ev.get("run_id")), _record_title(ev.get("title"))))
+        return {"pictures": [dict(p) for p in got]} if got else {}
+
     # --- quiet bookkeeping events ----------------------------------------------------------
 
     def _ev_forecast(self, ev):                                     # SPEC-0740
@@ -683,7 +724,8 @@ class _Builder:
         if files:
             text += f" ({', '.join(files[:3])}{'…' if len(files) > 3 else ''})"
         kid = {"text": text, "severity": sev, "tone": "", "seqs": [ev["seq"]],
-               "persona": ev.get("persona"), "key": ev.get("key"), "waived": False}
+               "persona": ev.get("persona"), "key": ev.get("key"), "waived": False,
+               **self._finding_pictures(ev)}
         if ev.get("key"):
             self.findings_by_key[str(ev["key"])] = kid
         return kid
@@ -718,7 +760,8 @@ class _Builder:
                        + (f" ({sev})" if sev != "info" else ""), "findings", [ev["seq"]],
                        kind="finding", tone="warn",
                        children=[{"text": str(ev.get("detail")), "tone": "",
-                                  "seqs": [ev["seq"]]}] if ev.get("detail") else [])
+                                  "seqs": [ev["seq"]]}] if ev.get("detail") else [],
+                       **self._finding_pictures(ev))
             return
         target["seqs"].append(ev["seq"])
         prefix = f"{_reviewer_short(persona)}: " if target["kind"] == "review_round" else ""
@@ -1164,16 +1207,18 @@ def loop_header(lp) -> str:
     return " · ".join(bits)
 
 
-def story(events, *, campaign=None, state=None, now=None, machine=None) -> dict:
+def story(events, *, campaign=None, state=None, now=None, machine=None, pictures=None) -> dict:
     """`nw.campaign.story.v1` for a campaign's ledger events (any order; sorted by seq).
 
     `state` (the campaign's state.json, optional) only supplies the header; `now` (an ISO
     timestamp) closes the open group of a live campaign. `machine` is the shown name of the
-    main machine (SPEC-0862, `workers.shown_place`); None names no place. Never raises on odd events: an event
+    main machine (SPEC-0862, `workers.shown_place`); None names no place. `pictures`
+    (`attachments.story_pictures`, SPEC-1004) adds `decisions` to the lines of decisions and
+    `pictures` to the findings that have some. Never raises on odd events: an event
     it does not know becomes a short `type (by): k=v ...` line."""
     evs = sorted((e for e in events if isinstance(e, dict)),
                  key=lambda e: (e.get("seq") if isinstance(e.get("seq"), int) else 0))
-    b = _Builder(campaign, state, now, machine)
+    b = _Builder(campaign, state, now, machine, pictures)
     for ev in evs:
         if ev.get("seq") is None:
             ev = {**ev, "seq": -(b.n + 1)}
@@ -1212,10 +1257,35 @@ def iter_lines(doc):
                 yield lp, g, line
 
 
+def _picture_rows(pictures, indent, pad="") -> list:
+    """Each picture's line, tone `path` (never wrapped), and its caption's."""
+    out = []
+    for p in pictures or []:
+        where = p.get("path") or f"{p.get('sha256')} (not in the store)"
+        out.append((indent, f"{pad}picture ({p.get('role') or 'evidence'}): {where}", "path"))
+        if p.get("caption"):
+            out.append((indent, f"{pad}  {p['caption']}", ""))
+    return out
+
+
+def _decision_rows(decisions) -> list:
+    out = []
+    for n, d in enumerate(decisions or [], 1):
+        out.append((3, f"{n}. {d.get('title') or ''}".rstrip(), ""))
+        if d.get("reason"):
+            out.append((3, f"   reason: {d['reason']}", ""))
+        for key, values in (d.get("metadata") or {}).items():
+            values = values if isinstance(values, list) else [values]
+            out.append((3, f"   {key}: {', '.join(map(str, values))}", ""))
+        out += _picture_rows(d.get("files"), 3, "   ")
+    return out
+
+
 def text_lines(doc, *, expand=False, quiet=None) -> list[tuple[int, str, str]]:
     """The story as `(indent, text, tone)` lines for a terminal. Collapsed by default: loop
     and group headers and the non-quiet lines (a `[+N]` marks lines with hidden children).
-    `expand` also prints every line's children and the quiet lines."""
+    `expand` also prints every line's children and the quiet lines, and the decisions and
+    finding pictures a story built with `pictures` holds."""
     show_quiet = expand if quiet is None else quiet
     out = []
     for lp in doc.get("loops") or []:
@@ -1228,11 +1298,15 @@ def text_lines(doc, *, expand=False, quiet=None) -> list[tuple[int, str, str]]:
                     hidden += 1
                     continue
                 kids = line.get("children") or []
-                more = f"  [+{len(kids)}]" if kids and not expand else ""
+                hides = len(kids) or len(line.get("decisions") or [])
+                more = f"  [+{hides}]" if hides and not expand else ""
                 out.append((2, f"{line['text']}{more}", line.get("tone") or ""))
                 if expand:
+                    out += _decision_rows(line.get("decisions"))
+                    out += _picture_rows(line.get("pictures"), 3)
                     for c in kids:
                         out.append((3, c.get("text") or "", c.get("tone") or ""))
+                        out += _picture_rows(c.get("pictures"), 4)
             if hidden:
                 out.append((2, f"({hidden} quiet detail{'s' if hidden != 1 else ''})", "dim"))
     return out

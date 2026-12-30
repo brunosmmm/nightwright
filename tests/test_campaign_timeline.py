@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from nightwright.agentic import attachments as ATT
 from nightwright.agentic import campaign_export as CE
 from nightwright.agentic import personas as PS
 from nightwright.agentic import timeline as T
@@ -357,3 +358,158 @@ def test_a_sort_without_its_event_counts_from_the_verdict():
     _sorted_round(lg, applied=False)
     assert any(t.endswith("sorted 3 findings: 1 fix now, 1 later, 1 waived")
                for t in texts(lg.story()))
+
+
+# ---- decisions and finding pictures (SPEC-1004) -------------------------------------------------
+
+SHA_A, SHA_B = "a" * 64, "b" * 64
+NO_PICTURES = {"paths": {}, "findings": {}}
+
+
+def _decided(decisions, **more):
+    lg = Ledger()
+    lg.go("QUEUED", "IMPLEMENTING", "start")
+    lg.ev("agent_decisions", **{"persona": "implementer", "run_id": "001-implementer",
+                                "decisions": decisions, **more})
+    return lg
+
+
+def _decision_line(doc):
+    [line] = [ln for ln in lines(doc) if " reported " in ln["text"]]
+    return line
+
+
+def _rows(doc, **kw):
+    return [(indent, text) for indent, text, _tone in T.text_lines(doc, **kw)]
+
+
+def _two():
+    return [{"title": "T" * 200, "reason": "word " * 399 + "final",
+             "metadata": {"net": ["VBUS", "GND"], "part": ["U3"]},
+             "files": [{"sha256": SHA_A, "role": "proposed", "caption": "The plan"},
+                       {"sha256": SHA_B, "role": "before", "caption": ""}]},
+            {"title": "Second", "reason": "", "metadata": {}, "files": []}]
+
+
+def test_decisions_are_one_readable_line_with_their_count():                    # SPEC-1004 AC1
+    doc = _decided(_two()).story(pictures=NO_PICTURES)
+    line = _decision_line(doc)
+    assert line["text"] == "implementer reported 2 decisions (001-implementer)"
+    assert (line["category"], line["quiet"], line["children"]) == ("notes", False, [])
+    out = [text for _i, text in _rows(doc)]
+    assert "implementer reported 2 decisions (001-implementer)  [+2]" in out
+    assert not any("decisions=" in t or "Second" in t for t in out)
+
+
+def test_expanded_decisions_are_listed_whole():                                 # SPEC-1004 AC2
+    reason = _two()[0]["reason"]
+    assert len(reason) == 2000
+    doc = _decided(_two()).story(pictures={"paths": {SHA_A: "/store/a.png"}, "findings": {}})
+    out = _rows(doc, expand=True)
+    at = out.index((2, "implementer reported 2 decisions (001-implementer)"))
+    assert out[at + 1:at + 9] == [
+        (3, "1. " + "T" * 200),
+        (3, "   reason: " + reason),
+        (3, "   net: VBUS, GND"),
+        (3, "   part: U3"),
+        (3, "   picture (proposed): /store/a.png"),
+        (3, "     The plan"),
+        (3, f"   picture (before): {SHA_B} (not in the store)"),
+        (3, "2. Second"),
+    ]
+    assert not any(text.startswith(("   reason", "   picture")) for _i, text in out[at + 9:])
+    tones = {text: tone for _i, text, tone in T.text_lines(doc, expand=True)}
+    assert tones["   picture (proposed): /store/a.png"] == "path"
+    assert tones[f"   picture (before): {SHA_B} (not in the store)"] == "path"
+    assert tones["     The plan"] == ""
+    assert _decision_line(doc)["decisions"][0]["files"] == [
+        {"sha256": SHA_A, "role": "proposed", "caption": "The plan", "path": "/store/a.png"},
+        {"sha256": SHA_B, "role": "before", "caption": "", "path": None}]
+
+
+def _found(**more):
+    return {"sha256": SHA_A, "role": "evidence", "caption": "Seen here", "path": "/s/a.png",
+            **more}
+
+
+def test_finding_pictures_stay_with_their_finding_in_a_review_round():          # SPEC-1004 AC3
+    lg = Ledger()
+    lg.go("GATING", "REVIEWING", "gates_green")
+    lg.run("test_reviewer", "1-test_reviewer", "sonnet", 5, 0.1, {"verdict": "fail"})
+    lg.ev("finding", persona="test_reviewer", run_id="1-test_reviewer", severity="nit",
+          title="Has\na picture")
+    lg.ev("finding", persona="test_reviewer", run_id="1-test_reviewer", severity="must_fix",
+          title="Bare")
+    pictures = {"paths": {}, "findings": {("1-test_reviewer", "Has a picture"): [_found()]}}
+    doc = lg.story(pictures=pictures)
+    [rnd] = [ln for ln in lines(doc) if ln["kind"] == "review_round"]
+    bare, shown = [c for c in rnd["children"] if c.get("severity")]   # must_fix moved first
+    assert "Bare" in bare["text"] and "pictures" not in bare
+    assert shown["pictures"] == [_found()]
+    out = _rows(doc, expand=True)
+    at = next(i for i, (_n, t) in enumerate(out) if "nit · " in t)
+    assert out[at + 1:at + 3] == [(4, "picture (evidence): /s/a.png"), (4, "  Seen here")]
+    assert "picture (" not in out[at - 1][1]
+    assert [t for _n, t in out if "picture (" in t] == ["picture (evidence): /s/a.png"]
+    assert _rows(doc) == _rows(lg.story())         # a collapsed line does not change
+
+
+def test_a_finding_without_a_run_line_shows_its_pictures():                     # SPEC-1004 AC3
+    lg = Ledger()
+    lg.ev("finding", persona="test_reviewer", run_id="9-gone", severity="major", title="Alone",
+          detail="why")
+    lg.ev("finding", persona="test_reviewer", run_id="9-gone", severity="major", title="Other")
+    doc = lg.story(pictures={"paths": {}, "findings": {("9-gone", "Alone"): [_found()]}})
+    alone, other = [ln for ln in lines(doc) if ln["kind"] == "finding"]
+    assert alone["pictures"] == [_found()] and "pictures" not in other
+    out = _rows(doc, expand=True)
+    at = next(i for i, (_n, t) in enumerate(out) if "Alone" in t)
+    assert out[at + 1:at + 4] == [(3, "picture (evidence): /s/a.png"), (3, "  Seen here"),
+                                  (3, "why")]
+
+
+def test_without_pictures_the_document_has_no_new_field():                      # SPEC-1004 AC7
+    lg = _decided(_two())
+    lg.ev("finding", persona="test_reviewer", run_id="9-gone", severity="major", title="Alone")
+    doc = lg.story()
+    assert _decision_line(doc)["text"] == "implementer reported 2 decisions (001-implementer)"
+    dumped = json.dumps(doc)
+    assert '"decisions":' not in dumped and '"pictures":' not in dumped
+    assert not any("[+" in text for _i, text in _rows(doc))
+
+
+@pytest.mark.parametrize("more,text", [
+    ({"persona": None}, "an agent reported 1 decision (001-implementer)"),
+    ({"run_id": None}, "implementer reported 1 decision"),
+])
+def test_a_decision_line_without_a_persona_or_a_run(more, text):
+    assert _decision_line(_decided([{"title": "D"}], **more).story())["text"] == text
+
+
+@pytest.mark.parametrize("decisions,count", [
+    (None, 0), ("two", 0), ({"title": "D"}, 0), ([], 0), (["x", 3, None, {"title": "D"}], 1),
+    ([{"files": "a.png", "metadata": "net", "title": None}], 1),
+    ([{"files": [None, "x", {}, {"sha256": 5}], "metadata": {"net": "VBUS"}}], 1),
+])
+def test_malformed_decisions_are_shown_without_an_error(decisions, count):      # SPEC-1004 AC8
+    doc = _decided(decisions).story(pictures=NO_PICTURES)
+    line = _decision_line(doc)
+    assert line["text"].startswith(f"implementer reported {count} decision")
+    assert line["tone"] == "" and len(line["decisions"]) == count
+    assert all(d["files"] == [] for d in line["decisions"])
+    out = [t for _i, t in _rows(doc, expand=True)]
+    assert not any("unreadable" in t or "picture (" in t for t in out)
+
+
+def test_an_older_about_list_is_the_metadata_about():                           # SPEC-1004 AC8
+    doc = _decided([{"title": "D", "about": ["U3", "U4"]}]).story(pictures=NO_PICTURES)
+    assert _decision_line(doc)["decisions"][0]["metadata"] == {"about": ["U3", "U4"]}
+    assert (3, "   about: U3, U4") in _rows(doc, expand=True)
+
+
+def test_a_finding_title_is_cleaned_as_its_record_is():
+    """SPEC-1004: the module's own copy (it may import only the standard library)."""
+    title = "a\tb\nc\x00d\x1b" + chr(0xD800) + "é" * 300
+    assert T.TITLE_MAX == ATT.TITLE_MAX
+    assert T._record_title(title) == ATT.clean_text(title, ATT.TITLE_MAX)
+    assert T._record_title(None) == ""
