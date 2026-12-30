@@ -2,9 +2,10 @@
 id: SPEC-0995
 title: Bring back the pictures of agent runs on a worker
 short_title: "Bring back pictures from worker runs"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 source_idea: IDEA-2454
 parent: none
