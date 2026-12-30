@@ -272,6 +272,7 @@ GUARDED = _paths("""
 # reads, hooks, `conductor-take`, and the children nw itself starts
 OPEN = _paths("""
     : agenda digest doctor hub next report review tasks topics
+    attachments: list
     campaign: artifacts flow history list log prompt records run runs show tail waits
     completion: bash fish zsh
     dashboard: snapshot status
