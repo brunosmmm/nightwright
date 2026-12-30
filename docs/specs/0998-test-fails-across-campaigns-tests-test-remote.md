@@ -2,7 +2,7 @@
 id: SPEC-0998
 title: "Close the recurring failure of the two-worker persona cap test as fixed by SPEC-0983"
 short_title: "Persona cap test flake: verify fix"
-status: accepted
+status: done
 owner: user
 created: 2026-12-30
 updated: 2026-12-30
@@ -80,9 +80,9 @@ Context, that is enough to close the idea.
 
 ## Acceptance criteria
 
-- [ ] `tests/test_remote_persona_limits.py::test_cap_of_two_across_two_workers_and_local_runs_two_at_once`,
+- [x] `tests/test_remote_persona_limits.py::test_cap_of_two_across_two_workers_and_local_runs_two_at_once`,
       unchanged, passes in 10 single runs in a row.
-- [ ] `tests/test_remote_persona_limits.py` and `tests/test_remote_gates.py` pass on the campaign's
+- [x] `tests/test_remote_persona_limits.py` and `tests/test_remote_gates.py` pass on the campaign's
       base.
 
 ## Test plan
@@ -101,6 +101,21 @@ Context, that is enough to close the idea.
 - **Module run:** `uv run pytest -q tests/test_remote_persona_limits.py tests/test_remote_gates.py`
 - **Regression guard:** nothing changes in code or tests; the project's gates pass.
 
+### Test record (2026-12-30)
+
+Run on this computer, on the campaign's base (it contains the fix commit `4329411a`), with no
+change to code or tests.
+
+- **Repeated run:** the named test, 10 single runs in a row: 10 times `1 passed` (9.5 s to 21.3 s),
+  no `FAILED` line.
+- **Module run:** `uv run pytest -q tests/test_remote_persona_limits.py tests/test_remote_gates.py`:
+  245 passed.
+- `AC1: tests/test_remote_persona_limits.py::test_cap_of_two_across_two_workers_and_local_runs_two_at_once`
+- `AC2: tests/test_remote_persona_limits.py` and `tests/test_remote_gates.py`, whole modules,
+  including `test_snapshot_waits_for_a_lock_that_is_released` and
+  `test_two_snapshots_of_one_worktree_take_turns`.
+- No new tests. The affected tests and the tier suites are left to the queue's gates.
+
 ## Clock Log
 
 Kept on IDEA-2468.
@@ -115,11 +130,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
