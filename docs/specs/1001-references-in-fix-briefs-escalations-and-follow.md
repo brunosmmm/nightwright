@@ -134,9 +134,12 @@ campaign, and a plan that joins an existing record, get nothing.
 ### Follow-up ideas (`agentic/followups.py`)
 
 `_file` calls `finding_pictures` once and passes `pictures.get(entry["key"])` to
-`checklist_line(spec_id, entry, pictures=None, campaign=None)`. With pictures the line ends with
-` (pictures: <short_refs> — nw attachments list --campaign <id>)`, the captions passed through
-`followups.clean`. The line's
+`checklist_line(spec_id, entry, pictures=None, campaign=None)`. With pictures,
+` (pictures: <short_refs> — nw attachments list --campaign <id>)` is inserted before the line's
+` (files: …)` part, or appended when the line has none, so that `(files: …)` still ends the line, as
+`suggest_cleanup.finding_paths` requires (the cleanup suggestions group follow-ups by these paths).
+Captions are passed through `followups.clean`, and in this line their `(` and `)` become `[` and
+`]`, so a caption cannot be read as a files part. The line's
 start, the finding keys, the group title, the cap and the `followup` event are unchanged. This
 covers the close and the out-of-scope filing, waived and `later` findings included. A line already
 listed is not rewritten. Folding old single ideas (`nw idea group-followups`) is unchanged.
@@ -175,7 +178,8 @@ the map layout test fail, the pairs go under `quiet` in `_map.yaml`; no box move
       before, and a failing lookup still creates the record.
 - [ ] A follow-up idea's line for a finding with pictures, from the close and from the out-of-scope
       filing, names them and the command; `summary_keys` reads the same keys, filing again adds no
-      line, and a finding without pictures has the line it has today.
+      line, `suggest_cleanup.finding_paths` reads the same paths from the line as without pictures,
+      and a finding without pictures has the line it has today.
 - [ ] The system map shows that Questions and Ideas and specs use Attachments, and
       `python3 tools/system_map.py` exits 0.
 
@@ -192,7 +196,9 @@ the map layout test fail, the pairs go under `quiet` in `_map.yaml`; no box move
     text as before, no answer path or metadata in the text;
   - escalations: `plan_escalate` for a parked, a deferred and a spec-review-parked campaign, the
     10-finding limit, no pictures, and a lookup that raises;
-  - follow-ups: `file_followups` and `file_out_of_scope` lines, a second filing, `summary_keys`.
+  - follow-ups: `file_followups` and `file_out_of_scope` lines, a second filing, `summary_keys`;
+    `suggest_cleanup.finding_paths` gives the same paths with and without pictures, for a line
+    with files, one without, and a caption that holds `(files: …` text.
 - `tests/test_attachments_e2e.py` (extend): in the fix loop, the implementer's second prompt names
   the stored file of the reviewer's picture. Its existing check that no answer key reaches the
   prompt stays, adjusted only for the stored names.
@@ -204,6 +210,7 @@ the map layout test fail, the pairs go under `quiet` in `_map.yaml`; no box move
 **Regression guard:** `tests/test_attachments.py`, `tests/test_agentic_personas.py`,
 `tests/test_agentic_escalations.py`, `tests/test_agentic_spec_review.py`,
 `tests/test_agentic_spec_review_loop.py`, `tests/test_agentic_review_triage.py`,
+`tests/test_queue_suggest_cleanup.py`, `tests/test_ideas_group_followups.py`,
 `tests/test_system_map.py` and
 `tests/test_dashboard_layout.py::test_the_repositorys_map_is_drawn_without_crossed_boxes_or_covered_labels`
 pass, and the project's gates pass.
