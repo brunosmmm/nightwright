@@ -1,10 +1,11 @@
 ---
 id: SPEC-0996
 title: The dashboard page test no longer fails when the clock's second turns over
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-30
+updated: 2026-12-30
 source_idea: IDEA-2466
 parent: none
 ---
