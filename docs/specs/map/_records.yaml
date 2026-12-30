@@ -33,7 +33,7 @@ records:
     fields: [what happened, "when, and by whom", a decision and its reason]
   - name: Test result
     where: in the item's folder
-    fields: [command, passed or failed, what it used]
+    fields: [command, passed or failed, what it used, pictures kept in the data folder]
   - name: Past conflicts
     where: data folder
     fields: [files each merged item changed, conflicts and repair time]

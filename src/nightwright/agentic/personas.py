@@ -254,7 +254,7 @@ SPEC_WRITER_INVARIANT = """\
 ## nw spec writer invariants (read before anything else)
 
 You are the spec writer of campaign {{campaign}} in its worktree. Edit only the spec file you are
-told to. Finish with the JSON verdict."""
+told to (new pictures under `.nw-attach/` aside). Finish with the JSON verdict."""
 
 _SEVERITIES = ["must_fix", "major", "minor", "nit"]
 
@@ -267,6 +267,7 @@ SPEC_WRITER_SCHEMA = {
         "title": {"type": "string"},
         "summary": {"type": "string"},
         "blockers": {"type": "array", "items": {"type": "string"}},
+        "decisions": ATT.DECISIONS_PROPERTY,                               # SPEC-1003
     },
 }
 
@@ -1268,9 +1269,10 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
         pi_provider, pi_id, pi_thinking = row["provider"], row["id"], row["thinking"]
     prompt = build_prompt(p, ctx) if invariant is None else build_prompt(p, ctx, invariant)
     system_append = render(p.invariant if invariant is None else invariant, ctx)
-    if ATT.takes_pictures(p.schema):    # SPEC-0993: with the generated block, so overrides get it
-        prompt = prompt.rstrip("\n") + "\n\n" + ATT.PROMPT + "\n"
-        system_append += "\n\n" + ATT.PROMPT
+    pictures = ATT.prompt_for(p.schema)
+    if pictures:                        # SPEC-0993: with the generated block, so overrides get it
+        prompt = prompt.rstrip("\n") + "\n\n" + pictures + "\n"
+        system_append += "\n\n" + pictures
     json_schema = p.schema
     if pk is not None:                                      # SPEC-0554: the packet note + schema
         prompt = prompt.rstrip("\n") + "\n\n" + _PK.note(ctx) + "\n"

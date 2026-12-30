@@ -9,6 +9,11 @@ bytes to the run folder, and `record` checks them again there. Only those held b
 A person or agent may also attach files to a question or an idea (SPEC-1002, `--attach`): those
 records have the owner `attached`, and a refused file there fails the command.
 
+A gate writes pictures into the folder `NW_GATE_PICTURES` names (SPEC-1003):
+`gates/pictures/<log stem>/`. `read_gate_pictures` takes them, on a worker and on this machine, and
+`record_gate` keeps a campaign's with the owner `gate`. These are the only files removed from
+outside the store besides a worker's held bytes.
+
 Agent output is untrusted: files are opened without following symlinks, and no problem with an
 attachment raises out of `record` or `link`; it becomes a note."""
 from __future__ import annotations
@@ -24,6 +29,9 @@ import stat
 import tempfile
 import unicodedata
 from pathlib import Path
+
+from ..spec_links import link_value
+from ..specmeta import split_frontmatter
 
 RECORD_SCHEMA = "nw.attachment.record.v2"
 FOLDER = ".nw-attach"
@@ -50,6 +58,10 @@ NOT_BROUGHT_BACK = "the pictures were not brought back from the worker"
 OLD_WORKER = f"{NOT_BROUGHT_BACK} because it runs an older version"
 NOT_HELD = "the pictures sent by the worker could not be held"
 MAX_SENT_BYTES = MAX_CAMPAIGN_BYTES        # of distinct files, one run's `done` frame
+GATE_PICTURES_ENV = "NW_GATE_PICTURES"      # SPEC-1003: the folder a gate writes pictures to
+GATE_PICTURES = "pictures"                  # under `gates/`
+MAX_PER_GATE = 12                           # distinct files of one gate in one run
+MAX_GATE_BYTES = 20 * 1024 * 1024           # of a campaign's gate pictures, apart from agents'
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _B64_MAX = (MAX_FILE_BYTES + 2) // 3 * 4
 _NOTES_MAX = 100
@@ -70,7 +82,8 @@ DECISIONS_PROPERTY = {"type": "array", "items": {"type": "object", "properties":
 PROMPT = f"""\
 Pictures (optional): a finding may carry `attachments` (`path`, `caption`, `role` = `evidence`,
 `before` or `proposed`) and `metadata` (flat key-value data on what it concerns: each key holds a
-list of plain strings, as in `{{"net": ["VBUS"]}}`); an implementer may list `decisions` (`title`,
+list of plain strings, as in `{{"net": ["VBUS"]}}`); an implementer or spec writer may list \
+`decisions` (`title`,
 `reason`, `attachments`, `metadata`). Leave the keys out when you have nothing to show. Only PNG
 and JPEG files inside the worktree are taken, without symlinks. Limits:
 {MAX_FILE_BYTES // (1024 * 1024)} MiB a file, {MAX_PER_OWNER} files per finding or decision, \
@@ -80,6 +93,13 @@ decisions; `caption` {CAPTION_MAX}, `title` {TITLE_MAX} and `reason` {REASON_MAX
 {META_VALUE_LEN} characters per key, and what is over these is dropped. New pictures go under
 `{FOLDER}/`, and only when `{FOLDER}/.gitignore` is there (otherwise make none). Paths are
 relative to the worktree root."""
+
+LAYOUT_PROMPT = """\
+Planned layout: before a layout changes (something on a page, screen, drawing or board moves, is
+resized, removed or rearranged, or an area is added), list a decision with a picture of the planned
+layout (`role` `proposed`) and, if you can make it, one of the layout as it is (`before`); an
+implementer makes them before editing the layout. Use the tools at hand, leave it out if you cannot
+draw it, and do not wait for approval."""
 
 
 def _declared(schema) -> tuple:
@@ -91,6 +111,15 @@ def _declared(schema) -> tuple:
 
 def takes_pictures(schema) -> bool:
     return any(_declared(schema))
+
+
+def prompt_for(schema) -> str:
+    """The pictures paragraph of a persona with this `schema`; "" when it takes none. Who may
+    list `decisions` is also asked for a picture of a planned layout (SPEC-1003)."""
+    findings, decisions = _declared(schema)
+    if not (findings or decisions):
+        return ""
+    return PROMPT + ("\n" + LAYOUT_PROMPT if decisions else "")
 
 
 # ---- the sanitizer ----------------------------------------------------------------------------
@@ -478,7 +507,8 @@ def records(cfg) -> list:
 def grouped(recs) -> dict | None:
     """The `{"findings": [...], "decisions": [...]}` of records given oldest first, or None without
     an entry. Findings are joined by `key`, decisions by title and reason. With `attached` records
-    (SPEC-1002) there is also an `attached` list, one entry per `source`."""
+    (SPEC-1002) or `gate` records (SPEC-1003) there is also an `attached` list, one entry per
+    `source`."""
     findings, decisions, attached = {}, {}, {}
     for rec in recs:
         if rec["owner"] == "finding":
@@ -486,7 +516,7 @@ def grouped(recs) -> dict | None:
                                                          "severity": "", "metadata": {},
                                                          "files": []})
             entry.update(title=rec.get("title") or "", severity=rec.get("severity") or "")
-        elif rec["owner"] == "attached":
+        elif rec["owner"] in ("attached", "gate"):      # SPEC-1003: a gate's are listed there too
             entry = attached.setdefault(rec.get("source"), {"source": rec.get("source"),
                                                             "title": "", "metadata": {},
                                                             "files": []})
@@ -678,6 +708,274 @@ def store_attached(cfg, *, project, files, source, title, campaign=None, idea=No
                            "index": 0, "title": clean_text(str(title or ""), TITLE_MAX),
                            "metadata": {}, "files": new})
     return stored
+
+
+# ---- pictures from gates (SPEC-1003) ----------------------------------------------------------
+
+def gate_folder(stem: str):
+    """The pattern of the folders of one gate in one run: the `failed_first` prelude, the first
+    attempt and its retries."""
+    return re.compile(rf"{re.escape(stem)}(\.ff|\.r[0-9]+)?\Z")
+
+
+def gate_folders(gates_dir, stem: str) -> list:
+    """The existing folders of a gate, in the order they are read: `<stem>.ff`, `<stem>`, then
+    `<stem>.r<n>`."""
+    pattern = gate_folder(stem)
+    try:
+        names = os.listdir(Path(gates_dir) / GATE_PICTURES)
+    except OSError:
+        return []
+
+    def order(name):
+        suffix = pattern.match(name).group(1)
+        if suffix in (None, ".ff"):
+            return (1 if suffix is None else 0, 0)
+        return (2, int(suffix[2:]))
+
+    return [Path(gates_dir) / GATE_PICTURES / n
+            for n in sorted(filter(pattern.match, names), key=order)]
+
+
+def _remove(path: Path) -> None:
+    """Remove a file, symlink or tree. Raises OSError."""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def make_gate_folder(log_path: Path) -> Path | None:
+    """The empty folder of the gate that logs to `log_path`, what was there removed; None when it
+    cannot be cleared or made."""
+    folder = Path(os.path.abspath(log_path.parent / GATE_PICTURES / log_path.stem))
+    try:
+        _remove(folder)
+        for attempt in (1, 2, 3):       # a gate beside this one may remove the empty parent
+            try:
+                folder.mkdir(parents=True)
+                return folder
+            except FileNotFoundError:
+                if attempt == 3:
+                    raise
+    except OSError:
+        return None
+
+
+def drop_empty_gate_folder(folder: Path) -> None:
+    try:
+        folder.rmdir()
+        folder.parent.rmdir()
+    except OSError:
+        pass                            # not empty
+
+
+def drop_gate_pictures(gates_dir, stem: str) -> None:
+    """Remove every picture folder of a gate and its `.refused` file. Never raises."""
+    parent = Path(gates_dir) / GATE_PICTURES
+    for path in [*gate_folders(gates_dir, stem), parent / f"{stem}.refused"]:
+        try:
+            _remove(path)
+        except OSError:
+            pass
+    try:
+        parent.rmdir()
+    except OSError:
+        pass
+
+
+def drop_run_pictures(gates_dir, seq: int) -> None:
+    """Remove the picture entries of gate run `seq`: those of a failed remote run. Never raises."""
+    for path in (Path(gates_dir) / GATE_PICTURES).glob(f"{seq:03d}-*"):
+        try:
+            _remove(path)
+        except OSError:
+            pass
+
+
+def picture_name(name: str, ext: str) -> str:
+    return clean_text(name, _NAME_MAX) or "picture" + ext
+
+
+def read_gate_pictures(gates_dir, stem: str) -> tuple:
+    """`(files, notes)` of the pictures of one gate in one run: at most `MAX_PER_GATE` distinct
+    files, each `{folder, name, data, type, ext, sha256}`, and one note per refused entry. Never
+    raises."""
+    files, notes, seen = [], [], set()
+    pictures = Path(gates_dir) / GATE_PICTURES
+    for folder in gate_folders(gates_dir, stem):
+        try:
+            if folder.is_symlink():
+                raise OSError("is a symlink")
+            names = sorted(os.listdir(folder))
+        except OSError as e:
+            notes.append(f"{folder.name}: cannot be read: {e.strerror or e}")
+            continue
+        used = set()
+        for raw in names:
+            shown = clean_text(raw, _NAME_MAX)
+            try:
+                data, mime, ext = read_picture(pictures, f"{folder.name}/{raw}")
+                sha = hashlib.sha256(data).hexdigest()
+                if sha in seen:
+                    continue
+                if len(seen) >= MAX_PER_GATE:
+                    raise Refused(f"over {MAX_PER_GATE} files per gate")
+            except Refused as e:
+                notes.append(f"{shown}: {e}")
+                continue
+            seen.add(sha)
+            name = picture_name(raw, ext)
+            if name in used:                # two names that clean to one
+                name = f"{len(used)}-{name}"[:_NAME_MAX]
+            used.add(name)
+            files.append({"folder": folder.name, "name": name, "data": data, "type": mime,
+                          "ext": ext, "sha256": sha})
+    return files, notes[:_NOTES_MAX]
+
+
+def hold_gate_pictures(gates_dir, stem: str, pictures, notes) -> None:
+    """Write what a worker's `gate` frame sent of its pictures under `gates/pictures/`, every entry
+    checked again, the refusals to `<stem>.refused`. The values are untrusted and nothing raises."""
+    parent = Path(gates_dir) / GATE_PICTURES
+    pattern = gate_folder(stem)
+    refused, seen = [], set()
+    if isinstance(notes, list) and all(isinstance(n, str) for n in notes):
+        refused += notes[:_NOTES_MAX]
+    elif notes is not None:
+        refused.append("the worker's refusals are not a list of strings")
+    if not isinstance(pictures, list):
+        if pictures is not None:
+            refused.append("the worker's pictures are not a list")
+        pictures = []
+    for i, entry in enumerate(pictures[:_NOTES_MAX]):     # a worker sends at most MAX_PER_GATE
+        folder, name, data = (entry.get(k) for k in ("folder", "name", "data")) \
+            if isinstance(entry, dict) else (None, None, None)
+        if not all(isinstance(v, str) for v in (folder, name, data)):
+            refused.append(f"worker picture {i}: not an entry with `folder`, `name` and `data`")
+            continue
+        shown = clean_text(name, _NAME_MAX)
+        try:
+            if not pattern.match(folder):
+                raise Refused("names another folder")
+            if name in ("", ".", "..") or "/" in name or "\0" in name or len(name) > _NAME_MAX:
+                raise Refused("not a plain file name")
+            if len(data) > (MAX_FILE_BYTES + 3) // 3 * 4:
+                raise Refused(f"over {MAX_FILE_BYTES // (1024 * 1024)} MiB")
+            raw = base64.b64decode(data, validate=True)
+            if len(raw) > MAX_FILE_BYTES:
+                raise Refused(f"over {MAX_FILE_BYTES // (1024 * 1024)} MiB")
+            if _signature(raw) is None:
+                raise Refused("not a PNG or JPEG file")
+            sha = hashlib.sha256(raw).hexdigest()
+            if sha not in seen and len(seen) >= MAX_PER_GATE:
+                raise Refused(f"over {MAX_PER_GATE} files per gate")
+            (parent / folder).mkdir(parents=True, exist_ok=True)
+            _write_file(parent / folder / name, raw)
+            seen.add(sha)
+        except (OSError, ValueError) as e:      # `Refused` and `binascii.Error` are ValueErrors
+            refused.append(f"{shown}: {getattr(e, 'strerror', None) or e}")
+    if not refused:
+        return
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+        (parent / f"{stem}.refused").write_text(
+            "".join(clean_text(n, _NOTE_MAX) + "\n" for n in refused[:_NOTES_MAX]),
+            encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+def _refused_lines(gates_dir, stem: str) -> list:
+    try:
+        text = (Path(gates_dir) / GATE_PICTURES / f"{stem}.refused").read_text(
+            encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return text.splitlines()[:_NOTES_MAX]
+
+
+def record_gate(cfg, state: dict, name: str, seq: int, gates_dir, *, head=None) -> str | None:
+    """Keep the pictures gate `name` wrote in run `seq`, with one `gate` record, then remove its
+    folders; they are kept when storing fails. Returns the run's info note text, None without a
+    problem. Never raises."""
+    stem = f"{seq:03d}-{name}"
+    if not gate_folders(gates_dir, stem) \
+            and not (Path(gates_dir) / GATE_PICTURES / f"{stem}.refused").is_file():
+        return None
+    notes, failed = [], False
+    try:
+        files, found = read_gate_pictures(gates_dir, stem)
+        notes += _refused_lines(gates_dir, stem) + found
+        if files:
+            failed = _store_gate(cfg, state, name, seq, files, notes, head)
+    except Exception as e:                  # noqa: BLE001 — a picture never changes a gate's result
+        notes.append(f"attachments not recorded: {type(e).__name__}: {e}")
+        failed = True
+    if failed:                              # first, so the note's cut never loses it
+        notes.insert(0, "the gate's pictures are kept in "
+                        f"{Path(gates_dir) / GATE_PICTURES} ({stem})")
+    else:
+        drop_gate_pictures(gates_dir, stem)
+    return clean_text(f"gate {name}: " + "; ".join(notes), _NOTE_MAX) if notes else None
+
+
+def _store_gate(cfg, state, name, seq, files, notes, head) -> bool:
+    """True when storing failed."""
+    from . import store
+    cid = state["id"]
+    source = f"{cid}/gate-{seq:03d}-{name}"
+    pdir = project_dir(cfg, state.get("project"))
+    pdir.mkdir(parents=True, exist_ok=True)
+    worktree = (state.get("repo") or {}).get("worktree")
+    failed = False
+    with store.attachments_lock(pdir):
+        mine = [r for r in read_index(pdir)
+                if r.get("campaign") == cid and r.get("owner") == "gate"]
+        have = {f["sha256"] for r in mine if r.get("source") == source for f in r.get("files") or []}
+        campaign_files = {f["sha256"]: f["bytes"] for r in mine for f in r.get("files") or []}
+        new = []
+        for f in files:
+            sha, data = f["sha256"], f["data"]
+            if sha in have:
+                continue
+            if sha not in campaign_files and \
+                    sum(campaign_files.values()) + len(data) > MAX_GATE_BYTES:
+                notes.append(f"{f['name']}: over {MAX_GATE_BYTES // (1024 * 1024)} MiB of gate "
+                             "pictures per campaign")
+                continue
+            try:
+                _write_file(pdir / (sha + f["ext"]), data)
+            except OSError as e:
+                notes.append(f"{f['name']}: could not be stored: {e.strerror or e}")
+                failed = True
+                continue
+            campaign_files[sha] = len(data)
+            new.append({"sha256": sha, "type": f["type"], "bytes": len(data),
+                        "caption": f["name"], "role": "evidence", "name": f["name"]})
+        if new:
+            _append(pdir, {"schema": RECORD_SCHEMA, "ts": store.now_iso(),
+                           "project": state.get("project"), "campaign": cid,
+                           "idea": attachment_idea(state, worktree), "spec": state.get("spec_id"),
+                           "run_id": f"gate-{seq:03d}", "persona": None, "head": head,
+                           "owner": "gate", "source": source, "index": 0,
+                           "title": clean_text(f"gate {name}, run {seq}", TITLE_MAX),
+                           "metadata": {}, "files": new})
+    return failed
+
+
+def attachment_idea(state: dict, worktree) -> str | None:
+    """The idea a record is indexed by: the campaign's, else its spec's `source_idea`."""
+    idea = (state.get("idea") or {}).get("id")
+    if idea:
+        return idea
+    try:
+        path = Path(worktree) / (state.get("spec") or {})["rel_path"]
+        fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+        value = link_value(fm or {}, "source_idea")
+    except Exception:           # noqa: BLE001 — an unreadable spec never fails the run
+        return None
+    return None if value == "null" else value       # a quoted "null"
 
 
 # ---- a run on a worker (SPEC-0995) ------------------------------------------------------------
@@ -922,7 +1220,8 @@ def _store(cfg, state, persona, run_id, owners, decisions, notes, *, held, head,
         done = {(r.get("run_id"), r.get("owner"), r.get("index")): r for r in rows
                 if r.get("campaign") == cid and r.get("owner")}
         campaign_files = {f["sha256"]: f["bytes"] for r in rows          # SPEC-1002: not
-                          if r.get("campaign") == cid and r.get("owner") != "attached"   # these
+                          if r.get("campaign") == cid
+                          and r.get("owner") not in ("attached", "gate")    # SPEC-1003: nor gates'
                           for f in r.get("files") or []}
         in_run = decision_n = 0
         failed, unfetched = False, None

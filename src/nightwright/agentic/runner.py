@@ -228,8 +228,8 @@ def _fits(answer, schema) -> bool:
 
 
 def _setup_attach_folder(req: "RunRequest") -> None:
-    """SPEC-0993: before an implementer run, on the machine that runs it, the self-ignoring folder
-    new pictures go to. A refusal is left in the run folder and recorded with the run."""
+    """SPEC-0993: before an implementer or spec writer (SPEC-1003) run, on the machine that runs it,
+    the self-ignoring folder new pictures go to. A refusal is left in the run folder and recorded with the run."""
     if "decisions" not in ((req.json_schema or {}).get("properties") or {}) \
             or not (Path(req.cwd) / ".git").exists():
         return

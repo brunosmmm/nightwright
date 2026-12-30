@@ -2731,19 +2731,6 @@ def _record_run(state: dict, persona: str, run_id: str, result, budget: float, *
     return events
 
 
-def _attachment_idea(state: dict, worktree) -> str | None:
-    """The idea a record is indexed by: the campaign's, else its spec's `source_idea`."""
-    if _idea_id_of(state):
-        return _idea_id_of(state)
-    try:
-        path = Path(worktree) / (state.get("spec") or {})["rel_path"]
-        fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
-        value = link_value(fm or {}, "source_idea")
-    except Exception:           # noqa: BLE001 — an unreadable spec never fails the run
-        return None
-    return None if value == "null" else value       # a quoted "null"
-
-
 def _record_attachments(cfg, state: dict, persona: str, run_id: str, result) -> list:
     """SPEC-0993: keep the run's pictures; the `agent_decisions` event and the one info note.
     Decisions are never findings, so triage, fix loops and parking do not see them."""
@@ -2756,7 +2743,7 @@ def _record_attachments(cfg, state: dict, persona: str, run_id: str, result) -> 
         pass
     decisions, note = ATT.record(
         cfg, state, persona, run_id, result.verdict, worker=getattr(result, "worker", None),
-        head=head, idea=_attachment_idea(state, worktree), run_dir=run_dir)
+        head=head, idea=ATT.attachment_idea(state, worktree), run_dir=run_dir)
     events = []
     if decisions:
         events.append(("agent_decisions", {"persona": persona, "run_id": run_id,

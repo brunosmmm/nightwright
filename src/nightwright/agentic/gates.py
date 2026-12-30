@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import logging
 import os
 import re
 import shlex
@@ -23,6 +24,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from .. import render
+from . import attachments as ATT
 from . import resource_meter as RSM
 from . import gate_results
 from . import gate_selection as SEL
@@ -33,6 +35,8 @@ from . import project as P
 from . import remote_jobs as RJ
 from . import runproc
 from .project import expand_cmd
+
+_log = logging.getLogger(__name__)
 
 TAIL_LINES = 60
 # SPEC-0346: false means `run_gate` starts the child from the env dict it was given, not from
@@ -583,7 +587,9 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     (SPEC-0982); command, cwd, exit, timing and errors go to the JSON sidecar.
     `cmd_override` (SPEC-0289, a targeted rerun) replaces the expanded `cmd`; `attempt` marks
     a retry's sidecar. Setting `cut` (SPEC-0633) kills this gate's process group alone, and the
-    result is `interrupted`; a gate not yet started does not start."""
+    result is `interrupted`; a gate not yet started does not start.
+    SPEC-1003: the gate finds an empty folder for its pictures in `NW_GATE_PICTURES`, named after
+    the log; one it leaves empty is removed."""
     cmd = cmd_override if cmd_override is not None else expand_cmd(gate["cmd"], **placeholders)
     cwd = Path(worktree) / gate.get("cwd", ".")
     timeout_s = int(gate.get("timeout_s", 1200))
@@ -604,6 +610,10 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     # SPEC-0685: an inherited NW_GREEN_BASE is another run's: only `env` may narrow this gate
     child_env = {**{k: v for k, v in base.items() if k != SEL.ENV}, **env,
                  "NW_GATE_REPORT": str(report_path)}
+    child_env.pop(ATT.GATE_PICTURES_ENV, None)          # SPEC-1003: never an inherited one
+    pictures = ATT.make_gate_folder(log_path)
+    if pictures is not None:
+        child_env[ATT.GATE_PICTURES_ENV] = str(pictures)
     from . import gate_cgroup as GC             # SPEC-0514
     # SPEC-0714: beside other gates the job's cgroup counts them too: `wait4` only
     meter = GC.Meter(None) if gate.get(SHARED_KEY) else GC.Meter.for_job()
@@ -667,6 +677,8 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
             elif stopping and not timed_out and exit_code != 0:
                 interrupted = True
                 error = "interrupted: the runner is stopping; process group killed"
+    if pictures is not None:
+        ATT.drop_empty_gate_folder(pictures)
     duration = round(time.monotonic() - started, 3)
     scoped = scope_meter.finish(duration) if scope_meter else None
     ok = proc is not None and exit_code == 0 and not timed_out and not cut_hit
@@ -870,6 +882,7 @@ def run_gate_with_retries(gate: dict, worktree, env: dict, log_path, placeholder
     passes a `stop` that is also set by it.
     """
     log_path = Path(log_path)
+    ATT.drop_gate_pictures(log_path.parent, log_path.stem)  # SPEC-1003: no earlier run's are read
     ids = _previous_ids(gate, previous, expand_cmd(gate["cmd"], **placeholders))
     if not ids or _stop_requested(stop):
         return _run_ladder(gate, worktree, env, log_path, placeholders, log_rel=log_rel,
@@ -1069,16 +1082,38 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int, tier: str
     from. No other tier is ever offered a base. An adopted job keeps the offer it was submitted
     with, from its record."""
     if tier != "loop":
-        return _run_all(project_cfg, campaign_state, cfg, seq=seq, tier=tier, adopt=adopt, **kw)
+        run = _run_all(project_cfg, campaign_state, cfg, seq=seq, tier=tier, adopt=adopt, **kw)
+        _keep_pictures(cfg, campaign_state, run)
+        return run
     offered = SEL.offer(project_cfg, campaign_state,
                         (campaign_state.get("repo") or {}).get("worktree"))
     run = _run_all(project_cfg, {**campaign_state, SEL.KEY: offered}, cfg, seq=seq, tier=tier,
                    adopt=adopt, **kw)
+    _keep_pictures(cfg, campaign_state, run)
     if run.yielded or not run.results:
         return run
     if adopt is not None and run.job_id == adopt.get("job_id"):
         offered = adopt.get("selection")
     return replace(run, selection=SEL.record(run.results, offered))
+
+
+def _keep_pictures(cfg, campaign_state: dict, run: GateRun) -> None:
+    """SPEC-1003: store the pictures a campaign's gates wrote. A gate job's stay in its folder.
+    Never raises, and never changes the run."""
+    cid = campaign_state["id"]
+    if run.interrupted or run.yielded or str(cid).startswith("GATEJOB-"):
+        return
+    for r in run.results:
+        try:
+            note = ATT.record_gate(cfg, campaign_state, r.name, run.seq,
+                                   store.gates_dir(cfg, cid), head=run.head)
+            if note:
+                store.append_event(cfg, cid, "finding",
+                                   {"persona": "gates", "severity": "info", "gate": r.name,
+                                    "title": ATT.NOTE_TITLE, "detail": note, "files": []},
+                                   by="gates")
+        except Exception:                       # noqa: BLE001 — a picture never fails a gate run
+            _log.warning("%s: pictures of gate %s not recorded", cid, r.name, exc_info=True)
 
 
 def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
@@ -1146,6 +1181,7 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
             if lost is not None:                # SPEC-0342: the crash left no next attempt
                 for p in store.gates_dir(cfg, cid).glob(f"{seq:03d}-*"):
                     p.unlink(missing_ok=True)
+                ATT.drop_run_pictures(store.gates_dir(cfg, cid), seq)
                 return _retry(lost, 0.0, head=head, tree=tree, **retry)
             out, held_s = RG.adopt(adopt, project_cfg, campaign_state, cfg, seq, stop, announce)
             waited = round(held_s + out.worker_wait_s, 1)

@@ -10,9 +10,11 @@ import os
 import signal
 import subprocess
 import sys
+from pathlib import Path
 
 import click
 
+from . import attachments as ATT
 from . import cli_constants as K
 from . import gate_agent_tests as AT
 from .. import completion as C
@@ -80,6 +82,11 @@ def _report(cfg, rec: dict, as_json: bool, reused: bool = False) -> int:
     if out["error"] and st not in ("passed", "failed"):
         console.print(out["error"], highlight=False)
     console.print(f"logs: {out['log_dir']}", highlight=False)
+    pictures = Path(out["log_dir"]) / ATT.GATE_PICTURES      # SPEC-1003
+    for p in sorted(pictures.iterdir()) if pictures.is_dir() else []:
+        kind = "pictures" if p.is_dir() else "pictures refused" if p.suffix == ".refused" else ""
+        if kind:
+            console.print(f"{kind}: {p}", highlight=False, markup=False, soft_wrap=True)
     return out["exit"] if out["exit"] is not None else 0
 
 

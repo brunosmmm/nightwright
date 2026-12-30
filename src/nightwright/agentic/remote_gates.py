@@ -28,6 +28,7 @@ import zlib
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
+from . import attachments as ATT
 from . import gate_selection as SEL
 from . import gate_slots
 from . import gates as G
@@ -815,6 +816,9 @@ def _take_gate(frame: dict, gates_dir: Path, seq: int, names: set,
         raw = _inflate(name, data)
         if write:
             (gates_dir / name).write_bytes(raw)
+    if write:                                   # SPEC-1003: never a RemoteFailure
+        ATT.drop_gate_pictures(gates_dir, stem)
+        ATT.hold_gate_pictures(gates_dir, stem, frame.get("pictures"), frame.get("picture_notes"))
     log = gates_dir / f"{stem}.log"
     try:
         r = G.GateResult(**{k: result[k] for k in _GATE_FIELDS if k in result})
@@ -877,6 +881,7 @@ def _record_rejection(cfg, cid, name: str, f: RemoteFailure) -> None:
 def _record_failure(cfg, cid, name: str, job_id: str, seq: int, f: RemoteFailure) -> None:
     for p in store.gates_dir(cfg, cid).glob(f"{seq:03d}-*"):
         p.unlink(missing_ok=True)
+    ATT.drop_run_pictures(store.gates_dir(cfg, cid), seq)   # SPEC-1003: nor the worker's pictures
     store.append_event(cfg, cid, "worker_failed",
                        {"worker": name, "stage": f.stage, "error": f.error[-2000:],
                         "job_id": job_id, "cooldown": f.cooldown,
@@ -1536,6 +1541,7 @@ class _Job:
             if n > self.cursor:
                 for p in self.gates_dir.glob(f"{self.seq:03d}-*"):
                     p.unlink(missing_ok=True)
+                ATT.drop_run_pictures(self.gates_dir, self.seq)
         elif kind == "gate":
             self.results.append(_take_gate(frame, self.gates_dir, self.seq, self.names,
                                            write=n > self.cursor))
@@ -1811,6 +1817,7 @@ def _give_up(cfg, cid, worker: dict | None, rec: dict, seq: int, reason: str, *,
         _cancel(worker, job_id)
     for p in store.gates_dir(cfg, cid).glob(f"{seq:03d}-*"):
         p.unlink(missing_ok=True)
+    ATT.drop_run_pictures(store.gates_dir(cfg, cid), seq)
     if reason in _BLAME:
         set_cooldown(cfg, rec["worker"])
     if count:

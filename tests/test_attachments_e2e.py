@@ -14,6 +14,7 @@ from nightwright.agentic import store as S
 from test_agentic_e2e import (_git, added, impl_done, make_cfg, make_repo, review, run_cli, script)
 from test_agentic_queue import _apply, _rr, opened  # noqa: F401 - `opened` is a fixture
 from test_agentic_spec_review_loop import begin, finding, reviewed, wtree
+from test_agentic_spec_writer import spec_written, start
 
 pytestmark = pytest.mark.integration
 
@@ -173,3 +174,29 @@ def test_a_recovered_run_of_an_unregistered_persona_keeps_its_picture(opened):  
     assert (pdir / f"{rec['files'][0]['sha256']}.png").read_bytes().endswith(b"kept")
     (ev,) = S.read_ledger(cfg, cid, types=["agent_decisions"])
     assert ev["decisions"][0]["files"][0]["sha256"] == rec["files"][0]["sha256"]
+
+
+@pytest.mark.parametrize("rejected", [False, True])
+def test_a_spec_writers_planned_layout_picture_is_kept_and_not_committed(tmp_path, monkeypatch,
+                                                                         rejected):
+    """SPEC-1003: also when the write is rejected; the folder is there before the run."""
+    decision = {"title": "Planned page", "reason": "the list moves up",
+                "attachments": [{"path": ".nw-attach/r1.png", "role": "proposed"}]}
+    extra = {"stray.txt": "not the spec\n"} if rejected else None     # fails the changed-files check
+    cfg, _repo, _iid, cid = start(tmp_path, monkeypatch, lambda i: [
+        {**spec_written(2, i, extra_files=extra, verdict={"decisions": [decision]}),
+         "shell": ["test -f .nw-attach/.gitignore && " + SHOT]}])
+    Q.tick(cfg)
+    st = S.read_state(cfg, cid)
+    writes = S.read_ledger(cfg, cid, types=["agent_decisions"])
+    assert [d["title"] for d in writes[0]["decisions"]] == ["Planned page"]
+    pdir = ATT.project_dir(cfg, st.get("project"))
+    (rec,) = [r for r in ATT.read_index(pdir) if r.get("owner")]
+    assert (rec["persona"], rec["owner"]) == ("spec_writer", "decision")
+    (file,) = rec["files"]
+    assert file["role"] == "proposed"
+    assert (pdir / f"{file['sha256']}.png").read_bytes() == b"\x89PNG\r\n\x1a\ndata"
+    committed = _git(wtree(cfg, cid), "log", "--name-only", "--format=")
+    assert ".nw-attach" not in committed
+    assert (st["state"] == "SPEC_REVIEW") is not rejected, st
+    assert ("add-a-thing.md" in committed) is not rejected

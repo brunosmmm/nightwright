@@ -149,6 +149,15 @@ commands see `NW_CAMPAIGN`, `NW_SPEC_ID`, `NW_WORKTREE`, `NW_BASE`, `NW_DATA_DIR
 `NW_CONFIG_DIR` (loop gates also `NW_GREEN_BASE` after a green round, see
 [Close-tier reuse](close-reuse-and-sentinel.md)), and may use `{spec_id}`, `{campaign}`, `{worktree}`, `{base}` placeholders.
 
+A gate can hand nw pictures, for example a render or a screenshot. It finds an empty folder in
+`NW_GATE_PICTURES` and writes PNG or JPEG files directly into it (no subfolders or symlinks, 2 MiB a
+file, 12 per gate in a run). When the variable is unset (an older worker, or the folder could not be
+made), it makes none. What it writes comes back from a worker with the gate's result. A campaign's
+loop and close gates have their pictures kept with the campaign (20 MiB per campaign, apart from
+agents' pictures), the file name as caption, and shown with its other pictures; `nw attachments list`
+returns them. A `nw gate run` job keeps them in its own folder and prints where. A refused file makes
+one info note and never changes the gate's result.
+
 `nw queue gates CAMPAIGN` runs the gates on a campaign's worktree right now — for example
 on a parked item — and logs a `gate` event. It never changes the campaign's state or its
 `last_gate`, so a debug run cannot steer the queue. `--json` emits `nw.campaign.gate.v1`.

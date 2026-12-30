@@ -31,6 +31,7 @@ from contextlib import closing, contextmanager, redirect_stdout
 from dataclasses import asdict
 from pathlib import Path
 
+from . import attachments as ATT
 from . import gate_slots
 from . import gate_selection as SEL
 from . import gates as G
@@ -891,6 +892,19 @@ def gate_files(out: Path, stem: str) -> dict[str, str]:
     return files
 
 
+def gate_pictures(out: Path, stem: str) -> dict:
+    """SPEC-1003: the `pictures` and `picture_notes` keys of one gate's frame, each only when it
+    holds something."""
+    files, notes = ATT.read_gate_pictures(out, stem)
+    keys = {}
+    if files:
+        keys["pictures"] = [{"folder": f["folder"], "name": f["name"],
+                             "data": base64.b64encode(f["data"]).decode("ascii")} for f in files]
+    if notes:
+        keys["picture_notes"] = notes
+    return keys
+
+
 # ---- gate-job --------------------------------------------------------------------------------
 
 def _float_env(name: str, default: float) -> float:
@@ -1325,7 +1339,8 @@ def _run_gates(cfg, h: dict, job: Path, frames: _Frames, cancel: threading.Event
                             results.append(r)
                             frames.stage = "frame"
                             frames.emit("gate", result=asdict(r),
-                                        files=gate_files(out, f"{seq:03d}-{r.name}"))
+                                        files=gate_files(out, f"{seq:03d}-{r.name}"),
+                                        **gate_pictures(out, f"{seq:03d}-{r.name}"))
                 if guard.aborted:
                     frames.stage = "disk"
                     raise DiskAbort(errno.ENOSPC, guard.aborted)

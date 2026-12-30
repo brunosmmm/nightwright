@@ -5,6 +5,7 @@ uses:
   Remote git: fetches through
   Resource meter: measures with
   System timeline: records samples with
+  Attachments: saves gate pictures
 owns:
   - src/nightwright/agentic/gates.py
   - src/nightwright/agentic/gate_*.py

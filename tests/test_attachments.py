@@ -368,11 +368,14 @@ def test_setup_note_reaches_the_record(env):
     assert not (env.tmp / ".gitignore").exists()
 
 
-def test_setup_is_for_implementer_runs_only(env):
+def test_setup_is_for_runs_that_list_decisions(env):
     (env.wt / ".git").mkdir()
     R._setup_attach_folder(SimpleNamespace(json_schema=PS.TEST_REVIEWER_SCHEMA, cwd=env.wt,
                                            run_dir=env.tmp))
     assert not (env.wt / ".nw-attach").exists()
+    R._setup_attach_folder(SimpleNamespace(json_schema=PS.SPEC_WRITER_SCHEMA, cwd=env.wt,
+                                           run_dir=env.tmp))
+    assert (env.wt / ".nw-attach" / ".gitignore").read_text() == "*\n"
 
 
 # ---- store, records, events -------------------------------------------------------------------
@@ -532,8 +535,8 @@ def test_the_record_is_indexed_by_the_specs_source_idea(env):
 def test_the_specs_source_idea_values(env, front, want):
     if front is not None:
         (env.wt / "s.md").write_text(f"---\n{front}\n---\nbody\n")
-    assert Q._attachment_idea({"spec": {"rel_path": "s.md"}}, env.wt) == want
-    assert Q._attachment_idea({}, env.wt) is None            # a campaign without a spec
+    assert ATT.attachment_idea({"spec": {"rel_path": "s.md"}}, env.wt) == want
+    assert ATT.attachment_idea({}, env.wt) is None            # a campaign without a spec
 
 
 def test_any_other_error_is_a_note_and_links_never_raise(env, monkeypatch):

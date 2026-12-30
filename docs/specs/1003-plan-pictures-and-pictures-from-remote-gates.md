@@ -2,7 +2,7 @@
 id: SPEC-1003
 title: Plan pictures and pictures from remote gates
 short_title: "Plan pictures and gate pictures"
-status: accepted
+status: done
 owner: user
 created: 2026-12-30
 updated: 2026-12-30
@@ -178,33 +178,33 @@ The pictures appear as decisions on the campaign's run page.
 
 ## Acceptance criteria
 
-- [ ] A gate finds an empty, existing folder in `NW_GATE_PICTURES`, also on a `failed_first`
+- [x] A gate finds an empty, existing folder in `NW_GATE_PICTURES`, also on a `failed_first`
       prelude, on a retry and on a worker; an inherited value or a leftover file of an earlier run is never used; a gate that writes
       nothing leaves no folder, and its result is as before.
-- [ ] Pictures a gate writes on a worker arrive on the coordinator and, for a loop or close gate of a
+- [x] Pictures a gate writes on a worker arrive on the coordinator and, for a loop or close gate of a
       campaign, are stored by checksum with a `gate` record holding the fields of *Keeping a
       campaign's pictures*; a local gate run gives the same record. This holds for the pictures of
       every attempt, including those of a prelude whose failure is the gate's result.
-- [ ] A symlink, a non-regular file, a subfolder, content that is not PNG or JPEG, a file over 2 MiB,
+- [x] A symlink, a non-regular file, a subfolder, content that is not PNG or JPEG, a file over 2 MiB,
       files beyond 12 per gate and beyond 20 MiB per campaign are refused with one info note; a store
       error gives a note and keeps the folder. The gate result and campaign state are unchanged in
       every case.
-- [ ] A frame with a picture entry naming another folder or a path, or of a wrong type, writes no
+- [x] A frame with a picture entry naming another folder or a path, or of a wrong type, writes no
       file outside the gate's picture folders and is not a remote failure; a frame without the new
       keys is applied as before.
-- [ ] Recording the same gate run twice adds no record; gate files and agent files do not count
+- [x] Recording the same gate run twice adds no record; gate files and agent files do not count
       against each other's campaign limit; a local re-run after a remote failure keeps none of the
       worker's pictures.
-- [ ] `grouped` lists gate records under `attached`, never under decisions or findings, and
+- [x] `grouped` lists gate records under `attached`, never under decisions or findings, and
       `nw attachments list` returns them.
-- [ ] `nw gate run` brings its gates' pictures into the job folder, prints the folder, and adds
+- [x] `nw gate run` brings its gates' pictures into the job folder, prints the folder, and adds
       nothing to the permanent store.
-- [ ] A spec writer answer with `decisions` passes conformance and is recorded as `agent_decisions`
+- [x] A spec writer answer with `decisions` passes conformance and is recorded as `agent_decisions`
       with its pictures; before the run `.nw-attach/.gitignore` exists, and the pictures do not fail
       the changed-files check or enter the commit. An answer without the key behaves as before.
-- [ ] The prompts of the spec writer and implementer carry the planned-layout sentence, reviewer
+- [x] The prompts of the spec writer and implementer carry the planned-layout sentence, reviewer
       prompts do not, and the spec writer invariant allows new files under `.nw-attach/`.
-- [ ] `docs/product/loop/profiles-and-gates.md` describes `NW_GATE_PICTURES`, and the system map has
+- [x] `docs/product/loop/profiles-and-gates.md` describes `NW_GATE_PICTURES`, and the system map has
       the changes of *Map changes* with `python3 tools/system_map.py` exiting 0.
 
 ## Test plan
@@ -233,6 +233,61 @@ The pictures appear as decisions on the campaign's run page.
 `tests/test_remote_attachments.py`, `tests/test_agentic_gates.py`,
 `tests/test_agentic_personas.py` and `tests/test_system_map.py` pass, and the project's gates pass.
 
+### Test record (2026-12-30)
+
+Run on this computer, all passing:
+`uv run pytest -q tests/test_gate_pictures.py tests/test_remote_gate_pictures.py
+tests/test_attachments.py tests/test_attachments_e2e.py tests/test_attachments_list.py
+tests/test_attach_option.py tests/test_remote_attachments.py tests/test_agentic_gates.py
+tests/test_agentic_personas.py tests/test_system_map.py`; `python3 tools/test_tiers.py --check` and
+`python3 tools/system_map.py` exit 0. The affected tests and the full suites were left to gating.
+
+`GP` is `tests/test_gate_pictures.py`, `RP` is `tests/test_remote_gate_pictures.py`.
+
+- AC1: GP::test_a_gate_finds_an_empty_folder_and_never_an_inherited_or_leftover_one,
+  GP::test_every_attempt_has_its_own_empty_folder_and_all_pictures_are_stored,
+  GP::test_a_failed_first_preludes_picture_is_stored_when_its_failure_is_the_result,
+  RP::test_a_campaign_gates_picture_from_the_worker_is_stored
+- AC2: RP::test_a_campaign_gates_picture_from_the_worker_is_stored,
+  GP::test_the_record_holds_the_fields_and_a_second_recording_adds_none, and the two attempt tests
+  of AC1
+- AC3: GP::test_each_refusal_is_one_note_and_changes_nothing,
+  GP::test_a_symlinked_gate_folder_is_refused, GP::test_gate_and_agent_campaign_limits_are_apart,
+  GP::test_a_store_error_keeps_the_folder_and_notes_it,
+  GP::test_a_file_that_cannot_be_stored_keeps_the_folder,
+  GP::test_an_error_while_recording_never_changes_the_run
+- AC4: GP::test_a_bad_picture_entry_is_a_refusal_line_and_writes_nothing,
+  GP::test_wrong_typed_picture_keys_are_not_a_remote_failure,
+  GP::test_a_frame_without_the_keys_or_already_applied_writes_no_picture
+- AC5: GP::test_the_record_holds_the_fields_and_a_second_recording_adds_none,
+  GP::test_gate_and_agent_campaign_limits_are_apart,
+  RP::test_a_local_re_run_keeps_none_of_the_workers_pictures,
+  GP::test_every_way_a_remote_runs_files_go_takes_its_pictures
+- AC6: GP::test_gate_records_are_listed_as_attached
+- AC7: RP::test_gate_run_keeps_the_picture_in_the_job_folder_and_prints_it
+- AC8: tests/test_attachments_e2e.py::test_a_spec_writers_planned_layout_picture_is_kept_and_not_committed,
+  GP::test_a_spec_writer_may_list_decisions,
+  tests/test_attachments.py::test_setup_is_for_runs_that_list_decisions
+- AC9: GP::test_who_is_asked_for_a_planned_layout_picture,
+  GP::test_the_spec_writer_may_add_pictures_beside_the_spec
+- AC10: GP::test_the_contract_and_the_map_name_gate_pictures,
+  tests/test_system_map.py::test_the_repositorys_own_list_of_records
+
+### As shipped (2026-12-30)
+
+As designed, with these details:
+
+- `run_gate_with_retries` first removes every picture folder of its gate (`.ff` and retries too), and
+  the coordinator does the same before it writes a `gate` frame's pictures, so a folder of an earlier
+  run is never read.
+- A file with the same content as one already taken in that gate run is left out without a refusal.
+  A name that cleans to nothing is `picture.png` or `picture.jpg`; two names that clean to one are
+  both kept, the second with a number in front.
+- `tests/test_system_map.py` lists the repository's records, so its `Test result` entry gained the
+  field of *Map changes*.
+- `tests/test_attachments.py`: the folder setup test is now
+  `test_setup_is_for_runs_that_list_decisions` and also checks the spec writer.
+
 ## Rollout / migration
 
 No migration. Workers give gates the folder once they run the new code (`nw workers update`); until
@@ -245,11 +300,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
