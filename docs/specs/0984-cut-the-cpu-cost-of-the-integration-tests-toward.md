@@ -208,8 +208,8 @@ undo the collection filter, remove the hook from `tests/conftest.py`.
 
 ## Split remainders
 
-- Cut the git process starts of the queue tick and the merge path — `git rev-parse` is 19,746 of the 40,040 subprocess starts in the sampled queue, close and spec tests (25 to 30 s of 265 to 315 s), mostly branch-existence and head lookups; lower them without changing what the queue does (needs: none)
-- Reach 120 s for the integration job on 24 cpus — measure the gate again after the other changes and lower the remaining per-test cost (the tests' shell commands, repository setup, spec parsing, including whether PyYAML has libyaml where the gates run) without dropping or weakening tests, or record why 120 s cannot be reached (needs: this; Cut the git process starts of the queue tick and the merge path)
+- IDEA-2402 — Cut the git process starts of the queue tick and the merge path — `git rev-parse` is 19,746 of the 40,040 subprocess starts in the sampled queue, close and spec tests (25 to 30 s of 265 to 315 s), mostly branch-existence and head lookups; lower them without changing what the queue does (needs: none)
+- IDEA-2407 — Reach 120 s for the integration job on 24 cpus — measure the gate again after the other changes and lower the remaining per-test cost (the tests' shell commands, repository setup, spec parsing, including whether PyYAML has libyaml where the gates run) without dropping or weakening tests, or record why 120 s cannot be reached (needs: this; Cut the git process starts of the queue tick and the merge path)
 
 ## Definition of done
 
