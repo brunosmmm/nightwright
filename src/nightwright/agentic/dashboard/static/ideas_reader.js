@@ -23,6 +23,7 @@
   function base() { return typeof window !== "undefined" ? window.nwIdeas : require("./ideas.js"); }
   function drawer() { return typeof window !== "undefined" ? window.nwPictures : require("./pictures.js"); }
   function maps() { return typeof window !== "undefined" ? window.nwMapView : require("./map_view.js"); }
+  function panels() { return typeof window !== "undefined" ? window.nwPanels : require("./runpanels.js"); }
   function own(map, key) { return map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined; }
   function missing(v) { return v === undefined || v === null || v === "" || v === "unknown" || v === "not recorded"; }
   /* an absent fact is said in words */
@@ -526,6 +527,31 @@
       return add(el("section"), heading(followup ? "Findings" : "Summary"), box);
     }
 
+    /* SPEC-1000: the fold lines of the decisions and findings stored for the idea and its spec */
+    function stored(d) {
+      var found = d.attachments;
+      if (!found) return [];
+      if (found.error) return [el("p", "muted", "Stored pictures and decisions: not available")];
+      return [["decisions", "Decisions"], ["findings", "Findings with pictures or metadata"]].filter(function (g) {
+        return (found[g[0]] || []).length;
+      }).map(function (g) {
+        var key = "stored:" + g[0], row = el("details", "find-row stored"), more = el("div"), folds = cur.folds;
+        var sum = kept(el("summary", "", g[1] + ", " + found[g[0]].length), key);
+        found[g[0]].forEach(function (x) {
+          var why = g[0] === "decisions" ? x.reason : String(x.severity || "").replace(/_/g, " ");
+          var pics = panels().strip(doc, x, true);
+          Array.from(pics.children).forEach(function (f) {
+            if (f.classList.contains("pane-figure")) kept(f.children[0], "pic:" + f.children[0].href);
+          });
+          add(more, add(el("div", "stored-entry"), x.title ? el("p", "stored-title", x.title) : null,
+                        why ? el("p", "", why) : null, pics));
+        });
+        if (folds.has(key)) row.open = true;
+        row.addEventListener("toggle", function () { if (row.open) folds.add(key); else folds.delete(key); });
+        return add(row, sum, more);
+      });
+    }
+
     function questions(d) {
       var open = Array.isArray(d.open_questions) ? d.open_questions : [];
       var done = Array.isArray(d.resolved_questions) ? d.resolved_questions : [];
@@ -759,7 +785,7 @@
       var project = item ? item.project : d.project, map = own(model.doc.maps, project);
       drawn = pic ? pictures.section(pic, pic.stage, cur.folds, function (s) { return kept(s, "second"); },
                                      function (p) { return onMap(p, project, map); }) : null;
-      var main = add(el("div", "text"), drawn && drawn.node, summary(d, followup));
+      var main = add.apply(null, [el("div", "text"), drawn && drawn.node, summary(d, followup)].concat(stored(d)));
       var talk = add(el("div", "talk"), questions(d), log(d));
       var acts = actions(now), note = careNote(now);
       var under = note ? [line("p", note, "care")] : [];

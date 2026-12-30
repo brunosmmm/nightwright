@@ -1821,6 +1821,13 @@ body.ideas #legend { display: none; }
 #ideas .find-row .sev.major, #ideas .find-row .sev.must_fix { color: var(--c-fail); }
 #ideas .find-row[open] summary { font-weight: 600; }
 #ideas .find-row div { padding: .4rem 0 .3rem 5.8rem; color: var(--muted); }
+/* SPEC-1000: stored pictures and decisions, fold lines like the finding rows */
+#ideas .find-row.stored { overflow-wrap: anywhere; }
+#ideas .find-row.stored summary { display: block; }
+#ideas .find-row.stored div { padding: 0; }
+#ideas .find-row.stored .stored-entry { padding: .5rem 0 0; }
+#ideas .find-row.stored p { margin: 0; }
+#ideas .find-row.stored .stored-title { color: var(--fg); font-weight: 600; }
 #ideas .side h3 { font-size: .92rem; margin: 0 0 .3rem; }
 #ideas .side ul { list-style: none; margin: 0; padding: 0; }
 #ideas .side p { margin: 0; }

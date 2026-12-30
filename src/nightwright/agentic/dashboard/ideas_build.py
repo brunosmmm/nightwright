@@ -316,6 +316,37 @@ def _detail(row, item, facts, records, waited_on_by, cfg=None) -> dict:
     return doc
 
 
+def _attachments(cfg, details) -> None:
+    """SPEC-1000: `attachments` in the detail document of each idea with stored records: those of
+    its project that name the idea, its linked spec or that spec's successor."""
+    from .. import attachments as ATT
+    from .campaign import _cleaned, clean
+    try:
+        stored = ATT.records(cfg)
+        by_idea, by_spec = {}, {}           # `(project, id)`: positions in `stored`
+        for n, rec in enumerate(stored):
+            idea, spec = idea_key(rec.get("idea")), str(rec.get("spec") or "").lower()
+            if idea:
+                by_idea.setdefault((rec.get("project"), idea), []).append(n)
+            if spec:
+                by_spec.setdefault((rec.get("project"), spec), []).append(n)
+        for iid, detail in details.items():
+            project, link = detail["project"], detail["spec"]
+            mine = set(by_idea.get((project, idea_key(iid)), ()))
+            # a `foreign` or `?` link's id may be another spec of this repo
+            if isinstance(link, dict) and link["status"] not in ("foreign", "?"):
+                for sid in (link["id"], link["via"]):
+                    if sid != NONE:
+                        mine.update(by_spec.get((project, sid.lower()), ()))
+            found = ATT.grouped(stored[n] for n in sorted(mine))
+            if found is not None:
+                detail["attachments"] = _cleaned(found)
+    except Exception as e:                          # noqa: BLE001 - the page still serves
+        log.warning("dashboard stored pictures unavailable: %s: %s", type(e).__name__, e)
+        for detail in details.values():
+            detail["attachments"] = {"error": clean(f"{type(e).__name__}: {e}")}
+
+
 def _projects(board) -> list[dict]:
     scores = {s.key: s for s in board.scoreboard}
     return [{"key": _SENTINEL_KEYS.get(e.key, e.key), "label": e.label,
@@ -471,6 +502,7 @@ def build(cfg) -> dict:
                            if project_shown(cfg, i.row.project)],
                           board.specs, now=dt.datetime.now(tz=cfg.get("_tz")))
     listed = {i.id for i in shown.items}
+    _attachments(cfg, details)
     _unlist(details, listed)
     ideas = [r for r in ideas if r["id"] in listed]
     search = {iid: s for iid, s in search.items() if iid in listed}

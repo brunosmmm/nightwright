@@ -1,6 +1,7 @@
 """SPEC-0715: the ideas documents (list, detail, search), their cache and their routes."""
 import gzip
 import datetime as dt
+import hashlib
 import http.client
 import json
 import multiprocessing
@@ -20,6 +21,7 @@ from nightwright import idea_desk as D
 from nightwright import ideas_board as B
 from nightwright import org as ORG
 from nightwright import report as R
+from nightwright.agentic import attachments as ATT
 from nightwright.agentic import store
 from nightwright.agentic.dashboard import ideas as I
 from nightwright.agentic.dashboard import ideas_build as IB
@@ -1365,3 +1367,114 @@ def test_the_watermark_passes_over_a_map_folder_it_cannot_list(tmp_path, monkeyp
 
     monkeypatch.setattr(Path, "glob", glob)
     assert not [p for p, *_ in I.watermark(cfg) if "docs/specs/map" in p]
+
+
+# ---- stored pictures and decisions (SPEC-1000) ------------------------------------------------
+
+def _keep(cfg, tmp_path, cid, *titles, project="Meta-Tools", idea=None, spec=None, **more):
+    """Store one decision per title as campaign `cid`, through the store's own writer."""
+    wt = tmp_path / "wt"
+    wt.mkdir(exist_ok=True)
+    (wt / "a.png").write_bytes(b"\x89PNG\r\n\x1a\nbody")
+    state = {"id": cid, "project": project, "spec_id": spec, "repo": {"worktree": str(wt)}}
+    answer = {"decisions": [{"title": t, **more} for t in titles]}
+    _decisions, note = ATT.record(cfg, state, "implementer", "001", answer, idea=idea)
+    assert note is None, note
+
+
+def _kept_titles(doc, iid):
+    return [d["title"] for d in doc["details"][iid].get("attachments", {}).get("decisions", [])]
+
+
+def test_detail_attachments_are_the_ideas_and_its_specs_records(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    _keep(cfg, tmp_path, "C-1", "by idea", idea="IDEA-2")
+    _keep(cfg, tmp_path, "C-2", "by spec", spec="spec-0002",
+          attachments=[{"path": "a.png", "caption": "seen", "role": "before"}],
+          metadata={"net": ["VBUS"]})
+    _keep(cfg, tmp_path, "C-3", "by both", idea="IDEA-002", spec="SPEC-0002")
+    _keep(cfg, tmp_path, "C-4", "by old spec", spec="SPEC-0005")
+    given, real = [], ATT.grouped
+
+    def grouped(recs):
+        recs = list(recs)
+        given.append([r["campaign"] for r in recs])
+        return real(recs)
+
+    monkeypatch.setattr(ATT, "grouped", grouped)
+    doc = IB.build(cfg)
+    assert _kept_titles(doc, "IDEA-002") == ["by idea", "by spec", "by both"]
+    # IDEA-008 names SPEC-0005, superseded by SPEC-0002: both ids are its spec
+    assert _kept_titles(doc, "IDEA-008") == ["by spec", "by both", "by old spec"]
+    assert ["C-1", "C-2", "C-3"] in given                       # each record once, oldest first
+    entry = doc["details"]["IDEA-002"]["attachments"]["decisions"][1]
+    assert entry["metadata"] == {"net": ["VBUS"]}
+    assert entry["files"] == [{"sha256": hashlib.sha256(b"\x89PNG\r\n\x1a\nbody").hexdigest(),
+                               "caption": "seen", "role": "before"}]
+
+
+def test_detail_attachments_leave_out_other_projects_and_foreign_links(tmp_path):
+    cfg = _cfg(tmp_path)
+    with Path(cfg["org_ideas_file"]).open("a") as f:
+        f.write(_idea("IDEA", "IDEA-009", "another's number", project="jerome",
+                      props="  :SPEC: SPEC-0002\n"))
+    _keep(cfg, tmp_path, "C-1", "their idea id", project="jerome", idea="IDEA-002")
+    _keep(cfg, tmp_path, "C-2", "their spec id", project="jerome", spec="SPEC-0002")
+    _keep(cfg, tmp_path, "C-3", "named", project="jerome", idea="IDEA-009")
+    doc = IB.build(cfg)
+    assert doc["details"]["IDEA-009"]["spec"]["status"] == "foreign"
+    assert _kept_titles(doc, "IDEA-009") == ["named"]
+    assert "attachments" not in doc["details"]["IDEA-002"]
+
+
+@pytest.mark.parametrize("status,found", [("done", True), ("?", False), ("foreign", False)])
+def test_an_unsure_spec_link_adds_nothing_by_spec_id(tmp_path, status, found):
+    cfg = {"data_dir": str(tmp_path / "data")}
+    _keep(cfg, tmp_path, "C-1", "by spec", spec="SPEC-0002")
+    link = {"id": "SPEC-0005", "status": status, "via": "SPEC-0002"}
+    details = {"IDEA-001": {"project": "Meta-Tools", "spec": link}}
+    IB._attachments(cfg, details)
+    assert ("attachments" in details["IDEA-001"]) is found
+
+
+def test_no_records_no_key_and_the_list_has_none(tmp_path):
+    cfg = _cfg(tmp_path)
+    assert all("attachments" not in d for d in IB.build(cfg)["details"].values())
+    _keep(cfg, tmp_path, "C-1", "kept", idea="IDEA-002")
+    doc = IB.build(cfg)
+    assert [i for i, d in doc["details"].items() if "attachments" in d] == ["IDEA-002"]
+    assert "attachments" not in json.dumps(doc["list"])
+
+
+def test_detail_attachment_strings_are_cleaned(tmp_path):
+    cfg = _cfg(tmp_path)
+    pdir = ATT.project_dir(cfg, "Meta-Tools")
+    pdir.mkdir(parents=True)
+    (pdir / "index.jsonl").write_text(json.dumps({       # not through the writer, which cleans
+        "owner": "decision", "project": "Meta-Tools", "idea": "IDEA-002", "title": "a\x1b[31mb",
+        "reason": "c\x00d", "metadata": {"k": ["e\x07f"]},
+        "files": [{"sha256": "0" * 64, "caption": "g\x7fh", "role": "evidence"}]}) + "\n")
+    (entry,) = IB.build(cfg)["details"]["IDEA-002"]["attachments"]["decisions"]
+    assert (entry["title"], entry["reason"]) == ("a[31mb", "cd")
+    assert entry["metadata"] == {"k": ["ef"]} and entry["files"][0]["caption"] == "gh"
+
+
+@pytest.mark.parametrize("reader", ["records", "grouped"])
+def test_a_store_that_cannot_be_read_leaves_the_build_finished(tmp_path, monkeypatch, reader):
+    def broken(*a):
+        raise OSError("no\x1b store")
+
+    monkeypatch.setattr(ATT, reader, broken)
+    doc = IB.build(_cfg(tmp_path))
+    assert doc["details"] and all(d["attachments"] == {"error": "OSError: no store"}
+                                  for d in doc["details"].values())
+
+
+def test_watermark_sees_a_new_and_a_grown_attachment_index(tmp_path):
+    cfg = _cfg(tmp_path)
+    seen = [I.watermark(cfg)]
+    _keep(cfg, tmp_path, "C-1", "one")
+    seen.append(I.watermark(cfg))
+    _keep(cfg, tmp_path, "C-2", "two")
+    seen.append(I.watermark(cfg))
+    assert len(set(seen)) == 3

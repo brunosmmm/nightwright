@@ -1828,7 +1828,9 @@ setTimeout(function () {
   var one = function (s) { return document.querySelector("#ideas " + s); };
   var box = function (s) { return one(s).getBoundingClientRect(); };
   var d = document.documentElement, reader = one(".reader");
-  var got = { view: d.clientWidth, scroll: d.scrollWidth, over: reader.scrollWidth - reader.clientWidth,
+  var stored = document.querySelectorAll("#ideas details.stored");
+  stored.forEach(function (f) { f.open = true; });
+  var got = { stored: stored.length, view: d.clientWidth, scroll: d.scrollWidth, over: reader.scrollWidth - reader.clientWidth,
     text: box(".text"), talk: box(".talk"), side: box(".side"), folded: document.querySelectorAll("#ideas .clip").length,
     list: box(".list").width, card: getComputedStyle(one(".pop")).display };
   reader.scrollTop = 600;
@@ -1859,6 +1861,10 @@ def one_idea():
               "log": [f"[2026-12-01 Tue 09:00]\n" + "\n\n".join([long] * 4)], "clocked_hours": 1,
               "next": f"/nw-explore {word}", "research": "none", "extensions": {word: {"KEY": word}},
               "prerequisites": "none", "waited_on_by": []}
+    entry = {"title": long, "metadata": {word: [word]},
+             "files": [{"sha256": "0" * 64, "caption": word, "role": "before"}]}
+    detail["attachments"] = {"decisions": [{**entry, "reason": long}],
+                             "findings": [{**entry, "severity": "major"}]}
     listing = {"built_at": "2026-12-02T11:00:00", "error": "none", "restored": False, "ideas": [row],
                "specs": {}, "project_slots": {}, "projects": [], "activity": []}
     return listing, detail
@@ -1881,6 +1887,7 @@ def test_one_idea_never_scrolls_sideways_and_keeps_its_back_bar(header_snapshot,
         assert got["scroll"] <= got["view"] and got["over"] <= 0, (width, got)
         assert got["scrolled"] == 600 and abs(got["bar"]) <= 1, (width, got)
         assert got["folded"] == 1 and got["card"] == "none", (width, got)
+        assert got["stored"] == 2, (width, got)        # SPEC-1000: measured with both lines open
         if width > 760:
             assert got["side"]["left"] >= got["text"]["right"] and got["list"] > 0, (width, got)
         else:

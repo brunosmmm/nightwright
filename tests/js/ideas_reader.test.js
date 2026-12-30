@@ -859,3 +859,93 @@ test("See it on the map: the system, inside a part, never another name or anothe
   const order = { type: "order of events", title: "o", inside: "system", actors: ["x", "y"], steps: [] };
   assert.deepEqual((await onMap({ part: "Dashboard", pictures: [order] }, MAPS)).see, []);
 });
+
+/* ---- stored pictures and decisions (SPEC-1000) ---- */
+
+const SHA = "a".repeat(64);
+const pic = (sha256, more) => ({ sha256, caption: "Before the fix", role: "before", ...more });
+const finding = (more) => ({ key: "k", title: "Wrong net", severity: "must_fix", metadata: { net: ["VBUS", "GND"] },
+                             files: [pic(SHA)], ...more });
+const decision = (more) => ({ title: "Kept the layout", reason: "It was approved", metadata: {}, files: [], ...more });
+const stored = (decisions, findings) => ({ decisions, findings });
+const withStored = (attachments) => ({ details: { "IDEA-001": detail(row(1, {}), { summary: "words", attachments }) } });
+const folds = (p) => p.by("stored", p.one("text"));
+const under = (p) => p.one("text").children.map((c) => c.tag);
+
+test("stored records: two closed lines with counts after the summary, each entry in full", async () => {
+  const p = await open(withStored(stored([decision(), decision({ title: "Second", reason: "" })], [finding()])));
+  assert.deepEqual(under(p), ["section", "details", "details"]);
+  const [decisions, findings] = folds(p);
+  assert.deepEqual(folds(p).map((f) => f.children[0].textContent),
+                   ["Decisions, 2", "Findings with pictures or metadata, 1"]);
+  assert.deepEqual(folds(p).map((f) => [!!f.open, f.classList.contains("find-row")]), [[false, true], [false, true]]);
+  const entries = p.by("stored-entry", decisions);
+  assert.deepEqual(entries.map((e) => e.children.filter((c) => c.tag === "p").map((c) => c.textContent)),
+                   [["Kept the layout", "It was approved"], ["Second"]]);
+  const [entry] = p.by("stored-entry", findings);
+  assert.deepEqual(entry.children.filter((c) => c.tag === "p").map((c) => c.textContent), ["Wrong net", "must fix"]);
+  assert.ok(p.one("is-large", entry));
+  assert.equal(p.tags("img", entry)[0].src, "/api/attachments/" + SHA);
+  assert.equal(p.tags("figcaption", entry)[0].textContent, "Before the fix · before");
+  assert.equal(p.one("pane-meta", entry).textContent, "net: VBUS, GND");
+});
+
+test("stored records: a group without entries has no line", async () => {
+  const titles = async (a) => folds(await open(withStored(a))).map((f) => f.children[0].textContent);
+  assert.deepEqual(await titles(stored([decision()], [])), ["Decisions, 1"]);
+  assert.deepEqual(await titles(stored([], [finding()])), ["Findings with pictures or metadata, 1"]);
+  assert.deepEqual(await titles(stored([], [])), []);
+});
+
+test("stored records: an opened line and the focus stay across a redraw, a closed one stays closed", async () => {
+  const p = await open(withStored(stored([decision()], [finding()])));
+  const again = async (words) => {
+    p.w.details["IDEA-001"] = { ...p.w.details["IDEA-001"], summary: words };
+    p.w.rev = words;
+    await p.tick();
+  };
+  const flip = (k, to) => { folds(p)[k].open = to; folds(p)[k].fire("toggle"); };
+  flip(1, true);
+  for (const find of [() => folds(p)[1].children[0], () => p.tags("a", folds(p)[1])[0]]) {
+    const node = find();
+    node.focus();
+    await again("words " + node.tag);
+    assert.ok(find() !== node, "drawn again");
+    assert.ok(p.doc.activeElement === find(), node.tag);
+    assert.deepEqual(folds(p).map((f) => !!f.open), [false, true]);
+  }
+  flip(1, false);
+  await again("last words");
+  assert.deepEqual(folds(p).map((f) => !!f.open), [false, false]);
+});
+
+test("stored records: HTML is that text and makes no element", async () => {
+  const html = (n) => "<img src=x onerror=alert(" + n + ")><script>s</script>";
+  const p = await open(withStored(stored(
+    [decision({ title: html(1), reason: html(2) })],
+    [finding({ title: html(3), severity: html(4), metadata: { [html(5)]: [html(6)] },
+               files: [pic(SHA, { caption: html(7), role: "evidence" })] })])));
+  const all = folds(p).map((f) => f.textContent).join("");
+  for (const n of [1, 2, 3, 5, 6, 7]) assert.ok(all.includes(html(n)), String(n));
+  assert.ok(all.includes(html(4).replace(/_/g, " ")));
+  assert.equal(p.tags("script", p.one("text")).length, 0);
+  assert.deepEqual(p.tags("img", p.one("text")).map((i) => i.src), ["/api/attachments/" + SHA]);
+});
+
+test("stored records: only a 64-hex checksum makes a picture", async () => {
+  const bad = ["../../api/ideas", "A".repeat(64), "a".repeat(63), "a".repeat(65), "http://example.org/x.png"];
+  const p = await open(withStored(stored([], [finding({ files: bad.map((s) => pic(s)) })])));
+  assert.equal(p.tags("img", p.one("text")).length, 0);
+  assert.equal(p.tags("a", p.one("text")).length, 0);
+});
+
+test("stored records: a failed read is one line, and no `attachments` draws as before", async () => {
+  const failed = await open(withStored({ error: "OSError: no store" }));
+  assert.deepEqual(under(failed), ["section", "p"]);
+  const line = failed.one("text").children[1];
+  assert.equal(line.textContent, "Stored pictures and decisions: not available");
+  assert.ok(line.classList.contains("muted"));
+  const none = await open(withStored(undefined));
+  assert.deepEqual(under(none), ["section"]);
+  assert.equal(folds(none).length, 0);
+});

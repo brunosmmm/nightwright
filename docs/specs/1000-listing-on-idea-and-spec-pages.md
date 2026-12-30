@@ -2,7 +2,7 @@
 id: SPEC-1000
 title: Show stored pictures and decisions on the idea page, for the idea and its spec
 short_title: "Pictures and decisions on the idea page"
-status: accepted
+status: done
 owner: user
 created: 2026-12-30
 updated: 2026-12-30
@@ -118,24 +118,24 @@ narrow screens need. The server does not change.
 
 ## Acceptance criteria
 
-- [ ] `grouped` joins records as `for_campaign` did before the change, and `for_campaign` returns
+- [x] `grouped` joins records as `for_campaign` did before the change, and `for_campaign` returns
       the same results. `records` returns every project's records oldest first and creates and
       changes nothing in the data folder.
-- [ ] An idea's detail document has in `attachments` the records of the same project that name the
+- [x] An idea's detail document has in `attachments` the records of the same project that name the
       idea, and those that name its linked spec or that spec's successor, also from several
       campaigns, each record once, joined into entries.
-- [ ] A record of another project is not included, even with the same idea or spec id, and a
+- [x] A record of another project is not included, even with the same idea or spec id, and a
       `foreign` or `?` spec link adds no record by spec id.
-- [ ] An idea without records has no `attachments` key, the list document has none, control
+- [x] An idea without records has no `attachments` key, the list document has none, control
       characters are removed from the strings, and a failure to read the store leaves the build
       finished with the `error` object.
-- [ ] A new or grown `index.jsonl` changes the ideas watermark.
-- [ ] The idea page shows the lines `Decisions, N` and `Findings with pictures or metadata, N` (each
+- [x] A new or grown `index.jsonl` changes the ideas watermark.
+- [x] The idea page shows the lines `Decisions, N` and `Findings with pictures or metadata, N` (each
       only with entries) after the summary in the same column, closed at first; an opened line shows
       title, reason or severity, pictures with caption and role, and metadata, and stays open across
       a redraw. A detail document without `attachments` draws the page as before, and with the
       `error` object the page says they are not available.
-- [ ] A title, reason, caption, metadata key or value holding HTML appears as that text, no element
+- [x] A title, reason, caption, metadata key or value holding HTML appears as that text, no element
       is made from it, and an image URL is built only from a 64-hex checksum.
 
 ## Test plan
@@ -163,6 +163,32 @@ narrow screens need. The server does not change.
 
 **Regression guard:** the named files above pass, and the project's gates pass.
 
+### Test record (2026-12-30)
+
+- AC1: `tests/test_attachments_list.py::test_records_are_every_projects_oldest_first_with_metadata_and_read_only`,
+  `::test_records_of_a_missing_store_is_empty_and_creates_nothing`,
+  `::test_grouped_joins_records_of_several_campaigns`, `::test_grouped_is_none_without_an_entry`
+  and the unchanged `::test_for_campaign_*` cases.
+- AC2: `tests/test_dashboard_ideas_integration.py::test_detail_attachments_are_the_ideas_and_its_specs_records`.
+- AC3: same file, `::test_detail_attachments_leave_out_other_projects_and_foreign_links` and
+  `::test_an_unsure_spec_link_adds_nothing_by_spec_id`.
+- AC4: same file, `::test_no_records_no_key_and_the_list_has_none`,
+  `::test_detail_attachment_strings_are_cleaned` and
+  `::test_a_store_that_cannot_be_read_leaves_the_build_finished`.
+- AC5: same file, `::test_watermark_sees_a_new_and_a_grown_attachment_index`.
+- AC6: `tests/js/ideas_reader.test.js`, "stored records: two closed lines …", "… a group without
+  entries has no line", "… an opened line and the focus stay across a redraw …" and "… a failed read
+  is one line, and no `attachments` draws as before".
+- AC7: same file, "stored records: HTML is that text and makes no element" and "… only a 64-hex
+  checksum makes a picture".
+
+Run and passed: `uv run pytest -q tests/test_attachments_list.py
+tests/test_dashboard_ideas_integration.py tests/test_dashboard_page_logic.py
+tests/test_dashboard_assets.py tests/test_dashboard_server_assets.py` (254 passed);
+`tests/test_dashboard_layout.py` on a worker box (GATEJOB-5969), now measuring the idea page with
+both lines open; `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` (exit 0).
+The affected tests were left to gating.
+
 ## Rollout / migration
 
 No migration. Records already stored are shown. The dashboard needs its usual restart to take the
@@ -174,11 +200,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

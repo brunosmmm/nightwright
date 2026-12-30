@@ -423,14 +423,18 @@ def listing(cfg, *, project=None, commit=None, idea=None, spec=None, campaign=No
     return sorted(out, key=lambda r: str(r.get("ts") or ""))
 
 
-def for_campaign(cfg, state: dict) -> dict | None:
-    """One campaign's `{"findings": [...], "decisions": [...]}`, or None without an entry.
-    Findings are joined by `key`, decisions by title and reason; the index is oldest first."""
+def records(cfg) -> list:
+    """Every project's records, oldest first, each with `metadata` (SPEC-1000)."""
+    out = [_with_metadata(rec) for pdir in _project_dirs(cfg) for rec in read_index(pdir)
+           if rec.get("owner")]
+    return sorted(out, key=lambda r: str(r.get("ts") or ""))
+
+
+def grouped(recs) -> dict | None:
+    """The `{"findings": [...], "decisions": [...]}` of records given oldest first, or None without
+    an entry. Findings are joined by `key`, decisions by title and reason."""
     findings, decisions = {}, {}
-    for rec in read_index(project_dir(cfg, state.get("project"))):
-        if not rec.get("owner") or rec.get("campaign") != state.get("id"):
-            continue
-        rec = _with_metadata(rec)
+    for rec in recs:
         if rec["owner"] == "finding":
             entry = findings.setdefault(rec.get("key"), {"key": rec.get("key"), "title": "",
                                                          "severity": "", "metadata": {},
@@ -452,6 +456,13 @@ def for_campaign(cfg, state: dict) -> dict | None:
     out = {"findings": [f for f in findings.values() if f["files"] or f["metadata"]],
            "decisions": list(decisions.values())}
     return out if out["findings"] or out["decisions"] else None
+
+
+def for_campaign(cfg, state: dict) -> dict | None:
+    """One campaign's `grouped` records; the index is oldest first."""
+    return grouped(_with_metadata(rec)
+                   for rec in read_index(project_dir(cfg, state.get("project")))
+                   if rec.get("owner") and rec.get("campaign") == state.get("id"))
 
 
 def read_picture_by_sha(cfg, sha256):

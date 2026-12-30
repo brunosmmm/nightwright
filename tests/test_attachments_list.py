@@ -276,3 +276,56 @@ def test_an_empty_store_completes_nothing_and_creates_nothing(env, name):
     ctx = click.Context(cmd, obj={**env.cfg, "config_dir": str(env.tmp)})
     assert param.shell_complete(ctx, "") == []
     assert not (env.tmp / "data").exists()
+
+
+# ---- records and grouped (SPEC-1000) ----------------------------------------------------------
+
+def test_records_are_every_projects_oldest_first_with_metadata_and_read_only(env):
+    stored = {"Aaa": [{"owner": "decision", "title": "new", "ts": "2026-02-01"}],
+              "Bbb": [{"owner": "finding", "title": "old", "ts": "2026-01-01", "about": ["U3"]},
+                      {"campaign": "C-1", "merged": "abc", "ts": "2026-03-01"}]}
+    for name, rows in stored.items():
+        pdir = ATT.project_dir(env.cfg, name)
+        pdir.mkdir(parents=True)
+        (pdir / "index.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in rows) + "{\"torn")
+    before = _snapshot(env)
+    got = ATT.records(env.cfg)
+    assert [(r["title"], r["metadata"]) for r in got] == [("old", {"about": ["U3"]}), ("new", {})]
+    assert _snapshot(env) == before
+
+
+def test_records_of_a_missing_store_is_empty_and_creates_nothing(env):
+    assert ATT.records(env.cfg) == []
+    assert not (env.tmp / "data").exists()
+
+
+def test_grouped_joins_records_of_several_campaigns():
+    def rec(owner, campaign, **more):
+        return {"owner": owner, "campaign": campaign, "metadata": {}, "files": [], **more}
+
+    def file(sha, caption):
+        return {"sha256": sha, "caption": caption, "role": "before", "bytes": 4}
+
+    recs = [rec("finding", "C-1", key="k", title="wrong", severity="nit",
+                metadata={"a": ["1"]}, files=[file(SHA_PNG, "first")]),
+            rec("decision", "C-1", title="D", reason="why", metadata={"n": ["x"]}),
+            rec("finding", "C-2", key="k", title="Wrong", severity="major",
+                metadata={"a": ["2", "1"]},
+                files=[file(SHA_PNG, "again"), file(SHA_JPG, "new")]),
+            rec("decision", "C-2", title="D", reason="why", metadata={"n": ["y"]})]
+    before = json.dumps(recs)
+    got = ATT.grouped(iter(recs))
+    assert got["findings"] == [{
+        "key": "k", "title": "Wrong", "severity": "major", "metadata": {"a": ["1", "2"]},
+        "files": [{"sha256": SHA_PNG, "caption": "first", "role": "before"},
+                  {"sha256": SHA_JPG, "caption": "new", "role": "before"}]}]
+    assert got["decisions"] == [{"title": "D", "reason": "why", "metadata": {"n": ["x", "y"]},
+                                 "files": []}]
+    assert json.dumps(recs) == before
+
+
+@pytest.mark.parametrize("recs", [
+    [], [{"owner": "finding", "key": "k", "title": "bare", "metadata": {}, "files": []}]])
+def test_grouped_is_none_without_an_entry(recs):
+    assert ATT.grouped(recs) is None

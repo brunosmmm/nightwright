@@ -63,13 +63,13 @@ def map_roots(cfg, failed=None) -> list[tuple[str, Path]]:
 
 def watermark(cfg) -> tuple:
     """Path, mtime and size of the org sources, the internal and outbox spec files (the outbox
-    `PROVENANCE.md` files included), the campaign state files, the idea care store (SPEC-0894)
-    and each project's system map files.
+    `PROVENANCE.md` files included), the campaign state files, the idea care store (SPEC-0894),
+    the attachment indexes (SPEC-1000) and each project's system map files.
     Under a project's root it only calls `stat()`."""
     from ...org import _iter_org_paths
     from ...rules import develops_nw
     from ...specs import _specs_dir, outbox_dir
-    from .. import idea_care
+    from .. import attachments, idea_care
 
     paths = [Path(p) for p in _iter_org_paths(cfg)]
     paths.append(idea_care.store_path(cfg))
@@ -79,6 +79,7 @@ def watermark(cfg) -> tuple:
         pass
     paths += outbox_dir(cfg).glob("*/*.md")
     paths += store.campaigns_dir(cfg).glob("*/state.json")
+    paths += attachments.store_root(cfg).glob("*/index.jsonl")
     for _project, root in map_roots(cfg):
         try:
             paths += (root / system_map.MAP_DIR).glob("*.yaml")
