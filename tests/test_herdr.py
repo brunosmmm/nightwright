@@ -843,7 +843,7 @@ def _run_child(cmd, env, cwd, ready, *, ready_s=120, end_s=30, started=None):
         elif proc.poll() is None:
             step = f"was not ready within {ready_s:g}s"
         else:
-            reader.join(10)                     # its last output may still be in the pipe
+            waits.until(lambda: not reader.is_alive(), timeout=10)  # output may still be in the pipe
             step = "ended by itself after ready" if printed(ready) else "ended before it was ready"
         state = ""
         if proc.poll() is None:
@@ -854,7 +854,7 @@ def _run_child(cmd, env, cwd, ready, *, ready_s=120, end_s=30, started=None):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-        reader.join(10)
+        waits.until(lambda: not reader.is_alive(), timeout=10)
         raise AssertionError(
             f"child {step}; return code {proc.returncode}\n{state}"
             f"--- stdout ---\n{''.join(out)[-4000:]}\n"

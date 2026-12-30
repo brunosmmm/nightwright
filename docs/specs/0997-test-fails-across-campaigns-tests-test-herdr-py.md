@@ -169,6 +169,9 @@ picture: none
   each time. The viewer test took 3.5 to 8.8 s.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
 - The affected tests and the project's other gates are left to gating.
+- After the first gate run, `_run_child`'s two numeric thread joins became `waits.until` polls (the
+  SPEC-0269 wait guard). `uv run pytest -q tests/test_test_waits.py tests/test_herdr.py`: 68 passed,
+  2 skipped.
 
 Tests per criterion, all in `tests/test_herdr.py`:
 
