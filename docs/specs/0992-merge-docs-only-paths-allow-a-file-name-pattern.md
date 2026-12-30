@@ -2,9 +2,10 @@
 id: SPEC-0992
 title: "merge.docs_only_paths: allow a file name pattern such as docs/specs/BOARDWRIGHT-*.md"
 short_title: "File name patterns in docs_only_paths"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 source_idea: IDEA-2423
 parent: SPEC-0552
