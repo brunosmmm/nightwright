@@ -2,7 +2,7 @@
 id: SPEC-0993
 title: Agents attach pictures to review findings and decisions; nw captures and keeps them
 short_title: "Keep pictures on findings and decisions"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -376,6 +376,10 @@ its agents are told to make no pictures there.
 - References in fix briefs, escalations and follow-up ideas — name a finding's stored pictures in the fix brief, in escalations and in follow-up ideas (needs: this; Listing on idea and spec pages)
 - Attach option for escalate and idea commands — `--attach` on `nw queue escalate` and `nw idea` (needs: this; References in fix briefs, escalations and follow-up ideas)
 - Plan pictures and pictures from remote gates — a picture of the planned layout before a layout change, and pictures produced by remote gates (needs: this; Attach option for escalate and idea commands)
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-2442-20261229-bba9 — in the ledger of a campaign started after the merge and after the runner restarted on the merged code, an implementer run and a reviewer run each have `verdict_ok` true.
 
 ## Definition of done
 

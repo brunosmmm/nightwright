@@ -562,7 +562,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
-| [SPEC-0993](./specs/0993-agents-attach-pictures-to-review-findings-and.md) | Agents attach pictures to review findings and decisions; nw captures and keeps them | feature | in-progress | — | 2026-12-29 |
 
 ## Done
 
@@ -1424,6 +1423,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0990](./specs/0990-close-gate-move-cpus-to-the-ordinary-tests-now.md) | Close gate: keep the cpu split, more workers do not shorten the fast tier | feature | done | — | 2026-12-29 |
 | [SPEC-0991](./specs/0991-close-step-keep-a-green-re-gate-when-the-base.md) | Close step: keep a green re-gate when the base moved only by docs-only paths | feature | done | — | 2026-12-29 |
 | [SPEC-0992](./specs/0992-merge-docs-only-paths-allow-a-file-name-pattern.md) | merge.docs_only_paths: allow a file name pattern such as docs/specs/BOARDWRIGHT-*.md | feature | done | — | 2026-12-29 |
+| [SPEC-0993](./specs/0993-agents-attach-pictures-to-review-findings-and.md) | Agents attach pictures to review findings and decisions; nw captures and keeps them | feature | done (pending post-merge: AC10) | — | 2026-12-29 |
 
 ## Superseded / rejected
 
