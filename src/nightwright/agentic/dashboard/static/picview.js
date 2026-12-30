@@ -121,10 +121,11 @@
     });
     dialog.addEventListener("keydown", function (ev) {
       ev.stopPropagation();
+      var modified = ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey;     /* Alt+Left goes back */
       if (ev.key === "Escape") {
         ev.preventDefault();
         close();
-      } else if (!full && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
+      } else if (!full && !modified && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
         ev.preventDefault();
         step(ev.key === "ArrowLeft" ? -1 : 1);
       }

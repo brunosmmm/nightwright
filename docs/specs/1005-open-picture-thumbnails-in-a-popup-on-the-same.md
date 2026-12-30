@@ -181,6 +181,8 @@ tests/test_dashboard_run_items.py` (94 passed and the new `picview` run failing 
 fixed, and `picview.test.js` then passed 26 of 26). `tests/test_dashboard_layout.py` passed on a worker box
 (`nw gate test`, GATEJOB-6092), and its popup tests ran locally with headless Chromium. One screenshot at 390 px was
 compared with the planned layout. The affected tests are left to gating.
+After the review's fix: `node --test tests/js/picview.test.js` passed (27 of 27), and `tests/test_dashboard_assets.py`
+with the `picview` run of `tests/test_dashboard_page_logic.py` passed.
 
 Below, `picview` is `tests/js/picview.test.js`, `layout` is
 `tests/test_dashboard_layout.py::test_the_picture_popup_fits_and_returns_to_the_same_place`.
@@ -192,7 +194,7 @@ Below, `picview` is `tests/js/picview.test.js`, `layout` is
   dialog…".
 - AC4: `picview`::"a click on the picture goes to full size…"; `layout`.
 - AC5: `picview`::"Previous, Next and the arrows step and stop at the ends", "one picture has no Previous, Next or
-  count…".
+  count…", "an arrow with Alt, Ctrl, Cmd or Shift is the browser's own…".
 - AC6: `picview`::"no touch or pointer listener…";
   `tests/test_dashboard_assets.py::test_the_picture_popup_leaves_pinch_zoom_to_the_browser`.
 - AC7: `picview`::"<way> closes it and goes back once…", "going back closes it without another back"; `layout`
@@ -207,12 +209,32 @@ Below, `picview` is `tests/js/picview.test.js`, `layout` is
 
 ### As shipped
 
-As designed, with two details:
+As designed, with three details:
 
 - `scrollbar-gutter: stable` is set only when the page shows a scrollbar at the open. On a page without one, such as
   the home page, a reserved gutter would itself shift the page.
 - Where no picture is drawn (still loading, or failed to load), a click anywhere in the stage counts as outside and
   closes the popup.
+- An arrow key held with Alt, Ctrl, Cmd or Shift does not step through the pictures, so Alt+Left and Cmd+Left still go
+  back, which closes the popup.
+
+In the picture, the pages that build thumbnails are `app.js`, `runitems.js` and `ideas_reader.js`; `home.js` changed
+only its click-outside handler. The corrected block:
+
+```nw-picture
+part: Dashboard
+pictures:
+  - type: design change
+    title: Stored picture thumbnails open in a popup on the same page
+    inside: Dashboard
+    parts:
+      - {name: Pages, mark: changed, says: "Home preview stays open under the popup", file: src/nightwright/agentic/dashboard/static/}
+      - {name: Thumbnail strip, mark: changed, says: "Opens the popup on a plain click", file: runpanels.js}
+      - {name: Picture popup, mark: new, says: "Shows one entry's pictures over the page", file: picview.js}
+    links:
+      - [Pages, Thumbnail strip, builds with]
+      - [Thumbnail strip, Picture popup, opens]
+```
 
 ## Rollout / migration
 

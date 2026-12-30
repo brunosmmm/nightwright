@@ -143,6 +143,25 @@ test("Previous, Next and the arrows step and stop at the ends", () => {
   assert.equal(t.one("picview-count").textContent, "Picture 2 of 3");
 });
 
+test("an arrow with Alt, Ctrl, Cmd or Shift is the browser's own: no step", () => {
+  const t = page();
+  t.open(1);
+  const img = t.img();
+  const got = [];
+  t.doc.addEventListener("keydown", (e) => got.push(e.key));
+  for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) {
+    for (const key of ["ArrowLeft", "ArrowRight"]) {
+      const ev = send(t.dialog(), "keydown", { key, [modifier]: true });
+      assert.equal(ev.prevented, false, modifier + " " + key);
+      assert.equal(t.img(), img, modifier + " " + key);
+    }
+  }
+  assert.deepEqual(got, []);
+  t.pop();                                             // where Alt+Left leads
+  assert.equal(t.dialog(), undefined);
+  assert.equal(t.backs(), 0);
+});
+
 test("one picture has no Previous, Next or count, and the arrows change nothing", () => {
   const t = page();
   t.open(0, PICTURES.slice(0, 1));
