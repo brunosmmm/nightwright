@@ -24,7 +24,17 @@ picture.
 
 ```nw-picture
 part: Dashboard
-picture: none
+pictures:
+  - type: design change
+    title: Stored picture thumbnails open in a popup on the same page
+    inside: Dashboard
+    parts:
+      - {name: Pages, mark: changed, says: "Home preview stays open under the popup", file: home.js}
+      - {name: Thumbnail strip, mark: changed, says: "Opens the popup on a plain click", file: runpanels.js}
+      - {name: Picture popup, mark: new, says: "Shows one entry's pictures over the page", file: picview.js}
+    links:
+      - [Pages, Thumbnail strip, builds with]
+      - [Thumbnail strip, Picture popup, opens]
 ```
 
 ## Goals / Non-goals
@@ -144,11 +154,17 @@ popup.
   - `tests/js/picview.test.js` (new, on `tests/js/fakedom.js`, extended as needed): the drawn-rectangle function; open,
     fit and full size; Previous, Next and arrows at the ends and with one picture; each way of closing and the calls to
     `history`; a second open while a back is pending; focus return to the same node and to a replacement with the same
-    key; stopped `keydown` and `click`; a load error.
+    key; stopped `keydown` and `click`; a load error; the caption and role text; no touch or pointer-move listener and no
+    `touch-action` set; after the opener's part of the page is redrawn, the popup stays open on the same picture in the
+    same size mode.
+  - `tests/js/page_logic.test.js`: with a pinned home preview, a click whose target is inside `.picview` leaves the
+    preview open, and a click elsewhere outside it still closes it (run through `tests/test_dashboard_page_logic.py`).
   - `tests/js/runpanels.test.js`: `strip` opens the popup with the entry's valid pictures on a plain click, and not on a
     modified or non-primary click; the link attributes are unchanged.
   - `tests/test_dashboard_page_logic.py`: a new function runs `picview.test.js`. The module keeps its one tier marker.
-  - `tests/test_dashboard_assets.py` and `tests/test_dashboard_packaging.py`: list `picview.js`.
+  - `tests/test_dashboard_assets.py` and `tests/test_dashboard_packaging.py`: list `picview.js`. `test_dashboard_assets.py` also
+    asserts that the viewport meta in `index.html` is unchanged and that the `.picview` rules in `app.css` set no
+    `touch-action`.
   - `tests/test_dashboard_layout.py`: add `picview.js` to `SCRIPTS`; in headless Chromium at 390 and 1280 px, open a
     popup with a wide picture and measure fit, full size, the absence of sideways page scroll, the unchanged page scroll
     position after closing with `history.back()`, and a background color that differs between light and dark.
