@@ -286,7 +286,9 @@ full tiers were left to gating.
 
 - AC1: `A::test_reviewer_schemas_take_the_keys_and_a_wrong_type_never_fails`,
   `A::test_implementer_wrong_typed_decisions`, `A::test_nothing_attached_writes_nothing`,
-  `E::test_nothing_attached_leaves_no_trace`
+  `E::test_nothing_attached_leaves_no_trace`,
+  `E::test_a_campaign_spec_reviewers_picture_is_kept_and_left_out_of_the_review`,
+  `E::test_a_recovered_run_of_an_unregistered_persona_keeps_its_picture`
 - AC2: `A::test_later_prompts_do_not_carry_the_keys`, `A::test_a_clean_run_writes_decisions_and_no_finding`,
   `A::test_spec_review_document_drops_the_keys`,
   `E::test_a_fix_loop_carries_no_keys_and_a_symlinked_folder_is_noted`
@@ -321,6 +323,9 @@ layout test passes at all five widths (on a worker), and
 
 After the second gate run: `tests/test_system_map.py` and `tests/test_usage_limits.py` pass, the
 map layout test passes at all five widths (on a worker) and `python3 tools/system_map.py` exits 0.
+
+After the review: `tests/test_attachments_e2e.py` passes. Its two new tests fail when the queue
+stops recording attachments at the spec review step or on the recovered-run path.
 
 ### As shipped (2026-12-29)
 

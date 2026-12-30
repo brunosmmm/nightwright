@@ -8,8 +8,12 @@ import pytest
 
 from nightwright.agentic import attachments as ATT
 from nightwright.agentic import disk_clean as DC
+from nightwright.agentic import queue as Q
+from nightwright.agentic import spec_review as SR
 from nightwright.agentic import store as S
 from test_agentic_e2e import (_git, added, impl_done, make_cfg, make_repo, review, run_cli, script)
+from test_agentic_queue import _apply, _rr, opened  # noqa: F401 - `opened` is a fixture
+from test_agentic_spec_review_loop import begin, finding, reviewed, wtree
 
 pytestmark = pytest.mark.integration
 
@@ -107,3 +111,43 @@ def test_nothing_attached_leaves_no_trace(tmp_path, monkeypatch):
     assert not [f for f in S.read_ledger(cfg, cid, types=["finding"])
                 if f["title"] == "attachment refused"]
     assert not ATT.store_root(cfg).exists()
+
+
+def test_a_campaign_spec_reviewers_picture_is_kept_and_left_out_of_the_review(tmp_path,
+                                                                            monkeypatch):
+    shot = "mkdir -p .nw-attach && echo '*' > .nw-attach/.gitignore && " + SHOT
+    nit = {**finding("nit", "draw the net"), "about": ["U3"],
+           "attachments": [{"path": ".nw-attach/r1.png", "caption": "Plan", "role": "proposed"}]}
+    cfg, _repo, _iid, cid = begin(tmp_path, monkeypatch, [reviewed(findings=[nit], shell=[shot])])
+    Q.tick(cfg)                                     # the review: approve and accept
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "IMPLEMENTING", st.get("park")
+
+    pdir = ATT.project_dir(cfg, st.get("project"))
+    (rec,) = [r for r in ATT.read_index(pdir) if r.get("owner")]
+    assert (rec["persona"], rec["run_id"]) == ("spec_reviewer", "002-spec_reviewer")
+    assert (rec["owner"], rec["title"], rec["about"]) == ("finding", "draw the net", ["U3"])
+    (file,) = rec["files"]
+    assert (file["caption"], file["role"]) == ("Plan", "proposed")
+    assert (pdir / f"{file['sha256']}.png").read_bytes() == b"\x89PNG\r\n\x1a\ndata"
+
+    doc = SR.load_review(cfg, "SPEC-0002", st["spec_review"]["sha"])
+    (saved,) = doc["findings"]
+    assert saved["title"] == "draw the net" and not {"attachments", "about"} & set(saved)
+    assert ".nw-attach" not in _git(wtree(cfg, cid), "log", "--name-only", "--format=")
+
+
+def test_a_recovered_run_of_an_unregistered_persona_keeps_its_picture(opened):    # noqa: F811
+    cfg, cid, ctx = opened
+    st = S.read_state(cfg, cid)
+    (Path(st["repo"]["worktree"]) / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\nkept")
+    verdict = {"decisions": [{"title": "D", "reason": "r",
+                              "attachments": [{"path": "shot.png"}]}]}
+    _apply(ctx, cfg, cid, "unknown", persona="resolver", run_id="009-resolver",
+           run_result=_rr(verdict), budget=1.0)
+    pdir = ATT.project_dir(cfg, st.get("project"))
+    (rec,) = [r for r in ATT.read_index(pdir) if r.get("owner")]
+    assert (rec["persona"], rec["run_id"], rec["title"]) == ("resolver", "009-resolver", "D")
+    assert (pdir / f"{rec['files'][0]['sha256']}.png").read_bytes().endswith(b"kept")
+    (ev,) = S.read_ledger(cfg, cid, types=["agent_decisions"])
+    assert ev["decisions"][0]["files"][0]["sha256"] == rec["files"][0]["sha256"]
