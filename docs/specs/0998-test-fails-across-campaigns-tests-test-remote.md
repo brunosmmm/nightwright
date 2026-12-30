@@ -2,9 +2,10 @@
 id: SPEC-0998
 title: "Close the recurring failure of the two-worker persona cap test as fixed by SPEC-0983"
 short_title: "Persona cap test flake: verify fix"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-30
+updated: 2026-12-30
 source_idea: IDEA-2468
 parent: none
 kind: feature
