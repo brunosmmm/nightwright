@@ -311,11 +311,16 @@ full tiers were left to gating.
 - AC8: `A::test_worker_run_reads_no_local_file`,
   `A::test_record_run_reads_the_setup_note_and_the_worker`
 - AC9: `python3 tools/system_map.py`,
+  `tests/test_system_map.py::test_own_map_loads_and_holds_the_named_parts`,
+  `tests/test_system_map.py::test_the_repositorys_own_list_of_records`,
   `tests/test_dashboard_layout.py::test_the_repositorys_map_is_drawn_without_crossed_boxes_or_covered_labels`
 
 After the first gate run: `tests/test_identity.py` and `tests/test_attachments.py` pass, the map
 layout test passes at all five widths (on a worker), and
 `tests/test_federation_mail.py::test_fsync_500_retries_into_dup` passed 15 solo runs.
+
+After the second gate run: `tests/test_system_map.py` and `tests/test_usage_limits.py` pass, the
+map layout test passes at all five widths (on a worker) and `python3 tools/system_map.py` exits 0.
 
 ### As shipped (2026-12-29)
 
@@ -335,7 +340,7 @@ Built to the Design, with these details:
 - `nw data usage` shows the source's path as `../attachments/**` and counts pictures.
 - Besides the links of *Map changes*, the map has Prompt builder using Attachments (it takes the
   answer keys and the prompt paragraph from there), and the `Agent runs` view places Attachments
-  in its first row.
+  in the third column of its last row, beside Stories.
 
 ## Clock Log
 

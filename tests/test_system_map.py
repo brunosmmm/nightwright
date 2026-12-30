@@ -576,7 +576,12 @@ def test_own_map_loads_and_holds_the_named_parts():
     assert set(by_name) == {*main, *outside, *inner, "Dependency cache", "Work suggestions",
                             "Post-merge checks", "Remote git", "System timeline",
                             "Resource meter", "Idea care", "Usage levels", "Dry project watch",
-                            "Item summaries", "Stories", "Setting advice"}
+                            "Item summaries", "Stories", "Setting advice", "Attachments"}
+    assert by_name["Attachments"]["in"] == "History"                              # SPEC-0993
+    assert by_name["Attachments"]["kind"] == "store"
+    assert by_name["Queue"]["uses"]["Attachments"] == "saves pictures"
+    assert by_name["Agent runs"]["uses"]["Attachments"] == "cleans answers with"
+    assert by_name["Prompt builder"]["uses"]["Attachments"] == "asks for pictures with"
     assert by_name["Setting advice"]["in"] == "Queue"                             # SPEC-0974
     assert by_name["Setting advice"]["uses"] == {"History": "reads",
                                                  "Tests": "reads and sets slots"}
@@ -952,7 +957,8 @@ def test_the_repositorys_own_list_of_records():
                                            "summary: model and cost",
                                            "summary spend today, in the data folder"]),
         "Question": ("escalations folder", ["options", "answer, and who gave it"]),
-        "Agent run": ("in the item's folder", ["role, model", "which backend ran it", "verdict",
+        "Agent run": ("in the item's folder", ["role, model", "which backend ran it",
+                                               "verdict, and pictures kept in the data folder",
                                                "cost", "what it used",
                                                "provider, billing and plan use"]),
         "Usage limit": ("usage limits file", ["backend and kind", "start and end", "reset time",
@@ -969,7 +975,8 @@ def test_the_repositorys_own_list_of_records():
                            ["when", "which machine", "memory, cpu and pressure",
                             "agents and tests running", "whether no job ran meanwhile",
                             "for a Slurm node: load, CPUs and free memory"]),
-        "Step": ("the item's ledger", ["what happened", "when, and by whom"]),
+        "Step": ("the item's ledger", ["what happened", "when, and by whom",
+                                       "a decision and its reason"]),
         "Test result": ("in the item's folder", ["command", "passed or failed", "what it used"]),
         "Past conflicts": ("data folder", ["files each merged item changed",
                                            "conflicts and repair time"]),

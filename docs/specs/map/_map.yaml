@@ -10,12 +10,12 @@ rows:              # view -> rows of entry names, ~ for an empty place (SPEC-080
     - [Agent runs, Tests, Merging, History]
     - ["Claude, Cursor or Pi", Test server, Your repositories]
   Agent runs:
-    - [Attachments, Usage levels, Queue]
+    - [Usage levels, Queue]
     - [Prompt builder, Launcher, Remote runs]
     - [Sessions, Run wrapper, Test server]
     - ["Private /tmp", "Claude, Cursor or Pi", Run folder]
     - [System timeline, Work suggestions, Item summaries]
-    - [Stories]
+    - [Stories, ~, Attachments]
   Queue:
     - [Ideas and specs, Work suggestions, Launcher]
     - [Item summaries, Idea care, ~]
