@@ -105,7 +105,8 @@ merge:
   delete_branch: true
   post_cmds: []
   docs_only_paths: []          # paths no gate reads; enables nw queue merge --docs-only, and a
-                               # base move only in them keeps a green close gate run
+                               # base move only in them keeps a green close gate run;
+                               # * matches within one file or folder name, never /
   pr:
     labels: []
     reviewers: []
@@ -180,7 +181,8 @@ def _check_regenerate(problems, value):
 
 
 def _check_docs_only_paths(problems, value):
-    """SPEC-0234: exact repo-relative paths or `/`-terminated directory prefixes, no globs."""
+    """SPEC-0234: exact repo-relative paths or `/`-terminated directory prefixes. SPEC-0992:
+    either may hold a single `*` within a path segment; no other glob syntax."""
     if value is None:
         return
     if not isinstance(value, list):
@@ -196,8 +198,8 @@ def _check_docs_only_paths(problems, value):
             problems.append(f"{where}: must be repo-relative, not absolute")
         elif ".." in item:
             problems.append(f"{where}: must not contain '..'")
-        elif any(ch in item for ch in "*?["):
-            problems.append(f"{where}: globs are not supported (exact path or dir/ prefix)")
+        elif "**" in item or "?" in item or "[" in item:
+            problems.append(f"{where}: only a single `*` within one path segment is supported")
 
 
 def _check_bool(problems, value, path):

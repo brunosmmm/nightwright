@@ -281,3 +281,35 @@ def test_docs_only_violations_exact_and_prefix_only():
              "docs/LEDGER.md", "README.md", "skills/x/SKILL.md", "src/nightwright/agentic/personas/x.md"]
     assert G.docs_only_violations(paths, allow) == paths
     assert G.docs_only_violations(["a"], []) == ["a"]
+
+
+def test_docs_only_violations_star_stays_within_one_segment():    # SPEC-0992
+    allow = ["docs/specs/BOARDWRIGHT-*.md"]
+    covered = ["docs/specs/BOARDWRIGHT-0082-x.md", "docs/specs/BOARDWRIGHT-.md"]
+    assert G.docs_only_violations(covered, allow) == []
+    paths = ["docs/specs/map/_map.yaml", "docs/specs/BOARDWRIGHT-1/x.md",
+             "docs/specs/OTHER-0001.md", "docs/specs/BOARDWRIGHT-0082.md.bak",
+             "old/docs/specs/BOARDWRIGHT-0082.md", "docs/specs/boardwright-0082.md"]
+    assert G.docs_only_violations(paths, allow) == paths
+    assert G.docs_only_violations([".env", "a/b"], ["*"]) == ["a/b"]      # a leading dot too
+
+
+def test_docs_only_violations_star_in_a_directory_prefix():
+    allow = ["docs/*/notes/"]
+    assert G.docs_only_violations(["docs/a/notes/x/y.md", "docs/.a/notes/y.md"], allow) == []
+    paths = ["docs/a/b/notes/y.md", "docs/notes/y.md", "docs/a/notes", "old/docs/a/notes/y.md"]
+    assert G.docs_only_violations(paths, allow) == paths
+
+
+def test_docs_only_violations_takes_every_other_character_literally():
+    allow = ["docs/[a]-*.md", "docs/[b]/"]
+    assert G.docs_only_violations(["docs/[a]-1.md", "docs/[b]/x.md"], allow) == []
+    paths = ["docs/a-1.md", "docs/[a]-1xmd", "docs/b/x.md"]
+    assert G.docs_only_violations(paths, allow) == paths
+
+
+def test_docs_only_violations_exact_paths_are_not_patterns():
+    exact = ["gen/*.txt", "gen/dir/"]
+    assert G.docs_only_violations(["gen/*.txt"], [], exact=exact) == []
+    paths = ["gen/a.txt", "gen/dir/a.txt"]
+    assert G.docs_only_violations(paths, [], exact=exact) == paths

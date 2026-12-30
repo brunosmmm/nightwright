@@ -1254,7 +1254,7 @@ def _prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None, stop=N
         # Checked before regenerating so a refused merge never runs branch-modified commands.
         bad = git.docs_only_violations(
             git.changed_files(worktree, target_sha, renames=False),
-            list(mcfg.get("docs_only_paths") or []) + list(regen))      # SPEC-0255
+            list(mcfg.get("docs_only_paths") or []), exact=list(regen))  # SPEC-0255
         if bad:
             more = f" (+{len(bad) - 10} more)" if len(bad) > 10 else ""
             cid = state.get("id")

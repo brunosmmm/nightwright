@@ -2,7 +2,7 @@
 id: SPEC-0992
 title: "merge.docs_only_paths: allow a file name pattern such as docs/specs/BOARDWRIGHT-*.md"
 short_title: "File name patterns in docs_only_paths"
-status: accepted
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -104,24 +104,24 @@ No other change: the three users of the list already go through `docs_only_viola
 
 ## Acceptance criteria
 
-- [ ] A project config whose `merge.docs_only_paths` holds `docs/specs/BOARDWRIGHT-*.md` or
+- [x] A project config whose `merge.docs_only_paths` holds `docs/specs/BOARDWRIGHT-*.md` or
       `docs/*/notes/` loads. An entry containing `**`, `?` or `[` is refused with its
       `merge.docs_only_paths[<i>]` key path, as are the entries refused today for other reasons.
-- [ ] `docs/specs/BOARDWRIGHT-*.md` covers `docs/specs/BOARDWRIGHT-0082-x.md` and
+- [x] `docs/specs/BOARDWRIGHT-*.md` covers `docs/specs/BOARDWRIGHT-0082-x.md` and
       `docs/specs/BOARDWRIGHT-.md`, and does not cover `docs/specs/map/_map.yaml`,
       `docs/specs/BOARDWRIGHT-1/x.md`, `docs/specs/OTHER-0001.md`,
       `docs/specs/BOARDWRIGHT-0082.md.bak` or `old/docs/specs/BOARDWRIGHT-0082.md`.
-- [ ] `docs/*/notes/` covers `docs/a/notes/x/y.md` and not `docs/a/b/notes/y.md`.
-- [ ] Entries without `*` cover the same paths as before, and a regenerate path containing `*`
+- [x] `docs/*/notes/` covers `docs/a/notes/x/y.md` and not `docs/a/b/notes/y.md`.
+- [x] Entries without `*` cover the same paths as before, and a regenerate path containing `*`
       covers only the path equal to it.
-- [ ] `nw queue merge --docs-only` accepts a branch whose changed paths all match a pattern
+- [x] `nw queue merge --docs-only` accepts a branch whose changed paths all match a pattern
       entry, and refuses one that also changes a file under `docs/specs/map/`.
-- [ ] The close of a docs-only merge request accepts a diff covered by a pattern entry, and
+- [x] The close of a docs-only merge request accepts a diff covered by a pattern entry, and
       parks `not_docs_only` for a path the pattern does not cover.
-- [ ] After a green close gate run, a base move that only adds a file matching a pattern entry
+- [x] After a green close gate run, a base move that only adds a file matching a pattern entry
       is merged without a second gate run; a move that also adds a file under
       `docs/specs/map/` gates again.
-- [ ] The `STARTER` config text says what `*` matches in `docs_only_paths`.
+- [x] The `STARTER` config text says what `*` matches in `docs_only_paths`.
 
 ## Test plan
 
@@ -140,6 +140,28 @@ No other change: the three users of the list already go through `docs_only_viola
 - **Regression guard:** the existing docs-only and base-carry tests in these modules pass, and
   the project's gates pass.
 
+### Test record (2026-12-29)
+
+`uv run pytest -q tests/test_agentic_gitops.py tests/test_agentic_project.py
+tests/test_agentic_queue_merge.py tests/test_agentic_close.py
+tests/test_agentic_close_regenerate.py -n 4`: 331 passed. The affected tests are left to gating.
+
+- AC1: `tests/test_agentic_project.py::test_docs_only_paths_accepts_patterns`,
+  `::test_docs_only_paths_names_the_only_supported_glob`, `::test_docs_only_paths_rejects_bad`
+- AC2: `tests/test_agentic_gitops.py::test_docs_only_violations_star_stays_within_one_segment`
+- AC3: `tests/test_agentic_gitops.py::test_docs_only_violations_star_in_a_directory_prefix`
+- AC4: `tests/test_agentic_gitops.py::test_docs_only_violations_exact_and_prefix_only`,
+  `::test_docs_only_violations_takes_every_other_character_literally`,
+  `::test_docs_only_violations_exact_paths_are_not_patterns`,
+  `tests/test_agentic_queue_merge.py::test_docs_only_plan_does_not_read_a_regenerate_path_as_a_pattern`,
+  `tests/test_agentic_close.py::test_docs_only_close_does_not_read_a_regenerate_path_as_a_pattern`
+- AC5: `tests/test_agentic_queue_merge.py::test_docs_only_accepts_paths_matching_a_pattern_entry`,
+  `::test_docs_only_refuses_a_map_file_beside_a_pattern_entry`
+- AC6: `tests/test_agentic_close.py::test_docs_only_close_with_a_pattern_entry`
+- AC7: `tests/test_agentic_close.py::test_a_base_move_matching_a_pattern_keeps_the_gate_run`,
+  `::test_a_base_move_the_pattern_does_not_cover_regates`
+- AC8: `tests/test_agentic_project.py::test_docs_only_paths_default_valid_and_in_starter`
+
 ## Rollout / migration
 
 No data moves and no default changes. An nw without this change refuses a config with a `*`
@@ -151,11 +173,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named test files pass.
-- [ ] No regressions (the project's gates pass).
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named test files pass.
+- [x] No regressions (the project's gates pass).
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

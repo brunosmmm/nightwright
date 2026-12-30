@@ -788,6 +788,40 @@ def test_docs_only_accepts_allowlisted_paths_and_records_them(world):
     assert ev["docs_only"] is True and SC.ledger_problems(ev) == []
 
 
+PATTERN = ["docs/specs/BOARDWRIGHT-*.md"]                       # SPEC-0992
+
+
+def test_docs_only_accepts_paths_matching_a_pattern_entry(world):
+    repo, cfg, tmp = world
+    allow_docs(repo, PATTERN)
+    branch_wt(tmp, repo, files={"docs/specs/BOARDWRIGHT-0082-x.md": "x\n",
+                                "docs/specs/BOARDWRIGHT-0083-y.md": "y\n"})
+    p = plan(cfg, docs_only=True)
+    assert p["docs_only"] is True and p["docs_only_paths"] == PATTERN
+
+
+def test_docs_only_refuses_a_map_file_beside_a_pattern_entry(world):
+    repo, cfg, tmp = world
+    allow_docs(repo, PATTERN)
+    branch_wt(tmp, repo, files={"docs/specs/BOARDWRIGHT-0082-x.md": "x\n",
+                                "docs/specs/map/_map.yaml": "y\n"})
+    with pytest.raises(ValueError, match=r"--docs-only refused: 1 paths outside "
+                                          r"merge\.docs_only_paths \(docs/specs/map/_map\.yaml\)"):
+        plan(cfg, docs_only=True)
+
+
+def test_docs_only_plan_does_not_read_a_regenerate_path_as_a_pattern(world):
+    repo, cfg, tmp = world
+    allow_docs(repo)
+    f = repo / ".nw" / "project.yaml"
+    f.write_text(f.read_text().replace("merge:\n", "merge:\n  regenerate:\n"
+                                       "    - {path: 'gen/*.txt', cmd: 'true'}\n", 1))
+    _git(repo, "commit", "-q", "-am", "declare regenerate")
+    branch_wt(tmp, repo, files={"docs/WORKFLOW.md": "x\n", "gen/a.txt": "y\n"})
+    with pytest.raises(ValueError, match=r"1 paths outside .*\(gen/a\.txt\)"):
+        plan(cfg, docs_only=True)
+
+
 def test_cli_docs_only_dry_run_json_and_text(world, monkeypatch):
     repo, cfg, tmp = world
     allow_docs(repo)

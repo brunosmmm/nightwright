@@ -258,14 +258,30 @@ def test_docs_only_paths_default_valid_and_in_starter():
     P.validate(_docs_doc(["docs/design/", "docs/WORKFLOW.md"]))
     P.validate(_docs_doc([]))
     assert "docs_only_paths" in P.STARTER
+    assert "* matches within one file or folder name, never /" in P.STARTER    # SPEC-0992
+
+
+@pytest.mark.parametrize("good", ["docs/specs/BOARDWRIGHT-*.md", "docs/*/notes/", "docs/*.md",
+                                  "*.md", "docs/*-*.md"])
+def test_docs_only_paths_accepts_patterns(good):
+    P.validate(_docs_doc([good]))
+
+
+@pytest.mark.parametrize("bad", ["docs/**", "docs/**/x.md", "docs/***", "docs/?", "docs/[a]",
+                                 "docs/*.m?"])
+def test_docs_only_paths_names_the_only_supported_glob(bad):
+    with pytest.raises(ValueError, match=r"merge\.docs_only_paths\[1\]: only a single `\*` "
+                                         r"within one path segment is supported"):
+        P.validate(_docs_doc(["ok/", bad]))
 
 
 @pytest.mark.parametrize("bad,where", [
     ("docs/", "merge.docs_only_paths"), ([1], r"merge.docs_only_paths\[0\]"),
     (["ok/", ""], r"merge.docs_only_paths\[1\]"), (["  "], r"merge.docs_only_paths\[0\]"),
     (["/etc/x"], r"merge.docs_only_paths\[0\]"), (["docs/../src/"], r"merge.docs_only_paths\[0\]"),
-    (["docs/*.md"], r"merge.docs_only_paths\[0\]"), (["docs/?"], r"merge.docs_only_paths\[0\]"),
-    (["docs/[a]"], r"merge.docs_only_paths\[0\]")])
+    (["docs/**"], r"merge.docs_only_paths\[0\]"), (["docs/?"], r"merge.docs_only_paths\[0\]"),
+    (["docs/[a]"], r"merge.docs_only_paths\[0\]"), (["/docs/*.md"], r"merge.docs_only_paths\[0\]"),
+    (["../*.md"], r"merge.docs_only_paths\[0\]")])
 def test_docs_only_paths_rejects_bad(bad, where):
     with pytest.raises(ValueError, match=where):
         P.validate(_docs_doc(bad))

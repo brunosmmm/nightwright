@@ -169,11 +169,14 @@ def raw_diff(repo, a, b) -> str:
     return git(repo, "diff", "--raw", "--no-renames", "--no-abbrev", "-z", a, b).stdout
 
 
-def docs_only_violations(paths, allow) -> list[str]:
+def docs_only_violations(paths, allow, exact=()) -> list[str]:
     """SPEC-0234: the `paths` no `allow` entry covers. An entry covers a path equal to it, or
-    (when it ends in `/`) any path under that directory prefix."""
-    return [p for p in paths
-            if not any(p == e or (e.endswith("/") and p.startswith(e)) for e in allow)]
+    (when it ends in `/`) any path under that directory prefix. SPEC-0992: a `*` in an entry
+    matches within one path segment, never `/`. A path in `exact` (the `merge.regenerate`
+    targets, which are names and not patterns) is covered only by equality."""
+    covers = [re.compile("[^/]*".join(map(re.escape, e.split("*")))
+                         + (".*" if e.endswith("/") else ""), re.DOTALL) for e in allow]
+    return [p for p in paths if p not in exact and not any(c.fullmatch(p) for c in covers)]
 
 
 def ahead_behind(worktree, base) -> tuple[int, int]:

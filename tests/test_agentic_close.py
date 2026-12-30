@@ -381,6 +381,29 @@ def test_a_base_move_in_a_regenerate_target_regates(world):
     assert "gen.txt" in lost["detail"]
 
 
+PATTERN = "docs/specs/BOARDWRIGHT-*.md"                           # SPEC-0992
+MATCHING = "docs/specs/BOARDWRIGHT-0082-x.md"
+MAP_FILE = "docs/specs/map/_map.yaml"
+
+
+def test_a_base_move_matching_a_pattern_keeps_the_gate_run(world):
+    pcfg = _pcfg(world, docs_only_paths=json.dumps([PATTERN]))
+    out = CL.close_campaign(world["cfg"], world["state"], pcfg, max_attempts=1,
+                            _hooks=_move_once(world, MATCHING))
+    assert out.next_state == "MERGED" and len(_events(out, "gate")) == 1, out
+    assert out.close["base_carry"]["paths"] == [MATCHING]
+
+
+def test_a_base_move_the_pattern_does_not_cover_regates(world):
+    pcfg = _pcfg(world, docs_only_paths=json.dumps([PATTERN]))
+    out = CL.close_campaign(world["cfg"], world["state"], pcfg,
+                            _hooks=_move_once(world, MATCHING, MAP_FILE))
+    assert out.next_state == "MERGED" and out.attempts == 2, out
+    assert len(_events(out, "gate")) == 2 and "base_carry" not in out.close
+    [lost] = _base_findings(out, LOST)
+    assert MAP_FILE in lost["detail"] and MATCHING not in lost["detail"]
+
+
 def test_a_base_that_moves_again_after_the_carry_is_not_merged(world, monkeypatch):
     pcfg = _docs_pcfg(world)
     prep = CL.prepare_close(world["cfg"], world["state"], pcfg)
@@ -955,6 +978,32 @@ def test_docs_only_close_rereads_the_current_allowlist(world):
     out = CL.close_campaign(world["cfg"], st, pcfg)
     assert out.next_state == "PARKED" and out.park["reason"] == "not_docs_only"
     assert "docs/design/a.md" in out.park["detail"]
+
+
+@pytest.mark.parametrize("files, outside", [
+    ({MATCHING: "x\n"}, None),
+    ({MATCHING: "x\n", MAP_FILE: "y\n"}, MAP_FILE),
+], ids=["covered", "map-file"])
+def test_docs_only_close_with_a_pattern_entry(world, files, outside):    # SPEC-0992
+    st, _ = _docs_only_world(world, files)
+    pcfg = _pcfg(world, gates=("false",), docs_only_paths=json.dumps([PATTERN]))
+    out = CL.close_campaign(world["cfg"], st, pcfg)
+    assert _events(out, "gate") == []
+    if outside is None:
+        assert out.next_state == "MERGED", out
+        assert (world["root"] / MATCHING).exists()
+    else:
+        assert out.next_state == "PARKED" and out.park["reason"] == "not_docs_only", out
+        assert f"1 paths outside merge.docs_only_paths: {outside}." in out.park["detail"]
+
+
+def test_docs_only_close_does_not_read_a_regenerate_path_as_a_pattern(world):
+    st, _ = _docs_only_world(world, {"gen/a.txt": "x\n"})
+    pcfg = _pcfg(world, gates=("false",), docs_only_paths=json.dumps(["docs/design/"]),
+                 regenerate="[{path: 'gen/*.txt', cmd: 'true'}]")
+    out = CL.close_campaign(world["cfg"], st, pcfg)
+    assert out.next_state == "PARKED" and out.park["reason"] == "not_docs_only", out
+    assert "1 paths outside merge.docs_only_paths: gen/a.txt." in out.park["detail"]
 
 
 # ---- SPEC-0283: gh pr view ---------------------------------------------------------------

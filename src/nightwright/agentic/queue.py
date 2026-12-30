@@ -13949,7 +13949,7 @@ def plan_merge(cfg, branch, *, project=None, worktree=None, profile=None,
         changed = git.changed_files(root, base, head=branch, renames=False)
         # SPEC-0255: close regenerates declared generated files, so they never count
         regen = [r["path"] for r in (pcfg.get("merge") or {}).get("regenerate") or []]
-        bad = docs_only_violations(changed, allow + regen)
+        bad = docs_only_violations(changed, allow, exact=regen)
         if bad:
             raise ValueError(f"--docs-only refused: {len(bad)} paths outside "
                              f"merge.docs_only_paths ({', '.join(bad[:5])})")
