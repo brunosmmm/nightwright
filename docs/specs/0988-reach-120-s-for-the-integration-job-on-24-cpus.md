@@ -2,7 +2,7 @@
 id: SPEC-0988
 title: "Record that cheaper tests have not brought the integration job to 120 s, and print where its time goes"
 short_title: "Show where integration time goes"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -212,6 +212,10 @@ remove the summary, delete the registration in `tests/conftest.py`.
 ## Split remainders
 
 - Find where the integration job loses time beside its CPU cost — use the timing summary of at least three full gate runs to tell uneven spread, waiting inside tests and contention on the box apart, then remove the cause toward 120 s on 24 cpus or record why it cannot be removed, without dropping or weakening tests (needs: this)
+
+## Post-merge checks
+
+- AC7 — pending — IDEA-2407-20261229-0612 — in `~/.local/share/nightwright/agentic/campaigns/*/gates/*-pytest-integration.log`, take in start order the first three green runs of the whole tier (no test ids in the `cmd` of the matching `.json`) with a line starting `timing: workers=`. As evidence give, for each, the cpus, `duration_s` and CPU-seconds from the `.json`, `summed`, `busy`, the spread and the three slowest tests. Fewer than three such runs is no data.
 
 ## Definition of done
 
