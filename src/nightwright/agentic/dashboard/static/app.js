@@ -4208,7 +4208,23 @@ function createApp(env) {
     else if (!m.total) body.appendChild(el("p", "muted", "No findings recorded."));
     m.groups.forEach(function (g) {
       body.appendChild(el("h3", "pane-group", g.title + ", " + g.rows.length));
-      g.rows.forEach(function (r) { body.appendChild(paneRow(r, m.rounds)); });
+      g.rows.forEach(function (r) {
+        body.appendChild(paneRow(r, m.rounds));
+        if (r.attached) body.appendChild(panelsLib.strip(doc, r.attached));   /* beside the button */
+      });
+    });
+    /* SPEC-0994: what no row has, and the decisions; entries, not buttons */
+    [["Other pictures", m.other], ["Decisions", m.decisions]].forEach(function (g) {
+      if (!g[1].length) return;
+      body.appendChild(el("h3", "pane-group", g[0] + ", " + g[1].length));
+      g[1].forEach(function (e) {
+        var box = el("div", "pane-entry");
+        box.appendChild(el("p", "pane-entry-title", e.title));
+        if (e.severity) box.appendChild(el("p", "muted", e.severity.replace(/_/g, " ")));
+        if (e.reason) box.appendChild(el("p", "", e.reason));
+        box.appendChild(panelsLib.strip(doc, e));
+        body.appendChild(box);
+      });
     });
     return [head, body];
   }

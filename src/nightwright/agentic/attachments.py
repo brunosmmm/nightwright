@@ -1,6 +1,7 @@
 """Pictures on review findings and decisions (SPEC-0993): the answer shape, its validation and
 the permanent store `<data_dir>/attachments/<project>/` (files named by checksum, plus the
-append-only `index.jsonl`). Nothing here ever removes from the store.
+append-only `index.jsonl`), with its only readers (SPEC-0994). Nothing here ever removes from the
+store, and reading it creates nothing.
 
 A run on a worker (SPEC-0995): `pack` reads the named files in the job tree, `hold` writes the sent
 bytes to the run folder, and `record` checks them again there. Only those held bytes are removed.
@@ -21,7 +22,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-RECORD_SCHEMA = "nw.attachment.record.v1"
+RECORD_SCHEMA = "nw.attachment.record.v2"
 FOLDER = ".nw-attach"
 SETUP_NOTE_FILE = "attach-setup.txt"        # in the run folder: what `setup_folder` refused
 ROLES = ("evidence", "before", "proposed")
@@ -30,8 +31,10 @@ MAX_PER_OWNER = 3
 MAX_PER_RUN = 12
 MAX_CAMPAIGN_BYTES = 20 * 1024 * 1024
 CAPTION_MAX = 300
-ABOUT_MAX = 20
-ABOUT_LEN = 200
+META_KEYS_MAX = 20                                      # per finding or decision (SPEC-0994)
+META_VALUES_MAX = 128                                   # per key
+META_KEY_LEN = 64
+META_VALUE_LEN = 200
 DECISIONS_MAX = 20
 TITLE_MAX = 200
 REASON_MAX = 2000
@@ -52,23 +55,27 @@ NOTE_TITLE = "attachment refused"
 # No key is required and `role` has no `enum`, so a CLI never rejects an answer over them.
 _ATTACHMENTS = {"type": "array", "items": {"type": "object", "properties": {
     "path": {"type": "string"}, "caption": {"type": "string"}, "role": {"type": "string"}}}}
-_ABOUT = {"type": "array", "items": {"type": "string"}}
-FINDING_PROPERTIES = {"attachments": _ATTACHMENTS, "about": _ABOUT}
+_METADATA = {"type": "object",
+             "additionalProperties": {"type": "array", "items": {"type": "string"}}}
+FINDING_PROPERTIES = {"attachments": _ATTACHMENTS, "metadata": _METADATA}
+_UNPROMPTED = (*FINDING_PROPERTIES, "about")     # `about`: what answers carried before SPEC-0994
 DECISIONS_PROPERTY = {"type": "array", "items": {"type": "object", "properties": {
     "title": {"type": "string"}, "reason": {"type": "string"},
-    "attachments": _ATTACHMENTS, "about": _ABOUT}}}
+    "attachments": _ATTACHMENTS, "metadata": _METADATA}}}
 
 PROMPT = f"""\
 Pictures (optional): a finding may carry `attachments` (`path`, `caption`, `role` = `evidence`,
-`before` or `proposed`) and `about` (strings naming what it concerns); an implementer may list
-`decisions` (`title`, `reason`, `attachments`, `about`). Leave the keys out when you have nothing
-to show. Only PNG and JPEG files inside the worktree are taken, without symlinks. Limits:
+`before` or `proposed`) and `metadata` (flat key-value data on what it concerns: each key holds a
+list of plain strings, as in `{{"net": ["VBUS"]}}`); an implementer may list `decisions` (`title`,
+`reason`, `attachments`, `metadata`). Leave the keys out when you have nothing to show. Only PNG
+and JPEG files inside the worktree are taken, without symlinks. Limits:
 {MAX_FILE_BYTES // (1024 * 1024)} MiB a file, {MAX_PER_OWNER} files per finding or decision, \
 {MAX_PER_RUN} per run, {MAX_CAMPAIGN_BYTES // (1024 * 1024)} MiB per campaign, {DECISIONS_MAX} \
-decisions; `caption` {CAPTION_MAX}, `about` {ABOUT_MAX} strings of {ABOUT_LEN}, `title`
-{TITLE_MAX} and `reason` {REASON_MAX} characters. New pictures go under `{FOLDER}/`, and only
-when `{FOLDER}/.gitignore` is there (otherwise make none). Paths are relative to the worktree
-root."""
+decisions; `caption` {CAPTION_MAX}, `title` {TITLE_MAX} and `reason` {REASON_MAX} characters;
+`metadata` {META_KEYS_MAX} keys of {META_KEY_LEN} characters, {META_VALUES_MAX} values of \
+{META_VALUE_LEN} characters per key, and what is over these is dropped. New pictures go under
+`{FOLDER}/`, and only when `{FOLDER}/.gitignore` is there (otherwise make none). Paths are
+relative to the worktree root."""
 
 
 def _declared(schema) -> tuple:
@@ -115,8 +122,57 @@ def _list(owner: dict, key: str, where: str, notes: list):
     return owner[key]
 
 
+def _metadata(owner: dict, where: str, notes: list) -> None:
+    """Make `metadata`, and the `about` list of an older answer, one well-typed, limited
+    `metadata`. What is wrong or over a limit is dropped, never cut."""
+    pairs, given = [], False
+    if "metadata" in owner:
+        meta = owner.pop("metadata")
+        if isinstance(meta, dict):
+            pairs, given = list(meta.items()), True
+        else:
+            notes.append(f"{where}: `metadata` is not an object; dropped")
+    about = _list(owner, "about", where, notes)
+    if about is not None:
+        del owner["about"]
+        pairs.append(("about", about))
+        given = True
+    if not given:
+        return
+    why, merged, out = {}, {}, {}           # `why`: each problem once, in the order found
+    for key, values in pairs:
+        if not isinstance(values, list):
+            why["a `metadata` value that is not a list"] = True
+            continue
+        strings = [v for v in values if isinstance(v, str)]
+        if len(strings) != len(values):
+            why["a `metadata` value that is not a string"] = True
+        kept = merged.setdefault(clean_text(key, len(key)), {})     # equal keys are merged
+        kept.update(dict.fromkeys(clean_text(v, len(v)) for v in strings))
+    for key, values in merged.items():
+        values = [v for v in values if v]
+        if not key or not values:
+            continue
+        if len(key) > META_KEY_LEN:
+            why[f"a `metadata` key over {META_KEY_LEN} characters"] = True
+            continue
+        short = [v for v in values if len(v) <= META_VALUE_LEN]
+        if len(short) != len(values):
+            why[f"a `metadata` value over {META_VALUE_LEN} characters"] = True
+        if not short:
+            continue
+        if len(out) >= META_KEYS_MAX:
+            why[f"`metadata` over {META_KEYS_MAX} keys"] = True
+            continue
+        if len(short) > META_VALUES_MAX:
+            why[f"over {META_VALUES_MAX} values under one `metadata` key"] = True
+        out[key] = short[:META_VALUES_MAX]
+    notes += [f"{where}: {problem}; dropped" for problem in why]
+    owner["metadata"] = out
+
+
 def _clean_extras(owner: dict, where: str, notes: list) -> dict:
-    """A copy of `owner` with well-typed, limited `attachments` and `about`."""
+    """A copy of `owner` with well-typed, limited `attachments` and `metadata`."""
     owner = dict(owner)
     files = _list(owner, "attachments", where, notes)
     if files is not None:
@@ -132,16 +188,7 @@ def _clean_extras(owner: dict, where: str, notes: list) -> dict:
                 item["role"] = "evidence"
             kept.append(item)
         owner["attachments"] = kept
-    about = _list(owner, "about", where, notes)
-    if about is not None:
-        strings = [a for a in about if isinstance(a, str)]
-        if len(strings) != len(about):
-            notes.append(f"{where}: an `about` item is not a string; dropped")
-        if len(strings) > ABOUT_MAX:
-            notes.append(f"{where}: `about` cut to {ABOUT_MAX} strings")
-        if any(len(a) > ABOUT_LEN for a in strings[:ABOUT_MAX]):
-            notes.append(f"{where}: an `about` string cut to {ABOUT_LEN} characters")
-        owner["about"] = [clean_text(a, ABOUT_LEN) for a in strings[:ABOUT_MAX]]
+    _metadata(owner, where, notes)
     return owner
 
 
@@ -180,7 +227,7 @@ def stripped(answer):
         return answer
     out = {k: v for k, v in answer.items() if k != "decisions"}
     if isinstance(out.get("findings"), list):
-        out["findings"] = [{k: v for k, v in f.items() if k not in FINDING_PROPERTIES}
+        out["findings"] = [{k: v for k, v in f.items() if k not in _UNPROMPTED}
                            if isinstance(f, dict) else f for f in out["findings"]]
     return out
 
@@ -262,12 +309,7 @@ def read_picture(worktree, path: str) -> tuple:
                            dir_fd=fds[-1]))
         if not stat.S_ISREG(os.fstat(fds[-1]).st_mode):
             raise Refused("not a regular file")
-        data = b""
-        while len(data) <= MAX_FILE_BYTES:
-            chunk = os.read(fds[-1], MAX_FILE_BYTES + 1 - len(data))
-            if not chunk:
-                break
-            data += chunk
+        data = _read_capped(fds[-1])
     except Refused:
         raise
     except (OSError, ValueError) as e:
@@ -278,10 +320,26 @@ def read_picture(worktree, path: str) -> tuple:
             os.close(fd)
     if len(data) > MAX_FILE_BYTES:
         raise Refused(f"over {MAX_FILE_BYTES // (1024 * 1024)} MiB")
-    for magic, mime, ext in _SIGNATURES:
-        if data.startswith(magic):
-            return data, mime, ext
-    raise Refused("not a PNG or JPEG file")
+    kind = _signature(data)
+    if kind is None:
+        raise Refused("not a PNG or JPEG file")
+    return (data, *kind)
+
+
+def _read_capped(fd: int) -> bytes:
+    """The file's bytes, at most one over `MAX_FILE_BYTES`."""
+    data = b""
+    while len(data) <= MAX_FILE_BYTES:
+        chunk = os.read(fd, MAX_FILE_BYTES + 1 - len(data))
+        if not chunk:
+            break
+        data += chunk
+    return data
+
+
+def _signature(data: bytes):
+    """`(mime type, extension)` by the first bytes, or None."""
+    return next(((mime, ext) for magic, mime, ext in _SIGNATURES if data.startswith(magic)), None)
 
 
 # ---- the store --------------------------------------------------------------------------------
@@ -310,6 +368,115 @@ def read_index(pdir: Path) -> list:
         if isinstance(row, dict):
             out.append(row)
     return out
+
+
+# ---- reading the store (SPEC-0994): no folder, file or lock is created -------------------------
+
+
+def _project_dirs(cfg) -> list:
+    try:
+        return sorted(p for p in store_root(cfg).iterdir() if p.is_dir())
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+
+
+def _with_metadata(rec: dict) -> dict:
+    """A copy of a stored record with `metadata`; an older one's `about` list is its `about`."""
+    rec = dict(rec)
+    about = rec.pop("about", None)
+    if not isinstance(rec.get("metadata"), dict):
+        rec["metadata"] = {"about": about} if about else {}
+    return rec
+
+
+def listing(cfg, *, project=None, commit=None, idea=None, spec=None, campaign=None, run_id=None,
+            metadata=()) -> list:
+    """Every project's records that pass all the filters, oldest first, each with its `commits`,
+    `merged` SHAs and file `path`s. `commit` is a SHA prefix; `metadata` is `(key, value)` pairs."""
+    exts = {mime: ext for _magic, mime, ext in _SIGNATURES}
+    out = []
+    for pdir in _project_dirs(cfg):
+        rows = read_index(pdir)
+        links = [r for r in rows if not r.get("owner")]
+        for rec in rows:
+            if not rec.get("owner"):
+                continue
+            rec = _with_metadata(rec)
+            mine = [r for r in links if r.get("campaign") == rec.get("campaign")]
+            rec["commits"] = [r["commit"] for r in mine
+                              if r.get("commit") and r.get("run_id") == rec.get("run_id")]
+            rec["merged"] = [r["merged"] for r in mine if r.get("merged")]
+            rec["files"] = [{**f, "path": str((pdir / (f["sha256"] + exts[f["type"]])).absolute())}
+                            for f in rec.get("files") or []]
+            if any(want is not None and rec.get(key) != want for key, want in
+                   (("project", project), ("campaign", campaign), ("run_id", run_id))):
+                continue
+            if any(want is not None and str(rec.get(key) or "").lower() != want.lower()
+                   for key, want in (("idea", idea), ("spec", spec))):
+                continue
+            if commit is not None and not any(
+                    str(sha or "").lower().startswith(commit.lower())
+                    for sha in (rec.get("head"), *rec["commits"], *rec["merged"])):
+                continue
+            if all(value in rec["metadata"].get(key, ()) for key, value in metadata):
+                out.append(rec)
+    return sorted(out, key=lambda r: str(r.get("ts") or ""))
+
+
+def for_campaign(cfg, state: dict) -> dict | None:
+    """One campaign's `{"findings": [...], "decisions": [...]}`, or None without an entry.
+    Findings are joined by `key`, decisions by title and reason; the index is oldest first."""
+    findings, decisions = {}, {}
+    for rec in read_index(project_dir(cfg, state.get("project"))):
+        if not rec.get("owner") or rec.get("campaign") != state.get("id"):
+            continue
+        rec = _with_metadata(rec)
+        if rec["owner"] == "finding":
+            entry = findings.setdefault(rec.get("key"), {"key": rec.get("key"), "title": "",
+                                                         "severity": "", "metadata": {},
+                                                         "files": []})
+            entry.update(title=rec.get("title") or "", severity=rec.get("severity") or "")
+        else:
+            entry = decisions.setdefault(
+                (rec.get("title"), rec.get("reason")),
+                {"title": rec.get("title") or "", "reason": rec.get("reason") or "",
+                 "metadata": {}, "files": []})
+        for key, values in rec["metadata"].items():
+            have = entry["metadata"].setdefault(key, [])
+            for value in values:
+                if value not in have:
+                    have.append(value)
+        for f in rec.get("files") or []:
+            if all(f["sha256"] != x["sha256"] for x in entry["files"]):
+                entry["files"].append({k: f.get(k) for k in ("sha256", "caption", "role")})
+    out = {"findings": [f for f in findings.values() if f["files"] or f["metadata"]],
+           "decisions": list(decisions.values())}
+    return out if out["findings"] or out["decisions"] else None
+
+
+def read_picture_by_sha(cfg, sha256):
+    """`(bytes, content type)` of the stored picture with this checksum, or None. Only a regular
+    file, no symlink, within the size limit, a PNG or JPEG whose content has that checksum."""
+    if not isinstance(sha256, str) or not _SHA.fullmatch(sha256):
+        return None
+    for pdir in _project_dirs(cfg):
+        for _magic, _mime, ext in _SIGNATURES:
+            try:
+                fd = os.open(pdir / (sha256 + ext), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError:
+                continue
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    continue
+                data = _read_capped(fd)
+            except OSError:
+                continue
+            finally:
+                os.close(fd)
+            kind = _signature(data)
+            if kind and len(data) <= MAX_FILE_BYTES and hashlib.sha256(data).hexdigest() == sha256:
+                return data, kind[0]
+    return None
 
 
 def _append(pdir: Path, row: dict) -> None:
@@ -517,10 +684,11 @@ class _Held:
 # ---- recording --------------------------------------------------------------------------------
 
 def _owners(answer: dict) -> list:
-    """`[(owner, index, item)]`: the findings with attachments or `about`, and every decision."""
+    """`[(owner, index, item)]`: the findings with attachments or `metadata`, and every
+    decision."""
     findings = answer.get("findings")
     out = [("finding", i, f) for i, f in enumerate(findings if isinstance(findings, list) else [])
-           if isinstance(f, dict) and (f.get("attachments") or f.get("about"))]
+           if isinstance(f, dict) and (f.get("attachments") or f.get("metadata"))]
     out += [("decision", i, d) for i, d in enumerate(answer.get("decisions") or [])]
     return out
 
@@ -551,7 +719,7 @@ def record(cfg, state: dict, persona: str, run_id: str, answer, *, worker=None, 
             if owner == "decision":             # listed even when the store cannot be written
                 decisions.append({"title": item.get("title") or "",
                                   "reason": item.get("reason") or "",
-                                  "about": item.get("about") or [], "files": []})
+                                  "metadata": item.get("metadata") or {}, "files": []})
         if owners:
             keep = _store(cfg, state, persona, run_id, owners, decisions, notes, held=held,
                           head=head, idea=idea)
@@ -642,7 +810,7 @@ def _store(cfg, state, persona, run_id, owners, decisions, notes, *, held, head,
                            "project": state.get("project"), "campaign": cid, "idea": idea,
                            "spec": state.get("spec_id"), "run_id": run_id, "persona": persona,
                            "head": head, "owner": owner, "index": index, "title": title,
-                           "about": item.get("about") or [], "files": files, **extra})
+                           "metadata": item.get("metadata") or {}, "files": files, **extra})
         if unfetched:
             notes.append(unfetched)
     return failed

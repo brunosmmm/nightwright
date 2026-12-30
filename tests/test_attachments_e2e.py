@@ -31,13 +31,13 @@ def _run(tmp_path, monkeypatch, runs):
 
 def test_pictures_are_kept_after_merge_and_sweep(tmp_path, monkeypatch):
     shot = {"attachments": [{"path": ".nw-attach/r1.png", "caption": "Before", "role": "before"}],
-            "about": ["U3"]}
+            "metadata": {"part": ["U3"]}}
     impl = impl_done(shell=[SHOT])
     impl["verdict"]["decisions"] = [{"title": "Kept the net", "reason": "shorter", **shot}]
     finding = {"severity": "nit", "title": "spacing", "suggested_fix": "none",
                "files": ["feature.txt"], **shot}
     bad = {"severity": "nit", "title": "bad one", "suggested_fix": "none",
-           "attachments": [{"path": "/etc/hostname"}], "about": 5}
+           "attachments": [{"path": "/etc/hostname"}], "metadata": 5}
     repo, cfg, cid, st = _run(tmp_path, monkeypatch, [impl, review(findings=[finding, bad])])
 
     assert st["state"] == "MERGED" and st["counters"]["parks"] == 0, st
@@ -51,6 +51,7 @@ def test_pictures_are_kept_after_merge_and_sweep(tmp_path, monkeypatch):
     records = [r for r in rows if r.get("owner")]
     assert [(r["owner"], r["title"]) for r in records] == [
         ("decision", "Kept the net"), ("finding", "spacing"), ("finding", "bad one")]
+    assert [r["metadata"] for r in records] == [{"part": ["U3"]}, {"part": ["U3"]}, {}]
     sha = records[0]["files"][0]["sha256"]
     assert records[1]["files"][0]["sha256"] == sha and records[2]["files"] == []
     stored = pdir / f"{sha}.png"
@@ -67,9 +68,9 @@ def test_pictures_are_kept_after_merge_and_sweep(tmp_path, monkeypatch):
     notes = [f for f in S.read_ledger(cfg, cid, types=["finding"])
              if f["title"] == "attachment refused"]
     assert len(notes) == 1 and "absolute path" in notes[0]["detail"]
-    assert "`about` is not a list" in notes[0]["detail"]
+    assert "`metadata` is not an object" in notes[0]["detail"]
     ok = {e["persona"]: e["verdict_ok"] for e in S.read_ledger(cfg, cid, types=["run.end"])}
-    assert ok["implementer"] and ok["conformance_reviewer"], ok    # the bad `about` included
+    assert ok["implementer"] and ok["conformance_reviewer"], ok    # the bad `metadata` included
     assert "attachments" not in st["last_review"]["verdicts"]["conformance_reviewer"]["findings"][0]
 
     old = time.time() - 400 * 86400
@@ -116,7 +117,7 @@ def test_nothing_attached_leaves_no_trace(tmp_path, monkeypatch):
 def test_a_campaign_spec_reviewers_picture_is_kept_and_left_out_of_the_review(tmp_path,
                                                                             monkeypatch):
     shot = "mkdir -p .nw-attach && echo '*' > .nw-attach/.gitignore && " + SHOT
-    nit = {**finding("nit", "draw the net"), "about": ["U3"],
+    nit = {**finding("nit", "draw the net"), "metadata": {"part": ["U3"]},
            "attachments": [{"path": ".nw-attach/r1.png", "caption": "Plan", "role": "proposed"}]}
     cfg, _repo, _iid, cid = begin(tmp_path, monkeypatch, [reviewed(findings=[nit], shell=[shot])])
     Q.tick(cfg)                                     # the review: approve and accept
@@ -126,14 +127,15 @@ def test_a_campaign_spec_reviewers_picture_is_kept_and_left_out_of_the_review(tm
     pdir = ATT.project_dir(cfg, st.get("project"))
     (rec,) = [r for r in ATT.read_index(pdir) if r.get("owner")]
     assert (rec["persona"], rec["run_id"]) == ("spec_reviewer", "002-spec_reviewer")
-    assert (rec["owner"], rec["title"], rec["about"]) == ("finding", "draw the net", ["U3"])
+    assert (rec["owner"], rec["title"], rec["metadata"]) == ("finding", "draw the net",
+                                                               {"part": ["U3"]})
     (file,) = rec["files"]
     assert (file["caption"], file["role"]) == ("Plan", "proposed")
     assert (pdir / f"{file['sha256']}.png").read_bytes() == b"\x89PNG\r\n\x1a\ndata"
 
     doc = SR.load_review(cfg, "SPEC-0002", st["spec_review"]["sha"])
     (saved,) = doc["findings"]
-    assert saved["title"] == "draw the net" and not {"attachments", "about"} & set(saved)
+    assert saved["title"] == "draw the net" and not {"attachments", "metadata"} & set(saved)
     assert ".nw-attach" not in _git(wtree(cfg, cid), "log", "--name-only", "--format=")
 
 

@@ -14,6 +14,7 @@ from click.testing import CliRunner
 
 import waits
 from fixtures.dashboard_data import ACTIVE, LEAN, seed, seed_artifacts
+from nightwright.agentic import attachments as ATT
 from nightwright.agentic import followups
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import campaign as CP
@@ -370,3 +371,28 @@ def test_the_waits_section_is_the_campaigns_totals_and_fails_alone(world, monkey
     d = CP.build(cfg, ACTIVE)
     assert d["waits"] == {"error": "ValueError: no waits"}
     assert d["state"]["state"] == "IMPLEMENTING" and d["runs"]
+
+
+def test_the_document_has_attachments_only_with_records(world):          # SPEC-0994
+    cfg = world["cfg"]
+    assert "attachments" not in CP.build(cfg, ACTIVE)
+    st = S.read_state(cfg, ACTIVE)
+    ATT.record(cfg, st, "implementer", "001-implementer", {"decisions": [
+        {"title": "D\x1b[31m<b>x</b>", "reason": "why\x00", "metadata": {"net": ["V\x1bBUS"]}}]})
+    with (ATT.project_dir(cfg, st.get("project")) / "index.jsonl").open("a") as f:
+        f.write(json.dumps({"campaign": ACTIVE, "owner": "decision", "title": "raw\x1b",
+                            "reason": "r", "about": ["a\x1b"], "files": []}) + "\n")
+    got = json.loads(get(world["port"], f"/api/campaigns/{ACTIVE}")[1])["attachments"]
+    assert got["findings"] == []
+    assert got["decisions"] == [
+        {"title": "D[31m<b>x</b>", "reason": "why", "metadata": {"net": ["VBUS"]}, "files": []},
+        {"title": "raw", "reason": "r", "metadata": {"about": ["a"]}, "files": []}]
+
+
+def test_an_attachments_failure_fails_alone(world, monkeypatch):         # SPEC-0994
+    def boom(*a, **k):
+        raise ValueError("no store")
+    monkeypatch.setattr(ATT, "for_campaign", boom)
+    d = CP.build(world["cfg"], ACTIVE)
+    assert d["attachments"] == {"error": "ValueError: no store"}
+    assert d["timeline"] and d["runs"] and d["story"]["events"]

@@ -1,7 +1,9 @@
 """SPEC-0414 / SPEC-0428: the dashboard server in a thread on 127.0.0.1:0 over real sockets,
 against the seeded data dir. A loopback bind needs no credential (SPEC-0428)."""
+import hashlib
 import http.client
 import json
+import os
 import threading
 import time
 
@@ -10,6 +12,7 @@ import waits
 
 from fixtures.dashboard_data import ACTIVE, seed
 from test_dashboard_snapshot import check_schema, ledger_run_end
+from nightwright.agentic import attachments as ATT
 from nightwright.agentic.dashboard import auth as A
 from nightwright.agentic.dashboard import roadmap as ROAD
 from nightwright.agentic.dashboard import server as DS
@@ -423,3 +426,82 @@ def test_a_warming_server_answers_loading_at_once(s):
         release.set()
     assert waits.until(lambda: s.srv.roadmap.builds == 1 and not s.srv.roadmap._warming)
     assert s.req()[0] == 200 and s.req(path="/api/roadmap")[0] == 200
+
+
+# ---- stored pictures (SPEC-0994) ---------------------------------------------------------------
+
+PIC_PNG = b"\x89PNG\r\n\x1a\nbody"
+PIC_JPG = b"\xff\xd8\xffbody"
+
+
+def _stored(s, data, ext=".png", name=None, project="Proj"):
+    pdir = ATT.project_dir(s.cfg, project)
+    pdir.mkdir(parents=True, exist_ok=True)
+    sha = name or hashlib.sha256(data).hexdigest()
+    (pdir / (sha + ext)).write_bytes(data)
+    return sha
+
+
+@pytest.mark.parametrize("data,ext,ctype", [(PIC_PNG, ".png", "image/png"),
+                                            (PIC_JPG, ".jpg", "image/jpeg"),
+                                            (PIC_JPG, ".png", "image/jpeg")])
+def test_a_stored_picture_is_served_as_an_image_and_nothing_else(s, data, ext, ctype):
+    _stored(s, b"\x89PNG\r\n\x1a\nother", project="Aaa")
+    sha = _stored(s, data, ext)
+    status, headers, body = s.req(path=f"/api/attachments/{sha}")
+    assert (status, body) == (200, data)
+    assert headers["content-type"] == ctype
+    assert headers["x-content-type-options"] == "nosniff"
+    assert headers["content-security-policy"] == "default-src 'none'; sandbox"
+    assert s.audit() == []
+
+
+def _symlink(s):
+    sha = hashlib.sha256(PIC_PNG).hexdigest()
+    pdir = ATT.project_dir(s.cfg, "Proj")
+    pdir.mkdir(parents=True)
+    target = pdir / "elsewhere"
+    target.write_bytes(PIC_PNG)
+    (pdir / f"{sha}.png").symlink_to(target)
+    return sha
+
+
+def _fifo(s):
+    pdir = ATT.project_dir(s.cfg, "Proj")
+    pdir.mkdir(parents=True)
+    os.mkfifo(pdir / ("f" * 64 + ".png"))
+    return "f" * 64
+
+
+@pytest.mark.parametrize("make", [
+    lambda s: "0" * 64,                                                  # no store
+    lambda s: _stored(s, PIC_PNG) and "0" * 64,                          # unknown
+    lambda s: _stored(s, PIC_PNG).upper(),
+    lambda s: _stored(s, PIC_PNG)[:63],
+    lambda s: _stored(s, PIC_PNG) + ".png",
+    lambda s: "index.jsonl",
+    lambda s: "..%2F" + "0" * 64,
+    lambda s: _stored(s, PIC_PNG + b"x" * ATT.MAX_FILE_BYTES),           # over 2 MiB
+    lambda s: _stored(s, b"<svg onload=alert(1)>"),                      # no PNG or JPEG
+    lambda s: _stored(s, PIC_PNG, name="a" * 64),                        # another checksum
+    _symlink, _fifo,
+], ids=["no-store", "unknown", "upper", "short", "suffix", "name", "traversal", "too-big",
+        "not-a-picture", "wrong-sum", "symlink", "fifo"])
+def test_a_picture_the_reader_does_not_take_is_404(s, make):
+    status, headers, body = s.req(path=f"/api/attachments/{make(s)}")
+    assert status == 404 and json.loads(body) == {"error": "not found"}
+    assert headers["content-type"] == "application/json"
+
+
+def test_the_picture_route_refuses_other_methods_hosts_and_identities(s, monkeypatch):
+    path = f"/api/attachments/{_stored(s, PIC_PNG)}"
+    status, headers, body = s.req("POST", path, body=b"{}")
+    assert status == 405 and headers["allow"] == "GET" and PIC_PNG not in body
+    status, _h, body = s.req(path=path, headers={"Host": "evil.example"}, host=False)
+    assert status == 403 and json.loads(body)["reason"] == "bad_host"
+    assert s.req(path=path, body=b"x")[0] == 413
+    monkeypatch.setattr(s.srv.RequestHandlerClass, "identity", lambda self, **k: None)
+    status, _h, body = s.req(path=path)
+    assert status == 403 and json.loads(body)["reason"] == "identity"
+    stored = sorted(p.name for p in ATT.store_root(s.cfg).rglob("*"))
+    assert stored == sorted(["Proj", path.rsplit("/", 1)[1] + ".png"])   # nothing made by reading

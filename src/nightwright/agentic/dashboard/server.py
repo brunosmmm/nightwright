@@ -23,6 +23,7 @@
 - SPEC-0965: `GET /api/story` and `POST /api/story/visit|write|hide` (`..stories`); the GET adds
   each project's color slot (SPEC-0970).
 - SPEC-0614: `GET /api/flow/aggregate`, the flow across campaigns (`aggregate.py`, lazy).
+- SPEC-0994: `GET /api/attachments/<sha256>`, one stored picture, as an image and nothing else.
 - SPEC-0430: `GET /api/campaigns/<cid>` and the live run tail `GET /api/campaigns/<cid>/tail`.
 - SPEC-0432: the default bind `auto[:PORT]`, one process with a loopback listener (mode `local`)
   and, whenever this host has a tailnet address, a tailnet listener (mode `whois`) kept by
@@ -51,6 +52,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ... import project_colors as PC
+from .. import attachments as ATT
 from .. import stories as STORY
 from . import answers as ANS
 from . import assets as AS
@@ -85,6 +87,8 @@ _SUGGEST_ROUTE = re.compile(r"^/api/suggest/([A-Za-z0-9._-]{1,80})/(plan|apply)$
 _IDEA_ROUTE = re.compile(r"^/api/ideas/(IDEA-\d+)/(plan|apply)$")     # SPEC-0712
 _CARE_ROUTE = re.compile(r"^/api/care/(IDEA-\d+)/(plan|apply)$")     # SPEC-0894
 _STORY_POSTS = ("/api/story/visit", "/api/story/write", "/api/story/hide")     # SPEC-0965
+_PICTURE_ROUTE = re.compile(r"^/api/attachments/([^/]+)$")              # SPEC-0994
+_PICTURE_CSP = "default-src 'none'; sandbox"
 _CAMPAIGN_ROUTE = re.compile(r"^/api/campaigns/([^/]+)(/tail)?$")
 
 
@@ -440,6 +444,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             q = parse_qs(parts.query)               # an empty parameter is dropped: no bound
             return self._aggregate(**{key: (q.get(key) or [None])[0]
                                       for key in ("project", "since", "until")})
+        m = _PICTURE_ROUTE.match(path)
+        if m:
+            return self._picture(m.group(1))
         m = _CAMPAIGN_ROUTE.match(path)
         if m:
             if m.group(2):
@@ -452,6 +459,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_HEAD = _handle
 
     # ---- reads -------------------------------------------------------------------------------
+
+    def _picture(self, sha256):
+        """SPEC-0994: the checksum is all the request gives; the reader finds and checks the file."""
+        found = ATT.read_picture_by_sha(self.server.cfg, sha256)
+        if found is None:
+            return self._send(404, {"error": "not found"})
+        self._send(200, raw=found[0], ctype=found[1],
+                   headers=[("Content-Security-Policy", _PICTURE_CSP)])
 
     def _loading(self, e: Loading):
         """SPEC-0663: the first document is still being built."""

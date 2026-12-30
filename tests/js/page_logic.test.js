@@ -7753,3 +7753,70 @@ test("home usage fact: `as of` follows the backend whose report is old; Claude a
   assert.ok(alone.includes("Claude 40% of 5-hour, resets 2:20 am \u00b7 week 12%, as of 1:05 am"), alone);
   assert.equal(alone.split("as of 1:05 am").length, 2);
 });
+
+// ---- SPEC-0994: stored pictures, metadata and decisions in the findings list ----------------------
+
+const PIC = "c".repeat(64), HTML = "<img src=x onerror=alert(1)>";
+const keptDoc = () => {
+  const d = paneDoc();
+  d.attachments = {
+    findings: [
+      { key: "k1", title: "open one", severity: "major", metadata: { net: ["VBUS"] },
+        files: [{ sha256: PIC, caption: "Before", role: "before" }] },
+      { key: "gone", title: HTML, severity: "nit", metadata: { part: ["U3", "U4"] }, files: [] }],
+    decisions: [{ title: HTML, reason: "<b>why</b>", metadata: { k: [HTML] }, files: [] }] };
+  return d;
+};
+const listOf = (t) => byClass(paneOf(t), "pane-scroll")[0];
+const headings = (t) => byClass(listOf(t), "pane-group").map((h) => h.textContent);
+const imagesIn = (node) => node.find((e) => e.tag === "img");
+
+test("SPEC-0994: the strip stands under its row, the other pictures and decisions after the findings", DRILL_SKIP, async () => {
+  const t = await openDrill(keptDoc());
+  const row = byKey(t, "drill-pane", "f:k1"), kids = listOf(t).children;
+  const strip = kids[kids.indexOf(row) + 1];
+  assert.ok(strip.classList.contains("pane-strip"), strip.dump());
+  assert.equal(imagesIn(strip)[0].src, "/api/attachments/" + PIC);
+  assert.ok(strip.textContent.includes("net: VBUS"));
+  assert.equal(imagesIn(row).length, 0);                 // the link is beside the button
+  assert.equal(byClass(listOf(t), "pane-strip").length, 3);
+  assert.deepEqual(headings(t).slice(-2), ["Other pictures, 1", "Decisions, 1"]);
+  assert.equal(headings(t).length, 5);
+  assert.equal(byClass(paneOf(t), "pane-total")[0].textContent, "3");
+  const entries = byClass(listOf(t), "pane-entry");
+  assert.equal(entries.length, 2);
+  for (const e of entries) assert.equal(e.find((n) => n.tag === "button" || n.tag === "img" || n.tag === "b").length, 0);
+  assert.ok(entries[0].textContent.includes(HTML) && entries[0].textContent.includes("nit"));
+  assert.ok(entries[0].textContent.includes("part: U3, U4"));
+  assert.ok(entries[1].textContent.includes(HTML) && entries[1].textContent.includes("<b>why</b>"));
+  assert.ok(entries[1].textContent.includes("k: " + HTML));
+});
+
+test("SPEC-0994: the groups are drawn without any finding", DRILL_SKIP, async () => {
+  const d = keptDoc();
+  d.flow.findings = [];
+  const t = await openDrill(d);
+  assert.deepEqual(headings(t), ["Other pictures, 2", "Decisions, 1"]);
+  assert.ok(listOf(t).textContent.includes("No findings recorded."));
+});
+
+test("SPEC-0994: a document without attachments draws the list as before", DRILL_SKIP, async () => {
+  const t = await openDrill(paneDoc());
+  assert.equal(byClass(paneOf(t), "pane-strip").length, 0);
+  assert.equal(byClass(paneOf(t), "pane-entry").length, 0);
+  assert.equal(headings(t).length, 3);
+  assert.deepEqual(listOf(t).children.map((c) => c.tag), ["h3", "button", "h3", "button", "h3", "button"]);
+});
+
+test("SPEC-0994: the opened finding shows its pictures with caption and role, and its metadata", DRILL_SKIP, async () => {
+  const t = await openDrill(keptDoc());
+  byKey(t, "drill-pane", "f:k1").click();
+  const strip = byClass(paneOf(t), "pane-strip")[0];
+  assert.ok(strip.classList.contains("is-large"), paneOf(t).textContent);
+  assert.equal(imagesIn(strip)[0].src, "/api/attachments/" + PIC);
+  assert.equal(strip.find((e) => e.tag === "figcaption")[0].textContent, "Before · before");
+  assert.ok(strip.textContent.includes("net: VBUS"));
+  byKey(t, "drill-pane", "back").click();
+  byKey(t, "drill-pane", "f:k2").click();
+  assert.equal(byClass(paneOf(t), "pane-strip").length, 0);
+});

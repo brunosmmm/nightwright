@@ -720,6 +720,34 @@ def complete_task_selector(ctx, param, incomplete):
     return _items(out, incomplete)
 
 
+def _attachment_records(ctx) -> list:
+    from .agentic import attachments
+    return attachments.listing(_cfg_from_ctx(ctx))
+
+
+@_soft
+def complete_attachment_run(ctx, param, incomplete):
+    """Run ids that have stored attachment records (SPEC-0994)."""
+    return _items(sorted({r["run_id"] for r in _attachment_records(ctx) if r.get("run_id")}),
+                  incomplete)
+
+
+@_soft
+def complete_attachment_commit(ctx, param, incomplete):
+    """Head, run and merge commits of the stored attachment records (SPEC-0994)."""
+    shas = {sha for r in _attachment_records(ctx)
+            for sha in (r.get("head"), *r["commits"], *r["merged"]) if isinstance(sha, str)}
+    return _items(sorted(shas), incomplete)
+
+
+@_soft
+def complete_attachment_meta(ctx, param, incomplete):
+    """`KEY=VALUE` pairs of the stored attachment metadata (SPEC-0994)."""
+    pairs = {f"{key}={value}" for r in _attachment_records(ctx)
+             for key, values in r["metadata"].items() for value in values}
+    return _items(sorted(pairs), incomplete)
+
+
 @_soft
 def complete_mapped_topic(ctx, param, incomplete):
     """Base topics already present in mappings.yaml (cheap; no transcript re-ingest)."""

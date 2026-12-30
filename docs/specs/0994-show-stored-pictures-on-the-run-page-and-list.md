@@ -2,10 +2,10 @@
 id: SPEC-0994
 title: Show stored pictures on the run page and list them as JSON
 short_title: "Show stored pictures and list them"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 kind: feature
 source_idea: IDEA-2453
 parent: none
@@ -212,43 +212,43 @@ not change: no kind of record is added, and it does not name the `about` list.
 
 ## Acceptance criteria
 
-- [ ] A reviewer answer and an implementer answer with `metadata` pass conformance, and the record
+- [x] A reviewer answer and an implementer answer with `metadata` pass conformance, and the record
       and the `agent_decisions` event hold it. At least 64 values under one key are all kept. Keys,
       values and lengths over the limits, and wrong types (nesting included), are dropped, leave
       `verdict_ok` true and give the run's one info finding. An `about` list in an answer is kept
       under the key `about`.
-- [ ] The prompt paragraph describes `metadata` and its limits, `finding_key` is the same with and
+- [x] The prompt paragraph describes `metadata` and its limits, `finding_key` is the same with and
       without it, and later prompts contain neither `metadata` nor `about`.
-- [ ] A record stored with an `about` list is returned by the command and shown on the page as
+- [x] A record stored with an `about` list is returned by the command and shown on the page as
       metadata under the key `about`, and the index file is not rewritten.
-- [ ] `for_campaign` returns only the campaign's records, joins findings by `key` and decisions by
+- [x] `for_campaign` returns only the campaign's records, joins findings by `key` and decisions by
       title and reason, lists each file and each value of a metadata key once per entry, and returns
       `None` without an entry. The campaign document has `attachments` only in the other case, with control
       characters removed, and a failure in it leaves the other sections.
-- [ ] In the findings list, a row whose key has an entry shows its thumbnails and metadata directly
+- [x] In the findings list, a row whose key has an entry shows its thumbnails and metadata directly
       under it, unmatched finding entries are in `Other pictures`, decisions are in `Decisions`,
       also without any finding, and the finding total, round columns and row order are unchanged. A
       document without `attachments` gives the list it gives today.
-- [ ] The opened item of a finding with an entry shows its pictures with caption and role, and its
+- [x] The opened item of a finding with an entry shows its pictures with caption and role, and its
       metadata.
-- [ ] A title, reason, caption, metadata key or value holding HTML appears as that text, and no element
+- [x] A title, reason, caption, metadata key or value holding HTML appears as that text, and no element
       is made from it. An image URL is built only from a 64-hex checksum.
-- [ ] `GET /api/attachments/<sha256>` returns the stored bytes with `Content-Type` `image/png` or
+- [x] `GET /api/attachments/<sha256>` returns the stored bytes with `Content-Type` `image/png` or
       `image/jpeg`, `X-Content-Type-Options: nosniff` and
       `Content-Security-Policy: default-src 'none'; sandbox`.
-- [ ] The route answers 404 for a malformed or unknown checksum, a symlink, a file over 2 MiB, one
+- [x] The route answers 404 for a malformed or unknown checksum, a symlink, a file over 2 MiB, one
       that is not PNG or JPEG and one whose content does not match its checksum; 405 for a POST; and
       403 for a refused Host or identity, as other routes do.
-- [ ] `nw attachments list` prints the `nw.attachment.list.v1` JSON with `commits`, `merged` and file
+- [x] `nw attachments list` prints the `nw.attachment.list.v1` JSON with `commits`, `merged` and file
       `path`, exits 0 with an empty list on an empty store, and each of `--project`, `--commit`
       (matching a head, a run commit and a merge commit), `--idea`, `--spec`, `--campaign` and
       `--run` returns only matching records. `--meta KEY=VALUE` returns only records holding that
       value under that key, and repeated, only those holding every pair. A commit value that is not
       7 to 40 hex characters, and a `--meta` value without `=` or with an empty side, are usage
       errors.
-- [ ] Reading the store, from the page, the route or the command, creates and changes nothing in the
+- [x] Reading the store, from the page, the route or the command, creates and changes nothing in the
       data folder.
-- [ ] The system map has the uses of *Map changes*, and `python3 tools/system_map.py` exits 0.
+- [x] The system map has the uses of *Map changes*, and `python3 tools/system_map.py` exits 0.
 - [ ] (post-merge) A real CLI accepts the answer schemas with `metadata`. Check: in the ledger of a
       campaign started after the merge and after the runner restarted on the merged code, an
       implementer run and a reviewer run each have `verdict_ok` true.
@@ -292,6 +292,61 @@ not change: no kind of record is added, and it does not name the `about` list.
 **Regression guard:** `tests/test_agentic_personas.py`, `tests/test_remote_personas.py`,
 `tests/test_dashboard_assets.py` and `tests/test_dashboard_server_assets.py` pass, and the project's gates pass.
 
+### Test record (2026-12-30)
+
+Criteria, in the order listed (`att` = `tests/test_attachments.py`, `list` =
+`tests/test_attachments_list.py`, `srv` = `tests/test_dashboard_server.py`):
+
+- AC1: `att::test_reviewer_schemas_take_the_keys_and_a_wrong_type_never_fails`,
+  `att::test_many_values_under_one_key_are_all_kept`,
+  `att::test_over_a_limit_or_of_a_wrong_type_is_dropped_with_one_note`,
+  `att::test_an_implementers_metadata_reaches_the_record_and_the_event`,
+  `att::test_a_dropped_value_gives_the_runs_one_info_finding`,
+  `att::test_an_about_list_in_an_answer_is_the_key_about`,
+  `tests/test_attachments_e2e.py::test_pictures_are_kept_after_merge_and_sweep`
+- AC2: `att::test_prompt_paragraph`, `att::test_record_fields_dedup_idempotence_and_links`,
+  `att::test_stripped_and_the_finding_key_ignore_metadata`
+- AC3: `list::test_an_old_about_list_is_the_key_about_and_the_index_is_not_rewritten`,
+  `tests/test_dashboard_campaign.py::test_the_document_has_attachments_only_with_records`
+- AC4: `list::test_for_campaign_joins_and_lists_each_file_and_value_once` and the other
+  `test_for_campaign_*` cases; `tests/test_dashboard_campaign.py::test_an_attachments_failure_fails_alone`
+- AC5: `tests/js/page_logic.test.js` (the three `SPEC-0994` list cases),
+  `tests/js/runpanels.test.js` (`an entry goes on the row with its key`)
+- AC6: `tests/js/page_logic.test.js` (`the opened finding shows its pictures`),
+  `tests/js/runitems.test.js` (the two `SPEC-0994` cases)
+- AC7: `tests/js/runpanels.test.js` (`the strip draws thumbnails`, `an image URL is built only
+  from 64 lowercase hex characters`), `tests/js/page_logic.test.js`
+- AC8: `srv::test_a_stored_picture_is_served_as_an_image_and_nothing_else`
+- AC9: `srv::test_a_picture_the_reader_does_not_take_is_404`,
+  `srv::test_the_picture_route_refuses_other_methods_hosts_and_identities`
+- AC10: `list::test_the_list_has_commits_merged_and_paths`, `list::test_each_filter`,
+  `list::test_a_bad_commit_or_meta_is_a_usage_error`,
+  `list::test_an_empty_store_lists_nothing_and_creates_nothing`
+- AC11: `list::test_reading_changes_nothing`, `srv` route refusal test
+- AC12: `python3 tools/system_map.py` (OK), `tests/test_system_map.py`
+- AC13 (post-merge): not run.
+
+Run and passing: the test files of the Test plan, plus `tests/test_cli_startup.py` and
+`tests/test_completion.py`; `tests/test_dashboard_layout.py` on a worker (GATEJOB-5928);
+`python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0. The affected
+tests are left to gating.
+
+### As shipped
+
+- `paneModel` returns the unmatched finding entries and the decisions as its own fields, `other`
+  and `decisions`; `groups` holds finding rows only. Without a readable flow section every
+  finding entry is in `other`.
+- The strip sets `href`, `src`, `target`, `rel`, `alt` and `loading` as DOM properties (the asset
+  guard forbids `setAttribute` of `href` and `src`).
+- The route's reader opens a file with `O_NOFOLLOW` and `O_NONBLOCK`.
+- Reading changes nothing under `<data_dir>/attachments/`. A request the server refuses still
+  writes its audit line under `<data_dir>/agentic/dashboard/`, as on every route.
+- New link lines in the index carry `nw.attachment.record.v2` too; old lines are left as they are.
+- The options `--run`, `--commit` and `--meta` complete from the stored records, and `--project`,
+  `--idea`, `--spec` and `--campaign` use the shared completers (the completion guard requires
+  one). The test is `tests/test_attachments_list.py::test_the_options_complete_from_the_store`.
+- The design picture above matches what was built.
+
 ## Clock Log
 
 ## Rollout / migration
@@ -307,10 +362,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

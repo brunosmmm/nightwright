@@ -114,15 +114,12 @@ def test_campaign_limit_counts_distinct_bytes(env, monkeypatch):
 
 def test_role_and_text_rules():
     answer = {"findings": [{"attachments": [{"path": "p", "role": "nope", "caption": "c" * 301},
-                                            {"path": "q"}],
-                            "about": ["a\x00b\nc", "x" * 201] + ["y"] * 30}],
+                                            {"path": "q"}]}],
               "decisions": [{"title": "t" * 201, "reason": "r" * 2001}] * 21}
     out, notes = ATT.sanitize(answer)
     files = out["findings"][0]["attachments"]
     assert files[0]["role"] == "evidence" and len(files[0]["caption"]) == 300
     assert "role" not in files[1]
-    about = out["findings"][0]["about"]
-    assert about[0] == "ab c" and len(about[1]) == 200 and len(about) == 20
     assert len(out["decisions"]) == 20
     assert (len(out["decisions"][0]["title"]), len(out["decisions"][0]["reason"])) == (200, 2000)
     assert any("unknown `role`" in n for n in notes) and any("cut to 20" in n for n in notes)
@@ -134,7 +131,9 @@ SCHEMAS = [PS.CONFORMANCE_REVIEWER_SCHEMA, PS.TEST_REVIEWER_SCHEMA, PS.ADVERSARI
 BAD_EXTRAS = [{"attachments": "p.png"}, {"attachments": [1]}, {"attachments": [{"path": 3}]},
               {"attachments": [{"path": "p", "caption": 1}]},
               {"attachments": [{"path": "p", "role": 1}]}, {"about": "x"}, {"about": [1]},
-              {"about": None}]
+              {"about": None}, {"metadata": ["U3"]}, {"metadata": None}, {"metadata": "U3"},
+              {"metadata": {"part": "U3"}}, {"metadata": {"part": [1]}},
+              {"metadata": {"part": [["U3"]]}}, {"metadata": {"part": {"ref": ["U3"]}}}]
 
 
 def _minimal(schema):
@@ -155,11 +154,15 @@ def _minimal(schema):
 @pytest.mark.parametrize("schema", SCHEMAS)
 def test_reviewer_schemas_take_the_keys_and_a_wrong_type_never_fails(schema):
     items = schema["properties"]["findings"]["items"]
-    assert not {"attachments", "about"} & set(items["required"])
+    assert not {"attachments", "metadata"} & set(items["required"])
+    assert "about" not in items["properties"]
+    assert items["properties"]["metadata"] == {
+        "type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}}
     assert "enum" not in items["properties"]["attachments"]["items"]["properties"]["role"]
     good = _minimal(schema)
     assert R._fits(good, schema) and ATT.sanitize(good, schema) == (good, [])
-    for extra in [{"attachments": [{"path": "p", "role": "zzz"}], "about": ["U3"]}, *BAD_EXTRAS]:
+    for extra in [{"attachments": [{"path": "p", "role": "zzz"}], "metadata": {"net": ["VBUS"]}},
+                  *BAD_EXTRAS]:
         answer = _minimal(schema)
         answer["findings"][0].update(extra)
         parsed = R.parse_result(json.dumps({"type": "result", "structured_output": answer}), schema,
@@ -179,6 +182,89 @@ def test_implementer_wrong_typed_decisions(decisions):
     assert R._fits(answer, PS.IMPLEMENTER_SCHEMA)
     assert ATT.sanitize(answer, PS.IMPLEMENTER_SCHEMA)[1]
     assert "decisions" not in PS.IMPLEMENTER_SCHEMA["required"]
+
+
+# ---- metadata (SPEC-0994) ---------------------------------------------------------------------
+
+def _meta(metadata, **extra):
+    out, notes = ATT.sanitize({"findings": [{"metadata": metadata, **extra}]})
+    return out["findings"][0].get("metadata"), notes
+
+
+@pytest.mark.parametrize("n", [64, 128])
+def test_many_values_under_one_key_are_all_kept(n):
+    values = [f"U{i}" for i in range(n)]
+    assert _meta({"part": values}) == ({"part": values}, [])
+
+
+@pytest.mark.parametrize("given,kept,problem", [
+    ({"p": [f"U{i}" for i in range(129)]}, {"p": [f"U{i}" for i in range(128)]},
+     "over 128 values"),
+    ({f"k{i}": ["v"] for i in range(21)}, {f"k{i}": ["v"] for i in range(20)}, "over 20 keys"),
+    ({"k" * 65: ["v"], "k" * 64: ["v"]}, {"k" * 64: ["v"]}, "key over 64"),
+    ({"p": ["v" * 201, "v" * 200]}, {"p": ["v" * 200]}, "value over 200"),
+    ({"p": ["v" * 201]}, {}, "value over 200"),
+    ({"p": "U3", "q": ["a"]}, {"q": ["a"]}, "not a list"),
+    ({"p": {"n": ["x"]}}, {}, "not a list"),
+    ({"p": [1, "a", ["b"], {"c": 1}]}, {"p": ["a"]}, "not a string"),
+])
+def test_over_a_limit_or_of_a_wrong_type_is_dropped_with_one_note(given, kept, problem):
+    meta, notes = _meta(given)
+    assert meta == kept
+    assert len(notes) == 1 and problem in notes[0] and notes[0].startswith("finding 0:")
+
+
+def test_metadata_that_is_not_an_object_is_dropped():
+    assert _meta(["U3"]) == (None, ["finding 0: `metadata` is not an object; dropped"])
+
+
+def test_keys_and_values_are_cleaned_and_merged_without_a_note():
+    given = {"ne\x00t": ["a\x07", "b\nc"], "net": ["a", "", "\x00", "d"], "": ["x"],
+             "\x01": ["y"], "empty": [], "blank": [""]}
+    assert _meta(given) == ({"net": ["a", "b c", "d"]}, [])
+    split = {"p": [str(i) for i in range(100)], "p\x00": [str(i) for i in range(100, 130)]}
+    meta, notes = _meta(split)                          # the limit holds for the merged key
+    assert meta == {"p": [str(i) for i in range(128)]} and "over 128" in notes[0]
+
+
+def test_an_about_list_in_an_answer_is_the_key_about():
+    assert _meta({"net": ["VBUS"]}, about=["U3"])[0] == {"net": ["VBUS"], "about": ["U3"]}
+    assert _meta({"about": ["U1"]}, about=["U3", "U1"])[0] == {"about": ["U1", "U3"]}
+    out, notes = ATT.sanitize({"decisions": [{"title": "D", "about": ["x" * 201, "y"]}]})
+    assert out["decisions"] == [{"title": "D", "metadata": {"about": ["y"]}}]
+    assert "over 200" in notes[0]
+
+
+def test_stripped_and_the_finding_key_ignore_metadata():
+    finding = {"title": "T", "files": ["a.py"]}
+    answer = {"findings": [{**finding, "metadata": {"n": ["x"]}, "about": ["y"],
+                            "attachments": []}], "decisions": [{"title": "D"}]}
+    assert ATT.stripped(answer) == {"findings": [finding]}
+    assert FU.finding_key("S", "T", ["a.py"]) == \
+        FU.finding_key("S", answer["findings"][0]["title"], answer["findings"][0]["files"])
+
+
+def test_an_implementers_metadata_reaches_the_record_and_the_event(env):
+    st = {**env.state, "cost": {"total_usd": 0.0, "by_persona": {}}, "counters": {}}
+    values = [f"U{i}" for i in range(64)]
+    verdict = {"status": "done", "summary": "s",
+               "decisions": [{"title": "D", "reason": "r", "metadata": {"part": values}}]}
+    assert R._fits(verdict, PS.IMPLEMENTER_SCHEMA)
+    events = dict(Q._record_run(st, "implementer", "001", _result(verdict), 1.0, cfg=env.cfg))
+    assert events["agent_decisions"]["decisions"][0]["metadata"] == {"part": values}
+    (rec,) = _records(env)
+    assert rec["metadata"] == {"part": values} and "about" not in rec
+    assert "finding" not in events
+
+
+def test_a_dropped_value_gives_the_runs_one_info_finding(env):
+    st = {**env.state, "cost": {"total_usd": 0.0, "by_persona": {}}, "counters": {}}
+    verdict = {"findings": [_finding(metadata={"p": [1, "a"]}),
+                            _finding(metadata={"q": "x", "r": ["v" * 201]})]}
+    events = Q._record_run(st, "conformance_reviewer", "001", _result(verdict), 1.0, cfg=env.cfg)
+    (note,) = [p for e, p in events if e == "finding" and p["title"] == ATT.NOTE_TITLE]
+    assert "not a string" in note["detail"]
+    assert "not a list" in note["detail"] and "over 200" in note["detail"]
 
 
 def test_budget_stopped_run_accepts_a_malformed_extra(tmp_path):
@@ -203,8 +289,11 @@ def test_prompt_paragraph(tmp_path, persona):
     for text in (req.prompt, req.system_append):
         assert (ATT.PROMPT in text) is want
     for needle in ("(optional)", "PNG and JPEG", "2 MiB", "3 files", "12 per run", "20 MiB",
-                   "`.nw-attach/`", ".nw-attach/.gitignore", "relative to the worktree"):
+                   "`.nw-attach/`", ".nw-attach/.gitignore", "relative to the worktree",
+                   "`metadata`", "each key holds a list of plain strings", "20 keys of 64",
+                   "128 values of 200 characters per key", "over these is dropped"):
         assert needle in " ".join(ATT.PROMPT.split()), needle
+    assert "`about`" not in ATT.PROMPT
 
 
 def test_prompt_paragraph_with_an_overridden_template(tmp_path):
@@ -292,8 +381,8 @@ def test_record_fields_dedup_idempotence_and_links(env):
     a = _put(env, "d/a.png")
     b = _put(env, "b.png")                                  # equal content
     answer = {"findings": [{**_finding(), "title": "plain"},
-                           _finding(a, about=["U3"], title="Wrong net")],
-              "decisions": [{"title": "D", "reason": "why", "about": ["net VBUS"],
+                           _finding(a, metadata={"part": ["U3"]}, title="Wrong net")],
+              "decisions": [{"title": "D", "reason": "why", "metadata": {"net": ["VBUS"]},
                              "attachments": [{"path": b, "caption": "Before", "role": "before"}]}]}
     del answer["findings"][0]["attachments"]
     decisions, note = _record(env, answer, head="abc", idea="IDEA-7")
@@ -302,19 +391,19 @@ def test_record_fields_dedup_idempotence_and_links(env):
     sha = finding["files"][0]["sha256"]
     assert _stored(env) == [sha + ".png"] and (env.pdir / f"{sha}.png").read_bytes() == PNG
     assert env.pdir == env.tmp / "data" / "attachments" / "Proj"
-    base = {"schema": "nw.attachment.record.v1", "project": "Proj", "campaign": "C-1",
+    base = {"schema": "nw.attachment.record.v2", "project": "Proj", "campaign": "C-1",
             "idea": "IDEA-7", "spec": "SPEC-0001", "run_id": "001-conformance_reviewer",
             "persona": "conformance_reviewer", "head": "abc"}
     for rec in (finding, decision):
         assert rec["ts"] and {k: rec[k] for k in base} == base
     assert finding == {**base, "ts": finding["ts"], "owner": "finding", "index": 1,
-                       "title": "Wrong net", "severity": "major", "about": ["U3"],
+                       "title": "Wrong net", "severity": "major", "metadata": {"part": ["U3"]},
                        "key": FU.finding_key("SPEC-0001", "Wrong net", ["a.py"]),
                        "files": [{"sha256": sha, "type": "image/png", "bytes": len(PNG),
                                   "caption": "", "role": "evidence", "name": "a.png"}]}
-    assert (decision["owner"], decision["index"], decision["reason"], decision["about"]) == \
-        ("decision", 0, "why", ["net VBUS"])
-    assert decisions == [{"title": "D", "reason": "why", "about": ["net VBUS"],
+    assert (decision["owner"], decision["index"], decision["reason"], decision["metadata"]) == \
+        ("decision", 0, "why", {"net": ["VBUS"]})
+    assert decisions == [{"title": "D", "reason": "why", "metadata": {"net": ["VBUS"]},
                           "files": [{"sha256": sha, "caption": "Before", "role": "before"}]}]
 
     (env.wt / b).unlink()                                   # an adopted runner records again
@@ -354,13 +443,14 @@ def test_worker_run_reads_no_local_file(env, monkeypatch):
     run_dir = env.tmp / "run"
     ATT.hold(run_dir, None)                                  # an old worker's run folder
     decisions, note = _record(env, {
-        "findings": [_finding(name, about=["U3"])],
+        "findings": [_finding(name, metadata={"part": ["U3"]})],
         "decisions": [{"title": "D", "reason": "r", "attachments": [{"path": name}]}]},
         worker="box1", run_dir=run_dir)
     assert note == ATT.OLD_WORKER and _stored(env) == []
-    assert [(r["files"], r["about"]) for r in _records(env)] == [([], ["U3"]), ([], [])]
-    assert decisions == [{"title": "D", "reason": "r", "about": [], "files": []}]
-    assert _record(env, {"findings": [{"title": "t", "about": ["x"]}]}, "002",
+    assert [(r["files"], r["metadata"]) for r in _records(env)] == \
+        [([], {"part": ["U3"]}), ([], {})]
+    assert decisions == [{"title": "D", "reason": "r", "metadata": {}, "files": []}]
+    assert _record(env, {"findings": [{"title": "t", "metadata": {"n": ["x"]}}]}, "002",
                    worker="box1", run_dir=run_dir)[1] is None      # nothing named, no note
 
 

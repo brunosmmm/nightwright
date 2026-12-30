@@ -571,3 +571,29 @@ test("SPEC-0789: the follow-up step and the out-of-scope entry link the idea the
       assert.ok(!links(x).some(([t]) => /IDEA-9|not filed/.test(t)));
     });
 });
+
+test("SPEC-0994: the opened finding shows its pictures, captions, roles and metadata", () => {
+  const sha = "d".repeat(64), doc = fixture();
+  doc.attachments = { findings: [{ key: "a", title: "t", severity: "major", metadata: { part: ["U3", "<b>U4</b>"] },
+    files: [{ sha256: sha, caption: "<i>Before</i>", role: "before" }] }], decisions: [] };
+  const m = I.itemModel(doc, { type: "finding", key: "a" });
+  assert.deepEqual(m.blocks.map((b) => b.t), ["title", "sub", "life", "lead", "why", "pics", "diff", "fix", "done", "files"]);
+  const v = draw(m);
+  assert.ok(v.text.includes("Pictures"));
+  assert.deepEqual(v.root.find((e) => e.tag === "img").map((i) => [i.src, i.alt]),
+    [["/api/attachments/" + sha, "<i>Before</i>"]]);
+  assert.deepEqual(v.root.find((e) => e.tag === "figcaption").map((c) => c.textContent), ["<i>Before</i> · before"]);
+  assert.ok(v.text.includes("part: U3, <b>U4</b>"));
+  assert.equal(v.root.find((e) => (e.tag === "i" || e.tag === "b") && /U4|Before/.test(e.textContent)).length, 0);
+  doc.attachments.findings[0].metadata = { part: ["U5"] };            /* an open item is redrawn */
+  assert.notEqual(I.wordsOf(I.itemModel(doc, { type: "finding", key: "a" })), I.wordsOf(m));
+});
+
+test("SPEC-0994: a finding with metadata alone is headed Metadata; without an entry there is no block", () => {
+  const doc = fixture();
+  doc.attachments = { findings: [{ key: "a", title: "t", severity: "major", metadata: { net: ["VBUS"] }, files: [] }], decisions: [] };
+  const block = I.itemModel(doc, { type: "finding", key: "a" }).blocks.find((b) => b.t === "pics");
+  assert.equal(block.h, "Metadata");
+  assert.ok(view({ type: "finding", key: "a" }, doc).text.includes("net: VBUS"));
+  assert.equal(I.itemModel(fixture(), { type: "finding", key: "a" }).blocks.some((b) => b.t === "pics"), false);
+});

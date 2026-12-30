@@ -8,6 +8,7 @@ uses:
   Tests: starts a test job
   Merging: reads main status
   Setting advice: reads and applies
+  Attachments: lists records
 owns:
   - src/nightwright/cli.py
   - src/nightwright/__main__.py

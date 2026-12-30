@@ -799,6 +799,16 @@ button.pane-row { display: flex; align-items: center; gap: 0.5rem; width: 100%; 
                   border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; text-align: left; }
 button.pane-row:hover, button.pane-row.is-hl { background: var(--line); }
 .pane-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* SPEC-0994: stored pictures and metadata */
+.pane-strip { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: flex-start; min-width: 0; padding: 0.15rem 0 0.35rem 1.1rem; }
+.pane-pic { display: block; }
+.pane-pic img { display: block; max-width: 96px; max-height: 72px; border: 1px solid var(--line); border-radius: 4px; }
+.pane-meta { flex-basis: 100%; max-height: 4.5rem; overflow-y: auto; font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
+.pane-meta p, .pane-entry p, .pane-figure figcaption { margin: 0; overflow-wrap: anywhere; }
+.pane-entry { padding: 0.25rem 0; }
+.pane-strip.is-large { padding-left: 0; }
+.pane-strip.is-large .pane-pic img { max-width: 100%; max-height: 320px; }
+.pane-figure { margin: 0; max-width: 100%; }
 .pane-tag { flex: none; font-size: 0.75rem; color: var(--muted); }
 .pane-cells { display: inline-flex; flex: none; align-items: center; }
 .pane-cell { display: inline-block; width: 1.25rem; text-align: center; font-size: 0.8rem; }

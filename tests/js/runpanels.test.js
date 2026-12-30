@@ -162,3 +162,67 @@ test("SPEC-0672 a real run of the gates after the final checks' park is a Gates 
     visit("gate", 1, 20, 30, { state: "GATING" })]);
   assert.deepEqual(P.chartModel(next).bars.map((b) => b.row), ["close", "close", "gate"]);
 });
+
+// ---- SPEC-0994: stored pictures, metadata and decisions ------------------------------------------
+
+const SHA1 = "a".repeat(64), SHA2 = "b".repeat(64);
+const entry = (key, over = {}) => ({ key, title: "entry " + key, severity: "major", metadata: {}, files: [], ...over });
+
+function withKept(findings, attachments) {
+  return doc(four(), { flow: { findings }, attachments });
+}
+
+test("SPEC-0994: an entry goes on the row with its key; the rest and the decisions are apart", () => {
+  const two = [finding("a"), finding("b", { status: "fixed" })];
+  const kept = { findings: [entry("b"), entry("zz")], decisions: [{ title: "D", reason: "r", metadata: {}, files: [] }] };
+  const plain = P.paneModel(withKept(two)), m = P.paneModel(withKept(two, kept));
+  const rows = (x) => x.groups.flatMap((g) => g.rows);
+  assert.deepEqual(rows(m).map((r) => [r.key, r.attached && r.attached.title]), [["a", undefined], ["b", "entry b"]]);
+  assert.deepEqual(m.other.map((e) => e.key), ["zz"]);
+  assert.deepEqual(m.decisions.map((e) => e.title), ["D"]);
+  assert.deepEqual([m.total, m.rounds, rows(m).map((r) => r.key), m.groups.map((g) => g.id)],
+    [plain.total, plain.rounds, rows(plain).map((r) => r.key), plain.groups.map((g) => g.id)]);
+});
+
+test("SPEC-0994: both groups stand without any finding; without attachments the model is as before", () => {
+  const m = P.paneModel(withKept([], { findings: [entry("zz")], decisions: [{ title: "D" }] }));
+  assert.deepEqual([m.total, m.groups.length, m.other.length, m.decisions.length], [0, 0, 1, 1]);
+  for (const kept of [undefined, { error: "ValueError: boom" }]) {
+    const n = P.paneModel(withKept([finding("a")], kept));
+    assert.deepEqual([n.other, n.decisions], [[], []]);
+    assert.equal("attached" in n.groups[0].rows[0], false);
+  }
+});
+
+test("SPEC-0994: the strip draws thumbnails, a line per key, and HTML as text", () => {
+  const d = new Document([]);
+  const html = "<img src=x onerror=alert(1)>";
+  const box = P.strip(d, { key: "k", metadata: { [html]: [html, "U3"], net: ["VBUS", "GND"] },
+    files: [{ sha256: SHA1, caption: html, role: "before" }, { sha256: SHA2, caption: "", role: "proposed" }] });
+  const imgs = box.find((e) => e.tag === "img"), links = box.find((e) => e.tag === "a");
+  assert.deepEqual(imgs.map((i) => [i.src, i.alt, i.loading]),
+    [["/api/attachments/" + SHA1, html, "lazy"], ["/api/attachments/" + SHA2, "proposed", "lazy"]]);
+  assert.deepEqual(links.map((a) => [a.href, a.target, a.rel]),
+    [["/api/attachments/" + SHA1, "_blank", "noopener"], ["/api/attachments/" + SHA2, "_blank", "noopener"]]);
+  assert.deepEqual(box.find((e) => e.tag === "p").map((p) => p.textContent),
+    [html + ": " + html + ", U3", "net: VBUS, GND"]);
+  assert.equal(d.created.filter((e) => e.tag === "img").length, 2);     // none made from the text
+  assert.equal(box.find((e) => e.tag === "figcaption").length, 0);
+});
+
+test("SPEC-0994: an image URL is built only from 64 lowercase hex characters", () => {
+  const d = new Document([]);
+  const bad = ["", "a".repeat(63), "a".repeat(65), "A".repeat(64), "../" + "a".repeat(61),
+    SHA1 + "?x", "javascript:alert(1)", undefined];
+  const box = P.strip(d, { metadata: {}, files: bad.map((sha256) => ({ sha256, caption: "c" })) }, true);
+  assert.equal(box.find((e) => e.tag === "img" || e.tag === "a" || e.tag === "figure").length, 0);
+  assert.equal(box.children.length, 0);
+});
+
+test("SPEC-0994: the large strip gives each picture its caption and role", () => {
+  const box = P.strip(new Document([]), { key: "k", metadata: {},
+    files: [{ sha256: SHA1, caption: "<b>Before</b>", role: "before" }, { sha256: SHA2, caption: "", role: "evidence" }] }, true);
+  assert.ok(box.classList.contains("is-large"));
+  assert.deepEqual(box.find((e) => e.tag === "figcaption").map((c) => c.textContent),
+    ["<b>Before</b> · before", "evidence"]);
+});

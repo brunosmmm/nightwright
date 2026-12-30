@@ -3,7 +3,8 @@ state, the ledger timeline as `nw campaign log` renders it, the runs as `nw camp
 them, the current run; SPEC-0433: the whole ledger as the `timeline.story` and its raw text per
 seq; SPEC-0611: the full flow definition, the campaign's `nw.flow.overlay.v1` and the runs
 older than the listed ones; SPEC-0794: `waits`, its working and waiting totals; SPEC-0622: `flow_medians`, when a reader is given; SPEC-0629: a parked
-campaign's `handover`; SPEC-0647: the ledger's structured `facts`) and the live run tail behind `GET /api/campaigns/<cid>/tail` (`Tailer`,
+campaign's `handover`; SPEC-0647: the ledger's structured `facts`; SPEC-0994: the stored
+pictures' `attachments`) and the live run tail behind `GET /api/campaigns/<cid>/tail` (`Tailer`,
 the `nw campaign tail` renderer over `runs/<run>/stream.jsonl`).
 
 Built per request, read-only (no lock, no write), every section failing alone. Not imported by
@@ -194,6 +195,13 @@ def build(cfg, cid, reader=None, records=None) -> dict | None:
             doc[key] = fn()
         except Exception as e:                           # noqa: BLE001 - one section fails alone
             doc[key] = _error(e)
+    try:                                        # SPEC-0994: only a campaign with records has it
+        from .. import attachments as ATT
+        found = ATT.for_campaign(cfg, st)
+        if found is not None:
+            doc["attachments"] = _cleaned(found)
+    except Exception as e:                               # noqa: BLE001 - fails alone
+        doc["attachments"] = _error(e)
     try:
         doc["story"], doc["raw"] = _story_and_raw(cfg, cid, st, ledger()[0])
     except Exception as e:                               # noqa: BLE001 - fails alone

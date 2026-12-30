@@ -1,7 +1,8 @@
 /* SPEC-0650: the campaign page's time chart and findings pane. `chartModel` and `paneModel` turn the
    campaign document into plain data (no DOM); `drawChart` builds SVG with the document it is given.
    As runpage.js: text goes in through textContent, styling is by class and SVG presentation
-   attributes (the CSP allows no style attribute). */
+   attributes (the CSP allows no style attribute). SPEC-0994: the findings model also takes the
+   stored pictures, metadata and decisions, and `strip` draws one entry of them. */
 (function () {
   "use strict";
 
@@ -159,7 +160,10 @@
 
   function paneModel(doc) {
     var flow = run.good(doc.flow) ? doc.flow : null;
-    var out = { ok: false, total: 0, rounds: [], groups: [] };
+    var out = { ok: false, total: 0, rounds: [], groups: [], other: [], decisions: [] };
+    var kept = run.good(doc.attachments) ? doc.attachments : {};
+    out.other = list(kept.findings);
+    out.decisions = list(kept.decisions);
     if (!flow || !Array.isArray(flow.findings)) return out;
     out.ok = true;
     var rounds = run.good(doc.facts) ? run.roundNumbers(doc.facts) : [];
@@ -181,6 +185,11 @@
         cellsText: cellsText(roundCells(f, rounds)), lastReview: last.indexOf(f.key) >= 0
       };
     });
+    out.other = out.other.filter(function (e) {
+      var mine = rows.filter(function (r) { return r.key === e.key; });
+      mine.forEach(function (r) { r.attached = e; });
+      return !mine.length;
+    });
     GROUPS.forEach(function (g) {
       var mine = rows.filter(function (r) { return r.group === g[0]; }).sort(function (a, b) {
         return RANK[a.kind] - RANK[b.kind] || a.order - b.order;
@@ -188,6 +197,49 @@
       if (mine.length) out.groups.push({ id: g[0], title: g[1], rows: mine });
     });
     return out;
+  }
+
+  /* ---- an entry's pictures and metadata (SPEC-0994) ---- */
+
+  var SHA = /^[0-9a-f]{64}$/;
+
+  /* the thumbnails and metadata of `entry`, built with the DOM document `doc`; `large` adds each
+     picture's caption and role. Agent text is set as text content only, and an image URL is built
+     from a checksum of 64 hex characters only. */
+  function strip(doc, entry, large) {
+    function el(tag, cls, text) {
+      var e = doc.createElement(tag);
+      if (cls) e.classList.add(cls);
+      if (text !== undefined) e.textContent = String(text);
+      return e;
+    }
+    var box = el("div", "pane-strip");
+    if (large) box.classList.add("is-large");
+    list(entry.files).forEach(function (f) {
+      if (!SHA.test(f.sha256)) return;
+      var url = "/api/attachments/" + f.sha256;
+      var a = el("a", "pane-pic"), img = el("img");
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.nwKey = "pic:" + (entry.key || entry.title) + ":" + f.sha256;     /* a redraw keeps the focus */
+      img.loading = "lazy";
+      img.alt = f.caption || f.role || "";
+      img.src = url;
+      a.appendChild(img);
+      if (!large) return box.appendChild(a);
+      var figure = el("figure", "pane-figure");
+      figure.appendChild(a);
+      figure.appendChild(el("figcaption", "muted", [f.caption, f.role].filter(Boolean).join(" · ")));
+      box.appendChild(figure);
+    });
+    var meta = entry.metadata || {}, keys = Object.keys(meta);
+    if (keys.length) {
+      var lines = el("div", "pane-meta");
+      keys.forEach(function (k) { lines.appendChild(el("p", "", k + ": " + list(meta[k]).join(", "))); });
+      box.appendChild(lines);
+    }
+    return box;
   }
 
   /* ---- the drawing of the chart ---- */
@@ -300,7 +352,7 @@
     return svg;
   }
 
-  var api = { chartModel: chartModel, paneModel: paneModel, drawChart: drawChart };
+  var api = { chartModel: chartModel, paneModel: paneModel, drawChart: drawChart, strip: strip };
   if (typeof window !== "undefined") window.nwPanels = api;
   else module.exports = api;
 })();

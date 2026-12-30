@@ -554,7 +554,7 @@
     if (!b) return false;
     var items = { tiles: b.tiles, bars: b.rows, agents: b.rows, findings: b.rows, acs: b.acs, stack: b.parts,
                   steps: b.steps, outs: b.items, commits: b.commits, diff: b.files, files: b.files, life: b.steps,
-                  fix: b.blocks };
+                  fix: b.blocks, pics: b.t === "pics" && b.pics.concat(Object.keys(b.metadata)) };
     if (b.t === "gauge") return b.score !== undefined;
     if (items.hasOwnProperty(b.t)) return !!(items[b.t] && items[b.t].length);
     return !!b.text;
@@ -577,6 +577,8 @@
     var fix = list(f.fix_blocks).slice();
     var named = diffs.slice();
     fix.forEach(function (b) { if (b.type === "diff") named = named.concat(list(b.files)); });
+    var kept = r.attached ? { t: "pics", h: r.attached.files.length ? "Pictures" : "Metadata",
+                              pics: r.attached.files, metadata: r.attached.metadata } : null;
     var files = r.files;
     if (files.length === 1 && named.some(function (d) { return d.name === files[0]; })) files = [];
     return model("finding", null, [
@@ -586,6 +588,7 @@
       { t: "life", steps: life },
       { t: "lead", text: f.lead || "" },
       { t: "why", text: f.rest || "" },
+      kept,
       r.group === "waived" ? { t: "waive", text: r.reason || "no reason recorded", who: r.waivedBy } : null,
       { t: "diff", files: diffs },
       { t: "fix", blocks: fix },
@@ -879,6 +882,9 @@
           return put(el("div", "it-bar is-agent" + (r.bad ? " is-bad" : "")), el("span", "it-name", r.name),
                      bar(r.width, r.start, r.bad ? "fail" : null), value);
         });
+      },
+      pics: function (b) {                       /* SPEC-0994: larger, with captions and roles */
+        return [panels.strip(doc, { key: ui.id, files: b.pics, metadata: b.metadata }, true)];
       },
       findings: function (b) {
         var out = [];
