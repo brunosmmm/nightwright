@@ -2,9 +2,10 @@
 id: SPEC-1000
 title: Show stored pictures and decisions on the idea page, for the idea and its spec
 short_title: "Pictures and decisions on the idea page"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-30
+updated: 2026-12-30
 kind: feature
 source_idea: IDEA-2455
 parent: none
