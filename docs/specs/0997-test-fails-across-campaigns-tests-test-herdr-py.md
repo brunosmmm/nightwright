@@ -199,7 +199,7 @@ Test-only unless a cause in `src/` is found. No data moves.
 
 ## Split remainders
 
-- Find the cause of the viewer's hang — If this spec's As shipped does not name the cause, use the test's new report to find why the viewer printed nothing and ignored SIGTERM in full parallel runs, and whether the real run pane viewer can hang the same way; if it does name it, nothing is left to do. (needs: this)
+- IDEA-2474 — Find the cause of the viewer's hang — If this spec's As shipped does not name the cause, use the test's new report to find why the viewer printed nothing and ignored SIGTERM in full parallel runs, and whether the real run pane viewer can hang the same way; if it does name it, nothing is left to do. (needs: this)
 
 ## Post-merge checks
 
