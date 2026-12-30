@@ -5,6 +5,7 @@ uses:
   Idea care: starts pass, records
   Questions: asks
   Agent runs: starts
+  Attachments: saves pictures
   Post-merge checks: starts
   Prompt builder: asks for a prompt
   Launcher: starts a run

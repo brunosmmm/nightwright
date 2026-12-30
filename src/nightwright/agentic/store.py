@@ -389,6 +389,11 @@ def _flocked(lock_file: Path):
                     os.close(fd)
 
 
+def attachments_lock(project_dir):
+    """SPEC-0993: the lock of one project's attachment index (an existing directory)."""
+    return _flocked(Path(project_dir) / ".lock")
+
+
 @contextmanager
 def item_lock(cfg, campaign_id):
     """Exclusive `flock` on `campaigns/<id>/.lock` for the duration of the block. Reentrant

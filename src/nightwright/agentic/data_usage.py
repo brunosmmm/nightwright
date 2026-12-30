@@ -1,6 +1,7 @@
 """`nw data usage` (SPEC-0580): a read-only, per-source size / count / retention report of the
 agentic data dir. One `os.scandir` walk assigns every regular file to exactly one source by
-`classify`; `usage(cfg)` returns the `nw.data.usage.v1` document. Retention texts interpolate the
+`classify` (`attachments`, SPEC-0993, is a second walk of the store beside that dir); `usage(cfg)`
+returns the `nw.data.usage.v1` document. Retention texts interpolate the
 effective settings from `disk_clean.settings` / `gate_jobs.settings`, so they cannot drift from the
 sweep. Nothing here writes, touches or locks anything."""
 from __future__ import annotations
@@ -10,6 +11,7 @@ import os
 import time
 from datetime import datetime, timezone
 
+from . import attachments as ATT
 from . import disk_clean as DC
 from . import gate_jobs as GJ
 from . import runner_jobs as RJ
@@ -41,6 +43,8 @@ SOURCES: tuple[tuple[str, tuple[str, ...], str], ...] = (
                          "slurm-nodes-*.jsonl", "slurm-nodes-state.json",
                          "tuning.json", "tuning.lock"), "files"),
     ("mailbox", ("mailbox/**",), "inbox files"),
+    # SPEC-0993: `<data_dir>/attachments`, beside the agentic dir
+    ("attachments", ("../attachments/**",), "pictures"),
     ("other", ("*",), "files"),
 )
 
@@ -160,6 +164,8 @@ def _retention(sid: str, cfg) -> dict:
         return r("age", None, f"finished or cancelled jobs removed after {_num(RJ.KEEP_S / 86400)} d")
     if sid == "system-timeline":
         return r("size", None, "compacted above 20 MB; periods ended over 90 d ago go")
+    if sid == "attachments":
+        return r("forever", None, "kept for good, never swept")
     return r("forever", None, "kept forever (no sweep)")
 
 
@@ -209,12 +215,25 @@ def usage(cfg, *, now: float | None = None) -> dict:
         elif sid == "remote-jobs":
             a["n"] += len(parts) == 2 and parts[0] == "remote-jobs" and parts[1].endswith(".json")
 
+    pictures = 0
+    for item in _walk(str(ATT.store_root(cfg))):
+        if item is None:
+            skipped += 1
+            continue
+        parts, size, mtime = item
+        a = acc["attachments"]
+        a["bytes"] += size
+        a["files"] += 1
+        a["old"] = mtime if a["old"] is None else min(a["old"], mtime)
+        a["new"] = mtime if a["new"] is None else max(a["new"], mtime)
+        pictures += parts[-1].endswith((".png", ".jpg"))
+
     rows = []
     for sid, paths, unit in SOURCES:
         a = acc[sid]
         count = {"campaigns": len(states), "runs": len(a["keys"]), "campaign-tmp": len(a["keys"]),
                  "gatejobs": len(a["keys"]), "runner-jobs": len(a["keys"]),
-                 "sentinel": a["n"], "remote-jobs": a["n"]}.get(sid, a["files"])
+                 "sentinel": a["n"], "remote-jobs": a["n"], "attachments": pictures}.get(sid, a["files"])
         row = {"id": sid, "path": list(paths), "bytes": a["bytes"], "files": a["files"],
                "count": count, "count_unit": unit, "oldest": _iso(a["old"]),
                "newest": _iso(a["new"]), "retention": _retention(sid, cfg)}

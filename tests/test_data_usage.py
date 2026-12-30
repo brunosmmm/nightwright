@@ -232,6 +232,22 @@ def test_read_only(cfg):
     assert not (a / ".disk-clean").exists()
 
 
+def test_attachments_source_and_total(cfg):          # SPEC-0993: the store beside the agentic dir
+    a = _fixture(cfg)
+    before = DU.usage(cfg)["total"]
+    pdir = a.parent / "attachments" / "Proj"
+    _w(pdir / "aa.png", 40)
+    _w(pdir / "bb.jpg", 2)
+    _w(pdir / "index.jsonl", 5)
+    doc = DU.usage(cfg)
+    row = _rows(doc)["attachments"]
+    assert (row["bytes"], row["files"], row["count"], row["count_unit"]) == (47, 3, 2, "pictures")
+    assert row["path"] == ["../attachments/**"]
+    assert row["retention"] == {"rule": "forever", "setting": None,
+                                "text": "kept for good, never swept"}
+    assert doc["total"] == {"bytes": before["bytes"] + 47, "files": before["files"] + 3}
+
+
 def test_cli_json_and_table(cfg, monkeypatch):
     _fixture(cfg)
     monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)

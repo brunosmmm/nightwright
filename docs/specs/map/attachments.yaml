@@ -1,0 +1,6 @@
+name: Attachments
+does: Checks and keeps the pictures agents attach, with an index
+kind: store
+in: History
+owns:
+  - src/nightwright/agentic/attachments.py

@@ -26,7 +26,7 @@ def data_group():
 @click.pass_obj
 def data_usage_cmd(cfg, as_json):
     """Per-source size, file count, oldest/newest file and retention rule of the agentic data
-    dir. Read-only; the rows add up to the dir's total. Cleanup is `nw queue disk-clean`."""
+    dir. Read-only; the rows add up to the total (that dir and the attachment store). Cleanup is `nw queue disk-clean`."""
     from . import data_usage as DU
     doc = DU.usage(cfg)
     if as_json:

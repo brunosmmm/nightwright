@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import attachments as ATT
 from . import flaky
 from . import gitops as git
 from . import persona_registry as PR
@@ -106,6 +107,7 @@ IMPLEMENTER_SCHEMA = {
             "properties": {"ac": {"type": "string"}, "met": {"type": "boolean"}}}},
         "blockers": {"type": "array", "items": {"type": "string"}},
         "followup_ideas": {"type": "array", "items": {"type": "string"}},
+        "decisions": ATT.DECISIONS_PROPERTY,                               # SPEC-0993
     },
 }
 
@@ -150,7 +152,8 @@ CONFORMANCE_REVIEWER_SCHEMA = {
                            "detail": {"type": "string"},
                            "suggested_fix": {"type": "string"},
                            "acceptance": {"type": "string"},
-                           "files": {"type": "array", "items": {"type": "string"}}}}},
+                           "files": {"type": "array", "items": {"type": "string"}},
+                           **ATT.FINDING_PROPERTIES}}},                     # SPEC-0993
         "ac_assessment": {"type": "array", "items": {
             "type": "object", "required": ["ac", "met"],
             "properties": {"ac": {"type": "string"}, "met": {"type": "boolean"},
@@ -172,7 +175,8 @@ TEST_REVIEWER_SCHEMA = {
                            "ac": {"type": "string"}, "title": {"type": "string"},
                            "category": _security_category(),                # SPEC-0597
                            "detail": {"type": "string"},
-                           "files": {"type": "array", "items": {"type": "string"}}}}},
+                           "files": {"type": "array", "items": {"type": "string"}},
+                           **ATT.FINDING_PROPERTIES}}},                     # SPEC-0993
         "coverage_assessment": {"type": "array", "items": {
             "type": "object", "required": ["ac", "covered"],
             "properties": {"ac": {"type": "string"}, "covered": {"type": "boolean"},
@@ -226,7 +230,8 @@ ADVERSARIAL_REVIEWER_SCHEMA = {
                            "title": {"type": "string"}, "detail": {"type": "string"},
                            "trigger": {"type": "string"},
                            "files": {"type": "array", "items": {"type": "string"}},
-                           "lines": {"type": "array", "items": {"type": "string"}}}}},
+                           "lines": {"type": "array", "items": {"type": "string"}},
+                           **ATT.FINDING_PROPERTIES}}},                     # SPEC-0993
         "fix_brief": {"type": "string"},
     },
 }
@@ -279,7 +284,8 @@ SPEC_REVIEWER_SCHEMA = {
                            "section": {"type": "string"}, "title": {"type": "string"},
                            "detail": {"type": "string"},
                            "suggested_fix": {"type": "string"},
-                           "acceptance": {"type": "string"}}}},
+                           "acceptance": {"type": "string"},
+                           **ATT.FINDING_PROPERTIES}}},                     # SPEC-0993
         "suggested_splits": {"type": "array", "items": {
             "type": "object", "required": ["title"],
             "properties": {"title": {"type": "string"}, "scope": {"type": "string"}}}},
@@ -1235,6 +1241,10 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
         row = _R.map_pi_model(alias, effort, cfg, project_root=project_root)
         pi_provider, pi_id, pi_thinking = row["provider"], row["id"], row["thinking"]
     prompt = build_prompt(p, ctx) if invariant is None else build_prompt(p, ctx, invariant)
+    system_append = render(p.invariant if invariant is None else invariant, ctx)
+    if ATT.takes_pictures(p.schema):    # SPEC-0993: with the generated block, so overrides get it
+        prompt = prompt.rstrip("\n") + "\n\n" + ATT.PROMPT + "\n"
+        system_append += "\n\n" + ATT.PROMPT
     json_schema = p.schema
     if pk is not None:                                      # SPEC-0554: the packet note + schema
         prompt = prompt.rstrip("\n") + "\n\n" + _PK.note(ctx) + "\n"
@@ -1345,7 +1355,7 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
     return RunRequest(
         persona=persona,
         prompt=prompt,
-        system_append=render(p.invariant if invariant is None else invariant, ctx),
+        system_append=system_append,
         cwd=worktree,
         model=model,
         effort=effort,

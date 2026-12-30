@@ -24,6 +24,7 @@ from ..spec_links import link_value
 from .. import specs as SP
 from ..specmeta import split_frontmatter
 from .. import yamlio
+from . import attachments
 from . import personas as PS
 from . import picture_notes as PN
 from . import private_tmp as PT
@@ -452,7 +453,8 @@ def review_payload(spec_id, sha, *, model, cost_usd, verdict, root, spec_path=No
         "schema": SCHEMA, "spec_id": spec_id, "verdict": verdict["verdict"],
         "spec_sha256": sha, "reviewed_at": store.now_iso(), "model": model,
         "reviewer_profile": reviewer_profile, "cost_usd": cost_usd, "size": verdict.get("size"), "tone": verdict.get("tone"),
-        "rationale": verdict.get("rationale"), "findings": verdict.get("findings") or [],
+        "rationale": verdict.get("rationale"),
+        "findings": attachments.stripped(verdict).get("findings") or [],
         "suggested_splits": verdict.get("suggested_splits") or [],
         "repo_root": str(root), **extra,
     }

@@ -2,7 +2,7 @@
 id: SPEC-0993
 title: Agents attach pictures to review findings and decisions; nw captures and keeps them
 short_title: "Keep pictures on findings and decisions"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-29
 updated: 2026-12-29
@@ -216,33 +216,33 @@ an empty row in `nw data usage`.
 
 ## Acceptance criteria
 
-- [ ] A reviewer answer with `attachments` and `about` on a finding, and an implementer answer with
+- [x] A reviewer answer with `attachments` and `about` on a finding, and an implementer answer with
       `decisions`, pass conformance and are recorded; a wrong-typed new key or item leaves
       `verdict_ok` true and produces an info note. Answers without the keys pass as before and write
       no `agent_decisions` event, no note and no store file.
-- [ ] `finding_key` is the same with and without the new keys, the collator input and fix brief
+- [x] `finding_key` is the same with and without the new keys, the collator input and fix brief
       contain none of them, and decisions are written as `agent_decisions` events, never as findings,
       changing no campaign state or triage input.
-- [ ] Accepted files are in `<data_dir>/attachments/<project>/` named by checksum and readable after
+- [x] Accepted files are in `<data_dir>/attachments/<project>/` named by checksum and readable after
       the worktree and branch are removed. Equal files are stored once and recording a run twice adds
       no record. `nw data usage` lists `attachments` in the total, and a disk clean sweep removes
       nothing from the store.
-- [ ] Each index record holds the fields of *Store and index*, and link lines give the run's commit
+- [x] Each index record holds the fields of *Store and index*, and link lines give the run's commit
       and the campaign's merge commit.
-- [ ] Refused are: an absolute path, `..`, a symlink as the file or a parent, a non-regular file,
+- [x] Refused are: an absolute path, `..`, a symlink as the file or a parent, a non-regular file,
       content that is not PNG or JPEG, a file over 2 MiB, and files beyond the per-owner, per-run and
       per-campaign limits. A run's refusals give one info note, a store write error gives one too,
       and neither changes the run's outcome, fails or parks the campaign.
-- [ ] Implementer and reviewer prompts, also from project-overridden templates, say that the keys are
+- [x] Implementer and reviewer prompts, also from project-overridden templates, say that the keys are
       optional, which files are taken, the limits, that new pictures go under `.nw-attach/` (only
       when its `.gitignore` is there) and that paths are relative to the worktree root; before an
       implementer run, `.nw-attach/.gitignore` exists, and the folder's files are not committed and
       do not make the worktree dirty.
-- [ ] With `.nw-attach` or its `.gitignore` replaced by a symlink, nw writes nothing through it and
+- [x] With `.nw-attach` or its `.gitignore` replaced by a symlink, nw writes nothing through it and
       records an info note.
-- [ ] For a run on a worker, nw reads none of the named paths locally and stores no file, records a
+- [x] For a run on a worker, nw reads none of the named paths locally and stores no file, records a
       note that the pictures were not brought back, and still records decisions and `about`.
-- [ ] The system map has the entries and record changes of *Map changes*, and
+- [x] The system map has the entries and record changes of *Map changes*, and
       `python3 tools/system_map.py` exits 0.
 - [ ] (post-merge) A real CLI accepts the extended answer schemas. Check: in the ledger of a
       campaign started after the merge and after the runner restarted on the merged code, an
@@ -273,6 +273,61 @@ an empty row in `nw data usage`.
 
 **Regression guard:** `tests/test_agentic_personas.py`, `tests/test_remote_personas.py` and
 `tests/test_disk_clean.py` pass, and the project's gates pass.
+
+### Test record (2026-12-29)
+
+Ran `uv run pytest -q` on `tests/test_attachments.py`, `tests/test_attachments_e2e.py`,
+`tests/test_data_usage.py`, `tests/test_agentic_personas.py`, `tests/test_remote_personas.py` and
+`tests/test_disk_clean.py`: all pass. `python3 tools/test_tiers.py --check`,
+`python3 tools/system_map.py` and `python3 tools/spec_lint.py` exit 0. The affected tests and the
+full tiers were left to gating.
+
+`A` = `tests/test_attachments.py`, `E` = `tests/test_attachments_e2e.py`.
+
+- AC1: `A::test_reviewer_schemas_take_the_keys_and_a_wrong_type_never_fails`,
+  `A::test_implementer_wrong_typed_decisions`, `A::test_nothing_attached_writes_nothing`,
+  `E::test_nothing_attached_leaves_no_trace`
+- AC2: `A::test_later_prompts_do_not_carry_the_keys`, `A::test_a_clean_run_writes_decisions_and_no_finding`,
+  `A::test_spec_review_document_drops_the_keys`,
+  `E::test_a_fix_loop_carries_no_keys_and_a_symlinked_folder_is_noted`
+- AC3: `E::test_pictures_are_kept_after_merge_and_sweep`,
+  `A::test_record_fields_dedup_idempotence_and_links`,
+  `tests/test_data_usage.py::test_attachments_source_and_total`
+- AC4: `A::test_record_fields_dedup_idempotence_and_links`,
+  `A::test_the_record_is_indexed_by_the_specs_source_idea`,
+  `E::test_pictures_are_kept_after_merge_and_sweep`
+- AC5: `A::test_each_refusal`, `A::test_content_decides_the_type_and_the_size_limit_is_inclusive`,
+  `A::test_per_owner_and_per_run_limits`, `A::test_campaign_limit_counts_distinct_bytes`,
+  `A::test_record_run_events`, `A::test_a_store_write_error_is_one_note`,
+  `A::test_any_other_error_is_a_note_and_links_never_raise`, `A::test_missing_worktree`
+- Index: `A::test_a_torn_index_line_loses_only_itself`, `A::test_recording_waits_for_the_project_lock`
+- AC6: `A::test_prompt_paragraph`, `A::test_prompt_paragraph_with_an_overridden_template`,
+  `A::test_the_claude_runner_sets_the_folder_up_before_the_agent_starts`,
+  `A::test_setup_folder_ignores_itself`, `A::test_setup_is_for_implementer_runs_only`,
+  `E::test_pictures_are_kept_after_merge_and_sweep`
+- AC7: `A::test_setup_folder_writes_nothing_through_what_an_agent_left`,
+  `A::test_setup_note_reaches_the_record`,
+  `E::test_a_fix_loop_carries_no_keys_and_a_symlinked_folder_is_noted`
+- AC8: `A::test_worker_run_reads_no_local_file`,
+  `A::test_record_run_reads_the_setup_note_and_the_worker`
+- AC9: `python3 tools/system_map.py`
+
+### As shipped (2026-12-29)
+
+Built to the Design, with these details:
+
+- The prompt paragraph is appended right after the generated invariant block, in the prompt and in
+  the appended system prompt, for every persona whose answer schema takes the keys, in campaigns.
+- The folder setup runs when the run's folder is a git worktree (it has `.git`). A refusal is left
+  in the run folder (`attach-setup.txt`) and recorded with the run. For a run on a worker that file
+  stays on the worker, so only the "not brought back" note appears.
+- The new keys are removed where reviewer verdicts and spec review documents are stored for later
+  prompts. The ledger's `run.end` still holds the whole answer.
+- Cut text, unknown roles and dropped keys share the run's one `attachment refused` note.
+- A record of a campaign without a queued idea takes the idea from its spec's `source_idea`.
+- Link lines also carry `ts` and `schema`, and are written only when the index holds records of
+  that run or campaign.
+- `nw data usage` shows the source's path as `../attachments/**` and counts pictures.
 
 ## Clock Log
 
@@ -307,10 +362,10 @@ its agents are told to make no pictures there.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

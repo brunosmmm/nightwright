@@ -60,6 +60,7 @@ from . import credentials as CR
 from . import runner_jobs as RNJ
 from . import cadence as CAD
 from . import close as CL
+from . import attachments as ATT
 from . import collator as CO
 from . import sessions as SS
 from . import usage_limits as UL
@@ -2646,7 +2647,7 @@ def _separate_estimate(cost: dict) -> None:
 
 
 def _record_run(state: dict, persona: str, run_id: str, result, budget: float, *,
-                interrupted: bool = False) -> list:
+                interrupted: bool = False, cfg=None) -> list:
     """Cost + run.end + findings for a finished persona run. Returns ledger events; mutates
     the counters and cost in `state`. `interrupted` is the step's view (the loop was told to
     stop while the run was in flight), which the RunResult cannot know.
@@ -2712,6 +2713,8 @@ def _record_run(state: dict, persona: str, run_id: str, result, budget: float, *
             if item.get("category"):
                 ev["category"] = item["category"]
             events.append(("finding", ev))
+    if cfg is not None and isinstance(result.verdict, dict):     # SPEC-0993: before the
+        events += _record_attachments(cfg, state, persona, run_id, result)  # worktree can go
     denials = _raw_permission_denials(result)
     if denials:
         events.append(("finding", {"persona": persona, "severity": "info", "gate": None,
@@ -2720,6 +2723,42 @@ def _record_run(state: dict, persona: str, run_id: str, result, budget: float, *
     for i, (etype, payload) in enumerate(events):      # SPEC-0408: the run that produced them
         if etype == "finding":
             events[i] = (etype, {**payload, "run_id": run_id})
+    return events
+
+
+def _attachment_idea(state: dict, worktree) -> str | None:
+    """The idea a record is indexed by: the campaign's, else its spec's `source_idea`."""
+    if _idea_id_of(state):
+        return _idea_id_of(state)
+    try:
+        path = Path(worktree) / (state.get("spec") or {})["rel_path"]
+        fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+        value = str((fm or {}).get("source_idea") or "").strip().strip("\"'")
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return None if value in ("", "none", "null") else value
+
+
+def _record_attachments(cfg, state: dict, persona: str, run_id: str, result) -> list:
+    """SPEC-0993: keep the run's pictures; the `agent_decisions` event and the one info note.
+    Decisions are never findings, so triage, fix loops and parking do not see them."""
+    worktree = (state.get("repo") or {}).get("worktree")
+    head = run_dir = None
+    try:
+        run_dir = store.campaign_dir(cfg, state["id"]) / "runs" / run_id
+        head = git.rev_parse(worktree) if worktree else None
+    except (GitError, ValueError, OSError, KeyError):
+        pass
+    decisions, note = ATT.record(
+        cfg, state, persona, run_id, result.verdict, worker=getattr(result, "worker", None),
+        head=head, idea=_attachment_idea(state, worktree), run_dir=run_dir)
+    events = []
+    if decisions:
+        events.append(("agent_decisions", {"persona": persona, "run_id": run_id,
+                                           "decisions": decisions}))
+    if note:
+        events.append(("finding", {"persona": persona, "severity": "info", "gate": None,
+                                   "title": ATT.NOTE_TITLE, "detail": note, "files": []}))
     return events
 
 
@@ -4691,7 +4730,7 @@ def _rerun_locally(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget:
     cfg, cid = ctx.cfg, state["id"]
     persona = req.persona
     with store.item_lock(cfg, cid):
-        for etype, payload in _record_run(state, persona, run_id, failed, budget):
+        for etype, payload in _record_run(state, persona, run_id, failed, budget, cfg=cfg):
             store.append_event(cfg, cid, etype, payload)
         start = next((e for e in reversed(store.read_ledger(cfg, cid, types=["run.start"]))
                       if e.get("run_id") == run_id), {})
@@ -5119,10 +5158,11 @@ def _close_result_runs(cfg, current: dict, res, err: str) -> list:
         try:
             if rr is None:
                 raise ValueError("no run result")
-            events += _record_run(current, persona, rid, rr, budget, interrupted=interrupted)
+            events += _record_run(current, persona, rid, rr, budget, interrupted=interrupted,
+                                  cfg=cfg)
         except Exception:                  # noqa: BLE001
             events += _record_run(current, persona, rid,
-                                  _synthetic_failure(f"apply_error: {err}"), budget)
+                                  _synthetic_failure(f"apply_error: {err}"), budget, cfg=cfg)
     return events
 
 
@@ -5299,7 +5339,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
         rr = res.run_result or _synthetic_failure(res.error or "run produced no result")
         persona = res.step.persona
         events += _record_run(state, persona, res.run_id, rr, res.budget,
-                              interrupted=res.interrupted)
+                              interrupted=res.interrupted, cfg=cfg)
         events.append(("note", {"text": f"adopted run of unregistered persona {persona}; "
                                         "result recorded, no transition", "author": "queue"}))
         with store.item_lock(cfg, cid):
@@ -5338,7 +5378,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             detail = res.error
         if kind == "write_spec" and res.run_result is not None:     # the run was paid for
             events += _record_run(state, res.step.persona, res.run_id, res.run_result,
-                                  res.budget, interrupted=res.interrupted)
+                                  res.budget, interrupted=res.interrupted, cfg=cfg)
         resume = {"open": "QUEUED", "implement": "IMPLEMENTING", "gate": "GATING",
                   "triage": "GATING", "review": "REVIEWING",
                   "divergence": "DIVERGENCE_TRIAGE",
@@ -5349,7 +5389,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
         if kind in ("resolve", "spec_review") and res.run_id:    # run.start is on the ledger: close it, run or no run
             rr = res.run_result or replace(_synthetic_failure(str(res.error)), cost_usd=0.0)
             events += _record_run(state, res.step.persona, res.run_id, rr, res.budget,
-                                  interrupted=res.interrupted)
+                                  interrupted=res.interrupted, cfg=cfg)
         if kind == "open" and res.from_state in ACTIVE_STATES and res.from_state != "OPENING":
             # A profile-file error on an already-open campaign (the tick's planning loop):
             # it has a worktree, so resume where it was instead of re-opening.
@@ -5404,7 +5444,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
         persona = res.step.persona
         rr = res.run_result
         events += _record_run(state, persona, res.run_id, rr, res.budget,
-                              interrupted=res.interrupted)
+                              interrupted=res.interrupted, cfg=cfg)
         row["cost_usd"] = rr.cost_usd if rr.cost_usd is not None else res.budget
         row["cost_estimated"] = rr.cost_usd is None
         state["last_verdict"] = {"persona": persona, "run": res.run_id, "verdict": rr.verdict,
@@ -5433,6 +5473,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                 events.append(("commit", {"sha": res.commit_sha, "message": res.commit_message}))
                 if res.commit_sha:
                     state.setdefault("repo", {})["head"] = res.commit_sha
+                    ATT.link(cfg, state, run_id=res.run_id, commit=res.commit_sha)  # SPEC-0993
             if _usage_paused(cfg, rr):      # cut off: what it did is kept, and so is its brief
                 return finish("IMPLEMENTING", "usage_paused")
             state["pending_brief"] = None
@@ -5708,6 +5749,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                 "title": "base moved during re-gate; redoing close", "detail": "", "files": []}))
             return finish("CLOSING", "base_moved")
         if oc.next_state in ("MERGED", "HANDED_OFF"):
+            ATT.link(cfg, state, merged=oc.close.get("merged_sha"))     # SPEC-0993
             state["close"] = dict(oc.close)
             if res.followups is not None:           # after the assignment replaced the dict
                 state["close"]["followups"] = res.followups
@@ -6386,7 +6428,8 @@ def _apply_spec_write(ctx, state, counters, res, row, events, finish):
     committed spec is recorded on the campaign and the idea, then goes to its spec review."""
     cfg, cid = ctx.cfg, state["id"]
     rr, w, persona = res.run_result, res.write, res.step.persona
-    events += _record_run(state, persona, res.run_id, rr, res.budget, interrupted=res.interrupted)
+    events += _record_run(state, persona, res.run_id, rr, res.budget, interrupted=res.interrupted,
+                          cfg=cfg)
     row["cost_usd"] = rr.cost_usd if rr.cost_usd is not None else res.budget
     row["cost_estimated"] = rr.cost_usd is None
     state["last_verdict"] = {"persona": persona, "run": res.run_id, "verdict": rr.verdict,
@@ -6549,7 +6592,8 @@ def _apply_spec_review(ctx, state, profile, counters, res, row, events, finish):
             "reason": "spec_review_exhausted", "resume_to": "SPEC_WRITING",
             "detail": "the revision did not change the spec"})
     rr, persona = res.run_result, res.step.persona
-    events += _record_run(state, persona, res.run_id, rr, res.budget, interrupted=res.interrupted)
+    events += _record_run(state, persona, res.run_id, rr, res.budget, interrupted=res.interrupted,
+                          cfg=cfg)
     row["cost_usd"] = rr.cost_usd if rr.cost_usd is not None else res.budget
     row["cost_estimated"] = rr.cost_usd is None
     state["last_verdict"] = {"persona": persona, "run": res.run_id, "verdict": rr.verdict,
@@ -6945,7 +6989,7 @@ def _store_verdicts(state: dict, profile: dict, counters: dict, results, enf=Non
         if rr is None or not rr.verdict_ok or not isinstance(rr.verdict, dict) \
                 or r.interrupted or rr.interrupted:
             continue
-        v = rr.verdict
+        v = ATT.stripped(rr.verdict)        # SPEC-0993: no later prompt carries pictures
         entry = {"verdict": v.get("verdict"), "score": v.get("score"),
                  "fix_brief": v.get("fix_brief"),
                  "findings": [f for f in v.get("findings") or [] if isinstance(f, dict)]}
@@ -7073,7 +7117,7 @@ def _apply_triager(ctx, state, profile, counters, res, row, events):
     lr = state["last_review"]
     if rr is not None:
         events += _record_run(state, "review_triager", r.run_id, rr, r.budget,
-                              interrupted=r.interrupted)
+                              interrupted=r.interrupted, cfg=cfg)
         row["run_id"] = r.run_id
         row["cost_usd"] = rr.cost_usd if rr.cost_usd is not None else r.budget
         row["cost_estimated"] = rr.cost_usd is None
@@ -7251,7 +7295,7 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
                                             f"{r.error}", "author": "queue"}))
             continue
         events += _record_run(state, r.step.persona, r.run_id, rr, r.budget,
-                              interrupted=r.interrupted)
+                              interrupted=r.interrupted, cfg=cfg)
         charged += rr.cost_usd if rr.cost_usd is not None else r.budget
         row["cost_estimated"] = bool(row.get("cost_estimated")) or rr.cost_usd is None
         last = r
@@ -10070,7 +10114,8 @@ def _close_stale(cfg, cid: str, ev: dict, ctx: _Ctx) -> str:
         rr = _synthetic(req, f"stale run ({label}): a newer step superseded it")
     with store.item_lock(cfg, cid):
         current = store.read_state(cfg, cid)
-        events = _record_run(current, persona, rid, rr, budget, interrupted=rr.interrupted)
+        events = _record_run(current, persona, rid, rr, budget, interrupted=rr.interrupted,
+                             cfg=cfg)
         events.append(("note", {"text": f"closed stale open run {rid} ({persona}, {label}); "
                                         "no transition", "author": "queue"}))
         for etype, payload in events:
@@ -10373,7 +10418,7 @@ def _apply_marshal(ctx, state, counters, res, row, events, finish):
     rr = r.run_result
     if rr is not None:
         events += _record_run(state, PK.MARSHAL, r.run_id, rr, r.budget,
-                              interrupted=r.interrupted)
+                              interrupted=r.interrupted, cfg=cfg)
         row["run_id"] = r.run_id
         row["cost_usd"] = rr.cost_usd if rr.cost_usd is not None else r.budget
         row["cost_estimated"] = rr.cost_usd is None
@@ -10532,7 +10577,7 @@ def _apply_collator(ctx, state, profile, counters, res, row, events, finish):
     rr = r.run_result
     if rr is not None:
         events += _record_run(state, CO.NAME, r.run_id, rr, r.budget,
-                              interrupted=r.interrupted)
+                              interrupted=r.interrupted, cfg=cfg)
         row["run_id"] = r.run_id
         row["cost_usd"] = rr.cost_usd if rr.cost_usd is not None else r.budget
         row["cost_estimated"] = rr.cost_usd is None

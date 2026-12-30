@@ -15,7 +15,7 @@ records:
     fields: [options, "answer, and who gave it"]
   - name: Agent run
     where: in the item's folder
-    fields: ["role, model", which backend ran it, verdict, cost, what it used, "provider, billing and plan use"]
+    fields: ["role, model", which backend ran it, "verdict, and pictures kept in the data folder", cost, what it used, "provider, billing and plan use"]
   - name: Usage limit
     where: usage limits file
     fields: [backend and kind, start and end, reset time, runs cut and when work resumed]
@@ -30,7 +30,7 @@ records:
     fields: [when, which machine, "memory, cpu and pressure", agents and tests running, whether no job ran meanwhile, "for a Slurm node: load, CPUs and free memory"]
   - name: Step
     where: the item's ledger
-    fields: [what happened, "when, and by whom"]
+    fields: [what happened, "when, and by whom", a decision and its reason]
   - name: Test result
     where: in the item's folder
     fields: [command, passed or failed, what it used]

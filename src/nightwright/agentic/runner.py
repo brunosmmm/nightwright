@@ -24,6 +24,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
+from . import attachments as ATT
 from . import runproc as RP
 from . import schemas as SC
 
@@ -218,6 +219,23 @@ def _conforms(value, schema) -> bool:
     if isinstance(value, list) and "items" in schema:
         return all(_conforms(item, schema["items"]) for item in value)
     return True
+
+
+def _fits(answer, schema) -> bool:
+    """SPEC-0993: `_conforms` on a copy without wrong-typed attachment keys, so a malformed one
+    never fails an answer. The answer itself is kept as given."""
+    return _conforms(ATT.sanitize(answer, schema)[0], schema)
+
+
+def _setup_attach_folder(req: "RunRequest") -> None:
+    """SPEC-0993: before an implementer run, on the machine that runs it, the self-ignoring folder
+    new pictures go to. A refusal is left in the run folder and recorded with the run."""
+    if "decisions" not in ((req.json_schema or {}).get("properties") or {}) \
+            or not (Path(req.cwd) / ".git").exists():
+        return
+    note = ATT.setup_folder(req.cwd)
+    if note:
+        (req.run_dir / ATT.SETUP_NOTE_FILE).write_text(note, encoding="utf-8")
 
 
 # ---- argv + parsing -----------------------------------------------------------------------
@@ -487,7 +505,7 @@ def parse_result(stdout: str, schema: dict, *, exit_code: int) -> dict:
             result_text = err
     return {
         "verdict": verdict,
-        "verdict_ok": verdict is not None and _conforms(verdict, schema),
+        "verdict_ok": verdict is not None and _fits(verdict, schema),
         "cost_usd": cost,
         "usage": obj.get("usage") if isinstance(obj.get("usage"), dict) else {},
         "session_id": obj.get("session_id"),
@@ -520,7 +538,7 @@ def accepted_answer(run_dir, schema: dict) -> dict | None:
             elif (b.get("type") == "tool_result" and b.get("tool_use_id") in calls
                     and not b.get("is_error")):
                 answer = calls[b["tool_use_id"]]
-    return answer if isinstance(answer, dict) and _conforms(answer, schema) else None
+    return answer if isinstance(answer, dict) and _fits(answer, schema) else None
 
 
 def _save_inputs(req: RunRequest, text: str | None = None) -> None:
@@ -857,6 +875,7 @@ class ClaudeRunner:
         attach = (run_dir / "proc.json").exists() or bool(hooks and hooks.adopt)
         if not attach:
             _save_inputs(req, text=self._prompt_text(req))
+            _setup_attach_folder(req)
         started_at = _now_iso()
         started = time.monotonic()
         wrapper = None
@@ -1273,6 +1292,7 @@ class FakeRunner:
 
     def run(self, req: RunRequest, *, hooks: RunHooks | None = None) -> RunResult:
         _save_inputs(req)
+        _setup_attach_folder(req)
         entry = self._next_entry(req)
         started_at = _now_iso()
         started = time.monotonic()

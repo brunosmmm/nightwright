@@ -129,6 +129,7 @@ EVENT_KEYS: dict[str, tuple[str, ...]] = {
     # and the loop routed every finding, as before
     "findings_collated": ("loop", "status", "findings", "out", "scopes"),
     "collator_failed": ("loop", "error", "run_id"),
+    "agent_decisions": ("persona", "run_id", "decisions"),          # SPEC-0993
     # SPEC-0556: a resumed run failed as a resume; `retry_run_id` reran it in a fresh session
     "session_fallback": ("persona", "run_id", "retry_run_id"),
     "pi_not_permitted": ("provider", "setting"),                    # SPEC-0891
