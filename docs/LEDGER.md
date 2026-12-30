@@ -333,7 +333,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [-] [SPEC-0519](./specs/0519-retire-count-slots-and-gate-job-tokens.md) Retire nw's gate-job tokens and line: Slurm orders waiting jobs; nw keeps one in-flight limit per worker — rejected
   - [x] [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) Retire the cross-worker gate retry and the synchronous gate-job path — done
   - [x] [SPEC-0521](./specs/0521-retire-pull-workers.md) Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs — done
-- **[SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) — Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)** · accepted · (19/21 done · 7 breakdown open · 2 remainders open)
+- **[SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) — Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)** · accepted · (19/22 done · 7 breakdown open · 2 remainders open)
   - [x] [SPEC-0553](./specs/0553-role-tiers-backend-mapping-and-size-tone-cap.md) Role tiers (marshal/judge/deep), per-backend tier mapping and the hand-only size/tone cap — done
   - [x] [SPEC-0554](./specs/0554-marshal-review-packet-and-delta-reviews.md) Marshal review packet (packet-loop-N.json) and delta reviews from loop 2 — done
   - [x] [SPEC-0555](./specs/0555-findings-collator-and-auto-follow-up-ideas.md) Findings collator (marshal) and automatic follow-up ideas for out-of-scope findings — done
@@ -355,6 +355,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0832](./specs/0832-a-close-held-by-a-red-episode-waits-for-the.md) A close held by a red episode waits for the episode to change instead of restarting every 2 to 3 seconds — done
   - [x] [SPEC-0852](./specs/0852-post-merge-checks-for-projects-that-merge-by-pull.md) Post-merge checks for projects that merge by pull request — done
   - [x] [SPEC-0991](./specs/0991-close-step-keep-a-green-re-gate-when-the-base.md) Close step: keep a green re-gate when the base moved only by docs-only paths — done
+  - [ ] [SPEC-0992](./specs/0992-merge-docs-only-paths-allow-a-file-name-pattern.md) merge.docs_only_paths: allow a file name pattern such as docs/specs/BOARDWRIGHT-*.md — proposed
 - **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (7/7 done · 6 breakdown open)
   - [x] [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) Flow V1: flow definition and campaign overlay — done
   - [x] [SPEC-0610](./specs/0610-flow-v2-run-cards-on-the-dashboard.md) Flow V2: run cards on the dashboard — done
@@ -561,6 +562,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
+| [SPEC-0992](./specs/0992-merge-docs-only-paths-allow-a-file-name-pattern.md) | merge.docs_only_paths: allow a file name pattern such as docs/specs/BOARDWRIGHT-*.md | feature | proposed | — | 2026-12-29 |
 
 ## Done
 
