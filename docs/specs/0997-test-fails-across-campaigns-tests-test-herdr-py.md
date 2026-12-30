@@ -2,7 +2,7 @@
 id: SPEC-0997
 title: "The run pane viewer test: an isolated child, and a report when it hangs"
 short_title: "Viewer test hangs in full runs"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-30
 updated: 2026-12-30
@@ -200,6 +200,10 @@ Test-only unless a cause in `src/` is found. No data moves.
 ## Split remainders
 
 - Find the cause of the viewer's hang — If this spec's As shipped does not name the cause, use the test's new report to find why the viewer printed nothing and ignored SIGTERM in full parallel runs, and whether the real run pane viewer can hang the same way; if it does name it, nothing is left to do. (needs: this)
+
+## Post-merge checks
+
+- AC7 — pending — IDEA-2467-20261230-44cc — read the `*-pytest-integration.log` files under the campaigns' `gates/` folders written after the merge whose `timing: workers=` line reports more than 2000 tests; none of the first five lists `test_typed_command_runs_the_campaign_viewer` as `FAILED`. Fewer than five such logs is no data.
 
 ## Definition of done
 
