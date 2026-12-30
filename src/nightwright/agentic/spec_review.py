@@ -277,7 +277,8 @@ def revision_brief(review) -> dict:
         title = f"[{f.get('severity')}] {f.get('title')}"
         if f.get("section"):
             title += f" ({f['section']})"
-        must_fix.append({"title": title, "detail": PS.finding_text(f)})
+        must_fix.append({"title": title, "detail": PS.finding_text(f),
+                         "ref": {"title": f.get("title"), "files": f.get("files")}})
     sha12 = str(review.get("spec_sha256") or "")[:12]
     return {
         "source": "spec_review",

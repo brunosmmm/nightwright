@@ -6700,7 +6700,8 @@ def _spec_review_brief(state: dict, review: dict) -> dict:
             title = f"[{f['severity']}] {f.get('title')}"
             if f.get("section"):
                 title += f" ({f['section']})"
-            must_fix.append({"title": title, "detail": PS.finding_text(f)})
+            must_fix.append({"title": title, "detail": PS.finding_text(f),
+                             "ref": {"title": f.get("title"), "files": f.get("files")}})
     brief = {"source": "spec_reviewer", "fix_brief": review.get("rationale"),
              "must_fix": must_fix,
              "human_notes": list((state.get("pending_brief") or {}).get("human_notes") or [])}

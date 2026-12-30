@@ -581,7 +581,9 @@ def test_own_map_loads_and_holds_the_named_parts():
     assert by_name["Attachments"]["kind"] == "store"
     assert by_name["Queue"]["uses"]["Attachments"] == "saves pictures"
     assert by_name["Agent runs"]["uses"]["Attachments"] == "cleans answers with"
-    assert by_name["Prompt builder"]["uses"]["Attachments"] == "asks for pictures with"
+    assert by_name["Prompt builder"]["uses"]["Attachments"] == "asks for, reads pictures"
+    assert by_name["Questions"]["uses"]["Attachments"] == "reads pictures"         # SPEC-1001
+    assert by_name["Ideas and specs"]["uses"]["Attachments"] == "reads pictures"
     assert by_name["Setting advice"]["in"] == "Queue"                             # SPEC-0974
     assert by_name["Setting advice"]["uses"] == {"History": "reads",
                                                  "Tests": "reads and sets slots"}

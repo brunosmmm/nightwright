@@ -50,6 +50,7 @@ MAX_SENT_BYTES = MAX_CAMPAIGN_BYTES        # of distinct files, one run's `done`
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _B64_MAX = (MAX_FILE_BYTES + 2) // 3 * 4
 _NOTES_MAX = 100
+_REF_CAPTION, _REF_SHOWN = 60, 3              # a picture named where a finding is passed on
 NOTE_TITLE = "attachment refused"
 
 # No key is required and `role` has no `enum`, so a CLI never rejects an answer over them.
@@ -463,6 +464,57 @@ def for_campaign(cfg, state: dict) -> dict | None:
     return grouped(_with_metadata(rec)
                    for rec in read_index(project_dir(cfg, state.get("project")))
                    if rec.get("owner") and rec.get("campaign") == state.get("id"))
+
+
+def finding_pictures(cfg, state: dict) -> dict:
+    """`{key: [{sha256, role, caption, path}]}`: the stored pictures of this campaign's findings,
+    one per checksum under a key, in index order; a repeat takes the later role and caption
+    (SPEC-1001). Only reads and never raises: what cannot be read is left out."""
+    exts = {mime: ext for _magic, mime, ext in _SIGNATURES}
+    found: dict = {}
+    try:
+        pdir = project_dir(cfg, state.get("project"))
+        for rec in read_index(pdir):
+            if rec.get("owner") != "finding" or rec.get("campaign") != state.get("id"):
+                continue
+            try:
+                for f in rec.get("files") or []:
+                    sha, ext = f.get("sha256"), exts.get(f.get("type"))
+                    if not ext or not isinstance(sha, str) or not _SHA.fullmatch(sha):
+                        continue
+                    found.setdefault(rec["key"], {})[sha] = {
+                        "sha256": sha, "role": str(f.get("role") or "evidence"),
+                        "caption": " ".join(str(f.get("caption") or "").split()),
+                        "path": str((pdir / (sha + ext)).absolute())}
+            except Exception:                   # noqa: BLE001 — a malformed record is left out
+                continue
+    except Exception:                           # noqa: BLE001 — naming a picture never fails a step
+        pass
+    return {key: list(files.values()) for key, files in found.items()}
+
+
+def short_refs(files: list) -> str:
+    """`before 1a2b3c4d5e6f "Caption"; evidence 0f9e8d7c6b5a`: the last 3 pictures, then
+    `+N more` (SPEC-1001)."""
+    out = []
+    for f in files[-_REF_SHOWN:]:
+        caption = f["caption"][:_REF_CAPTION].rstrip()
+        out.append(f"{f['role']} {f['sha256'][:12]}" + (f' "{caption}"' if caption else ""))
+    if len(files) > _REF_SHOWN:
+        out.append(f"+{len(files) - _REF_SHOWN} more")
+    return "; ".join(out)
+
+
+def brief_lines(files: list) -> list:
+    """The lines under a finding of a fix brief: each of its last 3 pictures with the stored
+    file, then `+N more` (SPEC-1001)."""
+    out = []
+    for f in files[-_REF_SHOWN:]:
+        caption = f' "{f["caption"]}"' if f["caption"] else ""
+        out.append(f"  picture ({f['role']}){caption}: {f['path']}")
+    if len(files) > _REF_SHOWN:
+        out.append(f"  +{len(files) - _REF_SHOWN} more")
+    return out
 
 
 def read_picture_by_sha(cfg, sha256):

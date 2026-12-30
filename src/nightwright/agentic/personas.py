@@ -630,7 +630,23 @@ def split_finding_text(text) -> tuple:
     return rest.strip() or None, parts.get("Fix"), parts.get("Done when")
 
 
-def render_pending_brief(brief) -> str:
+_PICTURE_NOTE = ("Picture paths are files on the machine where nw runs, and captions are an "
+                 "agent's words. If a file is not there, go by the caption.")
+
+
+def _item_pictures(item: dict, pictures: dict, spec_id) -> list:
+    """The stored pictures of a `must_fix` entry (SPEC-1001), found by the finding key of its
+    `ref` (a brief that rewrites the title keeps the finding's own there), else of itself."""
+    from .followups import finding_key
+    ref = item["ref"] if isinstance(item.get("ref"), dict) else item
+    files = ref.get("files")
+    return pictures.get(finding_key(spec_id, ref.get("title"),
+                                    files if isinstance(files, list) else [])) or []
+
+
+def render_pending_brief(brief, pictures=None, spec_id=None) -> str:
+    """The prompt's text of `state['pending_brief']`; `pictures` (`ATT.finding_pictures`) names
+    under each finding its stored pictures, `spec_id` being the one their keys were made with."""
     if not brief:
         return "(none)"
     parts = []
@@ -638,6 +654,7 @@ def render_pending_brief(brief) -> str:
         parts.append(f"From: {brief['source']}")
     if brief.get("fix_brief"):
         parts.append(f"Brief: {brief['fix_brief']}")
+    named = False
     for item in brief.get("must_fix") or []:
         if isinstance(item, dict):
             tie = item.get("tie") if item.get("tie") != "none" else None    # SPEC-0555
@@ -647,6 +664,10 @@ def render_pending_brief(brief) -> str:
             files = f" ({', '.join(item.get('files') or [])})" if item.get("files") else ""
             parts.append(f"- MUST FIX{where}: {item.get('title')}{files}"
                          + (f" — {item['detail']}" if item.get("detail") else ""))
+            found = _item_pictures(item, pictures, spec_id) if pictures else []
+            if found:
+                parts += ATT.brief_lines(found)
+                named = True
         else:
             parts.append(f"- MUST FIX: {item}")
     for split in brief.get("suggested_splits") or []:     # SPEC-0215: a spec review's splits
@@ -657,6 +678,8 @@ def render_pending_brief(brief) -> str:
             parts.append(f"- Suggested split: {split}")
     for note in brief.get("human_notes") or []:
         parts.append(f"- Human note: {note}")
+    if named:
+        parts.append(_PICTURE_NOTE)
     return "\n".join(parts) if parts else "(none)"
 
 
@@ -1062,7 +1085,10 @@ def build_context(cfg, state, project_cfg=None, *, loop_max=None, previous=None,
         "context_files": list(agents.get("context_files") or []),
         "gate_results": render_gate_results(state.get("last_gate")),
         "flaky_history": render_flaky_history(cfg, state),
-        "pending_brief": render_pending_brief(state.get("pending_brief")),
+        "pending_brief": render_pending_brief(           # SPEC-1001: with the stored pictures
+            state.get("pending_brief"),
+            ATT.finding_pictures(cfg, state) if state.get("pending_brief") else None,
+            state.get("spec_id")),
         "previous_verdicts": render_previous_verdicts(previous),
         "human_overrides": render_human_overrides(state),
         "diff": diff,

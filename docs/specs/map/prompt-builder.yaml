@@ -3,7 +3,7 @@ does: "Role, spec, earlier findings and picture rules"
 in: Agent runs
 uses:
   Sessions: new or continued
-  Attachments: asks for pictures with
+  Attachments: asks for, reads pictures
 owns:
   - src/nightwright/agentic/personas.py
   - src/nightwright/agentic/personas/**

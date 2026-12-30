@@ -81,6 +81,26 @@ def test_pictures_are_kept_after_merge_and_sweep(tmp_path, monkeypatch):
     assert sorted(p.name for p in pdir.iterdir()) == before
 
 
+def test_a_fix_loop_names_the_stored_file_of_the_reviewers_picture(tmp_path, monkeypatch):
+    """SPEC-1001: the implementer's second prompt names the stored file, not the answer's path."""
+    fix = review("fix")
+    fix["shell"] = ["mkdir -p .nw-attach && echo '*' > .nw-attach/.gitignore && " + SHOT]
+    fix["verdict"]["findings"][0].update(
+        about=["SECRET-about"], metadata={"net": ["SECRET-meta"]},
+        attachments=[{"path": ".nw-attach/r1.png", "caption": "Broken net", "role": "evidence"}])
+    _repo, cfg, cid, st = _run(tmp_path, monkeypatch,
+                               [impl_done(), fix, impl_done(content="hello again\n"), review()])
+    assert st["state"] == "MERGED" and st["counters"]["parks"] == 0, st
+
+    (rec,) = [r for r in ATT.read_index(ATT.project_dir(cfg, st.get("project"))) if r.get("owner")]
+    stored = ATT.project_dir(cfg, st.get("project")) / f"{rec['files'][0]['sha256']}.png"
+    assert stored.is_file()
+    runs = S.campaign_dir(cfg, cid) / "runs"
+    prompt = sorted(runs.glob("*-implementer/prompt.md"))[1].read_text()
+    assert f'  picture (evidence) "Broken net": {stored.absolute()}' in prompt
+    assert not [w for w in ("SECRET-about", "SECRET-meta", ".nw-attach/r1.png") if w in prompt]
+
+
 def test_a_fix_loop_carries_no_keys_and_a_symlinked_folder_is_noted(tmp_path, monkeypatch):
     outside = tmp_path / "outside"
     outside.mkdir()

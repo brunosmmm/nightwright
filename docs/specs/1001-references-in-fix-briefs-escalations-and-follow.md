@@ -2,7 +2,7 @@
 id: SPEC-1001
 title: Name a finding's stored pictures in fix briefs, escalations and follow-up ideas
 short_title: "Name stored pictures with findings"
-status: accepted
+status: done
 owner: user
 created: 2026-12-30
 updated: 2026-12-30
@@ -164,24 +164,24 @@ the map layout test fail, the pairs go under `quiet` in `_map.yaml`; no box move
 
 ## Acceptance criteria
 
-- [ ] `finding_pictures` returns only this campaign's finding pictures by finding key, one per
+- [x] `finding_pictures` returns only this campaign's finding pictures by finding key, one per
       checksum, with role, one-line caption and stored path; with no store, a torn line or a read
       error it does not raise.
-- [ ] A rendered fix brief names under each `MUST FIX` finding its stored pictures with role,
+- [x] A rendered fix brief names under each `MUST FIX` finding its stored pictures with role,
       caption and existing stored path, at most 3 and then `+N more`, and ends with the note on
       paths and captions. This holds for a review fix brief and for both briefs built from a spec
       review.
-- [ ] A brief whose findings have no stored picture renders exactly as before, and no brief holds a
+- [x] A brief whose findings have no stored picture renders exactly as before, and no brief holds a
       path from an agent's answer, an `about` or metadata value, or a decision.
-- [ ] An escalation of a campaign, plain and deferred, lists for each of its findings with pictures
+- [x] An escalation of a campaign, plain and deferred, lists for each of its findings with pictures
       the role, short checksum and caption, at most 10 findings, and the `nw attachments list`
       command; from a code review and from a parked spec review. Without pictures its facts are as
       before, and a failing lookup still creates the record.
-- [ ] A follow-up idea's line for a finding with pictures, from the close and from the out-of-scope
+- [x] A follow-up idea's line for a finding with pictures, from the close and from the out-of-scope
       filing, names them and the command; `summary_keys` reads the same keys, filing again adds no
       line, `suggest_cleanup.finding_paths` reads the same paths from the line as without pictures,
       and a finding without pictures has the line it has today.
-- [ ] The system map shows that Questions and Ideas and specs use Attachments, and
+- [x] The system map shows that Questions and Ideas and specs use Attachments, and
       `python3 tools/system_map.py` exits 0.
 
 ## Test plan
@@ -216,6 +216,53 @@ the map layout test fail, the pairs go under `quiet` in `_map.yaml`; no box move
 `tests/test_dashboard_layout.py::test_the_repositorys_map_is_drawn_without_crossed_boxes_or_covered_labels`
 pass, and the project's gates pass.
 
+### Test record (2026-12-30)
+
+`P` is `tests/test_picture_refs.py`.
+
+- AC1: `P::test_lookup_gives_this_campaigns_finding_pictures_by_key`,
+  `test_one_entry_per_checksum_and_the_later_role_and_caption_win`,
+  `test_a_stored_multi_line_caption_is_collapsed`,
+  `test_entries_without_a_checksum_or_a_stored_type_are_skipped`,
+  `test_lookup_of_a_missing_store_a_torn_line_and_a_read_error`.
+- AC2: `P::test_a_review_fix_brief_names_each_findings_pictures`,
+  `test_a_brief_names_three_pictures_and_counts_the_rest`,
+  `test_a_score_only_brief_names_the_pictures_of_its_findings`,
+  `test_both_spec_review_briefs_name_pictures_through_ref`,
+  `test_the_prompt_variable_is_keyed_by_the_states_spec_id`;
+  `tests/test_attachments_e2e.py::test_a_fix_loop_names_the_stored_file_of_the_reviewers_picture`.
+- AC3: `P::test_without_pictures_the_brief_is_unchanged`,
+  `test_a_brief_holds_nothing_from_the_answer_but_the_stored_names`.
+- AC4: `P::test_an_escalation_lists_the_pictures_of_its_findings`,
+  `test_an_escalation_lists_at_most_ten_findings_once_per_key`,
+  `test_an_escalation_of_a_parked_spec_review_lists_its_pictures`,
+  `test_another_spec_review_park_gets_no_picture_facts`,
+  `test_a_plan_that_joins_an_open_record_gets_no_picture_facts`,
+  `test_an_escalation_without_pictures_keeps_its_facts`,
+  `test_a_failing_lookup_still_creates_the_record`.
+- AC5: `P::test_a_follow_up_line_names_the_pictures_and_keeps_its_paths`, `test_short_refs`.
+- AC6: `tests/test_system_map.py::test_own_map_loads_and_holds_the_named_parts`;
+  `python3 tools/system_map.py` exits 0.
+
+Passed: `tests/test_picture_refs.py`, `tests/test_attachments_e2e.py` and the regression guard
+files on this computer; the map layout test on a worker (GATEJOB-5974);
+`python3 tools/test_tiers.py --check`. The affected tests were left to gating.
+
+### As shipped
+
+Built to Design. The points of the spec review, and the two existing assertions that changed:
+
+- A score-only review brief does list findings in `must_fix`, and names their pictures like any
+  other. Only a brief that lists no finding names none.
+- `_load_spec_review_for_park` returns a review only for a park on an unchanged revision or on the
+  rework review limit. Other spec-review parks get no picture facts.
+- The brief's key uses `state["spec_id"]`, the value the store used, not the prompt's `spec_id`
+  text.
+- On the map, `Prompt builder` uses `Attachments` as `asks for, reads pictures`
+  (`tests/test_system_map.py` expects the new label).
+- `tests/test_agentic_spec_review.py::test_revision_brief_shape_and_render` expects the new `ref`
+  of each `must_fix` item.
+
 ## Clock Log
 
 ## Rollout / migration
@@ -229,11 +276,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

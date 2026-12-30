@@ -357,8 +357,9 @@ def test_revision_brief_shape_and_render():
     assert brief["source"] == "spec_review" and brief["human_notes"] == []
     assert "review abababababab," in brief["fix_brief"] and "no second review" in brief["fix_brief"]
     assert brief["must_fix"] == [
-        {"title": "[major] gap in step 2 (Design)", "detail": "say what happens on timeout"},
-        {"title": "[nit] wording", "detail": None}]
+        {"title": "[major] gap in step 2 (Design)", "detail": "say what happens on timeout",
+         "ref": {"title": "gap in step 2", "files": None}},          # SPEC-1001
+        {"title": "[nit] wording", "detail": None, "ref": {"title": "wording", "files": None}}]
     text = PS.render_pending_brief(brief)
     assert "MUST FIX: [major] gap in step 2 (Design) — say what happens on timeout" in text
     assert "MUST FIX: [nit] wording" in text and text.startswith("From: spec_review")

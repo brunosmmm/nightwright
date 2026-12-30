@@ -467,6 +467,7 @@ def defer_command(cid) -> str:
 # ---- escalate --------------------------------------------------------------------------------
 
 _DEFER_FINDINGS, _DEFER_DETAIL_CHARS = 10, 300
+_PICTURE_FINDINGS, _PICTURE_TITLE_CHARS = 10, 80
 
 
 def _check_recommend(recommend, opts) -> None:
@@ -518,6 +519,38 @@ def _deferral(cfg, st: dict, given: list) -> tuple[list[dict], list[str]]:
     if len(findings) > len(shown):
         facts.append(f"and {len(findings) - len(shown)} more findings")
     return given or [{"n": i, **o} for i, o in enumerate(options, 1)], facts
+
+
+def _picture_facts(cfg, st: dict) -> list[str]:
+    """SPEC-1001: one fact per finding of `st` that has stored pictures, then the command that
+    lists them. The findings are those of the stored code review, else of the parked spec
+    review. Any error gives no fact: it never stops an escalation."""
+    from . import attachments as ATT
+    from . import queue as Q
+    from .followups import finding_key
+    try:
+        pictures = ATT.finding_pictures(cfg, st)
+        if not pictures:
+            return []
+        if (st.get("last_review") or {}).get("verdicts"):
+            findings = answerable_findings(cfg, st)
+        else:
+            findings = (Q._load_spec_review_for_park(cfg, st) or {}).get("findings") or []
+        named = {}
+        for f in findings:
+            key = finding_key(st.get("spec_id"), f.get("title"), f.get("files"))
+            if key in pictures and key not in named:
+                named[key] = (f"pictures of {f.get('id') or f.get('severity')} "
+                              f"\"{_cut(f.get('title') or '', _PICTURE_TITLE_CHARS)}\": "
+                              f"{ATT.short_refs(pictures[key])}")
+        facts = list(named.values())[:_PICTURE_FINDINGS]
+        if len(named) > len(facts):
+            facts.append(f"and pictures of {len(named) - len(facts)} more findings")
+        if facts:
+            facts.append(f"list the pictures: nw attachments list --campaign {st['id']}")
+        return facts
+    except Exception:                       # noqa: BLE001 — the question matters more
+        return []
 
 
 def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=(),
@@ -605,6 +638,7 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
             plan["facts"] = found + facts
             if recommend is not None:
                 _check_recommend(recommend, plan["options"])
+        plan["facts"] = plan["facts"] + _picture_facts(cfg, st)
         return plan
     pp = Q.plan_park(cfg, campaign, question)
     plan["park"] = {"escalated_from": None, "resume_to": pp["resume_to"], "mode": pp["mode"]}
@@ -612,6 +646,7 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
     plan["request_now"] = earlier.get("reason")
     if pp["mode"] == "deferred" and earlier.get("reason") == "human":
         plan["facts"] = facts + [f"park requested earlier: {earlier.get('detail')}"]
+    plan["facts"] = plan["facts"] + _picture_facts(cfg, st)
     return plan
 
 

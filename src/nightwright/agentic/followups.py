@@ -28,6 +28,7 @@ from .. import org as ORG
 from .. import org_write as OW
 from ..rules import INTERNAL_PROJECT
 from ..specmeta import split_frontmatter
+from . import attachments as ATT
 from . import store
 from .profiles import SEVERITIES, followup_cap, followup_params
 
@@ -230,12 +231,27 @@ def group_title(token: str, spec_id, n: int) -> str:
             f"({n} finding{'' if n == 1 else 's'})")
 
 
-def checklist_line(spec_id, entry: dict) -> str:
+def checklist_line(spec_id, entry: dict, pictures=None, campaign=None) -> str:
     """`- [ ] nwfu:<key12> <severity> persona/slot: title — detail (files: …)`: `idea_text`'s
     bounds with the `[<spec>] ` part dropped and the severity after the per-finding marker."""
     marker, rest = idea_text(spec_id, entry).split(" ", 1)
     rest = rest.split(" ", 1)[1]                            # drop "[<spec>]"
-    return f"- [ ] {marker} {clean(entry.get('severity'))} {rest}"
+    line = f"- [ ] {marker} {clean(entry.get('severity'))} {rest}"
+    if pictures:                                            # SPEC-1001
+        line = _with_pictures(line, entry, pictures, campaign)
+    return line
+
+
+def _with_pictures(line: str, entry: dict, pictures: list, campaign) -> str:
+    """`line` naming the finding's stored pictures, before its `(files: …)` part so that part
+    still ends the line (`suggest_cleanup.finding_paths` reads it there). A caption's brackets
+    become `[`/`]`, so it cannot be read as a files part."""
+    brackets = str.maketrans("()", "[]")
+    refs = ATT.short_refs([dict(f, caption=clean(f["caption"]).translate(brackets))
+                           for f in pictures])
+    part = f" (pictures: {refs} — nw attachments list --campaign {campaign})"
+    at = line.rfind(" (files: ") if any(clean(f) for f in entry.get("files") or []) else -1
+    return line + part if at < 0 else line[:at] + part + line[at:]
 
 
 def summary_keys(summary: str) -> list:
@@ -437,7 +453,9 @@ def _file(cfg, state, profile, events, summary, pending, items=None) -> None:
                     events.append(_note(f"follow-up group {group}: not found by its "
                                         f":ORIGIN: {mine}"))
             lines = [ln for ln in own_text.splitlines() if not _OVERFLOW_RE.match(ln)]
-            lines += [checklist_line(spec_id, e) for e in kept if e["key"][:12] not in own_keys]
+            pictures = ATT.finding_pictures(cfg, state)
+            lines += [checklist_line(spec_id, e, pictures.get(e["key"]), cid)
+                      for e in kept if e["key"][:12] not in own_keys]
             if capped:
                 lines.append(overflow_line(len(capped), cid))
             text = "\n".join(lines).strip()
