@@ -2,9 +2,10 @@
 id: SPEC-1006
 title: "Decision text in the Findings panel keeps off the panel's edge"
 short_title: "Findings panel decision inset"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-30
+updated: 2026-12-30
 source_idea: IDEA-2555
 parent: SPEC-0865
 kind: feature
