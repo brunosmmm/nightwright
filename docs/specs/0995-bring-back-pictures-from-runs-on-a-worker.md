@@ -26,16 +26,15 @@ What the code does today:
   and, for a writing persona, the bundle. `_finish` receives it.
 - A refusal of the `.nw-attach/` setup is left in the worker's run folder (`attach-setup.txt`) and
   never reaches the coordinator.
-- `runner.collect`, which can re-read a run folder after a runner stopped, returns a `RunResult`
-  without `worker`. Such a run would be recorded as a local one, reading the coordinator's
-  worktree.
+- `runner.collect` returns a `RunResult` without `worker`, so a caller that used it on a worker's
+  run folder would read the coordinator's worktree. The rule in *Recording* guards against that.
 
 ## Goals / Non-goals
 
 **Goals**
 - Pictures of a run on a worker are stored and indexed like those of a local run.
 - What a worker sends is untrusted, and a bad or missing picture never fails or parks a campaign.
-- A run adopted by another runner does not lose its pictures.
+- A run that another runner adopts while its job record exists does not lose its pictures.
 
 **Non-goals**
 - Showing the pictures and listing them as JSON: part of the split of SPEC-0993.
@@ -61,7 +60,7 @@ pictures:
   - type: design change
     title: Pictures from runs on a worker are sent back and stored
     parts:
-      - {name: Queue, mark: changed, says: "Saves what the worker sent, not local files"}
+      - {name: Queue, mark: changed, says: "Drops held pictures of answers it never records"}
       - {name: Remote runs, mark: changed, says: "Brings picture bytes and notes back", file: remote_personas.py}
       - {name: Attachments, mark: changed, says: "Packs, holds and checks them again", file: attachments.py}
     links:
@@ -69,17 +68,18 @@ pictures:
       - [Remote runs, Attachments, packs and holds]
       - [Queue, Attachments, saves pictures]
   - type: order of events
-    title: The coordinator holds the bytes until it has recorded the answer
+    title: The coordinator checks the sent bytes again before storing them
     actors: [Worker, Coordinator, Picture store]
     steps:
       - {at: Worker, says: checks the files the answer names, mark: new}
       - {from: Worker, to: Coordinator, says: "sends answer, pictures and notes", mark: changed}
       - {at: Coordinator, says: holds the bytes in the run folder, mark: new}
       - {from: Coordinator, to: Picture store, says: checks again and stores, mark: changed}
-      - {at: Coordinator, says: removes the held bytes, mark: new}
+      - {at: Coordinator, says: "removes held bytes once stored, or if never recorded", mark: new}
 ```
 
-All new logic is in `agentic/attachments.py`. `remote_personas.py` calls it on both sides.
+The new logic is in `agentic/attachments.py`. `remote_personas.py` calls it on both sides, and
+`queue._record_run` has the held bytes of an answer it does not record removed.
 
 ### Worker: pack
 
@@ -122,7 +122,7 @@ folder.
 ### Recording
 
 A run is a worker run when `RunResult.worker` is set **or** its run folder holds
-`worker-attachments.json`. The second case covers `runner.collect`. For a worker run,
+`worker-attachments.json`. The second case guards a direct `runner.collect` call on a worker's run folder. For a worker run,
 `attachments.record`:
 
 - never reads a named path from the campaign worktree, also when a file of the same name is there;
@@ -146,10 +146,14 @@ The bytes stay in the run folder until recorded. `record` removes the `worker-at
 after the index records are appended. If storing a file or appending a record fails, the folder is
 kept and the note says where it is. A run whose answer is not recorded (no parsed answer, a failed
 write-back, which re-runs under a new run id) has the folder removed when `_record_run` handles it.
-The JSON file always stays.
+The JSON file stays, except in the local case below.
 
-A run that is lost or never taken and then runs locally in the same run folder has no held files,
-because they are written only when a `done` frame is collected. It is recorded as a local run.
+A runner that stops after the job record is removed and before recording loses the whole answer, as
+today; the adopting runner records a result with no answer and removes the held folder.
+
+A run that is lost or never taken can run locally in the same run folder. A runner that stopped
+after holding may have left files there, so `_local` removes `worker-attachments.json` and the held
+folder before it starts a local run. That run is recorded as a local one.
 
 ### Map changes
 
@@ -179,8 +183,11 @@ because they are written only when a `done` frame is collected. It is recorded a
       worker as a file name.
 - [ ] For a worker run no named path is read from the coordinator's worktree, also when the result
       was re-read with `runner.collect` and has no `worker`.
-- [ ] A run whose `done` frame was collected by one runner and recorded by another stores its
-      pictures, and recording it twice adds no record and no note about missing bytes.
+- [ ] A runner that stops after a `done` frame's pictures were held and before the job record is
+      removed: the runner that adopts the job (by attaching again, or through `_applied`) stores the
+      pictures, and recording a run twice adds no record and no note about missing bytes.
+- [ ] A local run started in a run folder that already has held files stores the pictures of its
+      own worktree and none of the held ones.
 - [ ] The held bytes are removed after they are recorded or when the answer is not recorded, and
       kept when storing fails.
 - [ ] For a frame without `attachments`, an answer that names files gives one note that they were
@@ -201,8 +208,11 @@ because they are written only when a `done` frame is collected. It is recorded a
   - `hold` and `record`: wrong types, bad base64, a key that is not a checksum, a path-like key,
     wrong content, an oversize blob, a checksum mismatch, limits against an existing index, a
     write error when holding and when storing, removal and keeping of the held folder;
-  - recording a held run with `worker` unset, recording twice, and a second runner recording a
-    collected run;
+  - adoption after a stop between holding and removing the job record, once by attaching again and
+    once through `_applied`, and recording twice;
+  - a lost job with held files that runs locally in the same run folder;
+  - a direct `runner.collect` call on a worker's run folder with held files, then recording its
+    result (`worker` unset): no local file is read;
   - a frame without the key, with and without named files.
 - `tests/test_attachments.py`: update the worker case to the new rules.
 - `tests/test_remote_personas.py` passes.
