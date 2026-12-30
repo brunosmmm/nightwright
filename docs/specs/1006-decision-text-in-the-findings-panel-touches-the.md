@@ -73,8 +73,9 @@ their looks.
 
 - `#drill-pane .pane-entry`: `padding-left` and `padding-right` of 8px. The vertical padding stays.
 - `#drill-pane .pane-entry .pane-strip`: `padding-left: 0`.
-- `#drill-pane .pane-scroll > .pane-strip` (the strip under a finding row): `padding-right: 8px`,
-  so that metadata now shown in full does not run to the panel's edge. Its left indent stays.
+- `#drill-pane .pane-scroll:not(.item-body) > .pane-strip` (the strip under a finding row in the
+  list): `padding-right: 8px`, so that metadata now shown in full does not run to the panel's edge.
+  Its left indent stays. The picture strip of an opened item (`.item-body`) keeps its insets.
 - `#drill-pane .pane-meta`: `max-height: none; overflow: visible`. The panel's own list scrolls.
   This also covers the metadata of an opened item in the same panel.
 
@@ -107,6 +108,8 @@ to the content, with a tolerance of 0.5px.
       the severity mark, 9px at 1440x860 and 1px at 390x844.
 - [ ] The page does not scroll sideways at either size, also with a long reason and a long metadata
       value without spaces.
+- [ ] In an opened item with stored pictures, the picture strip still has no left or right padding
+      of its own (computed `0px` on both sides), at both sizes.
 
 ## Test plan
 
@@ -114,7 +117,8 @@ to the content, with a tolerance of 0.5px.
   marker) with a headless Chromium test of the campaign page at 1440x860 and 390x844, using the
   `framed` helper. The campaign document has two findings, one of them with stored metadata of six
   keys, one "Other pictures" entry and one decision with a picture, six metadata keys, a long
-  reason and a value without spaces. It asserts every acceptance criterion. The test must run, not
+  reason and a value without spaces. The test also opens an item that has stored pictures and reads
+  the padding of its picture strip. It asserts every acceptance criterion. The test must run, not
   skip, on the box where it is verified.
 - **Manual verification:** none.
 - **Regression guard:** the other tests of `tests/test_dashboard_layout.py` and
