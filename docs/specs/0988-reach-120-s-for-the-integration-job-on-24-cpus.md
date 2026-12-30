@@ -211,7 +211,7 @@ remove the summary, delete the registration in `tests/conftest.py`.
 
 ## Split remainders
 
-- Find where the integration job loses time beside its CPU cost — use the timing summary of at least three full gate runs to tell uneven spread, waiting inside tests and contention on the box apart, then remove the cause toward 120 s on 24 cpus or record why it cannot be removed, without dropping or weakening tests (needs: this)
+- IDEA-2417 — Find where the integration job loses time beside its CPU cost — use the timing summary of at least three full gate runs to tell uneven spread, waiting inside tests and contention on the box apart, then remove the cause toward 120 s on 24 cpus or record why it cannot be removed, without dropping or weakening tests (needs: this)
 
 ## Post-merge checks
 
