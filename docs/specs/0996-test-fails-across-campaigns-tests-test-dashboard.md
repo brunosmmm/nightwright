@@ -1,7 +1,7 @@
 ---
 id: SPEC-0996
 title: The dashboard page test no longer fails when the clock's second turns over
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-30
@@ -86,16 +86,16 @@ review) stay as they are.
 
 ## Acceptance criteria
 
-- [ ] In the SPEC-0650 boxes test named in Context, the only story step inside the appended
+- [x] In the SPEC-0650 boxes test named in Context, the only story step inside the appended
       Closing visit is the one the test adds, whether or not the fixture's `open` step shares the
       second of the last visit's end.
-- [ ] That test asserts that the Closing pane includes `Closing`, `What happened` and the added
+- [x] That test asserts that the Closing pane includes `Closing`, `What happened` and the added
       step's text.
-- [ ] `node --test tests/js/page_logic.test.js` reports no failure on a kept fixture whose `open`
+- [x] `node --test tests/js/page_logic.test.js` reports no failure on a kept fixture whose `open`
       step is in the same second as the last visit's end, and on one where it is one second
       earlier.
-- [ ] `uv run pytest -q tests/test_dashboard_page_logic.py::test_page_logic_under_node` passes.
-- [ ] No file under `src/` changes.
+- [x] `uv run pytest -q tests/test_dashboard_page_logic.py::test_page_logic_under_node` passes.
+- [x] No file under `src/` changes.
 
 ## Test plan
 
@@ -112,6 +112,31 @@ review) stay as they are.
 - **Regression guard:** the other node tests in the same run stay green, and the project's gates
   pass.
 
+### Test record (2026-12-30)
+
+- `uv run pytest -q tests/test_dashboard_page_logic.py::test_page_logic_under_node`: 1 passed.
+- Manual, both timings, on a fixture kept with `NW_DASH_KEEP`: `open` in the same second as the
+  last visit's end, and one second earlier. `node --test tests/js/page_logic.test.js` reported 349
+  passed, 0 failed, 0 skipped on each. The test as it was before this change failed on the
+  one-second-earlier copy (348 passed, 1 failed).
+- With the step filter removed (same-second copy), and with the added step removed, the SPEC-0650
+  boxes test fails.
+- The affected tests were left to gating.
+
+Tests per criterion, all in `tests/js/page_logic.test.js`, "SPEC-0650 boxes: spec review, gate
+triage, …" unless named:
+
+- AC1: the one-row assertion on the Closing pane's step list.
+- AC2: the `Closing` / `What happened` / added text assertion.
+- AC3: the two manual runs above.
+- AC4: `tests/test_dashboard_page_logic.py::test_page_logic_under_node`.
+- AC5: no test; `git diff --stat` shows only the node test and this spec (and the ledger).
+
+### As shipped
+
+As designed, plus one assertion: the Closing pane's step list has exactly one row, so the test
+fails if a fixture step is inside the appended visit.
+
 ## Rollout / migration
 
 None: a test-only change.
@@ -122,11 +147,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named test passes; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named test passes; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

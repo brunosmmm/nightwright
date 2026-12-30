@@ -3504,6 +3504,10 @@ test("SPEC-0650 boxes: spec review, gate triage, triage, divergence, closing and
   add(of("review", last), "904-dg", "divergence");
   const end = d.facts.visits[d.facts.visits.length - 1].end;
   d.facts.visits.push({ phase: "close", round: last, start: end, end, runs: [] });
+  // the fixture's `open` event carries the real clock, so it may or may not share `end`'s second
+  d.facts.steps = d.facts.steps.filter((s) => Date.parse(s.ts) < Date.parse(end));
+  const said = "the step this test adds inside Closing";
+  d.facts.steps.push({ seq: 9000, ts: end, kind: "close", text: said });
   d.flow.findings[0].loops = [1];
   const t = await openDrill(d);
   const open = (box) => {
@@ -3511,7 +3515,9 @@ test("SPEC-0650 boxes: spec review, gate triage, triage, divergence, closing and
     return paneOf(t).textContent;
   };
   const closing = open("close");
-  assert.ok(closing.includes("Closing") && closing.includes("What happened"), closing);
+  for (const w of ["Closing", "What happened", said]) assert.ok(closing.includes(w), w + ": " + closing);
+  const listed = paneOf(t).find((e) => e.classList.contains("it-steps")).flatMap((e) => e.children);
+  assert.equal(listed.length, 1, closing);                 // the added step alone is inside the visit
   for (const [box, words] of [["gate_triage", ["Gate triage, round " + last, "No triage is recorded", "$0.50"]],
     ["divergence", ["Divergence check", "$0.50"]],
     ["review_triage", ["Review triage, round " + last, "Waived", "let go", "known and fine"]],
