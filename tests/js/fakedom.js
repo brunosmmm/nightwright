@@ -140,6 +140,11 @@ class Document {
   getElementById(id) { return this.byId[id] || null; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
   removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn); }
+  // SPEC-1005: `tag.class` only, over the body
+  querySelectorAll(selector) {
+    const [tag, cls] = selector.split(".");
+    return this.body.find((e) => e.tag === tag && e.classList.contains(cls));
+  }
   // SPEC-0802: a drag asks what lies under the pointer; a test sets `under`
   elementFromPoint() { return this.under || null; }
   fire(type, more) { [...(this.listeners[type] || [])].forEach((fn) => fn({ type, preventDefault() {}, stopPropagation() {}, ...more })); }

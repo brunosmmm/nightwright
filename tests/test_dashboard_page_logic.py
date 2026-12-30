@@ -188,6 +188,15 @@ def test_runpanels_under_node():
     assert r.returncode == 0, f"node --test runpanels.test.js failed:\n{r.stdout}\n{r.stderr}"
 
 
+def test_picview_under_node():
+    """SPEC-1005: the picture popup: fit and full size, stepping, closing, history and focus."""
+    node = shutil.which("node")
+    assert node, "node is required to run tests/js/picview.test.js"
+    r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / "picview.test.js")], cwd=ROOT,
+                       capture_output=True, text=True, timeout=WAIT_S)
+    assert r.returncode == 0, f"node --test picview.test.js failed:\n{r.stdout}\n{r.stderr}"
+
+
 def test_overlay_edges_and_empty_nodes_are_styled():
     """SPEC-0615: the classes the node tests check do something: an overlay edge and its
     arrowhead are hidden until shown, and an empty node is dimmed."""

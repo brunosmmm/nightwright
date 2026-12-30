@@ -24,7 +24,7 @@ from waits import WAIT_S, until
 pytestmark = pytest.mark.fast
 
 STATIC = Path(__file__).resolve().parent.parent / "src/nightwright/agentic/dashboard/static"
-SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "pictures.js", "map_view.js", "ideas_reader.js", "ideas.js", "system.js", "story.js", "app.js")
+SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "picview.js", "runpanels.js", "runitems.js", "home.js", "pictures.js", "map_view.js", "ideas_reader.js", "ideas.js", "system.js", "story.js", "app.js")
 MEASURE = """
 setTimeout(function () {
   var box = function (e) {
@@ -3574,3 +3574,121 @@ def test_the_line_reads_until_a_read_after_its_write_succeeds(header_snapshot, t
         assert got["before"] == [""] and len(reads_) == 3 and 5000 <= reads_[2] - reads_[1] < 5600, got
     else:
         assert got["before"] == ["now 3"] and len(reads_) == 2, got
+
+
+# ---- SPEC-1005: the picture popup -----------------------------------------------------------------
+
+WIDE = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2000' height='1200'%3E"
+        "%3Crect width='2000' height='1200' fill='red'/%3E%3C/svg%3E")
+POPUP = """(function () {
+  var box = function (s) {
+    var r = document.querySelector(s).getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, width: r.width, height: r.height };
+  };
+  var stage = document.querySelector(".picview-stage"), caption = document.querySelector(".picview-caption");
+  var root = document.documentElement;
+  return { view: root.clientWidth, page: root.scrollWidth, window: innerHeight,
+    dialog: box(".picview"), stage: box(".picview-stage"), img: box(".picview-stage img"),
+    fit: getComputedStyle(stage.firstChild).objectFit, caption: caption.textContent,
+    captionHeight: caption.clientHeight, captionText: caption.scrollHeight,
+    scroll: [stage.scrollLeft, stage.scrollTop], room: [stage.scrollWidth, stage.scrollHeight],
+    buttons: Array.from(document.querySelectorAll(".picview-btn"), function (b) {
+      var r = b.getBoundingClientRect();
+      return { height: r.height, left: r.left, right: r.right, border: getComputedStyle(b).borderTopWidth };
+    }) };
+})()"""
+
+
+def press(browser, key, code, text=""):
+    for kind in ("keyDown" if text else "rawKeyDown", "keyUp"):
+        browser.send("Input.dispatchKeyEvent", {"type": kind, "key": key, "code": key,
+                                                "windowsVirtualKeyCode": code, "text": text})
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_the_picture_popup_fits_and_returns_to_the_same_place(header_snapshot, tmp_path, width):
+    binary = chromium()
+    if not binary:
+        pytest.skip("no headless Chromium on this box")
+    out = tmp_path / "popup.html"
+    out.write_text(page(header_snapshot, ""), encoding="utf-8")
+    gone = "!document.querySelector('.picview') && history.state === null"
+    with Browser(binary, tmp_path / "profile", out.as_uri(), size=(width, 800)) as b:
+        b.wait("!!window.nwPicView && !!document.querySelector('#h-body *')")
+        # over the home page, whose `body.home button` rules the popup's buttons outrank
+        caption = "a long caption " * 200
+        b.evaluate(f"""window.nwPicView.open(document, [{{ url: "{WIDE}", caption: "{caption}",
+            role: "evidence" }}, {{ url: "{WIDE}" }}], 0, null)""")
+        b.wait("document.querySelector('.picview-stage img').naturalWidth === 2000")
+        fit = b.evaluate(POPUP)
+        assert fit["page"] <= fit["view"] == width
+        assert fit["dialog"]["width"] >= width - 20
+        assert fit["fit"] == "contain" and fit["img"] == fit["stage"]
+        assert fit["stage"]["width"] >= width - 24 and fit["stage"]["height"] >= 300
+        assert fit["caption"].endswith(" · evidence")
+        assert fit["captionHeight"] <= fit["window"] / 4 + 1 < fit["captionText"]
+        assert len(fit["buttons"]) == 3
+        for button in fit["buttons"]:
+            assert button["height"] >= 44 and button["border"] == "1px", button
+            assert 0 <= button["left"] and button["right"] <= width, button
+
+        colors = {}
+        for theme in ("light", "dark"):
+            colors[theme] = b.evaluate(
+                f"document.documentElement.setAttribute('data-theme', '{theme}'),"
+                "getComputedStyle(document.querySelector('.picview')).backgroundColor")
+        assert colors == {"light": "rgb(255, 255, 255)", "dark": "rgb(24, 27, 33)"}
+
+        middle = (fit["stage"]["left"] + fit["stage"]["width"] / 2,
+                  fit["stage"]["top"] + fit["stage"]["height"] / 2)
+        b.click(*middle)
+        b.wait("document.querySelector('.picview').classList.contains('is-full')")
+        full = b.evaluate(POPUP)
+        assert (full["img"]["width"], full["img"]["height"]) == (2000, 1200)
+        assert full["room"][0] >= 2000 and full["room"][1] >= 1200
+        assert full["scroll"][0] > 0 and full["scroll"][1] > 0          # the tapped point is in view
+        assert full["page"] <= full["view"]
+        before = full["scroll"][0]
+        press(b, "ArrowRight", 39)
+        b.wait(f"document.querySelector('.picview-stage').scrollLeft > {before}")
+        b.click(*middle)
+        b.wait("!document.querySelector('.picview').classList.contains('is-full')")
+        press(b, "ArrowRight", 39)
+        b.wait("document.querySelector('.picview-count').textContent === 'Picture 2 of 2'")
+        press(b, "Escape", 27)
+        b.wait(gone)
+
+        # a thumbnail of `strip` on a page that scrolls: a click, Enter, and every way back
+        b.evaluate("""(function () {
+          document.body.className = "";
+          var tall = function () { var d = document.createElement("div"); d.style.height = "2000px"; return d; };
+          var strip = window.nwPanels.strip(document, { key: "k", files: [{ sha256: "a".repeat(64), caption: "shot" }] });
+          strip.id = "mine";
+          document.body.append(tall(), strip, tall());
+          strip.scrollIntoView({ block: "center" });
+          window.thumb = strip.querySelector("a");
+        })()""")
+        at = b.evaluate("scrollY")
+        link = b.evaluate("(function () { var r = thumb.getBoundingClientRect();"
+                          " return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+        tabs = len(b.send("Target.getTargets")["targetInfos"])
+        back = "scrollY === %s && document.activeElement === thumb && history.scrollRestoration === 'auto'" % at
+        for way in ("back", "Escape", "outside", "Close"):
+            if way == "Escape":
+                press(b, "Enter", 13, "\r")                 # the thumbnail has the focus
+            else:
+                b.click(*link)
+            b.wait("!!document.querySelector('.picview[open]')")
+            assert b.evaluate("scrollY") == at
+            b.wheel(width / 2, 400)
+            if way == "back":
+                b.evaluate("history.back()")
+            elif way == "Escape":
+                press(b, "Escape", 27)
+            elif way == "outside":
+                b.click(1, 1)                               # the backdrop
+            else:
+                b.evaluate("document.querySelector('.picview-close').click()")
+            b.wait(gone)
+            b.wait(back)
+        assert len(b.send("Target.getTargets")["targetInfos"]) == tabs

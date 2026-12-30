@@ -810,6 +810,36 @@ button.pane-row:hover, button.pane-row.is-hl { background: var(--line); }
 .pane-strip.is-large { padding-left: 0; }
 .pane-strip.is-large .pane-pic img { max-width: 100%; max-height: 320px; }
 .pane-figure { margin: 0; max-width: 100%; }
+
+/* SPEC-1005: the picture popup (picview.js). The buttons' selector outranks `body.home button`. */
+:root.picview-open { overflow: hidden; }
+:root.picview-gutter { scrollbar-gutter: stable; }
+.picview {
+  width: calc(100vw - 1rem); width: calc(100dvw - 1rem); max-width: none;
+  height: calc(100vh - 1rem); height: calc(100dvh - 1rem); max-height: none;
+  padding: 0; overflow: hidden; color: var(--fg); background: var(--card);
+  border: 1px solid var(--line); border-radius: 8px;
+}
+.picview[open] { display: flex; flex-direction: column; }
+.picview::backdrop { background: color-mix(in srgb, var(--bg) 80%, transparent); }
+.picview-top, .picview-foot { flex: none; display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0.5rem; }
+.picview-top { border-bottom: 1px solid var(--line); }
+.picview-foot { border-top: 1px solid var(--line); }
+.picview .picview-btn {
+  flex: none; min-height: 44px; padding: 0.25rem 0.9rem; text-align: center; cursor: pointer;
+  color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 0.5rem;
+}
+.picview .picview-btn[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.picview .picview-close { margin-left: auto; }
+.picview-caption {
+  flex: 1; min-width: 0; max-height: 25vh; max-height: 25dvh; overflow-y: auto;
+  text-align: center; overflow-wrap: anywhere;
+}
+.picview-stage { flex: 1 1 0; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+.picview-stage img { flex: none; width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
+.picview.is-full .picview-stage { overflow: auto; overscroll-behavior: contain; }
+.picview.is-full .picview-stage img { width: auto; height: auto; max-width: none; margin: auto; cursor: zoom-out; }
+.picview-error { margin: auto; padding: 1rem; color: var(--muted); }
 .pane-tag { flex: none; font-size: 0.75rem; color: var(--muted); }
 .pane-cells { display: inline-flex; flex: none; align-items: center; }
 .pane-cell { display: inline-block; width: 1.25rem; text-align: center; font-size: 0.8rem; }

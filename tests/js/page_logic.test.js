@@ -4211,6 +4211,21 @@ test("home needs bars: one, two, and three or more", async () => {
   }
 });
 
+test("SPEC-1005: a click in the picture popup leaves a pinned home preview open", async () => {
+  const t = await homePage(hsnap({ active: [item("A")] }));
+  t.trigger("item:A").click();
+  assert.ok(t.doc.getElementById("h-pv").classList.contains("pin"));
+  const popup = t.doc.createElement("dialog");
+  popup.classList.add("picview");
+  const inside = popup.appendChild(t.doc.createElement("button"));
+  t.doc.body.appendChild(popup);
+  t.doc.fire("click", { target: inside });
+  t.doc.fire("click", { target: popup });
+  assert.ok(t.text("h-pv").includes("Title A"), "still open");
+  t.doc.fire("click", { target: t.doc.body.appendChild(t.doc.createElement("div")) });
+  assert.equal(t.text("h-pv"), "");
+});
+
 test("home previews: hover, pin, close, survive a refresh, and the three item forms", async () => {
   const body = hsnap({ active: [item("A")], waiting: [item("W", { state: "WAITING", wait_text: "a free slot", activity: null })],
     conductor_handling: [item("K", { state: "PARKED", park: { detail: "out of loops" }, activity: null })] });

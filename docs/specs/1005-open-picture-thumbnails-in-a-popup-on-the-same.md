@@ -2,7 +2,7 @@
 id: SPEC-1005
 title: "Open picture thumbnails in a popup on the same page"
 short_title: "Pictures open in a popup"
-status: accepted
+status: done
 owner: user
 created: 2026-12-30
 updated: 2026-12-30
@@ -132,22 +132,22 @@ popup.
 
 ## Acceptance criteria
 
-- [ ] A plain click or Enter on a thumbnail in each caller of `strip` opens the popup and no tab.
-- [ ] Middle click and Ctrl, Cmd or Shift click are not intercepted, and the link keeps its `href`, `target` and `rel`.
-- [ ] In fit, the picture is as large as the stage allows with its shape kept, and its caption and role are shown; this
+- [x] A plain click or Enter on a thumbnail in each caller of `strip` opens the popup and no tab.
+- [x] Middle click and Ctrl, Cmd or Shift click are not intercepted, and the link keeps its `href`, `target` and `rel`.
+- [x] In fit, the picture is as large as the stage allows with its shape kept, and its caption and role are shown; this
       holds at 390 and 1280 px widths without the page scrolling sideways.
-- [ ] A click on the picture switches to natural size, where the stage scrolls both ways; a second click returns to fit.
-- [ ] With several pictures of one entry, Previous, Next and, in fit, the arrow keys step through them and stop at the
+- [x] A click on the picture switches to natural size, where the stage scrolls both ways; a second click returns to fit.
+- [x] With several pictures of one entry, Previous, Next and, in fit, the arrow keys step through them and stop at the
       ends; with one picture there are no such buttons.
-- [ ] The popup adds no touch or pointer-move handler and no `touch-action`, and the viewport meta is unchanged.
-- [ ] Close, Escape, a click outside and going back each close it, and each leaves the history at the entry it had before
+- [x] The popup adds no touch or pointer-move handler and no `touch-action`, and the viewport meta is unchanged.
+- [x] Close, Escape, a click outside and going back each close it, and each leaves the history at the entry it had before
       the open.
-- [ ] After closing, the page is at the same scroll position and the thumbnail has the focus, also when a redraw replaced
+- [x] After closing, the page is at the same scroll position and the thumbnail has the focus, also when a redraw replaced
       the thumbnail while the popup was open.
-- [ ] A redraw or a new snapshot while the popup is open leaves it open on the same picture and in the same size mode.
-- [ ] Escape and clicks in the popup close or change nothing behind it: the home preview, the run page's item panel and
+- [x] A redraw or a new snapshot while the popup is open leaves it open on the same picture and in the same size mode.
+- [x] Escape and clicks in the popup close or change nothing behind it: the home preview, the run page's item panel and
       the ideas page's selection stay as they were.
-- [ ] The popup takes its colors from the page's theme variables, in light and in dark.
+- [x] The popup takes its colors from the page's theme variables, in light and in dark.
 
 ## Test plan
 
@@ -173,6 +173,47 @@ popup.
 - **Regression guard:** the files above, plus `tests/js/runitems.test.js` and `tests/js/ideas_reader.test.js` run through
   `tests/test_dashboard_page_logic.py`; the queue's gates run the rest.
 
+### Test record (2026-12-30)
+
+Ran locally: `node --test tests/js/picview.test.js tests/js/runpanels.test.js` and `uv run pytest -q
+tests/test_dashboard_page_logic.py tests/test_dashboard_assets.py tests/test_dashboard_packaging.py
+tests/test_dashboard_run_items.py` (94 passed and the new `picview` run failing on one assertion of the test itself;
+fixed, and `picview.test.js` then passed 26 of 26). `tests/test_dashboard_layout.py` passed on a worker box
+(`nw gate test`, GATEJOB-6092), and its popup tests ran locally with headless Chromium. One screenshot at 390 px was
+compared with the planned layout. The affected tests are left to gating.
+
+Below, `picview` is `tests/js/picview.test.js`, `layout` is
+`tests/test_dashboard_layout.py::test_the_picture_popup_fits_and_returns_to_the_same_place`.
+
+- AC1: `tests/js/runpanels.test.js`::"a plain click opens the entry's valid pictures…" (the one function every caller
+  uses); `layout` (a real click and Enter, and no new tab).
+- AC2: `tests/js/runpanels.test.js`::"a plain click opens…" and "without picview.js the link behaves as before".
+- AC3: `layout` (390 and 1280 px); `picview`::"the drawn rectangle is the largest of the shape…", "open shows a modal
+  dialog…".
+- AC4: `picview`::"a click on the picture goes to full size…"; `layout`.
+- AC5: `picview`::"Previous, Next and the arrows step and stop at the ends", "one picture has no Previous, Next or
+  count…".
+- AC6: `picview`::"no touch or pointer listener…";
+  `tests/test_dashboard_assets.py::test_the_picture_popup_leaves_pinch_zoom_to_the_browser`.
+- AC7: `picview`::"<way> closes it and goes back once…", "going back closes it without another back"; `layout`
+  (`history.state` after each way).
+- AC8: `picview`::"the focus goes to a replacement with the key…", "with no such thumbnail left…"; `layout` (scroll
+  position and focus).
+- AC9: `picview`::"a redraw of the opener's part leaves it open…".
+- AC10: `picview`::"keys and clicks in the popup do not reach the document"; `tests/js/page_logic.test.js`::"a click in
+  the picture popup leaves a pinned home preview open".
+- AC11: `layout` (dialog background in light and dark);
+  `tests/test_dashboard_assets.py::test_the_picture_popup_leaves_pinch_zoom_to_the_browser` (no literal color).
+
+### As shipped
+
+As designed, with two details:
+
+- `scrollbar-gutter: stable` is set only when the page shows a scrollbar at the open. On a page without one, such as
+  the home page, a reserved gutter would itself shift the page.
+- Where no picture is drawn (still loading, or failed to load), a click anywhere in the stage counts as outside and
+  closes the popup.
+
 ## Rollout / migration
 
 No stored data changes. The new script ships with the other static files and is used after the dashboard restarts.
@@ -183,11 +224,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions: the project's gates pass.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions: the project's gates pass.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -21,6 +21,7 @@ FILES = {"index.html": "text/html; charset=utf-8", "app.js": "application/javasc
          "runpage.js": "application/javascript; charset=utf-8",
          "runpanels.js": "application/javascript; charset=utf-8",
          "runitems.js": "application/javascript; charset=utf-8",
+         "picview.js": "application/javascript; charset=utf-8",
          "theme.js": "application/javascript; charset=utf-8",
          "worknames.js": "application/javascript; charset=utf-8",
          "ideas.js": "application/javascript; charset=utf-8",
@@ -43,6 +44,7 @@ def test_read_asset_allow_table():
     for path, name in (("/", "index.html"), ("/app.js", "app.js"), ("/app.css", "app.css"),
                        ("/flow.js", "flow.js"), ("/lanes.js", "lanes.js"), ("/runpage.js", "runpage.js"), ("/runpanels.js", "runpanels.js"),
                        ("/runitems.js", "runitems.js"), ("/ideas.js", "ideas.js"),
+                       ("/picview.js", "picview.js"),
                        ("/system.js", "system.js"), ("/story.js", "story.js"),
                        ("/ideas_reader.js", "ideas_reader.js"),
                        ("/pictures.js", "pictures.js"), ("/map_view.js", "map_view.js"),
@@ -52,7 +54,7 @@ def test_read_asset_allow_table():
         data, ctype = assets.read_asset(path)
         assert data == shipped(name).encode("utf-8") and data
         assert ctype == FILES[name]
-    assert set(assets.ROUTES) == {"/", "/app.js", "/home.js", "/app.css", "/flow.js", "/lanes.js", "/runpage.js", "/runpanels.js", "/runitems.js",
+    assert set(assets.ROUTES) == {"/", "/app.js", "/home.js", "/app.css", "/flow.js", "/lanes.js", "/runpage.js", "/runpanels.js", "/runitems.js", "/picview.js",
                                   "/theme.js", "/worknames.js", "/ideas.js", "/system.js", "/story.js", "/ideas_reader.js", "/pictures.js", "/map_view.js",
                                   "/push.js", "/sw.js", "/manifest.webmanifest",
                                   "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"}
@@ -76,7 +78,7 @@ FORBIDDEN_JS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"
                 'setAttribute("style"', "setAttribute('style'"]
 
 
-@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "theme.js", "worknames.js", "ideas.js", "ideas_reader.js", "pictures.js", "map_view.js", "system.js", "story.js"])
+@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "picview.js", "theme.js", "worknames.js", "ideas.js", "ideas_reader.js", "pictures.js", "map_view.js", "system.js", "story.js"])
 def test_app_js_forbidden_tokens(name):
     js = shipped(name)
     assert [t for t in FORBIDDEN_JS if t in js] == []
@@ -560,3 +562,20 @@ def test_the_story_page_loads_before_app_js_and_sets_no_style():
     for name in ("story.js", "index.html"):
         assert not re.search(r"""style=|setAttribute\(\s*["']style|innerHTML|outerHTML|insertAdjacentHTML|\.style\b""",
                              shipped(name)), name
+
+
+def test_the_picture_popup_leaves_pinch_zoom_to_the_browser():
+    """SPEC-1005: the viewport meta is as it was, the popup's rules set no `touch-action`, its
+    script handles no touch or pointer events, and its colors are the theme's."""
+    html = shipped("index.html")
+    assert html.count('name="viewport"') == 1
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in html
+    assert html.index('src="/picview.js" defer') < html.index('src="/runpanels.js" defer')
+    css = re.sub(r"/\*.*?\*/", "", shipped("app.css"), flags=re.S)
+    rules = [(sel, body) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css) if "picview" in sel]
+    assert len(rules) > 5
+    assert not [sel for sel, body in rules if "touch-action" in body]
+    literal = re.compile(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|light-dark\(|\b(white|black)\b")
+    assert not [sel for sel, body in rules if literal.search(body)]
+    js = shipped("picview.js")
+    assert not re.search(r"touch|pointer|\.style\b|[\"']style[\"']", js)

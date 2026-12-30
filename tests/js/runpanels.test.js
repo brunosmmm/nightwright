@@ -242,3 +242,39 @@ test("SPEC-1002: attached entries stand with the other pictures", () => {
   assert.deepEqual(m.other, [entry]);
   assert.deepEqual(m.decisions, []);
 });
+
+// ---- SPEC-1005: a plain click opens the picture popup --------------------------------------------
+
+const clickOn = (a, more) => {
+  const ev = { button: 0, prevented: false, preventDefault() { this.prevented = true; }, ...more };
+  (a.listeners.click || []).forEach((fn) => fn(ev));
+  return ev;
+};
+
+test("SPEC-1005: a plain click opens the entry's valid pictures; other clicks stay the link's", () => {
+  const d = new Document([]), opened = [];
+  d.defaultView = { nwPicView: { open: (...a) => opened.push(a) } };
+  const sha = (c) => c.repeat(64);
+  for (const large of [false, true]) {
+    opened.length = 0;
+    const box = P.strip(d, { key: "k", metadata: {}, files: [{ sha256: sha("a"), caption: "one", role: "before" },
+      { sha256: "bad" }, { sha256: sha("b"), role: "evidence" }] }, large);
+    const links = box.find((e) => e.tag === "a");
+    for (const a of links) {
+      assert.deepEqual([a.href, a.target, a.rel], ["/api/attachments/" + (a === links[0] ? sha("a") : sha("b")), "_blank", "noopener"]);
+    }
+    for (const more of [{ button: 1 }, { button: 2 }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }]) {
+      assert.equal(clickOn(links[0], more).prevented, false, JSON.stringify(more));
+    }
+    assert.equal(opened.length, 0);
+    assert.equal(clickOn(links[1]).prevented, true);
+    assert.deepEqual(opened, [[d, [{ url: "/api/attachments/" + sha("a"), caption: "one", role: "before" },
+      { url: "/api/attachments/" + sha("b"), caption: undefined, role: "evidence" }], 1, links[1]]]);
+  }
+});
+
+test("SPEC-1005: without picview.js the link behaves as before", () => {
+  const d = new Document([]);
+  const a = P.strip(d, { key: "k", files: [{ sha256: "a".repeat(64) }] }).find((e) => e.tag === "a")[0];
+  assert.equal(clickOn(a).prevented, false);
+});

@@ -2297,7 +2297,10 @@ function createHome(h) {
     /* in the capture phase: the clicked node is still in place */
     doc.addEventListener("click", function (e) {
       if (!pv.pinned || box.contains(e.target)) return;
-      for (var n = e.target; n; n = n.parentNode) if (n.getAttribute && n.getAttribute("data-pv") !== null) return;
+      for (var n = e.target; n; n = n.parentNode) {
+        if (n.getAttribute && n.getAttribute("data-pv") !== null) return;
+        if (n.classList && n.classList.contains("picview")) return;      /* SPEC-1005: the picture popup */
+      }
       close(false);
     }, true);
   }

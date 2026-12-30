@@ -203,6 +203,16 @@
 
   var SHA = /^[0-9a-f]{64}$/;
 
+  /* SPEC-1005: a plain click opens the popup; any other click stays the link's own */
+  function popsUp(doc, a, pictures, index) {
+    a.addEventListener("click", function (ev) {
+      var view = doc.defaultView && doc.defaultView.nwPicView;
+      if (!view || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+      ev.preventDefault();
+      view.open(doc, pictures, index, a);
+    });
+  }
+
   /* the thumbnails and metadata of `entry`, built with the DOM document `doc`; `large` adds each
      picture's caption and role. Agent text is set as text content only, and an image URL is built
      from a checksum of 64 hex characters only. */
@@ -215,6 +225,7 @@
     }
     var box = el("div", "pane-strip");
     if (large) box.classList.add("is-large");
+    var pictures = [];
     list(entry.files).forEach(function (f) {
       if (!SHA.test(f.sha256)) return;
       var url = "/api/attachments/" + f.sha256;
@@ -227,6 +238,8 @@
       img.alt = f.caption || f.role || "";
       img.src = url;
       a.appendChild(img);
+      popsUp(doc, a, pictures, pictures.length);
+      pictures.push({ url: url, caption: f.caption, role: f.role });
       if (!large) return box.appendChild(a);
       var figure = el("figure", "pane-figure");
       figure.appendChild(a);
