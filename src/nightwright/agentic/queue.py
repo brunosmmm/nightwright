@@ -2733,10 +2733,10 @@ def _attachment_idea(state: dict, worktree) -> str | None:
     try:
         path = Path(worktree) / (state.get("spec") or {})["rel_path"]
         fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
-        value = str((fm or {}).get("source_idea") or "").strip().strip("\"'")
-    except (OSError, ValueError, KeyError, TypeError):
+        value = link_value(fm or {}, "source_idea")
+    except Exception:           # noqa: BLE001 — an unreadable spec never fails the run
         return None
-    return None if value in ("", "none", "null") else value
+    return None if value == "null" else value       # a quoted "null"
 
 
 def _record_attachments(cfg, state: dict, persona: str, run_id: str, result) -> list:

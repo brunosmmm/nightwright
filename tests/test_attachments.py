@@ -431,6 +431,18 @@ def test_the_record_is_indexed_by_the_specs_source_idea(env):
     assert [r["idea"] for r in _records(env)] == ["IDEA-42", "IDEA-7"]
 
 
+@pytest.mark.parametrize("front,want", [
+    ('source_idea: "IDEA-42"', "IDEA-42"), ("source_idea: none", None),
+    ("source_idea: None", None), ("source_idea: null", None), ('source_idea: "null"', None),
+    ('source_idea: ""', None), ("id: SPEC-0001", None), ("- a list", None),
+    ("source_idea: [unclosed", None), (None, None)])
+def test_the_specs_source_idea_values(env, front, want):
+    if front is not None:
+        (env.wt / "s.md").write_text(f"---\n{front}\n---\nbody\n")
+    assert Q._attachment_idea({"spec": {"rel_path": "s.md"}}, env.wt) == want
+    assert Q._attachment_idea({}, env.wt) is None            # a campaign without a spec
+
+
 def test_any_other_error_is_a_note_and_links_never_raise(env, monkeypatch):
     (env.tmp / "data").write_text("not a folder")
     decisions, note = _record(env, {"decisions": [{"title": "D", "reason": "r"}]})

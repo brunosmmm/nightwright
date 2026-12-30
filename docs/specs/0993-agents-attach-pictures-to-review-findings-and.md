@@ -294,7 +294,7 @@ full tiers were left to gating.
   `A::test_record_fields_dedup_idempotence_and_links`,
   `tests/test_data_usage.py::test_attachments_source_and_total`
 - AC4: `A::test_record_fields_dedup_idempotence_and_links`,
-  `A::test_the_record_is_indexed_by_the_specs_source_idea`,
+  `A::test_the_record_is_indexed_by_the_specs_source_idea`, `A::test_the_specs_source_idea_values`,
   `E::test_pictures_are_kept_after_merge_and_sweep`
 - AC5: `A::test_each_refusal`, `A::test_content_decides_the_type_and_the_size_limit_is_inclusive`,
   `A::test_per_owner_and_per_run_limits`, `A::test_campaign_limit_counts_distinct_bytes`,
@@ -310,7 +310,12 @@ full tiers were left to gating.
   `E::test_a_fix_loop_carries_no_keys_and_a_symlinked_folder_is_noted`
 - AC8: `A::test_worker_run_reads_no_local_file`,
   `A::test_record_run_reads_the_setup_note_and_the_worker`
-- AC9: `python3 tools/system_map.py`
+- AC9: `python3 tools/system_map.py`,
+  `tests/test_dashboard_layout.py::test_the_repositorys_map_is_drawn_without_crossed_boxes_or_covered_labels`
+
+After the first gate run: `tests/test_identity.py` and `tests/test_attachments.py` pass, the map
+layout test passes at all five widths (on a worker), and
+`tests/test_federation_mail.py::test_fsync_500_retries_into_dup` passed 15 solo runs.
 
 ### As shipped (2026-12-29)
 
@@ -328,6 +333,9 @@ Built to the Design, with these details:
 - Link lines also carry `ts` and `schema`, and are written only when the index holds records of
   that run or campaign.
 - `nw data usage` shows the source's path as `../attachments/**` and counts pictures.
+- Besides the links of *Map changes*, the map has Prompt builder using Attachments (it takes the
+  answer keys and the prompt paragraph from there), and the `Agent runs` view places Attachments
+  in its first row.
 
 ## Clock Log
 
