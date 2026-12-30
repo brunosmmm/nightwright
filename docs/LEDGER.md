@@ -1411,7 +1411,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0977](./specs/0977-phone-notification-with-the-opening-sentence.md) | Phone notification with the opening sentence of the away story | feature | done | — | 2026-12-29 |
 | [SPEC-0978](./specs/0978-while-you-were-away-row-first-project-s-name-is.md) | While you were away rows: the right project colors, and all rows on a phone | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0979](./specs/0979-test-slot-advice-for-slurm-workers.md) | Test slot advice for Slurm workers | feature | done | M9: agentic workflow | 2026-12-29 |
-| [SPEC-0980](./specs/0980-post-merge-check-ac9-of-spec-0703-failed.md) | The integration job spreads tests evenly and the affected-test selector runs faster | feature | done (pending post-merge: AC5) | — | 2026-12-29 |
+| [SPEC-0980](./specs/0980-post-merge-check-ac9-of-spec-0703-failed.md) | The integration job spreads tests evenly and the affected-test selector runs faster | feature | done | — | 2026-12-29 |
 | [SPEC-0981](./specs/0981-review-marshal-lists-a-large-file-once.md) | The review marshal lists a file with many hunks once and gives its answer once | feature | done | — | 2026-12-29 |
 | [SPEC-0982](./specs/0982-memory-kill-with-ordinary-exit-code.md) | A gate memory kill counts whatever the gate's exit code | feature | done | M9: agentic workflow | 2026-12-29 |
 | [SPEC-0983](./specs/0983-reviewers-that-start-together-must-not-fail-on.md) | Reviewers that start together must not fail on the git index lock | feature | done | — | 2026-12-29 |

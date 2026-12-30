@@ -129,7 +129,7 @@ CPU (about 7% over the default in one run) is accepted.
       `tree_roots`, `guard`, `consts` and `pathparts`.
 - [x] No test is removed, skipped, deselected or moved to another tier, and no test's assertion,
       time budget or timeout is loosened.
-- [ ] (post-merge) The `integration` close gate takes at most 270 s on 20 cpus. Check: in
+- [x] (post-merge) The `integration` close gate takes at most 270 s on 20 cpus. Check: in
       `~/.local/share/nightwright/agentic/campaigns/*/gates/*-pytest-integration.json`, take the
       first three green runs with `resources.request.cpus` 20 whose `cmd` contains
       `--maxschedchunk=1`, and compare the median `duration_s` with 270. For a run with more than
@@ -221,11 +221,11 @@ remove the option.
 
 ## Post-merge checks
 
-- AC5 — pending — IDEA-2115-20261229-a397 — in `~/.local/share/nightwright/agentic/campaigns/*/gates/*-pytest-integration.json`, take the first three green runs with `resources.request.cpus` 20 whose `cmd` contains `--maxschedchunk=1`, and compare the median `duration_s` with 270. For a run with more than 2,900 passed tests, first multiply its `duration_s` by 2,700 and divide by its passed count. Fewer than three such runs means not happened yet.
+- AC5 — passed 2026-12-30 — IDEA-2115-20261229-a397 — in `~/.local/share/nightwright/agentic/campaigns/*/gates/*-pytest-integration.json`, take the first three green runs with `resources.request.cpus` 20 whose `cmd` contains `--maxschedchunk=1`, and compare the median `duration_s` with 270. For a run with more than 2,900 passed tests, first multiply its `duration_s` by 2,700 and divide by its passed count. Fewer than three such runs means not happened yet. — evidence: 23 integration gate files contain `--maxschedchunk=1`. The three earliest by `started_at`, all green (`ok` true) with `resources.request.cpus` 20 and 2,703 passed (under 2,900, so no scaling), are: - MERGE-20261229-3dd5 gates/002, 2026-12-29T18:32:23, `duration_s` 234.501 - MERGE-20261229-e4ce gates/001, 18:54:38, 212.948 - MERGE-20261229-9be6 gates/001, 19:09:20, 333.424 The median is 234.501 s, which is under 270 s. MERGE-20261229-3dd5 gates/001 (18:07) has no `--maxschedchunk=1` in its `cmd`, so I left it out. The next runs are IDEA-2402 at 19:20 and IDEA-2396 at 19:27.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
