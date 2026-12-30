@@ -1,7 +1,7 @@
 ---
 id: SPEC-0993
-title: Agents attach pictures to review findings and decisions; nw keeps them and shows them on the run page
-short_title: "Pictures on findings and decisions"
+title: Agents attach pictures to review findings and decisions; nw captures and keeps them
+short_title: "Keep pictures on findings and decisions"
 status: proposed
 owner: user
 created: 2026-12-29
@@ -17,7 +17,8 @@ and a summary. Neither can carry a picture, and a picture left in a worktree is 
 worktree is removed. For schematic and board changes (boardwright), the human wants to see the
 agent's reasoning for a decision, with pictures, and to keep it as a paper trail and historical
 data. The human decided ESC-0190, option 1: build the first step and keep the pictures in nw's data
-folder.
+folder. This spec captures and keeps them. Showing them and bringing them back from workers are
+separate specs (see *Split remainders*).
 
 What the code does today:
 
@@ -27,8 +28,8 @@ What the code does today:
   exists at that point.
 - `followups.finding_key` is `sha1(spec_id | title | files)`. `files` is part of the follow-up and
   run page finding identity.
-- A persona may run on a worker (`remote_personas.py`). A read-only persona's tree is not written
-  back, and ignored files never are.
+- A persona may run on a worker (`remote_personas.py`). `RunResult.worker` names it. Ignored files
+  in the worker's tree are not written back.
 - Nothing in nw deletes a campaign folder or the data folder. `disk_clean` removes only finished
   campaigns' `tmp/` and replay logs, old sentinel logs and gate jobs, and temp folders left by dead
   processes. The other removals are temp folders, and the ntfy folder on the human's command.
@@ -38,12 +39,14 @@ What the code does today:
 **Goals**
 - A reviewer can attach pictures to a finding, and an implementer can report decisions with
   pictures.
-- Accepted pictures outlive the worktree, are never swept, and can be found by project, idea, spec,
+- Accepted pictures outlive the worktree, are never swept, and are indexed by project, idea, spec,
   campaign, run and commit.
-- The campaign's run page shows them with the finding or decision.
 - Agent output is treated as untrusted. A bad attachment never fails or parks a campaign.
 
 **Non-goals**
+- Showing the pictures: the run page, the image route and the read command (see *Split
+  remainders*).
+- Bringing pictures back from a run on a worker (see *Split remainders*).
 - SVG, HTML, live JSON and reviewers that draw (the idea leaves them out).
 - Expiry or removal of stored pictures.
 - Reading or acting on `about` strings.
@@ -52,10 +55,10 @@ What the code does today:
 ## Decision
 
 One optional attachment shape (`path`, `caption`, `role`) is added to reviewer findings, and one
-optional `decisions` list to the implementer's answer. nw validates and copies the files at the
-moment it records the answer, into a checksum-named store under `<data_dir>/attachments/<project>/`
-with an append-only index. The run page and a JSON read command read that index. Everything is
-optional, and every problem with an attachment becomes an info note.
+optional `decisions` list to the implementer's answer. When nw records the answer of a run on its
+own machine, it validates and copies the files into a checksum-named store under
+`<data_dir>/attachments/<project>/` with an append-only index. Everything is optional, and every
+problem with an attachment becomes an info note.
 
 ## Design
 
@@ -63,20 +66,15 @@ optional, and every problem with an attachment becomes an info note.
 part: History
 pictures:
   - type: design change
-    title: Pictures that agents attach are kept after the worktree is gone
+    title: Pictures from local agent runs are kept after the worktree is gone
     parts:
       - {name: Agent runs, mark: changed, says: Answers may name pictures and decisions}
-      - {name: Queue, mark: changed, says: Saves the pictures as it records an answer}
-      - {name: Remote runs, mark: changed, says: Brings back pictures made on a worker}
-      - {name: Attachments, mark: new, says: "Checks, keeps and lists pictures", file: attachments.py}
-      - {name: Dashboard, mark: changed, says: Shows them on the run page}
-      - {name: Command line and terminal app, mark: changed, says: Lists the records as JSON}
+      - {name: Queue, mark: changed, says: Saves pictures of runs that are not on a worker}
+      - {name: Attachments, mark: new, says: "Checks and keeps pictures, with an index", file: attachments.py}
     links:
       - [Queue, Agent runs, starts]
       - [Queue, Attachments, saves pictures]
-      - [Remote runs, Attachments, checks files with]
-      - [Dashboard, Attachments, reads]
-      - [Command line and terminal app, Attachments, reads]
+      - [Agent runs, Attachments, cleans answers with]
 ```
 
 ### Answer shape
@@ -94,9 +92,10 @@ pictures:
   test, adversarial, spec reviewer and declared reviewers (SPEC-0394). `decisions` is added to
   `IMPLEMENTER_SCHEMA`. None of the new keys is required, and the schemas declare no `enum` for
   `role`, so a CLI never rejects an answer over them.
-- Before any schema conformance check, a sanitizer drops a new key, or an item of it, whose type is
-  wrong and records a note. So a malformed value never makes `verdict_ok` false. Every existing key
-  is checked as before.
+- The sanitizer is in `attachments.py` and the runner calls it before the conformance check, on a
+  copy of the answer. It drops a new key, or an item of it, whose type is wrong. So a malformed
+  value never makes `verdict_ok` false. Every existing key is checked as before. The answer itself
+  is kept as given. `_record_run` sanitizes it again and records the notes.
 - The existing `files` list is not reused and `finding_key` does not change.
 - Text limits: `caption` 300, `about` 20 strings of 200, `decisions` 20 per run, decision `title`
   200, `reason` 2000 characters. Excess is cut or dropped, with a note. Control characters are
@@ -106,18 +105,23 @@ pictures:
 
 The generated invariant block of reviewer and implementer prompts (so that project-overridden
 templates get it too) has one short paragraph: the keys are optional; only PNG and JPEG inside the
-worktree are taken; the limits; pictures the agent makes go under `.nw-attach/`; paths are relative
-to the worktree root.
+worktree are taken; the limits; new pictures go under `.nw-attach/`, and only when
+`.nw-attach/.gitignore` is there (otherwise make none); paths are relative to the worktree root.
 
-Before an implementer run, nw creates `<worktree>/.nw-attach/.gitignore` containing `*`, on the
-machine that runs it. The folder ignores itself, so its files are never committed and never make
-the tree look dirty, and no shared git setting changes. A later local reviewer in the same campaign
-can attach the implementer's pictures.
+Before an implementer run, the runner calls a setup function in `attachments.py`, on the machine
+that runs it, so that `<worktree>/.nw-attach/.gitignore` containing `*` exists. The folder ignores
+itself, so its files are never committed and never make the tree look dirty, and no shared git
+setting changes. A later reviewer on the same machine can attach the implementer's pictures.
+
+An earlier agent run may have left a symlink there, so nw creates the folder and file without
+following symlinks (`O_NOFOLLOW`, relative to the worktree's descriptor, the file with `O_EXCL`). A
+real folder with a regular `.gitignore` that reads `*` is left as it is. If `.nw-attach` is not a
+real directory, or `.gitignore` exists as anything else, nw writes nothing and records an info note.
 
 ### Validation
 
-A new module `src/nightwright/agentic/attachments.py` owns validation, the store and the reads.
-A file is accepted only if all of this holds:
+A new module `src/nightwright/agentic/attachments.py` owns validation and the store. A file is
+accepted only if all of this holds:
 
 - The path is relative and has no `..` component.
 - Every component is opened without following symlinks (`O_NOFOLLOW`, relative to the parent's
@@ -125,8 +129,8 @@ A file is accepted only if all of this holds:
 - The opened file is a regular file (`fstat`; opened `O_NONBLOCK`, so a FIFO cannot hang nw).
 - Its first bytes are the PNG or JPEG signature. The name's extension is ignored.
 - It is at most 2 MiB (read at most one byte past the limit).
-- Limits: 3 files per finding or decision, 12 per run, 20 MiB of distinct files per campaign (bytes
-  MiB = 1024²). A file the campaign already stored adds no bytes.
+- Limits: 3 files per finding or decision, 12 per run, 20 MiB of distinct files per campaign (bytes,
+  MiB = 1024²), counted against the index. A file the campaign already stored adds no bytes.
 
 There is no expiry.
 
@@ -147,6 +151,11 @@ attachments or `about`, and for every decision, nw stores the files and appends 
 - The fix brief, the collator input and other prompts built from stored answers do not include
   `attachments`, `about` or `decisions`.
 
+**Runs on a worker.** When `RunResult.worker` is set, nw never reads the named paths from its own
+worktree, where an older file of the same name may exist. It stores no file, and if the answer names
+any, the run's info note says that the pictures were not brought back from the worker. Findings'
+`about`, and decisions with their text, are recorded as for a local run.
+
 ### Store and index
 
 ```
@@ -165,70 +174,33 @@ A record (`nw.attachment.record.v1`) holds `ts`, `project` (the real name), `cam
 and `files` (`sha256`, `type`, `bytes`, `caption`, `role`, `name`).
 
 Commits made later are appended as link lines: `{campaign, run_id, commit}` when nw commits that
-run's work, and `{campaign, merged}` when nw merges the campaign. So a lookup by the merge commit
-works also when the branch commits were rebased.
-
-### Duplicates and resumed runs
+run's work, and `{campaign, merged}` when nw merges the campaign. So the merge commit is known also
+when the branch commits were rebased. The queue appends both with the SHA that the commit or merge
+step returned.
 
 - Equal files are stored once per project, by checksum.
 - Recording the same `(campaign, run_id, owner, index)` again (an adopted runner) appends nothing.
 - A resumed or retried run has its own `run_id` and gets its own records, also when it repeats a
-  finding. The run page joins records with the same `key` and shows each checksum once.
-- Findings the collator merges keep their own records. Each run page row shows the pictures of the
-  findings it stands for. Follow-up dedup is unchanged.
+  finding. Findings the collator merges keep their own records.
 - A run without a parsed answer (killed, timed out) records nothing.
 
-### Runs on a worker
-
-The job side (`remote_personas.run_job`) runs the same validation on its own tree after the run and
-adds the accepted bytes (base64) and notes to the result. The coordinator checks type, size and
-checksum again, then stores them. Accepted bytes are not written back into the campaign worktree:
-they are in the store, but a later run cannot attach them by path. If an answer names files and the
-worker sent none and no note (an old worker), the note says so.
-
-### Run page
-
-The campaign document (`dashboard/campaign.py`) gains `attachments`: this campaign's records, and
-no key when there are none. In the existing findings list:
-
-- a finding's opened row shows its pictures (role, caption, a link to the full image) and its
-  `about` strings;
-- one more group, `Decisions`, lists each decision with title, reason, pictures and `about`;
-- records whose `key` matches no row are listed in a group `Other pictures`, so none is hidden.
-
-The list is shown when there are records, also without findings. Captions, titles, reasons and
-`about` are set as plain text. No panel, column or card is added.
-
-`GET /api/attachments/<sha256>` (64 lower-case hex, nothing else) serves a stored file behind the
-same access checks as other reads. The content type is `image/png` or `image/jpeg` from the stored
-content, with `X-Content-Type-Options: nosniff` and
-`Content-Security-Policy: default-src 'none'; sandbox`.
-
-### Read command and data usage
-
-`nw attachments list --project NAME [--commit SHA] [--campaign ID] [--idea ID] [--spec ID]
-[--run ID] [--json]` is read-only. `--json` prints
-`{"schema": "nw.attachments.v1", "project": …, "records": […]}`, each file with its absolute `file`
-path. `--commit` takes a SHA or a prefix of at least 7 characters and matches a record's `head`, its
-run's commit, or the campaign's merge commit. `about` is returned as stored.
+### Data usage
 
 `nw data usage` gains a source `attachments` for `<data_dir>/attachments/**`, with a retention text
 saying it is kept for good and never swept. It is included in the total.
 
 ### Nothing attached
 
-A project or persona that attaches nothing has the same states, ledger events, run page and data as
-before. The only differences are the optional prompt paragraph, the self-ignoring `.nw-attach/`
-folder and an empty row in `nw data usage`.
+A project or persona that attaches nothing has the same states, ledger events and data as before.
+The only differences are the optional prompt paragraph, the self-ignoring `.nw-attach/` folder and
+an empty row in `nw data usage`.
 
 ### Map changes
 
-- `Attachments`: Keeps the pictures agents attach, with an index (new; `kind: store`,
+- `Attachments`: Checks and keeps the pictures agents attach, with an index (new; `kind: store`,
   `in: History`, owns `src/nightwright/agentic/attachments.py`).
 - `Queue`: does unchanged; uses Attachments: saves pictures.
-- `Remote runs`: does unchanged; uses Attachments: checks files with.
-- `Dashboard`: does unchanged; uses Attachments: reads.
-- `Command line and terminal app`: does unchanged; uses Attachments: reads.
+- `Agent runs`: does unchanged; uses Attachments: cleans answers with.
 - `_records.yaml` is at its limit of 24 records, so no box is added. The `Agent run` field `verdict`
   becomes `verdict, and pictures kept in the data folder`, and `Step` gains the field
   `a decision and its reason`.
@@ -244,31 +216,31 @@ folder and an empty row in `nw data usage`.
 ## Acceptance criteria
 
 - [ ] A reviewer answer with `attachments` and `about` on a finding, and an implementer answer with
-      `decisions`, pass conformance and are recorded. Answers without the keys pass as before.
-- [ ] A wrong-typed new key or item leaves `verdict_ok` true and produces an info note.
-- [ ] `finding_key` is the same with and without `attachments` and `about`, and the collator input
-      and fix brief contain none of the new keys.
-- [ ] Decisions are written as `agent_decisions` events, never as findings, and change no campaign
-      state or triage input.
+      `decisions`, pass conformance and are recorded; a wrong-typed new key or item leaves
+      `verdict_ok` true and produces an info note. Answers without the keys pass as before and write
+      no `agent_decisions` event, no note and no store file.
+- [ ] `finding_key` is the same with and without the new keys, the collator input and fix brief
+      contain none of them, and decisions are written as `agent_decisions` events, never as findings,
+      changing no campaign state or triage input.
 - [ ] Accepted files are in `<data_dir>/attachments/<project>/` named by checksum and readable after
-      the worktree and branch are removed.
+      the worktree and branch are removed. Equal files are stored once and recording a run twice adds
+      no record. `nw data usage` lists `attachments` in the total, and a disk clean sweep removes
+      nothing from the store.
+- [ ] Each index record holds the fields of *Store and index*, and link lines give the run's commit
+      and the campaign's merge commit.
 - [ ] Refused are: an absolute path, `..`, a symlink as the file or a parent, a non-regular file,
       content that is not PNG or JPEG, a file over 2 MiB, and files beyond the per-owner, per-run and
-      per-campaign limits. Each gives one info note per run, and the campaign neither fails nor parks.
-- [ ] A store write error leaves the run's outcome unchanged and produces the note.
-- [ ] An implementer's `.nw-attach/` files are not committed and do not make the worktree dirty.
-- [ ] Recording a run twice adds no record; equal files are stored once; a resumed run's repeat is
-      shown once on the run page.
-- [ ] A run on a worker, read-only or writing, has its accepted pictures in the coordinator's store.
-- [ ] The run page shows pictures and `about` in the finding's row, decisions in a `Decisions`
-      group and unmatched records in `Other pictures`, all text as plain text, also after the
-      worktree is gone. Without records it looks as before.
-- [ ] `GET /api/attachments/<sha256>` returns the file with the fixed content type, `nosniff` and the
-      restrictive policy header, and 404 for anything else.
-- [ ] `nw attachments list --json` returns the records, `about` unchanged, filtered by project and by
-      head, run or merge commit, and by idea, spec, campaign and run.
-- [ ] `nw data usage` lists `attachments` with its size and includes it in the total, and a disk
-      clean sweep removes nothing from the store.
+      per-campaign limits. A run's refusals give one info note, a store write error gives one too,
+      and neither changes the run's outcome, fails or parks the campaign.
+- [ ] Implementer and reviewer prompts, also from project-overridden templates, say that the keys are
+      optional, which files are taken, the limits, that new pictures go under `.nw-attach/` (only
+      when its `.gitignore` is there) and that paths are relative to the worktree root; before an
+      implementer run, `.nw-attach/.gitignore` exists, and the folder's files are not committed and
+      do not make the worktree dirty.
+- [ ] With `.nw-attach` or its `.gitignore` replaced by a symlink, nw writes nothing through it and
+      records an info note.
+- [ ] For a run on a worker, nw reads none of the named paths locally and stores no file, records a
+      note that the pictures were not brought back, and still records decisions and `about`.
 - [ ] The system map has the entries and record changes of *Map changes*, and
       `python3 tools/system_map.py` exits 0.
 - [ ] (post-merge) A real CLI accepts the extended answer schemas. Check: in the ledger of a
@@ -281,41 +253,52 @@ folder and an empty row in `nw data usage`.
 
 - `tests/test_attachments.py` (new, `pytestmark = pytest.mark.fast`): each refusal rule with real
   files and symlinks in a temporary folder; content check against a wrong extension; each limit;
-  role and text rules; sanitizer and conformance for every extended schema; unchanged
-  `finding_key`, collator input and fix brief; store dedup, idempotent recording, index filters and
-  commit matching; write error; `nw attachments list --json`.
+  role and text rules; sanitizer and conformance for every extended schema; the prompt paragraph in
+  default and overridden templates; the `.nw-attach/` setup, with a symlinked folder, a symlinked
+  `.gitignore` and an existing correct one; unchanged `finding_key`, collator input and fix brief;
+  store dedup, idempotent recording, record fields and link lines; write error; a result with
+  `worker` set and a local file of the same name stores nothing and gives the note.
 - `tests/test_attachments_e2e.py` (new, `pytestmark = pytest.mark.integration`): a campaign with the
   fake runner where the implementer writes a picture under `.nw-attach/` and reports a decision and
   a reviewer attaches it to a finding; the commit does not contain it; a bad attachment does not
-  fail or park; after the merge and worktree removal the campaign document, the image route with its
-  headers and the lookup by merge commit work; a disk clean sweep with aged files keeps the store; a
-  campaign that attaches nothing writes no `agent_decisions`, no note and no store file.
-- `tests/test_remote_attachments.py` (new, `pytestmark = pytest.mark.remote`): a loopback worker run,
-  read-only and writing, delivers the files; a tampered checksum is refused; a result without the
-  field gives the note.
+  fail or park; after the merge and worktree removal the stored file and the merge link line are
+  there; a disk clean sweep with aged files keeps the store; a campaign that attaches nothing writes
+  no `agent_decisions`, no note and no store file.
 - `tests/test_data_usage.py` (extend): the `attachments` source and total.
-- `tests/test_dashboard_page_logic.py` (extend): the findings list model with pictures, the
-  `Decisions` and `Other pictures` groups, no findings at all, and no records.
 - `python3 tools/test_tiers.py --check` exits 0.
 - `python3 tools/system_map.py` exits 0.
 
 **Manual verification:** none.
 
-**Regression guard:** `tests/test_agentic_personas.py`, `tests/test_dashboard_campaign.py`,
-`tests/test_dashboard_assets.py`, `tests/test_remote_personas.py` and `tests/test_disk_clean.py`
-pass, and the project's gates pass.
+**Regression guard:** `tests/test_agentic_personas.py`, `tests/test_remote_personas.py` and
+`tests/test_disk_clean.py` pass, and the project's gates pass.
 
 ## Clock Log
 
 ## Rollout / migration
 
-No migration. The store is created on the first accepted picture. Workers need the new code to send
-pictures back (`nw workers update`); until then their runs give the note. Old campaigns have no
-records and look as before.
+No migration. The store is created on the first accepted picture. Pictures from runs on a worker are
+not kept until the worker part is built. A worker without the new code creates no `.nw-attach/`, so
+its agents are told to make no pictures there.
 
 ## Split remainders
 
-- Listing on idea and spec pages — show the stored pictures and decisions on the idea and spec pages (needs: this)
+- Show stored pictures on the run page and list them as JSON — The campaign document gains
+  `attachments`. Inside the existing findings list (no new panel, column or card): pictures and
+  `about` in finding rows, a `Decisions` group, an `Other pictures` group for unmatched records, all
+  text as plain text, repeats joined by `key` and shown once. `GET /api/attachments/<sha256>` serves
+  by checksum only, behind the usual access checks, with a fixed image content type, `nosniff` and
+  `Content-Security-Policy: default-src 'none'; sandbox`. `nw attachments list` returns JSON records,
+  `about` unread, filtered by project, commit (head, run or merge commit), idea, spec, campaign and
+  run. Map: Dashboard and Command line and terminal app use Attachments. (needs: this)
+- Bring back pictures from runs on a worker — The worker validates and returns accepted bytes and
+  notes. The coordinator checks type, size and checksum again, applies the per-finding, per-run and
+  per-campaign limits against its index, and stores the files when it records the answer. It uses
+  only the bytes the worker sent, never reads the named paths from its own worktree, and keeps the
+  bytes in the run folder until recorded, so an adopted run does not lose them. A note says when an
+  old worker sent none. Map: Remote runs uses Attachments. Tests in
+  `tests/test_remote_attachments.py`. (needs: this)
+- Listing on idea and spec pages — show the stored pictures and decisions on the idea and spec pages (needs: this; Show stored pictures on the run page and list them as JSON)
 - References in fix briefs, escalations and follow-up ideas — name a finding's stored pictures in the fix brief, in escalations and in follow-up ideas (needs: this; Listing on idea and spec pages)
 - Attach option for escalate and idea commands — `--attach` on `nw queue escalate` and `nw idea` (needs: this; References in fix briefs, escalations and follow-up ideas)
 - Plan pictures and pictures from remote gates — a picture of the planned layout before a layout change, and pictures produced by remote gates (needs: this; Attach option for escalate and idea commands)
