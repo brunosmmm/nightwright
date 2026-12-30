@@ -1423,7 +1423,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0990](./specs/0990-close-gate-move-cpus-to-the-ordinary-tests-now.md) | Close gate: keep the cpu split, more workers do not shorten the fast tier | feature | done | — | 2026-12-29 |
 | [SPEC-0991](./specs/0991-close-step-keep-a-green-re-gate-when-the-base.md) | Close step: keep a green re-gate when the base moved only by docs-only paths | feature | done | — | 2026-12-29 |
 | [SPEC-0992](./specs/0992-merge-docs-only-paths-allow-a-file-name-pattern.md) | merge.docs_only_paths: allow a file name pattern such as docs/specs/BOARDWRIGHT-*.md | feature | done | — | 2026-12-29 |
-| [SPEC-0993](./specs/0993-agents-attach-pictures-to-review-findings-and.md) | Agents attach pictures to review findings and decisions; nw captures and keeps them | feature | done (pending post-merge: AC10) | — | 2026-12-29 |
+| [SPEC-0993](./specs/0993-agents-attach-pictures-to-review-findings-and.md) | Agents attach pictures to review findings and decisions; nw captures and keeps them | feature | done | — | 2026-12-29 |
 | [SPEC-0994](./specs/0994-show-stored-pictures-on-the-run-page-and-list.md) | Show stored pictures on the run page and list them as JSON | feature | done (pending post-merge: AC13) | — | 2026-12-30 |
 | [SPEC-0995](./specs/0995-bring-back-pictures-from-runs-on-a-worker.md) | Bring back the pictures of agent runs on a worker | feature | done | — | 2026-12-30 |
 | [SPEC-0996](./specs/0996-test-fails-across-campaigns-tests-test-dashboard.md) | The dashboard page test no longer fails when the clock's second turns over | feature | done | — | 2026-12-30 |

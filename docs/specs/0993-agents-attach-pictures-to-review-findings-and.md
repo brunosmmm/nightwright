@@ -244,7 +244,7 @@ an empty row in `nw data usage`.
       note that the pictures were not brought back, and still records decisions and `about`.
 - [x] The system map has the entries and record changes of *Map changes*, and
       `python3 tools/system_map.py` exits 0.
-- [ ] (post-merge) A real CLI accepts the extended answer schemas. Check: in the ledger of a
+- [x] (post-merge) A real CLI accepts the extended answer schemas. Check: in the ledger of a
       campaign started after the merge and after the runner restarted on the merged code, an
       implementer run and a reviewer run each have `verdict_ok` true.
 
@@ -379,11 +379,11 @@ its agents are told to make no pictures there.
 
 ## Post-merge checks
 
-- AC10 — pending — IDEA-2442-20261229-bba9 — in the ledger of a campaign started after the merge and after the runner restarted on the merged code, an implementer run and a reviewer run each have `verdict_ok` true.
+- AC10 — passed 2026-12-30 — IDEA-2442-20261229-bba9 — in the ledger of a campaign started after the merge and after the runner restarted on the merged code, an implementer run and a reviewer run each have `verdict_ok` true. — evidence: Campaign IDEA-2466-20261230-e8a0 opened at 2026-12-30T00:12:47-05:00, about 45 minutes after the merge commit d92c9c79 (2026-12-29T23:27:41-05:00). Its `open` event records nw_sha d92c9c79eebfa393a6be8e08f33504af44ba6ee1, which is the merged commit, so the runner was already on the merged code. In its ledger.jsonl, run.end seq 23 (implementer, run 003-implementer) has verdict_ok true. These reviewer run.end events also have verdict_ok true: seq 34 review_marshal, 41 conformance_reviewer, 43 test_reviewer, 46 adversarial_reviewer, 49 findings_collator and 53 review_triager. Later campaigns confirm it. BOARDWRIGHT-0108 opened on nw_sha d9cf4a9e, which contains d92c9c79. Its implementer and reviewer runs (seq 39, 46, 48, 51, 55, 59) all have verdict_ok true. BOARDWRIGHT-0109 opened on nw_sha f42ebe91, which is the runner's current code_sha, and its implementer run (seq 22) has verdict_ok true.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; the named tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
