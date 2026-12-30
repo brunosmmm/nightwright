@@ -162,7 +162,7 @@
     var flow = run.good(doc.flow) ? doc.flow : null;
     var out = { ok: false, total: 0, rounds: [], groups: [], other: [], decisions: [] };
     var kept = run.good(doc.attachments) ? doc.attachments : {};
-    out.other = list(kept.findings);
+    out.other = list(kept.findings).concat(list(kept.attached));   /* SPEC-1002 */
     out.decisions = list(kept.decisions);
     if (!flow || !Array.isArray(flow.findings)) return out;
     out.ok = true;
@@ -222,7 +222,7 @@
       a.href = url;
       a.target = "_blank";
       a.rel = "noopener";
-      a.nwKey = "pic:" + (entry.key || entry.title) + ":" + f.sha256;     /* a redraw keeps the focus */
+      a.nwKey = "pic:" + (entry.key || entry.source || entry.title) + ":" + f.sha256;     /* a redraw keeps the focus */
       img.loading = "lazy";
       img.alt = f.caption || f.role || "";
       img.src = url;

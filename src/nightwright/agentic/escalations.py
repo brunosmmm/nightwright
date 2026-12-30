@@ -19,6 +19,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 
 from .. import notify as _notify_mod
 from .. import worknames as WN
@@ -281,7 +282,7 @@ def _create(cfg, fields: dict, plan: dict | None = None) -> dict:
         if plan is not None:
             same = _match(cfg, plan)
             if same:
-                return _join(cfg, same["id"], plan["by"])
+                return _join(cfg, same["id"], plan["by"], _plan_pictures(plan))
             if plan.get("existing"):
                 raise ValueError(f"{plan['existing']} changed since the plan; re-run")
         ids = _ids(cfg)
@@ -402,9 +403,17 @@ def _chat_sessions() -> list[str]:
     return list(dict.fromkeys(v for k in _SESSION_VARS if (v := os.environ.get(k))))
 
 
-def _join(cfg, esc_id, frm) -> dict:
-    """Add `frm` to the askers of an open record, and the chat session to its `sessions`
-    (SPEC-0828) (the escalations lock is held)."""
+def _plan_pictures(plan: dict) -> list[tuple[dict, str]]:
+    """SPEC-1002: `(record attachment, fact)` of each picture of `plan`; the facts are its last."""
+    atts = plan.get("attachments") or []
+    return [({k: a[k] for k in ("sha256", "role", "caption")}, f)
+            for a, f in zip(atts, plan["facts"][-len(atts):])] if atts else []
+
+
+def _join(cfg, esc_id, frm, pictures=()) -> dict:
+    """Add `frm` to the askers of an open record, the chat session to its `sessions`
+    (SPEC-0828) and the `pictures` it does not hold to its `attachments` and facts (SPEC-1002)
+    (the escalations lock is held)."""
     rec = read(cfg, esc_id)
     if rec.get("status") != "open":
         raise ValueError(f"{esc_id} changed since the plan; re-run")
@@ -415,6 +424,12 @@ def _join(cfg, esc_id, frm) -> dict:
     if new:
         rec["sessions"] = [*(rec.get("sessions") or []), *new]
         changed = True
+    held = {a.get("sha256") for a in rec.get("attachments") or []}
+    for att, fact in pictures:
+        if att["sha256"] not in held:
+            rec["attachments"] = [*(rec.get("attachments") or []), att]
+            rec["facts"] = [*(rec.get("facts") or []), fact]
+            changed = True
     if changed:
         _write(cfg, rec)
     return {**rec, "existing": True}
@@ -555,7 +570,7 @@ def _picture_facts(cfg, st: dict) -> list[str]:
 
 def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=(),
                   frm=None, kind=None, topic=None, defer=False, project=None, idea=None,
-                  spec=None, another=False, carrier=None) -> dict:
+                  spec=None, another=False, carrier=None, attach=()) -> dict:
     """Validate and describe an escalation (pure: writes nothing). `kind` (SPEC-0342) says
     what a record is about (`worker_lost`); None for an ordinary question. `topic` (SPEC-0425)
     is one of `TOPICS`; a recommended escalation needs one (a `RECOVERY_KINDS` kind counts as
@@ -564,7 +579,10 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
     options when none are given. A question without a campaign names its subject with `project`,
     `idea` and `spec`; the plan's `existing` is the id of an open record that already asks the
     same question, and `another` allows a second one on the same idea or spec (SPEC-0704).
-    `carrier` names who carries out the answer of a question without a campaign (SPEC-0766)."""
+    `carrier` names who carries out the answer of a question without a campaign (SPEC-0766).
+    `attach` names pictures to keep with the question (SPEC-1002): checked here, and stored by
+    `apply_escalate`."""
+    from . import attachments as ATT
     from . import queue as Q
     frm = M.validate_address(cfg, frm or os.environ.get("NW_MAILBOX_ADDR") or "conductor")
     question = (question or "").strip()
@@ -596,6 +614,17 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
     if recommend is not None and topic is None and kind not in RECOVERY_KINDS:
         raise ValueError("a recommended escalation needs --topic "
                          f"({', '.join(TOPICS)}; human-only: {', '.join(HUMAN_ONLY_TOPICS)})")
+    pictures = ATT.read_all(attach)
+
+    def done(plan: dict) -> dict:
+        if pictures:
+            plan["attachments"] = [{"source_path": p["source_path"], "sha256": p["sha256"],
+                                    "role": "evidence", "caption": p["name"]} for p in pictures]
+            plan["facts"] = plan["facts"] + [
+                f"picture \"{p['name']}\": {ATT.stored_path(cfg, plan['project'], p)}"
+                for p in pictures]
+        return plan
+
     facts = [str(f) for f in facts]
     plan = {"campaign": campaign, "spec_id": None, "project": None, "state": None,
             "park_reason_now": None, "by": frm, "question": question, "options": opts,
@@ -608,7 +637,7 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
             plan["carrier"] = _check_carrier(cfg, carrier, plan["project"])
         same = _match(cfg, plan)
         plan["existing"] = same["id"] if same else None
-        return plan
+        return done(plan)
     st = store.read_state(cfg, campaign)           # ValueError when unknown
     s = st.get("state")
     if s in Q.TERMINAL_STATES:
@@ -620,7 +649,7 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
     other = open_for(cfg, campaign)
     if other and _joinable(other, plan):
         plan["existing"] = other["id"]
-        return plan
+        return done(plan)
     if other:
         how = (f"use that record (nw escalations show {other['id']})" if defer else
                f"withdraw it first (nw escalations withdraw {other['id']})")
@@ -639,7 +668,7 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
             if recommend is not None:
                 _check_recommend(recommend, plan["options"])
         plan["facts"] = plan["facts"] + _picture_facts(cfg, st)
-        return plan
+        return done(plan)
     pp = Q.plan_park(cfg, campaign, question)
     plan["park"] = {"escalated_from": None, "resume_to": pp["resume_to"], "mode": pp["mode"]}
     earlier = st.get("park_requested") or {}
@@ -647,7 +676,31 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
     if pp["mode"] == "deferred" and earlier.get("reason") == "human":
         plan["facts"] = facts + [f"park requested earlier: {earlier.get('detail')}"]
     plan["facts"] = plan["facts"] + _picture_facts(cfg, st)
-    return plan
+    return done(plan)
+
+
+def _reread_pictures(plan: dict) -> list:
+    """SPEC-1002: the files of `plan`, read again; ValueError when one changed."""
+    from . import attachments as ATT
+    atts = plan.get("attachments") or []
+    files = ATT.read_all([a["source_path"] for a in atts])
+    if [f["sha256"] for f in files] != [a["sha256"] for a in atts]:
+        raise ValueError("an --attach file changed since the plan; re-run")
+    return files
+
+
+def _index_pictures(cfg, rec: dict, files: list) -> dict:
+    """The index record of a question's pictures (SPEC-1002). The question is already written, so
+    an error is only reported."""
+    from . import attachments as ATT
+    if files:
+        try:
+            ATT.store_attached(cfg, project=rec.get("project"), files=files, source=rec["id"],
+                               title=rec.get("question"), campaign=rec.get("campaign"),
+                               idea=rec.get("idea_id"), spec=rec.get("spec_id"))
+        except (OSError, ValueError) as e:
+            sys.stderr.write(f"{rec['id']}: the pictures were not added to the index: {e}\n")
+    return rec
 
 
 def _revalidate(cfg, plan: dict, st: dict) -> None:
@@ -666,9 +719,14 @@ def apply_escalate(cfg, plan: dict) -> dict:
     """Write the record, park the campaign, then announce (event, mail, notification). A record
     that already asks the same question is returned with `existing: True` instead, without a second
     announcement (SPEC-0704). The
-    record is removed again when the park fails, so no orphan `open` record blocks a retry."""
+    record is removed again when the park fails, so no orphan `open` record blocks a retry. The
+    pictures (SPEC-1002) are stored first, so a store error leaves no record."""
+    from . import attachments as ATT
     from . import queue as Q
     cid = plan["campaign"]
+    files = _reread_pictures(plan)
+    if files:
+        ATT.put_files(cfg, plan["project"], files)
     fields = {"by": plan["by"], "campaign": cid, "spec_id": plan["spec_id"],
               "project": plan["project"], "question": plan["question"],
               "options": plan["options"], "recommendation": plan["recommendation"],
@@ -682,19 +740,22 @@ def apply_escalate(cfg, plan: dict) -> dict:
                 "followed", "answers", "answers_more"):             # SPEC-0786
         if plan.get(key) is not None:
             fields[key] = plan[key]
+    if pictures := _plan_pictures(plan):
+        fields["attachments"] = [att for att, _fact in pictures]
     fields["carrier"] = plan.get("carrier") or carrier_of(
         {"campaign": cid, "askers": fields["askers"], "campaigns": plan.get("campaigns")})
     if not cid:
         rec = _create(cfg, fields, plan)
         if rec.get("existing"):
-            return rec
+            return _index_pictures(cfg, rec, files)
     else:
         with store.item_lock(cfg, cid):
             st = store.read_state(cfg, cid)
             now_open = open_for(cfg, cid)
             if now_open and _joinable(now_open, plan):
                 with E._locked(_lock_path(cfg)):
-                    return _join(cfg, now_open["id"], plan["by"])
+                    joined = _join(cfg, now_open["id"], plan["by"], _plan_pictures(plan))
+                return _index_pictures(cfg, joined, files)
             if plan.get("existing"):
                 raise ValueError(f"{cid} changed since the plan; re-run")
             _revalidate(cfg, plan, st)
@@ -723,6 +784,7 @@ def apply_escalate(cfg, plan: dict) -> dict:
                 with contextlib.suppress(OSError):
                     _path(cfg, rec["id"]).unlink()
                 raise
+    _index_pictures(cfg, rec, files)
     return _announce(cfg, rec)
 
 
@@ -744,6 +806,8 @@ def _mail_text(rec: dict) -> str:
     for o in rec["options"]:
         mark = " (recommended)" if o["n"] == rec.get("recommendation") else ""
         lines.append(f"  {o['n']}. {o['label']}{mark}")
+    if rec.get("attachments"):                                      # SPEC-1002
+        lines.append(f"pictures: {len(rec['attachments'])} (nw escalations show {rec['id']})")
     lines.append(f"answer: nw escalations show {rec['id']}")
     return "\n".join(lines)
 

@@ -7825,3 +7825,36 @@ test("SPEC-0994: the opened finding shows its pictures with caption and role, an
   byKey(t, "drill-pane", "f:k2").click();
   assert.equal(byClass(paneOf(t), "pane-strip").length, 0);
 });
+
+test("SPEC-1002: a question draws its pictures under its facts, inside its own box", async () => {
+  const sha = "d".repeat(64);
+  const esc = { ...E1("a"), facts: ["gate green"], pictures: [{ sha256: sha, role: "evidence", caption: "shot.png" },
+                                                              { sha256: "../x", role: "evidence", caption: "no" }] };
+  const t = await homePage(hsnap({ inbox: { escalations: [esc, E1("b")], parks: [] } }));
+  const open = async (i) => {
+    t.find("h-body", (e) => e.tag === "button" && e.textContent === "Answer")[i].click();
+    await settle();
+    const [box] = t.find("h-pv", (e) => !!e.attrs["data-esc"]);
+    assert.ok(box, "the question is shown");
+    return box;
+  };
+  const box = await open(0);
+  assert.equal(box.attrs["data-esc"], "a");
+  const kids = box.children, strip = kids.findIndex((e) => e.classList.contains("pane-strip"));
+  assert.ok(strip > 0 && kids[strip - 1].classList.contains("fact"), box.dump());
+  assert.deepEqual(box.find((e) => e.tag === "img").map((i) => i.src), ["/api/attachments/" + sha]);
+  const other = await open(1);
+  assert.equal(other.attrs["data-esc"], "b");
+  assert.equal(other.find((e) => e.classList.contains("pane-strip")).length, 0);
+});
+
+test("SPEC-1002: a campaign question's pictures stand under Other pictures", DRILL_SKIP, async () => {
+  const d = paneDoc();
+  d.attachments = { findings: [], decisions: [], attached: [
+    { source: "ESC-0001", title: "which one?", metadata: {}, files: [{ sha256: PIC, caption: "shot.png", role: "evidence" }] }] };
+  const t = await openDrill(d);
+  assert.deepEqual(headings(t).slice(-1), ["Other pictures, 1"]);
+  const [entry] = byClass(listOf(t), "pane-entry");
+  assert.ok(entry.textContent.includes("which one?"));
+  assert.deepEqual(imagesIn(entry).map((i) => i.src), ["/api/attachments/" + PIC]);
+});

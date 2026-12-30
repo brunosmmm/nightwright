@@ -163,7 +163,9 @@ def _entry(cfg, rec: dict, rows: dict) -> dict:
         else:
             findings, unmet = [], []
         forms = forms_of(options, bool(cid), findings, unmet)
-        return {**base, "question_text": str(rec.get("question") or ""), "options": options,
+        pictures = [{k: a.get(k) for k in ("sha256", "role", "caption")}     # SPEC-1002
+                    for a in rec.get("attachments") or [] if isinstance(a, dict)]
+        return {**base, **({"pictures": pictures} if pictures else {}), "question_text": str(rec.get("question") or ""), "options": options,
                 "recommendation": rec.get("recommendation"), "facts": _facts(rec.get("facts")),
                 "spec_title": _spec_title(st, rows.get(cid)), "park": _park_of(st),
                 "answerable": answerable, "pending": pending, "why_not": why_not,

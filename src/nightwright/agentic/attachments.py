@@ -6,6 +6,9 @@ store, and reading it creates nothing.
 A run on a worker (SPEC-0995): `pack` reads the named files in the job tree, `hold` writes the sent
 bytes to the run folder, and `record` checks them again there. Only those held bytes are removed.
 
+A person or agent may also attach files to a question or an idea (SPEC-1002, `--attach`): those
+records have the owner `attached`, and a refused file there fails the command.
+
 Agent output is untrusted: files are opened without following symlinks, and no problem with an
 attachment raises out of `record` or `link`; it becomes a note."""
 from __future__ import annotations
@@ -338,6 +341,47 @@ def _read_capped(fd: int) -> bytes:
     return data
 
 
+def read_named(path) -> tuple:
+    """`(bytes, mime type, extension, file name)` of the picture at the caller's own `path`
+    (SPEC-1002); raises `Refused` with the path and the reason. The file itself may not be a
+    symlink; parent folders may."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except (OSError, ValueError) as e:
+        why = "is a symlink" if os.path.islink(path) else \
+            f"cannot be opened: {getattr(e, 'strerror', None) or e}"
+        raise Refused(f"{path}: {why}") from e
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Refused(f"{path}: not a regular file")
+        data = _read_capped(fd)
+    except OSError as e:
+        raise Refused(f"{path}: cannot be read: {e.strerror or e}") from e
+    finally:
+        os.close(fd)
+    if len(data) > MAX_FILE_BYTES:
+        raise Refused(f"{path}: over {MAX_FILE_BYTES // (1024 * 1024)} MiB")
+    kind = _signature(data)
+    if kind is None:
+        raise Refused(f"{path}: not a PNG or JPEG file")
+    return (data, *kind, clean_text(os.path.basename(path), _NAME_MAX))
+
+
+def read_all(paths) -> list:
+    """SPEC-1002: `read_named` of each path of one command, one entry per checksum; at most
+    `MAX_PER_OWNER` paths."""
+    paths = list(paths or ())
+    if len(paths) > MAX_PER_OWNER:
+        raise Refused(f"{paths[MAX_PER_OWNER]}: over {MAX_PER_OWNER} files per command")
+    out = {}
+    for path in paths:
+        data, mime, ext, name = read_named(path)
+        sha = hashlib.sha256(data).hexdigest()
+        out.setdefault(sha, {"source_path": str(path), "sha256": sha, "data": data,
+                             "type": mime, "ext": ext, "name": name})
+    return list(out.values())
+
+
 def _signature(data: bytes):
     """`(mime type, extension)` by the first bytes, or None."""
     return next(((mime, ext) for magic, mime, ext in _SIGNATURES if data.startswith(magic)), None)
@@ -433,14 +477,20 @@ def records(cfg) -> list:
 
 def grouped(recs) -> dict | None:
     """The `{"findings": [...], "decisions": [...]}` of records given oldest first, or None without
-    an entry. Findings are joined by `key`, decisions by title and reason."""
-    findings, decisions = {}, {}
+    an entry. Findings are joined by `key`, decisions by title and reason. With `attached` records
+    (SPEC-1002) there is also an `attached` list, one entry per `source`."""
+    findings, decisions, attached = {}, {}, {}
     for rec in recs:
         if rec["owner"] == "finding":
             entry = findings.setdefault(rec.get("key"), {"key": rec.get("key"), "title": "",
                                                          "severity": "", "metadata": {},
                                                          "files": []})
             entry.update(title=rec.get("title") or "", severity=rec.get("severity") or "")
+        elif rec["owner"] == "attached":
+            entry = attached.setdefault(rec.get("source"), {"source": rec.get("source"),
+                                                            "title": "", "metadata": {},
+                                                            "files": []})
+            entry["title"] = rec.get("title") or ""
         else:
             entry = decisions.setdefault(
                 (rec.get("title"), rec.get("reason")),
@@ -456,7 +506,9 @@ def grouped(recs) -> dict | None:
                 entry["files"].append({k: f.get(k) for k in ("sha256", "caption", "role")})
     out = {"findings": [f for f in findings.values() if f["files"] or f["metadata"]],
            "decisions": list(decisions.values())}
-    return out if out["findings"] or out["decisions"] else None
+    if attached:
+        out["attached"] = list(attached.values())
+    return out if out["findings"] or out["decisions"] or attached else None
 
 
 def for_campaign(cfg, state: dict) -> dict | None:
@@ -491,6 +543,24 @@ def finding_pictures(cfg, state: dict) -> dict:
     except Exception:                           # noqa: BLE001 — naming a picture never fails a step
         pass
     return {key: list(files.values()) for key, files in found.items()}
+
+
+def idea_pictures(cfg, idea_id) -> list:
+    """`[{name, path}]`: the `attached` pictures of one idea, from idea commands and from
+    questions about it, one per checksum (SPEC-1002). Never raises: a store that cannot be read
+    gives none."""
+    from ..ideas_queue import idea_key
+    try:
+        want, found = idea_key(idea_id), {}
+        if want:
+            for rec in listing(cfg):
+                if rec.get("owner") == "attached" and idea_key(rec.get("idea")) == want:
+                    for f in rec["files"]:
+                        found.setdefault(f["sha256"], {"name": f.get("name") or "",
+                                                       "path": f["path"]})
+        return list(found.values())
+    except Exception:                       # noqa: BLE001 — showing the idea matters more
+        return []
 
 
 def short_refs(files: list) -> str:
@@ -567,6 +637,47 @@ def _write_file(dest: Path, data: bytes) -> None:
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+
+
+# ---- attached by a person or an agent (SPEC-1002) ---------------------------------------------
+
+def stored_path(cfg, project, picture: dict) -> str:
+    """Where `put_files` keeps a picture of `read_all`."""
+    return str((project_dir(cfg, project) / (picture["sha256"] + picture["ext"])).absolute())
+
+
+def put_files(cfg, project, files) -> list:
+    """Write the pictures of `read_all` to the project's store; `[{name, path}]`. Raises
+    OSError."""
+    pdir = project_dir(cfg, project)
+    pdir.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        _write_file(pdir / (f["sha256"] + f["ext"]), f["data"])
+    return [{"name": f["name"], "path": stored_path(cfg, project, f)} for f in files]
+
+
+def store_attached(cfg, *, project, files, source, title, campaign=None, idea=None,
+                   spec=None) -> list:
+    """Keep the pictures of `read_all` with an `attached` index record of the question or idea
+    `source`; a file already recorded for it is left out of the record. Returns `[{name, path}]`
+    of every file. Raises OSError."""
+    from . import store
+    stored = put_files(cfg, project, files)
+    pdir = project_dir(cfg, project)
+    with store.attachments_lock(pdir):
+        have = {f.get("sha256") for r in read_index(pdir)
+                if r.get("owner") == "attached" and r.get("source") == source
+                for f in r.get("files") or []}
+        new = [{"sha256": f["sha256"], "type": f["type"], "bytes": len(f["data"]),
+                "caption": f["name"], "role": "evidence", "name": f["name"]}
+               for f in files if f["sha256"] not in have]
+        if new:
+            _append(pdir, {"schema": RECORD_SCHEMA, "ts": store.now_iso(), "project": project,
+                           "campaign": campaign, "idea": idea, "spec": spec, "run_id": None,
+                           "persona": None, "head": None, "owner": "attached", "source": source,
+                           "index": 0, "title": clean_text(str(title or ""), TITLE_MAX),
+                           "metadata": {}, "files": new})
+    return stored
 
 
 # ---- a run on a worker (SPEC-0995) ------------------------------------------------------------
@@ -810,7 +921,8 @@ def _store(cfg, state, persona, run_id, owners, decisions, notes, *, held, head,
         rows = read_index(pdir)
         done = {(r.get("run_id"), r.get("owner"), r.get("index")): r for r in rows
                 if r.get("campaign") == cid and r.get("owner")}
-        campaign_files = {f["sha256"]: f["bytes"] for r in rows if r.get("campaign") == cid
+        campaign_files = {f["sha256"]: f["bytes"] for r in rows          # SPEC-1002: not
+                          if r.get("campaign") == cid and r.get("owner") != "attached"   # these
                           for f in r.get("files") or []}
         in_run = decision_n = 0
         failed, unfetched = False, None

@@ -2936,11 +2936,14 @@ def attach(queue_group):
     @click.option("--carrier", default=None, shell_complete=C.complete_carrier,
                   help="without CAMPAIGN: who carries out the answer, conductor | "
                        "steward:<Project> (default: the asking steward, else conductor; SPEC-0766)")
+    @click.option("--attach", multiple=True, type=click.Path(), metavar="FILE",
+                  help="a PNG or JPEG picture to keep with the question (repeatable, at most 3; "
+                       "SPEC-1002)")
     @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
     @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.escalate.v1 JSON")
     @click.pass_obj
     def queue_escalate(cfg, campaign, question, options, recommend, facts, topic, frm, defer,
-                       project, idea, spec, another, carrier, do_write, as_json):
+                       project, idea, spec, another, carrier, attach, do_write, as_json):
         """Escalate a decision to the human (SPEC-0232): an ESC record, the campaign parked as
         `human_decision`, mail to `human` and a desktop notification. Without CAMPAIGN the
         escalation parks nothing: it is about --project, --idea or --spec, or about the runner or
@@ -2951,7 +2954,7 @@ def attach(queue_group):
             plan = ESC.plan_escalate(cfg, campaign, question=question, options=options,
                                      recommend=recommend, facts=facts, frm=frm, topic=topic,
                                      defer=defer, project=project, idea=idea, spec=spec,
-                                     another=another, carrier=carrier)
+                                     another=another, carrier=carrier, attach=attach)
             rec = ESC.apply_escalate(cfg, plan) if do_write else None
         except (ValueError, OSError) as e:
             raise click.ClickException(str(e))
@@ -2965,6 +2968,8 @@ def attach(queue_group):
             shown.pop("another", None)
         if not shown.get("carrier"):
             shown.pop("carrier", None)
+        if shown.get("attachments"):
+            shown["attachments"] = ", ".join(a["caption"] for a in shown["attachments"])
         _print_plan("escalate" + (f" {campaign}" if campaign else ""), shown)
         console.print(_NOT_WRITTEN if not do_write else
                       f"[green]✓[/] {rec['id']} already asks this; nothing was sent again"

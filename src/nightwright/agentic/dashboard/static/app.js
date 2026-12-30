@@ -779,6 +779,9 @@ function createApp(env) {
     }
     if (e.error) { d.appendChild(el("p", "muted", e.error)); return d; }
     (Array.isArray(e.facts) ? e.facts : []).forEach(function (f) { d.appendChild(el("p", "fact muted", "· " + f)); });
+    if (Array.isArray(e.pictures) && e.pictures.length) {   /* SPEC-1002: the question's own pictures */
+      d.appendChild(panelsLib.strip(doc, { key: e.id, files: e.pictures }));
+    }
     if (e.recommendation !== null && e.recommendation !== undefined) {
       var rec = (e.options || []).filter(function (o) { return String(o.n) === String(e.recommendation); })[0];
       d.appendChild(el("p", "muted", "recommended: " + e.recommendation + (rec ? " (" + rec.label + ")" : "")));

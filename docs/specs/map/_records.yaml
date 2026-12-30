@@ -3,7 +3,7 @@ says: Records live in plain files. Each box is one kind of record.
 records:
   - name: Idea
     where: ideas file (org)
-    fields: [title and summary, "project, epic", "open questions, log", where it came from, what nw did to it]
+    fields: [title and summary, "project, epic", "open questions, log", where it came from, what nw did to it, pictures kept in the data folder]
   - name: Spec
     where: docs/specs, in the project
     fields: [design, acceptance criteria, status]
@@ -12,7 +12,7 @@ records:
     fields: ["state, priority and reviewers", branch, cost so far, "summary: before and now, would you notice, trouble", "summary: model and cost", "summary spend today, in the data folder"]
   - name: Question
     where: escalations folder
-    fields: [options, "answer, and who gave it"]
+    fields: [options, "answer, and who gave it", attached pictures]
   - name: Agent run
     where: in the item's folder
     fields: ["role, model", which backend ran it, "verdict, and pictures kept in the data folder", cost, what it used, "provider, billing and plan use"]

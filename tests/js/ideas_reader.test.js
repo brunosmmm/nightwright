@@ -949,3 +949,15 @@ test("stored records: a failed read is one line, and no `attachments` draws as b
   assert.deepEqual(under(none), ["section"]);
   assert.equal(folds(none).length, 0);
 });
+
+test("SPEC-1002: attached pictures have their own closed line, with title, source and pictures", async () => {
+  const entry = { source: "ESC-0001", title: "which one?", metadata: {}, files: [pic(SHA, { caption: "shot.png", role: "evidence" })] };
+  const p = await open(withStored({ ...stored([decision()], [finding()]), attached: [entry] }));
+  assert.deepEqual(folds(p).map((f) => f.children[0].textContent),
+                   ["Decisions, 1", "Findings with pictures or metadata, 1", "Attached pictures, 1"]);
+  const line = folds(p)[2];
+  assert.equal(!!line.open, false);
+  const [got] = p.by("stored-entry", line);
+  assert.deepEqual(got.children.filter((c) => c.tag === "p").map((c) => c.textContent), ["which one?", "ESC-0001"]);
+  assert.deepEqual(p.tags("img", got).map((i) => i.src), ["/api/attachments/" + SHA]);
+});

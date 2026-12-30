@@ -1021,12 +1021,22 @@ def clock_fields(task) -> dict:
     }
 
 
+def _show_payload(cfg, task) -> dict:
+    """`idea_show_payload` plus, for `nw idea show` only, the attached `pictures` (SPEC-1002);
+    no key without any."""
+    from .agentic.attachments import idea_pictures
+    out = idea_show_payload(cfg, task)
+    if pictures := idea_pictures(cfg, out["id"]):
+        out["pictures"] = pictures
+    return out
+
+
 def dump_idea_show_json(cfg, task):
     """Print nw.idea.v1 to stdout."""
     import json
     import sys
 
-    json.dump(idea_show_payload(cfg, task), sys.stdout, indent=2, ensure_ascii=False)
+    json.dump(_show_payload(cfg, task), sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
 
 
@@ -1042,7 +1052,7 @@ def _format_research_line(research: dict) -> str:
 
 def format_idea_show(cfg, task) -> str:
     """Human-readable show output for an idea + enrichment."""
-    payload = idea_show_payload(cfg, task)
+    payload = _show_payload(cfg, task)
     parts = [
         f"{payload['id']}  {payload['state'] or '·'}  {payload['heading']}",
     ]
@@ -1064,6 +1074,9 @@ def format_idea_show(cfg, task) -> str:
         parts.append(f"  → superseded by [[{payload['superseded_by']}]]")
     if payload.get("close_reason"):
         parts.append(f"  close reason: {payload['close_reason']}")
+    if payload.get("pictures"):                                        # SPEC-1002
+        parts.append("  pictures:")
+        parts.extend(f"    {p['name']}: {p['path']}" for p in payload["pictures"])
     parts.append("")
     parts.append("** Summary")
     parts.append(payload["summary"] or "(empty)")

@@ -170,6 +170,7 @@ a, button, summary { min-height: 44px; }
 .esc .head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
 .esc .question { white-space: pre-wrap; font-weight: 600; }
 .esc .fact { margin: 0.1rem 0; }
+.esc .pane-strip { padding-left: 0; }
 .esc .auto { color: var(--fg); }
 .options, .actions { display: flex; flex-direction: column; gap: 0.5rem; margin: 0.5rem 0; }
 button {

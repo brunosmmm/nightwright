@@ -2,7 +2,7 @@
 id: SPEC-1002
 title: Attach pictures to a question or an idea with --attach
 short_title: "Attach pictures to questions and ideas"
-status: accepted
+status: done
 owner: user
 created: 2026-12-30
 updated: 2026-12-30
@@ -160,26 +160,26 @@ No box, panel, column or card is added or moved.
 
 ## Acceptance criteria
 
-- [ ] `nw queue escalate --attach FILE --yes`, with a campaign, without one and with `--defer`,
+- [x] `nw queue escalate --attach FILE --yes`, with a campaign, without one and with `--defer`,
       stores the file by checksum under the project's store, puts `attachments` and one
       `picture "<name>": <path>` fact per picture on the record, adds the mail line, and appends an
       `attached` index record with the question's id, project, campaign, idea and spec. The dry run
       writes nothing.
-- [ ] A missing file, a symlink, a non-regular file, content that is not PNG or JPEG, a file over
+- [x] A missing file, a symlink, a non-regular file, content that is not PNG or JPEG, a file over
       2 MiB and a fourth file each make all three commands exit non-zero with the path and reason,
       with no question, park, idea, log note or index line written.
-- [ ] An `--attach` question that joins an open record adds only the pictures it does not hold, to
+- [x] An `--attach` question that joins an open record adds only the pictures it does not hold, to
       the record and the index, and sends nothing again.
-- [ ] `nw idea --attach` (before or after the text) and `nw idea log --attach` store the pictures
+- [x] `nw idea --attach` (before or after the text) and `nw idea log --attach` store the pictures
       with an `attached` record of that idea and leave the idea's text and state as without
       `--attach`. `nw idea show` and its `--json` list them, and are unchanged for an idea without.
-- [ ] Without `--attach`, a question's plan, record and mail and an idea capture are as before.
-- [ ] `nw attachments list` returns `attached` records; `grouped` puts them under `attached` and
+- [x] Without `--attach`, a question's plan, record and mail and an idea capture are as before.
+- [x] `nw attachments list` returns `attached` records; `grouped` puts them under `attached` and
       never under decisions or findings; they do not count against an agent run's campaign limit.
-- [ ] The dashboard's question entry carries the pictures and the page draws them; the idea page has
+- [x] The dashboard's question entry carries the pictures and the page draws them; the idea page has
       the `Attached pictures` fold line, also for an idea whose project was set after the capture;
       the run page lists a campaign question's pictures under `Other pictures`.
-- [ ] The system map has the changes of *Map changes*, and `python3 tools/system_map.py` exits 0.
+- [x] The system map has the changes of *Map changes*, and `python3 tools/system_map.py` exits 0.
 
 ## Test plan
 
@@ -211,6 +211,57 @@ No box, panel, column or card is added or moved.
 `tests/test_dashboard_ideas_integration.py`, `tests/test_system_map.py` and
 `tests/test_dashboard_layout.py` pass, and the project's gates pass.
 
+### Test record (2026-12-30)
+
+Run and passing: `tests/test_attach_option.py` (new) and the regression-guard files
+`tests/test_attachments.py`, `test_attachments_list.py`, `test_attachments_e2e.py`,
+`test_picture_refs.py`, `test_agentic_escalations.py`, `test_agentic_escalations_cli.py`,
+`test_dashboard_answers.py`, `test_dashboard_answer_page.py`,
+`test_dashboard_ideas_integration.py`, `test_system_map.py`, plus `test_dashboard_page_logic.py`
+(which runs the page's node tests); `tests/test_dashboard_layout.py` on a worker (GATEJOB-5986).
+`python3 tools/test_tiers.py --check`, `python3 tools/system_map.py` and
+`python3 tools/spec_lint.py` exit 0. The affected tests were left to gating.
+
+Tests per criterion (`tests/test_attach_option.py::` unless another file is named):
+
+- AC1: `test_a_question_keeps_its_pictures`, `test_the_dry_run_names_the_pictures_and_writes_nothing`
+- AC2: `test_a_refused_file_writes_nothing`,
+  `test_a_read_error_is_refused_and_a_long_question_is_cut_as_the_title`
+- AC3: `test_a_joined_question_gets_only_the_pictures_it_does_not_hold`
+- AC4: `test_capture_and_log_leave_the_idea_as_without_attach`,
+  `test_capture_and_log_print_and_record_project_and_spec`,
+  `test_show_lists_the_pictures_of_commands_and_questions`
+- AC5: `test_without_attach_a_question_is_as_before`,
+  `test_capture_and_log_leave_the_idea_as_without_attach`
+- AC6: `test_attached_records_are_listed_and_grouped_apart`,
+  `test_attached_bytes_do_not_count_against_a_campaigns_runs`
+- AC7: `test_the_inbox_entry_carries_the_pictures`,
+  `test_the_idea_page_has_the_pictures_after_the_project_changed`; `tests/js/page_logic.test.js`
+  "SPEC-1002: a question draws its pictures…" and "…stand under Other pictures";
+  `tests/js/ideas_reader.test.js` and `tests/js/runpanels.test.js` "SPEC-1002: …"
+- AC8: `tests/test_system_map.py::test_the_repositorys_own_list_of_records`,
+  `::test_own_map_loads_and_holds_the_named_parts`
+
+Failure cases: `test_a_file_changed_since_the_plan_is_refused`,
+`test_a_store_error_leaves_no_record_and_no_park`,
+`test_an_index_error_keeps_the_question_and_is_reported`,
+`test_a_store_error_after_the_write_says_what_was_written`,
+`test_a_failed_summary_still_stores_the_pictures`,
+`test_show_leaves_out_a_store_that_cannot_be_read`.
+
+### As shipped
+
+As designed, with these additions:
+
+- Adding `--attach` to the value options of `IdeaGroup.resolve_command` was not enough: the
+  group's own parser refuses an option it does not know before that runs. `IdeaGroup.parse_args`
+  therefore moves a leading `--attach` behind `capture`, or behind the subcommand that follows it.
+- A capture whose `--summary` or `--note` write fails still stores the pictures, then reports
+  that failure; when storing fails too, both are named.
+- `nw idea show` adds the pictures in the show command only, not in `idea_show_payload`, which
+  other readers use for every idea.
+- `tests/test_system_map.py` expects the new map texts and record fields.
+
 ## Clock Log
 
 ## Rollout / migration
@@ -223,11 +274,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -466,6 +466,18 @@ def add_cmd(cfg, text, state, tags, priority, scheduled, deadline, file, project
 class IdeaGroup(click.Group):
     """`nw idea TEXT…` captures; `nw idea log|summary|…` are subcommands (SPEC-0024/0031)."""
 
+    def parse_args(self, ctx, args):
+        i = 0
+        while i < len(args) and args[i].split("=", 1)[0] == "--attach":
+            i += 1 if "=" in args[i] else 2
+        if i:                       # SPEC-1002: the group's own parser knows no capture option
+            lead, rest = args[:i], args[i:]
+            if rest and rest[0] in self.commands:
+                args = [rest[0], *lead, *rest[1:]]
+            else:
+                args = ["capture", *lead, *rest]
+        return super().parse_args(ctx, args)
+
     def resolve_command(self, ctx, args):
         args = list(args)
         i = 0
@@ -476,7 +488,8 @@ class IdeaGroup(click.Group):
             if a.startswith("--"):
                 name = a.split("=", 1)[0]
                 if name in ("--state", "--tag", "--priority", "--project", "--epic",
-                            "--key", "--kind", "--workstream", "--summary", "--note"):
+                            "--key", "--kind", "--workstream", "--summary", "--note",
+                            "--attach"):
                     if "=" not in a and i + 1 < len(args):
                         i += 2
                         continue
@@ -548,9 +561,12 @@ def idea_search_cmd(cfg, text, limit, as_json, plain):
                    "independent of --force-idea")
 @click.option("--summary", help="also set the new idea's Summary")
 @click.option("--note", help="also append a first Log entry (moves IDEA to INCUBATE)")
+@click.option("--attach", multiple=True, type=click.Path(), metavar="FILE",
+              help="a PNG or JPEG picture to keep with the idea (repeatable, at most 3; "
+                   "SPEC-1002)")
 @click.pass_obj
 def idea_capture_cmd(cfg, text, state, tags, priority, project, epic, key, kind, workstream,
-                     force_idea, force, summary, note):
+                     force_idea, force, summary, note, attach=()):
     """Capture an idea (default when you pass bare text after `nw idea`)."""
     joined = " ".join(text)
     for option, value in (("--summary", summary), ("--note", note)):
@@ -564,6 +580,8 @@ def idea_capture_cmd(cfg, text, state, tags, priority, project, epic, key, kind,
     later = [(label, write, value) for label, write, value in
              (("Summary", EX.set_summary, summary), ("Log note", EX.append_log, note))
              if value is not None]
+    pictures = _read_attach(attach)
+    failed = None
     try:
         with OW.org_write_lock(cfg):                 # one capture, however many writes
             path, headline, idea_id = add_idea(cfg, joined, state=state, tags=tags,
@@ -574,11 +592,44 @@ def idea_capture_cmd(cfg, text, state, tags, priority, project, epic, key, kind,
                     write(cfg, idea_id, value)
                 except (ValueError, OSError) as e:
                     missing = " and the ".join(name for name, _, _ in later[i:])
-                    raise click.ClickException(
-                        f"captured {idea_id}, but the {missing} was not written: {e}") from e
+                    failed = f"captured {idea_id}, but the {missing} was not written: {e}"
+                    break
     except ValueError as e:
         raise click.ClickException(str(e))
-    console.print(f"[green]✓[/] {idea_id}  [white]{headline}[/]  [dim]{path}[/]")
+    if not failed:
+        console.print(f"[green]✓[/] {idea_id}  [white]{headline}[/]  [dim]{path}[/]")
+    if pictures:                        # also after a failed later write (SPEC-1002)
+        try:
+            _store_idea_pictures(cfg, idea_id, pictures, f"captured {idea_id}")
+        except click.ClickException as e:
+            raise click.ClickException(f"{failed}; {e.message}" if failed else e.message)
+    if failed:
+        raise click.ClickException(failed)
+
+
+def _read_attach(paths) -> list:
+    """SPEC-1002: the `--attach` files, checked before anything is written."""
+    from .agentic import attachments as ATT
+    try:
+        return ATT.read_all(paths)
+    except ValueError as e:
+        raise click.ClickException(str(e))
+
+
+def _store_idea_pictures(cfg, selector, pictures, done) -> None:
+    """SPEC-1002: keep `pictures` with the idea `selector` and print each; `done` says what was
+    already written, for a failure."""
+    from .agentic import attachments as ATT
+    try:
+        task = resolve_selector(cfg, selector)
+        idea = task.properties.get("ID") or task.id
+        stored = ATT.store_attached(
+            cfg, project=task.properties.get("PROJECT") or None, files=pictures, source=idea,
+            title=task.heading, idea=idea, spec=task.properties.get("SPEC") or None)
+    except (ValueError, OSError) as e:
+        raise click.ClickException(f"{done}, but the pictures were not stored: {e}") from e
+    for p in stored:
+        click.echo(f"picture {p['name']}: {p['path']}")
 
 
 _EXTRA_CAPTURE_VERBS = frozenset({"list", "ls", "help", "rm", "delete", "del", "new", "edit",
@@ -664,10 +715,16 @@ def _idea_log(cfg, selector, note):
 @idea_group.command("log")
 @click.argument("selector", shell_complete=C.complete_idea_id)
 @click.option("--note", required=True, help="finding to append under Log (date+time)")
+@click.option("--attach", multiple=True, type=click.Path(), metavar="FILE",
+              help="a PNG or JPEG picture to keep with the idea (repeatable, at most 3; "
+                   "SPEC-1002)")
 @click.pass_obj
-def idea_log_cmd(cfg, selector, note):
+def idea_log_cmd(cfg, selector, note, attach=()):
     """Append a Log entry (date+time); ensure Summary/questions/Log skeleton; INCUBATE if IDEA."""
+    pictures = _read_attach(attach)
     _idea_log(cfg, selector, note)
+    if pictures:
+        _store_idea_pictures(cfg, selector, pictures, "the note was written")
 
 
 @idea_group.command("explore", hidden=True)

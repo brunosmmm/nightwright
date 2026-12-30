@@ -582,7 +582,8 @@ def test_own_map_loads_and_holds_the_named_parts():
     assert by_name["Queue"]["uses"]["Attachments"] == "saves pictures"
     assert by_name["Agent runs"]["uses"]["Attachments"] == "cleans answers with"
     assert by_name["Prompt builder"]["uses"]["Attachments"] == "asks for, reads pictures"
-    assert by_name["Questions"]["uses"]["Attachments"] == "reads pictures"         # SPEC-1001
+    assert by_name["Questions"]["uses"]["Attachments"] == "reads and stores"       # SPEC-1002
+    assert by_name["Command line and terminal app"]["uses"]["Attachments"] == "lists and stores"
     assert by_name["Ideas and specs"]["uses"]["Attachments"] == "reads pictures"
     assert by_name["Setting advice"]["in"] == "Queue"                             # SPEC-0974
     assert by_name["Setting advice"]["uses"] == {"History": "reads",
@@ -952,13 +953,15 @@ def test_the_repositorys_own_list_of_records():
     assert data["says"] == "Records live in plain files. Each box is one kind of record."
     assert {r["name"]: (r["where"], r["fields"]) for r in data["records"]} == {
         "Idea": ("ideas file (org)", ["title and summary", "project, epic", "open questions, log",
-                                      "where it came from", "what nw did to it"]),
+                                      "where it came from", "what nw did to it",
+                                      "pictures kept in the data folder"]),       # SPEC-1002
         "Spec":("docs/specs, in the project", ["design", "acceptance criteria", "status"]),
         "Queue item": ("campaign folder", ["state, priority and reviewers", "branch", "cost so far",
                                            "summary: before and now, would you notice, trouble",
                                            "summary: model and cost",
                                            "summary spend today, in the data folder"]),
-        "Question": ("escalations folder", ["options", "answer, and who gave it"]),
+        "Question": ("escalations folder", ["options", "answer, and who gave it",
+                                            "attached pictures"]),                # SPEC-1002
         "Agent run": ("in the item's folder", ["role, model", "which backend ran it",
                                                "verdict, and pictures kept in the data folder",
                                                "cost", "what it used",

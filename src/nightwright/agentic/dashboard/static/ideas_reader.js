@@ -532,13 +532,15 @@
       var found = d.attachments;
       if (!found) return [];
       if (found.error) return [el("p", "muted", "Stored pictures and decisions: not available")];
-      return [["decisions", "Decisions"], ["findings", "Findings with pictures or metadata"]].filter(function (g) {
+      return [["decisions", "Decisions"], ["findings", "Findings with pictures or metadata"],
+              ["attached", "Attached pictures"]].filter(function (g) {     /* SPEC-1002 */
         return (found[g[0]] || []).length;
       }).map(function (g) {
         var key = "stored:" + g[0], row = el("details", "find-row stored"), more = el("div"), folds = cur.folds;
         var sum = kept(el("summary", "", g[1] + ", " + found[g[0]].length), key);
         found[g[0]].forEach(function (x) {
-          var why = g[0] === "decisions" ? x.reason : String(x.severity || "").replace(/_/g, " ");
+          var why = g[0] === "decisions" ? x.reason
+            : g[0] === "attached" ? x.source : String(x.severity || "").replace(/_/g, " ");
           var pics = panels().strip(doc, x, true);
           Array.from(pics.children).forEach(function (f) {
             if (f.classList.contains("pane-figure")) kept(f.children[0], "pic:" + f.children[0].href);

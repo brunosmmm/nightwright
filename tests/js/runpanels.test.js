@@ -233,3 +233,12 @@ test("SPEC-0994: without a readable flow section every finding entry is in `othe
   assert.equal(m.ok, false);
   assert.deepEqual([m.other.map((e) => e.key), m.decisions.map((e) => e.title)], [["a", "b"], ["D"]]);
 });
+
+test("SPEC-1002: attached entries stand with the other pictures", () => {
+  const entry = { source: "ESC-0001", title: "which one?", metadata: {}, files: [] };
+  const d = doc(four());
+  d.attachments = { findings: [], decisions: [], attached: [entry] };
+  const m = P.paneModel(d);
+  assert.deepEqual(m.other, [entry]);
+  assert.deepEqual(m.decisions, []);
+});

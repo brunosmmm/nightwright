@@ -2,7 +2,7 @@ name: Questions
 does: "To stewards, the conductor and you"
 uses:
   Idea care: records
-  Attachments: reads pictures
+  Attachments: reads and stores
 owns:
   - src/nightwright/agentic/escalations.py
   - src/nightwright/agentic/steward_*.py

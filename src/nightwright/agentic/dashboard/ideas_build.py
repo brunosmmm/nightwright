@@ -318,21 +318,26 @@ def _detail(row, item, facts, records, waited_on_by, cfg=None) -> dict:
 
 def _attachments(cfg, details) -> None:
     """SPEC-1000: `attachments` in the detail document of each idea with stored records: those of
-    its project that name the idea, its linked spec or that spec's successor."""
+    its project that name the idea, its linked spec or that spec's successor, and every
+    `attached` record that names the idea, whatever its project (SPEC-1002)."""
     from .. import attachments as ATT
     from .campaign import _cleaned, clean
     try:
         stored = ATT.records(cfg)
         by_idea, by_spec = {}, {}           # `(project, id)`: positions in `stored`
+        attached = {}                       # id: positions of the `attached` records
         for n, rec in enumerate(stored):
             idea, spec = idea_key(rec.get("idea")), str(rec.get("spec") or "").lower()
             if idea:
                 by_idea.setdefault((rec.get("project"), idea), []).append(n)
+                if rec.get("owner") == "attached":
+                    attached.setdefault(idea, []).append(n)
             if spec:
                 by_spec.setdefault((rec.get("project"), spec), []).append(n)
         for iid, detail in details.items():
             project, link = detail["project"], detail["spec"]
             mine = set(by_idea.get((project, idea_key(iid)), ()))
+            mine.update(attached.get(idea_key(iid), ()))
             # a `foreign` or `?` link's id may be another spec of this repo
             if isinstance(link, dict) and link["status"] not in ("foreign", "?"):
                 for sid in (link["id"], link["via"]):
