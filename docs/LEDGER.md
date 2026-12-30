@@ -496,7 +496,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0869](./specs/0869-the-first-dashboard-says-not-started-yet-and.md) The first dashboard says not started yet and shows the next step — done
   - [x] [SPEC-0871](./specs/0871-the-dashboard-keeps-old-settings-until-it-restarts.md) The dashboard rereads config.yaml when it changes — done
   - [x] [SPEC-0875](./specs/0875-plain-words-and-neutral-defaults-instead-of-the.md) Plain words and neutral defaults instead of the owner's setup — done
-- **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (35/35 done · 4 breakdown open)
+- **[SPEC-0865](./specs/0865-nw-watches-its-own-system.md) — nw watches its own system** · accepted · (35/36 done · 4 breakdown open)
   - [x] [SPEC-0867](./specs/0867-held-up-time-names-usage-limits-as-a-cause-of.md) nw keeps a record of every usage limit — done
   - [x] [SPEC-0872](./specs/0872-held-up-time-names-a-usage-limit-as-its-own-cause.md) Held-up time names a usage limit as its own cause — done
   - [x] [SPEC-0874](./specs/0874-the-runner-checks-that-the-conductor-is-alive-not.md) The runner checks that the conductor is alive — done
@@ -532,6 +532,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0978](./specs/0978-while-you-were-away-row-first-project-s-name-is.md) While you were away rows: the right project colors, and all rows on a phone — done
   - [x] [SPEC-0979](./specs/0979-test-slot-advice-for-slurm-workers.md) Test slot advice for Slurm workers — done
   - [x] [SPEC-1005](./specs/1005-open-picture-thumbnails-in-a-popup-on-the-same.md) Open picture thumbnails in a popup on the same page — done
+  - [ ] [SPEC-1006](./specs/1006-decision-text-in-the-findings-panel-touches-the.md) Decision text in the Findings panel keeps off the panel's edge — proposed
 
 ## Active & planned
 
@@ -563,6 +564,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0844](./specs/0844-nw-ready-for-other-people.md) | nw ready for other people | epic | accepted | M9: agentic workflow | 2026-12-28 |
 | [SPEC-0865](./specs/0865-nw-watches-its-own-system.md) | nw watches its own system | epic | accepted | M9: agentic workflow | 2026-12-28 |
+| [SPEC-1006](./specs/1006-decision-text-in-the-findings-panel-touches-the.md) | Decision text in the Findings panel keeps off the panel's edge | feature | proposed | — | 2026-12-30 |
 
 ## Done
 
