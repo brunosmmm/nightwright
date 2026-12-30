@@ -241,6 +241,7 @@ tests/test_attachments.py tests/test_attachments_e2e.py tests/test_attachments_l
 tests/test_attach_option.py tests/test_remote_attachments.py tests/test_agentic_gates.py
 tests/test_agentic_personas.py tests/test_system_map.py`; `python3 tools/test_tiers.py --check` and
 `python3 tools/system_map.py` exit 0. The affected tests and the full suites were left to gating.
+`tests/test_remote_workers_integration.py` passes on a worker (`nw gate test`).
 
 `GP` is `tests/test_gate_pictures.py`, `RP` is `tests/test_remote_gate_pictures.py`.
 
@@ -288,6 +289,9 @@ As designed, with these details:
   field of *Map changes*.
 - `tests/test_attachments.py`: the folder setup test is now
   `test_setup_is_for_runs_that_list_decisions` and also checks the spec writer.
+- `tests/test_remote_workers_integration.py` lists the variables a worker gate may see, so the list
+  gained `NW_GATE_PICTURES`. The worker sets it for each gate; it is not in the coordinator's
+  allowlist, and the other environment checks are unchanged.
 
 ## Rollout / migration
 
