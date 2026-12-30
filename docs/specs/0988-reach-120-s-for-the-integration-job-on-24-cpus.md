@@ -144,7 +144,7 @@ is under *Split remainders*.
       `timing: libyaml=` line, and its value and the summary are recorded under `### Test record`.
 - [x] No test is removed, skipped, deselected or moved to another tier, and no test's assertion,
       time budget or timeout is loosened. `src/` and `.nw/project.yaml` are unchanged.
-- [ ] (post-merge) The first three green full `pytest-integration` gate runs that print the summary
+- [x] (post-merge) The first three green full `pytest-integration` gate runs that print the summary
       report `libyaml=yes`. Check: in
       `~/.local/share/nightwright/agentic/campaigns/*/gates/*-pytest-integration.log`, take in
       start order the first three green runs of the whole tier (no test ids in the `cmd` of the
@@ -215,11 +215,11 @@ remove the summary, delete the registration in `tests/conftest.py`.
 
 ## Post-merge checks
 
-- AC7 — pending — IDEA-2407-20261229-0612 — in `~/.local/share/nightwright/agentic/campaigns/*/gates/*-pytest-integration.log`, take in start order the first three green runs of the whole tier (no test ids in the `cmd` of the matching `.json`) with a line starting `timing: workers=`. As evidence give, for each, the cpus, `duration_s` and CPU-seconds from the `.json`, `summed`, `busy`, the spread and the three slowest tests. Fewer than three such runs is no data.
+- AC7 — passed 2026-12-30 — IDEA-2407-20261229-0612 — in `~/.local/share/nightwright/agentic/campaigns/*/gates/*-pytest-integration.log`, take in start order the first three green runs of the whole tier (no test ids in the `cmd` of the matching `.json`) with a line starting `timing: workers=`. As evidence give, for each, the cpus, `duration_s` and CPU-seconds from the `.json`, `summed`, `busy`, the spread and the three slowest tests. Fewer than three such runs is no data. — evidence: Whole-tier runs (cmd `... -m integration`, no test ids), ok:true, with `timing: workers=` and `timing: libyaml=yes python=3.12.16`. There are 17 such runs. The three earliest by `started_at` are below. The later runs started 2026-12-29T21:12 or after. 1. IDEA-2407-20261229-0612 gate 002, started 2026-12-29T20:12:28-05:00. cpus 20, duration_s 249.47, cpu_s 2087.14. Log: workers=19 wall=244.0s test-phase=221.3s tests=2731, summed=2413.5s, busy=57%. Spread 105.4s (per-worker summed 115.7s to 220.7s). Three slowest: 150.0s tests/test_herdr.py::test_typed_command_runs_the_campaign_viewer; 121.5s tests/test_guard_registry.py::test_no_integration_test_can_hide_from_the_collection_filter; 35.1s tests/test_affected_tests_replay.py::test_recorded_fallback[SPEC-0354 new src/nightwright/agentic/cli_workers.py]. 2. IDEA-2409-20261229-27e1 gate 003, started 2026-12-29T20:47:38-05:00. cpus 20, duration_s 266.579, cpu_s 1895.046. Log: workers=19 wall=256.0s test-phase=233.7s tests=2731, summed=2819.5s
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; the named tests pass and the manual step is recorded.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
