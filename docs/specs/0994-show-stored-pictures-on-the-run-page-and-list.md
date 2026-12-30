@@ -2,9 +2,10 @@
 id: SPEC-0994
 title: Show stored pictures on the run page and list them as JSON
 short_title: "Show stored pictures and list them"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 kind: feature
 source_idea: IDEA-2453
 parent: none
