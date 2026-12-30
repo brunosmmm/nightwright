@@ -357,7 +357,7 @@ its agents are told to make no pictures there.
 
 ## Split remainders
 
-- Show stored pictures on the run page and list them as JSON — The campaign document gains
+- IDEA-2453 — Show stored pictures on the run page and list them as JSON — The campaign document gains
   `attachments`. Inside the existing findings list (no new panel, column or card): pictures and
   `about` in finding rows, a `Decisions` group, an `Other pictures` group for unmatched records, all
   text as plain text, repeats joined by `key` and shown once. `GET /api/attachments/<sha256>` serves
@@ -365,17 +365,17 @@ its agents are told to make no pictures there.
   `Content-Security-Policy: default-src 'none'; sandbox`. `nw attachments list` returns JSON records,
   `about` unread, filtered by project, commit (head, run or merge commit), idea, spec, campaign and
   run. Map: Dashboard and Command line and terminal app use Attachments. (needs: this)
-- Bring back pictures from runs on a worker — The worker validates and returns accepted bytes and
+- IDEA-2454 — Bring back pictures from runs on a worker — The worker validates and returns accepted bytes and
   notes. The coordinator checks type, size and checksum again, applies the per-finding, per-run and
   per-campaign limits against its index, and stores the files when it records the answer. It uses
   only the bytes the worker sent, never reads the named paths from its own worktree, and keeps the
   bytes in the run folder until recorded, so an adopted run does not lose them. A note says when an
   old worker sent none. Map: Remote runs uses Attachments. Tests in
   `tests/test_remote_attachments.py`. (needs: this)
-- Listing on idea and spec pages — show the stored pictures and decisions on the idea and spec pages (needs: this; Show stored pictures on the run page and list them as JSON)
-- References in fix briefs, escalations and follow-up ideas — name a finding's stored pictures in the fix brief, in escalations and in follow-up ideas (needs: this; Listing on idea and spec pages)
-- Attach option for escalate and idea commands — `--attach` on `nw queue escalate` and `nw idea` (needs: this; References in fix briefs, escalations and follow-up ideas)
-- Plan pictures and pictures from remote gates — a picture of the planned layout before a layout change, and pictures produced by remote gates (needs: this; Attach option for escalate and idea commands)
+- IDEA-2455 — Listing on idea and spec pages — show the stored pictures and decisions on the idea and spec pages (needs: this; Show stored pictures on the run page and list them as JSON)
+- IDEA-2456 — References in fix briefs, escalations and follow-up ideas — name a finding's stored pictures in the fix brief, in escalations and in follow-up ideas (needs: this; Listing on idea and spec pages)
+- IDEA-2457 — Attach option for escalate and idea commands — `--attach` on `nw queue escalate` and `nw idea` (needs: this; References in fix briefs, escalations and follow-up ideas)
+- IDEA-2458 — Plan pictures and pictures from remote gates — a picture of the planned layout before a layout change, and pictures produced by remote gates (needs: this; Attach option for escalate and idea commands)
 
 ## Post-merge checks
 
