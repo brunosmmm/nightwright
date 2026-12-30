@@ -2,9 +2,10 @@
 id: SPEC-0988
 title: "Record that cheaper tests have not brought the integration job to 120 s, and print where its time goes"
 short_title: "Show where integration time goes"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-29
+updated: 2026-12-29
 source_idea: IDEA-2407
 parent: none
 kind: feature
