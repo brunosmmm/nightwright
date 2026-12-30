@@ -2,9 +2,10 @@
 id: SPEC-1001
 title: Name a finding's stored pictures in fix briefs, escalations and follow-up ideas
 short_title: "Name stored pictures with findings"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-30
+updated: 2026-12-30
 kind: feature
 source_idea: IDEA-2456
 parent: none
