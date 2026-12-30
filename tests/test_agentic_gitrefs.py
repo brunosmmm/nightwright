@@ -13,6 +13,7 @@ from nightwright.agentic import close as CL
 from nightwright.agentic import codewatch as CW
 from nightwright.agentic import gitops as G
 from nightwright.agentic import gitrefs as R
+from nightwright.agentic import orders as ORD
 from nightwright.agentic import ordering_history as H
 from nightwright.agentic import ordering_store as OS
 
@@ -176,13 +177,39 @@ def test_a_tag_named_like_the_base(repo):
     _declines(repo, "main")
 
 
-@pytest.mark.parametrize("shadow", ["refs/tags/refs/heads/gone", "refs/heads/refs/heads/gone",
-                                    "refs/remotes/refs/heads/gone"])
+@pytest.mark.parametrize("shadow", ["refs/refs/heads/gone", "refs/tags/refs/heads/gone",
+                                    "refs/heads/refs/heads/gone", "refs/remotes/refs/heads/gone",
+                                    "refs/remotes/refs/heads/gone/HEAD"])
 def test_a_missing_branch_that_git_finds_under_another_spelling(repo, shadow):
     _git(repo, "update-ref", shadow, "HEAD")
     assert _says(repo, "refs/heads/gone") == _says(repo, "HEAD")
     _declines(repo, "refs/heads/gone")
     assert G.branch_exists(repo, "gone") is True
+
+
+def _other_ref_first(place, name):
+    """Branch `name` exists, and git resolves the short name to another commit."""
+    assert _says(place, f"refs/heads/{name}") not in (None, _says(place, name))
+    assert R.resolve(place, name) is R.UNKNOWN
+    assert G.ref_sha(place, name) == _says(place, name)
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_a_ref_under_refs_comes_before_the_branch_of_its_name(repo, packed):
+    _git(repo, "branch", "foo", "main")
+    _git(repo, "update-ref", "refs/foo", "side")
+    if packed:
+        _git(repo, "pack-refs", "--all")
+        assert not (repo / ".git" / "refs" / "foo").exists()
+    _other_ref_first(repo, "foo")
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_file_in_the_git_folder_comes_before_the_branch_of_its_name(repo, linked):
+    place = _linked(repo) if linked else repo         # ORIG_HEAD is each worktree's own
+    _git(repo, "update-ref", "refs/heads/ORIG_HEAD", "main")
+    _git(place, "update-ref", "ORIG_HEAD", "side")
+    _other_ref_first(place, "ORIG_HEAD")
 
 
 def test_a_symbolic_branch_ref(repo):
@@ -487,6 +514,11 @@ def test_ordering_history_picks_the_first_base_that_exists(repo, monkeypatch):
     with _no_process(monkeypatch):
         assert H._base_in(str(repo), "refs/heads/gone", None, "main") == "main"
     assert H._base_in(str(repo), "gone", "nope") == "gone"
+
+
+def test_done_commits_of_a_missing_base_are_none(repo, monkeypatch):
+    with _no_process(monkeypatch):
+        assert ORD._done_commits(str(repo), "refs/heads/gone", "docs/specs") == {}
 
 
 def test_codewatch_reads_head_without_git(repo, monkeypatch):

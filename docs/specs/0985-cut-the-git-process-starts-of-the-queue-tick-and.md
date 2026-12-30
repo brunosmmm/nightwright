@@ -225,7 +225,9 @@ Tests by criterion, all in `tests/test_agentic_gitrefs.py` unless named:
   `::test_a_linked_worktree_from_both_checkouts`, `::test_detached_head`, `::test_unborn_head`,
   `::test_a_tag_named_like_the_base`, `::test_a_symbolic_branch_ref`,
   `::test_hexadecimal_branch_names`, `::test_a_subfolder_and_no_repository`,
-  `::test_git_environment_variables`, `::test_a_reftable_repository`
+  `::test_git_environment_variables`, `::test_a_reftable_repository`,
+  `::test_a_ref_under_refs_comes_before_the_branch_of_its_name`,
+  `::test_a_file_in_the_git_folder_comes_before_the_branch_of_its_name`
 - AC2: `::test_the_helpers_start_no_git_process`, `::test_markers_during_an_operation`
 - AC3: `::test_the_helpers_return_what_git_returns`
 - AC4: `::test_rev_parse_of_a_missing_ref_raises_as_before`
