@@ -89,9 +89,17 @@ first. Then:
    The hold must run before the rebase, because its area verdict
    ([red_area.py](../../src/nightwright/agentic/red_area.py) `matches`) is tied to the branch
    head. A held close leaves the branch unchanged.
-3. **Carry, only for an eligible move.** Rebase the campaign worktree onto the new base with
+3. **Carry, only for an eligible move.** Before the rebase, the carry is refused (`moved(...)`)
+   unless `git.current_branch(worktree)` is the campaign branch, the worktree has no
+   uncommitted tracked change (`git.is_clean(worktree, untracked=False)`) and no rebase is in
+   progress (`git.rebase_in_progress`). The sha checks of step 2 cannot see these: in a merge
+   request's own checkout the requester may have switched to another branch at the gated commit
+   or started editing while the gates ran, and with `rebase.autoStash` set a dirty tree would
+   not make the rebase fail. A gate that leaves a tracked file modified therefore also means no
+   carry. Then rebase the campaign worktree onto the new base with
    `git.rebase` without a `regenerate` map, so any conflict aborts. Then run
-   `_regenerate_after_rebase` as `prepare_close` does. The carry is refused, and `moved(...)`
+   `_regenerate_after_rebase` as `prepare_close` does (same `own` flag, so nothing is reset or
+   deleted in a requester's worktree). The carry is refused, and `moved(...)`
    is returned, if the rebase fails or raises, if regeneration reports a problem, or if the
    campaign diff changed: the raw diff (`git diff --raw --no-renames --no-abbrev -z A B`, new
    helper in [gitops.py](../../src/nightwright/agentic/gitops.py)) from `target_sha` to
@@ -117,8 +125,8 @@ A merge without a carry has no `base_carry` key.
 titled "base moved by docs-only paths; kept the green gate run", with the paths in `files`.
 When the base moved, the list is not empty and the carry is not taken, one `info` finding with
 gate `base`, titled "base moved; the green gate run cannot be kept", gives the reason in
-`detail` (the paths outside the list, not a descendant, rebase failed, or campaign diff
-changed).
+`detail` (the paths outside the list, not a descendant, worktree on another branch, dirty or
+mid-rebase, rebase failed, regeneration failed, or campaign diff changed).
 
 **Config text.** The `docs_only_paths` comment in the `STARTER` config of
 [project.py](../../src/nightwright/agentic/project.py) also says that the list lets a close keep
@@ -153,6 +161,9 @@ its green gate run when the base moved only in these paths.
       `rebase_conflict`, and the worktree is not left mid-rebase.
 - [ ] A clean rebase that changes the campaign's diff (the base edited a listed file the
       campaign also edits, or a `merge.regenerate` command writes something new) re-gates.
+- [ ] When the base moved only in listed paths but the worktree is on another branch at the
+      gated head, or has an uncommitted tracked change, nothing is rebased, both branches keep
+      their heads, the uncommitted change is still there, and the finding gives the reason.
 - [ ] A worker gate run that is not bound to the gated head is not carried, and a close held by
       a red base leaves the branch head unchanged.
 - [ ] The `STARTER` comment for `docs_only_paths` mentions keeping the green close gate run.
@@ -170,6 +181,11 @@ its green gate run when the base moved only in these paths.
     rebase in progress;
   - both sides edit different lines of one listed file: clean rebase, two gate events;
   - a `merge.regenerate` command whose output depends on a listed file: two gate events;
+  - `prepare_close`, then in the worktree switch to a new branch at the gated head, commit a
+    listed path on the base and call `finish_close`: a retry, both branch heads still the gated
+    head, the reason in the finding;
+  - the same with an uncommitted edit to a tracked file (worktree on the campaign branch) and
+    `rebase.autoStash` set: a retry, the head unchanged, the edit still in the file;
   - `finish_close` on a `prepared` whose gate run is replaced by an unbound worker run, and one
     with `close_hold` patched to hold: not merged, and for the hold the branch head is unchanged;
   - `STARTER` contains the new comment text.
